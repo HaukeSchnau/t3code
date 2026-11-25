@@ -104,6 +104,9 @@ import { registerCommands, registerMenuAction } from "../shortcuts/dispatcher";
 import { resolveThreadRouteRef } from "../threadRoutes";
 import { CLOSED_SIDEBAR_CONTROLS_SURFACE_CLASS } from "../workspaceTitlebar";
 import { SidebarBrandWidthProbe } from "./sidebar/SidebarChrome";
+import { DurableOutboxDelivery } from "./chat/DurableOutboxStrip";
+import { useDesktopSignInRecovery } from "../desktopSignInRecovery";
+import { usePeerFanOut } from "../peerFanOut";
 
 const MACOS_TRAFFIC_LIGHTS_LEFT_INSET = "var(--desktop-window-controls-inset, 90px)";
 
@@ -611,6 +614,8 @@ export function AppSidebarLayout({
   showSidebar?: boolean;
 }) {
   const gt = useGT();
+  usePeerFanOut(showSidebar);
+  useDesktopSignInRecovery();
   const sidebarArea = workspaceAreaProps("sidebar", 0, gt`Threads`);
   const [sidebarRouteReveal] = useState<SidebarRouteReveal>(() => ({
     observedKey: null,
@@ -791,6 +796,7 @@ export function AppSidebarLayout({
               </Sidebar>
             </>
           ) : null}
+          {showSidebar ? <DurableOutboxDelivery /> : null}
           <WorkspacePlane>{children}</WorkspacePlane>
           <BackgroundThreadAnnouncer />
           <RecentThreadSwitcher />
