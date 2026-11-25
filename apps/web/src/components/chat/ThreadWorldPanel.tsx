@@ -340,7 +340,7 @@ export function ThreadWorldPanelContent(props: {
               );
             })}
             {home.omitted > 0 ? (
-              <li className="ps-9 pe-1 pb-1.5 text-2xs leading-4 text-muted-foreground">
+              <li className="ps-9 pe-1 pb-1.5 text-caption leading-4 text-muted-foreground">
                 {gt`and ${{ count: home.omitted }} more`}
               </li>
             ) : null}
@@ -362,20 +362,20 @@ function Row(props: {
   action?: ReactNode;
 }) {
   return (
-    <li className="flex min-w-0 items-start gap-2.5 px-2.5 py-1.5">
-      <span className="pt-px">{props.icon}</span>
+    <li className="flex min-h-9 min-w-0 items-center gap-2.5 ps-2.5 pe-1 py-1.5">
+      {props.icon}
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="flex min-w-0 items-center gap-1.5">
           <span
             className={cn(
-              "truncate text-sm font-medium leading-4 text-foreground/85",
-              props.monoTitle && "font-mono text-xs",
+              "truncate text-label leading-4 text-foreground",
+              props.monoTitle && "font-mono text-caption",
             )}
           >
             {props.title}
           </span>
           {props.badge === undefined ? null : (
-            <span className="shrink-0 rounded bg-muted px-1 py-0.5 text-3xs leading-none text-muted-foreground">
+            <span className="shrink-0 rounded-badge surface-card-fill px-1 py-0.5 text-micro leading-none text-muted-foreground">
               {props.badge}
             </span>
           )}
@@ -383,8 +383,8 @@ function Row(props: {
         {props.detail === null ? null : (
           <span
             className={cn(
-              "text-2xs leading-4 [overflow-wrap:anywhere]",
-              props.warn ? "text-warning" : "text-muted-foreground",
+              "text-caption leading-4 [overflow-wrap:anywhere]",
+              props.warn ? "text-warning-foreground" : "text-muted-foreground",
             )}
           >
             {props.detail}

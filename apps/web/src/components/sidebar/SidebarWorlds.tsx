@@ -43,7 +43,7 @@ export function SidebarWorldLenses(props: {
             {world.project ? (
               <ProjectFavicon project={world.project} className="size-4 shrink-0" />
             ) : null}
-            <span className="min-w-0 flex-1 truncate text-left text-xs">{world.label}</span>
+            <span className="min-w-0 flex-1 truncate text-left text-meta">{world.label}</span>
             {/* A pressed world's count is the Needs you shelf right below it. */}
             {world.needsYou > 0 && props.selectedKey !== worldScopeKey(world.id) ? (
               <Badge variant="warning" size="sm">
