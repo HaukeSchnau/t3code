@@ -1,7 +1,6 @@
 import {
   AuthProvidersManageScope,
   type EnvironmentId,
-  type ProviderDriverKind,
   type ProviderInstanceId,
   type ServerProvider,
   type ServerProviderUsageWindow,
@@ -43,6 +42,12 @@ import { contextWindowSegments } from "./compaction.logic";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
+import {
+  type LimitForecast,
+  LimitForecastLines,
+  limitForecast,
+  useOtherDriverLimits,
+} from "./ThreadDetailsHubLimits";
 import {
   foldLimitRows,
   groupLimitRows,
@@ -144,7 +149,23 @@ export function ThreadDetailsUsage({
   const rows = [...baseRows, ...quotaRows];
   const fold = foldLimitRows(rows, model);
   const shown = folded ? fold.shown : rows;
-  const groups = groupLimitRows(shown);
+  // Every other provider on the environment follows the selected one (patches/thread-details-hub-limits.md).
+  const others = useOtherDriverLimits(driver, providers, sources, now).flatMap((group) =>
+    group.rows.map((row) => ({
+      key: `${group.driver}:${row.window.kind}:${row.window.id}`,
+      driver: group.driver,
+      window: row.window,
+      pace: paceOf(row.window, now),
+      paceTimeLeft: paceRemainingPercent(row.window, now),
+      runsOutBeforeReset: (row.forecast.projection?.dry.length ?? 0) > 0,
+      accounts: row.pooledAccounts,
+      sources: row.sources,
+      accountLabel: undefined as string | undefined,
+      forecast: row.forecast,
+    })),
+  );
+  const otherForecasts = new Map(others.map((row) => [row.key, row.forecast]));
+  const groups = [...groupLimitRows(shown), ...groupLimitRows(others)];
   const poolNotice =
     providerInstanceId !== null && ownNotice !== null && !pool
       ? limitPoolNotice(providerInstanceId, providers, sources)
@@ -226,6 +247,10 @@ export function ThreadDetailsUsage({
                       <LimitTile
                         key={key}
                         window={window}
+                        forecast={
+                          otherForecasts.get(key) ??
+                          limitForecast(group.driver ?? undefined, window, pool, now)
+                        }
                         pace={pace}
                         paceTimeLeft={paceTimeLeft}
                         runsOutBeforeReset={runsOutBeforeReset}
@@ -468,8 +493,9 @@ function LimitTile({
   sources,
   accountLabel,
   fullWidth,
+  forecast,
 }: {
-  readonly driver: ProviderDriverKind | null;
+  readonly forecast?: LimitForecast | undefined;
   readonly window: ServerProviderUsageWindow;
   readonly pace: LimitPace | null;
   readonly paceTimeLeft?: number | null | undefined;
@@ -595,6 +621,7 @@ function LimitTile({
               </span>
             ) : null}
             {sources.length > 0 ? <span>{gt`From ${{ sources: sources.join(", ") }}`}</span> : null}
+            <LimitForecastLines forecast={forecast} now={now} />
             <span>{gt`Open usage`}</span>
           </div>
         </TooltipPopup>

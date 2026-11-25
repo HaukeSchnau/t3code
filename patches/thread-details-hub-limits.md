@@ -32,9 +32,15 @@ every subscription's room at a glance without opening Usage.
 
 ## Implementation
 
-`otherDriverPools` in `apps/web/src/components/chat/ThreadDetailsUsage.logic.ts` is fork-owned.
-`ThreadDetailsUsage.tsx` renders its windows as `PoolRow`s under `DriverCaption`s, beside
-upstream's rows for the selected instance.
+`otherDriverPools` in `apps/web/src/components/chat/ThreadDetailsUsage.logic.ts` and
+`chat/ThreadDetailsHubLimits.tsx` are fork-owned; upstream's `ThreadDetailsUsage.tsx` mounts the
+latter. The redesign shows limits as tiles grouped under each provider's name, so
+`useOtherDriverLimits` adds the other providers' pools as further groups of upstream's
+`LimitTile`. Upstream's pooled row keeps only the pool's sum, so `limitForecast` finds the row's
+pool and projects its member windows, and `LimitForecastLines` ends each tile's tooltip with the
+forecast and the pool's accounts. The tiles have no bar, so the redesign has no
+`ProjectedLimitBar`: a pool that runs dry before a refill marks its tile the way upstream marks a
+window that runs out before its reset.
 
 `projectLimitWindows` and `projectionPaces` in `packages/shared/src/usageLimits.ts` are fork-owned.
 They spend a pool the way infra's claude-pool priorities route it
