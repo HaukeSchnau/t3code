@@ -4,6 +4,7 @@ import { useGT } from "gt-react";
 import { ListTodoIcon } from "lucide-react";
 import { useState } from "react";
 
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import { followUpEnvironment, followUpHomeOfAtom } from "~/state/followUps";
 import { Button } from "../ui/button";
 import { QuoteFollowUpDialog } from "./QuoteFollowUpDialog";
@@ -45,19 +46,21 @@ export function QuoteFollowUpButton({
   onDone: () => void;
 }) {
   const gt = useGT();
+  const view = useOwnerWindow();
   if (!followUp.canSave) return null;
   return (
     <Button
+      type="button"
       variant="ghost"
       size="xs"
       aria-label={gt`Save selection as a follow-up`}
       onClick={() => {
         followUp.start(citation);
-        window.getSelection()?.removeAllRanges();
+        view.getSelection()?.removeAllRanges();
         onDone();
       }}
     >
-      <ListTodoIcon aria-hidden="true" />
+      <ListTodoIcon aria-hidden="true" className="size-3.5" />
       {gt({ context: "button that saves the selected text for later" })`Follow-up`}
     </Button>
   );
