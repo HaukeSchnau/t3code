@@ -49,9 +49,11 @@ MacBook and the iPhone without a tap.
 - `packages/client-runtime/src/connection/index.ts` exports it. `EnvironmentRegistry.register`'s
   `savedRouteOnly` option and the matching `PairingConnectionInput` field exist for the desktop's
   sign-in recovery.
-- `apps/web/src/routes/_chat.tsx` mounts the fan-out and the desktop's sign-in recovery,
-  `PairingRouteSurface.tsx` continues it, and
-  `apps/web/src/connection/onboarding.ts` has its command.
+- `apps/web/src/components/AppSidebarLayout.tsx` runs the fan-out and the desktop's sign-in
+  recovery in the app shell, since workspace panes replace the chat route's outlet while a thread
+  is open, and holds the fan-out during `/welcome`, which a step would leave.
+  `PairingRouteSurface.tsx` continues it, and `apps/web/src/connection/onboarding.ts` has its
+  command.
 - `apps/mobile/src/App.tsx` installs it, `LinkedEnvironmentsSection.tsx` has the manual action, and
   `apps/mobile/src/connection/onboarding.ts` has the commands.
 
