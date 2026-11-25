@@ -133,7 +133,10 @@ clients can show how work connects without asking an agent. The name stays "foll
   `mcp/McpHttpServer.ts` (toolkit registration), `provider/agentContextBudget.json`.
 - `packages/provider-core/src/server/orchestrationInstructions.ts` (the loose-ends line).
 - Web: the sidebar utility menu, `mainAppLocation.ts`, the command palette, and
-  `CustomSnoozeDialog.tsx` (optional wording for Later).
+  `CustomSnoozeDialog.tsx` (optional wording for Later). The fork's own components borrow
+  upstream's design system pieces: the Follow-ups page rows use the pull request page's row
+  (`PullRequestRowLines`, `PULL_REQUEST_ROW_CLASS` and the `PAGE_ROW_*` classes), so a sync that
+  renames those breaks only fork files.
 - Links: `packages/shared/src/markdownHast.ts` (the scheme passes sanitizing),
   `mcp/McpInvocationContext.ts`, the web `ChatMarkdown.tsx` anchor and `ContextChip.tsx` (a
   `follow-up` kind and accent), and on mobile `ThreadFeed.tsx`, `enrichedLinkPresentation.ts`,
@@ -144,7 +147,8 @@ clients can show how work connects without asking an agent. The name stays "foll
   native tab bars (`T3SidebarTabBarView.swift`,
   `T3WorkspaceNavigationModule.kt`, so a new tab needs a native build); the `FollowUp` route in
   `Stack.tsx`.
-- Quote to follow-up: `AssistantSelectionToolbar.tsx` on web; on mobile `ThreadFeed.tsx`,
+- Quote to follow-up: on web `followUps/QuoteFollowUpAction.tsx`, which
+  `AssistantSelectionToolbar.tsx` mounts beside Cite; on mobile `ThreadFeed.tsx`,
   `EnrichedMarkdownText.tsx` and `SelectableMarkdownText.types.ts` pass a selection menu item to
   the markdown library.
 - Phone capture: the `FollowUpCapture` route in `Stack.tsx`, the app shortcuts (iOS now publishes

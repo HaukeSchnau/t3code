@@ -1,4 +1,4 @@
-import { ArrowLeftIcon } from "lucide-react";
+import { AppWindowIcon, ArrowLeftIcon, ListTodoIcon } from "lucide-react";
 import type { PointerEvent as ReactPointerEvent, ReactNode } from "react";
 import { T, useGT, useMessages } from "gt-react";
 import { memo } from "react";
@@ -186,6 +186,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   const navigate = useNavigate();
   const navigateToMainApp = useNavigateToMainApp();
   const openLayoutPage = useOpenLayoutPage();
+  const gt = useGT();
   const messages = useMessages();
   const { isMobile, setOpenMobile } = useSidebarMobile();
   const isOnUtilityPage = useLocation({
@@ -263,6 +264,16 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
                 />
               );
             })}
+            <SidebarUtilityItem
+              icon={<ListTodoIcon className="size-4" />}
+              label={gt`Follow-ups`}
+              onClick={handleFollowUpsClick}
+            />
+            <SidebarUtilityItem
+              icon={<AppWindowIcon className="size-4" />}
+              label={gt({ context: "sidebar link to the list of pages agents published" })`Pages`}
+              onClick={handlePagesClick}
+            />
             {!hiddenEntries.includes("usage") ? (
               <SidebarUtilityItem
                 icon={<WORKSPACE_PAGE_REGISTRY.usage.Icon className="size-4" />}
@@ -273,6 +284,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
           </div>
         </SidebarMenuItem>
       )}
+      {isOnUtilityPage ? null : <SidebarEnvironmentModeMenu />}
       <SidebarThreadUndoNotice />
       <SidebarHostPressureWarning />
       <SidebarUpdatePill />
