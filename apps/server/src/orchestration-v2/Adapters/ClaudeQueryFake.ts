@@ -942,6 +942,13 @@ export const makeFakeClaudeQueryRunner = Effect.fn("ClaudeQueryFake.make")(funct
         ...(options.mcp?.unavailableMcpServers === undefined
           ? {}
           : { unavailableMcpServers: options.mcp.unavailableMcpServers }),
+        // Older Claude CLIs reject the control request, which the adapter reads as no breakdown.
+        getContextUsage: Effect.fail(
+          new ClaudeAdapter.ClaudeAgentSdkQueryRunnerError({
+            method: "getContextUsage",
+            cause: new Error("Unsupported control request subtype"),
+          }),
+        ),
         interrupt: Effect.suspend(() => {
           interruptCount += 1;
           return options.onInterrupt?.(controller, processIndex) ?? Effect.void;

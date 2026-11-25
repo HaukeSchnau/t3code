@@ -1438,11 +1438,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
   // Undrawn (hidden pane or window), the list still sizes rows it re-renders, at that hidden
   // layout's width, and gets no resize report. Shown again, a row back at its last reported size
   // reports nothing and keeps the hidden size, so the shown list measures its mounted rows again.
-  const noteItemSizeChanged = useStableCallback(() => {
-    if (!paneVisible || document.visibilityState !== "visible") sizedWhileHiddenRef.current = true;
-    scheduleMinimapRefresh();
-    if (layoutResizedRef.current) pinEndOnResize();
-  });
   const remeasureRowsSizedWhileHidden = useStableCallback(() => {
     if (!sizedWhileHiddenRef.current || !paneVisible || document.visibilityState !== "visible") {
       return;
@@ -1761,6 +1756,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
       if (listRef.current !== list) return;
       flushSync(() => void list.scrollToEnd({ animated: false }));
     });
+  });
+  const noteItemSizeChanged = useStableCallback(() => {
+    if (!paneVisible || document.visibilityState !== "visible") sizedWhileHiddenRef.current = true;
+    scheduleMinimapRefresh();
+    if (layoutResizedRef.current) pinEndOnResize();
   });
   const pinEndOnViewportResize = useStableCallback(
     (event: { nativeEvent: { layout: { width: number; height: number } } }) => {

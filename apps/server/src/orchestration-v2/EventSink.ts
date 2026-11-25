@@ -792,7 +792,10 @@ const layerBase: Layer.Layer<
           event.type === "node.updated" ||
           event.type === "message.updated" ||
           event.type === "plan.updated" ||
-          (event.type === "provider-turn.updated" && event.payload.tokenUsage !== undefined)
+          // Claude turns read the last stored category split in normalizeEvents.
+          (event.type === "provider-turn.updated" &&
+            event.payload.tokenUsage !== undefined &&
+            event.driver !== "claudeAgent")
         ) {
           const insert = yield* prepareInsert(event, position?.ordinal, input.skipUnchangedNode);
           const projections = yield* projectionStore.prepareProgress(

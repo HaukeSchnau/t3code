@@ -479,7 +479,7 @@ function ThemeLibraryCard({
                   }
                   aria-pressed={isActive}
                   className="min-w-0 cursor-pointer rounded-sm text-left text-label text-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card max-sm:wrap-anywhere sm:truncate"
-                  dir={textDirection(variantNavigation?.collectionLabel ?? theme.label)}
+                  dir={textDirection(collectionNavigation?.collectionLabel ?? theme.label)}
                   type="button"
                   onClick={(event) => {
                     event.stopPropagation();

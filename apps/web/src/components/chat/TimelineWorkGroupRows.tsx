@@ -487,7 +487,13 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
   const historyOpen = window?.historyOpen ?? false;
   const foldable =
     window !== undefined && (historyOpen || (fit.overflows && window.items.length > 0));
-  const setupLive = worktreeSetup?.phase === "running" && !worktreeSetupAgentStarted(worktreeSetup);
+  // The client's project check runs before the server owns a setup, so nothing can cancel it yet.
+  const setupLive =
+    worktreeSetup?.phase === "running" &&
+    !worktreeSetupAgentStarted(worktreeSetup) &&
+    !worktreeSetup.stages.some(
+      (stage) => stage.id === "check-project" && stage.status === "running",
+    );
   const terminalId = worktreeSetup?.setupScript?.terminalId ?? null;
   const openTerminal = ctx.onOpenWorktreeSetupTerminal;
   const setupRows = worktreeSetup ? (
