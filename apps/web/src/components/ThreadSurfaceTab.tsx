@@ -163,6 +163,7 @@ const DevicePanel = lazy(() =>
   import("./device/DevicePanel").then((module) => ({ default: module.DevicePanel })),
 );
 const FilePreviewPanel = lazy(() => import("./files/FilePreviewPanel"));
+const ArtifactPreviewPanel = lazy(() => import("./files/ArtifactPreviewPanel"));
 const PullRequestDetailPanel = lazy(() => trackRequiredChunkLoad(loadPullRequestDetailPanel));
 const IssueDetailPanel = lazy(() => trackRequiredChunkLoad(loadIssueDetailPanel));
 const ThreadPullRequestsPanel = lazy(() => trackRequiredChunkLoad(loadThreadPullRequestsPanel));
@@ -1014,6 +1015,17 @@ function ThreadSurfaceContent({
       return (
         <Suspense fallback={null}>
           <ThreadSubagentsPanel key={scopedThreadKey(threadRef)} threadRef={threadRef} />
+        </Suspense>
+      );
+    case "artifact":
+      return (
+        <Suspense fallback={null}>
+          <ArtifactPreviewPanel
+            key={surface.url}
+            threadRef={threadRef}
+            url={surface.url}
+            title={surface.title}
+          />
         </Suspense>
       );
     case "device":
