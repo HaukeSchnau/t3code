@@ -100,7 +100,6 @@ export function ThreadWorldPanel(props: {
 
   return (
     <ThreadDetailsSection
-      headingId="thread-details-world-heading"
       title={gt({ context: "a thread's isolated set of repository checkouts" })`World`}
     >
       <ul className="m-0 flex list-none flex-col p-0">

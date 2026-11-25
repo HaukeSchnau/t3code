@@ -811,7 +811,6 @@ const UserMessage = memo(function UserMessage(props: {
           body.quotes.length > 0) ? (
           voiceOnly ? (
             <View layout={{ gap: 8 }}>
-              {presentation.attribution === "guest" ? <GuestBubbleTint /> : null}
               <UserMessageBubbleContent
                 threadRef={threadRef}
                 citations={citations}

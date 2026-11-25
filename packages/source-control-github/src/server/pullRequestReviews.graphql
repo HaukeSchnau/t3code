@@ -442,6 +442,11 @@ fragment ConversationThreads on PullRequestReviewThreadConnection {
         ...ConversationComment
       }
     }
+    firstComment: comments(first: 1) {
+      nodes {
+        diffHunk
+      }
+    }
   }
 }
 

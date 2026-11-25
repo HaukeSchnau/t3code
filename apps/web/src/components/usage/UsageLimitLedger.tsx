@@ -47,7 +47,7 @@ function LimitValue({
     return (
       <div
         role="cell"
-        className="flex min-h-5 flex-wrap items-center gap-x-2 text-xs text-muted-foreground"
+        className="flex min-h-5 flex-wrap items-center gap-x-2 text-caption text-muted-foreground"
       >
         {heading}
         {zeroCap ? gt`$0 cap` : gt`Not reported`}
@@ -69,12 +69,12 @@ function LimitValue({
             : gt`Reset time unknown`),
       ];
   return (
-    <div role="cell" className="@container/value grid min-w-0 gap-1.5 text-xs tabular-nums">
+    <div role="cell" className="@container/value grid min-w-0 gap-1.5 text-caption tabular-nums">
       <div className="flex flex-wrap items-baseline gap-x-1 gap-y-0.5 @min-[14rem]/value:gap-x-2">
         {heading}
         <span
           className={cn(
-            "inline-flex items-center gap-1 text-sm font-medium",
+            "inline-flex items-center gap-1 text-meta",
             remaining === 0 && "text-destructive",
             low && "text-warning-foreground",
             muted && "text-muted-foreground",
@@ -96,9 +96,9 @@ function LimitValue({
           <span className="ms-auto text-end text-muted-foreground">{timing}</span>
         )}
       </div>
-      <div className="relative h-1 rounded-sm bg-foreground/15" aria-hidden>
+      <div className="relative h-1 rounded-full surface-tint" aria-hidden>
         <div
-          className="absolute inset-y-0 start-0 rounded-sm"
+          className="absolute inset-y-0 start-0 rounded-full"
           style={{ width: `${locked && !used ? 0 : value}%`, backgroundColor: fill }}
         />
         {locked && (
@@ -147,9 +147,9 @@ function AccountName({
   return (
     <div
       role="rowheader"
-      className="grid min-w-0 gap-1 text-xs text-muted-foreground [overflow-wrap:anywhere]"
+      className="grid min-w-0 gap-1 text-caption text-muted-foreground [overflow-wrap:anywhere]"
     >
-      <span className="text-sm font-medium text-foreground">{name}</span>
+      <span className="text-meta text-foreground">{name}</span>
       {status !== "ready" && (
         <span
           className={cn(
@@ -162,10 +162,10 @@ function AccountName({
       )}
       {showPlan && account.plan && <span>{account.plan}</span>}
       {readings ? (
-        <span>
-          {gt`${{ count: readings.length }} machines`} ·{" "}
-          {gt`Latest from ${{ machine: ledgerSourceLabel(readings[0]!.label) }}`}
-        </span>
+        <>
+          <span>{gt`${{ count: readings.length }} machines`}</span>
+          <span>{gt`Latest from ${{ machine: ledgerSourceLabel(readings[0]!.label) }}`}</span>
+        </>
       ) : showMachine ? (
         <span>
           {ledgerSourceLabel(account.environments[0]?.label ?? account.sourceLabel ?? "")}
@@ -215,10 +215,10 @@ export function UsageLimitLedger({
       >
         <div
           role="row"
-          className="sticky top-0 z-10 col-span-full -mt-2.5 grid grid-cols-subgrid items-center border-b border-border/70 bg-background py-2.5 text-xs font-medium text-muted-foreground"
+          className="sticky top-0 z-10 col-span-full -mt-2.5 grid grid-cols-subgrid items-center border-b border-divider surface-card-fill py-2.5 text-caption text-muted-foreground"
         >
           <div role="columnheader">
-            <h2 className="flex items-center gap-2 text-base font-semibold text-foreground">
+            <h2 className="flex items-center gap-2 text-label text-foreground">
               <ProviderInstanceIcon
                 driverKind={pool.driver}
                 displayName={label}
@@ -250,7 +250,7 @@ export function UsageLimitLedger({
             <div
               key={account.key}
               role="row"
-              className="col-span-full grid grid-cols-subgrid items-start gap-y-3 border-b border-border/70 py-3 last:border-b-0"
+              className="col-span-full grid grid-cols-subgrid items-start gap-y-3 border-b border-divider py-3 last:border-b-0"
             >
               <AccountName row={row} name={name} showPlan={showPlan} showMachine={showMachine} />
               {fields.map(({ window, label, index }) => (
@@ -265,13 +265,16 @@ export function UsageLimitLedger({
                 />
               ))}
               {credits && (
-                <div role="cell" className="min-w-0 text-xs text-muted-foreground empty:hidden">
+                <div
+                  role="cell"
+                  className="min-w-0 text-caption text-muted-foreground empty:hidden"
+                >
                   {banked?.availableCount && account.redeem ? (
                     <>
                       <span className="@2xl/ledger:hidden">{gt`Reset credits`}</span>
                       <ResetCredits
                         key={JSON.stringify(account.redeem)}
-                        ledgerLabel={`${name} · ${ledgerSourceLabel(account.redeem.label)}`}
+                        ledgerLabel={`${name}, ${ledgerSourceLabel(account.redeem.label)}`}
                         environmentId={account.redeem.environmentId}
                         input={account.redeem.input}
                         credits={banked}
@@ -279,8 +282,9 @@ export function UsageLimitLedger({
                       />
                     </>
                   ) : banked?.availableCount ? (
-                    <span>
-                      {gt`Reset credits`} · {banked.availableCount}
+                    <span className="flex gap-x-1.5">
+                      <span>{gt`Reset credits`}</span>
+                      <span className="tabular-nums">{banked.availableCount}</span>
                     </span>
                   ) : null}
                 </div>
@@ -291,7 +295,10 @@ export function UsageLimitLedger({
       </div>
       {fields.map(({ description, window }) =>
         description ? (
-          <p key={`${window.kind}:${window.id}`} className="pb-2 text-xs text-muted-foreground">
+          <p
+            key={`${window.kind}:${window.id}`}
+            className="pb-2 text-caption text-muted-foreground"
+          >
             {description}
           </p>
         ) : null,

@@ -1838,7 +1838,6 @@ function ThreadDetailBody(
                           }
                         : undefined
                     }
-                    pendingHandoff={props.pendingHandoff}
                     statusLines={statusLines}
                     footer={
                       props.missingWorkspace ? (

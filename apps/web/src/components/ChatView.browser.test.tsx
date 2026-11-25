@@ -318,13 +318,12 @@ it("a first New worktree send reaches launch while Git status is pending", async
   await userEvent.keyboard("{Enter}");
   await vi.waitFor(() => expect(launch.calls).toHaveLength(1));
   expect(launch.calls[0]?.workspaceStrategy).toEqual({ type: "worktree" });
-  const projectCheck = page.getByText("Check project and base branch", { exact: true }).first();
-  await expect.element(projectCheck).toBeVisible();
   const setup = page.getByRole("region", { name: "Worktree setup" });
-  await expect.element(setup.getByText("Check out files")).toBeVisible();
-  await expect.element(setup.getByText("Start agent")).toBeVisible();
-  await userEvent.click(setup.getByRole("button", { name: "Details" }));
-  await expect.element(setup.getByText("Project", { exact: true })).toBeVisible();
+  const projectCheck = setup.getByText("Checking project and base branch", { exact: true }).first();
+  await expect.element(projectCheck).toBeVisible();
+  // The check runs in the client before the server owns a setup, so there is nothing to cancel.
+  expect(page.getByRole("button", { name: "Cancel" }).elements()).toHaveLength(0);
+  expect(page.getByRole("button", { name: "Work locally" }).elements()).toHaveLength(0);
   launch.release();
   await expect.element(projectCheck).not.toBeInTheDocument();
   await expect.element(editor).toHaveTextContent("Start without waiting for status");

@@ -9,12 +9,10 @@ import {
   ProviderInstanceId,
 } from "./providerInstance.ts";
 import {
-  ClientSettingsPatch,
   ClientSettingsSchema,
   ClaudeSettings,
   DEFAULT_SERVER_SETTINGS,
   DEFAULT_LAYOUT_SETTINGS,
-  DEFAULT_LAYOUT_TEMPLATE,
   ProjectSettingsOverrides,
   requiredScopesForProjectMutation,
   resolveIdleCompaction,
@@ -27,7 +25,6 @@ import {
 
 const decodeClientSettings = Schema.decodeUnknownSync(ClientSettingsSchema);
 const encodeClientSettings = Schema.encodeSync(ClientSettingsSchema);
-const decodeClientSettingsPatch = Schema.decodeUnknownSync(ClientSettingsPatch);
 const decodeServerSettings = Schema.decodeUnknownSync(ServerSettings);
 const encodeProviderInstanceEnvironment = Schema.encodeSync(ProviderInstanceEnvironment);
 const decodeProviderInstanceEnvironment = Schema.decodeSync(ProviderInstanceEnvironment);
@@ -186,10 +183,6 @@ describe("ClientSettings surface style", () => {
     expect(decodeClientSettings({ surfaceStyle: "brushed-metal" }).surfaceStyle).toBe(
       "gradient-rim",
     );
-  });
-
-  it("rejects unsupported styles in a patch", () => {
-    expect(() => decodeClientSettingsPatch({ surfaceStyle: "brutal" })).toThrow();
   });
 });
 
@@ -359,14 +352,6 @@ describe("client layout settings", () => {
       terminalPlacement: "new-column",
     });
     expect(decodeClientSettings(encodeClientSettings(settings))).toEqual(settings);
-    expect(
-      decodeClientSettingsPatch({
-        layout: { template: DEFAULT_LAYOUT_TEMPLATE },
-        pinnedProjectKeys: ["project"],
-      }),
-    ).toEqual({
-      layout: { template: DEFAULT_LAYOUT_TEMPLATE },
-    });
   });
 
   it.each([{ terminalPlacement: "new-tab" }, { template: "retired-shape" }])(

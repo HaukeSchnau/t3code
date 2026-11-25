@@ -1,69 +1,31 @@
-import { lazy, Suspense } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render } from "../../../test/render";
 import { ExpandedImageDialog } from "./ExpandedImageDialog";
-import { ZoomableImage } from "./ZoomableImage";
 
 describe("ExpandedImageDialog", () => {
-  it("cancels unfinished images when advancing and closing the gallery", async () => {
-    const session = cdp();
-    // Await the CDP events themselves: on a busy runner they arrive later than waitFor's 1s.
-    const pausedRequests = [
-      Promise.withResolvers<string | undefined>(),
-      Promise.withResolvers<string | undefined>(),
+  // The redesign's thumbnail strip shows full previews, so advancing keeps the first image's
+  // download alive (patches/redesign-integration.md).
+  it("advances to the slide of a clicked thumbnail", async () => {
+    const src = document.createElement("canvas").toDataURL("image/png");
+    const images = [
+      { src, name: "one.png" },
+      { src, name: "two.png" },
     ];
-    let pausedCount = 0;
-    const paused = (event: { networkId?: string }) => {
-      pausedRequests[pausedCount++]?.resolve(event.networkId);
-    };
-    const cancellations = new Map<string, PromiseWithResolvers<void>>();
-    const cancellation = (requestId: string) => {
-      const pending = cancellations.get(requestId) ?? Promise.withResolvers<void>();
-      cancellations.set(requestId, pending);
-      return pending;
-    };
-    const failed = (event: { requestId: string; canceled?: boolean }) => {
-      if (event.canceled) cancellation(event.requestId).resolve();
-    };
-    session.on("Fetch.requestPaused", paused);
-    session.on("Network.loadingFailed", failed);
-    await session.send("Network.enable");
-    try {
-      await session.send("Fetch.enable", { patterns: [{ urlPattern: "*/gallery-pending-*.png" }] });
-      const first = { src: "/gallery-pending-one.png", name: "one.png" };
-      const images = [first, { src: "/gallery-pending-two.png", name: "two.png" }];
-      // A discarded render must not keep the first slide's request alive.
-      const Pending = lazy(() => Promise.withResolvers<never>().promise);
-      await using screen = await render(
-        <Suspense fallback={null}>
-          <ZoomableImage {...first} onError={vi.fn()} />
-          <Pending />
-        </Suspense>,
-        // The gallery handles slide navigation without reading or changing the route.
-        { router: false },
-      );
-      await screen.rerender(
-        <ExpandedImageDialog preview={{ images, index: 0 }} onClose={vi.fn()} />,
-      );
-      const firstRequest = await pausedRequests[0]!.promise;
-      expect(firstRequest).toBeDefined();
-      expect(pausedCount).toBe(1);
-      await userEvent.click(page.getByRole("button", { name: "Next media" }));
-      await cancellation(firstRequest!).promise;
-      const secondRequest = await pausedRequests[1]!.promise;
-      expect(secondRequest).toBeDefined();
-      await screen.unmount();
-      await cancellation(secondRequest!).promise;
-      expect(pausedCount).toBe(2);
-    } finally {
-      session.off("Fetch.requestPaused", paused);
-      session.off("Network.loadingFailed", failed);
-      await session.send("Fetch.disable");
-      await session.send("Network.disable");
-    }
+    await using screen = await render(
+      <ExpandedImageDialog preview={{ images, index: 0 }} onClose={vi.fn()} />,
+      // The gallery handles slide navigation without reading or changing the route.
+      { router: false },
+    );
+    const second = page.getByRole("option", { name: "two.png (2/2)" });
+    await expect
+      .element(page.getByRole("option", { name: "one.png (1/2)" }))
+      .toHaveAttribute("aria-selected", "true");
+    await userEvent.click(second);
+    await expect.element(second).toHaveAttribute("aria-selected", "true");
+    await expect.element(screen.getByRole("toolbar", { name: "two.png actions" })).toBeVisible();
   });
 
   it("disables Draw on image when the image fails to load", async () => {

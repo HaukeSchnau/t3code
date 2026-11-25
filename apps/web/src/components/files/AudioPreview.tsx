@@ -421,25 +421,20 @@ function AudioChip(props: AudioPreviewProps) {
         dir="ltr"
         onMouseDown={remove ? (event) => event.stopPropagation() : undefined}
         className={cn(
-          "inline-flex max-w-full items-center gap-2.5 rounded-full align-middle font-medium select-none",
+          "inline-flex max-w-full items-center gap-2.5 rounded-full align-middle text-caption tabular-nums select-none",
           bubble
-            ? "w-60 bg-message-action py-2 pr-4 pl-2 text-message-action-foreground"
+            ? "w-60 bg-message-action py-2 pr-4 pl-2 text-primary-foreground"
             : remove
-              ? "mx-1 w-60 bg-info/10 py-1 pr-1.5 pl-1 text-info-foreground"
+              ? "mx-1 w-60 surface-tint py-1 pr-1.5 pl-1 text-info-foreground"
               : "w-full min-w-48 max-w-72 text-info-foreground",
         )}
       >
         {player}
-        <button
-          type="button"
+        <Button
+          size="icon-sm-pill"
+          variant={bubble ? "secondary" : "default"}
           disabled={loading}
           onClick={toggle}
-          className={cn(
-            "flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full transition-transform active:scale-90 disabled:cursor-default",
-            bubble
-              ? "bg-message-action-foreground text-message-action"
-              : "bg-message-action text-message-action-foreground",
-          )}
           aria-label={
             props.failed
               ? gt`Audio unavailable. Open the file or retry playback.`
@@ -456,8 +451,8 @@ function AudioChip(props: AudioPreviewProps) {
             )}
             aria-hidden
           />
-        </button>
-        <span className="relative flex h-8 min-w-0 flex-1 items-center justify-between rounded-sm has-focus-visible:outline-2">
+        </Button>
+        <span className="relative flex h-8 min-w-0 flex-1 items-center justify-between rounded-control has-focus-visible:outline-2">
           {waveformBars.map((id, i) => (
             <span
               key={id}
@@ -492,19 +487,20 @@ function AudioChip(props: AudioPreviewProps) {
           }}
           disabled={!open}
           aria-label={gt`Audio preview`}
-          className="shrink-0 cursor-pointer rounded-sm text-xs tabular-nums"
+          className="shrink-0 cursor-pointer"
         >
           {props.failed ? gt`Unavailable` : audioTime(Math.max(1, Math.round(total - position)))}
         </button>
         {remove && (
-          <button
-            type="button"
+          <Button
+            variant="ghost"
+            size="icon-xs-pill"
             aria-label={gt`Discard recording`}
-            className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full hover:bg-info/15"
+            className="shrink-0"
             onClick={remove}
           >
             <XIcon className="size-4" />
-          </button>
+          </Button>
         )}
       </span>
     );
