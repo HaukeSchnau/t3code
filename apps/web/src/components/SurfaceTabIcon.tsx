@@ -21,6 +21,7 @@ import { surfaceTabTitle } from "../layout/surfaceTabLabels";
 import {
   FileDiff,
   Files,
+  FileText,
   Globe2,
   MessagesSquare,
   Smartphone,
@@ -145,6 +146,10 @@ export function SurfaceIcon({
           theme={theme}
           className="size-3.5"
         />
+      );
+    case "artifact":
+      return (
+        <FileText className="size-3.5 shrink-0 group-data-[active-tab=true]/tab:text-foreground" />
       );
     case "terminal":
       return (
