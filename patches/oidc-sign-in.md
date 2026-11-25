@@ -65,8 +65,8 @@ user. Upstream closed OIDC as not planned (pingdotgg/t3code#12278).
 - `apps/server/src/auth/EnvironmentAuth.ts`: the `renewable` check in the bootstrap exchange.
 - `packages/contracts/src/ipc.ts` (`DesktopBridge.signInWithOidc`), `apps/desktop/src/preload.ts`
   and `apps/desktop/src/ipc/DesktopIpcHandlers.ts`.
-- Web: `PairingRouteSurface.tsx`, `AddEnvironmentDialog.tsx`, `routes/__root.tsx`,
-  `routes/pair.tsx`. Mobile: `ConnectionsNewRouteScreen.tsx`.
+- Web: `PairingRouteSurface.tsx` (mounts `auth/OidcSignInButton.tsx`), `AddEnvironmentDialog.tsx`,
+  `routes/__root.tsx`, `routes/pair.tsx`. Mobile: `ConnectionsNewRouteScreen.tsx`.
 
 ## Removal
 
