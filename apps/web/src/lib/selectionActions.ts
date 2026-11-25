@@ -222,21 +222,27 @@ export function observeSelectionActions({
   view.addEventListener("blur", dismiss);
   view.addEventListener("resize", dismiss);
 
+  const editorSelectionChanged = () => {
+    if (isActionTarget(document.activeElement)) return;
+    if (pointerDown || gestureActive) {
+      onDismiss("cancel");
+    } else if (!dismissed && timer === null && frame === null) {
+      schedule(0);
+    }
+  };
+
   return {
     get pending() {
       return timer !== null || frame !== null;
     },
     cancel,
     selectionChanged() {
-      if (isActionTarget(document.activeElement)) return;
       // A caret (typing elsewhere) shows nothing, and with no actions open there is nothing to dismiss.
       if (getActionElement && !getActionElement() && document.getSelection()?.isCollapsed) return;
-      if (pointerDown || gestureActive) {
-        onDismiss("cancel");
-      } else if (!dismissed && timer === null && frame === null) {
-        schedule(0);
-      }
+      editorSelectionChanged();
     },
+    /** For an editor that draws its own selection, so the document's stays collapsed. */
+    editorSelectionChanged,
     dispose() {
       cancel();
       document.removeEventListener("pointerdown", onPointerDown, true);

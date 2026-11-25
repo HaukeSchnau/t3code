@@ -455,7 +455,9 @@ export const ConversationThreadsNodesPullRequestReviewThread = Schema.Struct({
   /** The side of the diff on which this thread was placed. */
   diffSide: GraphQL.enumLiterals(Shared.DiffSide.literals),
   /** A list of pull request comments associated with the thread. */
-  comments: ConversationThreadsNodesCommentsPullRequestReviewCommentConnection
+  comments: ConversationThreadsNodesCommentsPullRequestReviewCommentConnection,
+  /** A list of pull request comments associated with the thread. */
+  firstComment: FirstCommentPullRequestReviewCommentConnection
 })
 export interface ConversationThreadsNodesPullRequestReviewThread extends Schema.Struct.Type<typeof ConversationThreadsNodesPullRequestReviewThread.fields> {}
 
@@ -1068,7 +1070,7 @@ export const PullRequestConversation = GraphQL.query("PullRequestConversation", 
     ],
     fragments: [
       { name: "PullRequestConversationFields", body: ["on PullRequest{comments(first:100 after:$", "commentsAfter", ")@include(if:$", "withComments", "){pageInfo{hasNextPage endCursor}nodes{id author{__typename login}body createdAt lastEditedAt url isMinimized}}reviewThreads(first:100 after:$", "threadsAfter", ")@include(if:$", "withThreads", "){...ConversationThreads}reviewDismissals:timelineItems(itemTypes:[REVIEW_DISMISSED_EVENT]first:100 after:$", "dismissalsAfter", ")@include(if:$", "withDismissals", "){pageInfo{hasNextPage endCursor}nodes{__typename...on ReviewDismissedEvent{dismissalMessage review{id}}}}}"] },
-      { name: "ConversationThreads", body: ["on PullRequestReviewThreadConnection{pageInfo{hasNextPage endCursor}nodes{id isResolved isOutdated path line diffSide comments(first:10){totalCount pageInfo{hasNextPage endCursor}nodes{...ConversationComment}}}}"] },
+      { name: "ConversationThreads", body: ["on PullRequestReviewThreadConnection{pageInfo{hasNextPage endCursor}nodes{id isResolved isOutdated path line diffSide comments(first:10){totalCount pageInfo{hasNextPage endCursor}nodes{...ConversationComment}}firstComment:comments(first:1){nodes{diffHunk}}}}"] },
       { name: "ConversationComment", body: ["on PullRequestReviewComment{id author{__typename login}body createdAt lastEditedAt url isMinimized}"] }
     ]
   },
@@ -1159,7 +1161,7 @@ export const PullRequestConversationLegacy = GraphQL.query("PullRequestConversat
     ],
     fragments: [
       { name: "PullRequestConversationFields", body: ["on PullRequest{comments(first:100 after:$", "commentsAfter", ")@include(if:$", "withComments", "){pageInfo{hasNextPage endCursor}nodes{id author{__typename login}body createdAt lastEditedAt url isMinimized}}reviewThreads(first:100 after:$", "threadsAfter", ")@include(if:$", "withThreads", "){...ConversationThreads}reviewDismissals:timelineItems(itemTypes:[REVIEW_DISMISSED_EVENT]first:100 after:$", "dismissalsAfter", ")@include(if:$", "withDismissals", "){pageInfo{hasNextPage endCursor}nodes{__typename...on ReviewDismissedEvent{dismissalMessage review{id}}}}}"] },
-      { name: "ConversationThreads", body: ["on PullRequestReviewThreadConnection{pageInfo{hasNextPage endCursor}nodes{id isResolved isOutdated path line diffSide comments(first:10){totalCount pageInfo{hasNextPage endCursor}nodes{...ConversationComment}}}}"] },
+      { name: "ConversationThreads", body: ["on PullRequestReviewThreadConnection{pageInfo{hasNextPage endCursor}nodes{id isResolved isOutdated path line diffSide comments(first:10){totalCount pageInfo{hasNextPage endCursor}nodes{...ConversationComment}}firstComment:comments(first:1){nodes{diffHunk}}}}"] },
       { name: "ConversationComment", body: ["on PullRequestReviewComment{id author{__typename login}body createdAt lastEditedAt url isMinimized}"] }
     ]
   },

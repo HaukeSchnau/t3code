@@ -180,7 +180,6 @@ export function ThreadWorldPanelContent(props: {
 
   return (
     <ThreadDetailsSection
-      headingId="thread-details-world-heading"
       title={
         world.slug !== undefined
           ? gt({ context: "a collaborative Task World directory" })`Task World`

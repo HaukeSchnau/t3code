@@ -272,7 +272,6 @@
     "apps/web/src/components/ProjectMonogram.tsx": 1,
     "apps/web/src/components/QuitHoldOverlay.tsx": 1,
     "apps/web/src/components/RightPanelTabs.tsx": 1,
-    "apps/web/src/components/SlowRpcRequestToastCoordinator.tsx": 1,
     "apps/web/src/components/SourceControlAppAccessNotice.tsx": 1,
     "apps/web/src/components/SurfaceTabIcon.tsx": 1,
     "apps/web/src/components/ThreadStatusIndicators.tsx": 3,
@@ -490,7 +489,6 @@
     "apps/web/src/components/ui/toggle.tsx": 2,
     "apps/web/src/components/ui/wizard.tsx": 6,
     "apps/web/src/components/usage/UsageLimits.tsx": 1,
-    "apps/web/src/components/usage/UsageLimitsPooled.tsx": 12,
     "apps/web/src/components/usage/UsagePage.tsx": 4,
     "apps/web/src/components/usage/UsagePriceOverrides.tsx": 1,
     "apps/web/src/components/usage/UsageProviderChart.tsx": 2,
@@ -645,7 +643,6 @@
     "apps/web/src/components/sidebar/SidebarProviderUpdatePill.tsx": 1,
     "apps/web/src/components/sidebar/SidebarThreadRow.tsx": 10,
     "apps/web/src/components/sidebar/SidebarUpdateReleaseNotes.tsx": 3,
-    "apps/web/src/components/usage/UsageLimitsPooled.tsx": 23,
     "apps/web/src/components/usage/UsagePage.tsx": 28,
     "apps/web/src/components/usage/UsagePriceOverrides.tsx": 7,
     "apps/web/src/components/usage/UsageProviderChart.tsx": 3,
@@ -707,7 +704,6 @@
     "apps/web/src/components/settings/ThemeSettings.tsx": 5,
     "apps/web/src/components/sidebar/SidebarProviderUpdatePill.tsx": 2,
     "apps/web/src/components/sidebar/SidebarThreadRow.tsx": 9,
-    "apps/web/src/components/sidebar/SidebarUpdateReleaseNotes.tsx": 1,
-    "apps/web/src/components/usage/UsageLimitsPooled.tsx": 1
+    "apps/web/src/components/sidebar/SidebarUpdateReleaseNotes.tsx": 1
   }
 }

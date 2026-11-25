@@ -273,7 +273,7 @@ export function TriageCard(props: {
                     key={option.value ?? option.label}
                     className="w-full justify-start"
                     size="multiline"
-                    variant="outline"
+                    variant="secondary"
                     disabled={sending}
                     onClick={() => pickOption(option.value ?? option.label)}
                   >
@@ -324,12 +324,12 @@ export function TriageCard(props: {
       <footer className="shrink-0 border-t px-5 py-3">
         <div className="mx-auto flex w-full max-w-3xl flex-col gap-2">
           {target?.kind === "ended" ? (
-            <p className="text-muted-foreground text-xs">
+            <p className="text-meta text-muted-foreground">
               {gt`The question this answer was for has ended. Clear it to reply to what waits now.`}
             </p>
           ) : null}
           {target !== null && earlierAsk !== null ? (
-            <p className="text-muted-foreground text-xs">
+            <p className="text-meta text-muted-foreground">
               {gt`Your reply answers an earlier ask: ${{ ask: earlierAsk.text }}`}
             </p>
           ) : null}

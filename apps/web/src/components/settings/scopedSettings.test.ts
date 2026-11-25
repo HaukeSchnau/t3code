@@ -875,7 +875,7 @@ describe("project overrides at environment scope", () => {
     connection: { phase: "connected" as const },
     serverConfig: {
       settings: { ...DEFAULT_SERVER_SETTINGS, projectSettingsOverrides: overrides },
-      environment: { capabilities: { projectSettingsOverrides: true } },
+      environment: { serverVersion: "999.0.0", capabilities: { projectSettingsOverrides: true } },
     },
   });
 });

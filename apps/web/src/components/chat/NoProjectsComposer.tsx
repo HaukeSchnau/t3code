@@ -41,6 +41,7 @@ const EMPTY_ENTRIES = [] as const;
 const EMPTY_PROMPT_HISTORY = () => ({ entries: EMPTY_ENTRIES, earlier: null });
 const noop = () => {};
 const nothingQueued = () => false;
+const scrollsNothing = () => false;
 // This page opens no terminal, preview or side pane, so only focus decides how Enter resolves.
 const getNoProjectsShortcutContext = (eventTarget: EventTarget | null): ShortcutMatchContext => ({
   terminalFocus: false,
@@ -234,7 +235,7 @@ export function NoProjectsComposer({
           composerImagesRef={composerImagesRef}
           composerFilesRef={composerFilesRef}
           composerTerminalContextsRef={composerTerminalContextsRef}
-          onPageScrollKeyDown={noop}
+          onPageScrollKeyDown={scrollsNothing}
           onPageScrollKeyUp={noop}
           onPageScrollRelease={noop}
           editingQueuedAttachments={null}
