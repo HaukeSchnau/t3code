@@ -6,7 +6,7 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { useGT } from "gt-react";
-import { ListTodoIcon, MessagesSquareIcon, QuoteIcon, Volume2Icon } from "lucide-react";
+import { MessagesSquareIcon, QuoteIcon, Volume2Icon } from "lucide-react";
 import {
   type MouseEvent,
   use,
@@ -30,8 +30,8 @@ import {
   resolveSelectionToolbarPosition,
   type SelectionPoint,
 } from "~/lib/selectionActions";
-import { followUpEnvironment, followUpHomeOfAtom } from "~/state/followUps";
-import { QuoteFollowUpDialog } from "../followUps/QuoteFollowUpDialog";
+import { QuoteFollowUpButton, useQuoteFollowUp } from "../followUps/QuoteFollowUpAction";
+import { canReplyToSelection, InlineSelectionReplyButton } from "./AssistantInlineReplies";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { Button } from "../ui/button";
@@ -68,17 +68,11 @@ export function AssistantSelectionToolbar({
     >;
     sourceAnchor: AssistantCitationSourceAnchor;
   } | null>(null);
-  const [followUpQuote, setFollowUpQuote] = useState<{
-    threadRef: ScopedThreadRef;
-    messageId: MessageId;
-    quote: string;
-  } | null>(null);
   const toolbarRef = useRef<HTMLDivElement>(null);
   const citeButtonRef = useRef<HTMLButtonElement>(null);
   const actionsRef = useRef<ReturnType<typeof observeSelectionActions> | null>(null);
   const backgroundThread = use(BackgroundThreadContext);
-  const followUpHome = useAtomValue(followUpHomeOfAtom(threadRef.environmentId));
-  const canSaveFollowUp = useAtomValue(followUpEnvironment.save.permissionAtom(followUpHome));
+  const followUp = useQuoteFollowUp(threadRef);
   const hiddenThread = use(HiddenThreadContext);
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const gt = useGT();
@@ -247,15 +241,7 @@ export function AssistantSelectionToolbar({
     };
   }, [hiddenThread, threadRef, view, viewport]);
 
-  const followUpDialog = followUpQuote ? (
-    <QuoteFollowUpDialog
-      threadRef={followUpQuote.threadRef}
-      messageId={followUpQuote.messageId}
-      quote={followUpQuote.quote}
-      onClose={() => setFollowUpQuote((current) => (current === followUpQuote ? null : current))}
-    />
-  ) : null;
-  if (!selection || hiddenThread) return followUpDialog;
+  if (!selection || hiddenThread) return followUp.dialog;
   const tooLong = selection.citation.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH;
   const dismiss = () => {
     actionsRef.current?.cancel();
@@ -286,19 +272,11 @@ export function AssistantSelectionToolbar({
   };
   const { messageId } = selection.citation;
   const readable = readFromHere?.canRead(messageId) === true;
-  if (!onCite && !onAskInSideChat && !readable && !canSaveFollowUp) return followUpDialog;
+  const forkActions = followUp.canSave || canReplyToSelection(selection.sourceAnchor.range);
+  if (!onCite && !onAskInSideChat && !readable && !forkActions) return followUp.dialog;
   const read = () => {
     const { range } = selection.sourceAnchor;
     readFromHere?.read(messageId, range.startContainer, range.startOffset);
-    view.getSelection()?.removeAllRanges();
-    dismiss();
-  };
-  const followUp = () => {
-    setFollowUpQuote({
-      threadRef,
-      messageId,
-      quote: selection.citation.text.trim(),
-    });
     view.getSelection()?.removeAllRanges();
     dismiss();
   };
@@ -309,7 +287,7 @@ export function AssistantSelectionToolbar({
       dismiss();
     }
   };
-  if (!onAskInSideChat && !readable && !canSaveFollowUp && onCite) {
+  if (!onAskInSideChat && !readable && !forkActions && onCite) {
     return createPortal(
       <div ref={toolbarRef} className="fixed z-50">
         <Button
@@ -387,25 +365,15 @@ export function AssistantSelectionToolbar({
               {gt`Read from here`}
             </Button>
           ) : null}
-          {canSaveFollowUp && (onCite || onAskInSideChat || readable) ? (
+          {forkActions && (onCite || onAskInSideChat || readable) ? (
             <span aria-hidden="true" className="h-4 w-px shrink-0 bg-divider" />
           ) : null}
-          {canSaveFollowUp ? (
-            <Button
-              type="button"
-              variant="ghost"
-              size="xs"
-              aria-label={gt`Save selection as a follow-up`}
-              onClick={followUp}
-            >
-              <ListTodoIcon aria-hidden="true" className="size-3.5" />
-              {gt({ context: "button that saves the selected text for later" })`Follow-up`}
-            </Button>
-          ) : null}
+          <InlineSelectionReplyButton range={selection.sourceAnchor.range} onDone={dismiss} />
+          <QuoteFollowUpButton followUp={followUp} citation={selection.citation} onDone={dismiss} />
         </div>,
         portalContainer ?? document.body,
       )}
-      {followUpDialog}
+      {followUp.dialog}
     </>
   );
 }
