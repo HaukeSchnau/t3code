@@ -10236,6 +10236,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           dispatchMode: { type: "start_immediately" },
           restartContinuationOfRunId: cut.id,
         });
+        // Queue lanes interleave by request time and a tie goes to the wake, so the wake arrives later.
+        yield* TestClock.adjust("1 second");
         yield* orchestrator.dispatch({
           type: "message.dispatch",
           createdBy: "agent",
