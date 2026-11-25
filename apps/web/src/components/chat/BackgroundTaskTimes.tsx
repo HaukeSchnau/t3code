@@ -15,14 +15,19 @@ export function BackgroundTaskTimes({
   const m = useMessages();
   const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
   const now = Date.parse(`${useNowMinute()}:00Z`);
-  const parts = [
-    task.startedAt === undefined
-      ? null
-      : gt`Since ${{ time: formatDayAwareTimestamp(task.startedAt, timestampFormat, now, undefined, m) }}`,
-    task.expectedBy === undefined
-      ? null
-      : gt`expected by ${{ time: formatUpcomingTimestamp(task.expectedBy, timestampFormat, now, undefined, m) }}`,
-  ].filter((part) => part !== null);
-  if (parts.length === 0) return null;
-  return <p className="text-xs text-muted-foreground">{parts.join(" · ")}</p>;
+  if (task.startedAt === undefined && task.expectedBy === undefined) return null;
+  return (
+    <p className="flex flex-wrap gap-x-3 text-meta text-muted-foreground">
+      {task.startedAt === undefined ? null : (
+        <span>
+          {gt`Since ${{ time: formatDayAwareTimestamp(task.startedAt, timestampFormat, now, undefined, m) }}`}
+        </span>
+      )}
+      {task.expectedBy === undefined ? null : (
+        <span>
+          {gt`Expected by ${{ time: formatUpcomingTimestamp(task.expectedBy, timestampFormat, now, undefined, m) }}`}
+        </span>
+      )}
+    </p>
+  );
 }
