@@ -1,4 +1,11 @@
-import { ArrowLeftIcon, ChartNoAxesColumnIcon, SettingsIcon, WorkflowIcon } from "lucide-react";
+import {
+  AppWindowIcon,
+  ArrowLeftIcon,
+  ChartNoAxesColumnIcon,
+  ListTodoIcon,
+  SettingsIcon,
+  WorkflowIcon,
+} from "lucide-react";
 import type { PointerEvent as ReactPointerEvent, ReactNode } from "react";
 import { T, useGT } from "gt-react";
 import { memo } from "react";
@@ -280,6 +287,16 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
               />
             ) : null}
             <SidebarUtilityItem
+              icon={<ListTodoIcon className="size-4" />}
+              label={gt`Follow-ups`}
+              onClick={handleFollowUpsClick}
+            />
+            <SidebarUtilityItem
+              icon={<AppWindowIcon className="size-4" />}
+              label={gt({ context: "sidebar link to the list of pages agents published" })`Pages`}
+              onClick={handlePagesClick}
+            />
+            <SidebarUtilityItem
               icon={<ChartNoAxesColumnIcon className="size-4" />}
               label={gt`Usage`}
               onClick={handleUsageClick}
@@ -287,6 +304,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
           </div>
         </SidebarMenuItem>
       )}
+      {isOnUtilityPage ? null : <SidebarEnvironmentModeMenu />}
       <SidebarThreadUndoNotice />
       <SidebarUpdatePill />
     </SidebarMenu>
