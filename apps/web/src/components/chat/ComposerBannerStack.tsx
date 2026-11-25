@@ -125,7 +125,7 @@ function textElementOverflows(
   });
 }
 
-function NoticeContent({ item }: { readonly item: ComposerBannerStackItem }) {
+export function NoticeContent({ item }: { readonly item: ComposerBannerStackItem }) {
   const gt = useGT();
   const titleRef = useRef<HTMLSpanElement>(null);
   const descriptionRef = useRef<HTMLSpanElement>(null);
