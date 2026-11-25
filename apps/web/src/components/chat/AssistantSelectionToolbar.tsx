@@ -1,4 +1,3 @@
-import { useAtomValue } from "@effect/atom-react";
 import {
   ASSISTANT_CITATION_MAX_TEXT_LENGTH,
   MessageId,
@@ -6,7 +5,7 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { useGT } from "gt-react";
-import { ListTodoIcon, QuoteIcon } from "lucide-react";
+import { QuoteIcon } from "lucide-react";
 import { use, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -19,8 +18,8 @@ import {
   resolveSelectionActionPosition,
   type SelectionActionPoint,
 } from "~/lib/selectionActions";
-import { followUpEnvironment, followUpHomeOfAtom } from "~/state/followUps";
-import { QuoteFollowUpDialog } from "../followUps/QuoteFollowUpDialog";
+import { QuoteFollowUpButton, useQuoteFollowUp } from "../followUps/QuoteFollowUpAction";
+import { InlineSelectionReplyButton } from "./AssistantInlineReplies";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { Button } from "../ui/button";
 import { BackgroundThreadContext } from "./backgroundThread";
@@ -53,16 +52,10 @@ export function AssistantSelectionToolbar({
     position: SelectionActionPoint;
     sourceAnchor: AssistantCitationSourceAnchor;
   } | null>(null);
-  const [followUpQuote, setFollowUpQuote] = useState<{
-    threadRef: ScopedThreadRef;
-    messageId: MessageId;
-    quote: string;
-  } | null>(null);
   const toolbarRef = useRef<HTMLDivElement>(null);
   const actionsRef = useRef<ReturnType<typeof observeSelectionActions> | null>(null);
   const backgroundThread = use(BackgroundThreadContext);
-  const followUpHome = useAtomValue(followUpHomeOfAtom(threadRef.environmentId));
-  const canSaveFollowUp = useAtomValue(followUpEnvironment.save.permissionAtom(followUpHome));
+  const followUp = useQuoteFollowUp(threadRef);
   const gt = useGT();
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the toolbar DOM node and clamps its position inside the window before paint
@@ -230,24 +223,7 @@ export function AssistantSelectionToolbar({
     };
   }, [citable, citeStable]);
 
-  const followUpDialog = followUpQuote ? (
-    <QuoteFollowUpDialog
-      threadRef={followUpQuote.threadRef}
-      messageId={followUpQuote.messageId}
-      quote={followUpQuote.quote}
-      onClose={() => setFollowUpQuote((current) => (current === followUpQuote ? null : current))}
-    />
-  ) : null;
-  if (!selection) return followUpDialog;
-  const followUp = () => {
-    setFollowUpQuote({
-      threadRef,
-      messageId: selection.citation.messageId,
-      quote: selection.citation.text.trim(),
-    });
-    window.getSelection()?.removeAllRanges();
-    dismiss();
-  };
+  if (!selection) return followUp.dialog;
   return (
     <>
       {createPortal(
@@ -281,22 +257,12 @@ export function AssistantSelectionToolbar({
               ? gt`Shorten selection`
               : gt({ context: "verb, button that quotes the selected text" })`Cite`}
           </Button>
-          {canSaveFollowUp ? (
-            <Button
-              type="button"
-              size="xs"
-              variant="floating"
-              aria-label={gt`Save selection as a follow-up`}
-              onClick={followUp}
-            >
-              <ListTodoIcon aria-hidden="true" className="size-3.5" />
-              {gt({ context: "button that saves the selected text for later" })`Follow-up`}
-            </Button>
-          ) : null}
+          <InlineSelectionReplyButton range={selection.sourceAnchor.range} onDone={dismiss} />
+          <QuoteFollowUpButton followUp={followUp} citation={selection.citation} onDone={dismiss} />
         </div>,
         document.body,
       )}
-      {followUpDialog}
+      {followUp.dialog}
     </>
   );
 }

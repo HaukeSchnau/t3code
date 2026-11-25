@@ -48,7 +48,7 @@ export function QuoteFollowUpButton({
   if (!followUp.canSave) return null;
   return (
     <Button
-      variant="ghost"
+      variant="floating"
       size="xs"
       aria-label={gt`Save selection as a follow-up`}
       onClick={() => {
