@@ -27,4 +27,6 @@ upstream re-makes its patch for a new Effect version, re-make the combined file:
 
 On `redesign`, Maria's stack already runs Effect 4.2.0, whose Node spawner catches the throw and
 fails the spawn itself. That bookmark carries upstream's `@effect__platform-node-shared@4.2.0.patch`
-unchanged and no fork hunk; the next upstream sync to `main` removes the hunk and this document.
+unchanged and no fork hunk. Upstream's `NonBlockingSpawner` there fails ENOTDIR as the same typed
+`BadResource`, so `NonBlockingSpawner.test.ts` keeps upstream's plain comparison with the native
+spawner. The next upstream sync to `main` removes the hunk and this document.

@@ -1540,6 +1540,9 @@ it("a subagent tab shows its read-only bar under no header of its own", async ()
 it("/feedback with a pending reply runs as feedback and keeps the reply when the upload fails", async () => {
   // The redesign folds the composer at phone widths, which hides its editor.
   await page.viewport(1400, 900);
+  // Layer 6 keeps panes in the layout store; an earlier case can leave a second composer open.
+  useLayoutStore.getState().reset();
+  using _layout = { [Symbol.dispose]: () => useLayoutStore.getState().reset() };
   const history = threadWithHistory("feedback-reply", 1);
   const at = DateTime.makeUnsafe("2026-03-17T19:12:28.000Z");
   // Without an active provider thread, `/feedback` asks for a first message instead.

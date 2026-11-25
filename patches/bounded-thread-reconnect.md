@@ -23,6 +23,13 @@ RPC session.
   three permits. Only inputs that set `requestCompletionMarker` take a permit, because only those
   streams emit the `synchronized` item that releases it.
 
+A replaced attempt still releases its permit through the finalizer, and the thread state still
+drops a replaced attempt's unapplied items. The per-chunk release check does change timing: the
+consumer keeps pace with the stream, so a replay that arrived before a resubscribe has usually
+applied whole, marker included, before the next attempt starts. Upstream's "does not apply a
+replaced attempt's late marker without its dropped prefix" case in `state/threads-sync.test.ts`
+therefore accepts either cursor before checking the final state.
+
 ## Removal
 
 Retire this patch when upstream bounds concurrent thread catch-up and releases capacity before the

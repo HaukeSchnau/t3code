@@ -632,6 +632,7 @@ it.effect("copies the baseline of a repository whose uncommitted work a turn lef
           IdAllocator.layer,
           layerNoTrackedFolders,
           Layer.mock(CheckpointStore.CheckpointStore)({
+            isCheckpointable: () => Effect.succeed(true),
             isGitRepository: () => Effect.succeed(true),
             resolveCleanHead: () => Effect.succeed(null),
             hasCheckpointRef: () => Effect.succeed(true),

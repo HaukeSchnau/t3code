@@ -3084,8 +3084,12 @@ describe("EnvironmentThreads", () => {
       yield* Deferred.await(sent);
       yield* Queue.offer(harness.wakeups, "application-active");
       yield* awaitSubscriptionCount(harness, 2);
-      // The next attempt started before the replaced attempt's buffered marker landed.
-      expect(yield* Ref.get(harness.lastSubscribeAfterSequence)).toBe(CACHED_SNAPSHOT_SEQUENCE);
+      // Upstream starts the next attempt before the replaced attempt's buffered marker lands. The
+      // fork's catch-up admission (patches/bounded-thread-reconnect.md) adds a stage per transport
+      // chunk, so there the whole replay lands with its marker first. Neither applies a marker alone.
+      expect([CACHED_SNAPSHOT_SEQUENCE, CACHED_SNAPSHOT_SEQUENCE + replay.length - 1]).toContain(
+        yield* Ref.get(harness.lastSubscribeAfterSequence),
+      );
       yield* Queue.offerAll(harness.inputs, [
         ...replay,
         titleUpdated("Live", CACHED_SNAPSHOT_SEQUENCE + 42),
