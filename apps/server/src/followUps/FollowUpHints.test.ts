@@ -15,26 +15,10 @@ import * as FollowUps from "./FollowUps.ts";
 
 const { hintFor } = FollowUpHints;
 
-const followUp = (id: string, title: string, status: FollowUp["status"] = "open"): FollowUp => ({
+const followUp = (id: string, title: string, status: FollowUp["status"] = "open") => ({
   id: FollowUpId.make(id),
   title,
-  body: "",
   status,
-  dueAt: null,
-  condition: null,
-  tags: [],
-  links: [],
-  type: null,
-  fields: {},
-  origin: null,
-  pickedUpThread: null,
-  result: null,
-  mergedInto: null,
-  returnedAt: null,
-  createdBy: { kind: "agent", thread: null },
-  createdAt: "2026-11-12T00:00:00.000Z",
-  updatedAt: "2026-11-12T00:00:00.000Z",
-  closedAt: null,
 });
 
 const forwarder = followUp("fu-1", "Check the M2 forwarder health check");
@@ -66,7 +50,7 @@ describe("hintFor", () => {
   ] as ReadonlyArray<{
     readonly case: string;
     readonly text: string;
-    readonly candidates?: ReadonlyArray<FollowUp>;
+    readonly candidates?: ReadonlyArray<ReturnType<typeof followUp>>;
     readonly hinted: ReadonlyArray<string>;
   }>)("$case", ({ text, candidates, hinted }) => {
     const hint = hintFor(text, candidates ?? [forwarder, apiKey]);
@@ -82,7 +66,7 @@ it.effect("a home hints at the open follow-up a first message cites by id", () =
     const hints = yield* FollowUpHints.FollowUpHints;
     const cited = yield* followUps.save(
       { title: "Rotate the pasted Anthropic API key" },
-      { kind: "agent", thread: null },
+      { kind: "user", thread: null },
     );
     const hint = yield* hints.forFirstMessage(`Let's do ${cited.id} now.`);
     expect(hint).toContain(`(${cited.id})`);

@@ -154,6 +154,7 @@ import Migration0143 from "./Migrations/108_AgentFeedback.ts";
 import Migration0144 from "./Migrations/109_IssueTrackerAccounts.ts";
 import Migration0145 from "./Migrations/110_Workflows.ts";
 import Migration0146 from "./Migrations/111_SupersededRunAttemptIndex.ts";
+import Migration0147 from "./Migrations/147_FollowUpTasks.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -309,6 +310,7 @@ const migrationEntries = [
   [144, "IssueTrackerAccounts", Migration0144],
   [145, "Workflows", Migration0145],
   [146, "SupersededRunAttemptIndex", Migration0146],
+  [147, "FollowUpTasks", Migration0147],
 ] as const;
 
 export const ORCHESTRATION_V2_MIGRATION_ID = 78;

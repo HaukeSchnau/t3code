@@ -116,6 +116,8 @@ export class ServerConfig extends Context.Service<
     readonly remoteOpenHost?: string | undefined;
     /** The environment that keeps this one's follow-ups; absent when it keeps its own. */
     readonly followUpHome?: EnvironmentId | undefined;
+    /** A JSON file with the map of machines and services that follow-ups touch. */
+    readonly followUpMapPath?: string | undefined;
   }
 >()("t3/config/ServerConfig") {
   static readonly layerTest = (

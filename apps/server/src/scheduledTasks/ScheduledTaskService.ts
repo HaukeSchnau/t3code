@@ -1993,16 +1993,23 @@ export const layer = Layer.effect(
     ) {
       // Check the current binding in the transaction: an automation may have
       // been unbound or moved since thread deletion queued this cleanup.
-      const removed = yield* sql
+      const { unbound, removed } = yield* sql
         .withTransaction(
           Effect.gen(function* () {
+            // The host owns a declared task, so it outlives its thread and starts a new one.
+            const unbound = yield* sql<{ task_id: ScheduledTaskId }>`
+            UPDATE scheduled_tasks SET thread_id = NULL
+            WHERE thread_id = ${threadId} AND task_id LIKE ${`${DECLARED_TASK_ID_PREFIX}%`}
+            RETURNING task_id
+          `;
             yield* sql`
             DELETE FROM scheduled_task_webhook_deliveries
             WHERE task_id IN (SELECT task_id FROM scheduled_tasks WHERE thread_id = ${threadId})
           `;
-            return yield* sql<{ task_id: ScheduledTaskId }>`
+            const removed = yield* sql<{ task_id: ScheduledTaskId }>`
             DELETE FROM scheduled_tasks WHERE thread_id = ${threadId} RETURNING task_id
           `;
+            return { unbound, removed };
           }),
         )
         .pipe(
@@ -2013,7 +2020,7 @@ export const layer = Layer.effect(
       yield* Effect.forEach(removed, ({ task_id }) => forgetWebhookTask(task_id), {
         discard: true,
       });
-      if (removed.length > 0) yield* notifyChanged;
+      if (unbound.length > 0 || removed.length > 0) yield* notifyChanged;
     });
 
     const moveThreadTasks: ScheduledTaskService["Service"]["moveThreadTasks"] = Effect.fn(
