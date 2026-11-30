@@ -51,7 +51,14 @@ import {
 import { AuthMcpClientAccess } from "./auth.ts";
 import { ChatAttachment, ChatImageAttachment } from "./chatAttachment.ts";
 import { ThreadGuestShare } from "./guestShare.ts";
-import { ThreadAsk, ThreadAskSource, ThreadAskText, ThreadOpenAsk } from "./threadAsks.ts";
+import {
+  ThreadAsk,
+  ThreadAskOptions,
+  ThreadAskSource,
+  ThreadAskText,
+  ThreadAskWhy,
+  ThreadOpenAsk,
+} from "./threadAsks.ts";
 import { StoredThreadTags, ThreadTag } from "./threadTags.ts";
 import { ThreadTitleRegenerationOutcome } from "./threadTitle.ts";
 import { ThreadToolOverrides } from "./agentTools.ts";
@@ -4131,6 +4138,8 @@ const OrchestrationV2InternalCommand = Schema.Union([
     askId: ThreadAskId,
     source: ThreadAskSource,
     text: ThreadAskText,
+    options: Schema.optional(ThreadAskOptions),
+    why: Schema.optional(ThreadAskWhy),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.ask.withdraw"),

@@ -8,11 +8,13 @@ open the thread.
 
 ## Implementation
 
-- `AgentReplyHandler.swift` posts `{ replyId, text }` to
-  `POST /api/orchestration/threads/:threadId/reply` and reads `{ outcome, reason? }`. `outcome` is
-  `answered`, `sent`, `already_delivered` or `rejected`, and a rejection gives `approval_pending`,
-  `question_needs_client` or `no_matching_option`. The server decides what the text means, in
-  `apps/server/src/threadControl/ThreadControl.ts`.
+- `AgentReplyHandler.swift` posts `{ replyId, text, askId? }` to
+  `POST /api/orchestration/threads/:threadId/reply` and reads `{ outcome, reason?, olderAsk? }`.
+  `outcome` is `answered`, `sent`, `already_delivered` or `rejected`, and a rejection gives
+  `approval_pending`, `question_needs_client` or `no_matching_option`. The server decides what the
+  text means, in `apps/server/src/threadControl/ThreadControl.ts`. An ask's alert carries `askId`
+  (patches/needs-you.md), and a reply from it answers that ask; `olderAsk` means the ask had
+  already ended, and the phone posts "Sent as the answer to an older ask".
 - The command id derives from `replyId`, and the service looks up its v2 command receipt before
   anything else. An accepted receipt answers `already_delivered`, because on a retry the answered
   question is gone and planning again would turn the answer into a message.

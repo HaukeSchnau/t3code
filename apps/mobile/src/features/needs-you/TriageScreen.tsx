@@ -55,7 +55,7 @@ import { ThreadHtmlRender } from "../threads/HtmlRenderWebView";
 import { useThreadListNow } from "../threads/use-thread-list-now";
 import { useWorldFiling } from "../home/worldFiling";
 import { triageDeckThreads, triagePageView, type TriagePageView } from "./triageDeck";
-import { queueTriageMessage, triageDrafts } from "./triageSession";
+import { queueTriageAskReply, queueTriageMessage, triageDrafts } from "./triageSession";
 
 const SWIPE_DISTANCE = 80;
 const SWIPE_VELOCITY = 600;
@@ -176,7 +176,7 @@ function TriageCard(props: {
     rows: detail?.visibleTurnItems ?? [],
     requests: detail === null ? null : derivePendingThreadRequests(detail),
   });
-  const { need, latest, page, question, waitingOn, replyMode, answersHere } = card;
+  const { need, ask, latest, page, question, waitingOn, replyMode, answersHere } = card;
   const pageView = triagePageView(storedPageView, page?.renderId ?? null);
   if (pageView !== storedPageView) setPageView(pageView);
   // A page further back than the loaded timeline comes from the thread's page index.
@@ -202,23 +202,28 @@ function TriageCard(props: {
     return result._tag === "Success";
   };
 
+  // A reply to the card's ask names it, so the agent knows which ask it answers.
+  const queueReply = (text: string) => {
+    const target = { environmentId: thread.environmentId, threadId: thread.id };
+    return (
+      ask === null ? queueTriageMessage(target, text) : queueTriageAskReply(target, ask, text)
+    ).catch(() => false);
+  };
+
   const submitReply = () => {
     const draft = props.draft;
     if (sending || draft.trim().length === 0 || replyMode === null) return;
     void props.send(
-      () =>
-        replyMode === "answer"
-          ? answer({ text: draft })
-          : queueTriageMessage(
-              { environmentId: thread.environmentId, threadId: thread.id },
-              draft.trim(),
-            ).catch(() => false),
+      () => (replyMode === "answer" ? answer({ text: draft }) : queueReply(draft.trim())),
       draft,
     );
   };
 
   const pickOption = (option: string) => {
     if (!sending) void props.send(() => answer({ option }));
+  };
+  const pickAskOption = (option: string) => {
+    if (!sending) void props.send(() => queueReply(option));
   };
 
   // Pushed on Android too, so Back from the thread returns to the deck.
@@ -293,10 +298,30 @@ function TriageCard(props: {
             </View>
             <Text className="text-lg font-t3-bold text-foreground">{thread.title}</Text>
             {need.text !== null ? (
-              <View className="rounded-2xl border border-border bg-card px-4 py-3">
+              <View className="gap-1 rounded-2xl border border-border bg-card px-4 py-3">
                 <Text className="text-base font-t3-medium text-foreground">{need.text}</Text>
+                {ask?.why === undefined ? null : (
+                  <Text className="text-sm text-foreground-secondary">{ask.why}</Text>
+                )}
               </View>
             ) : null}
+            {ask?.options === undefined ? null : (
+              <View className="gap-2">
+                {ask.options.map((option) => (
+                  <Pressable
+                    key={option}
+                    accessibilityRole="button"
+                    accessibilityLabel={gt`Answer ${{ option }}`}
+                    disabled={sending}
+                    className="rounded-2xl border border-border bg-card px-4 py-3"
+                    style={({ pressed }) => ({ opacity: pressed || sending ? 0.6 : 1 })}
+                    onPress={() => pickAskOption(option)}
+                  >
+                    <Text className="text-base font-t3-medium text-foreground">{option}</Text>
+                  </Pressable>
+                ))}
+              </View>
+            )}
             {page !== null ? (
               pageFrame !== null && frameWidth > 0 ? (
                 <ThreadHtmlRender

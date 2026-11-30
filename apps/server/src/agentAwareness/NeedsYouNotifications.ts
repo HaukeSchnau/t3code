@@ -34,6 +34,7 @@ import { forkParked } from "../serverActivation.ts";
 import * as LocalAgentAwareness from "./LocalAgentAwareness.ts";
 import * as NeedsYouLedger from "./NeedsYouLedger.ts";
 import {
+  askPushBody,
   childNeedsYouRequests,
   DIGEST_LATE_MS,
   dueNeedsYouDigest,
@@ -42,6 +43,7 @@ import {
   needsYouThreads,
   reminderDueAt,
   requestOwner,
+  subjectOpenAsk,
   subjectVerdict,
 } from "./needsYouRules.ts";
 
@@ -701,13 +703,20 @@ export const make = Effect.gen(function* () {
       kind: subject.kind,
       collapseKey: subject.replaces ?? subject.id,
     };
+    // A reply from the push answers this ask, so its options and why travel with it.
+    const ask = subjectOpenAsk(subject.id, shell);
+    const asked = ask === undefined ? {} : { askId: ask.id };
     switch (subject.source) {
       case "ask":
-        return { ...base, body: subject.text ?? "Input" };
+        return { ...base, ...asked, body: ask ? askPushBody(ask) : (subject.text ?? "Input") };
       case "guest":
         return { ...base, body: `Guest message: ${project}` };
       case "reminder":
-        return { ...base, body: `Still waiting: ${subject.text ?? ""}` };
+        return {
+          ...base,
+          ...asked,
+          body: ask ? askPushBody(ask, "Still waiting: ") : `Still waiting: ${subject.text ?? ""}`,
+        };
       case "digest":
         return {
           ...base,

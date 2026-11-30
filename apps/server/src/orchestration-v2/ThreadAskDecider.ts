@@ -1,6 +1,8 @@
 import {
+  AskReplyContextRecord,
   THREAD_ASK_LIMIT,
   type MessageId,
+  type OrchestrationMessageContext,
   type OrchestrationV2AppThread,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2Run,
@@ -9,6 +11,7 @@ import {
   type ThreadAsk,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Schema from "effect/Schema";
 
 import { isUserReply } from "./userTurn.ts";
 
@@ -70,6 +73,10 @@ export function decideThreadAskCommand(input: {
         id: command.askId,
         source,
         text: command.text,
+        ...(command.options === undefined || command.options.length === 0
+          ? {}
+          : { options: command.options }),
+        ...(command.why === undefined ? {} : { why: command.why }),
         raisedAt: DateTime.formatIso(now),
         status: "open",
       };
@@ -217,4 +224,32 @@ export function threadAfterCancelledReply(
     return { ...open, status: "open" };
   });
   return changed ? { ...thread, asks: next, updatedAt: now } : thread;
+}
+
+const isAskReply = Schema.is(AskReplyContextRecord);
+
+/**
+ * A reply sent from an ask names it. Stamps each named ask with how it stood when the reply
+ * arrived, so the agent learns when the user answered an ask that was already replaced, answered
+ * or dismissed, and never applies that answer to another step. The client's stamp is not kept.
+ */
+export function withAskReplyStatus<
+  C extends { readonly context?: OrchestrationMessageContext | undefined },
+>(command: C, asks: ReadonlyArray<ThreadAsk> | undefined): C {
+  const records = command.context?.records;
+  if (records === undefined || !records.some(isAskReply)) return command;
+  return {
+    ...command,
+    context: {
+      ...command.context,
+      records: records.map((record) =>
+        isAskReply(record)
+          ? {
+              ...record,
+              status: asks?.find((ask) => ask.id === record.askId)?.status ?? "missing",
+            }
+          : record,
+      ),
+    },
+  };
 }

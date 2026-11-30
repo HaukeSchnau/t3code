@@ -69,6 +69,9 @@ const Row = Schema.Struct({
   waits: Schema.Boolean,
   waitsOnUser: Schema.optional(Schema.Boolean),
   ask: Schema.optional(Schema.String),
+  options: Schema.optional(Schema.Array(Schema.String)),
+  why: Schema.optional(Schema.String),
+  alreadyAsked: Schema.optional(Schema.Boolean),
   pass: Schema.Boolean,
   reason: Schema.NullOr(Schema.String),
   error: Schema.optional(Schema.String),
@@ -168,6 +171,7 @@ const main = Effect.gen(function* () {
         cwd: "/home/user/app",
         finalMessage: testCase.finalMessage,
         userMessage: testCase.userMessage,
+        openAsks: testCase.openAsks,
         modelSelection: { instanceId: ProviderInstanceId.make("claudeAgent"), model },
       })
       .pipe(Effect.result);
@@ -218,9 +222,10 @@ const main = Effect.gen(function* () {
       const passed = `${caseRows.filter((row) => row.pass).length}/${caseRows.length}${casePasses(caseRows) ? "" : " FAIL"}`;
       const baselineRows = baseline.filter((row) => row.id === testCase.id);
       const notes = caseRows
-        .map(
-          (row) => row.error ?? (row.pass ? (row.ask ?? "") : `${row.reason}: "${row.ask ?? ""}"`),
-        )
+        .map((row) => {
+          const ask = `${row.ask ?? ""}${row.options?.length ? ` [${row.options.join(" / ")}]` : ""}`;
+          return row.error ?? (row.pass ? ask : `${row.reason}: "${ask}"`);
+        })
         .filter((note) => note !== "")
         .map((note) => note.replaceAll("|", "\\|"))
         .join("; ");

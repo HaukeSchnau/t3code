@@ -1,4 +1,10 @@
-import { TextGenerationError, THREAD_ASK_TEXT_MAX_LENGTH } from "@t3tools/contracts";
+import {
+  TextGenerationError,
+  THREAD_ASK_OPTION_MAX_LENGTH,
+  THREAD_ASK_OPTIONS_MAX,
+  THREAD_ASK_TEXT_MAX_LENGTH,
+  THREAD_ASK_WHY_MAX_LENGTH,
+} from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -85,18 +91,61 @@ export function sanitizeThreadTitle(raw: string): string {
   return `${normalized.slice(0, end).trimEnd()}...`;
 }
 
-/** One line for a thread list; empty when the model gave none. */
-export function sanitizeTurnEndAsk(raw: string): string {
+/** One line of at most `max` characters; empty when the model gave none. */
+function sanitizeAskLine(raw: string, max: number): string {
   const normalized = raw
     .trim()
     .replace(/\s+/g, " ")
     .replace(/^['"`]+|['"`]+$/g, "")
     .trim();
-  if (normalized.length <= THREAD_ASK_TEXT_MAX_LENGTH) return normalized;
-  let end = THREAD_ASK_TEXT_MAX_LENGTH - 3;
+  if (normalized.length <= max) return normalized;
+  let end = max - 3;
   const previous = normalized.charCodeAt(end - 1);
   if (previous >= 0xd800 && previous <= 0xdbff) end -= 1;
   return `${normalized.slice(0, end).trimEnd()}...`;
+}
+
+// Models add a way out the message never offered; as a button it says nothing the user can't type.
+const ESCAPE_OPTION =
+  /^(?:neither|none of (?:these|them|the above)|not now|let me (?:decide|think)|i'll decide|decide later|(?:you )?(?:pick|choose|decide)(?: one)? for me)\b/i;
+
+/**
+ * The detector's reply as an ask: one-line decision and why, the distinct options the message
+ * offered, and nothing when the turn does not wait. `alreadyAsked` counts only when the prompt
+ * listed open asks.
+ */
+export function sanitizeTurnEndAskResult(
+  generated: {
+    readonly waitsOnUser: boolean;
+    readonly ask: string;
+    readonly alreadyAsked?: boolean | undefined;
+    readonly options?: ReadonlyArray<string> | undefined;
+    readonly stakes?: string | undefined;
+  },
+  openAskCount: number,
+) {
+  if (!generated.waitsOnUser) {
+    return { waitsOnUser: false, alreadyAsked: false, ask: "", options: [], why: "" };
+  }
+  const options: Array<string> = [];
+  for (const raw of generated.options ?? []) {
+    const option = sanitizeAskLine(raw, THREAD_ASK_OPTION_MAX_LENGTH);
+    if (
+      option !== "" &&
+      !ESCAPE_OPTION.test(option) &&
+      !options.some((kept) => kept.toLowerCase() === option.toLowerCase())
+    ) {
+      options.push(option);
+    }
+  }
+  return {
+    waitsOnUser: true,
+    alreadyAsked: openAskCount > 0 && generated.alreadyAsked === true,
+    ask: sanitizeAskLine(generated.ask, THREAD_ASK_TEXT_MAX_LENGTH),
+    // A lone option is no choice.
+    options: options.length < 2 ? [] : options.slice(0, THREAD_ASK_OPTIONS_MAX),
+    why: sanitizeAskLine(generated.stakes ?? "", THREAD_ASK_WHY_MAX_LENGTH),
+  };
 }
 
 function cliLabel(cliName: string): string {

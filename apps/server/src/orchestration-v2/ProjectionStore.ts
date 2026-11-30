@@ -2,8 +2,10 @@ import type { ProjectThreadAwarenessV2Input } from "@t3tools/shared/agentAwarene
 import {
   applyOrchestrationV2ThreadVisit,
   pendingGuestMessageCount,
+  ThreadAsk as ThreadAskSchema,
   threadOpenAsks,
   type ThreadAsk,
+  type ThreadOpenAsk,
 } from "@t3tools/contracts";
 import { isUserTurn } from "./userTurn.ts";
 import { applyThreadPullRequestLinkUpdate } from "../sourceControl/threadPullRequests.ts";
@@ -882,6 +884,13 @@ export interface ProjectionStoreV2Shape {
     runId: RunId,
   ) => Effect.Effect<OrchestrationV2Run | undefined, ProjectionStoreV2Error>;
   /**
+   * The open asks of the thread's orchestration: its own, its parent's, its children's and its
+   * siblings'. Only listed threads count, since only their asks reach the user.
+   */
+  readonly getOrchestrationOpenAsks: (
+    threadId: ThreadId,
+  ) => Effect.Effect<ReadonlyArray<OrchestrationOpenAsks>, ProjectionStoreV2Error>;
+  /**
    * The newest `isUserReply` message by arrival, skipping queued sends cancelled before they ran.
    * With `after`, only a message that arrived later, so the read stops at that point.
    */
@@ -1298,6 +1307,17 @@ export function applyToProjection(
 type PayloadRow = {
   readonly payload_json: string;
 };
+
+export interface OrchestrationOpenAsks {
+  readonly threadId: ThreadId;
+  readonly title: string;
+  readonly relation: "this" | "parent" | "child" | "sibling";
+  readonly asks: ReadonlyArray<ThreadOpenAsk>;
+}
+
+const decodeStoredAsks = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Array(ThreadAskSchema)),
+);
 
 type ShellAgentWatchRow = {
   readonly watch_id: string;
@@ -7017,6 +7037,88 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         Effect.mapError(controlReadError(threadId)),
       );
 
+    // A thread's parent is its lineage parent, else the thread whose agent launched it: the sender
+    // of its first message. Only threads that ask are read, so siblings need no index.
+    const getOrchestrationOpenAsks: ProjectionStoreV2Shape["getOrchestrationOpenAsks"] = (
+      threadId,
+    ) =>
+      sql<{
+        readonly thread_id: string;
+        readonly title: string;
+        readonly parent_thread_id: string | null;
+        readonly listed: number;
+        readonly asks_json: string | null;
+      }>`
+        SELECT
+          thread.thread_id,
+          thread.title,
+          coalesce(
+            json_extract(thread.payload_json, '$.lineage.parentThreadId'),
+            (
+              SELECT json_extract(message.payload_json, '$.senderThreadId')
+              FROM orchestration_v2_projection_messages AS message
+              WHERE message.thread_id = thread.thread_id AND message.role = 'user'
+              ORDER BY message.created_at, message.message_id
+              LIMIT 1
+            )
+          ) AS parent_thread_id,
+          (
+            coalesce(json_extract(thread.payload_json, '$.lineage.relationshipToParent'), '') <> 'subagent'
+            AND coalesce(json_extract(thread.payload_json, '$.lineage.sideChat'), 0) = 0
+            AND coalesce(json_extract(thread.payload_json, '$.lineage.workflowStep'), 0) = 0
+          ) AS listed,
+          json_extract(thread.payload_json, '$.asks') AS asks_json
+        FROM orchestration_v2_projection_threads AS thread
+        WHERE thread.deleted_at IS NULL
+          AND thread.archived_at IS NULL
+          AND (
+            thread.thread_id = ${threadId}
+            OR EXISTS (
+              SELECT 1 FROM json_each(thread.payload_json, '$.asks') AS ask
+              WHERE json_extract(ask.value, '$.status') = 'open'
+            )
+          )`.pipe(
+        Effect.flatMap((rows) => {
+          const own = rows.find((row) => row.thread_id === threadId);
+          if (own === undefined) return Effect.succeed([]);
+          const parent = own.parent_thread_id;
+          const relation = (row: (typeof rows)[number]): OrchestrationOpenAsks["relation"] | null =>
+            row.thread_id === threadId
+              ? "this"
+              : row.thread_id === parent
+                ? "parent"
+                : row.parent_thread_id === threadId
+                  ? "child"
+                  : parent !== null && row.parent_thread_id === parent
+                    ? "sibling"
+                    : null;
+          return Effect.forEach(rows, (row) => {
+            const related = relation(row);
+            if (related === null || row.listed !== 1 || row.asks_json === null) {
+              return Effect.succeed([]);
+            }
+            return decodeStoredAsks(row.asks_json).pipe(
+              Effect.map((asks) => {
+                const open = threadOpenAsks(asks);
+                return open.length === 0
+                  ? []
+                  : [
+                      {
+                        threadId: ThreadId.make(row.thread_id),
+                        title: row.title,
+                        relation: related,
+                        asks: open,
+                      },
+                    ];
+              }),
+              // One thread's unreadable asks must not hide the others'.
+              Effect.orElseSucceed(() => []),
+            );
+          }).pipe(Effect.map((groups) => groups.flat()));
+        }),
+        Effect.mapError(controlReadError(threadId)),
+      );
+
     const getDelegatedChildControls: ProjectionStoreV2Shape["getDelegatedChildControls"] = (
       threadId,
       { taskIds, windowSize },
@@ -10898,6 +11000,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getDelegatedChildControls: readOnReader(getDelegatedChildControls),
       getRun: readOnReader(getRun),
       getLatestUserReply: readOnReader(getLatestUserReply),
+      getOrchestrationOpenAsks: readOnReader(getOrchestrationOpenAsks),
       canStartQueuedRun: readOnReader(canStartQueuedRun),
       getHeldQueuedRuns: readOnReader(getHeldQueuedRuns),
       getPendingNativeUserInputs: readOnReader(getPendingNativeUserInputs),

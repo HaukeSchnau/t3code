@@ -30,6 +30,7 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as NeedsYouLedger from "../agentAwareness/NeedsYouLedger.ts";
 import { runMigrations } from "../persistence/Migrations.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import type { TurnEndAskGenerationResult } from "@t3tools/provider-core/server/textGeneration";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
@@ -157,14 +158,20 @@ const withWakeQueuedBehind = (base: OrchestrationV2ThreadProjection) => ({
 
 function makeHarness(
   state: OrchestrationV2ThreadProjection,
-  generated: { readonly waitsOnUser: boolean; readonly ask: string } = {
-    waitsOnUser: true,
-    ask: "Delete 23 leftover skill dirs on 4 hosts?",
-  },
+  generated: Partial<TurnEndAskGenerationResult> = {},
+  openAsks: ReadonlyArray<ProjectionStore.OrchestrationOpenAsks> = [],
 ) {
   const dispatched: Array<OrchestrationV2ServerCommand> = [];
   const generateTurnEndAsk = vi.fn<TextGeneration.TextGeneration["Service"]["generateTurnEndAsk"]>(
-    () => Effect.succeed(generated),
+    () =>
+      Effect.succeed({
+        waitsOnUser: true,
+        alreadyAsked: false,
+        ask: "Delete 23 leftover skill dirs on 4 hosts?",
+        options: [],
+        why: "",
+        ...generated,
+      }),
   );
   const threads = Layer.mock(ThreadManagement.ThreadManagementService)({
     getThreadShell: () => Effect.succeed(ProjectionStore.threadShellFromProjection(state)),
@@ -199,6 +206,7 @@ function makeHarness(
       }),
   });
   const projections = Layer.mock(ProjectionStore.ProjectionStoreV2)({
+    getOrchestrationOpenAsks: () => Effect.succeed(openAsks),
     getLatestUserReply: () =>
       Effect.succeed(
         state.messages.findLast(
@@ -410,6 +418,83 @@ describe("TurnEndAskDetector", () => {
       assert.deepEqual(done, [runId]);
     }),
   );
+
+  it.effect("shows the orchestration's open asks and raises the decision with its options", () =>
+    Effect.gen(function* () {
+      const parentAsk = {
+        id: ThreadAskId.make("turn_end:run:parent"),
+        source: { type: "turn_end" as const, runId: RunId.make("run:parent") },
+        text: "Approve infra#225?",
+        raisedAt: "2026-11-19T11:00:00.000Z",
+      };
+      const harness = makeHarness(
+        projection(),
+        {
+          ask: "Pick a way to free disk on mac-1",
+          options: ["Delete simulator runtimes", "Move iOS builds"],
+          why: "Builds stop below 10 GB free.",
+        },
+        [
+          {
+            threadId: ThreadId.make("thread:parent"),
+            title: "Garden",
+            relation: "parent",
+            asks: [parentAsk],
+          },
+        ],
+      );
+      yield* detectOnce.pipe(Effect.provide(harness.layer));
+
+      assert.deepEqual(harness.generateTurnEndAsk.mock.calls[0]?.[0].openAsks, [
+        { thread: "parent", title: "Garden", text: "Approve infra#225?" },
+      ]);
+      assert.deepEqual(harness.dispatched, [
+        {
+          ...raised,
+          text: "Pick a way to free disk on mac-1",
+          options: ["Delete simulator runtimes", "Move iOS builds"],
+          why: "Builds stop below 10 GB free.",
+        } as OrchestrationV2ServerCommand,
+      ]);
+    }),
+  );
+
+  it.effect("raises nothing when an open ask already asks for the same thing", () =>
+    Effect.gen(function* () {
+      const harness = makeHarness(projection(), { alreadyAsked: true });
+      const done = yield* detectOnce.pipe(Effect.provide(harness.layer));
+      assert.deepEqual(harness.dispatched, []);
+      assert.deepEqual(done, [runId]);
+    }),
+  );
+
+  it("puts the thread's own open asks first, then the newest, within the limit", () => {
+    const ask = (id: string, raisedAt: string) => ({
+      id: ThreadAskId.make(id),
+      source: { type: "turn_end" as const, runId: RunId.make(`run:${id}`) },
+      text: id,
+      raisedAt,
+    });
+    const sibling = {
+      threadId: ThreadId.make("thread:sibling"),
+      title: "Sibling",
+      relation: "sibling" as const,
+      asks: Array.from({ length: 14 }, (_, index) =>
+        ask(`sibling-${index}`, `2026-11-19T12:${String(index).padStart(2, "0")}:00.000Z`),
+      ),
+    };
+    const own = {
+      threadId,
+      title: "Own",
+      relation: "this" as const,
+      asks: [ask("own", "2026-11-19T10:00:00.000Z")],
+    };
+    const listed = TurnEndAskDetector.turnEndOpenAsks([sibling, own]).map((entry) => entry.text);
+    assert.deepEqual(listed, [
+      "own",
+      ...Array.from({ length: 11 }, (_, index) => `sibling-${13 - index}`),
+    ]);
+  });
 
   it.effect("records the run as read when the ending does not wait on the user", () =>
     Effect.gen(function* () {

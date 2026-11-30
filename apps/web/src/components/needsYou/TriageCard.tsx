@@ -10,11 +10,7 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell
 import { threadNeedLabel } from "@t3tools/client-runtime/state/thread-inbox";
 import { derivePendingThreadRequests } from "@t3tools/client-runtime/state/thread-requests";
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
-import {
-  AuthOrchestrationOperateScope,
-  type OrchestrationMessageContext,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import type { OrchestrationMessageContext, ScopedThreadRef } from "@t3tools/contracts";
 import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsights";
 import { projectScriptCwd } from "@t3tools/shared/projectScripts";
 import { useNavigate } from "@tanstack/react-router";
@@ -22,15 +18,12 @@ import { AlarmClockIcon, ArrowUpRightIcon, MessageCircleOffIcon, SendIcon } from
 import { useEffect, useEffectEvent } from "react";
 import { T, useGT, useMessages } from "gt-react";
 
-import { enqueueComposerSend } from "~/durableCommandOutbox";
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { useThreadActions } from "~/hooks/useThreadActions";
-import { newMessageId } from "~/lib/utils";
 import { useProject, useQuietThreadProjection, useThreadVisibleTurnItems } from "~/state/entities";
 import { useConnectedEnvironmentIds } from "~/state/environments";
 import { htmlRenderEnvironment } from "~/state/htmlRender";
 import { useEnvironmentQuery } from "~/state/query";
-import { readEnvironmentScope } from "~/state/session";
 import { threadEnvironment } from "~/state/threads";
 import { useOrchestrationCommand } from "~/state/use-orchestration-command";
 import { formatRelativeTime } from "~/timestampFormat";
@@ -43,6 +36,7 @@ import { Kbd } from "../ui/kbd";
 import { Skeleton } from "../ui/skeleton";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
+import { queueThreadReply, replyToAsk } from "./askReply";
 import { isTriageEscape, triageKeyAction, triageKeyTarget, triageReplySends } from "./triageKeys";
 
 /** One thread that needs you: what it asks, what the agent said last, and the ways to answer. */
@@ -73,7 +67,7 @@ export function TriageCard(props: {
     reportFailure: false,
   });
 
-  const { need, latest, page, question, waitingOn, replyMode, answersHere, hasOpenAsks } =
+  const { need, ask, latest, page, question, waitingOn, replyMode, answersHere, hasOpenAsks } =
     needsYouCard({
       thread,
       rows,
@@ -107,33 +101,18 @@ export function TriageCard(props: {
       description: error instanceof Error ? error.message : undefined,
     });
 
-  // A reply is a user message, which ends every open ask of the thread. It goes through the
-  // outbox like the composer's offline sends, so one sent offline or cut off on the way arrives
-  // once, and it is on its way until the outbox delivers or drops it.
-  const queueMessage = async (text: string, context?: OrchestrationMessageContext) => {
-    if (!readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)) {
-      throw new Error("This connection cannot change threads or projects.");
-    }
-    const messageId = newMessageId();
-    await enqueueComposerSend({
-      environmentId: threadRef.environmentId,
-      threadId: threadRef.threadId,
-      messageId,
-      createdAt: new Date().toISOString(),
-      text,
-      context,
-      attachments: [],
-      modelSelection: thread.modelSelection,
-      runtimeMode: thread.runtimeMode,
-      interactionMode: thread.interactionMode,
-      dispatchMode: "queue",
-      createThread: null,
-      prepareWorktree: null,
-      prepareWorkspace: null,
-      inheritThreadSettings: true,
-    });
-    return true;
-  };
+  // A reply is a user message, which ends every open ask of the thread. It is on its way until
+  // the outbox delivers or drops it.
+  const queueMessage = (text: string, context?: OrchestrationMessageContext) =>
+    queueThreadReply(threadRef, thread, text, context);
+  // A reply to the card's ask names it, so the agent knows which ask it answers.
+  const queueReply = (text: string) =>
+    (ask === null ? queueMessage(text) : replyToAsk(threadRef, thread, ask, text)).catch(
+      (error: unknown) => {
+        fail("Could not send the reply", error);
+        return false;
+      },
+    );
 
   const answer = async (reply: Parameters<typeof needsYouAnswers>[1]) => {
     const answers = question === null ? null : needsYouAnswers(question, reply);
@@ -149,19 +128,16 @@ export function TriageCard(props: {
     const draft = props.draft;
     if (sending || draft.trim().length === 0 || replyMode === null) return;
     void props.send(
-      () =>
-        replyMode === "answer"
-          ? answer({ text: draft })
-          : queueMessage(draft.trim()).catch((error: unknown) => {
-              fail("Could not send the reply", error);
-              return false;
-            }),
+      () => (replyMode === "answer" ? answer({ text: draft }) : queueReply(draft.trim())),
       draft,
     );
   };
 
   const pickOption = (option: string) => {
     if (!sending) void props.send(() => answer({ option }));
+  };
+  const pickAskOption = (option: string) => {
+    if (!sending) void props.send(() => queueReply(option));
   };
 
   const openThread = () =>
@@ -215,8 +191,29 @@ export function TriageCard(props: {
             <h2 className="text-title">{thread.title}</h2>
           </div>
           {need.text !== null ? (
-            <p className="rounded-card surface-card px-4 py-3 text-label">{need.text}</p>
+            <div className="flex flex-col gap-1 rounded-card surface-card px-4 py-3">
+              <p className="text-label">{need.text}</p>
+              {ask?.why === undefined ? null : (
+                <p className="text-body text-muted-foreground">{ask.why}</p>
+              )}
+            </div>
           ) : null}
+          {ask?.options === undefined ? null : (
+            <section className="flex flex-col gap-1.5" aria-label={gt`Options`}>
+              {ask.options.map((option) => (
+                <Button
+                  key={option}
+                  className="w-full justify-start"
+                  size="multiline"
+                  variant="secondary"
+                  disabled={sending}
+                  onClick={() => pickAskOption(option)}
+                >
+                  <span className="text-body">{option}</span>
+                </Button>
+              ))}
+            </section>
+          )}
           {need.kind === "page" ? (
             pageFrame !== null ? (
               <HtmlRenderFrame

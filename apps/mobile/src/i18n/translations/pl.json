@@ -6704,6 +6704,9 @@
   "f9c26ab7f31b864b": "Wątek",
   "c14ef1651db95d7f": "Otwórz wątek",
   "9387a8d2fa579d7d": "Maszyna",
+  "68fd884344aa3c8b": "Wysłano jako odpowiedź na to pytanie",
+  "750cd0e2b0fab13c": "Gdy dotarła twoja odpowiedź, nowsze pytanie zastąpiło już to. Agent dowiedział się, że odpowiada ona na to wcześniejsze pytanie.",
+  "09a45ceeb0de9736": "To pytanie było już zakończone, gdy dotarła twoja odpowiedź. Agent dowiedział się, że odpowiada ona na to wcześniejsze pytanie.",
   "4430660a0919afca": "Umiejętność",
   "43fd78982dfdb01f": "Opis",
   "0b63f56d3b1ca80b": "Dla tej umiejętności nie ma dostępnego opisu.",
@@ -6829,6 +6832,8 @@
   "6d25f6996ff2f18f": ["Wysyłka '", ["name"], "' nie powiodła się."],
   "35325225704f953e": "Ponów albo usuń załącznik, którego wysyłka się nie powiodła",
   "730db67b8fa5c1ac": [["label"], " · niedostępne"],
+  "1b46d69098c69a88": ["Wcześniejsze pytanie: ", ["ask"]],
+  "f0ae5ea381560bd9": ["Odp.: ", ["ask"]],
   "79da500ca91c35a5": ["Usuń elementy kontekstu, aż będzie ich co najwyżej ", ["max"], "."],
   "01a507dd2f1371f2": "Ten szkic ma za dużo kontekstu, by go wysłać. Usuń niektóre elementy kontekstu i spróbuj ponownie.",
   "b62a86a779ee0f28": "To zaznaczenie kontekstu jest zbyt duże, by je skopiować. Wybierz mniej elementów.",
@@ -9153,6 +9158,12 @@
   ],
   "819991fcc3a8c92c": "The page is further back in the thread. Open the thread to see it.",
   "aa9351399637a289": "Last message",
+  "c00905524494fa4d": "Wysłano jako odpowiedź na wcześniejsze pytanie",
+  "bd9718b29815cb42": [
+    "„",
+    ["ask"],
+    "” było już zakończone. Agent dowie się, że twoja odpowiedź dotyczy tego pytania."
+  ],
   "ae81653f020635c8": "Wysyłaj ślady połączeń",
   "760a34f922f7aea0": [
     [

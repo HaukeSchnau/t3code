@@ -334,6 +334,8 @@ export function needsYouCard(input: {
         : null;
   return {
     need,
+    /** The ask the card answers: a reply from it carries the ask's id. */
+    ask: need?.ask ?? null,
     latest: latestAssistantMessage(input.rows),
     page:
       need?.kind === "page" && ask?.source.type === "page"

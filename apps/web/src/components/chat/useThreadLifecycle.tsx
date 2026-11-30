@@ -25,6 +25,7 @@ import {
   type EnvironmentId,
   type ScopedThreadRef,
   type ThreadAskId,
+  type ThreadOpenAsk,
   type ThreadId,
   ProviderInteractionMode,
   RuntimeMode,
@@ -86,6 +87,7 @@ import {
 import type { TimelineEntry } from "../../session-logic";
 import { requestHtmlRenderOpen } from "../../state/htmlRenderOpenRequest";
 import { useForceStopThread } from "./useForceStopThread";
+import { replyToAsk } from "../needsYou/askReply";
 import { useAtomValue } from "@effect/atom-react";
 import type { RunStopPresentation } from "@t3tools/client-runtime/state/thread-execution";
 import { Atom } from "effect/reactivity";
@@ -769,6 +771,18 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
       toastThreadActionFailure("Failed to end the ask"),
     );
   };
+  const answerAsk = (ask: ThreadOpenAsk, option: string) => {
+    if (activeThreadRef === null || !activeThreadShell) return;
+    replyToAsk(activeThreadRef, activeThreadShell, ask, option).catch((error: unknown) =>
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: m(msg("Could not send the reply")),
+          description: thrownErrorMessage(error, m) ?? m(msg("An error occurred.")),
+        }),
+      ),
+    );
+  };
   const askNow =
     openAsk === undefined
       ? null
@@ -780,6 +794,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
             onOpenPage: openAskPage,
             onJumpToPage: (renderId) => void revealHtmlRender(renderId),
             onDismiss: dismissAsk,
+            onAnswer: answerAsk,
           },
           messages,
         );

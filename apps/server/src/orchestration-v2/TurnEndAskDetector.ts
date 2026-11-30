@@ -1,3 +1,4 @@
+import type { TurnEndOpenAsk } from "@t3tools/provider-core/server/textGenerationPrompts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   askedRunId,
@@ -36,6 +37,28 @@ const RETRY = Schedule.exponential("30 seconds").pipe(Schedule.upTo({ times: 4 }
 
 /** The turn-end ask of a run; one per run. */
 const turnEndAskId = (runId: RunId) => ThreadAskId.make(`turn_end:${runId}`);
+/** Enough for the asks one orchestration holds, without letting a crowded one bloat the prompt. */
+const OPEN_ASKS_LIMIT = 12;
+
+/** What the detector reads of the open asks around a run: newest first, this thread's first. */
+export function turnEndOpenAsks(
+  groups: ReadonlyArray<ProjectionStore.OrchestrationOpenAsks>,
+): ReadonlyArray<TurnEndOpenAsk> {
+  return groups
+    .flatMap((group) =>
+      group.asks.map((ask) => ({
+        own: group.relation === "this",
+        raisedAt: ask.raisedAt,
+        ask: { thread: group.relation, title: group.title, text: ask.text },
+      })),
+    )
+    .toSorted(
+      (left, right) =>
+        Number(right.own) - Number(left.own) || right.raisedAt.localeCompare(left.raisedAt),
+    )
+    .slice(0, OPEN_ASKS_LIMIT)
+    .map(({ ask }) => ask);
+}
 
 class TurnEndAskDetector extends Context.Service<
   TurnEndAskDetector,
@@ -160,11 +183,13 @@ export const make = Effect.gen(function* () {
       cwd: thread.worktreePath ?? project.value.workspaceRoot,
       finalMessage: finalMessage.text,
       userMessage: latestUserMessage?.text,
+      openAsks: turnEndOpenAsks(yield* projections.getOrchestrationOpenAsks(threadId)),
       modelSelection: resolveProjectSettings(settings, thread.projectId).settings
         .textGenerationModelSelection,
       projectId: thread.projectId,
     });
-    if (!generated.waitsOnUser) return;
+    // One alert per problem: an ask already open here or in a related thread covers it.
+    if (!generated.waitsOnUser || generated.alreadyAsked) return;
 
     yield* threads.dispatch({
       type: "thread.ask.raise",
@@ -173,6 +198,8 @@ export const make = Effect.gen(function* () {
       askId: turnEndAskId(runId),
       source: { type: "turn_end", runId },
       text: generated.ask === "" ? FALLBACK_ASK : generated.ask,
+      ...(generated.options.length === 0 ? {} : { options: generated.options }),
+      ...(generated.why === "" ? {} : { why: generated.why }),
     });
     return;
   });

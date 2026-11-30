@@ -340,6 +340,62 @@ it.effect("sends a reply to an idle thread as its next message, once per reply i
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("binds a reply from an ask's notification to that ask, also once it ended", () =>
+  Effect.gen(function* () {
+    const control = yield* ThreadControl.ThreadControl;
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const threadId = ThreadId.make("thread:ask-reply");
+    yield* createThread(threadId);
+    const askId = ThreadAskId.make("page:render-1");
+    for (const [index, renderId] of ["render-1", "render-2"].entries()) {
+      yield* orchestrator.dispatch({
+        type: "thread.ask.raise",
+        commandId: CommandId.make(`raise:${index}`),
+        threadId,
+        askId: ThreadAskId.make(`page:${renderId}`),
+        source: { type: "page", renderId },
+        text: renderId === "render-1" ? "Approve the npm release?" : "Pick a look",
+      });
+    }
+    yield* orchestrator.dispatch({
+      type: "thread.ask.dismiss",
+      commandId: CommandId.make("dismiss:1"),
+      threadId,
+      askId,
+    });
+
+    assert.deepEqual(
+      yield* control.reply({ threadId, replyId: "reply-ask", text: "Yes, approve", askId }),
+      { outcome: "sent", olderAsk: true },
+    );
+    const { messages, thread } = yield* projection(threadId);
+    assert.match(
+      messages[0]?.text ?? "",
+      /^\[Approve the npm release\?\]\(t3-context:\/\/v1\/ask\/.+\) Yes, approve$/,
+    );
+    const records = messages[0]?.context?.records ?? [];
+    assert.equal(records.length, 1);
+    const bound = records.find((record) => record.kind === "ask");
+    assert.deepEqual(bound === undefined ? undefined : { ...bound, contextId: "" }, {
+      version: 1,
+      kind: "ask",
+      contextId: "",
+      label: "Approve the npm release?",
+      askId,
+      text: "Approve the npm release?",
+      status: "dismissed",
+    });
+    // The reply still answers what is open now.
+    assert.deepEqual(
+      thread.asks?.map((ask) => [ask.id, ask.status]),
+      [
+        [askId, "dismissed"],
+        [ThreadAskId.make("page:render-2"), "answered"],
+      ],
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("stops a running thread and reports a missing one", () =>
   Effect.gen(function* () {
     const control = yield* ThreadControl.ThreadControl;

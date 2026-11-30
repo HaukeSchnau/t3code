@@ -30,6 +30,8 @@ export interface NeedsYouPush {
   readonly environmentId: string;
   readonly threadId: string;
   readonly deepLink: string;
+  /** The ask it is about, so a reply from the notification answers that ask. */
+  readonly askId?: string | undefined;
   /** Which switch in the app's notification settings governs it. */
   readonly kind: NeedsYouSubjectKind;
   /** Alerts that take one another's place on the phone share it. */
@@ -630,6 +632,7 @@ export const make = Effect.gen(function* () {
             environmentId: push.environmentId,
             threadId: push.threadId,
             deepLink: push.deepLink,
+            askId: push.askId,
             category: notificationCategory(push.kind),
             // A blocked agent is worth breaking through Focus for; finished work can wait.
             interruptionLevel: urgent ? "time-sensitive" : undefined,

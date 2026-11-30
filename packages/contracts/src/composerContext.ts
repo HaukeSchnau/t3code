@@ -10,11 +10,13 @@ import {
   GuestShareId,
   NonNegativeInt,
   PositiveInt,
+  ThreadAskId,
   ThreadId,
   TrimmedNonEmptyString,
   TurnItemId,
 } from "./baseSchemas.ts";
 import { GUEST_MESSAGE_MAX_LENGTH, GUEST_NAME_MAX_LENGTH } from "./guestShare.ts";
+import { THREAD_ASK_TEXT_MAX_LENGTH, ThreadAskStatus } from "./threadAsks.ts";
 
 /** Image and file records reference `ChatAttachment` ids, never bytes. */
 
@@ -31,6 +33,7 @@ export const COMPOSER_CONTEXT_KINDS = [
   "html-render",
   "environment",
   "response",
+  "ask",
 ] as const;
 export type KnownComposerContextKind = (typeof COMPOSER_CONTEXT_KINDS)[number];
 
@@ -233,6 +236,24 @@ export const HtmlRenderContextRecord = Schema.Struct({
 export type HtmlRenderContextRecord = typeof HtmlRenderContextRecord.Type;
 
 /**
+ * A reply the user sent from an ask (its triage card, notification or the thread's ask line), so
+ * the agent knows which ask it answers.
+ */
+export const AskReplyContextRecord = Schema.Struct({
+  ...recordBase,
+  kind: Schema.Literal("ask"),
+  askId: ThreadAskId,
+  /** The ask's line as the user saw it. */
+  text: Schema.String.check(Schema.isMaxLength(THREAD_ASK_TEXT_MAX_LENGTH)),
+  /**
+   * How the ask stood when the reply arrived; `missing` when the thread no longer had it. Only the
+   * server sets it.
+   */
+  status: Schema.optional(Schema.Union([ThreadAskStatus, Schema.Literal("missing")])),
+});
+export type AskReplyContextRecord = typeof AskReplyContextRecord.Type;
+
+/**
  * One of the user's machines (a T3 Code environment), mentioned so the agent
  * links it or works there. Only identity travels: the agent links it by id,
  * and the user's client supplies its addresses.
@@ -301,6 +322,7 @@ export const KnownComposerContextRecord = Schema.Union([
   HtmlRenderContextRecord,
   EnvironmentContextRecord,
   ResponseContextRecord,
+  AskReplyContextRecord,
 ]);
 export type KnownComposerContextRecord = typeof KnownComposerContextRecord.Type;
 

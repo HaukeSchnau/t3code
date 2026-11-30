@@ -6061,6 +6061,9 @@
   "f9c26ab7f31b864b": "Hilo",
   "c14ef1651db95d7f": "Abrir hilo",
   "9387a8d2fa579d7d": "Máquina",
+  "68fd884344aa3c8b": "Enviado como respuesta a esta pregunta",
+  "750cd0e2b0fab13c": "Cuando llegó tu respuesta, una pregunta más reciente ya había reemplazado a esta. Se le indicó al agente que responde a esta pregunta anterior.",
+  "09a45ceeb0de9736": "Esta pregunta ya había terminado cuando llegó tu respuesta. Se le indicó al agente que responde a esta pregunta anterior.",
   "4430660a0919afca": "Skill",
   "43fd78982dfdb01f": "Descripción",
   "0b63f56d3b1ca80b": "No hay descripción disponible para esta skill.",
@@ -6185,6 +6188,8 @@
   "6d25f6996ff2f18f": ["Falló la subida de «", ["name"], "»."],
   "35325225704f953e": "Reintenta o quita el adjunto fallido",
   "730db67b8fa5c1ac": [["label"], " · no disponible"],
+  "1b46d69098c69a88": ["Pregunta anterior: ", ["ask"]],
+  "f0ae5ea381560bd9": ["Re: ", ["ask"]],
   "79da500ca91c35a5": ["Quita elementos de contexto hasta que haya como máximo ", ["max"], "."],
   "01a507dd2f1371f2": "Este borrador tiene demasiado contexto para enviarlo. Quita algunos elementos de contexto e inténtalo de nuevo.",
   "b62a86a779ee0f28": "Esta selección de contexto es demasiado grande para copiarla. Selecciona menos elementos.",
@@ -8242,6 +8247,12 @@
   ],
   "819991fcc3a8c92c": "The page is further back in the thread. Open the thread to see it.",
   "aa9351399637a289": "Last message",
+  "c00905524494fa4d": "Enviado como respuesta a una pregunta anterior",
+  "bd9718b29815cb42": [
+    "«",
+    ["ask"],
+    "» ya había terminado. Se le indica al agente que tu respuesta responde a esa pregunta."
+  ],
   "ae81653f020635c8": "Enviar trazas de conexión",
   "760a34f922f7aea0": [
     [

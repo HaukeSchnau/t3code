@@ -185,6 +185,7 @@ import {
   dismissOpenAsks,
   threadAfterCancelledReply,
   threadAfterUserReply,
+  withAskReplyStatus,
   type ThreadAskCommand,
 } from "./ThreadAskDecider.ts";
 import { readRunEnd, threadAfterRunEnded } from "./threadReturn.ts";
@@ -17343,7 +17344,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             : yield* emitGuestMessageSent(command, command.guestMessageId, thread, events);
         const dispatched =
           guestSend === undefined
-            ? withoutGuestAttribution(command)
+            ? withAskReplyStatus(withoutGuestAttribution(command), thread.asks)
             : {
                 ...command,
                 text: guestSend.text,

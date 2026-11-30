@@ -38,7 +38,7 @@ import {
 import {
   sanitizeCommitSubject,
   sanitizePrTitle,
-  sanitizeTurnEndAsk,
+  sanitizeTurnEndAskResult,
   toJsonSchemaObject,
 } from "@t3tools/provider-core/server/textGenerationUtils";
 
@@ -404,7 +404,7 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
       ...buildTurnEndAskPrompt(input),
       modelSelection: input.modelSelection,
     });
-    return { waitsOnUser: generated.waitsOnUser, ask: sanitizeTurnEndAsk(generated.ask) };
+    return sanitizeTurnEndAskResult(generated, input.openAsks?.length ?? 0);
   });
   return {
     generateCommitMessage,

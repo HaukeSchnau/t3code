@@ -8,10 +8,12 @@ import {
   type ThreadGlance,
   type ThreadGlanceList,
   type ThreadGlanceRow,
+  type ThreadAskId,
   ThreadId,
   type ThreadReplyResult,
 } from "@t3tools/contracts";
 import { projectThreadAwarenessV2 } from "@t3tools/shared/agentAwareness";
+import { askReplyMessage } from "@t3tools/shared/composerContextReferences";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -66,6 +68,8 @@ export class ThreadControl extends Context.Service<
       readonly threadId: ThreadId;
       readonly replyId: string;
       readonly text: string;
+      /** The ask whose notification the reply came from. */
+      readonly askId?: ThreadAskId | undefined;
     }) => Effect.Effect<ThreadReplyResult, DispatchError>;
     /** Stops the thread the way the app's Stop button does. */
     readonly stop: (threadId: ThreadId) => Effect.Effect<void, DispatchError>;
@@ -199,19 +203,31 @@ const make = Effect.gen(function* () {
         return { outcome: "answered" } as const;
       }
 
+      // A reply from an ask's notification names that ask; the orchestrator tells the agent when
+      // it had already ended. An ask the thread no longer keeps leaves the reply unbound, though
+      // it is reported as older all the same.
+      const ask =
+        input.askId === undefined
+          ? undefined
+          : (yield* threads.getThreadRecords(shell.id, [])).thread.asks?.find(
+              (candidate) => candidate.id === input.askId,
+            );
+      const message = ask === undefined ? { text: input.text } : askReplyMessage(ask, input.text);
       // Queues behind a running turn, or starts one when the thread is idle.
       yield* threads.dispatch({
         type: "message.dispatch",
         commandId,
         threadId: shell.id,
         messageId: threadReplyMessageId(input.replyId),
-        text: input.text,
+        ...message,
         attachments: [],
         dispatchMode: { type: "queue_after_active" },
         createdBy: "user",
         creationSource: "mobile",
       });
-      return { outcome: "sent" } as const;
+      return input.askId === undefined || ask?.status === "open"
+        ? ({ outcome: "sent" } as const)
+        : ({ outcome: "sent", olderAsk: true } as const);
     },
   );
 

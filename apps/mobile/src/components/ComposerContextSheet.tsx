@@ -15,6 +15,7 @@ import type {
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../lib/changeRequestTerm";
+import { askReplyEnded } from "../lib/composerChipPresentation";
 import { videoMimeType } from "@t3tools/shared/video";
 import { useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
@@ -402,6 +403,15 @@ export function ComposerContextSheet(props: {
             ) : null}
             {record.kind === "environment" ? (
               <ContextField label={gt({ context: "computer" })`Machine`} value={record.label} />
+            ) : null}
+            {record.kind === "ask" ? (
+              <Text className="text-foreground">
+                {!askReplyEnded(record)
+                  ? gt`Sent as the answer to this ask`
+                  : record.status === "replaced"
+                    ? gt`A newer ask had replaced this one when your reply arrived. The agent was told it answers this older ask.`
+                    : gt`This ask had already ended when your reply arrived. The agent was told it answers this older ask.`}
+              </Text>
             ) : null}
             {record.kind === "skill" ? (
               <View className="gap-3">

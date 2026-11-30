@@ -119,6 +119,8 @@ export function makeNotificationPayload(input: {
   readonly environmentId: string;
   readonly threadId: string;
   readonly deepLink: string;
+  /** The ask the alert is about, so a reply from it answers that ask. */
+  readonly askId?: string | undefined;
   readonly category?: ApnsNotificationCategory | undefined;
   // Time-sensitive alerts break through Focus. Needs the app's time-sensitive entitlement.
   readonly interruptionLevel?: "time-sensitive" | undefined;
@@ -140,6 +142,7 @@ export function makeNotificationPayload(input: {
     environmentId: input.environmentId,
     threadId: input.threadId,
     deepLink: input.deepLink,
+    ...(input.askId === undefined ? {} : { askId: input.askId }),
   };
 }
 
@@ -346,6 +349,7 @@ export class ApnsProvider extends Context.Service<
       readonly environmentId: string;
       readonly threadId: string;
       readonly deepLink: string;
+      readonly askId?: string | undefined;
       readonly category?: ApnsNotificationCategory | undefined;
       readonly interruptionLevel?: "time-sensitive" | undefined;
       readonly badge?: number | undefined;

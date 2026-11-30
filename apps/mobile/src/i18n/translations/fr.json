@@ -6088,6 +6088,9 @@
   "f9c26ab7f31b864b": "Fil",
   "c14ef1651db95d7f": "Ouvrir le fil",
   "9387a8d2fa579d7d": "Machine",
+  "68fd884344aa3c8b": "Envoyé comme réponse à cette demande",
+  "750cd0e2b0fab13c": "Quand ta réponse est arrivée, une demande plus récente avait remplacé celle-ci. L'agent a été informé qu'elle répond à cette demande précédente.",
+  "09a45ceeb0de9736": "Cette demande était déjà close quand ta réponse est arrivée. L'agent a été informé qu'elle répond à cette demande précédente.",
   "4430660a0919afca": "Skill",
   "43fd78982dfdb01f": "Description",
   "0b63f56d3b1ca80b": "Aucune description n’est disponible pour ce skill.",
@@ -6212,6 +6215,8 @@
   "6d25f6996ff2f18f": ["Échec de l’envoi de « ", ["name"], " »."],
   "35325225704f953e": "Réessayez ou supprimez la pièce jointe en échec",
   "730db67b8fa5c1ac": [["label"], " · indisponible"],
+  "1b46d69098c69a88": ["Demande précédente : ", ["ask"]],
+  "f0ae5ea381560bd9": ["Re : ", ["ask"]],
   "79da500ca91c35a5": [
     "Retirez des éléments de contexte pour n’en garder que ",
     ["max"],
@@ -8289,6 +8294,12 @@
   ],
   "819991fcc3a8c92c": "The page is further back in the thread. Open the thread to see it.",
   "aa9351399637a289": "Last message",
+  "c00905524494fa4d": "Envoyé comme réponse à une demande précédente",
+  "bd9718b29815cb42": [
+    "« ",
+    ["ask"],
+    " » était déjà close. L'agent est informé que ta réponse répond à cette demande."
+  ],
   "ae81653f020635c8": "Envoyer les traces de connexion",
   "760a34f922f7aea0": [
     [

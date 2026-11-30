@@ -1,6 +1,9 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
+  type AskReplyContextRecord,
   CommandId,
+  ComposerContextId,
+  type ComposerContextRecord,
   MessageId,
   ProjectId,
   ProviderInstanceId,
@@ -17,6 +20,7 @@ import {
   dismissOpenAsks,
   threadAfterCancelledReply,
   threadAfterUserReply,
+  withAskReplyStatus,
   type ThreadAskCommand,
 } from "./ThreadAskDecider.ts";
 
@@ -90,6 +94,7 @@ describe("decideThreadAskCommand", () => {
   it("raises a turn-end ask and lets a later run's ask replace it", () => {
     const first = decide(thread(), raise("a", turnEnd("run-2")));
     expect(statuses(first)).toEqual(["a:open"]);
+    expect(first.asks?.[0]).not.toHaveProperty("options");
     const second = decide(first, raise("b", turnEnd("run-3")));
     expect(statuses(second)).toEqual(["a:replaced", "b:open"]);
     expect(second.asks?.[0]?.resolvedAt).toBe(DateTime.formatIso(now));
@@ -282,5 +287,57 @@ describe("user replies", () => {
     const current = thread({ asks: [{ ...open("t", turnEnd("run-1"), 11), status: "dismissed" }] });
     expect(threadAfterUserReply(current, replyId, now)).toBe(current);
     expect(dismissOpenAsks(current.asks ?? [], now)).toBe(current.asks);
+  });
+});
+
+describe("withAskReplyStatus", () => {
+  const record = (
+    askId: string,
+    status?: AskReplyContextRecord["status"],
+  ): AskReplyContextRecord => ({
+    version: 1,
+    kind: "ask",
+    contextId: ComposerContextId.make(`ask_${askId}`),
+    label: `Ask ${askId}`,
+    askId: ThreadAskId.make(askId),
+    text: `Ask ${askId}`,
+    ...(status === undefined ? {} : { status }),
+  });
+  const reply = (...records: ReadonlyArray<ComposerContextRecord>) => ({
+    text: "Yes, approve",
+    context: { version: 1 as const, records },
+  });
+  const page: ComposerContextRecord = {
+    version: 1,
+    kind: "html-render",
+    contextId: ComposerContextId.make("page"),
+    label: "From Quiz",
+    renderId: "render-1",
+    title: "Quiz",
+  };
+  const asks = [
+    { ...open("old", turnEnd("run-1"), 11), status: "replaced" as const },
+    open("new", turnEnd("run-2"), 21),
+  ];
+
+  it("stamps each ask a reply names with how it stood when the reply arrived", () => {
+    const stamped = withAskReplyStatus(
+      reply(record("old"), record("new", "replaced"), record("gone"), page),
+      asks,
+    );
+    expect(stamped.context.records).toEqual([
+      record("old", "replaced"),
+      // The client's own stamp is not kept.
+      record("new", "open"),
+      record("gone", "missing"),
+      page,
+    ]);
+  });
+
+  it("leaves a message that names no ask as it is", () => {
+    const plain = reply(page);
+    expect(withAskReplyStatus(plain, asks)).toBe(plain);
+    const bare = { text: "hi", context: undefined };
+    expect(withAskReplyStatus(bare, asks)).toBe(bare);
   });
 });

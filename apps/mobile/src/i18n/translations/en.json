@@ -5949,6 +5949,9 @@
   "f9c26ab7f31b864b": "Thread",
   "c14ef1651db95d7f": "Open thread",
   "9387a8d2fa579d7d": "Machine",
+  "68fd884344aa3c8b": "Sent as the answer to this ask",
+  "750cd0e2b0fab13c": "A newer ask had replaced this one when your reply arrived. The agent was told it answers this older ask.",
+  "09a45ceeb0de9736": "This ask had already ended when your reply arrived. The agent was told it answers this older ask.",
   "4430660a0919afca": "Skill",
   "43fd78982dfdb01f": "Description",
   "0b63f56d3b1ca80b": "No description is available for this skill.",
@@ -6069,6 +6072,8 @@
   "6d25f6996ff2f18f": ["Upload failed for '", ["name"], "'."],
   "35325225704f953e": "Retry or remove the failed attachment",
   "730db67b8fa5c1ac": [["label"], " · unavailable"],
+  "1b46d69098c69a88": ["Older ask: ", ["ask"]],
+  "f0ae5ea381560bd9": ["Re: ", ["ask"]],
   "79da500ca91c35a5": ["Remove context items until there are at most ", ["max"], "."],
   "01a507dd2f1371f2": "This draft has too much context to send. Remove some context items and try again.",
   "b62a86a779ee0f28": "This context selection is too large to copy. Select fewer items.",
@@ -8088,6 +8093,12 @@
   ],
   "819991fcc3a8c92c": "The page is further back in the thread. Open the thread to see it.",
   "aa9351399637a289": "Last message",
+  "c00905524494fa4d": "Sent as the answer to an older ask",
+  "bd9718b29815cb42": [
+    "\"",
+    ["ask"],
+    "\" had already ended. The agent is told your reply answers that ask."
+  ],
   "ae81653f020635c8": "Send connection traces",
   "760a34f922f7aea0": [
     [

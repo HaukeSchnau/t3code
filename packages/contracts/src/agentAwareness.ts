@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 
-import { EnvironmentId, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { EnvironmentId, ThreadAskId, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import {
   RelayAgentActivitySnapshotResponse,
   RelayAgentAwarenessPhase,
@@ -33,6 +33,8 @@ export class AgentAwarenessServiceError extends Schema.TaggedError<AgentAwarenes
 export const ThreadReplyInput = Schema.Struct({
   replyId: TrimmedNonEmptyString,
   text: TrimmedNonEmptyString,
+  /** The ask whose notification the reply came from; older apps leave it out. */
+  askId: Schema.optional(ThreadAskId),
 });
 export type ThreadReplyInput = typeof ThreadReplyInput.Type;
 
@@ -48,7 +50,11 @@ export const ThreadReplyRejectionReason = Schema.Literals([
 export type ThreadReplyRejectionReason = typeof ThreadReplyRejectionReason.Type;
 
 export const ThreadReplyResult = Schema.Union([
-  Schema.Struct({ outcome: Schema.Literals(["answered", "sent", "already_delivered"]) }),
+  Schema.Struct({
+    outcome: Schema.Literals(["answered", "sent", "already_delivered"]),
+    /** The reply answers an ask that had already ended (replaced, answered or dismissed). */
+    olderAsk: Schema.optional(Schema.Literal(true)),
+  }),
   Schema.Struct({ outcome: Schema.Literal("rejected"), reason: ThreadReplyRejectionReason }),
 ]);
 export type ThreadReplyResult = typeof ThreadReplyResult.Type;
