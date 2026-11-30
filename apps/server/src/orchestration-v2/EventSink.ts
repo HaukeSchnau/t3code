@@ -29,7 +29,10 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlError from "effect/sql/SqlError";
 
 import { replayAndBufferProjectedLiveEvents } from "./LiveStreamBudget.ts";
-import type { UnsequencedProjectEvent } from "../persistence/OrchestrationEventStore.ts";
+import type {
+  UnreadableAgentEvent,
+  UnsequencedProjectEvent,
+} from "../persistence/OrchestrationEventStore.ts";
 import { projectStoredEventForWire } from "@t3tools/shared/wireProjection";
 import { makeRunOutcomeRecorder, type RunOutcome } from "./RunMetrics.ts";
 
@@ -89,6 +92,11 @@ const projectedThreadIds = (events: ReadonlyArray<OrchestrationV2DomainEvent>) =
       ? [event.threadId, event.payload.appThreadId]
       : [event.threadId],
   );
+
+/** Fork (patches/needs-you.md): `streamOrUnreadable` replayed the stored events and goes live. */
+export interface CaughtUp {
+  readonly caughtUp: true;
+}
 
 export interface EventSinkV2Shape {
   /** Items that are not provider snapshots, such as a consumer's own control items, never batch. */
@@ -265,6 +273,16 @@ export interface EventSinkV2Shape {
     /** Bound RPC subscribers; internal workers must not drop their subscription under load. */
     readonly bounded?: boolean;
   }) => Stream.Stream<OrchestrationV2StoredEvent, EventSinkV2Error>;
+  /**
+   * Fork (patches/needs-you.md): `stream` from a sequence whose replay hands back the rows it
+   * cannot decode instead of failing, and says when it caught up with the live events.
+   */
+  readonly streamOrUnreadable: (
+    afterSequence: number,
+  ) => Stream.Stream<
+    OrchestrationV2StoredEvent | UnreadableAgentEvent | CaughtUp,
+    EventSinkV2Error
+  >;
   readonly latestSequence: (input?: {
     readonly threadId?: ThreadId;
   }) => Effect.Effect<number, EventSinkV2Error>;
@@ -1114,6 +1132,24 @@ const layerBase: Layer.Layer<
       );
     };
 
+    const streamOrUnreadable = (afterSequence: number) =>
+      Stream.unwrap(
+        Effect.gen(function* () {
+          const subscription = yield* PubSub.subscribe(liveEvents);
+          const highWater = yield* eventStore.latestSequence();
+          return eventStore
+            .readOrUnreadable({ afterSequence, throughSequence: highWater })
+            .pipe(
+              Stream.concat(Stream.succeed<CaughtUp>({ caughtUp: true })),
+              Stream.concat(
+                Stream.fromSubscription(subscription).pipe(
+                  Stream.filter((stored) => stored.sequence > Math.max(highWater, afterSequence)),
+                ),
+              ),
+            );
+        }),
+      );
+
     // Waits only for queued provider snapshots of `threadIds`, the threads this write touches.
     const commitThenPublish = <A, E, R>(
       threadIds: ReadonlyArray<ThreadId>,
@@ -1344,6 +1380,10 @@ const layerBase: Layer.Layer<
                 cause,
               }),
           ),
+        ),
+      streamOrUnreadable: (afterSequence) =>
+        streamOrUnreadable(afterSequence).pipe(
+          Stream.mapError((cause) => new EventSinkStreamError({ afterSequence, cause })),
         ),
       latestSequence: (input) =>
         eventStore.latestSequence(input).pipe(

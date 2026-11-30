@@ -28,6 +28,7 @@ import {
 import { EditorId, FileManagerRevealKind, RemoteOpenTarget } from "./editor.ts";
 import { ManagedPolicySummary } from "./managedPolicy.ts";
 import { ModelCapabilities, ModelCapabilityProfiles, ProviderOptionDescriptor } from "./model.ts";
+import { NeedsYouStalled } from "./needsYou.ts";
 import { RuntimeMode } from "./providerPolicy.ts";
 import { HostPressure } from "./resourceTelemetry.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
@@ -1149,6 +1150,8 @@ export const ServerConfig = Schema.Struct({
    * answering. Clients do not cache it, since it describes the host at connect.
    */
   lastEventLoopStall: Schema.optionalKey(ServerEventLoopStall),
+  /** Fork (patches/needs-you.md): present while the server's alerts are stuck. */
+  needsYouStalled: Schema.optionalKey(NeedsYouStalled),
   /**
    * The host's clock when it built the config, so clients can count live
    * elapsed times against host timestamps despite clock skew. Only a

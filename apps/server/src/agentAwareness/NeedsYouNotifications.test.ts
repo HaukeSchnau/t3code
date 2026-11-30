@@ -24,11 +24,14 @@ import {
   TurnItemId,
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
+import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlError from "effect/sql/SqlError";
@@ -45,6 +48,8 @@ import {
 import { OrchestratorProjectionError } from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import { runMigrations } from "../persistence/Migrations.ts";
+import { PersistenceSqlError } from "../persistence/Errors.ts";
+import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as LocalAgentAwareness from "./LocalAgentAwareness.ts";
 import * as NeedsYouLedger from "./NeedsYouLedger.ts";
@@ -100,11 +105,13 @@ type EventInput = OrchestrationV2DomainEvent extends infer E
 /**
  * The orchestrator as the needs-you service sees it: committed events in order, and the
  * projections and shells they build. Watches live outside the events, as `t3_watch` does.
+ * `stored` is the event log a restart reads again, rows this build cannot decode included.
  */
 const makeWorld = Effect.gen(function* () {
   const events = yield* PubSub.unbounded<OrchestrationV2StoredEvent>({ replay: 100_000 });
   return {
     events,
+    stored: [] as Array<OrchestrationV2StoredEvent | OrchestrationEventStore.UnreadableAgentEvent>,
     projections: new Map<ThreadId, OrchestrationV2ThreadProjection>(),
     watches: new Map<ThreadId, ReadonlyArray<OrchestrationV2PendingBackgroundTask>>(),
     returned: [] as Array<string>,
@@ -138,7 +145,43 @@ const emit = (world: World, input: EventInput) =>
         ? emptyProjection(event as Extract<typeof event, { type: "thread.created" }>)
         : applyToProjection(projection, event),
     );
-    yield* PubSub.publish(world.events, { sequence: world.sequence, commandId: null, event });
+    const stored = { sequence: world.sequence, commandId: null, event };
+    world.stored.push(stored);
+    yield* PubSub.publish(world.events, stored);
+  });
+
+/**
+ * An event the service cannot read, committed without touching the projections: a row of a type
+ * this build does not know, or a known type whose payload is not what the service reads.
+ */
+const emitUnreadable = (
+  world: World,
+  input: { readonly type: string; readonly payload?: object },
+) =>
+  Effect.gen(function* () {
+    world.sequence += 1;
+    if (input.payload === undefined) {
+      world.stored.push({ sequence: world.sequence, unreadableType: input.type });
+      return;
+    }
+    const stored = {
+      sequence: world.sequence,
+      commandId: null,
+      event: {
+        id: EventId.make(`event:${world.sequence}`),
+        type: input.type,
+        threadId: ThreadId.make("t"),
+        occurredAt: yield* DateTime.now,
+        payload: input.payload,
+      },
+    } as unknown as OrchestrationV2StoredEvent;
+    world.stored.push(stored);
+    yield* PubSub.publish(world.events, stored);
+  });
+
+const eventStoreOf = (world: World) =>
+  Layer.mock(OrchestrationEventStore.OrchestrationEventStore)({
+    latestAgentSequence: () => Effect.sync(() => world.sequence),
   });
 
 const threadsOf = (world: World) =>
@@ -184,9 +227,51 @@ const threadsOf = (world: World) =>
         if (command.type === "thread.return") world.returned.push(command.runId);
         return { sequence: 0, storedEvents: [] };
       }),
+    // The stored log through the newest event, rows it cannot decode included, then live ones.
     streamDomainEventsAfter: (after) =>
-      Stream.fromPubSub(world.events).pipe(Stream.filter((stored) => stored.sequence > after)),
+      Stream.suspend(() => {
+        const highWater = world.sequence;
+        return Stream.concat(
+          Stream.fromIterable([
+            ...world.stored.filter(
+              (stored) => stored.sequence > after && stored.sequence <= highWater,
+            ),
+            { caughtUp: true } as const,
+          ]),
+          Stream.fromPubSub(world.events).pipe(
+            Stream.filter((stored) => stored.sequence > Math.max(after, highWater)),
+          ),
+        );
+      }),
   });
+
+/**
+ * The threads, where the return stamp of each gated run waits for its gate, holding its batch.
+ * `waiting` hears when a run's stamp starts waiting.
+ */
+const gatedReturns = (
+  w: World,
+  gates: ReadonlyMap<string, Deferred.Deferred<void>>,
+  waiting: ReadonlyMap<string, Deferred.Deferred<void>> = new Map(),
+) =>
+  Layer.effect(
+    ThreadManagement.ThreadManagementService,
+    Effect.gen(function* () {
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      return ThreadManagement.ThreadManagementService.of({
+        ...threads,
+        dispatch: (command) => {
+          if (command.type !== "thread.return") return threads.dispatch(command);
+          const gate = gates.get(command.runId);
+          const heard = waiting.get(command.runId);
+          return (heard === undefined ? Effect.void : Deferred.succeed(heard, undefined)).pipe(
+            Effect.andThen(gate === undefined ? Effect.void : Deferred.await(gate)),
+            Effect.andThen(threads.dispatch(command)),
+          );
+        },
+      });
+    }),
+  ).pipe(Layer.provide(threadsOf(w)));
 
 /**
  * One server process: start it on the shared database, then emit events and read its pushes.
@@ -196,11 +281,14 @@ const makeServer = (
   world: World,
   options: {
     readonly tokens?: ReadonlyArray<string>;
+    /** The devices and their current tokens, read each time (default: one device per token). */
+    readonly targets?: () => ReadonlyArray<LocalAgentAwareness.AlertTarget>;
     readonly deliver?: (
       token: string,
       push: LocalAgentAwareness.NeedsYouPush,
     ) => Effect.Effect<Outcome> | Outcome;
     readonly threads?: Layer.Layer<ThreadManagement.ThreadManagementService>;
+    readonly eventStore?: Layer.Layer<OrchestrationEventStore.OrchestrationEventStore>;
     readonly ledger?: (
       ledger: NeedsYouLedger.NeedsYouLedger["Service"],
     ) => NeedsYouLedger.NeedsYouLedger["Service"];
@@ -212,39 +300,47 @@ const makeServer = (
     const pushes: Array<string> = [];
     // Counts and accepted alerts in the order they happened.
     const log: Array<string> = [];
+    const send = (token: string, push: LocalAgentAwareness.NeedsYouPush, silent: boolean) =>
+      Effect.suspend(() => {
+        const answer = options.deliver?.(token, push) ?? "accepted";
+        return typeof answer === "string" ? Effect.succeed(answer) : answer;
+      }).pipe(
+        Effect.tap((outcome) =>
+          Effect.sync(() => {
+            if (outcome !== "accepted") return;
+            const device = tokens.length > 1 ? `${token} ` : "";
+            const line = `${device}${push.title}: ${push.body}${silent ? " (silent)" : ""}`;
+            pushes.push(line);
+            log.push(line);
+          }),
+        ),
+      );
     const services = Layer.mergeAll(
       Layer.mock(LocalAgentAwareness.LocalAgentAwareness)({
         setNeedsYouThreads: (threadIds) =>
           Effect.sync(() => void log.push(`count ${threadIds.length}`)),
-        alertTargets: () => Effect.succeed(tokens),
+        alertTargets: () =>
+          Effect.sync(
+            () => options.targets?.() ?? tokens.map((token) => ({ deviceId: token, token })),
+          ),
         deliverAlert: <E>({ token, prepare }: LocalAgentAwareness.AlertDelivery<E>) =>
           prepare.pipe(
-            Effect.flatMap((prepared) => {
-              if (prepared === null) return Effect.succeed("cancelled" as const);
-              const { push, silent } = prepared;
-              return Effect.suspend(() => {
-                const answer = options.deliver?.(token, push) ?? "accepted";
-                return typeof answer === "string" ? Effect.succeed(answer) : answer;
-              }).pipe(
-                Effect.tap((outcome) =>
-                  Effect.sync(() => {
-                    if (outcome !== "accepted") return;
-                    const device = tokens.length > 1 ? `${token} ` : "";
-                    const line = `${device}${push.title}: ${push.body}${silent ? " (silent)" : ""}`;
-                    pushes.push(line);
-                    log.push(line);
-                  }),
-                ),
-              );
-            }),
+            Effect.flatMap((prepared) =>
+              prepared === null
+                ? Effect.succeed("cancelled" as const)
+                : send(token, prepared.push, prepared.silent),
+            ),
           ),
+        deliverAlarm: ({ token, push }) => send(token, push, false),
       }),
       options.threads ?? threadsOf(world),
+      options.eventStore ?? eventStoreOf(world),
       Layer.mock(ProjectService.ProjectService)({
         getById: () => Effect.succeedSome({ title: "T3 Code" } as never),
       }),
       Layer.mock(ServerEnvironment.ServerEnvironment)({
         getEnvironmentId: Effect.succeed(environmentId),
+        getDescriptor: Effect.succeed({ environmentId, label: "srv-test" } as never),
       }),
       // Each process has its own ledger service on the shared database.
       options.ledger === undefined
@@ -1003,6 +1099,727 @@ describe("NeedsYouNotifications", () => {
                 "Thread other: Input: T3 Code",
               ]);
               assert.deepEqual(w.returned, ["r"]);
+            }),
+          );
+        }),
+      ),
+  );
+
+  it.effect(
+    "skips an event it cannot read with one log line each, and alerts the rest of its batch",
+    () => {
+      const logs: Array<Logger.Options<unknown>> = [];
+      return withDatabase(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(local(17));
+          const w = yield* makeWorld;
+          yield* emit(w, world.thread("t"));
+          // The first start puts the cursor here; the next start reads on from it.
+          yield* Effect.scoped(makeServer(w));
+          yield* TestClock.adjust("1 minute");
+          // Written while it was down: a row a newer build wrote, and a payload that is not a run.
+          yield* emit(w, yield* world.request("t", "before"));
+          yield* emitUnreadable(w, { type: "thread.future-updated" });
+          yield* emitUnreadable(w, { type: "run.updated", payload: { id: "r" } });
+          yield* emit(w, yield* world.request("t", "after"));
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const server = yield* makeServer(w);
+              assert.deepEqual(server.pushes, [
+                "Thread t: Input: T3 Code",
+                "Thread t: Input: T3 Code",
+              ]);
+              // Live, in one batch: a visit's payload under a thread event, then a question.
+              yield* emitUnreadable(w, {
+                type: "thread.visited",
+                payload: { lastVisitedAt: yield* DateTime.now },
+              });
+              yield* emit(w, yield* world.request("t", "live"));
+              yield* server.settle;
+              assert.lengthOf(server.pushes, 3);
+              const sql = yield* SqlClient.SqlClient;
+              assert.deepEqual(yield* sql`SELECT sequence FROM needs_you_cursor`, [
+                { sequence: w.sequence },
+              ]);
+            }),
+          );
+          const skipped = logs.flatMap(({ message }) => {
+            const [text, fields] = Array.isArray(message) ? message : [message];
+            return text === "needs-you skipped an event it cannot read" ? [fields] : [];
+          });
+          assert.deepEqual(skipped, [
+            { type: "thread.future-updated", sequence: 3 },
+            { type: "run.updated", sequence: 4 },
+            { type: "thread.visited", sequence: 6 },
+          ]);
+        }),
+      ).pipe(
+        Effect.provide(
+          Logger.layer([Logger.make((entry) => logs.push(entry))], { mergeWithExisting: false }),
+        ),
+      );
+    },
+  );
+
+  it.effect(
+    "skips a thread event whose ask was raised at no readable time, and alerts the rest",
+    () => {
+      const logs: Array<Logger.Options<unknown>> = [];
+      return withDatabase(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(local(17));
+          const w = yield* makeWorld;
+          yield* emit(w, world.thread("t"));
+          yield* Effect.scoped(makeServer(w));
+          yield* TestClock.adjust("1 minute");
+          // The stored-event schema takes any string as a raise time. Read in one batch after it.
+          yield* emit(w, yield* asks(w, "t", [{ run: "r", raisedAt: "not a time" }]));
+          yield* emit(w, yield* world.request("t", "q"));
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const server = yield* makeServer(w);
+              assert.deepEqual(server.pushes, ["Thread t: Input: T3 Code"]);
+              const sql = yield* SqlClient.SqlClient;
+              assert.deepEqual(yield* sql`SELECT sequence FROM needs_you_cursor`, [
+                { sequence: w.sequence },
+              ]);
+            }),
+          );
+          const skipped = logs.flatMap(({ message }) => {
+            const [text, fields] = Array.isArray(message) ? message : [message];
+            if (text !== "needs-you skipped an event it cannot read") return [];
+            const { type, sequence } = fields as { type: string; sequence: number };
+            return [{ type, sequence }];
+          });
+          assert.deepEqual(skipped, [{ type: "thread.asks-updated", sequence: 2 }]);
+        }),
+      ).pipe(
+        Effect.provide(
+          Logger.layer([Logger.make((entry) => logs.push(entry))], { mergeWithExisting: false }),
+        ),
+      );
+    },
+  );
+
+  it.effect("skips only the ask it cannot read, and alerts the thread's next ask", () =>
+    withDatabase(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(local(17));
+        const w = yield* makeWorld;
+        yield* emit(w, world.thread("t"));
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const server = yield* makeServer(w);
+            const unreadable = { run: "r", raisedAt: "not a time" };
+            yield* server.emit(yield* asks(w, "t", [unreadable]));
+            // Every later snapshot of the thread repeats the old ask beside the new one.
+            yield* server.emit(yield* asks(w, "t", [unreadable, { run: "s" }]));
+            assert.deepEqual(server.pushes, ["Thread t: Pick s?"]);
+          }),
+        );
+      }),
+    ),
+  );
+
+  it.effect(
+    "alarms straight to the phone once an event waits unread for ten minutes, again hours later, and clears when reading catches up",
+    () =>
+      withDatabase(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(local(17));
+          const w = yield* makeWorld;
+          yield* emit(w, world.thread("t"));
+          const release = yield* Deferred.make<void>();
+          // The batch with the run's end hangs on its return stamp, holding the minute tick too.
+          const stuck = Layer.effect(
+            ThreadManagement.ThreadManagementService,
+            Effect.gen(function* () {
+              const threads = yield* ThreadManagement.ThreadManagementService;
+              return ThreadManagement.ThreadManagementService.of({
+                ...threads,
+                dispatch: (command) =>
+                  command.type === "thread.return"
+                    ? Deferred.await(release).pipe(Effect.andThen(threads.dispatch(command)))
+                    : threads.dispatch(command),
+              });
+            }),
+          ).pipe(Layer.provide(threadsOf(w)));
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const server = yield* makeServer(w, { threads: stuck });
+              const stalled = () =>
+                server.notifications.stalled.pipe(Stream.runHead, Effect.map(Option.getOrNull));
+              yield* emit(w, yield* world.message("t", "r"));
+              yield* emit(w, yield* world.run("t", "r", "running"));
+              yield* emit(w, yield* world.run("t", "r", "completed"));
+              // The watch first sees the end unread a minute later; nine more minutes are fine.
+              yield* TestClock.adjust("10 minutes");
+              assert.deepEqual(server.pushes, []);
+              assert.isNull(yield* stalled());
+              yield* TestClock.adjust("1 minute");
+              assert.deepEqual(server.pushes, [
+                "Alerts are stuck: Alerts from srv-test stopped 10 minutes ago. Threads may be waiting for you.",
+              ]);
+              assert.deepEqual(yield* stalled(), { since: iso(local(17, 1)) });
+              // The ledger never saw it: the alarm went straight to the device.
+              const sql = yield* SqlClient.SqlClient;
+              assert.deepEqual(yield* sql`SELECT id FROM needs_you_subjects`, []);
+              // Once, then again only after hours.
+              yield* TestClock.adjust("5 hours");
+              assert.lengthOf(server.pushes, 1);
+              yield* TestClock.adjust("1 hour");
+              assert.deepEqual(
+                server.pushes.at(-1),
+                "Alerts are stuck: Alerts from srv-test stopped 6 hours ago. Threads may be waiting for you.",
+              );
+              assert.lengthOf(server.pushes, 2);
+              // The batch goes through; the next watch clears the alarm and sends nothing.
+              yield* Deferred.succeed(release, undefined);
+              yield* server.settle;
+              yield* TestClock.adjust("1 minute");
+              assert.isNull(yield* stalled());
+              assert.lengthOf(server.pushes, 2);
+            }),
+          );
+        }),
+      ),
+  );
+
+  it.effect("alarms once the same batch failed five times, and clears when it goes through", () =>
+    withDatabase(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(local(17));
+        const w = yield* makeWorld;
+        yield* emit(w, world.thread("t"));
+        let failing = true;
+        const flaky = Layer.effect(
+          ThreadManagement.ThreadManagementService,
+          Effect.gen(function* () {
+            const threads = yield* ThreadManagement.ThreadManagementService;
+            return ThreadManagement.ThreadManagementService.of({
+              ...threads,
+              dispatch: (command) =>
+                command.type === "thread.return" && failing
+                  ? Effect.fail(
+                      new OrchestratorProjectionError({
+                        threadId: ThreadId.make("t"),
+                        cause: "database busy",
+                      }),
+                    )
+                  : threads.dispatch(command),
+            });
+          }),
+        ).pipe(Layer.provide(threadsOf(w)));
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const server = yield* makeServer(w, { threads: flaky });
+            const stalled = () =>
+              server.notifications.stalled.pipe(Stream.runHead, Effect.map(Option.getOrNull));
+            yield* emit(w, yield* world.message("t", "r"));
+            yield* emit(w, yield* world.run("t", "r", "running"));
+            yield* emit(w, yield* world.run("t", "r", "completed"));
+            // Retries back off from a second: the fifth failure comes 15 seconds in.
+            yield* TestClock.adjust("15 seconds");
+            yield* TestClock.adjust("45 seconds");
+            assert.deepEqual(server.pushes, [
+              "Alerts are stuck: Alerts from srv-test stopped 1 minute ago. Threads may be waiting for you.",
+            ]);
+            assert.deepEqual(yield* stalled(), { since: iso(local(17)) });
+            failing = false;
+            yield* TestClock.adjust("1 minute");
+            yield* server.settle;
+            yield* TestClock.adjust("1 minute");
+            assert.isNull(yield* stalled());
+            assert.deepEqual(server.pushes.slice(1), ["Thread t: Done: T3 Code"]);
+          }),
+        );
+      }),
+    ),
+  );
+
+  it.effect(
+    "alarms when reading keeps failing and the watch cannot read the newest event either, or that read hangs",
+    () =>
+      withDatabase(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(local(17));
+          const w = yield* makeWorld;
+          yield* emit(w, world.thread("t"));
+          let database: "failing" | "hanging" | "fine" = "failing";
+          const eventStore = Layer.mock(OrchestrationEventStore.OrchestrationEventStore)({
+            latestAgentSequence: () =>
+              Effect.suspend(() =>
+                database === "failing"
+                  ? Effect.fail(
+                      new PersistenceSqlError({
+                        operation: "latestAgentSequence",
+                        detail: "database is locked",
+                      }),
+                    )
+                  : database === "hanging"
+                    ? Effect.never
+                    : Effect.succeed(w.sequence),
+              ),
+          });
+          const threads = Layer.effect(
+            ThreadManagement.ThreadManagementService,
+            Effect.gen(function* () {
+              const threads = yield* ThreadManagement.ThreadManagementService;
+              return ThreadManagement.ThreadManagementService.of({
+                ...threads,
+                streamDomainEventsAfter: (after) =>
+                  database === "failing"
+                    ? Stream.fail(
+                        new OrchestratorProjectionError({
+                          threadId: ThreadId.make("t"),
+                          cause: "database is locked",
+                        }),
+                      )
+                    : threads.streamDomainEventsAfter(after),
+              });
+            }),
+          ).pipe(Layer.provide(threadsOf(w)));
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const server = yield* makeServer(w, { threads, eventStore });
+              const stalled = () =>
+                server.notifications.stalled.pipe(Stream.runHead, Effect.map(Option.getOrNull));
+              // Reading from the cursor fails from the start, the fifth time 15 seconds in.
+              yield* TestClock.adjust("1 minute");
+              assert.deepEqual(server.pushes, [
+                "Alerts are stuck: Alerts from srv-test stopped 1 minute ago. Threads may be waiting for you.",
+              ]);
+              assert.deepEqual(yield* stalled(), { since: iso(local(17)) });
+              // The database answers again, and the next event gets through.
+              database = "fine";
+              yield* TestClock.adjust("1 minute");
+              yield* server.emit(yield* world.request("t", "q"));
+              yield* TestClock.adjust("1 minute");
+              assert.isNull(yield* stalled());
+              // Only the watch's read hangs, from 17:04 on: ten minutes later it alarms too.
+              database = "hanging";
+              yield* TestClock.adjust("10 minutes");
+              assert.isNull(yield* stalled());
+              yield* TestClock.adjust("3 minutes");
+              assert.deepEqual(yield* stalled(), { since: iso(local(17, 4)) });
+              assert.deepEqual(server.pushes.slice(1), [
+                "Thread t: Input: T3 Code",
+                "Alerts are stuck: Alerts from srv-test stopped 11 minutes ago. Threads may be waiting for you.",
+              ]);
+              database = "fine";
+              yield* TestClock.adjust("2 minutes");
+              assert.isNull(yield* stalled());
+            }),
+          );
+        }),
+      ),
+  );
+
+  it.effect("keeps the alarm, without a second push, while reading catches up only partly", () =>
+    withDatabase(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(local(17));
+        const w = yield* makeWorld;
+        yield* emit(w, world.thread("t"));
+        yield* emit(w, world.thread("u"));
+        const first = yield* Deferred.make<void>();
+        const second = yield* Deferred.make<void>();
+        const secondWaits = yield* Deferred.make<void>();
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const server = yield* makeServer(w, {
+              threads: gatedReturns(
+                w,
+                new Map([
+                  ["r", first],
+                  ["s", second],
+                ]),
+                new Map([["s", secondWaits]]),
+              ),
+            });
+            const stalled = () =>
+              server.notifications.stalled.pipe(Stream.runHead, Effect.map(Option.getOrNull));
+            const alarms = () =>
+              server.pushes.filter((push) => push.startsWith("Alerts are stuck"));
+            // The watch first sees the end of r unread at 17:01, and the end of s at 17:09.
+            yield* emit(w, yield* world.message("t", "r"));
+            yield* emit(w, yield* world.run("t", "r", "running"));
+            yield* emit(w, yield* world.run("t", "r", "completed"));
+            yield* TestClock.adjust("510 seconds");
+            yield* emit(w, yield* world.message("u", "s"));
+            yield* emit(w, yield* world.run("u", "s", "running"));
+            yield* emit(w, yield* world.run("u", "s", "completed"));
+            yield* TestClock.adjust("150 seconds");
+            assert.lengthOf(alarms(), 1);
+            assert.deepEqual(yield* stalled(), { since: iso(local(17, 1)) });
+            // Only the end of r goes through; the end of s still waits unread.
+            yield* Deferred.succeed(first, undefined);
+            yield* Deferred.await(secondWaits);
+            yield* TestClock.adjust("1 minute");
+            assert.deepEqual(yield* stalled(), { since: iso(local(17, 1)) });
+            yield* TestClock.adjust("8 minutes");
+            assert.lengthOf(alarms(), 1);
+            yield* Deferred.succeed(second, undefined);
+            yield* server.settle;
+            yield* TestClock.adjust("1 minute");
+            assert.isNull(yield* stalled());
+            assert.lengthOf(alarms(), 1);
+          }),
+        );
+      }),
+    ),
+  );
+
+  it.effect("raises no alarm when reading catches up while the watch reads the newest event", () =>
+    withDatabase(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(local(17));
+        const w = yield* makeWorld;
+        yield* emit(w, world.thread("t"));
+        const held = yield* Deferred.make<void>();
+        let duringRead: Effect.Effect<void> = Effect.void;
+        const eventStore = Layer.mock(OrchestrationEventStore.OrchestrationEventStore)({
+          latestAgentSequence: () =>
+            Effect.suspend(() => {
+              const during = duringRead;
+              duringRead = Effect.void;
+              return during.pipe(Effect.as(w.sequence));
+            }),
+        });
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const server = yield* makeServer(w, {
+              threads: gatedReturns(w, new Map([["r", held]])),
+              eventStore,
+            });
+            const stalled = () =>
+              server.notifications.stalled.pipe(Stream.runHead, Effect.map(Option.getOrNull));
+            // The end of r waits unread from 17:01 and goes through while the watch reads at 17:11.
+            yield* emit(w, yield* world.message("t", "r"));
+            yield* emit(w, yield* world.run("t", "r", "running"));
+            yield* emit(w, yield* world.run("t", "r", "completed"));
+            yield* TestClock.adjust("630 seconds");
+            duringRead = Deferred.succeed(held, undefined).pipe(Effect.andThen(server.settle));
+            yield* TestClock.adjust("1 minute");
+            assert.isNull(yield* stalled());
+            assert.deepEqual(
+              server.pushes.filter((push) => push.startsWith("Alerts are stuck")),
+              [],
+            );
+          }),
+        );
+      }),
+    ),
+  );
+
+  it.effect("sends the alarm again only to the device APNs did not answer", () =>
+    withDatabase(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(local(17));
+        const w = yield* makeWorld;
+        yield* emit(w, world.thread("t"));
+        const release = yield* Deferred.make<void>();
+        let unanswered = true;
+        const attempts: Array<string> = [];
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const server = yield* makeServer(w, {
+              tokens: ["a", "b"],
+              threads: gatedReturns(w, new Map([["r", release]])),
+              deliver: (token, push) => {
+                if (push.kind !== "alarm") return "accepted";
+                attempts.push(token);
+                return token === "b" && unanswered ? "failed" : "accepted";
+              },
+            });
+            yield* emit(w, yield* world.message("t", "r"));
+            yield* emit(w, yield* world.run("t", "r", "running"));
+            yield* emit(w, yield* world.run("t", "r", "completed"));
+            // It alarms at 17:11; b has no answer then or at 17:12, and takes it at 17:14, two
+            // minutes after that.
+            yield* TestClock.adjust("12 minutes");
+            unanswered = false;
+            yield* TestClock.adjust("2 minutes");
+            assert.deepEqual(attempts, ["a", "b", "b", "b"]);
+            assert.deepEqual(server.pushes, [
+              "a Alerts are stuck: Alerts from srv-test stopped 10 minutes ago. Threads may be waiting for you.",
+              "b Alerts are stuck: Alerts from srv-test stopped 13 minutes ago. Threads may be waiting for you.",
+            ]);
+            yield* Deferred.succeed(release, undefined);
+          }),
+        );
+      }),
+    ),
+  );
+
+  it.effect(
+    "alarms a device again six hours after APNs took its last alarm, backing off while APNs does not answer",
+    () =>
+      withDatabase(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(local(17));
+          const w = yield* makeWorld;
+          yield* emit(w, world.thread("t"));
+          const release = yield* Deferred.make<void>();
+          let unanswered = true;
+          const tries: Array<number> = [];
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const server = yield* makeServer(w, {
+                threads: gatedReturns(w, new Map([["r", release]])),
+                deliver: (_token, push) =>
+                  push.kind !== "alarm"
+                    ? "accepted"
+                    : Clock.currentTimeMillis.pipe(
+                        Effect.map((at) => {
+                          tries.push((at - local(17)) / 60_000);
+                          return unanswered ? "failed" : "accepted";
+                        }),
+                      ),
+              });
+              const alarms = () =>
+                server.pushes.filter((push) => push.startsWith("Alerts are stuck"));
+              yield* emit(w, yield* world.message("t", "r"));
+              yield* emit(w, yield* world.run("t", "r", "running"));
+              yield* emit(w, yield* world.run("t", "r", "completed"));
+              yield* TestClock.adjust("1 hour");
+              // Minutes past 17:00: from the alarm at 17:11, a minute, then twice as long each
+              // time, at most a quarter of an hour.
+              assert.deepEqual(tries, [11, 12, 14, 18, 26, 41, 56]);
+              // APNs answers again just before six hours have passed since the alarm.
+              yield* TestClock.adjust("5 hours");
+              yield* TestClock.adjust("9 minutes");
+              unanswered = false;
+              yield* TestClock.adjust("30 minutes");
+              assert.lengthOf(alarms(), 1);
+              yield* TestClock.adjust("6 hours");
+              assert.lengthOf(alarms(), 2);
+              yield* Deferred.succeed(release, undefined);
+            }),
+          );
+        }),
+      ),
+  );
+
+  it.effect("keeps a phone's six hours when its push token changes", () =>
+    withDatabase(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(local(17));
+        const w = yield* makeWorld;
+        yield* emit(w, world.thread("t"));
+        const release = yield* Deferred.make<void>();
+        let token = "a";
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const server = yield* makeServer(w, {
+              targets: () => [{ deviceId: "phone", token }],
+              threads: gatedReturns(w, new Map([["r", release]])),
+            });
+            const alarms = () =>
+              server.pushes.filter((push) => push.startsWith("Alerts are stuck"));
+            yield* emit(w, yield* world.message("t", "r"));
+            yield* emit(w, yield* world.run("t", "r", "running"));
+            yield* emit(w, yield* world.run("t", "r", "completed"));
+            yield* TestClock.adjust("12 minutes");
+            assert.lengthOf(alarms(), 1);
+            // The app registers a new token for the same phone at 17:12.
+            token = "b";
+            yield* TestClock.adjust("1 hour");
+            assert.lengthOf(alarms(), 1);
+            yield* Deferred.succeed(release, undefined);
+          }),
+        );
+      }),
+    ),
+  );
+
+  it.effect("sends the alarm to a phone's new token after APNs refused its old one", () =>
+    withDatabase(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(local(17));
+        const w = yield* makeWorld;
+        yield* emit(w, world.thread("t"));
+        const release = yield* Deferred.make<void>();
+        let token = "old";
+        const attempts: Array<string> = [];
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            yield* makeServer(w, {
+              targets: () => [{ deviceId: "phone", token }],
+              threads: gatedReturns(w, new Map([["r", release]])),
+              deliver: (sent, push) => {
+                if (push.kind !== "alarm") return "accepted";
+                attempts.push(sent);
+                return sent === "old" ? "rejected" : "accepted";
+              },
+            });
+            yield* emit(w, yield* world.message("t", "r"));
+            yield* emit(w, yield* world.run("t", "r", "running"));
+            yield* emit(w, yield* world.run("t", "r", "completed"));
+            // APNs refuses the old token at 17:11 and the phone registers a new one by 17:12.
+            yield* TestClock.adjust("11 minutes");
+            token = "new";
+            yield* TestClock.adjust("2 minutes");
+            assert.deepEqual(attempts, ["old", "new"]);
+            yield* Deferred.succeed(release, undefined);
+          }),
+        );
+      }),
+    ),
+  );
+
+  it.effect("asks again at the next watch a device that had stopped wanting the alarm", () =>
+    withDatabase(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(local(17));
+        const w = yield* makeWorld;
+        yield* emit(w, world.thread("t"));
+        const release = yield* Deferred.make<void>();
+        let wanted = false;
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const server = yield* makeServer(w, {
+              threads: gatedReturns(w, new Map([["r", release]])),
+              // Listed, but its notifications went off before the send.
+              deliver: (_token, push) => (push.kind === "alarm" && !wanted ? "gone" : "accepted"),
+            });
+            const alarms = () =>
+              server.pushes.filter((push) => push.startsWith("Alerts are stuck"));
+            yield* emit(w, yield* world.message("t", "r"));
+            yield* emit(w, yield* world.run("t", "r", "running"));
+            yield* emit(w, yield* world.run("t", "r", "completed"));
+            yield* TestClock.adjust("11 minutes");
+            assert.lengthOf(alarms(), 0);
+            // They come back on before the next watch.
+            wanted = true;
+            yield* TestClock.adjust("1 minute");
+            assert.lengthOf(alarms(), 1);
+            yield* Deferred.succeed(release, undefined);
+          }),
+        );
+      }),
+    ),
+  );
+
+  it.effect("sends no more of an alarm the watch cleared while APNs held it", () =>
+    withDatabase(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(local(17));
+        const w = yield* makeWorld;
+        yield* emit(w, world.thread("t"));
+        const release = yield* Deferred.make<void>();
+        const aSending = yield* Deferred.make<void>();
+        const aAnswers = yield* Deferred.make<void>();
+        const attempts: Array<string> = [];
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const server = yield* makeServer(w, {
+              tokens: ["a", "b"],
+              threads: gatedReturns(w, new Map([["r", release]])),
+              deliver: (token, push) => {
+                if (push.kind !== "alarm") return "accepted";
+                attempts.push(token);
+                return token === "a"
+                  ? Deferred.succeed(aSending, undefined).pipe(
+                      Effect.andThen(Deferred.await(aAnswers)),
+                      Effect.as("accepted" as const),
+                    )
+                  : "accepted";
+              },
+            });
+            const stalled = () =>
+              server.notifications.stalled.pipe(Stream.runHead, Effect.map(Option.getOrNull));
+            yield* emit(w, yield* world.message("t", "r"));
+            yield* emit(w, yield* world.run("t", "r", "running"));
+            yield* emit(w, yield* world.run("t", "r", "completed"));
+            yield* TestClock.adjust("11 minutes");
+            yield* Deferred.await(aSending);
+            // Reading catches up and the watch clears the alarm while APNs holds a's.
+            yield* Deferred.succeed(release, undefined);
+            yield* server.settle;
+            yield* TestClock.adjust("1 minute");
+            assert.isNull(yield* stalled());
+            yield* Deferred.succeed(aAnswers, undefined);
+            yield* TestClock.adjust("1 minute");
+            assert.deepEqual(attempts, ["a"]);
+          }),
+        );
+      }),
+    ),
+  );
+
+  it.effect("clears the alarm once reading works again on a server where nothing new happens", () =>
+    withDatabase(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(local(17));
+        const w = yield* makeWorld;
+        yield* emit(w, world.thread("t"));
+        let failing = true;
+        const threads = Layer.effect(
+          ThreadManagement.ThreadManagementService,
+          Effect.gen(function* () {
+            const threads = yield* ThreadManagement.ThreadManagementService;
+            return ThreadManagement.ThreadManagementService.of({
+              ...threads,
+              streamDomainEventsAfter: (after) =>
+                failing
+                  ? Stream.fail(
+                      new OrchestratorProjectionError({
+                        threadId: ThreadId.make("t"),
+                        cause: "database is locked",
+                      }),
+                    )
+                  : threads.streamDomainEventsAfter(after),
+            });
+          }),
+        ).pipe(Layer.provide(threadsOf(w)));
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const server = yield* makeServer(w, { threads });
+            const stalled = () =>
+              server.notifications.stalled.pipe(Stream.runHead, Effect.map(Option.getOrNull));
+            // Reading fails five times in its first 15 seconds: the 17:01 watch alarms.
+            yield* TestClock.adjust("1 minute");
+            assert.lengthOf(server.pushes, 1);
+            // Reading works again and has nothing new to read.
+            failing = false;
+            yield* TestClock.adjust("2 minutes");
+            assert.isNull(yield* stalled());
+            yield* TestClock.adjust("6 hours");
+            assert.lengthOf(server.pushes, 1);
+          }),
+        );
+      }),
+    ),
+  );
+
+  it.effect(
+    "keeps watching while an alarm waits for APNs, and clears when reading catches up",
+    () =>
+      withDatabase(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(local(17));
+          const w = yield* makeWorld;
+          yield* emit(w, world.thread("t"));
+          const release = yield* Deferred.make<void>();
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const server = yield* makeServer(w, {
+                threads: gatedReturns(w, new Map([["r", release]])),
+                // APNs never answers the alarm.
+                deliver: (_token, push) => (push.kind === "alarm" ? Effect.never : "accepted"),
+              });
+              const stalled = () =>
+                server.notifications.stalled.pipe(Stream.runHead, Effect.map(Option.getOrNull));
+              yield* emit(w, yield* world.message("t", "r"));
+              yield* emit(w, yield* world.run("t", "r", "running"));
+              yield* emit(w, yield* world.run("t", "r", "completed"));
+              yield* TestClock.adjust("11 minutes");
+              assert.deepEqual(yield* stalled(), { since: iso(local(17, 1)) });
+              yield* Deferred.succeed(release, undefined);
+              yield* server.settle;
+              yield* TestClock.adjust("1 minute");
+              assert.isNull(yield* stalled());
             }),
           );
         }),
