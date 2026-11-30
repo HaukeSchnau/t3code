@@ -16,6 +16,7 @@ import {
   useWorkspaceTabControls,
   useWorkspaceTabsSelector,
 } from "../layout/workspace/WorkspaceTabsContext";
+import { NeedsYouStalledPill, useNeedsYouStalledServers } from "../needs-you/NeedsYouStalledPill";
 import { FabTopContext } from "./FabScrollContext";
 import { HostPressurePill, type OpenThread } from "./HostPressurePill";
 import {
@@ -24,7 +25,10 @@ import {
   useThreadUndoNotice,
 } from "./thread-undo-notice";
 
-/** The bottom notice slot: an undo while one is offered, otherwise the machine load pill. */
+/**
+ * The bottom notice slot: an undo while one is offered, otherwise stuck alerts, otherwise the
+ * machine load pill.
+ */
 export function ThreadUndoNotice(props: {
   readonly visible: boolean;
   readonly onOpenThread: OpenThread;
@@ -32,6 +36,7 @@ export function ThreadUndoNotice(props: {
   const gt = useGT();
   const floatingTabsEnabled = useAndroidFloatingTabs();
   const notice = useThreadUndoNotice();
+  const stalled = useNeedsYouStalledServers();
   const insets = useSafeAreaInsets();
   const columnMetrics = useNativeColumnLayoutMetrics();
   const rootMetrics = useNativeLayoutMetrics();
@@ -95,7 +100,11 @@ export function ThreadUndoNotice(props: {
       pointerEvents="box-none"
     >
       {notice === null ? (
-        <HostPressurePill onOpenThread={props.onOpenThread} />
+        stalled.length > 0 ? (
+          <NeedsYouStalledPill stalled={stalled} />
+        ) : (
+          <HostPressurePill onOpenThread={props.onOpenThread} />
+        )
       ) : (
         <Toast
           message={

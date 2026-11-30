@@ -178,6 +178,21 @@ prose asks waited over two hours or never got a reply.
   when repeated). The cursor moves only once everything a batch of events calls for (subjects,
   runs to read, return stamps) is recorded. A batch that fails, or a stream that breaks, is read
   again from the cursor, backing off up to a minute, while the minute tick goes on.
+- One event never holds up the rest. An event of a type this build does not know, such as a row a
+  newer build wrote before a downgrade, and an event whose payload lacks what the service reads of
+  it (a visit's payload under a thread event once stopped every alert for a day and a half) are
+  skipped with one log line each, naming its type and sequence; the batch goes on and the cursor
+  passes them. Reading again from the cursor after a restart gets such rows back from the event
+  store instead of a decode failure.
+- A watch outside the event reading, with its own minute timer and no part in the batches' lock,
+  says when alerts are stuck: an event the service has not read for ten minutes (counted from when
+  the watch first saw it, so a restart that catches up on old events does not count), or reading
+  that failed five times in a row. It then sends one APNs alert, "Alerts are stuck", straight to
+  every device with notifications on, past the ledger, and sends it again only after six hours of
+  the same stall; an alert APNs did not answer goes out again at the next watch. The server's
+  config carries `needsYouStalled` with when it began, in the snapshot and in a new snapshot each
+  time it starts or ends, and web, desktop and mobile show which machine's alerts stopped and since
+  when until the server clears it, once the service has read everything again.
 - Current state only decides whether a recorded subject still alerts: when it is recorded, when
   held work ends, and again right before each delivery. Something older than ten minutes no
   longer alerts. An archived or snoozed thread alerts about nothing, though a child thread's
@@ -318,7 +333,10 @@ Fork-owned files:
   `apps/server/src/persistence/Migrations/113_NeedsYouLedger.ts`: the cursor, subjects,
   deliveries per device and runs to read. Migration 112 is needs-you PR 2's; the migrator refuses
   to skip an id, so 112 must ship first.
-- `packages/contracts/src/needsYou.ts`: the subject clients receive and `needsYou.subscribe`.
+- `packages/contracts/src/needsYou.ts`: the subject clients receive and `needsYou.subscribe`, and
+  `NeedsYouStalled`.
+- Web `components/sidebar/SidebarNeedsYouStalledWarning.tsx` and mobile
+  `features/needs-you/NeedsYouStalledPill.tsx`: the stuck-alerts notice.
 - `apps/server/src/orchestration-v2/threadReturn.ts`: who started a run (`readRunEnd`) and when its
   end returns a thread.
 - `apps/mobile/src/features/agent-awareness/appIconBadge.ts`: the app icon count while the app runs.
@@ -364,6 +382,15 @@ Upstream-owned hooks:
   `queued-run.cancel` does (`dispatchQueuedRunCancel` lost its `disposes: "cohort"` mode).
   `streamDomainEventsAfter` (also on `ThreadManagementService`) streams from a
   sequence, so the needs-you service resumes from its cursor.
+- `apps/server/src/persistence/OrchestrationEventStore.ts`: `readAgentEventsOrUnreadable`, the
+  agent event read the service catches up with, which hands back a row it cannot decode as
+  `UnreadableAgentEvent` (its sequence and type) instead of failing.
+- `packages/contracts/src/server.ts`: `needsYouStalled` on `ServerConfig`. `ws.ts` puts it in the
+  config snapshot and `withLateConfigDiscovery` sends a new snapshot when it changes, as for late
+  editor discovery, so clients need no new event type.
+- Web `sidebar/SidebarChrome.tsx` shows the notice in the sidebar footer; mobile
+  `features/home/ThreadUndoNotice.tsx` shows it in the bottom notice slot, before the machine load
+  pill.
 - `apps/server/src/orchestration-v2/ProjectionStore.ts`: the event in the projection switches and
   the updatedAt list, `openAsks` and `pendingGuestMessageAt` in both shell paths,
   `latestRunStartedByUser` (`runStartedByUser`, repeated in SQL as `isUserStartedShellRun`, which
@@ -388,7 +415,8 @@ Upstream-owned hooks:
   `LocalAgentAwarenessPublisher.ts` (rows only, published as they change),
   `LocalAgentAwareness.ts` (`alertTargets` and `deliverAlert` for one device,
   `setNeedsYouCount` with coalesced and retried badge pushes,
-  `attentionCount` on the aggregate, also without rows, `lastBadge` per stored device; rows no
+  `attentionCount` on the aggregate, also without rows, `lastBadge` per stored device, the `alarm`
+  kind every device with notifications on takes; rows no
   longer alert; a Live Activity end APNs refused for now is sent again with the next publication), `ApnsProvider.ts` (`badge`, `silent`, the collapse id hashed from a collapse key, `sendBadge` with
   `apns-expiration: 0`, and `sendApnsRequest`, which closes a request's HTTP/2 session at its
   deadline), `packages/contracts/src/relay.ts` (optional `attentionCount` on the
@@ -576,7 +604,10 @@ dismiss paths.
   or return stamp read again from the cursor; a page ask covering its run's Done; a run that ends
   again under its id; a reopened ask reminding, also when its answer and cancellation, or its
   raise with them, come in one batch; a long snooze reminding past the pruning, and a need that reminded never again; a
-  reminder a snooze defers before the service read it; a secret card whose run ended; a hold
+  reminder a snooze defers before the service read it; a secret card whose run ended; an event
+  it cannot read skipped with one log line, in catch-up and live batches; the alarm for an event
+  left unread ten minutes, again after six hours, and cleared, and for a batch that failed five
+  times; a hold
   across an outage, also one that ended during it; a failed read of the subjects retried;
   settling ending an ask; versions across pruning), `TurnEndAskDetector.test.ts`
   (reads only after success, retries within the window, also of the ledger's lookup and mark, a
@@ -600,7 +631,10 @@ dismiss paths.
   again, one alert per device and what became of it, an alert decided only once it
   holds the lock, coalesced and retried badges, the count without rows),
   `ApnsProvider.test.ts` (payloads, headers, collapse ids, the deadline closing a stalled
-  request), `ThreadControl.test.ts` (the watch's waits, also in a parent's detail), shared `agentAwareness.test.ts` (asks
+  request), `LocalAgentAwareness.test.ts` (the alarm reaching a device with every kind switched
+  off, opening no thread), `OrchestrationEventStore.test.ts` (unreadable rows handed back in
+  order), `ws.test.ts` (a config snapshot when alerts get stuck and when they recover), mobile
+  `notificationNavigation.test.ts` (an alert about the server opens no thread), `ThreadControl.test.ts` (the watch's waits, also in a parent's detail), shared `agentAwareness.test.ts` (asks
   wait, quiet completions vanish), `ProjectionStore.test.ts` (who started the latest run through
   chains of continuations, also seventeen restarts long, there and in `readRunEnd`, `returnedAt` and `lastSnoozeWakeAt`, in both shell paths),
   client-runtime `threadInbox.test.ts` (inbox time by `returnedAt` and for quiet runs, the count),

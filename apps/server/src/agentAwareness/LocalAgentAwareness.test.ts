@@ -305,6 +305,72 @@ describe("local agent-awareness aggregation", () => {
     }),
   );
 
+  it.effect(
+    "sends the stuck-alerts alarm to every device with notifications on, opening no thread",
+    () =>
+      Effect.gen(function* () {
+        const sent = yield* Ref.make<ReadonlyArray<Record<string, unknown>>>([]);
+        const awareness = yield* makeAwareness({
+          configured: true,
+          sendLiveActivity: () => Effect.die("Live Activity delivery was not expected"),
+          sendBadge: () => Effect.succeed(delivered),
+          sendNotification: ({ target: _target, ...input }) =>
+            Ref.update(sent, (all) => [...all, input]).pipe(Effect.as(delivered)),
+        });
+        // Every kind switched off: the alarm is about all of them.
+        const quiet = {
+          ...registration.preferences,
+          notifyOnApproval: false,
+          notifyOnInput: false,
+          notifyOnCompletion: false,
+          notifyOnFailure: false,
+        };
+        yield* awareness.registerDevice({ ...registration, preferences: quiet });
+        expect(yield* awareness.alertTargets("alarm")).toEqual(["device-token"]);
+        const alarm: NeedsYouPush = {
+          title: "Alerts are stuck",
+          body: "Alerts from srv-2 stopped 10 minutes ago. Threads may be waiting for you.",
+          environmentId: runningState.environmentId,
+          threadId: "",
+          deepLink: "/",
+          kind: "alarm",
+          collapseKey: "needs-you-stalled",
+        };
+        expect(
+          yield* awareness.deliverAlert({
+            token: "device-token",
+            prepare: Effect.succeed({ push: alarm, silent: false }),
+          }),
+        ).toBe("accepted");
+        expect(
+          (yield* Ref.get(sent)).map((input) => [
+            input.title,
+            input.threadId,
+            input.deepLink,
+            input.collapseId,
+            input.category,
+            input.interruptionLevel,
+            input.silent,
+          ]),
+        ).toEqual([
+          [
+            "Alerts are stuck",
+            "",
+            "/",
+            ApnsProvider.apnsCollapseId("needs-you-stalled"),
+            undefined,
+            undefined,
+            false,
+          ],
+        ]);
+        yield* awareness.registerDevice({
+          ...registration,
+          preferences: { ...quiet, notificationsEnabled: false },
+        });
+        expect(yield* awareness.alertTargets("alarm")).toEqual([]);
+      }),
+  );
+
   it.effect("decides an alert only once it holds the lock a badge request kept", () =>
     Effect.gen(function* () {
       const badgeSending = yield* Deferred.make<void>();

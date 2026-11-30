@@ -292,6 +292,30 @@ it.effect("resends a reveal kind and remote targets that outlast the snapshot ti
   }),
 );
 
+it.effect("resends the config when the server's alerts get stuck and when they recover", () =>
+  Effect.gen(function* () {
+    const stalled = { since: "2026-11-25T09:24:00.000Z" };
+    const events = yield* withLateConfigDiscovery(
+      snapshotConfig({}),
+      Stream.empty,
+      {
+        resolveAvailableEditors: () => Effect.succeed([]),
+        resolveFileManagerRevealKind: () => Effect.undefined,
+      },
+      { resolveTargets: () => Effect.succeed([]) },
+      { resolve: () => Effect.succeed([]) },
+      Stream.make(null, stalled, stalled, null),
+    ).pipe(Stream.runCollect);
+
+    assert.deepEqual(
+      Array.from(events).map((event) =>
+        event.type === "snapshot" ? (event.config.needsYouStalled ?? null) : event.type,
+      ),
+      [stalled, null],
+    );
+  }),
+);
+
 it.effect("runs editor, remote open target and direct endpoint discovery side by side", () =>
   Effect.gen(function* () {
     // Each discovery finishes only once the other two have started, so a
@@ -1045,7 +1069,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(McpAppRequests.McpAppRequests)({}),
   Layer.mock(HtmlRenderBridge.HtmlRenderBridge)({}),
   Layer.mock(HtmlRenderIndex.HtmlRenderIndex)({}),
-  Layer.mock(NeedsYouNotifications.NeedsYouNotifications)({}),
+  Layer.mock(NeedsYouNotifications.NeedsYouNotifications)({ stalled: Stream.make(null) }),
   Layer.mock(McpSignIn.McpSignIn)({}),
   Layer.mock(ModelManifest.ModelManifest)({}),
   Layer.mock(OrchestrationEventStore.OrchestrationEventStore)({}),

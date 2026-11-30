@@ -554,6 +554,55 @@ layer("OrchestrationEventStore", (it) => {
         );
       }),
   );
+
+  it.effect("hands back agent rows it cannot decode, in order, when asked to", () =>
+    Effect.gen(function* () {
+      const store = yield* OrchestrationEventStore.OrchestrationEventStore;
+      const sql = yield* SqlClient.SqlClient;
+      const streamId = ThreadId.make("unreadable:thread");
+      const insertRow = Effect.fnUntraced(function* (
+        version: number,
+        eventType: string,
+        payload: string,
+      ) {
+        const [row] = yield* sql<{ sequence: number }>`
+          INSERT INTO orchestration_events (
+            event_id, aggregate_kind, stream_id, stream_version, event_type,
+            occurred_at, actor_kind, payload_json, metadata_json, application_event_version
+          ) VALUES (
+            ${`${streamId}:${version}`}, 'thread', ${streamId}, ${version}, ${eventType},
+            '2026-01-06T00:00:00.000Z', 'server', ${payload}, '{}', 2
+          ) RETURNING sequence
+        `;
+        return row!.sequence;
+      });
+      const knownPayload = JSON.stringify({
+        providerSessionId: "session:known",
+        detachedAt: "2026-01-06T00:00:00.000Z",
+      });
+      const baseline = yield* store.latestAgentSequence();
+      const first = yield* insertRow(0, "provider-session.detached", knownPayload);
+      const future = yield* insertRow(1, "thread.future-updated", "{}");
+      const broken = yield* insertRow(2, "thread.metadata-updated", "{}");
+      const last = yield* insertRow(3, "provider-session.detached", knownPayload);
+      const read = yield* store
+        .readAgentEventsOrUnreadable({ afterSequence: baseline, throughSequence: last })
+        .pipe(
+          Stream.map((event) =>
+            "event" in event
+              ? { sequence: event.sequence, type: event.event.type }
+              : { sequence: event.sequence, unreadable: event.unreadableType },
+          ),
+          Stream.runCollect,
+        );
+      assert.deepEqual(Array.from(read), [
+        { sequence: first, type: "provider-session.detached" },
+        { sequence: future, unreadable: "thread.future-updated" },
+        { sequence: broken, unreadable: "thread.metadata-updated" },
+        { sequence: last, type: "provider-session.detached" },
+      ]);
+    }),
+  );
 });
 
 it.effect.each(["high-water", "replay"] as const)(

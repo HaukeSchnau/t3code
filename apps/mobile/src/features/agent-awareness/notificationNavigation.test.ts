@@ -87,6 +87,14 @@ describe("extractAgentNotificationDeepLink", () => {
     ).toBe("/threads/env/thread");
   });
 
+  it("opens no thread for an alert about the server, such as stuck alerts", () => {
+    expect(
+      extractAgentNotificationDeepLink(
+        responseWithData({ deepLink: "/", environmentId: "env", threadId: "" }),
+      ),
+    ).toBeNull();
+  });
+
   it("ignores malformed or external links", () => {
     expect(
       extractAgentNotificationDeepLink(responseWithData({ deepLink: "https://example.com" })),

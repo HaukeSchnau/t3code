@@ -30,8 +30,11 @@ export interface NeedsYouPush {
   readonly environmentId: string;
   readonly threadId: string;
   readonly deepLink: string;
-  /** Which switch in the app's notification settings governs it. */
-  readonly kind: NeedsYouSubjectKind;
+  /**
+   * Which switch in the app's notification settings governs it. An `alarm`, that alerts are
+   * stuck, goes to every device with notifications on.
+   */
+  readonly kind: NeedsYouSubjectKind | "alarm";
   /** Alerts that take one another's place on the phone share it. */
   readonly collapseKey: string;
 }
@@ -235,6 +238,7 @@ function preferenceAllows(
     case "failed":
       return preferences.notifyOnFailure;
     case "digest":
+    case "alarm":
       return true;
   }
 }
