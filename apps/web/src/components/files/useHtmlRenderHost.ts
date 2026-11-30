@@ -1,4 +1,5 @@
 import { HtmlRenderHostRefusal, makeHtmlRenderHost } from "@t3tools/client-runtime/html-render";
+import { followHtmlRenderSubscription } from "@t3tools/client-runtime/state/html-render";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type {
   EnvironmentId,
@@ -6,9 +7,12 @@ import type {
   OrchestrationMessageContext,
   ThreadId,
 } from "@t3tools/contracts";
+import { msg } from "gt-react";
 import { type RefObject, useEffect, useEffectEvent } from "react";
 
-import { requestConfirmDialog } from "~/confirmDialog";
+import { requestConfirmAnswer } from "~/confirmDialog";
+import { m } from "~/i18n/messages";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { htmlRenderEnvironment } from "~/state/htmlRender";
 import { useAtomCommand } from "~/state/use-atom-command";
 
@@ -78,14 +82,27 @@ export function useHtmlRenderHost(
               if (result._tag !== "Success") throw commandFailure(result);
               return result.value;
             },
-            confirm: async ({ page, tool, arguments: args }) => {
-              const approved = await requestConfirmDialog(
-                `Allow ${page} to run ${tool}?\n${JSON.stringify(args, null, 2)}`,
-              );
-              if (approved === undefined) {
+            confirm: async ({ page, tool, arguments: args, canRemember }) => {
+              const answer = await requestConfirmAnswer(JSON.stringify(args, null, 2), {
+                title: m(msg("Allow {page} to run {tool}?", { page, tool })),
+                confirmLabel: m(msg("Allow")),
+                ...(canRemember ? { rememberLabel: m(msg("Always allow this page")) } : {}),
+              });
+              if (answer === undefined) {
                 throw new HtmlRenderHostRefusal("T3 could not ask for approval here.");
               }
-              return approved;
+              return answer === "remember" ? "remember" : answer ? "allow" : "decline";
+            },
+            subscribe: (request, listener) => {
+              const { environmentId, threadId, renderId } = live();
+              return followHtmlRenderSubscription(
+                appAtomRegistry,
+                htmlRenderEnvironment.subscription({
+                  environmentId,
+                  input: { threadId, renderId, ...request },
+                }),
+                listener,
+              );
             },
             saveState: (state) => live().onStateSaved(state),
           }
@@ -98,8 +115,18 @@ export function useHtmlRenderHost(
         active: document.activeElement === frame && navigator.userActivation?.isActive !== false,
       });
     };
+    // A reload remounts the frame, so a second load is another document the page navigated to.
+    // It gets no bridge, as mobile's relay drops a navigated page.
+    const frame = frameRef.current;
+    let loads = 0;
+    const loaded = () => {
+      loads += 1;
+      if (loads > 1) host.dispose();
+    };
+    frame?.addEventListener("load", loaded);
     window.addEventListener("message", receive);
     return () => {
+      frame?.removeEventListener("load", loaded);
       window.removeEventListener("message", receive);
       host.dispose();
     };

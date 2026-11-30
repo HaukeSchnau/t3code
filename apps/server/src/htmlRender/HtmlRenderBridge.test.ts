@@ -6,6 +6,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { McpSchema, Tool } from "effect/ai";
 
@@ -16,6 +17,7 @@ import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as McpToolAccessTestkit from "../mcp/McpToolAccess.testkit.ts";
 import * as McpToolDirectory from "../mcp/McpToolDirectory.ts";
 import { EnvironmentToolkit } from "../mcp/toolkits/environment/tools.ts";
+import { FollowUpsToolkit } from "../mcp/toolkits/followUps/tools.ts";
 import { JjToolkit } from "../mcp/toolkits/jj/tools.ts";
 import { OrchestratorToolkit } from "../mcp/toolkits/orchestrator/tools.ts";
 import { ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
@@ -27,6 +29,7 @@ import * as ThreadSearch from "../orchestration-v2/ThreadSearch.ts";
 import { runMigrations } from "../persistence/Migrations.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as HtmlRenderBridge from "./HtmlRenderBridge.ts";
+import * as HtmlRenderSources from "./HtmlRenderSources.ts";
 
 const threadId = ThreadId.make("html-render-bridge-thread");
 const renderId = createAttachmentId(threadId, "html")!;
@@ -45,8 +48,11 @@ const layerEnvironment = Layer.mock(ServerEnvironment.ServerEnvironment)({
   getEnvironmentId: Effect.succeed(EnvironmentId.make("html-render-bridge-environment")),
 });
 
+const layerSources = Layer.mock(HtmlRenderSources.HtmlRenderSources)({});
+
 const layerBridge = HtmlRenderBridge.layer.pipe(
   Layer.provideMerge(McpToolDirectory.layer),
+  Layer.provide(layerSources),
   Layer.provide(layerEnvironment),
   Layer.provide(
     Layer.mock(ThreadManagement.ThreadManagementService)({
@@ -91,6 +97,13 @@ it.layer(layerBridge)("HtmlRenderBridge", (it) => {
         )
         .pipe(Effect.flip);
       expect(call.reason).toBe("render-not-found");
+      const subscription = yield* bridge
+        .subscribe(
+          { threadId, renderId: foreignRenderId, source: "follow_ups", arguments: {} },
+          viewer,
+        )
+        .pipe(Stream.runDrain, Effect.flip);
+      expect(subscription.reason).toBe("render-not-found");
     }),
   );
 
@@ -144,6 +157,46 @@ it.layer(layerBridge)("HtmlRenderBridge", (it) => {
         access: "approval-required",
         narrowedTo: { runtimeMode: "approval-required", interactionMode: "plan" },
       });
+    }),
+  );
+
+  it.effect("lets the reader allow one render to keep saving follow-ups", () =>
+    Effect.gen(function* () {
+      yield* runMigrations();
+      const saves = yield* Ref.make(0);
+      yield* recordTool({
+        name: "follow_up_save",
+        readOnly: false,
+        handle: () => Ref.update(saves, (count) => count + 1).pipe(Effect.as(okResult({}))),
+      });
+      const bridge = yield* HtmlRenderBridge.HtmlRenderBridge;
+      const save = (input: { readonly confirmed?: boolean; readonly remember?: boolean }) =>
+        bridge.callTool(
+          { threadId, renderId, name: "follow_up_save", arguments: { title: "Ship it" }, ...input },
+          viewer,
+        );
+
+      expect(yield* save({})).toEqual({
+        _tag: "ConfirmationRequired",
+        title: "follow_up_save",
+        canRemember: true,
+        remembered: false,
+      });
+      expect(yield* save({ confirmed: true, remember: true })).toMatchObject({
+        _tag: "Completed",
+      });
+      expect(yield* save({})).toMatchObject({ remembered: true });
+      const anotherRender = yield* bridge.callTool(
+        {
+          threadId,
+          renderId: createAttachmentId(threadId, "html")!,
+          name: "follow_up_save",
+          arguments: {},
+        },
+        viewer,
+      );
+      expect(anotherRender).toMatchObject({ remembered: false });
+      expect(yield* Ref.get(saves)).toBe(1);
     }),
   );
 
@@ -216,6 +269,7 @@ it.effect("runs a page's call through the handlers /mcp registered, with their a
           ),
         ),
         Layer.provideMerge(McpToolDirectory.layer),
+        Layer.provide(layerSources),
         Layer.provide(NodeCrypto.layer),
         Layer.provide(layerEnvironment),
         Layer.provide(
@@ -242,6 +296,7 @@ it("lists only tools that /mcp serves", () => {
       ThreadToolkit,
       ProjectToolkit,
       EnvironmentToolkit,
+      FollowUpsToolkit,
       WorktreeToolkit,
       JjToolkit,
       PullRequestsToolkit,

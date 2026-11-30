@@ -106,6 +106,7 @@ import * as Librarian from "./librarian/Librarian.ts";
 import * as McpHttpServer from "./mcp/McpHttpServer.ts";
 import * as McpToolDirectory from "./mcp/McpToolDirectory.ts";
 import * as HtmlRenderBridge from "./htmlRender/HtmlRenderBridge.ts";
+import * as HtmlRenderSources from "./htmlRender/HtmlRenderSources.ts";
 import * as HtmlRenderIndex from "./htmlRender/HtmlRenderIndex.ts";
 import * as AgentWatches from "./watches/AgentWatches.ts";
 import * as WaitWatchdog from "./watches/WaitWatchdog.ts";
@@ -1538,7 +1539,7 @@ const layerMakeServer = Layer.unwrap(
     return layerServerApplication.pipe(
       Layer.provide(CloudLink.layer.pipe(Layer.provideMerge(ConnectReachability.layer))),
       // One directory: `/mcp` records its tools into it and page tool calls read them.
-      Layer.provideMerge(HtmlRenderBridge.layer),
+      Layer.provideMerge(HtmlRenderBridge.layer.pipe(Layer.provide(HtmlRenderSources.layer))),
       // One index: `/mcp` publishes into it and the page lists and their change stream read it.
       Layer.provideMerge(HtmlRenderIndex.layerWithThreadChanges),
       Layer.provideMerge(McpToolDirectory.layer),

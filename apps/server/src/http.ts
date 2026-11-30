@@ -78,6 +78,9 @@ const SVG_CONTENT_SECURITY_POLICY = "default-src 'none'; style-src 'unsafe-inlin
 // Agent HTML can open without a click, so disallow blocking modals.
 const HTML_CONTENT_SECURITY_POLICY =
   "sandbox allow-scripts allow-forms allow-popups allow-downloads";
+// Attachments, html_render pages among them, reach T3 only through the page bridge: no fetch,
+// sockets or EventSource. Scripts, styles and images still load from anywhere.
+const ATTACHMENT_HTML_CONTENT_SECURITY_POLICY = `${HTML_CONTENT_SECURITY_POLICY}; connect-src 'none'`;
 
 // Proxies may strip disposition; force document-capable downloads to octet-stream.
 const DOWNLOAD_MIME_TYPE_PATTERN = /^[\w!#$&^.+-]+\/[\w!#$&^.+-]+$/;
@@ -119,9 +122,14 @@ export function assetResponseHeaders(
     readonly download?: boolean;
     readonly fileName?: string;
     readonly mimeType?: string;
+    readonly renderIntent?: "mcp-app" | "file-preview";
   },
 ): Record<string, string> {
   const lowerPath = filePath.toLowerCase();
+  const htmlPolicy =
+    options?.renderIntent === undefined
+      ? ATTACHMENT_HTML_CONTENT_SECURITY_POLICY
+      : HTML_CONTENT_SECURITY_POLICY;
   const inlineMimeType = options?.mimeType?.split(";", 1)[0]?.trim();
   return {
     "Cache-Control": "private, max-age=3600",
@@ -144,13 +152,13 @@ export function assetResponseHeaders(
                   ? "text/html; charset=utf-8"
                   : "application/pdf",
               ...(inlineMimeType.toLowerCase() === "text/html"
-                ? { "Content-Security-Policy": HTML_CONTENT_SECURITY_POLICY }
+                ? { "Content-Security-Policy": htmlPolicy }
                 : {}),
             }
           : lowerPath.endsWith(".html") || lowerPath.endsWith(".htm")
             ? {
                 "Content-Type": "text/html; charset=utf-8",
-                "Content-Security-Policy": HTML_CONTENT_SECURITY_POLICY,
+                "Content-Security-Policy": htmlPolicy,
               }
             : {}),
     ...(!options?.download && isScriptableXmlPath(lowerPath)
