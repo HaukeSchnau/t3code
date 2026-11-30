@@ -6247,7 +6247,7 @@
   "422c1671dfcfe474": "''{path}'' は存在しません。",
   "20194b81e50497ad": "フォルダーを読み込めません。",
   "2636a9773f05e023": "Move follow-up",
-  "57903bf4e925d3ff": "Choose when this follow-up comes back to your inbox.",
+  "9dd4c842930ed071": "Choose when this follow-up comes back.",
   "fd90424df6724cf2": "Back in",
   "841162cadd857c26": "Move",
   "e05357a50398306a": "Thread",
@@ -12612,17 +12612,6 @@
   "27727bda79d97ffa": "プロジェクトとして追加できるのはフォルダーのみです",
   "eb9f51eb8bd8a43c": "スレッドにファイルをドロップすると添付できます。",
   "671a8b8ab44e83e2": "フォルダーをドロップしてプロジェクトを追加",
-  "560f12afb1d3a1da": "back now",
-  "19668f8462b9bf41": "back {duration}",
-  "a3e11bcfc6379b07": [
-    "Follow-up, back since",
-    " ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    }
-  ],
   "3134603052b8f460": "、対応が必要",
   "18fc8976ddb6783d": "、失敗",
   "10ae251c9435642b": "、完了",

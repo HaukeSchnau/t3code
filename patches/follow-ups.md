@@ -4,8 +4,8 @@
 
 Threads often end with work worth doing later. Agents write it down as a follow-up that knows the
 thread and message it came from, so whoever picks it up later has the full context. The user sees
-follow-ups in the app, they come back to the inbox on their date, and picking one up starts a
-thread that links back. Upstream has scheduled tasks, which wake a thread at a time, but nothing
+follow-ups in the app, they come back on their date, and picking one up starts a thread that
+links back. Upstream has scheduled tasks, which wake a thread at a time, but nothing
 that keeps a tidy list of open work with its origin.
 
 ## Behavior
@@ -32,9 +32,10 @@ that keeps a tidy list of open work with its origin.
   drop a field that follow-ups still use.
 - **Every change is logged** in `follow_up_changes` with its actor, so the nightly gardener's edits
   stay visible and reversible.
-- **Dates return follow-ups to the inbox.** The server's scheduler sets `returnedAt` when `dueAt`
-  passes; moving the date clears it. Clients merge returned follow-ups into the inbox section of
-  the thread list. `dueAt` is stored as UTC ISO text so the scan compares strings.
+- **Dates bring follow-ups back.** The server's scheduler sets `returnedAt` when `dueAt` passes;
+  moving the date clears it. Returned follow-ups lead the Follow-ups page under Back now. They stay
+  out of the thread lists on web and mobile: the user scrolls those for threads, and follow-up rows
+  there were clutter. `dueAt` is stored as UTC ISO text so the scan compares strings.
 
 - **Links, not ids.** Both tools return each follow-up's `link`, `t3-follow-up://<home>/<id>`
   with its title as the label, and their descriptions tell agents to name follow-ups by it. A
@@ -73,9 +74,8 @@ that keeps a tidy list of open work with its origin.
 - `apps/server/src/ws.ts` (fork RPC layer and the config field), `server.ts` (layer wiring),
   `mcp/McpHttpServer.ts` (toolkit registration), `provider/agentContextBudget.json`.
 - `packages/provider-core/src/server/orchestrationInstructions.ts` (the loose-ends line).
-- Web: the inbox rows in `Sidebar.tsx`, `Sidebar.logic.ts` and `Sidebar.drag.ts` (a follow-up row
-  kind that never drags but holds its place), the sidebar utility menu, `mainAppLocation.ts`, the
-  command palette, and `CustomSnoozeDialog.tsx` (optional wording for Later).
+- Web: the sidebar utility menu, `mainAppLocation.ts`, the command palette, and
+  `CustomSnoozeDialog.tsx` (optional wording for Later).
 - Links: `packages/shared/src/markdownHast.ts` (the scheme passes sanitizing),
   `mcp/McpInvocationContext.ts`, the web `ChatMarkdown.tsx` anchor and `ContextChip.tsx` (a
   `follow-up` kind and accent), and on mobile `ThreadFeed.tsx`, `enrichedLinkPresentation.ts`,
@@ -84,10 +84,8 @@ that keeps a tidy list of open work with its origin.
   bar holds four tabs and Settings, across `navigation-tab-order.ts`, `workspace-tabs-state.ts`
   (a one-page tab, like Usage and Workflows), the root screens, `WorkspaceExtraTab.tsx` and the
   native tab bars (`T3SidebarTabBarView.swift`,
-  `T3WorkspaceNavigationModule.kt`, so a new tab needs a native build); inbox rows in
-  `threadListV2.ts`; the `FollowUp` route in `Stack.tsx`.
-- `packages/client-runtime/src/state/threadInbox.ts` (`inboxReturnTime`, shared by threads and
-  follow-ups in the inbox order).
+  `T3WorkspaceNavigationModule.kt`, so a new tab needs a native build); the `FollowUp` route in
+  `Stack.tsx`.
 - Quote to follow-up: `AssistantSelectionToolbar.tsx` on web; on mobile `ThreadFeed.tsx`,
   `EnrichedMarkdownText.tsx` and `SelectableMarkdownText.types.ts` pass a selection menu item to
   the markdown library.

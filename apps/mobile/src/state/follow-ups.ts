@@ -2,15 +2,14 @@ import {
   createFollowUpEnvironmentAtoms,
   createLinkedFollowUpAtomFamily,
   followUpHomes,
-  returnedFollowUps,
   type FollowUpHome,
   type LinkedFollowUp,
 } from "@t3tools/client-runtime/state/follow-ups";
-import type { EnvironmentId, FollowUp } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts";
 import { followUpLinkHrefs } from "@t3tools/shared/followUpLinks";
 import { useAtomValue } from "@effect/atom-react";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom } from "effect/reactivity";
+import { Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { connectedEnvironmentIdsAtom } from "./presentation";
@@ -79,40 +78,3 @@ export const environmentFollowUpHomeAtom = Atom.family((environmentId: Environme
     (get) => get(serverEnvironment.configValueAtom(environmentId))?.followUpHome ?? null,
   ).pipe(Atom.withLabel(`mobile:follow-up-home:${environmentId}`)),
 );
-
-export interface InboxFollowUp {
-  readonly homeEnvironmentId: EnvironmentId;
-  readonly followUp: FollowUp;
-}
-
-/** Returned follow-ups across the connected homes, newest return first. */
-export const inboxFollowUpsAtom = Atom.make((get) => {
-  const next = get(followUpHomesAtom)
-    .flatMap((home): ReadonlyArray<InboxFollowUp> => {
-      if (!home.connected) return [];
-      const snapshot = AsyncResult.getOrElse(
-        get(openFollowUpsAtom(home.environmentId)),
-        () => null,
-      );
-      return snapshot === null
-        ? []
-        : returnedFollowUps(snapshot.followUps).map((followUp) => ({
-            homeEnvironmentId: home.environmentId,
-            followUp,
-          }));
-    })
-    .sort((left, right) =>
-      (right.followUp.returnedAt ?? "").localeCompare(left.followUp.returnedAt ?? ""),
-    );
-  const previous = Option.getOrUndefined(get.self<ReadonlyArray<InboxFollowUp>>());
-  // Every save resends the whole snapshot; only a change to a returned one may rebuild the list.
-  return previous?.length === next.length &&
-    previous.every(
-      (entry, index) =>
-        entry.homeEnvironmentId === next[index]!.homeEnvironmentId &&
-        entry.followUp.id === next[index]!.followUp.id &&
-        entry.followUp.updatedAt === next[index]!.followUp.updatedAt,
-    )
-    ? previous
-    : next;
-}).pipe(Atom.withLabel("mobile:inbox-follow-ups"));
