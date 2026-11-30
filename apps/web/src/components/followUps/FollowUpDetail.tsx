@@ -50,7 +50,7 @@ import { useStartFollowUpThread } from "./useStartFollowUpThread";
 
 const LATER_COPY = {
   title: msg("Move follow-up"),
-  description: msg("Choose when this follow-up comes back to your inbox."),
+  description: msg("Choose when this follow-up comes back."),
   durationLabel: msg("Back in"),
   submitLabel: msg("Move", { $context: "verb" }),
 };
