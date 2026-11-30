@@ -437,6 +437,7 @@ class IndependentWorkspaceTests(unittest.TestCase):
                 "AGENT_EXEC_REAL_BASH": "/real/bash",
                 "PATH": "/host-only/bin",
             }, clear=True),
+            patch.object(Path, "cwd", return_value=root),
             patch.object(workspaces.os, "execvpe") as execute,
             patch.object(workspaces.subprocess, "run") as build,
         ):

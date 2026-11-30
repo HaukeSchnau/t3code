@@ -13,7 +13,12 @@ class ProjectEnvironmentTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.base = Path(self.temp.name)
-        environment = patch.dict(runtime.os.environ, {"AGENT_EXEC_REAL_BASH": "/bin/bash"})
+        shells = self.base / "shells"
+        shells.mkdir()
+        for name in ["bash", "sh"]:
+            (shells / name).touch()
+        environment = patch.dict(runtime.os.environ, {"AGENT_EXEC_REAL_BASH": "/bin/bash",
+                                                      "AGENT_EXEC_SHELLS": str(shells)})
         environment.start()
         self.addCleanup(environment.stop)
         self.state = patch.object(runtime, "STATE", self.base / "state")
