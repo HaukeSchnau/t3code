@@ -78,6 +78,7 @@ class ThreadWorldTests(unittest.TestCase):
             patch.dict(os.environ, {
                 "AGENT_EXEC_BASE_PROFILE": str(self.base),
                 "AGENT_EXEC_REAL_BASH": "/bin/bash",
+                "AGENT_EXEC_SHELLS": str(self.base / "shells"),
                 "AGENT_EXEC_DEVENV": "/bin/true",
                 "WORLDFS_SOCKET": str(self.base / "ctl.sock"),
                 "HOME": str(self.home),
@@ -126,6 +127,9 @@ class ThreadWorldTests(unittest.TestCase):
 
     def test_launch_applies_the_daemons_binds_and_syncs_before_the_command(self):
         record = self.create()
+        (self.base / "shells").mkdir()
+        for name in ["bash", "sh"]:
+            (self.base / "shells" / name).write_bytes(b"\x7fELF " + name.encode())
         launched = {}
 
         def run_scope(args, unit, fds):
@@ -161,6 +165,11 @@ class ThreadWorldTests(unittest.TestCase):
         self.assertEqual(args[args.index("--chdir") + 1], str(self.home / "World"))
         socket_variable = launched["environment"].index("AGENT_EXEC_WORLD_SOCKET")
         self.assertEqual(launched["environment"][socket_variable + 1], str(self.base / "ctl.sock"))
+        # Tools that follow a `#!/bin/sh` line, such as Vite+'s file tracking, need /bin/sh to be
+        # the compiled wrapper, not a script.
+        self.assertEqual(args.count("/bin/sh"), 1)
+        self.assertEqual(Path(args[args.index("/bin/sh") - 1]).read_bytes(), b"\x7fELF sh")
+        self.assertEqual(args[args.index("/run/agent-exec-bin/sh") - 1], args[args.index("/bin/sh") - 1])
 
     def test_sync_runs_before_the_command_and_a_failed_sync_stops_it(self):
         with patch.object(os, "execvp") as execute:

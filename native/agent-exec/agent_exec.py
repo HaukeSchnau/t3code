@@ -349,6 +349,11 @@ def launch(record, cwd, command, *, project=None):
             # Claude's managed settings and Codex's system config point at the fleet's key pool.
             "/etc/claude-code/managed-settings.json",
             "/etc/codex/config.toml",
+            # Prebuilt binaries, such as npm's native packages, ask for the FHS loader. The host's
+            # nix-ld answers at that path with the libraries the host declares for them.
+            "/lib",
+            "/lib64",
+            "/run/current-system/sw/share/nix-ld",
         ]:
             bind(args, path)
         write_text(
@@ -358,8 +363,6 @@ def launch(record, cwd, command, *, project=None):
         write_text(state / "group", f"users:x:{os.getgid()}:\n")
         bind(args, state / "passwd", "/etc/passwd")
         bind(args, state / "group", "/etc/group")
-        bind(args, os.environ["AGENT_EXEC_REAL_BASH"], "/bin/sh")
-        bind(args, os.environ["AGENT_EXEC_REAL_BASH"], "/bin/bash")
         bind(args, workspace["baseProfile"] + "/bin/env", "/usr/bin/env")
     bind(args, "/nix/var/nix/daemon-socket", writable=True)
     bind(args, private_home, host_home, writable=True)
@@ -385,6 +388,11 @@ def launch(record, cwd, command, *, project=None):
                 environment += ["--setenv", prefix + "store_dir", str(package_store)]
                 # Avoid hardlinks: dependency edits must not mutate shared content.
                 environment += ["--setenv", prefix + "package_import_method", "clone-or-copy"]
+            # Without it, each new thread downloads every package's registry metadata for pnpm's
+            # supply-chain check before its first command gets tools.
+            metadata = shared_tools / "pnpm-cache"
+            metadata.mkdir(exist_ok=True)
+            bind(args, metadata, host_home / ".cache/pnpm", writable=True)
     for name in ["tmp/runtime", "attachments"]:
         (state / name).mkdir(parents=True, exist_ok=True)
     bind(args, state / "tmp", "/tmp", writable=True)
@@ -492,7 +500,7 @@ def launch(record, cwd, command, *, project=None):
         "agent-browser is a fresh project browser. For existing account logins or passkeys, use agent-browser-personal or agent-browser-buildlinx explicitly; bitwarden-browser-ui-personal and bitwarden-browser-ui-work control their Bitwarden passkey popups. "
         "play-console-browser drives the persistent Google Play Console browser signed in to the Urbs developer account; use it for console-only steps such as creating apps. "
         "asc (App Store Connect) and gplay (Google Play Console) run through the bridge with the Urbs UG store credentials; the app-stores skill covers them. "
-        "Project tools come from the nearest devenv.nix, or flake.nix when there is none; every command activates it automatically. To add project tools, write devenv.nix and commit the devenv.lock it creates; do not hard-code /nix/store paths. The first activation can take a few minutes.\n"
+        "Project tools come from the nearest devenv.nix, or flake.nix when there is none; every command activates it for the directory the command starts in, so start commands there instead of changing into it within one. To add project tools, write devenv.nix and commit the devenv.lock it creates; do not hard-code /nix/store paths. The first activation can take a few minutes.\n"
         "Do not work around missing host paths by searching unrelated projects. Published URLs require the Tailnet route; use agent-service verify NAME to check a preview from the host. Local curl checks use the internal port, not the published hostname.\n"
         + (
             f"Publish files under /srv/agent-share; this is only your project directory. Its Tailnet URL prefix is {PUBLISH_URL}/{identity(record['root'])}. Use that prefix, not the global files.schnau.dev root. After copying or moving files, run chmod -R g+rX on the published files/directories so the web server can read them.\n"
@@ -517,7 +525,7 @@ def launch(record, cwd, command, *, project=None):
         + "Use agent-service for project previews. For infrastructure or tooling problems, start a T3 thread in the infra project with the problem and evidence, then watch that thread so its answer wakes you. "
         + ("" if world else "Other project directories are not mounted. ")
         + "Use agent-service verify NAME to check a published preview from the host; local curl checks use the internal port.\n"
-        + "Project tools come from the nearest devenv.nix, or flake.nix when there is none; every command activates it automatically. To add project tools, write devenv.nix and commit the devenv.lock it creates; do not hard-code /nix/store paths. The first activation can take a few minutes.\n"
+        + "Project tools come from the nearest devenv.nix, or flake.nix when there is none; every command activates it for the directory the command starts in, so start commands there instead of changing into it within one. To add project tools, write devenv.nix and commit the devenv.lock it creates; do not hard-code /nix/store paths. The first activation can take a few minutes.\n"
         + "Account tools use native host authentication through the bridge. Use project paths or /tmp for file exchange. agent-browser starts a project browser; agent-browser-personal and agent-browser-buildlinx explicitly use existing account contexts, with bitwarden-browser-ui-personal and bitwarden-browser-ui-work for their passkey popups. play-console-browser drives the persistent Google Play Console browser signed in to the Urbs developer account. asc (App Store Connect) and gplay (Google Play Console) use the Urbs UG store credentials; the app-stores skill covers them.\n"
         + (
             f"Publish /srv/agent-share files using URL prefix {PUBLISH_URL}/{identity(record['root'])}. This overrides the global sharing path-to-URL mapping. These URLs are Tailnet-only. After copying or moving files, run chmod -R g+rX on the published files/directories so the web server can read them.\n"
@@ -662,6 +670,8 @@ def launch(record, cwd, command, *, project=None):
         )
         devenv.chmod(0o755)
         for name in ["bash", "sh"]:
+            # Environments started before this launcher see this script through their live
+            # /run/agent-exec-bin, and an older launcher rewrites it in place after a rollback.
             script = bin_dir / name
             script.write_text(
                 "#!"
@@ -673,7 +683,11 @@ def launch(record, cwd, command, *, project=None):
                 + ' "$@"\n'
             )
             script.chmod(0o755)
-            bind(args, script, "/bin/" + name)
+            # This environment runs the compiled wrapper from the store instead, which nothing
+            # rewrites: tools that follow a `#!/bin/sh` line, such as Vite+'s file tracking,
+            # require the interpreter to be a binary.
+            for target in ["/bin/" + name, "/run/agent-exec-bin/" + name]:
+                bind(args, Path(os.environ["AGENT_EXEC_SHELLS"]) / name, target)
         # slirp supplies DNS independently of the host's loopback resolver.
         write_text(state / "resolv.conf", "nameserver 10.0.2.3\n")
         bind(args, state / "resolv.conf", "/etc/resolv.conf")

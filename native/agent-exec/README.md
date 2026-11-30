@@ -60,7 +60,7 @@ agent-exec inspect /host/new-workspace
 agent-exec retire /host/new-workspace
 ```
 
-The `minimal` profile omits global instructions and skills. `familiar` snapshots the current global instructions and exposes normal skills/plugins. Both pin the same small Nix baseline and keep native account commands available through the bridge. The host's system/profile bin directories are absent; provider binaries, jj convenience commands and `residential-egress` are selected explicitly. `residential-egress run -- COMMAND` runs the command in the environment; bridged browser commands carry its proxy variables to the host browsers. Provider configuration omits unrelated project registrations. Account capabilities and familiar-profile skills remain host-managed, not frozen copies of credentials. This is context isolation, not a security boundary.
+The `minimal` profile omits global instructions and skills. `familiar` snapshots the current global instructions and exposes normal skills/plugins. Both pin the same small Nix baseline and keep native account commands available through the bridge. The host's system/profile bin directories are absent; its nix-ld loader at `/lib` and `/lib64` and the libraries `programs.nix-ld.libraries` declares are present, so prebuilt binaries such as npm's native packages run as they do on the host. Provider binaries, jj convenience commands and `residential-egress` are selected explicitly. `residential-egress run -- COMMAND` runs the command in the environment; bridged browser commands carry its proxy variables to the host browsers. Provider configuration omits unrelated project registrations. Account capabilities and familiar-profile skills remain host-managed, not frozen copies of credentials. This is context isolation, not a security boundary.
 
 Directory projects use the same private runtime. A userspace union filesystem reads ordinary files from the source and copies individual files into private storage when written. Untouched files can reflect later source changes; this is not a snapshot. The source must remain available. This works on XFS without filesystem snapshots or recursive file copying. Repository discovery walks to any depth, skips dependency/provider caches and directory symlinks, and stops at each Git/jj boundary. Each discovered repository gets an independent checkout, including sources whose metadata lives outside their working tree. Source-only ignored files inside those repositories are hidden. Cloning runs four repositories at a time, so projects with many repositories still have a provisioning cost. `collect` operates on a selected repository path inside the directory project.
 
@@ -70,7 +70,14 @@ The launcher selects the nearest `devenv.nix` or `flake.nix` between the command
 and workspace root. Devenv takes precedence when both occur together, so the
 flake can still own releases. Nested projects choose their own definition.
 Bash commands refresh the environment, including `/bin/bash` invoked by a
-running provider. Existing processes retain their environment.
+running provider, for the directory they start in; a `cd` inside a running
+shell does not switch environments. A shell started outside the workspace,
+such as a project tool's install in a `/tmp` copy, keeps its caller's
+environment, and so does a shell whose caller cleared the launcher's variables,
+as Vite+ does for cached tasks. `/bin/sh` and `/bin/bash` are compiled
+wrappers that re-enter `agent-exec activate`, because tools that follow a
+`#!/bin/sh` line themselves, such as Vite+'s file tracking for cached tasks,
+refuse an interpreter that is a script. Existing processes retain their environment.
 
 For devenv, commit `devenv.nix`, `devenv.yaml`, and `devenv.lock`. The runtime pins
 CLI 2.3.1 and runs `tasks run devenv:enterShell --mode all` followed by
@@ -104,6 +111,10 @@ entries serialize setup. Native tasks already own their environment and do not
 recursively activate wrapped shells. Removed declared variables disappear on
 nested entry. Store closures have host-visible GC roots. The adapter shares the
 Nix store, but does not share exported devenv environments or task success.
+The workspaces of one project, or the threads of one world, share pnpm's store
+and its metadata cache (`~/.cache/pnpm`). Without the metadata cache, each new
+thread downloads every package's registry metadata for pnpm's supply-chain
+check before its first command gets tools.
 
 Flake-only projects still provide `devShells.<system>.default`. Nix uses the Git
 tracked-file view. In a jj repository, activation snapshots the working copy
