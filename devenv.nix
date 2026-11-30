@@ -21,6 +21,10 @@ in
     pkgs.gnumake
   ];
   env.npm_config_nodedir = "${nodejs}";
+  # AGENTS.md and the docs run the workspace's CLIs by name, such as `vp run typecheck`.
+  enterShell = ''
+    export PATH="$DEVENV_ROOT/node_modules/.bin:$PATH"
+  '';
   project.enable = true;
   tasks."t3:dependencies" = {
     before = [ "devenv:enterShell" ];
