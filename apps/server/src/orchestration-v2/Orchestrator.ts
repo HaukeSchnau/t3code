@@ -181,10 +181,13 @@ import {
   type GuestShareCommand,
 } from "./GuestShareDecider.ts";
 import {
+  boundAskIds,
   decideThreadAskCommand,
   dismissOpenAsks,
   threadAfterCancelledReply,
   threadAfterUserReply,
+  restampedAskReply,
+  withAskReplyStatus,
   type ThreadAskCommand,
 } from "./ThreadAskDecider.ts";
 import { readRunEnd, threadAfterRunEnded } from "./threadReturn.ts";
@@ -8220,7 +8223,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       isUserReply({ ...command, role: "user" })
     ) {
       const now = yield* DateTime.now;
-      const answered = threadAfterUserReply(projection.thread, command.messageId, now);
+      const answered = threadAfterUserReply(
+        projection.thread,
+        command.messageId,
+        now,
+        boundAskIds(command.context),
+      );
       if (answered !== projection.thread) {
         const event = yield* emit(
           events,
@@ -13535,7 +13543,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
     }
-    const reopened = threadAfterCancelledReply(thread, queuedRun.userMessageId, now, projection);
+    // A later reply may take what the cancelled one answered, so read the thread's replies then.
+    const answeredHere = (thread.asks ?? []).some(
+      (ask) => ask.status === "answered" && ask.answeredBy === queuedRun.userMessageId,
+    );
+    const transcript = answeredHere
+      ? yield* loadProjectionForCommand(command, ["runs", "messages", "turnItems"], {
+          messageRoles: ["user"],
+          turnItemTypes: ["user_message"],
+        })
+      : projection;
+    const reopened = threadAfterCancelledReply(thread, queuedRun.userMessageId, now, transcript);
     if (reopened !== thread) {
       yield* emitEvent({
         type: "thread.asks-updated",
@@ -13544,6 +13562,39 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         occurredAt: now,
         payload: reopened,
       });
+      // A reply bound to an ask the cancelled one had answered was stamped `answered`; now that it
+      // answers the ask, it reads as the answer.
+      for (const ask of reopened.asks ?? []) {
+        const before = thread.asks?.find((candidate) => candidate.id === ask.id);
+        if (ask.answeredBy === undefined || ask.answeredBy === before?.answeredBy) continue;
+        const message = transcript.messages.find((candidate) => candidate.id === ask.answeredBy);
+        if (message === undefined) continue;
+        const context = restampedAskReply(message, reopened.asks);
+        if (context === null) continue;
+        yield* emitEvent({
+          type: "message.updated",
+          threadId: command.threadId,
+          ...(message.runId === null ? {} : { runId: message.runId }),
+          ...(message.nodeId === null ? {} : { nodeId: message.nodeId }),
+          providerInstanceId: reopened.providerInstanceId,
+          occurredAt: now,
+          payload: { ...message, context, updatedAt: now },
+        });
+        const item = transcript.turnItems.find(
+          (candidate) => candidate.type === "user_message" && candidate.messageId === message.id,
+        );
+        if (item?.type === "user_message") {
+          yield* emitEvent({
+            type: "turn-item.updated",
+            threadId: command.threadId,
+            ...(item.runId === null ? {} : { runId: item.runId }),
+            ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
+            providerInstanceId: reopened.providerInstanceId,
+            occurredAt: now,
+            payload: { ...item, context, updatedAt: now },
+          });
+        }
+      }
     }
   });
 
@@ -17397,7 +17448,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             : yield* emitGuestMessageSent(command, command.guestMessageId, thread, events);
         const dispatched =
           guestSend === undefined
-            ? withoutGuestAttribution(command)
+            ? withAskReplyStatus(withoutGuestAttribution(command), thread.asks)
             : {
                 ...command,
                 text: guestSend.text,

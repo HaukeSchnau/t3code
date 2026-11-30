@@ -8,16 +8,23 @@ open the thread.
 
 ## Implementation
 
-- `AgentReplyHandler.swift` posts `{ replyId, text }` to
-  `POST /api/orchestration/threads/:threadId/reply` and reads `{ outcome, reason? }`. `outcome` is
-  `answered`, `sent`, `already_delivered` or `rejected`, and a rejection gives `approval_pending`,
-  `question_needs_client` or `no_matching_option`. The server decides what the text means, in
-  `apps/server/src/threadControl/ThreadControl.ts`.
+- `AgentReplyHandler.swift` posts `{ replyId, text, askId?, askText? }` to
+  `POST /api/orchestration/threads/:threadId/reply` and reads `{ outcome, reason?, olderAsk? }`.
+  `outcome` is `answered`, `sent`, `already_delivered` or `rejected`, and a rejection gives
+  `approval_pending`, `question_needs_client` or `no_matching_option`. The server decides what the
+  text means, in `apps/server/src/threadControl/ThreadControl.ts`. An ask's alert carries `askId`
+  and `askText` (patches/needs-you.md), and a reply from it answers that ask: it skips the pending
+  question rule below, so a newer question never takes it. `askText` lets the server quote the
+  decision once the thread no longer keeps the ask. `olderAsk` means the ask had already ended,
+  read from the status stamped on the sent message, so a retry reports it too, and the phone
+  posts "Sent as the answer to an older ask".
 - The command id derives from `replyId`, and the service looks up its v2 command receipt before
   anything else. An accepted receipt answers `already_delivered`, because on a retry the answered
   question is gone and planning again would turn the answer into a message.
-- A pending approval rejects the reply. A pending question with exactly one part takes the text
-  as its answer through `runtime-request.respond`, matched against its options. The shell only
+- A reply without `askId` is read against what the thread waits on: a pending approval rejects
+  it, and a pending question with exactly one part takes the text as its answer through
+  `runtime-request.respond`, matched against its options. A reply with `askId` skips both checks
+  and goes out as a message bound to its ask, also while an approval waits. The shell only
   names the request, so the questions come from its `user_input_request` turn item. Without a
   pending request the text goes out as `message.dispatch` with `queue_after_active`, which starts
   an idle thread or queues behind the running turn.

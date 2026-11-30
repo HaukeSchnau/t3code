@@ -1,4 +1,4 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadAskId, ThreadId } from "@t3tools/contracts";
 
 import { triagePageSend } from "../needs-you/triageSession";
 import type { HtmlRenderBridgeTarget } from "../threads/HtmlRenderWebView";
@@ -9,6 +9,12 @@ export function htmlRenderRouteBridge(params: {
   readonly threadId?: string;
   readonly renderId?: string;
   readonly triage?: "1";
+  /**
+   * The ask the reader saw with the page on the triage card, which its sends answer. Without one,
+   * the page sends nothing: a send from triage always names its ask.
+   */
+  readonly askId?: string;
+  readonly askText?: string;
 }): HtmlRenderBridgeTarget | undefined {
   if (!params.environmentId?.trim() || params.threadId === undefined || !params.renderId) {
     return undefined;
@@ -20,6 +26,12 @@ export function htmlRenderRouteBridge(params: {
   return {
     ...thread,
     renderId: params.renderId,
-    send: params.triage === "1" ? triagePageSend(thread) : undefined,
+    send:
+      params.triage === "1" && params.askId !== undefined
+        ? triagePageSend(thread, {
+            id: ThreadAskId.make(params.askId),
+            text: params.askText ?? "",
+          })
+        : undefined,
   };
 }

@@ -25,6 +25,8 @@ export function triageDeckThreads(input: {
   readonly snoozeEnvironmentIds: ReadonlySet<EnvironmentId>;
   readonly now: string;
   readonly worldFiling?: WorldFiling;
+  /** A thread opened from its ask line, dealt while it needs the user, also snoozed or filtered. */
+  readonly include?: { readonly environmentId: string; readonly threadId: string };
 }) {
   const { threads, projects, options, snoozeEnvironmentIds, now } = input;
   const projectScope = resolveHomeProjectFilterScope(
@@ -47,10 +49,12 @@ export function triageDeckThreads(input: {
     now,
   });
   const listed = new Set(layout.items.slice(0, layout.needsYouCount).map((item) => item.thread));
+  const included = (thread: EnvironmentThreadShell) =>
+    thread.environmentId === input.include?.environmentId && thread.id === input.include.threadId;
   return needsYouDeckThreads(threads, {
     now,
-    isListed: (thread) => listed.has(thread),
-    honorsSnooze: (thread) => snoozeEnvironmentIds.has(thread.environmentId),
+    isListed: (thread) => listed.has(thread) || included(thread),
+    honorsSnooze: (thread) => !included(thread) && snoozeEnvironmentIds.has(thread.environmentId),
   });
 }
 

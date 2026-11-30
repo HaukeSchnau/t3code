@@ -72,6 +72,46 @@ describe("triageDeckThreads", () => {
   });
 });
 
+describe("triageDeckThreads, opened from an ask line", () => {
+  it("deals the snoozed thread whose ask line was tapped", () => {
+    const owner = project("local", "app", false);
+    const snoozed = makeThreadShellFixture({
+      environmentId: owner.environmentId,
+      projectId: owner.id,
+      id: ThreadId.make("thread-snoozed"),
+      title: "Snoozed",
+      snoozedAt: "2026-06-01T11:00:00.000Z",
+      snoozedUntil: "2026-06-02T00:00:00.000Z",
+      openAsks: [
+        {
+          id: ThreadAskId.make("turn_end:snoozed"),
+          source: { type: "turn_end", runId: RunId.make("run-snoozed") },
+          text: "Ship it?",
+          raisedAt: "2026-06-01T10:00:00.000Z",
+        },
+      ],
+    });
+    const deck = (include?: { environmentId: string; threadId: string }) =>
+      triageDeckThreads({
+        threads: [snoozed],
+        projects: [owner],
+        options: {
+          selectedEnvironmentId: null,
+          selectedProjectKey: null,
+          projectGroupingMode: "separate",
+        },
+        settlementEnvironmentIds: new Set(),
+        snoozeEnvironmentIds: new Set([owner.environmentId]),
+        now: NOW,
+        ...(include === undefined ? {} : { include }),
+      }).map((thread) => thread.id);
+    expect(deck()).toEqual([]);
+    expect(deck({ environmentId: owner.environmentId, threadId: snoozed.id })).toEqual([
+      snoozed.id,
+    ]);
+  });
+});
+
 describe("triagePageView", () => {
   it("keeps the page's picked version and heights, and starts another page at its newest", () => {
     const onA = { renderId: "page-a", selected: 0, heights: new Map([["page-a-v1", 320]]) };

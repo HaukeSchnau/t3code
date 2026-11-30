@@ -16,17 +16,21 @@ prose asks waited over two hours or never got a reply.
 - Two sources raise asks: a `turn_end` ask when a top-level thread's turn ends waiting on the user,
   and a `page` ask when a page asks its reader for input: `html_render` and `html_render_update`
   take an optional `ask`, one line under 120 characters (longer text is cut), and an update with
-  `ask: ""` withdraws it. An update without `ask` leaves the page's ask as it is.
+  `ask: ""` withdraws it. An update without `ask` leaves the page's ask as it is. An update that
+  asks the same line keeps the ask and its first raise time; one that asks a different line
+  replaces it with a new ask under a new id, so a reply or push bound to the old ask still answers
+  the old decision.
 - An ask ends when the user sends a user-authored message to the thread (any client, a
   notification reply, a page's `t3.send`), when the user chooses No reply needed for one ask or all
-  of them, when the thread is settled, when the agent withdraws a page ask, or when a newer
-  `turn_end` ask replaces the open one. A later turn that ends without an ask does not end it.
+  of them, when the thread is settled, when the agent withdraws a page ask or asks a different
+  line on the same page, or when a newer `turn_end` ask replaces the open one. A later turn that ends without an ask does not end it.
   Messages from agents, the server, notifications, delegated results, scheduled prompts,
   continuations (Resume, automatic retries) and messages with no text, attachment or context do
   not end asks.
 - Cancelling the queued reply that answered asks passes them to the user's next reply sent after
-  the ask, or opens them again when there is none, because the agent never got the reply. An ask
-  stays as it is when a newer ask, open or ended, took the same place.
+  the ask (a reply bound to an ask takes only that ask, and only while its run is still queued, so a run that started, failed or ended keeps what it was told), or opens them again when there is none, because the agent never got the reply. An ask
+  stays as it is when a newer ask, open or ended, took the same place. A bound reply that takes an
+  ask this way is stamped again in the same commit, so the agent reads it as the answer.
 - A `turn_end` ask lands only while no user-authored message arrived after its run ended, so a
   slow detector cannot raise what the user already answered. A queued reply cancelled before it ran
   does not count. Queued runs can finish out of order, so arrival and completion times decide, not
@@ -49,6 +53,67 @@ prose asks waited over two hours or never got a reply.
   question or secret/link request first, then a subagent's request, a guest's message, and the
   oldest ask. Run state does not matter, so a working thread whose page asks still needs the user.
   Failed runs are not needs.
+- A `turn_end` ask is written for someone who has not read the thread: its text is the decision
+  in one line, and it carries the choices the agent offered (`options`, two to five short replies
+  in the user's words) and one line of why (`why`). Both are optional, so asks from before them,
+  and page asks, show their line alone. Apps from before them read the shell and thread without
+  the two fields, and drop a reply's `ask` context record, showing its reference as an unavailable
+  chip that reads "Answer to: ..." (checked by decoding with the base's contracts).
+- The detector prefers a missed need to a false one (the maintainer's call after the first ten
+  days: 6 of 18 turn-end asks were false). Its prompt counts as no ask: a need another agent,
+  thread or service owes; a question another thread asks the user itself; "I'll ask you at 09:15";
+  the agent's own next steps and facts with nothing for the user to do; the user's own question
+  repeated back; and anything it is unsure of. A hand-off stated rather than asked ("Whether to
+  send those three is your call") counts, and each hand-off counts on its own: a relay or status
+  report in the same message does not cancel it.
+- One alert per problem: the detector sees the open asks of the thread and of its orchestration
+  (its parent, its children and their siblings, listed and not archived) and raises nothing when
+  one of them already asks the user for the same thing. An open ask covers the ending only when it
+  covers every decision the message hands the user; when it covers one of two, the new ask is the
+  other one. A thread's parent is its lineage parent, else the thread whose agent sent its first
+  message (a launch). A thread that only messages another is not related. Runs of one
+  orchestration (keyed by its top thread) are read one at a time, so two runs that end on the
+  same decision raise it once; a run waits for its orchestration before it takes one of the
+  three reading slots, so a busy orchestration never holds up the others. When the model says an
+  open ask covers the ending and an agent replaced or withdrew that ask while the model read, the
+  detector reads again with the asks open then, and checks the cover again after each read (three
+  reads at most). The same holds when it was about to raise: a shown ask an agent replaced or
+  withdrew may have covered another decision of the ending, so it reads again. One the user
+  answered or dismissed meanwhile settled the decision, so it stays in every later read as cover,
+  whichever way the model answered, and the ending stays covered. Before it raises, the detector
+  reads the related asks once more and reads the ending again when one appeared meanwhile, such as
+  a sibling's page asking the same; a page raised in the moment between that read and the raise is
+  not caught (page raises do not take the detector's lock). The related
+  threads with an open ask are found by a text match on the thread payload, checked as JSON after;
+  migration ids follow main, so the partial index for that match lands with main's migration 175
+  and reaches redesign with the next refresh from main.
+- A reply sent from an ask (its triage card, an option on the thread's ask line, its notification)
+  carries an `ask` context record with the ask's id and line, as a page's send carries its render
+  id. When the message is dispatched, the server stamps the record with how the ask stood
+  (`status`, `missing` when the thread no longer has it); clients' stamps are overwritten. An ask the
+  message itself answered (`answeredBy`) is stamped `open`, as it stood when the reply arrived, so
+  a stored reply the server delivers again (an unread steer, a steer that came too late) reads the
+  same. The
+  agent reads that the reply answers that ask, and for an ask that had ended, that it answers an
+  older ask and must not be applied to another step. The reply answers only the ask it names:
+  other open asks keep waiting, and the detector does not count it as a reply that came after a
+  run, so it stops no newer `turn_end` ask. The detector's prompt still shows it as the user's
+  latest message (`getUserReplyAt`), so the model can tell when an ending hands it back. A reply without the record answers every open ask, as before.
+  The record's label states the decision ("Answer to: ..."), so a server from before the record,
+  which drops it, still shows the agent what the reply answers. Clients show the record as a chip ("Re:" or "Older ask:").
+  Every reply from an ask on web and mobile goes out through one function, `replyToAsk`, which
+  takes the ask (a typed reply, an option, a page's send from a card, the web ask line); a card
+  whose ask is gone sends nothing. Web and mobile tell the user when the server's stamp says the
+  ask had ended: the outbox reports each message it delivered, a message bound to an ask goes
+  into `makePendingAskReplies`, and `AskReplyNotices` at the app root reads `askReplyOutcome` from
+  the accepted message by id (the thread holds it from acceptance on, also while its run waits in
+  the queue or after it was cancelled), also after its card or triage is gone. A message the
+  outbox dropped is never watched, and a deleted thread ends its watch. The store hands each
+  reply out once (`claim`), so a remounted watcher does not tell twice, and mobile shows one
+  dialog at a time (`makeNoticeQueue`), since a new Android dialog replaces the one on screen.
+  While the environment is offline, a typed reply or option says "Queued as ..." from what the
+  client knows. The phone posts "Sent as the answer to an older ask" when the reply endpoint
+  returns `olderAsk` (mobile shows it in a dialog, as it has no toast).
 - The turn-end detector classifies the final assistant message of each completed run of a
   top-level thread with the text-generation model (`textGenerationModelSelection`), at most three
   at once. It skips subagent and delegated threads, runs whose stop was requested, runs that ended
@@ -66,8 +131,9 @@ prose asks waited over two hours or never got a reply.
 - Web and mobile lists open with a **Needs you** section above Pinned: every listed thread that
   `threadNeedsYou` reports and that is not archived or snoozed, the one waiting longest first and
   needs without a start time after them. Settled and pinned threads count too. A thread there is
-  not repeated in Pinned, the inbox, Working or Settled. Rows are cards with the ask's text, or the
-  request kind, under the title, and a rule closes the section. On web the header collapses like
+  not repeated in Pinned, the inbox, Working or Settled. Rows are cards with the ask's decision, or
+  the request kind, under the title (the web row's hover card adds its why and options), and a rule
+  closes the section. On web the header collapses like
   the other shelves (open by default). The section takes no drops; its rows drag out only as chat
   context, like Working. Asks make the row status read Input, like a question, even while the
   thread works, so a web notification for "Input needed" also fires when an ask is raised.
@@ -78,8 +144,11 @@ prose asks waited over two hours or never got a reply.
   on web as the attention line at the end of the timeline, on mobile in the status pill above the
   composer. On web a `turn_end` ask shows its text; a page ask reads "<page title> is waiting for
   you" with Open (the page's full-screen dialog) and Jump to it when the loaded timeline holds the
-  page, and "A page" otherwise. The mobile pill shows the ask's text with a page or question icon.
-  Both offer No reply needed for that one ask. On mobile, background work the user can stop keeps
+  page, and "A page" otherwise. A `turn_end` ask's why is the web line's detail, and its options
+  are buttons that send the option as the reply to that ask, once: the options wait while it goes
+  out. The mobile pill shows the ask's text
+  with a page or question icon, and tapping it opens the thread's Needs you card with the why,
+  the options and a reply box, also for a snoozed thread or one the list's filter hides. Both offer No reply needed for that one ask. On mobile, background work the user can stop keeps
   the pill until it ends, because the pill holds its only Stop.
 
 - Pages: the server indexes every page `html_render` shows (one row per render, keyed by its first
@@ -118,7 +187,18 @@ prose asks waited over two hours or never got a reply.
   filters, read from the list's own layout (`buildThreadListV2Items`) under the scope the lists
   resolve (upstream's `resolveHomeProjectFilterScope`, which reads a legacy per-environment scratch
   key as "No project"). A search hides the section on both, so no search applies. A card shows the project, the thread's title, how long it waited,
-  the need's text, the agent's newest message as Markdown, the page inline for a page ask (newest
+  the need's text with the ask's why and its options (each sends itself as the reply to the ask;
+  a typed reply is bound to the ask that was on the card when the draft started, also once a
+  newer ask or a question of the agent took the card, which the draft then never answers, and the
+  card says "Your reply answers an earlier ask"; an answer typed for a question goes only to that
+  question and stops sending once it ends; `needsYouDraftTarget`, `needsYouReplyTarget`). A page's
+  send from a card answers the ask the reader saw with the version it came from
+  (`pageFrameAsk`: the version's ask by `pageAskForVersion`, or the index row's ask for a page the
+  card loaded from the page index, else the card's ask, which the frame keeps and the card shows
+  with the page; also through the full-screen page, which sends nothing without its ask), so a send
+  from an older version never answers the ask a newer one raised and no send from a card goes out
+  unbound, also while the index and the thread disagree, the agent's newest message as Markdown, the page
+  inline for a page ask (newest
   version, answering through the page bridge; looked up in the page index by thread and render id
   and mounted under that id when the loaded timeline does not hold it), and a single question's
   options. A reply box sends a
@@ -162,6 +242,10 @@ prose asks waited over two hours or never got a reply.
 
 ### Notifications and the count
 
+- An ask's alert on the phone reads its decision, `Options: ...` and its why, and carries the
+  ask's id and decision (`askId`, `askText`) so the Reply action answers that ask, also from the
+  watch and once the thread no longer keeps the ask (patches/notification-replies.md); so does
+  its reminder.
 - Notifications mean "your turn". Web, desktop and the iPhone notify when a thread starts needing
   the user (an ask, a question, an approval, a guest's message, a subagent's or side chat's request
   on its parent) and when a run fails, also while an ask is open. A run's completion
@@ -176,7 +260,11 @@ prose asks waited over two hours or never got a reply.
   preparation failed runs again under its id, and each end counts on its own, while repeated
   updates of one end do not), `ask:<id>` when an agent asks, `request:<id>` for each pending
   question, approval, secret card or link card (a subagent's approval and a side chat's request
-  on their listed parent), and `guest:<id>` for a guest's message. Every thread event whose
+  on their listed parent), and `guest:<id>` for a guest's message. A link card stops waiting once
+  the user writes in the thread again or a later run completes; a reply bound to an ask, and the
+  run it starts, do neither (the shell's `latestUnboundUserMessageAt`, null when every reply is
+  bound, used by the shell, its SQL, reminders, auto-settle and the detector through
+  `userWrotePastLinkCardsAt`, which falls back to the authored time only for a shell without it). Every thread event whose
   payload is the thread carries its asks, so an ask also ends with an event that is not its own,
   such as settling. A visit's and a pull request link's events carry no thread. A
   later run, such as a wake queued right behind the user's, a hold, an archive or a reconnect
@@ -312,7 +400,8 @@ Fork-owned files:
 - `apps/server/src/orchestration-v2/TurnEndAskDetector.ts`: the reactor on completed runs.
 - `apps/server/src/orchestration-v2/userTurn.ts`: `isUserTurn`, shared by the title refresh and
   asks, and `isUserReply`, a user turn with text, an attachment or context.
-- `evals/thread-asks/`: the detector eval.
+- `evals/thread-asks/`: the detector eval, with cases anonymized from the first ten days'
+  false asks, misses and duplicates.
 - `apps/web/src/state/htmlRenderOpenRequest.ts`: lets the ask line open a page's full-screen
   dialog, which the page's frame owns with the bridge the page answers through.
 - `apps/server/src/agentAwareness/NeedsYouNotifications.ts`: the event consumer that records
@@ -435,8 +524,10 @@ Upstream-owned hooks:
   (`readAppIconCount` in `remoteRegistration.ts`, `ownerEnvironmentIds` in
   `registrationEnvironmentSelection.ts`, `AccountlessAgentAwarenessProvider.tsx`).
 - Text generation: `generateTurnEndAsk` on `ProviderTextGeneration`
-  (`packages/provider-core/src/server/textGeneration.ts`), its prompt in `textGenerationPrompts.ts`,
-  its operation in `textGenerationOperations.ts`, the sanitizer in `textGenerationUtils.ts`, the
+  (`packages/provider-core/src/server/textGeneration.ts`), its prompt in `textGenerationPrompts.ts`
+  (the open asks it is shown), its operation in `textGenerationOperations.ts`, the sanitizer in
+  `textGenerationUtils.ts` (`sanitizeTurnEndAskResult`, which also drops options such as
+  "Neither" the agent never offered, and keeps one whose words the final message has), the
   server's `TextGeneration.ts`, and every provider: Claude runs it in a temporary directory like
   titles, Codex, Muse and OpenCode implement it, and ACP Registry, Fx and Kiro report it
   unsupported.
@@ -468,6 +559,34 @@ Upstream-owned hooks:
   above the composer), `Stack.tsx` and `features/layout/workspace-overlay-routes.ts` (the `Pages`
   and `ThreadPages` routes), `features/follow-ups/FollowUpsScreen.tsx` (the Pages row),
   `features/keyboard/CommandPalette.tsx`, `components/ui/AppSymbol.android.tsx` (`doc.richtext`).
+- Actionable asks and one alert per problem: `options` and `why` on `ThreadAsk`, `ThreadOpenAsk`
+  and `thread.ask.raise` (`threadAsks.ts`, `orchestrationV2.ts`); `getOrchestrationOpenAsks` in
+  `ProjectionStore.ts`, which `TurnEndAskDetector.ts` turns into the prompt's open asks
+  (`turnEndOpenAsks`); `ask` on client-runtime `ThreadNeed` and on `needsYouCard`, and
+  `askStillOpen`; `askPushBody` and `subjectOpenAsk` in `needsYouRules.ts` and `askId` and
+  `askText` through `NeedsYouPush`, `LocalAgentAwareness.ts` and `ApnsProvider.ts`;
+  `getOrchestrationOpenAsks` also returns the orchestration's top thread, which keys the
+  detector's lock, and reads its candidates by the open-ask text match (main's migration 175
+  indexes it).
+- Replies bound to their ask: `AskReplyContextRecord` (kind `ask`) in `composerContext.ts`;
+  `askReplyMessage` and the agent's text for it in `packages/shared/src/composerContextReferences.ts`;
+  `withAskReplyStatus`, `boundAskIds` and the bound branch of `threadAfterUserReply` in
+  `ThreadAskDecider.ts`, applied in `Orchestrator.ts` where `message.dispatch` enters; bound
+  replies left out of `getLatestUserReply`; `askId`, `askText` and `olderAsk` on
+  `ThreadReplyInput` and `ThreadReplyResult` (`agentAwareness.ts`) and in `ThreadControl.reply`,
+  which sends a reply with `askId` to its ask even while a newer question waits, and reports
+  `olderAsk` from the status stamped on the committed message, also on a retry; web `needsYou/askReply.ts` (the triage
+  card's and the ask line's sends), `AskReplyChip` in `chat/UserMessageContextChips.tsx`, `ask` in
+  `contextPresentationRegistry.ts`, the ask in the row's hover card (`SidebarThreadRow.tsx`);
+  `draftAsks` in client-runtime `needsYouTriage.ts` (the ask a draft was started for); mobile
+  `TriageScreen.tsx` (the send and the older-ask dialog; `triageSession.ts` stays free of UI
+  imports because the page route bridge loads it), and the chip
+  (`composerChipPresentation.ts`, `enrichedLinkPresentation.ts`, `ComposerContextSheet.tsx`,
+  which explains an older ask, since mobile has no tooltip); `AgentReplyHandler.swift` and
+  `WatchBridge.swift` (`askId` and `askText` in, `olderAsk` out), and the watch's `PhoneLink.swift`
+  and `T3WatchApp.swift`. The mobile pill shows the decision alone and opens the `Triage` route on
+  the thread's card (`needsYouDeckAt`); `floatingStatusTakesTouches` in
+  `floating-working-status.ts` lets a status with an `onPress` take the tap.
 - `apps/server/src/orchestration-v2/TurnEndAskDetector.ts`: skips a run that set a page ask, so a
   page that asks and the turn that showed it do not make two asks for one question.
   `threadAsks.ts` adds `runId` to the page source and `ThreadAskDecider.ts` moves it with the text.
@@ -548,7 +667,36 @@ dismiss paths.
   source already trimmed them, and keeps a thread's own asks, asks of unknown owner, and a thread
   whose source is gone or holds malformed asks.
 - `evals/thread-asks` measures the detector prompt; `evals/mcp-tool-use` secrets, follow-up and
-  question cases check the instruction line.
+  question cases check the instruction line. Round 2 (Claude Haiku 5.5): 50 cases, with the
+  review's false asks, misses and duplicates; the old prompt passed 23 (it reproduced the two
+  relays, the stated hand-off and both duplicates, and gave no options or why), the new one 50 at
+  five samples each. Review round 1 added two cases where an open ask covers one of two decisions
+  the message hands the user. At ten samples the earlier prompt passed the stated hand-off 7 times,
+  the mixed old-and-new case 10 and two-hand-offs-one-covered 6; the prompt that judges each
+  hand-off on its own passed all 30, and 51 of the 52 cases (256 of 260 samples) at five samples,
+  where the miss was a why-style check that passed 8 of 10 on a rerun.
+- Round 2 tests: provider-core `textGenerationPrompts.test.ts` (the open asks in the prompt, the
+  result sanitizer), `TurnEndAskDetector.test.ts` (open asks passed, options and why raised, a
+  covered ending raising nothing, their order and limit, one run of an orchestration at a time, a
+  second read only when an agent replaced or withdrew the covering ask, another orchestration
+  reading while one waits for its lock, the prompt showing a reply bound to an ask, an answered
+  cover kept past an unrelated withdrawal, a sibling's page found before the raise, a withdrawn
+  page that covered one decision read again before the raise),
+  `ProjectionStore.test.ts` (parent, children and siblings by lineage and by launch, without
+  subagents, archived or unrelated threads, the top thread, bound replies left out of the latest
+  reply and kept in `getUserReplyAt`, a link card waiting past a bound reply and its run),
+  `ThreadAsk.test.ts` (the queued bound reply that takes a cancelled reply's ask, restamped),
+  `ThreadAskDecider.test.ts` (`withAskReplyStatus`, bound replies answering only their ask, also
+  after a cancelled reply, a page that changes its decision), `ThreadControl.test.ts` (a
+  notification reply to a dismissed ask, bound and reported; one sent to its ask past a newer
+  question; one bound to an ask the thread no longer keeps, reported on a retry), client-runtime
+  `needsYouTriage.test.ts` (a draft keeps its ask or its question; the deck opens on a tapped
+  thread; a page send answers its version's ask; the server's stamp read from the rows), mobile
+  `htmlRenderRouteBridge.test.ts` (a full-screen page's send bound to its ask), web
+  `askReply.test.ts` (offline only says queued), shared
+  `composerContextReferences.test.ts` (the label that names the decision), provider-core
+  `textGenerationPrompts.test.ts` (an offered way out kept), contracts `threadAsks.test.ts` (old
+  asks without options, bounds) and `composerContext.test.ts` (the `ask` record).
 - client-runtime `threadInbox.test.ts` covers the Needs you order. Web `Sidebar.logic.test.ts`
   covers drop targets and plans with the section (no drops in, none out, no row in the pinned or
   inbox order) and asks reading as Input; `Sidebar.drag.test.ts` covers the section staying in
@@ -571,15 +719,20 @@ dismiss paths.
   message for the thread, also one restored after a restart and read only once triage opened, and
   a page's send refused meanwhile),
   an interrupted answer keeping its draft without a report, stepping, which cards answer in place (not editor prompts),
-  answers built like the thread's question card, and a page mounted from the page index under its
-  render id. Web `triageKeys.browser.test.ts` covers the key guards (fields, editors, menus, the
+  answers built like the thread's question card, a page mounted from the page index under its
+  render id with a send that falls back to the card's ask, a card without an ask taking no typed
+  reply, the stamp read from the accepted message, and each accepted reply to an ask watched once. Web `triageKeys.browser.test.ts` covers the key guards (fields, editors, menus, the
   page's full screen view, modifiers, IME input including keyCode 229, held keys, Esc from the reply
   box, Shift+Esc and a held Esc, Enter chords); `keybindings.test.ts` covers the triage chord per
   client. Mobile `triageDeck.test.ts` covers the deck under a legacy "No project" filter and a
   card's next page starting at its newest version,
   `threadPages.test.ts` a page expanded from a card refused behind the card's queued reply, and
   `android-workspace-navigation.test.ts` Back from a thread opened in triage. Web
-  `durableCommandOutboxDelivery.test.ts` covers a triage reply delivered with the thread's settings.
+  `durableCommandOutboxDelivery.test.ts` covers a triage reply delivered with the thread's settings
+  and a delivered reply bound to an ask watched for its stamp (mobile `threadOutboxDelivery.test.ts`
+  the same), `askReply.test.ts` a page's context kept beside the ask, and mobile
+  `htmlRenderRouteBridge.test.ts` a full-screen page without its ask sending nothing and
+  `noticeQueue.test.ts` two notices shown one after the other.
   `HtmlRenderIndex.test.ts` covers the list's lookup by render id.
 - Notifications: `NeedsYouNotifications.test.ts` drives the service with committed events over a
   real ledger, across restarts (an ask replacing its run's Done and No reply needed staying
@@ -637,6 +790,10 @@ dismiss paths.
   the iOS app, the icon count clearing when the last environment is removed.
 
 ## Follow-ups
+
+- Threads that only message each other (a coordinator and another coordinator's threads) are not
+  related, so the same decision can still ask in two orchestrations. In the review, two of the
+  three threads that asked about one disk were one orchestration.
 
 - APNs: reuse one HTTP/2 session per origin instead of a connection per push. Declined for now;
   the server sends tens of pushes a day.

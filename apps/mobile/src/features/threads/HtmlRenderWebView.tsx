@@ -15,6 +15,7 @@ import {
   type HtmlRenderState,
   type OrchestrationMessageContext,
   type ThreadId,
+  type ThreadOpenAsk,
 } from "@t3tools/contracts";
 import {
   htmlRenderFileName,
@@ -450,8 +451,11 @@ export function ThreadHtmlRender(props: {
   readonly onFocusRect: (rect: { readonly top: number; readonly bottom: number }) => void;
   readonly frameWidth: number;
   readonly iconColor: ColorValue;
-  /** Shown on a triage card: the page's sends, also full screen, wait their turn with the card's. */
-  readonly triage?: boolean;
+  /**
+   * Shown on a triage card: the ask a send from the version at `index` answers (`pageFrameAsk`).
+   * The page's sends, also full screen, wait their turn with the card's.
+   */
+  readonly triageAsk?: (index: number) => Pick<ThreadOpenAsk, "id" | "text">;
 }) {
   const gt = useGT();
   const navigation = useNavigation();
@@ -461,13 +465,15 @@ export function ThreadHtmlRender(props: {
   const { attachmentId, title } = shown;
   const height = htmlRenderFrameHeight(shown, props.frameWidth, props.contentHeight);
   const fileName = htmlRenderFileName(title);
+  const seenAsk = props.triageAsk?.(index) ?? null;
   const bridge = {
     environmentId: props.environmentId,
     threadId: props.threadId,
     renderId: props.render.attachmentId,
-    send: props.triage
-      ? triagePageSend({ environmentId: props.environmentId, threadId: props.threadId })
-      : undefined,
+    send:
+      seenAsk === null
+        ? undefined
+        : triagePageSend({ environmentId: props.environmentId, threadId: props.threadId }, seenAsk),
   };
   const resource = {
     _tag: "attachment" as const,
@@ -579,7 +585,9 @@ export function ThreadHtmlRender(props: {
                 sizeBytes: "0",
                 htmlRender: "1",
                 renderId: props.render.attachmentId,
-                ...(props.triage ? { triage: "1" } : {}),
+                ...(seenAsk === null
+                  ? {}
+                  : { triage: "1", askId: seenAsk.id, askText: seenAsk.text }),
               })
             }
           >

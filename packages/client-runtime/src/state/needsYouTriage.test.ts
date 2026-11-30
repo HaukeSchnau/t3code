@@ -1,4 +1,12 @@
-import { EnvironmentId, RunId, RuntimeRequestId, ThreadAskId, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  MessageId,
+  RunId,
+  RuntimeRequestId,
+  ThreadAskId,
+  ThreadId,
+} from "@t3tools/contracts";
+import { askReplyMessage } from "@t3tools/shared/composerContextReferences";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
@@ -10,9 +18,16 @@ import {
   needsYouAnswers,
   needsYouAnswerSent,
   needsYouCard,
+  needsYouDeckAt,
+  needsYouReplyTarget,
+  pageAskForVersion,
+  askReplyOutcome,
+  makePendingAskReplies,
   needsYouDeckIndex,
+  needsYouDeckKey,
   needsYouDeckThreads,
   needsYouPageFrame,
+  pageFrameAsk,
   reconcileNeedsYouDeck,
   stepNeedsYouDeck,
 } from "./needsYouTriage.ts";
@@ -111,6 +126,15 @@ describe("reconcileNeedsYouDeck", () => {
     expect(needsYouDeckIndex(empty)).toBe(-1);
   });
 
+  it("opens on the thread whose ask line was tapped, else on the first card", () => {
+    const key = (id: string) => needsYouDeckKey({ environmentId, id });
+    const keys = [key("a"), key("b"), key("c")];
+    const opened = reconcileNeedsYouDeck(needsYouDeckAt({ environmentId, id: "b" }), keys);
+    expect(needsYouDeckIndex(opened)).toBe(1);
+    const gone = reconcileNeedsYouDeck(needsYouDeckAt({ environmentId, id: "x" }), keys);
+    expect(needsYouDeckIndex(gone)).toBe(0);
+  });
+
   it("keeps a reply until its send lands, what was typed after it, and one send at a time", async () => {
     const held = new Set<string>();
     const outboxListeners = new Set<() => void>();
@@ -152,7 +176,7 @@ describe("reconcileNeedsYouDeck", () => {
     expect(deliveries).toBe(1);
     land(true);
     await pending;
-    expect(session.getSnapshot()).toEqual({ drafts: { b: "Ship it, then tag it" } });
+    expect(session.getSnapshot().drafts).toEqual({ b: "Ship it, then tag it" });
     expect(session.sending("b")).toBe(false);
 
     // A reply the outbox holds, offline say, stays on its way until the outbox lets it go.
@@ -164,7 +188,7 @@ describe("reconcileNeedsYouDeck", () => {
       },
       "Ship it, then tag it",
     );
-    expect(session.getSnapshot()).toEqual({ drafts: {} });
+    expect(session.getSnapshot().drafts).toEqual({});
     expect(session.sending("b")).toBe(true);
     await expect(session.sendFromPage("b", deliver)).rejects.toThrow(NEEDS_YOU_SEND_BUSY);
     release("b");
@@ -200,6 +224,130 @@ describe("reconcileNeedsYouDeck", () => {
     expect(heard).toBe(4);
     expect(restarted.sending("b")).toBe(false);
     unsubscribe();
+  });
+
+  it("keeps the ask a draft was started for, so a reply never answers the ask that replaced it", () => {
+    const session = makeNeedsYouDraftStore({
+      loaded: () => Promise.resolve(),
+      holdsThread: () => false,
+      subscribe: () => () => {},
+    });
+    const approve = { id: ThreadAskId.make("turn_end:run-1"), text: "Approve the release?" };
+    const rotate = { id: ThreadAskId.make("turn_end:run-2"), text: "Rotate the token?" };
+    const to = (ask: typeof approve) => ({ kind: "message" as const, ask });
+    session.set("a", "Y", to(approve));
+    // The newer ask replaced the first one while the reply was typed.
+    session.set("a", "Yes, approve", to(rotate));
+    expect(session.getSnapshot().draftTargets).toEqual({ a: to(approve) });
+    // A cleared draft forgets it; the next one answers the card's ask then.
+    session.set("a", "");
+    session.set("a", "N", to(rotate));
+    expect(session.getSnapshot().draftTargets).toEqual({ a: to(rotate) });
+  });
+
+  it("sends a draft typed for an ask to that ask, never to a question that took the card", () => {
+    const approve = { id: ThreadAskId.make("turn_end:run-1"), text: "Approve the release?" };
+    const asking = { replyMode: "message" as const, ask: approve, question: null };
+    const questioning = { replyMode: "answer" as const, ask: null, question: { requestId: "q1" } };
+    const typedForAsk = { kind: "message" as const, ask: approve };
+    expect(needsYouReplyTarget(asking, undefined)).toEqual(typedForAsk);
+    // The agent asked a question after the draft for the ask was started.
+    expect(needsYouReplyTarget(questioning, typedForAsk)).toEqual(typedForAsk);
+    // A draft started for the question answers it.
+    expect(needsYouReplyTarget(questioning, undefined)).toEqual({ kind: "answer" });
+    expect(
+      needsYouReplyTarget({ replyMode: null, ask: null, question: null }, typedForAsk),
+    ).toBeNull();
+    // A card with no ask takes no typed message, which would go out unbound.
+    expect(
+      needsYouReplyTarget({ replyMode: "message", ask: null, question: null }, undefined),
+    ).toBeNull();
+  });
+
+  it("keeps an answer typed for one question from another question or a message", () => {
+    const typedForQ1 = { kind: "question" as const, requestId: "q1" };
+    const card = (requestId: string) => ({
+      replyMode: "answer" as const,
+      ask: null,
+      question: { requestId },
+    });
+    expect(needsYouReplyTarget(card("q1"), typedForQ1)).toEqual({ kind: "answer" });
+    // The agent asked Q2 after Q1 was answered elsewhere.
+    expect(needsYouReplyTarget(card("q2"), typedForQ1)).toEqual({ kind: "ended" });
+    // Q1 ended and the turn ended on a new ask.
+    const asking = {
+      replyMode: "message" as const,
+      ask: { id: ThreadAskId.make("turn_end:run-2"), text: "Ship it?" },
+      question: null,
+    };
+    expect(needsYouReplyTarget(asking, typedForQ1)).toEqual({ kind: "ended" });
+  });
+
+  it("binds a page's send to the ask the reader saw with the version it came from", () => {
+    const ask = (version: string, text: string) => ({
+      id: ThreadAskId.make(`page:${version}`),
+      text,
+      source: { type: "page" as const, renderId: "v1" },
+    });
+    // v1 asked; v2 asked the same, keeping v1's ask; v3 asked something else; v0 never asked.
+    const asks = [ask("v1", "Pick a layout"), ask("v3", "Pick a color")];
+    const versions = ["v0", "v1", "v2", "v3"];
+    const seen = (index: number) => pageAskForVersion(asks, "v1", versions, index)?.text ?? null;
+    expect([0, 1, 2, 3].map(seen)).toEqual([
+      null,
+      "Pick a layout",
+      "Pick a layout",
+      "Pick a color",
+    ]);
+    expect(pageAskForVersion(asks, "v1", versions, -1)).toBeNull();
+  });
+
+  it("reads how the server stamped a sent reply's ask from the accepted message", () => {
+    const sent = askReplyMessage(
+      { id: ThreadAskId.make("turn_end:run-1"), text: "Approve the release?" },
+      "Yes",
+    );
+    // The thread holds the message from acceptance on, also while its run waits in the queue.
+    const message = (status: "open" | "replaced") => ({
+      id: MessageId.make("message:reply"),
+      context: {
+        ...sent.context,
+        records: sent.context.records.map((record) => ({ ...record, status })),
+      },
+    });
+    const outcome = (messages: ReadonlyArray<ReturnType<typeof message>>, deleted = false) =>
+      askReplyOutcome({ deleted, messages }, "message:reply");
+    expect(outcome([])).toBeUndefined();
+    expect(outcome([message("open")])).toBe("open");
+    expect(outcome([message("replaced")])).toEqual({ ended: "Approve the release?" });
+    // A deleted thread will not show it.
+    expect(outcome([], true)).toBe("gone");
+  });
+
+  it("watches each accepted reply to an ask once, apart from any card", () => {
+    const pending = makePendingAskReplies(2);
+    let heard = 0;
+    pending.subscribe(() => (heard += 1));
+    const bound = askReplyMessage({ id: ThreadAskId.make("turn_end:run-1"), text: "Ship?" }, "Y");
+    const accepted = (messageId: string, context?: typeof bound.context) => ({
+      environmentId: "e",
+      threadId: "t",
+      messageId,
+      ...(context === undefined ? {} : { context }),
+    });
+    // A message bound to no ask is not watched.
+    pending.accepted(accepted("m0"));
+    pending.accepted(accepted("m1", bound.context));
+    pending.accepted(accepted("m2", bound.context));
+    pending.accepted(accepted("m3", bound.context));
+    expect(pending.getSnapshot().map((entry) => entry.messageId)).toEqual(["m2", "m3"]);
+    // Its stamp is told once, also when two readers see it at the same time.
+    expect(pending.claim("m2")).toBe(true);
+    expect(pending.claim("m2")).toBe(false);
+    // A delivery the outbox repeats is not watched again.
+    pending.accepted(accepted("m2", bound.context));
+    expect(pending.getSnapshot().map((entry) => entry.messageId)).toEqual(["m3"]);
+    expect(heard).toBe(4);
   });
 
   it("steps between cards and stops at either end", () => {
@@ -357,19 +505,37 @@ describe("needsYouCard", () => {
   it("mounts a page the timeline does not hold from the page index, under its render id", () => {
     const render = { attachmentId: "render-1", title: "Logos", height: 300 };
     const versions = [{ itemId: "item-1", htmlRender: render }];
-    expect(needsYouPageFrame({ renderId: "render-1", versions }, null)).toEqual({
+    // The card's ask, which it shows with the page.
+    const ask = { id: ThreadAskId.make("page:render-1-v3"), text: "Pick a logo, again" };
+    expect(needsYouPageFrame({ renderId: "render-1", versions, ask }, null)).toEqual({
       render,
       versions,
+      ask,
     });
+    // v3 kept the ask v1 raised, so its id names v1, which the index frame does not hold.
+    const kept = {
+      id: ThreadAskId.make("page:render-1"),
+      text: "Pick a logo",
+      raisedAt: "2026-06-01T10:00:00.000Z",
+    };
     const indexed = [
-      { renderId: "render-0", latestAttachmentId: "render-0", title: "Other" },
-      { renderId: "render-1", latestAttachmentId: "render-1-v3", title: "Logos v3" },
+      { renderId: "render-0", latestAttachmentId: "render-0", title: "Other", ask: null },
+      { renderId: "render-1", latestAttachmentId: "render-1-v3", title: "Logos v3", ask: kept },
     ];
-    const frame = needsYouPageFrame({ renderId: "render-1", versions: null }, indexed);
+    const frame = needsYouPageFrame({ renderId: "render-1", versions: null, ask }, indexed);
     expect(frame?.render.attachmentId).toBe("render-1");
     expect(frame?.versions.map((version) => version.htmlRender.attachmentId)).toEqual([
       "render-1-v3",
     ]);
-    expect(needsYouPageFrame({ renderId: "render-2", versions: null }, indexed)).toBeNull();
+    // A send from it answers the ask the index gives.
+    expect(pageFrameAsk(frame!, undefined, 0)).toEqual({ id: kept.id, text: kept.text });
+    // The index saw the ask dismissed before the thread did; the send answers the ask the card
+    // shows, which the server stamps as dismissed, never going out unbound.
+    const dismissed = needsYouPageFrame(
+      { renderId: "render-1", versions: null, ask },
+      indexed.map((row) => ({ ...row, ask: null })),
+    );
+    expect(pageFrameAsk(dismissed!, undefined, 0)).toEqual(ask);
+    expect(needsYouPageFrame({ renderId: "render-2", versions: null, ask }, indexed)).toBeNull();
   });
 });

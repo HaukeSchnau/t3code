@@ -1,4 +1,12 @@
-import type { HtmlRenderPage, OrchestrationV2TurnItem } from "@t3tools/contracts";
+import {
+  AskReplyContextRecord,
+  type HtmlRenderPage,
+  type OrchestrationMessageContext,
+  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2TurnItem,
+  type ThreadOpenAsk,
+} from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import {
   HTML_RENDER_MIN_HEIGHT,
   htmlRenderVersion,
@@ -50,7 +58,7 @@ export function needsYouDeckThreads<T extends DeckThreadInput>(
   );
 }
 
-export function needsYouDeckKey(thread: Pick<EnvironmentThreadShell, "environmentId" | "id">) {
+export function needsYouDeckKey(thread: { readonly environmentId: string; readonly id: string }) {
   return `${thread.environmentId}:${thread.id}`;
 }
 
@@ -64,6 +72,14 @@ export interface NeedsYouDeck {
 }
 
 export const EMPTY_NEEDS_YOU_DECK: NeedsYouDeck = { current: null, order: [] };
+
+/** A deck that opens on this thread's card, or on the first card when the thread isn't in it. */
+export function needsYouDeckAt(thread: {
+  readonly environmentId: string;
+  readonly id: string;
+}): NeedsYouDeck {
+  return { current: needsYouDeckKey(thread), order: [] };
+}
 
 function sameKeys(left: readonly string[], right: readonly string[]) {
   return left.length === right.length && left.every((key, index) => key === right[index]);
@@ -112,8 +128,65 @@ function withDraft(drafts: NeedsYouDrafts, key: string, text: string): NeedsYouD
   return text.length === 0 ? rest : { ...rest, [key]: text };
 }
 
+/** The ask a reply from a card answers. Every reply from a card names one. */
+export type NeedsYouDraftAsk = Pick<ThreadOpenAsk, "id" | "text">;
+
+/** What a draft was started for: the agent's question on the card, or a reply to its ask. */
+export type NeedsYouDraftTarget =
+  | { readonly kind: "question"; readonly requestId: string }
+  | { readonly kind: "message"; readonly ask: NeedsYouDraftAsk };
+
+interface ReplyCard {
+  readonly replyMode: "message" | "answer" | null;
+  readonly ask: NeedsYouDraftAsk | null;
+  readonly question: { readonly requestId: string } | null;
+}
+
+/**
+ * What a draft started on the card now is for, or null when the card takes no typed reply. A
+ * message needs the card's ask, so a reply from a card is never unbound.
+ */
+export function needsYouDraftTarget(card: ReplyCard): NeedsYouDraftTarget | null {
+  if (card.replyMode === "answer" && card.question !== null) {
+    return { kind: "question", requestId: card.question.requestId };
+  }
+  return card.replyMode === "message" && card.ask !== null
+    ? { kind: "message", ask: card.ask }
+    : null;
+}
+
+/**
+ * Where the card's typed reply goes: the question it was started for, or a message bound to the
+ * ask it was started for. A draft keeps its target while the card changes, so a reply typed for an
+ * ask never answers a question, and an answer typed for a question never goes to another question
+ * or out as a message; once that question has ended the draft is `ended` and does not send.
+ */
+export type NeedsYouReplyTarget =
+  | { readonly kind: "answer" }
+  | { readonly kind: "message"; readonly ask: NeedsYouDraftAsk }
+  | { readonly kind: "ended" };
+
+export function needsYouReplyTarget(
+  card: ReplyCard,
+  /** The draft's target, undefined while there is no draft. */
+  draftTarget: NeedsYouDraftTarget | undefined,
+): NeedsYouReplyTarget | null {
+  if (card.replyMode === null) return null;
+  const target = draftTarget ?? needsYouDraftTarget(card);
+  if (target === null) return null;
+  if (target.kind === "message") return target;
+  return card.replyMode === "answer" && card.question?.requestId === target.requestId
+    ? { kind: "answer" }
+    : { kind: "ended" };
+}
+
 export interface NeedsYouSession {
   readonly drafts: NeedsYouDrafts;
+  /**
+   * What each draft is for, taken when the draft was started and kept through the send
+   * (`needsYouReplyTarget`).
+   */
+  readonly draftTargets: Readonly<Record<string, NeedsYouDraftTarget>>;
 }
 
 /** The client's command outbox, which keeps a message until it is delivered or dropped. */
@@ -136,16 +209,22 @@ export const NEEDS_YOU_SEND_BUSY =
  * and then while the outbox holds a message for the thread, offline or after a restart too.
  */
 export function makeNeedsYouDraftStore(outbox: NeedsYouOutbox) {
-  let session: NeedsYouSession = { drafts: {} };
+  let session: NeedsYouSession = { drafts: {}, draftTargets: {} };
   const handingOver = new Set<string>();
   const listeners = new Set<() => void>();
   const notify = () => {
     for (const listener of listeners) listener();
   };
-  const set = (key: string, text: string) => {
+  const set = (key: string, text: string, start?: NeedsYouDraftTarget) => {
     const drafts = withDraft(session.drafts, key, text);
     if (drafts === session.drafts) return;
-    session = { drafts };
+    const { [key]: previous, ...others } = session.draftTargets;
+    const started = (session.drafts[key] ?? "") === "";
+    const target = text === "" ? undefined : started ? start : previous;
+    session = {
+      drafts,
+      draftTargets: target === undefined ? others : { ...others, [key]: target },
+    };
     notify();
   };
   // Until the outbox has read what it saved, any thread may hold a reply. The read starts with the
@@ -209,6 +288,77 @@ export function makeNeedsYouDraftStore(outbox: NeedsYouOutbox) {
 
 type CardRow = { readonly item: OrchestrationV2TurnItem };
 
+/** A reply to an ask the server accepted, until its stamp is read. */
+export interface PendingAskReply {
+  readonly environmentId: string;
+  readonly threadId: string;
+  readonly messageId: string;
+}
+
+/**
+ * The replies to an ask the server accepted, kept apart from any card, so the user hears that a
+ * reply answered an ask that had ended even once its card or triage is gone. The outbox reports
+ * each message it delivered (`accepted`), and only one bound to an ask is kept: any send from an
+ * ask is watched, and a message the outbox dropped is never. Holds the newest `limit`.
+ */
+export function makePendingAskReplies(limit = 8) {
+  let pending: ReadonlyArray<PendingAskReply> = [];
+  // Messages already taken, so a delivery the outbox repeats is not watched twice.
+  let known: ReadonlyArray<string> = [];
+  const listeners = new Set<() => void>();
+  const notify = () => {
+    for (const listener of listeners) listener();
+  };
+  return {
+    getSnapshot: () => pending,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    accepted: (
+      message: PendingAskReply & { readonly context?: OrchestrationMessageContext | undefined },
+    ) => {
+      if (message.context?.records.some(isAskReplyRecord) !== true) return;
+      if (known.includes(message.messageId)) return;
+      known = [...known, message.messageId].slice(-4 * limit);
+      const { environmentId, threadId, messageId } = message;
+      pending = [...pending, { environmentId, threadId, messageId }].slice(-limit);
+      notify();
+    },
+    /** Takes the reply once its stamp is read; false when it was taken already. */
+    claim: (messageId: string) => {
+      if (!pending.some((entry) => entry.messageId === messageId)) return false;
+      pending = pending.filter((entry) => entry.messageId !== messageId);
+      notify();
+      return true;
+    },
+  };
+}
+
+/**
+ * How the server stamped the ask a reply answers, read from the accepted message by id, which
+ * the thread holds also while its run waits in the queue or after it was cancelled: `ended` with
+ * the ask's line when the ask had ended on arrival, `open` when it had not, `gone` once the
+ * thread was deleted, undefined until the message is there.
+ */
+export function askReplyOutcome(
+  thread: {
+    readonly deleted: boolean;
+    readonly messages: ReadonlyArray<Pick<OrchestrationV2ConversationMessage, "id" | "context">>;
+  },
+  messageId: string,
+): { readonly ended: string } | "open" | "gone" | undefined {
+  if (thread.deleted) return "gone";
+  const message = thread.messages.find((candidate) => candidate.id === messageId);
+  if (message === undefined) return undefined;
+  const record = message.context?.records.find(isAskReplyRecord);
+  if (record === undefined || record.status === undefined || record.status === "open")
+    return "open";
+  return { ended: record.text };
+}
+
+const isAskReplyRecord = Schema.is(AskReplyContextRecord);
+
 /** The agent's newest message in the thread's rows, or null before it said anything. */
 function latestAssistantMessage(rows: ReadonlyArray<CardRow>) {
   for (let index = rows.length - 1; index >= 0; index -= 1) {
@@ -243,23 +393,36 @@ function htmlRenderVersionsIn(
   return versions;
 }
 
-type IndexedPage = Pick<HtmlRenderPage, "renderId" | "latestAttachmentId" | "title">;
+type IndexedPage = Pick<HtmlRenderPage, "renderId" | "latestAttachmentId" | "title" | "ask">;
 
 /**
  * What a page card mounts: the page's versions in the loaded timeline, or else the page index's
  * newest version, mounted under the page's render id so its saved state and answers stay with
  * the page. Null while neither holds the page.
  */
-export function needsYouPageFrame(
-  page: { readonly renderId: string; readonly versions: HtmlRenderVersionEntry[] | null },
-  indexed: ReadonlyArray<IndexedPage> | null,
-): {
+export interface NeedsYouPageFrame {
   readonly render: HtmlRenderReference;
   readonly versions: ReadonlyArray<HtmlRenderVersionEntry>;
-} | null {
+  /** The card's ask, which the card shows with the page. */
+  readonly ask: NeedsYouDraftAsk;
+  /**
+   * The ask the index row gives with its newest version, for a frame from the index, whose one
+   * version may keep an ask an earlier version raised. Undefined for a timeline frame.
+   */
+  readonly indexAsk?: Pick<ThreadOpenAsk, "id" | "text"> | null;
+}
+
+export function needsYouPageFrame(
+  page: {
+    readonly renderId: string;
+    readonly versions: HtmlRenderVersionEntry[] | null;
+    readonly ask: NeedsYouDraftAsk;
+  },
+  indexed: ReadonlyArray<IndexedPage> | null,
+): NeedsYouPageFrame | null {
   const first = page.versions?.[0];
   if (page.versions !== null && first !== undefined) {
-    return { render: first.htmlRender, versions: page.versions };
+    return { render: first.htmlRender, versions: page.versions, ask: page.ask };
   }
   const row = indexed?.find((candidate) => candidate.renderId === page.renderId);
   if (row === undefined) return null;
@@ -271,7 +434,55 @@ export function needsYouPageFrame(
   return {
     render: reference(row.renderId),
     versions: [{ itemId: row.latestAttachmentId, htmlRender: reference(row.latestAttachmentId) }],
+    ask: page.ask,
+    indexAsk: row.ask === null ? null : { id: row.ask.id, text: row.ask.text },
   };
+}
+
+/**
+ * The ask a page's send from a card answers: the index row's ask for a frame from the index, else
+ * the ask the reader saw with the version at `index` (`pageAskForVersion`), else the card's ask,
+ * which the card shows with the page. A send from a card is never unbound, also while the index
+ * and the thread disagree about the page's ask.
+ */
+export function pageFrameAsk(
+  frame: NeedsYouPageFrame,
+  asks: ReadonlyArray<Pick<ThreadOpenAsk, "id" | "text" | "source">> | undefined,
+  index: number,
+): NeedsYouDraftAsk {
+  const seen =
+    frame.indexAsk !== undefined
+      ? frame.indexAsk
+      : pageAskForVersion(
+          asks,
+          frame.render.attachmentId,
+          frame.versions.map((version) => version.htmlRender.attachmentId),
+          index,
+        );
+  return seen ?? frame.ask;
+}
+
+/**
+ * The page ask the reader saw with the version at `index`: the last one a version up to it raised
+ * (a page ask's id names the version that raised it, and keeps that id while later versions ask
+ * the same). Null when no version up to it asked.
+ */
+export function pageAskForVersion(
+  asks: ReadonlyArray<Pick<ThreadOpenAsk, "id" | "text" | "source">> | undefined,
+  renderId: string,
+  versionIds: ReadonlyArray<string>,
+  index: number,
+): Pick<ThreadOpenAsk, "id" | "text"> | null {
+  for (let at = Math.min(index, versionIds.length - 1); at >= 0; at -= 1) {
+    const ask = asks?.find(
+      (candidate) =>
+        candidate.id === `page:${versionIds[at]}` &&
+        candidate.source.type === "page" &&
+        candidate.source.renderId === renderId,
+    );
+    if (ask !== undefined) return { id: ask.id, text: ask.text };
+  }
+  return null;
 }
 
 /**
@@ -334,12 +545,15 @@ export function needsYouCard(input: {
         : null;
   return {
     need,
+    /** The ask the card answers: a reply from it carries the ask's id. */
+    ask: need?.ask ?? null,
     latest: latestAssistantMessage(input.rows),
     page:
       need?.kind === "page" && ask?.source.type === "page"
         ? {
             renderId: ask.source.renderId,
             versions: htmlRenderVersionsIn(input.rows, ask.source.renderId),
+            ask: { id: ask.id, text: ask.text },
           }
         : null,
     question,

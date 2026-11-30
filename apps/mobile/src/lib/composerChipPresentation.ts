@@ -1,4 +1,5 @@
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
+import type { AskReplyContextRecord } from "@t3tools/contracts";
 import { imageMimeType } from "@t3tools/shared/image";
 import { videoMimeType } from "@t3tools/shared/video";
 import { msg } from "gt-react-native";
@@ -53,6 +54,7 @@ const CONTEXT_CHIP_PRESENTATIONS = {
   environment: { accent: "#3f9a4f", icon: "server" },
   // An earlier response the message replies to. Mobile shows it as a plain labelled chip.
   response: { accent: "#7f8793", icon: null },
+  ask: { accent: "#009c96", icon: "message-circle" },
 } as const satisfies Record<string, ContextChipPresentation>;
 
 const CHIP_CONTRAST = 5;
@@ -107,6 +109,20 @@ export function contextChipLabel(
           context: "composer chip whose attached context is missing",
         })`${{ label }} · unavailable`,
       );
+}
+
+/** Whether the ask had ended when the reply arrived, as the server stamped it. */
+export function askReplyEnded(record: Pick<AskReplyContextRecord, "status">): boolean {
+  return record.status !== undefined && record.status !== "open";
+}
+
+export function askReplyChipLabel(
+  record: Pick<AskReplyContextRecord, "text" | "status">,
+  resolve: MessageResolver = m,
+): string {
+  return askReplyEnded(record)
+    ? resolve(msg`Older ask: ${{ ask: record.text }}`)
+    : resolve(msg`Re: ${{ ask: record.text }}`);
 }
 
 export function composerChipSizeSuffix(

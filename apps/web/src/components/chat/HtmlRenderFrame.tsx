@@ -66,8 +66,9 @@ export function HtmlRenderFrame(props: {
   readonly versions: ReadonlyArray<HtmlRenderVersionEntry>;
   readonly threadRef: ScopedThreadRef | undefined;
   readonly onFullscreenChange?: (fullscreen: boolean) => void;
+  /** `version` is the attachment id of the version the reader sent from. */
   readonly onSendMessage?:
-    | ((text: string, context: OrchestrationMessageContext) => Promise<void>)
+    | ((text: string, context: OrchestrationMessageContext, version: string) => Promise<void>)
     | undefined;
 }) {
   const gt = useGT();
@@ -83,6 +84,7 @@ export function HtmlRenderFrame(props: {
     threadRef: props.threadRef,
     renderId,
     title: shown.title,
+    version: shown.attachmentId,
     onSendMessage: props.onSendMessage,
   });
 
@@ -314,8 +316,10 @@ export function useHtmlRenderPageBridge(props: {
   readonly threadRef: ScopedThreadRef | undefined;
   readonly renderId: string;
   readonly title: string;
+  /** The shown version's attachment id, passed with each send; the render id when unknown. */
+  readonly version?: string;
   readonly onSendMessage:
-    | ((text: string, context: OrchestrationMessageContext) => Promise<void>)
+    | ((text: string, context: OrchestrationMessageContext, version: string) => Promise<void>)
     | undefined;
 }) {
   const { environmentId, renderId } = props;
@@ -355,7 +359,8 @@ export function useHtmlRenderPageBridge(props: {
           onSendMessage:
             onSendMessage === undefined
               ? undefined
-              : (message) => onSendMessage(message.text, message.context),
+              : (message) =>
+                  onSendMessage(message.text, message.context, props.version ?? renderId),
           onStateSaved: (state) => {
             if (stateTarget !== undefined) htmlRenderStateStore.save(stateTarget, state);
           },

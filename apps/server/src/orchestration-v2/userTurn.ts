@@ -1,4 +1,8 @@
-import type { OrchestrationV2ConversationMessage } from "@t3tools/contracts";
+import type {
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2ThreadShell,
+} from "@t3tools/contracts";
+import type * as DateTime from "effect/DateTime";
 import { isMessageFreeTurn } from "@t3tools/shared/codexTurnContinuation";
 
 /**
@@ -35,3 +39,18 @@ export function isUserReply(
 ): boolean {
   return isUserTurn(message) && !isMessageFreeTurn(message);
 }
+
+/**
+ * When the user last wrote past a waiting link card: their newest reply not bound to an ask. Null
+ * when every reply is bound; a shell from an older server lacks the field and gives the newest
+ * user-authored message instead.
+ */
+export const userWrotePastLinkCardsAt = (
+  shell: Pick<
+    OrchestrationV2ThreadShell,
+    "latestUnboundUserMessageAt" | "latestUserAuthoredMessageAt"
+  >,
+): DateTime.Utc | null =>
+  shell.latestUnboundUserMessageAt === undefined
+    ? (shell.latestUserAuthoredMessageAt ?? null)
+    : shell.latestUnboundUserMessageAt;

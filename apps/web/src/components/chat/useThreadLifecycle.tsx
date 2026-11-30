@@ -25,6 +25,7 @@ import {
   type EnvironmentId,
   type ScopedThreadRef,
   type ThreadAskId,
+  type ThreadOpenAsk,
   type ThreadId,
   ProviderInteractionMode,
   RuntimeMode,
@@ -86,6 +87,8 @@ import {
 import type { TimelineEntry } from "../../session-logic";
 import { requestHtmlRenderOpen } from "../../state/htmlRenderOpenRequest";
 import { useForceStopThread } from "./useForceStopThread";
+import { failAskOption, startAskOption } from "../needsYou/askOptionOnce";
+import { replyToAsk } from "../needsYou/askReply";
 import { useAtomValue } from "@effect/atom-react";
 import type { RunStopPresentation } from "@t3tools/client-runtime/state/thread-execution";
 import { Atom } from "effect/reactivity";
@@ -769,6 +772,24 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
       toastThreadActionFailure("Failed to end the ask"),
     );
   };
+  // The asks whose option went out, so a double click sends one reply and the options wait.
+  const [answering, setAnswering] = useState<ReadonlySet<ThreadAskId>>(() => new Set());
+  const answerAsk = (ask: ThreadOpenAsk, option: string) => {
+    if (activeThreadRef === null || !activeThreadShell) return;
+    const next = startAskOption(answering, ask.id);
+    if (next === null) return;
+    setAnswering(next);
+    replyToAsk(activeThreadRef, activeThreadShell, ask, option).catch((error: unknown) => {
+      setAnswering((current) => failAskOption(current, ask.id));
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: m(msg("Could not send the reply")),
+          description: thrownErrorMessage(error, m) ?? m(msg("An error occurred.")),
+        }),
+      );
+    });
+  };
   const askNow =
     openAsk === undefined
       ? null
@@ -780,6 +801,8 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
             onOpenPage: openAskPage,
             onJumpToPage: (renderId) => void revealHtmlRender(renderId),
             onDismiss: dismissAsk,
+            onAnswer: answerAsk,
+            answering: answering.has(openAsk.id),
           },
           messages,
         );

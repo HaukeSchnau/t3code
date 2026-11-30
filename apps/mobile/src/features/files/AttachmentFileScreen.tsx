@@ -39,6 +39,9 @@ export type AttachmentFileRouteParams = {
   readonly renderId?: string;
   /** Opened from a triage card, whose rule for the page's sends it keeps. */
   readonly triage?: "1";
+  /** The ask the reader saw with the page on that card, which its sends answer. */
+  readonly askId?: string;
+  readonly askText?: string;
 };
 
 type AttachmentFileScreenProps = StaticScreenProps<AttachmentFileRouteParams>;

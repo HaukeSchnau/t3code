@@ -19,17 +19,22 @@ import {
   type ThreadAskStatus,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as SqlError from "effect/sql/SqlError";
 import * as TestClock from "effect/testing/TestClock";
 
+import { askReplyMessage } from "@t3tools/shared/composerContextReferences";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 
 import * as NeedsYouLedger from "../agentAwareness/NeedsYouLedger.ts";
 import { runMigrations } from "../persistence/Migrations.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import type { TurnEndAskGenerationResult } from "@t3tools/provider-core/server/textGeneration";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
@@ -155,16 +160,27 @@ const withWakeQueuedBehind = (base: OrchestrationV2ThreadProjection) => ({
   ],
 });
 
+type Generate = TextGeneration.TextGeneration["Service"]["generateTurnEndAsk"];
+type OpenAsks = ReadonlyArray<ProjectionStore.OrchestrationOpenAsks>;
+
 function makeHarness(
   state: OrchestrationV2ThreadProjection,
-  generated: { readonly waitsOnUser: boolean; readonly ask: string } = {
-    waitsOnUser: true,
-    ask: "Delete 23 leftover skill dirs on 4 hosts?",
-  },
+  generated: Partial<TurnEndAskGenerationResult> | Generate = {},
+  openAsks: OpenAsks | (() => OpenAsks) = [],
+  onDispatch: (command: OrchestrationV2ServerCommand) => void = () => {},
 ) {
   const dispatched: Array<OrchestrationV2ServerCommand> = [];
-  const generateTurnEndAsk = vi.fn<TextGeneration.TextGeneration["Service"]["generateTurnEndAsk"]>(
-    () => Effect.succeed(generated),
+  const generateTurnEndAsk = vi.fn<Generate>((input) =>
+    typeof generated === "function"
+      ? generated(input)
+      : Effect.succeed({
+          waitsOnUser: true,
+          alreadyAsked: false,
+          ask: "Delete 23 leftover skill dirs on 4 hosts?",
+          options: [],
+          why: "",
+          ...generated,
+        }),
   );
   const threads = Layer.mock(ThreadManagement.ThreadManagementService)({
     getThreadShell: () => Effect.succeed(ProjectionStore.threadShellFromProjection(state)),
@@ -195,15 +211,29 @@ function makeHarness(
     dispatch: (command) =>
       Effect.sync(() => {
         dispatched.push(command);
+        onDispatch(command);
         return { sequence: dispatched.length, storedEvents: [] };
       }),
   });
+  const userReplies = state.messages.filter(
+    (candidate) => candidate.role === "user" && candidate.createdBy === "user",
+  );
   const projections = Layer.mock(ProjectionStore.ProjectionStoreV2)({
+    // Each thread is the top of its own orchestration here.
+    getOrchestrationOpenAsks: (id) =>
+      Effect.sync(() => ({
+        rootThreadId: id,
+        groups: typeof openAsks === "function" ? openAsks() : openAsks,
+      })),
     getLatestUserReply: () =>
       Effect.succeed(
-        state.messages.findLast(
-          (candidate) => candidate.role === "user" && candidate.createdBy === "user",
+        userReplies.findLast(
+          (candidate) => !candidate.context?.records.some((record) => record.kind === "ask"),
         ),
+      ),
+    getUserReplyAt: (_id, at) =>
+      Effect.succeed(
+        userReplies.findLast((candidate) => !DateTime.isGreaterThan(candidate.createdAt, at)),
       ),
   });
   const projects = Layer.mock(ProjectStore.ProjectStoreV2)({
@@ -410,6 +440,543 @@ describe("TurnEndAskDetector", () => {
       assert.deepEqual(done, [runId]);
     }),
   );
+
+  it.effect("shows the orchestration's open asks and raises the decision with its options", () =>
+    Effect.gen(function* () {
+      const parentAsk = {
+        id: ThreadAskId.make("turn_end:run:parent"),
+        source: { type: "turn_end" as const, runId: RunId.make("run:parent") },
+        text: "Approve infra#225?",
+        raisedAt: "2026-11-19T11:00:00.000Z",
+      };
+      const harness = makeHarness(
+        projection(),
+        {
+          ask: "Pick a way to free disk on mac-1",
+          options: ["Delete simulator runtimes", "Move iOS builds"],
+          why: "Builds stop below 10 GB free.",
+        },
+        [
+          {
+            threadId: ThreadId.make("thread:parent"),
+            title: "Garden",
+            relation: "parent",
+            asks: [parentAsk],
+          },
+        ],
+      );
+      yield* detectOnce.pipe(Effect.provide(harness.layer));
+
+      assert.deepEqual(harness.generateTurnEndAsk.mock.calls[0]?.[0].openAsks, [
+        { thread: "parent", title: "Garden", text: "Approve infra#225?" },
+      ]);
+      assert.deepEqual(harness.dispatched, [
+        {
+          ...raised,
+          text: "Pick a way to free disk on mac-1",
+          options: ["Delete simulator runtimes", "Move iOS builds"],
+          why: "Builds stop below 10 GB free.",
+        } as OrchestrationV2ServerCommand,
+      ]);
+    }),
+  );
+
+  it.effect("raises nothing when an open ask already asks for the same thing", () =>
+    Effect.gen(function* () {
+      const harness = makeHarness(projection(), { alreadyAsked: true });
+      const done = yield* detectOnce.pipe(Effect.provide(harness.layer));
+      assert.deepEqual(harness.dispatched, []);
+      assert.deepEqual(done, [runId]);
+    }),
+  );
+
+  it.effect("decides one run of an orchestration at a time, so one problem raises once", () =>
+    Effect.gen(function* () {
+      const second = RunId.make("run:second");
+      const state = projection((base) => ({
+        ...base,
+        runs: [
+          ...base.runs,
+          { ...base.runs[0]!, id: second, ordinal: 2, requestedAt: at(11), completedAt: at(12) },
+        ],
+        messages: [
+          ...base.messages,
+          message("assistant-3", "assistant", 12, "Still blocked on the same hosts.", {
+            runId: second,
+          }),
+        ],
+      }));
+      // What the store holds: the asks raised so far.
+      const open: Array<ProjectionStore.OrchestrationOpenAsks> = [];
+      const gate = yield* Deferred.make<void>();
+      const secondWaits = yield* Deferred.make<void>();
+      let reads = 0;
+      const harness = makeHarness(
+        state,
+        (input) =>
+          Effect.gen(function* () {
+            // The first run's model is slow; the second run's sees what is open by then.
+            if (input.finalMessage.includes(ending)) yield* Deferred.await(gate);
+            return {
+              waitsOnUser: true,
+              alreadyAsked: (input.openAsks?.length ?? 0) > 0,
+              ask: "Delete 23 leftover skill dirs on 4 hosts?",
+              options: [],
+              why: "",
+            };
+          }),
+        () => {
+          reads += 1;
+          // The first run read twice (its root, then under the lock); this is the second's first.
+          if (reads === 3) Deferred.doneUnsafe(secondWaits, Exit.void);
+          return open;
+        },
+        (command) => {
+          if (command.type !== "thread.ask.raise") return;
+          open.push({
+            threadId,
+            title: "Leftover skills",
+            relation: "this",
+            asks: [
+              {
+                id: command.askId,
+                source: command.source,
+                text: command.text,
+                raisedAt: "2026-11-19T12:20:00.000Z",
+              },
+            ],
+          });
+        },
+      );
+      yield* Effect.gen(function* () {
+        const ledger = yield* NeedsYouLedger.NeedsYouLedger;
+        yield* ledger.record({
+          subjects: [],
+          resolve: [],
+          checks: [
+            { runId, threadId, endedAt: DateTime.toEpochMillis(at(10)) },
+            { runId: second, threadId, endedAt: DateTime.toEpochMillis(at(12)) },
+          ],
+        });
+        const detector = yield* TurnEndAskDetector.make;
+        yield* detector.detect(threadId, runId);
+        yield* detector.detect(threadId, second);
+        yield* Deferred.await(secondWaits);
+        yield* Deferred.succeed(gate, undefined);
+        yield* detector.drain;
+      }).pipe(Effect.provide(harness.layer));
+
+      assert.deepEqual(
+        harness.dispatched.map((command) => command.type === "thread.ask.raise" && command.askId),
+        [ThreadAskId.make(`turn_end:${runId}`)],
+      );
+    }),
+  );
+
+  // The parent's ask covers the ending until it closes while the model reads; the harness
+  // answers every thread's records with this one, so the ended ask sits on it.
+  const coveredUntil = (status: ThreadAskStatus) => {
+    const covering = {
+      id: ThreadAskId.make("turn_end:run:parent"),
+      source: { type: "turn_end" as const, runId: RunId.make("run:parent") },
+      text: "Approve infra#225?",
+      raisedAt: "2026-11-19T11:00:00.000Z",
+    };
+    let reads = 0;
+    return makeHarness(
+      projection((base) => ({
+        ...base,
+        thread: {
+          ...base.thread,
+          asks: [{ ...covering, status, resolvedAt: "2026-11-19T12:11:00.000Z" }],
+        },
+      })),
+      (input) =>
+        Effect.succeed({
+          waitsOnUser: true,
+          alreadyAsked: (input.openAsks?.length ?? 0) > 0,
+          ask: "Delete 23 leftover skill dirs on 4 hosts?",
+          options: [],
+          why: "",
+        }),
+      () => {
+        reads += 1;
+        // The root read and the first look find the ask open; the look after the model, gone.
+        return reads <= 2
+          ? [
+              {
+                threadId: ThreadId.make("thread:parent"),
+                title: "Garden",
+                relation: "parent" as const,
+                asks: [covering],
+              },
+            ]
+          : [];
+      },
+    );
+  };
+
+  it.effect("keeps the ending covered when the user answered or dismissed that ask meanwhile", () =>
+    Effect.gen(function* () {
+      for (const status of ["answered", "dismissed"] as const) {
+        const harness = coveredUntil(status);
+        yield* detectOnce.pipe(Effect.provide(harness.layer));
+        assert.equal(harness.generateTurnEndAsk.mock.calls.length, 1);
+        assert.deepEqual(harness.dispatched, []);
+      }
+    }),
+  );
+
+  it.effect("reads again when an agent replaced or withdrew the ask that covered the ending", () =>
+    Effect.gen(function* () {
+      for (const status of ["replaced", "withdrawn"] as const) {
+        const harness = coveredUntil(status);
+        yield* detectOnce.pipe(Effect.provide(harness.layer));
+        assert.equal(harness.generateTurnEndAsk.mock.calls.length, 2);
+        assert.deepEqual(harness.dispatched, [raised]);
+      }
+    }),
+  );
+
+  it.effect(
+    "checks the cover again after each read, also the read that followed a replaced ask",
+    () =>
+      Effect.gen(function* () {
+        const ask = (id: string) => ({
+          id: ThreadAskId.make(`turn_end:run:${id}`),
+          source: { type: "turn_end" as const, runId: RunId.make(`run:${id}`) },
+          text: `Approve ${id}?`,
+          raisedAt: "2026-11-19T11:00:00.000Z",
+        });
+        const group = (asks: ReadonlyArray<ReturnType<typeof ask>>) => [
+          {
+            threadId: ThreadId.make("thread:parent"),
+            title: "Garden",
+            relation: "parent" as const,
+            asks,
+          },
+        ];
+        let reads = 0;
+        // A replaces the cover while the first read runs; an agent withdraws B during the second.
+        const harness = makeHarness(
+          projection((base) => ({
+            ...base,
+            thread: {
+              ...base.thread,
+              asks: [
+                { ...ask("a"), status: "replaced" as const },
+                { ...ask("b"), status: "withdrawn" as const },
+              ],
+            },
+          })),
+          (input) =>
+            Effect.succeed({
+              waitsOnUser: true,
+              alreadyAsked: (input.openAsks?.length ?? 0) > 0,
+              ask: "Delete 23 leftover skill dirs on 4 hosts?",
+              options: [],
+              why: "",
+            }),
+          () => {
+            reads += 1;
+            return reads <= 2 ? group([ask("a")]) : reads === 3 ? group([ask("b")]) : [];
+          },
+        );
+        yield* detectOnce.pipe(Effect.provide(harness.layer));
+        assert.equal(harness.generateTurnEndAsk.mock.calls.length, 3);
+        assert.deepEqual(harness.dispatched, [raised]);
+      }),
+  );
+
+  it.effect("keeps an ask the user answered as cover when an unrelated ask was withdrawn", () =>
+    Effect.gen(function* () {
+      const ask = (id: string) => ({
+        id: ThreadAskId.make(`turn_end:run:${id}`),
+        source: { type: "turn_end" as const, runId: RunId.make(`run:${id}`) },
+        text: `Approve ${id}?`,
+        raisedAt: "2026-11-19T11:00:00.000Z",
+      });
+      let reads = 0;
+      // While the model reads, the user answers A, which covers the ending, and an agent
+      // withdraws B, which has nothing to do with it.
+      const harness = makeHarness(
+        projection((base) => ({
+          ...base,
+          thread: {
+            ...base.thread,
+            asks: [
+              { ...ask("a"), status: "answered" as const },
+              { ...ask("b"), status: "withdrawn" as const },
+            ],
+          },
+        })),
+        (input) =>
+          Effect.succeed({
+            waitsOnUser: true,
+            alreadyAsked: (input.openAsks ?? []).some((open) => open.text === "Approve a?"),
+            ask: "Approve a?",
+            options: [],
+            why: "",
+          }),
+        () => {
+          reads += 1;
+          return reads <= 2
+            ? [
+                {
+                  threadId: ThreadId.make("thread:parent"),
+                  title: "Garden",
+                  relation: "parent" as const,
+                  asks: [ask("a"), ask("b")],
+                },
+              ]
+            : [];
+        },
+      );
+      yield* detectOnce.pipe(Effect.provide(harness.layer));
+      assert.deepEqual(harness.dispatched, []);
+    }),
+  );
+
+  it.effect("reads again when a sibling's page asked the same while the model read", () =>
+    Effect.gen(function* () {
+      const page = {
+        threadId: ThreadId.make("thread:sibling"),
+        title: "Hosts page",
+        relation: "sibling" as const,
+        asks: [
+          {
+            id: ThreadAskId.make("page:hosts-2"),
+            source: { type: "page" as const, renderId: "hosts" },
+            text: "Delete 23 leftover skill dirs on 4 hosts?",
+            raisedAt: "2026-11-19T12:11:00.000Z",
+          },
+        ],
+      };
+      let reads = 0;
+      const harness = makeHarness(
+        projection(),
+        (input) =>
+          Effect.succeed({
+            waitsOnUser: true,
+            alreadyAsked: (input.openAsks?.length ?? 0) > 0,
+            ask: "Delete 23 leftover skill dirs on 4 hosts?",
+            options: [],
+            why: "",
+          }),
+        () => {
+          reads += 1;
+          // The page's ask lands after the first look, while the model reads.
+          return reads <= 2 ? [] : [page];
+        },
+      );
+      yield* detectOnce.pipe(Effect.provide(harness.layer));
+      assert.equal(harness.generateTurnEndAsk.mock.calls.length, 2);
+      assert.deepEqual(harness.dispatched, []);
+    }),
+  );
+
+  it.effect("keeps an answered ask as cover when a page arrives before the raise", () =>
+    Effect.gen(function* () {
+      const ask = (id: string, text: string, type: "turn_end" | "page") => ({
+        id: ThreadAskId.make(`${type}:${id}`),
+        source:
+          type === "page"
+            ? { type: "page" as const, renderId: id }
+            : { type: "turn_end" as const, runId: RunId.make(`run:${id}`) },
+        text,
+        raisedAt: "2026-11-19T11:00:00.000Z",
+      });
+      const approve = ask("a", "Approve infra#225?", "turn_end");
+      const layout = ask("layouts", "Pick a layout?", "page");
+      const group = (asks: ReadonlyArray<typeof approve | typeof layout>) => [
+        {
+          threadId: ThreadId.make("thread:parent"),
+          title: "Garden",
+          relation: "parent" as const,
+          asks,
+        },
+      ];
+      let reads = 0;
+      // The ending hands two decisions: approve infra#225 (A asks it) and pick a layout. While the
+      // model reads, the user answers A and a page asks for the layout.
+      const harness = makeHarness(
+        projection((base) => ({
+          ...base,
+          thread: { ...base.thread, asks: [{ ...approve, status: "answered" as const }] },
+        })),
+        (input) => {
+          const texts = (input.openAsks ?? []).map((open) => open.text);
+          const approves = texts.includes(approve.text);
+          const picks = texts.includes(layout.text);
+          return Effect.succeed({
+            waitsOnUser: true,
+            alreadyAsked: approves && picks,
+            ask: picks ? approve.text : layout.text,
+            options: [],
+            why: "",
+          });
+        },
+        () => {
+          reads += 1;
+          return reads <= 2 ? group([approve]) : group([layout]);
+        },
+      );
+      yield* detectOnce.pipe(Effect.provide(harness.layer));
+      assert.deepEqual(harness.dispatched, []);
+    }),
+  );
+
+  it.effect(
+    "reads again when a page that covered one decision was withdrawn before the raise",
+    () =>
+      Effect.gen(function* () {
+        const layout = {
+          id: ThreadAskId.make("page:layouts"),
+          source: { type: "page" as const, renderId: "layouts" },
+          text: "Pick a layout?",
+          raisedAt: "2026-11-19T11:00:00.000Z",
+        };
+        let reads = 0;
+        // The ending hands two decisions: approve infra#225 and pick a layout, which a page asks.
+        // While the model reads, an agent withdraws the page and nothing asks for the layout.
+        const harness = makeHarness(
+          projection((base) => ({
+            ...base,
+            thread: { ...base.thread, asks: [{ ...layout, status: "withdrawn" as const }] },
+          })),
+          (input) =>
+            Effect.succeed({
+              waitsOnUser: true,
+              alreadyAsked: false,
+              ask: (input.openAsks ?? []).some((open) => open.text === layout.text)
+                ? "Approve infra#225?"
+                : "Approve infra#225, and pick a layout?",
+              options: [],
+              why: "",
+            }),
+          () => {
+            reads += 1;
+            return reads <= 2
+              ? [
+                  {
+                    threadId: ThreadId.make("thread:parent"),
+                    title: "Garden",
+                    relation: "parent" as const,
+                    asks: [layout],
+                  },
+                ]
+              : [];
+          },
+        );
+        yield* detectOnce.pipe(Effect.provide(harness.layer));
+        assert.equal(harness.generateTurnEndAsk.mock.calls.length, 2);
+        assert.deepEqual(
+          harness.dispatched.map((command) => command.type === "thread.ask.raise" && command.text),
+          ["Approve infra#225, and pick a layout?"],
+        );
+      }),
+  );
+
+  it.effect("shows the model the reply the run answered, also one bound to an ask", () =>
+    Effect.gen(function* () {
+      const bound = askReplyMessage(
+        { id: ThreadAskId.make("turn_end:run:earlier"), text: "Which hosts?" },
+        "Only the four build hosts",
+      );
+      const harness = makeHarness(
+        projection((base) => ({
+          ...base,
+          messages: [
+            message("user-0", "user", 0, "Find the stale skill entries."),
+            message("user-1", "user", 1, bound.text, { context: bound.context }),
+            ...base.messages.filter((candidate) => candidate.role === "assistant"),
+          ],
+        })),
+      );
+      yield* detectOnce.pipe(Effect.provide(harness.layer));
+      assert.equal(harness.generateTurnEndAsk.mock.calls[0]?.[0].userMessage, bound.text);
+    }),
+  );
+
+  it.live("lets another orchestration read while runs of a busy one wait for its lock", () =>
+    Effect.gen(function* () {
+      const other = ThreadId.make("thread:other");
+      const busy = [runId, RunId.make("run:busy-2"), RunId.make("run:busy-3")];
+      const otherRun = RunId.make("run:other");
+      const state = projection((base) => ({
+        ...base,
+        runs: [...busy, otherRun].map((id, index) => ({
+          ...base.runs[0]!,
+          id,
+          ordinal: index + 1,
+          completedAt: at(10 + index),
+        })),
+        messages: [
+          ...base.messages.filter((candidate) => candidate.role === "user"),
+          ...[...busy, otherRun].map((id, index) =>
+            message(`assistant-${id}`, "assistant", 10 + index, `Ending of ${id}?`, { runId: id }),
+          ),
+        ],
+      }));
+      const gate = yield* Deferred.make<void>();
+      const otherRead = yield* Deferred.make<void>();
+      const harness = makeHarness(state, (input) =>
+        Effect.gen(function* () {
+          if (input.finalMessage.includes(otherRun)) yield* Deferred.succeed(otherRead, undefined);
+          else yield* Deferred.await(gate);
+          return { waitsOnUser: false, alreadyAsked: false, ask: "", options: [], why: "" };
+        }),
+      );
+      const read = yield* Effect.gen(function* () {
+        const ledger = yield* NeedsYouLedger.NeedsYouLedger;
+        yield* ledger.record({
+          subjects: [],
+          resolve: [],
+          checks: [...busy, otherRun].map((id, index) => ({
+            runId: id,
+            threadId: id === otherRun ? other : threadId,
+            endedAt: DateTime.toEpochMillis(at(10 + index)),
+          })),
+        });
+        const detector = yield* TurnEndAskDetector.make;
+        for (const id of busy) yield* detector.detect(threadId, id);
+        yield* detector.detect(other, otherRun);
+        const read = yield* Deferred.await(otherRead).pipe(Effect.timeoutOption("2 seconds"));
+        yield* Deferred.succeed(gate, undefined);
+        yield* detector.drain;
+        return read;
+      }).pipe(Effect.provide(harness.layer));
+      assert.isTrue(Option.isSome(read));
+    }),
+  );
+
+  it("puts the thread's own open asks first, then the newest, within the limit", () => {
+    const ask = (id: string, raisedAt: string) => ({
+      id: ThreadAskId.make(id),
+      source: { type: "turn_end" as const, runId: RunId.make(`run:${id}`) },
+      text: id,
+      raisedAt,
+    });
+    const sibling = {
+      threadId: ThreadId.make("thread:sibling"),
+      title: "Sibling",
+      relation: "sibling" as const,
+      asks: Array.from({ length: 14 }, (_, index) =>
+        ask(`sibling-${index}`, `2026-11-19T12:${String(index).padStart(2, "0")}:00.000Z`),
+      ),
+    };
+    const own = {
+      threadId,
+      title: "Own",
+      relation: "this" as const,
+      asks: [ask("own", "2026-11-19T10:00:00.000Z")],
+    };
+    const listed = TurnEndAskDetector.turnEndOpenAsks([sibling, own]).map((entry) => entry.text);
+    assert.deepEqual(listed, [
+      "own",
+      ...Array.from({ length: 11 }, (_, index) => `sibling-${13 - index}`),
+    ]);
+  });
 
   it.effect("records the run as read when the ending does not wait on the user", () =>
     Effect.gen(function* () {
@@ -620,6 +1187,28 @@ describe("TurnEndAskDetector", () => {
                 }
               : item,
           ),
+        };
+      },
+    ],
+    // A reply bound to an ask answers that ask alone, so the card still waits.
+    [
+      "a link card the run left waiting, with only replies bound to an ask after it",
+      (base: OrchestrationV2ThreadProjection) => {
+        const withCard = withWaitingCard(9)(base);
+        const bound = askReplyMessage(
+          { id: ThreadAskId.make("turn_end:run:earlier"), text: "Which hosts?" },
+          "All four",
+        );
+        return {
+          ...withCard,
+          messages: [
+            ...withCard.messages.map((candidate) =>
+              candidate.role === "user"
+                ? { ...candidate, text: bound.text, context: bound.context }
+                : candidate,
+            ),
+            message("user-2", "user", 10, bound.text, { context: bound.context }),
+          ],
         };
       },
     ],

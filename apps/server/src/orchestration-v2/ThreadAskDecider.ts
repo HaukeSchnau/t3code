@@ -1,14 +1,18 @@
 import {
+  AskReplyContextRecord,
   THREAD_ASK_LIMIT,
   type MessageId,
+  type OrchestrationMessageContext,
   type OrchestrationV2AppThread,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2Run,
   type OrchestrationV2ServerCommand,
   type RunId,
   type ThreadAsk,
+  type ThreadAskId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Schema from "effect/Schema";
 
 import { isUserReply } from "./userTurn.ts";
 
@@ -20,6 +24,8 @@ export type ThreadAskCommand = Extract<
 >;
 
 type AskRun = Pick<OrchestrationV2Run, "id" | "status" | "completedAt">;
+
+const isAskReply = Schema.is(AskReplyContextRecord);
 
 /** Keeps every open ask and only the newest resolved ones. */
 function trimAsks(asks: ReadonlyArray<ThreadAsk>): Array<ThreadAsk> {
@@ -70,6 +76,10 @@ export function decideThreadAskCommand(input: {
         id: command.askId,
         source,
         text: command.text,
+        ...(command.options === undefined || command.options.length === 0
+          ? {}
+          : { options: command.options }),
+        ...(command.why === undefined ? {} : { why: command.why }),
         raisedAt: DateTime.formatIso(now),
         status: "open",
       };
@@ -81,8 +91,10 @@ export function decideThreadAskCommand(input: {
             ask.source.type === "page" &&
             ask.source.renderId === source.renderId,
         );
-        // The ask keeps waiting since it was first raised; the run that set it last owns it.
-        if (open !== undefined) {
+        // The same decision keeps waiting since it was first raised; the run that set it last
+        // owns it. A changed decision is a new ask, so a reply or push bound to the old one keeps
+        // answering the old decision.
+        if (open !== undefined && (open.text === command.text || open.id === command.askId)) {
           return open.text === command.text &&
             open.source.type === "page" &&
             open.source.runId === source.runId
@@ -91,7 +103,7 @@ export function decideThreadAskCommand(input: {
                 asks.map((ask) => (ask === open ? { ...ask, source, text: command.text } : ask)),
               );
         }
-        next = [...asks, raised];
+        next = [...asks.map((ask) => (ask === open ? resolve(ask, "replaced", now) : ask)), raised];
       } else {
         const endedAt = (runId: RunId) =>
           input.runs.find((run) => run.id === runId && run.status === "completed")?.completedAt ??
@@ -151,19 +163,37 @@ export function dismissOpenAsks(
     : asks;
 }
 
-/** A user-authored message answers every open ask of its thread. */
+/**
+ * The asks a reply names, or undefined for a reply that names none. A reply sent from an ask
+ * answers that ask alone: one bound to an older ask leaves the newer one waiting.
+ */
+export function boundAskIds(
+  context: { readonly records: ReadonlyArray<unknown> } | undefined,
+): ReadonlyArray<ThreadAskId> | undefined {
+  const ids = (context?.records ?? []).flatMap((record) =>
+    isAskReply(record) ? [record.askId] : [],
+  );
+  return ids.length === 0 ? undefined : ids;
+}
+
+const replyAnswers = (bound: ReadonlyArray<ThreadAskId> | undefined, ask: ThreadAsk) =>
+  bound === undefined || bound.includes(ask.id);
+
+/** A user-authored message answers every open ask of its thread, or those it names. */
 export function threadAfterUserReply(
   thread: OrchestrationV2AppThread,
   messageId: MessageId,
   now: DateTime.Utc,
+  bound?: ReadonlyArray<ThreadAskId>,
 ): OrchestrationV2AppThread {
   const asks = thread.asks ?? [];
-  if (!asks.some((ask) => ask.status === "open")) return thread;
+  const answered = (ask: ThreadAsk) => ask.status === "open" && replyAnswers(bound, ask);
+  if (!asks.some(answered)) return thread;
   return {
     ...thread,
     asks: trimAsks(
       asks.map((ask) =>
-        ask.status === "open" ? { ...resolve(ask, "answered", now), answeredBy: messageId } : ask,
+        answered(ask) ? { ...resolve(ask, "answered", now), answeredBy: messageId } : ask,
       ),
     ),
     updatedAt: now,
@@ -204,6 +234,8 @@ export function threadAfterCancelledReply(
       return !(run?.status === "cancelled" && run.startedAt === null);
     })
     .toSorted((left, right) => DateTime.Order(left.createdAt, right.createdAt));
+  const stillQueued = (message: ReplyMessage) =>
+    transcript.runs.find((run) => run.id === message.runId)?.status === "queued";
   let changed = false;
   const next = asks.map((ask, index): ThreadAsk => {
     if (ask.status !== "answered" || ask.answeredBy !== messageId) return ask;
@@ -211,10 +243,69 @@ export function threadAfterCancelledReply(
     if (asks.slice(index + 1).some((other) => sameSlot(ask, other))) return ask;
     changed = true;
     const raisedAt = DateTime.makeUnsafe(ask.raisedAt);
-    const reply = replies.find((message) => DateTime.isGreaterThan(message.createdAt, raisedAt));
+    const reply = replies.find((message) => {
+      const bound = boundAskIds(message.context);
+      return (
+        DateTime.isGreaterThan(message.createdAt, raisedAt) &&
+        replyAnswers(bound, ask) &&
+        // A reply bound to the ask takes it only while its run is queued, before the provider reads
+        // its stamp; a run that started, failed or ended keeps what it was told.
+        (bound === undefined || stillQueued(message))
+      );
+    });
     if (reply !== undefined) return { ...ask, answeredBy: reply.id };
     const { resolvedAt: _resolvedAt, answeredBy: _answeredBy, ...open } = ask;
     return { ...open, status: "open" };
   });
   return changed ? { ...thread, asks: next, updatedAt: now } : thread;
+}
+
+/**
+ * Stamps each ask a reply names with how it stood when the reply arrived, so the agent never
+ * applies an answer to an ask that had ended to another step. An ask this message answered was
+ * open then, also when the server delivers the stored message again. A client's stamp is replaced.
+ */
+export function withAskReplyStatus<
+  C extends {
+    readonly messageId?: MessageId | undefined;
+    readonly context?: OrchestrationMessageContext | undefined;
+  },
+>(command: C, asks: ReadonlyArray<ThreadAsk> | undefined): C {
+  const records = command.context?.records;
+  if (records === undefined || !records.some(isAskReply)) return command;
+  const statusOf = (askId: ThreadAskId): AskReplyContextRecord["status"] => {
+    const ask = asks?.find((candidate) => candidate.id === askId);
+    if (ask === undefined) return "missing";
+    return command.messageId !== undefined && ask.answeredBy === command.messageId
+      ? "open"
+      : ask.status;
+  };
+  return {
+    ...command,
+    context: {
+      ...command.context,
+      records: records.map((record) =>
+        isAskReply(record) ? { ...record, status: statusOf(record.askId) } : record,
+      ),
+    },
+  };
+}
+
+/**
+ * The context of a stored reply restamped against the thread's asks now, or null when its stamps
+ * already agree: a reply that came to answer an ask after another reply was cancelled.
+ */
+export function restampedAskReply(
+  message: { readonly id: MessageId; readonly context?: OrchestrationMessageContext | undefined },
+  asks: ReadonlyArray<ThreadAsk> | undefined,
+): OrchestrationMessageContext | null {
+  const stored = message.context;
+  if (stored === undefined) return null;
+  const { context } = withAskReplyStatus({ messageId: message.id, context: stored }, asks);
+  if (context === undefined) return null;
+  const changed = context.records.some((record, index) => {
+    const before = stored.records[index];
+    return isAskReply(record) && isAskReply(before) && record.status !== before.status;
+  });
+  return changed ? context : null;
 }

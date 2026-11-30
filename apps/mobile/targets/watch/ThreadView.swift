@@ -121,7 +121,8 @@ struct ThreadView: View {
         replyId: UUID().uuidString,
         text: text
       ) {
-      case .sent:
+      // A reply typed here answers no ask, so it never comes back as an older-ask answer.
+      case .sent, .answeredOlderAsk:
         status = "Sent."
         await load()
       case .queued:

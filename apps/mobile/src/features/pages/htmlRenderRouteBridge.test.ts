@@ -2,7 +2,7 @@ import {
   NEEDS_YOU_SEND_BUSY,
   needsYouDeckKey,
 } from "@t3tools/client-runtime/state/needs-you-triage";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { ComposerContextId, EnvironmentId, ThreadAskId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 const outbox = vi.hoisted(() => ({
@@ -31,7 +31,7 @@ vi.mock("../../state/thread-outbox", async () => {
 });
 
 import { appAtomRegistry } from "../../state/atom-registry";
-import { queueTriageMessage, triageDrafts } from "../needs-you/triageSession";
+import { replyToAsk, triageDrafts } from "../needs-you/triageSession";
 import { htmlRenderRouteBridge } from "./htmlRenderRouteBridge";
 
 describe("htmlRenderRouteBridge", () => {
@@ -41,13 +41,16 @@ describe("htmlRenderRouteBridge", () => {
       threadId: ThreadId.make("thread-1"),
     };
     const key = needsYouDeckKey({ environmentId: thread.environmentId, id: thread.threadId });
-    await triageDrafts.send(key, () => queueTriageMessage(thread, "Ship it"));
+    const ask = { id: ThreadAskId.make("page:page-1"), text: "Ship it?" };
+    await triageDrafts.send(key, () => replyToAsk(thread, ask, "Ship it"));
 
     const bridge = htmlRenderRouteBridge({
       environmentId: "environment-1",
       threadId: "thread-1",
       renderId: "page-1",
       triage: "1",
+      askId: ask.id,
+      askText: ask.text,
     });
     await expect(
       bridge?.send?.({ text: "Approve", context: { version: 1, records: [] } }),
@@ -56,6 +59,53 @@ describe("htmlRenderRouteBridge", () => {
       Object.values(appAtomRegistry.get(outbox.manager.queuedMessagesByThreadKeyAtom))
         .flat()
         .map((message) => message.text),
-    ).toEqual(["Ship it"]);
+    ).toEqual([expect.stringContaining("Ship it")]);
+  });
+
+  it("gives a page opened from triage without its ask no send, which would go out unbound", () => {
+    const bridge = htmlRenderRouteBridge({
+      environmentId: "environment-3",
+      threadId: "thread-3",
+      renderId: "page-3",
+      triage: "1",
+    });
+    expect(bridge?.renderId).toBe("page-3");
+    expect(bridge?.send).toBeUndefined();
+  });
+
+  it("binds a send from a page opened on a triage card to the ask the reader saw", async () => {
+    const bridge = htmlRenderRouteBridge({
+      environmentId: "environment-2",
+      threadId: "thread-2",
+      renderId: "page-2",
+      triage: "1",
+      askId: "page:page-2",
+      askText: "Pick a layout",
+    });
+    await bridge?.send?.({
+      text: "Stepper",
+      context: {
+        version: 1,
+        records: [
+          {
+            version: 1,
+            kind: "html-render",
+            contextId: ComposerContextId.make("html-render_page-2"),
+            label: "From Layouts",
+            renderId: "page-2",
+            title: "Layouts",
+          },
+        ],
+      },
+    });
+    const queued = appAtomRegistry.get(outbox.manager.queuedMessagesByThreadKeyAtom);
+    const sent = Object.values(queued)
+      .flat()
+      .find((message) => message.threadId === "thread-2");
+    expect(sent?.context?.records.map((record) => record.kind)).toEqual(["html-render", "ask"]);
+    expect(sent?.context?.records[1]).toMatchObject({
+      askId: "page:page-2",
+      text: "Pick a layout",
+    });
   });
 });

@@ -1,4 +1,8 @@
 import {
+  type AskReplyContextRecord,
+  type OrchestrationMessageContext,
+  THREAD_ASK_TEXT_MAX_LENGTH,
+  type ThreadAskId,
   COMPOSER_CONTEXT_LABEL_MAX_CHARS,
   type ComposerContextId,
   type ComposerContextKind,
@@ -362,6 +366,67 @@ function formatElementDetails(element: ElementContextDetails): string[] {
   return lines;
 }
 
+/**
+ * A reply sent from an ask (its triage card, notification or the thread's ask line). The text
+ * references the record, so the agent and the chip both see which ask it answers.
+ */
+export function askReplyMessage(
+  ask: { readonly id: ThreadAskId; readonly text: string },
+  text: string,
+): { readonly text: string; readonly context: OrchestrationMessageContext } {
+  const record: AskReplyContextRecord = {
+    version: 1,
+    kind: "ask",
+    contextId: toKindScopedComposerContextId("ask", ask.id),
+    // The label states the decision, so a server that drops the record still tells the agent.
+    label: `Answer to: ${ask.text}`.slice(0, COMPOSER_CONTEXT_LABEL_MAX_CHARS),
+    askId: ask.id,
+    text: ask.text.slice(0, THREAD_ASK_TEXT_MAX_LENGTH),
+  };
+  return {
+    text: `${formatComposerContextReference(record)} ${text}`,
+    context: { version: 1, records: [record] },
+  };
+}
+
+/**
+ * A page's send bound to the ask the reader saw with it, so a send from an older version answers
+ * that ask and never the one a later version raised in its place.
+ */
+export function withAskReply(
+  message: { readonly text: string; readonly context: OrchestrationMessageContext },
+  ask: { readonly id: ThreadAskId; readonly text: string },
+): { readonly text: string; readonly context: OrchestrationMessageContext } {
+  const bound = askReplyMessage(ask, message.text);
+  return {
+    text: bound.text,
+    context: {
+      ...message.context,
+      records: [...message.context.records, ...bound.context.records],
+    },
+  };
+}
+
+const ASK_ENDED_AS = {
+  answered: "already answered",
+  dismissed: "dismissed with No reply needed",
+  withdrawn: "withdrawn",
+  replaced: "replaced by a newer ask",
+  missing: "no longer on the thread",
+} as const;
+
+// The "Yes, approve" that answered a stale ask got applied to another pending step; this says so.
+function askReplyProviderText(record: AskReplyContextRecord): string {
+  const ask = JSON.stringify(record.text);
+  if (record.status === undefined || record.status === "open") {
+    return `The user sent this from your open ask ${ask} (${record.askId}), as its answer.`;
+  }
+  return [
+    `The user sent this from your earlier ask ${ask} (${record.askId}), as its answer. When it arrived, that ask was ${ASK_ENDED_AS[record.status]}.`,
+    "So it answers that older ask, not necessarily what you wait on now. Do not apply it to a different step; if you still need the user for something else, ask again.",
+  ].join("\n");
+}
+
 function formatComposerContextProviderPayload(record: KnownComposerContextRecord): string {
   switch (record.kind) {
     case "image":
@@ -426,6 +491,8 @@ function formatComposerContextProviderPayload(record: KnownComposerContextRecord
       ].join("\n");
     case "html-render":
       return `The page "${record.title}" (html_render ${record.renderId}) wrote this message and sent it when the user clicked in it.`;
+    case "ask":
+      return askReplyProviderText(record);
     case "response": {
       const { citation } = record;
       const lines = [

@@ -40,15 +40,30 @@ export const ThreadAskStatus = Schema.Literals([
 ]);
 export type ThreadAskStatus = typeof ThreadAskStatus.Type;
 
-/** One line for the user, phrased as what they must decide or do. */
+export const THREAD_ASK_WHY_MAX_LENGTH = 200;
+export const THREAD_ASK_OPTION_MAX_LENGTH = 60;
+export const THREAD_ASK_OPTIONS_MAX = 5;
+
+/** One line for the user, phrased as what they must decide or do: the decision. */
 export const ThreadAskText = TrimmedNonEmptyString.check(
   Schema.isMaxLength(THREAD_ASK_TEXT_MAX_LENGTH),
+);
+/** The choices the decision offers, each a short label the user can send back as the answer. */
+export const ThreadAskOptions = Schema.Array(
+  TrimmedNonEmptyString.check(Schema.isMaxLength(THREAD_ASK_OPTION_MAX_LENGTH)),
+).check(Schema.isMaxLength(THREAD_ASK_OPTIONS_MAX));
+/** One line of why, for someone who has not read the thread. */
+export const ThreadAskWhy = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(THREAD_ASK_WHY_MAX_LENGTH),
 );
 
 export const ThreadAsk = Schema.Struct({
   id: ThreadAskId,
   source: ThreadAskSource,
   text: TrimmedNonEmptyString,
+  /** Absent on asks without choices and on asks raised before asks carried them. */
+  options: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+  why: Schema.optional(TrimmedNonEmptyString),
   raisedAt: IsoDateTime,
   status: ThreadAskStatus,
   resolvedAt: Schema.optional(IsoDateTime),
@@ -58,21 +73,34 @@ export const ThreadAsk = Schema.Struct({
 export type ThreadAsk = typeof ThreadAsk.Type;
 
 /** An open ask as thread lists see it. */
-export const ThreadOpenAsk = ThreadAsk.mapFields(({ id, source, text, raisedAt }) => ({
-  id,
-  source,
-  text,
-  raisedAt,
-}));
+export const ThreadOpenAsk = ThreadAsk.mapFields(
+  ({ id, source, text, options, why, raisedAt }) => ({
+    id,
+    source,
+    text,
+    options,
+    why,
+    raisedAt,
+  }),
+);
 export type ThreadOpenAsk = typeof ThreadOpenAsk.Type;
 
 /** The thread's open asks, oldest first, for its shell. */
 export const threadOpenAsks = (
   asks: ReadonlyArray<ThreadAsk> | null | undefined,
 ): ReadonlyArray<ThreadOpenAsk> =>
-  (asks ?? []).flatMap((ask) =>
-    ask.status === "open"
-      ? [{ id: ask.id, source: ask.source, text: ask.text, raisedAt: ask.raisedAt }]
+  (asks ?? []).flatMap(({ id, source, text, options, why, raisedAt, status }) =>
+    status === "open"
+      ? [
+          {
+            id,
+            source,
+            text,
+            ...(options === undefined || options.length === 0 ? {} : { options }),
+            ...(why === undefined ? {} : { why }),
+            raisedAt,
+          },
+        ]
       : [],
   );
 

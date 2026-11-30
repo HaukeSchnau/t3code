@@ -1,6 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
+  AskReplyContextRecord,
   ChatAttachmentId,
   CommandId,
   ComposerContextId,
@@ -28,6 +29,8 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
 import * as TestClock from "effect/testing/TestClock";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { askReplyMessage } from "@t3tools/shared/composerContextReferences";
+import * as Schema from "effect/Schema";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
@@ -58,6 +61,7 @@ const layerTest = Layer.mergeAll(
 );
 
 const threadId = ThreadId.make("thread:asks");
+const isAskReply = Schema.is(AskReplyContextRecord);
 const pageSendContext: OrchestrationMessageContext = {
   version: 1,
   records: [
@@ -185,6 +189,51 @@ it.effect("cancelling the queued reply that answered an ask opens it again", () 
       runId: queued.id,
     });
     assert.deepEqual(yield* openAskIds, ["layout"]);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("cancelling the reply that answered an ask restamps the queued reply that takes it", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* setup;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    yield* send(orchestrator, "first");
+    yield* raisePageAsk(orchestrator, "layout");
+    yield* TestClock.adjust("1 minute");
+    yield* send(orchestrator, "queued-reply", { queued: true });
+    // A second reply, sent to the same ask from its card after the first had answered it.
+    const bound = askReplyMessage(
+      { id: ThreadAskId.make("layout"), text: "Pick one of 3 layouts (layout)" },
+      "The stepper",
+    );
+    yield* send(orchestrator, "bound-reply", {
+      queued: true,
+      text: bound.text,
+      context: bound.context,
+    });
+    const stamp = Effect.gen(function* () {
+      const message = (yield* projections.getThreadProjection(threadId)).messages.find(
+        (candidate) => candidate.id === MessageId.make("bound-reply"),
+      );
+      return message?.context?.records.find(isAskReply);
+    });
+    assert.equal((yield* stamp)?.status, "answered");
+
+    const first = (yield* projections.getThreadProjection(threadId)).runs.find(
+      (run) => run.userMessageId === MessageId.make("queued-reply"),
+    );
+    assert.isDefined(first);
+    yield* orchestrator.dispatch({
+      type: "queued-run.cancel",
+      commandId: CommandId.make("cancel-first"),
+      threadId,
+      runId: first.id,
+    });
+    // The bound reply now answers the ask, so the agent reads it as the answer, not a late one.
+    assert.equal(
+      (yield* projections.getThread(threadId)).asks?.[0]?.answeredBy,
+      MessageId.make("bound-reply"),
+    );
+    assert.equal((yield* stamp)?.status, "open");
   }).pipe(Effect.provide(layerTest)),
 );
 

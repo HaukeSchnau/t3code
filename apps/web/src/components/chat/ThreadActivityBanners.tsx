@@ -112,10 +112,14 @@ export function askNowItem(
     readonly onOpenPage: (renderId: string) => void;
     readonly onJumpToPage: (renderId: string) => void;
     readonly onDismiss: (askId: ThreadAskId) => void;
+    /** Sends one of the ask's options as the reply to it. */
+    readonly onAnswer: (ask: ThreadOpenAsk, option: string) => void;
+    /** An option of the ask went out; the others wait until the ask ends or the send failed. */
+    readonly answering?: boolean;
   },
   resolve: MessageResolver = m,
 ): ThreadNowItem {
-  const { ask, pageTitle, onOpenPage, onJumpToPage, onDismiss } = input;
+  const { ask, pageTitle, onOpenPage, onJumpToPage, onDismiss, onAnswer } = input;
   const renderId = ask.source.type === "page" ? ask.source.renderId : null;
   return {
     id: `ask:${ask.id}`,
@@ -126,7 +130,23 @@ export function askNowItem(
         : pageTitle === null
           ? resolve(msg("A page is waiting for you"))
           : resolve(msg`${{ page: pageTitle }} is waiting for you`),
-    description: renderId === null ? undefined : ask.text,
+    description: renderId === null ? ask.why : ask.text,
+    children:
+      input.canOperate && ask.options !== undefined ? (
+        <div className="flex flex-wrap gap-1 pt-0.5">
+          {ask.options.map((option) => (
+            <Button
+              key={option}
+              size="xs"
+              variant="secondary"
+              disabled={input.answering === true}
+              onClick={() => onAnswer(ask, option)}
+            >
+              {option}
+            </Button>
+          ))}
+        </div>
+      ) : undefined,
     actions: (
       <>
         {renderId !== null && pageTitle !== null ? (
