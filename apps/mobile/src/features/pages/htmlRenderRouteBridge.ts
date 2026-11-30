@@ -7,6 +7,8 @@ import type { HtmlRenderBridgeTarget } from "../threads/HtmlRenderWebView";
 export function htmlRenderRouteBridge(params: {
   readonly environmentId?: string;
   readonly threadId?: string;
+  /** The version shown, which each send names. */
+  readonly attachmentId: string;
   readonly renderId?: string;
   readonly triage?: "1";
 }): HtmlRenderBridgeTarget | undefined {
@@ -20,6 +22,7 @@ export function htmlRenderRouteBridge(params: {
   return {
     ...thread,
     renderId: params.renderId,
+    attachmentId: params.attachmentId,
     send: params.triage === "1" ? triagePageSend(thread) : undefined,
   };
 }

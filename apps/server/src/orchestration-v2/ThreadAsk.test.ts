@@ -1,6 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
+  AskReplyContextRecord,
   ChatAttachmentId,
   CommandId,
   ComposerContextId,
@@ -28,6 +29,12 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
 import * as TestClock from "effect/testing/TestClock";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import {
+  askReplyMessage,
+  formatComposerContextReference,
+  withAskReply,
+} from "@t3tools/shared/composerContextReferences";
+import * as Schema from "effect/Schema";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
@@ -58,6 +65,7 @@ const layerTest = Layer.mergeAll(
 );
 
 const threadId = ThreadId.make("thread:asks");
+const isAskReply = Schema.is(AskReplyContextRecord);
 const pageSendContext: OrchestrationMessageContext = {
   version: 1,
   records: [
@@ -68,6 +76,19 @@ const pageSendContext: OrchestrationMessageContext = {
       kind: "html-render",
       renderId: "render:layout",
       title: "Layouts",
+    },
+  ],
+};
+
+const mentionContext: OrchestrationMessageContext = {
+  version: 1,
+  records: [
+    {
+      version: 1,
+      contextId: ComposerContextId.make("mention-notes"),
+      label: "notes.md",
+      kind: "mention",
+      path: "notes.md",
     },
   ],
 };
@@ -156,12 +177,114 @@ it.effect("a user's message answers open asks; an agent's or an empty one does n
     yield* send(orchestrator, "empty", { text: "" });
     assert.deepEqual(yield* openAskIds, ["layout"]);
 
-    // A reply with only context records, here the page it came from, still answers.
-    yield* send(orchestrator, "from-user", { text: "", context: pageSendContext });
+    // A reply with only context records, here a file it mentions, still answers.
+    yield* send(orchestrator, "from-user", { text: "", context: mentionContext });
     assert.deepEqual(yield* openAskIds, []);
     const ask = (yield* projections.getThread(threadId)).asks?.[0];
     assert.equal(ask?.status, "answered");
     assert.equal(ask?.answeredBy, MessageId.make("from-user"));
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("a page's send answers its ask only with the line its version showed", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* setup;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    // The page tool records each version's ask before anyone sees the version.
+    const version = (renderId: string, attachmentId: string, ask?: string) =>
+      orchestrator.dispatch({
+        type: "thread.ask.page-version",
+        commandId: CommandId.make(`version:${attachmentId}`),
+        threadId,
+        renderId,
+        attachmentId,
+        ...(ask === undefined ? {} : { ask }),
+      });
+    // The layouts page: v1 asks for a layout, v2 keeps that ask, v3 asks for a color instead.
+    yield* version("layouts", "layouts", "Pick a layout");
+    yield* version("other", "other", "Approve the other page?");
+    yield* version("layouts", "v2");
+    yield* version("layouts", "v3", "Pick a color");
+    assert.deepEqual(yield* openAskIds, ["page:layouts", "page:other"]);
+
+    // What each client path sends: the page record with the version shown, and maybe an ask.
+    const fromPage = (version: string, named?: { readonly id: string; readonly text: string }) => {
+      const record = {
+        version: 1 as const,
+        contextId: ComposerContextId.make("html-render_layouts"),
+        label: "From Layouts",
+        kind: "html-render" as const,
+        renderId: "layouts",
+        title: "Layouts",
+        versionId: version,
+      };
+      const page = {
+        text: `${formatComposerContextReference(record)} The stepper`,
+        context: { version: 1 as const, records: [record] },
+      };
+      return named === undefined
+        ? page
+        : withAskReply(page, { id: ThreadAskId.make(named.id), text: named.text });
+    };
+    const stamped = (id: string) =>
+      Effect.gen(function* () {
+        const message = (yield* projections.getThreadProjection(threadId)).messages.find(
+          (candidate) => candidate.id === MessageId.make(id),
+        );
+        const record = message?.context?.records.find(isAskReply);
+        return record && [String(record.askId), record.text, String(record.status)];
+      });
+
+    // No ask named (the timeline's page, a full-screen page): v2 showed v1's line, which v3
+    // changed, so it answers that earlier decision and the ask keeps waiting.
+    yield* send(orchestrator, "from-v2", fromPage("v2"));
+    assert.deepEqual(yield* stamped("from-v2"), ["page:layouts", "Pick a layout", "replaced"]);
+    // A wrong ask named: the current line, or another page's ask.
+    yield* send(
+      orchestrator,
+      "from-v1",
+      fromPage("layouts", { id: "page:layouts", text: "Pick a color" }),
+    );
+    assert.deepEqual(yield* stamped("from-v1"), ["page:layouts", "Pick a layout", "replaced"]);
+    yield* send(
+      orchestrator,
+      "from-v1-other",
+      fromPage("layouts", { id: "page:other", text: "Approve the other page?" }),
+    );
+    assert.deepEqual(yield* stamped("from-v1-other"), [
+      "page:layouts",
+      "Pick a layout",
+      "replaced",
+    ]);
+    assert.deepEqual(yield* openAskIds, ["page:layouts", "page:other"]);
+
+    // From v3, it answers the page's ask and leaves the other page's waiting.
+    yield* send(orchestrator, "from-v3", fromPage("v3"));
+    assert.deepEqual(yield* stamped("from-v3"), ["page:layouts", "Pick a color", "open"]);
+    assert.deepEqual(yield* openAskIds, ["page:other"]);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("refuses a page version on an archived thread", () =>
+  Effect.gen(function* () {
+    // S56: the page tool fails the publish, so no version shows without its ask recorded.
+    const orchestrator = yield* setup;
+    yield* orchestrator.dispatch({
+      type: "thread.archive",
+      commandId: CommandId.make("archive"),
+      threadId,
+    });
+    const refused = yield* Effect.exit(
+      orchestrator.dispatch({
+        type: "thread.ask.page-version",
+        commandId: CommandId.make("version:layouts"),
+        threadId,
+        renderId: "layouts",
+        attachmentId: "layouts",
+        ask: "Pick a layout",
+      }),
+    );
+    assert.isTrue(Exit.isFailure(refused));
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -185,6 +308,51 @@ it.effect("cancelling the queued reply that answered an ask opens it again", () 
       runId: queued.id,
     });
     assert.deepEqual(yield* openAskIds, ["layout"]);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("cancelling the reply that answered an ask restamps the queued reply that takes it", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* setup;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    yield* send(orchestrator, "first");
+    yield* raisePageAsk(orchestrator, "layout");
+    yield* TestClock.adjust("1 minute");
+    yield* send(orchestrator, "queued-reply", { queued: true });
+    // A second reply, sent to the same ask from its card after the first had answered it.
+    const bound = askReplyMessage(
+      { id: ThreadAskId.make("layout"), text: "Pick one of 3 layouts (layout)" },
+      "The stepper",
+    );
+    yield* send(orchestrator, "bound-reply", {
+      queued: true,
+      text: bound.text,
+      context: bound.context,
+    });
+    const stamp = Effect.gen(function* () {
+      const message = (yield* projections.getThreadProjection(threadId)).messages.find(
+        (candidate) => candidate.id === MessageId.make("bound-reply"),
+      );
+      return message?.context?.records.find(isAskReply);
+    });
+    assert.equal((yield* stamp)?.status, "answered");
+
+    const first = (yield* projections.getThreadProjection(threadId)).runs.find(
+      (run) => run.userMessageId === MessageId.make("queued-reply"),
+    );
+    assert.isDefined(first);
+    yield* orchestrator.dispatch({
+      type: "queued-run.cancel",
+      commandId: CommandId.make("cancel-first"),
+      threadId,
+      runId: first.id,
+    });
+    // The bound reply now answers the ask, so the agent reads it as the answer, not a late one.
+    assert.equal(
+      (yield* projections.getThread(threadId)).asks?.[0]?.answeredBy,
+      MessageId.make("bound-reply"),
+    );
+    assert.equal((yield* stamp)?.status, "open");
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -301,10 +469,35 @@ it.effect("a turn-end ask lands past a cancelled queued reply, an agent's messag
       (yield* projections.getLatestUserReply(threadId, completedAt))?.id,
       "attachment-only",
     );
-    yield* userMessage("context-only", { context: pageSendContext });
+    yield* userMessage("context-only", { context: mentionContext });
     assert.equal(
       (yield* projections.getLatestUserReply(threadId, completedAt))?.id,
       "context-only",
+    );
+    // A page's send that names its version answers at most the page's ask, so it is no reply
+    // that moves past others.
+    yield* userMessage("page-send", {
+      context: {
+        ...pageSendContext,
+        records: pageSendContext.records.map((record) => ({
+          ...record,
+          versionId: "render:layout",
+        })),
+      },
+    });
+    assert.equal(
+      (yield* projections.getLatestUserReply(threadId, completedAt))?.id,
+      "context-only",
+    );
+    assert.equal(
+      (yield* projections.getUserReplyAt(threadId, yield* DateTime.now))?.id,
+      "page-send",
+    );
+    // One from an app before versions answers every open ask, as before, so it is a reply.
+    yield* userMessage("old-app-page-send", { context: pageSendContext });
+    assert.equal(
+      (yield* projections.getLatestUserReply(threadId, completedAt))?.id,
+      "old-app-page-send",
     );
   }).pipe(Effect.provide(layerTest)),
 );

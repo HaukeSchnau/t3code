@@ -37,7 +37,11 @@ alerts only when you started it with a message of your own. Turns that a wake, a
 agent or a scheduled task started end without an alert, unless they end on a question.
 
 A finished turn alerts right away. If T3 then finds that it ended on a question, the question
-replaces the "Done" notification on the phone without a second sound. Each thing alerts once, also
+replaces the "Done" notification on the phone without a second sound. The notification says what
+to decide, the choices the agent offered and why it matters, so you can answer from it without
+opening the thread. If that question had already ended when your answer arrives, for example
+because a newer one replaced it, the answer still goes out, the agent is told which question it
+answers, and the phone tells you it went to an older question. Each thing alerts once, also
 when the server restarts or you use several devices, and choosing **No reply needed** never brings
 back the "Done".
 

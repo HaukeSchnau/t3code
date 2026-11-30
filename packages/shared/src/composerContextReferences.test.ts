@@ -3,6 +3,7 @@ import {
   type ComposerContextRecord,
   EnvironmentId,
   MessageId,
+  ThreadAskId,
   ThreadId,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
@@ -14,6 +15,7 @@ import {
   formatComposerContextHref,
   isImageReferencesOnly,
   parseComposerContextHref,
+  askReplyMessage,
   projectComposerContextForProvider,
   restoreAttachmentOnlyBootstrapPrompt,
   sanitizeComposerContextLabel,
@@ -542,5 +544,24 @@ describe("threadLinkContextReferences", () => {
       threadContextRecord(thread("env-1", "t1"), "snake_case *notes*"),
       threadContextRecord(thread("env-1", "t2"), "first second"),
     ]);
+  });
+});
+
+describe("askReplyMessage", () => {
+  const message = askReplyMessage(
+    { id: ThreadAskId.make("turn_end:run-1"), text: "Approve the npm release?" },
+    "Yes, approve",
+  );
+
+  it("tells the agent which decision the reply answers, also on a server that drops the record", () => {
+    // An older server knows no `ask` record and drops it.
+    expect(projectComposerContextForProvider({ text: message.text, records: [] })).toContain(
+      "Answer to: Approve the npm release?",
+    );
+    const [record] = message.context.records;
+    const stamped = record?.kind === "ask" ? [{ ...record, status: "replaced" as const }] : [];
+    expect(projectComposerContextForProvider({ text: message.text, records: stamped })).toContain(
+      "When it arrived, that ask was replaced by a newer ask.",
+    );
   });
 });

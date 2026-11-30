@@ -1037,6 +1037,13 @@ function ThreadDetailBody(
         kind: "ask",
         page: openAsk.source.type === "page",
         label: openAsk.text,
+        onPress: () => {
+          Keyboard.dismiss();
+          navigation.navigate("Triage", {
+            environmentId: props.environmentId,
+            threadId: props.selectedThread.id,
+          });
+        },
         action: props.canOperateThread
           ? {
               label: gt`No reply needed`,

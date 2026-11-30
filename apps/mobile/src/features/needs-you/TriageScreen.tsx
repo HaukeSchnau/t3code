@@ -1,18 +1,25 @@
 import { useAtomValue } from "@effect/atom-react";
-import { StackActions, useNavigation } from "@react-navigation/native";
+import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import {
   EMPTY_NEEDS_YOU_DECK,
   needsYouAnswers,
   needsYouCard,
+  needsYouDeckAt,
   needsYouDeckIndex,
+  needsYouEarlierAsk,
+  needsYouDraftTarget,
+  needsYouReplyTarget,
   needsYouDeckKey,
   needsYouPageFrame,
+  needsYouPageFromIndex,
+  type NeedsYouDraftAsk,
+  type NeedsYouDraftTarget,
   reconcileNeedsYouDeck,
   stepNeedsYouDeck,
   TRIAGE_SNOOZE_MS,
 } from "@t3tools/client-runtime/state/needs-you-triage";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { threadNeedLabel } from "@t3tools/client-runtime/state/thread-inbox";
+import { askStillOpen, threadNeedLabel } from "@t3tools/client-runtime/state/thread-inbox";
 import { derivePendingThreadRequests } from "@t3tools/client-runtime/state/thread-requests";
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
 import * as Option from "effect/Option";
@@ -33,6 +40,7 @@ import { useResolveClassNames } from "uniwind";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
+import * as Dialog from "../../components/ui/Dialog";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { useBarOverlap } from "../../components/ui/useBarInset";
@@ -55,13 +63,14 @@ import { ThreadHtmlRender } from "../threads/HtmlRenderWebView";
 import { useThreadListNow } from "../threads/use-thread-list-now";
 import { useWorldFiling } from "../home/worldFiling";
 import { triageDeckThreads, triagePageView, type TriagePageView } from "./triageDeck";
-import { queueTriageMessage, triageDrafts } from "./triageSession";
+import { olderAskNoticeBody } from "./AskReplyNotices";
+import { replyToAsk, triageDrafts } from "./triageSession";
 
 const SWIPE_DISTANCE = 80;
 const SWIPE_VELOCITY = 600;
 
 /** The thread list's Needs you section, under the list's filters. */
-function useNeedsYouDeckThreads() {
+function useNeedsYouDeckThreads(include: TriageRouteParams | undefined) {
   const threads = useNavigationThreadShells();
   const projects = useProjects();
   const { savedConnectionsById } = useSavedRemoteConnections();
@@ -81,17 +90,30 @@ function useNeedsYouDeckThreads() {
     snoozeEnvironmentIds,
     now,
     worldFiling,
+    ...(include === undefined ? {} : { include }),
   });
 }
 
+type TriageRouteParams = {
+  /** Opens the deck on this thread's card, dealing it while it needs the user. */
+  readonly environmentId: string;
+  readonly threadId: string;
+};
+
 /** The threads that need you, one card at a time, oldest first. Swipe to move between them. */
-export function TriageScreen() {
+export function TriageScreen({ route }: StaticScreenProps<TriageRouteParams | undefined>) {
   const gt = useGT();
   const navigation = useNavigation();
-  const cards = useNeedsYouDeckThreads();
+  // The thread the user came from is dealt even while snoozed or outside the list's filter.
+  const cards = useNeedsYouDeckThreads(route.params);
   const session = useSyncExternalStore(triageDrafts.subscribe, triageDrafts.getSnapshot);
   const keys = cards.map(needsYouDeckKey);
-  const [stored, setStored] = useState(EMPTY_NEEDS_YOU_DECK);
+  const [stored, setStored] = useState(() => {
+    const start = route.params;
+    return start === undefined
+      ? EMPTY_NEEDS_YOU_DECK
+      : needsYouDeckAt({ environmentId: start.environmentId, id: start.threadId });
+  });
   const deck = reconcileNeedsYouDeck(stored, keys);
   if (deck !== stored) setStored(deck);
   const index = needsYouDeckIndex(deck);
@@ -121,8 +143,11 @@ export function TriageScreen() {
           thread={thread}
           position={{ index, total: cards.length }}
           draft={session.drafts[needsYouDeckKey(thread)] ?? ""}
+          draftTarget={session.draftTargets[needsYouDeckKey(thread)]}
           sending={sending}
-          onDraftChange={(text) => triageDrafts.set(needsYouDeckKey(thread), text)}
+          onDraftChange={(text, start) =>
+            triageDrafts.set(needsYouDeckKey(thread), text, start ?? undefined)
+          }
           send={(deliver, text) => triageDrafts.send(needsYouDeckKey(thread), deliver, text)}
           onStep={step}
         />
@@ -135,9 +160,12 @@ function TriageCard(props: {
   readonly thread: EnvironmentThreadShell;
   readonly position: { readonly index: number; readonly total: number };
   readonly draft: string;
+  /** The ask the draft was started for; absent while there is no draft. */
+  readonly draftTarget: NeedsYouDraftTarget | undefined;
   /** The thread's reply or answer is on its way, also one from before triage or the app closed. */
   readonly sending: boolean;
-  readonly onDraftChange: (text: string) => void;
+  /** `ask` is the card's ask, which a draft started now answers. */
+  readonly onDraftChange: (text: string, start: NeedsYouDraftTarget | null) => void;
   /** Sends unless one is on its way; a send that went out with `text` clears that draft. */
   readonly send: (deliver: () => Promise<boolean>, text?: string) => Promise<boolean>;
   readonly onStep: (delta: 1 | -1) => void;
@@ -176,12 +204,12 @@ function TriageCard(props: {
     rows: detail?.visibleTurnItems ?? [],
     requests: detail === null ? null : derivePendingThreadRequests(detail),
   });
-  const { need, latest, page, question, waitingOn, replyMode, answersHere } = card;
+  const { need, ask, latest, page, question, waitingOn, replyMode, answersHere } = card;
   const pageView = triagePageView(storedPageView, page?.renderId ?? null);
   if (pageView !== storedPageView) setPageView(pageView);
   // A page further back than the loaded timeline comes from the thread's page index.
   const indexedPages = useEnvironmentQuery(
-    page !== null && page.versions === null
+    page !== null && needsYouPageFromIndex(page)
       ? htmlRenderEnvironment.pages({
           environmentId: thread.environmentId,
           input: { threadId: thread.id, renderId: page.renderId, filter: "all", limit: 1 },
@@ -202,23 +230,42 @@ function TriageCard(props: {
     return result._tag === "Success";
   };
 
+  // A typed reply answers the ask it was started for, even once a newer ask or a question of the
+  // agent took its place.
+  const replyCard = { replyMode, ask, question };
+  const target = needsYouReplyTarget(replyCard, props.draftTarget);
+  const draftAsk = target?.kind === "message" ? target.ask : null;
+  const earlierAsk = needsYouEarlierAsk(draftAsk, ask);
+
+  // A reply names the card's ask. One to an ask that had ended still goes out and the server
+  // tells the agent; the user learns it from the server's stamp (`AskReplyNotices`), or, offline,
+  // as queued from what the card knows.
+  const queueReply = (text: string, to: NeedsYouDraftAsk) =>
+    replyToAsk({ environmentId: thread.environmentId, threadId: thread.id }, to, text).then(
+      (sent) => {
+        if (!connected && !askStillOpen(thread, to.id)) {
+          Dialog.alert(gt`Queued as the answer to an older ask`, olderAskNoticeBody(gt, to.text));
+        }
+        return sent;
+      },
+      () => false,
+    );
+
   const submitReply = () => {
     const draft = props.draft;
-    if (sending || draft.trim().length === 0 || replyMode === null) return;
+    if (sending || draft.trim().length === 0 || target === null || target.kind === "ended") return;
     void props.send(
       () =>
-        replyMode === "answer"
-          ? answer({ text: draft })
-          : queueTriageMessage(
-              { environmentId: thread.environmentId, threadId: thread.id },
-              draft.trim(),
-            ).catch(() => false),
+        target.kind === "answer" ? answer({ text: draft }) : queueReply(draft.trim(), target.ask),
       draft,
     );
   };
 
   const pickOption = (option: string) => {
     if (!sending) void props.send(() => answer({ option }));
+  };
+  const pickAskOption = (option: string) => {
+    if (!sending && ask !== null) void props.send(() => queueReply(option, ask));
   };
 
   // Pushed on Android too, so Back from the thread returns to the deck.
@@ -293,10 +340,30 @@ function TriageCard(props: {
             </View>
             <Text className="text-lg font-t3-bold text-foreground">{thread.title}</Text>
             {need.text !== null ? (
-              <View className="rounded-2xl border border-border bg-card px-4 py-3">
+              <View className="gap-1 rounded-2xl border border-border bg-card px-4 py-3">
                 <Text className="text-base font-t3-medium text-foreground">{need.text}</Text>
+                {ask?.why === undefined ? null : (
+                  <Text className="text-sm text-foreground-secondary">{ask.why}</Text>
+                )}
               </View>
             ) : null}
+            {ask?.options === undefined ? null : (
+              <View className="gap-2">
+                {ask.options.map((option) => (
+                  <Pressable
+                    key={option}
+                    accessibilityRole="button"
+                    accessibilityLabel={gt`Answer ${{ option }}`}
+                    disabled={sending}
+                    className="rounded-2xl border border-border bg-card px-4 py-3"
+                    style={({ pressed }) => ({ opacity: pressed || sending ? 0.6 : 1 })}
+                    onPress={() => pickAskOption(option)}
+                  >
+                    <Text className="text-base font-t3-medium text-foreground">{option}</Text>
+                  </Pressable>
+                ))}
+              </View>
+            )}
             {page !== null ? (
               pageFrame !== null && frameWidth > 0 ? (
                 <ThreadHtmlRender
@@ -324,8 +391,8 @@ function TriageCard(props: {
                   triage
                 />
               ) : pageFrame === null &&
-                detail !== null &&
-                (indexedPages.isSuccess || indexedPages.error !== null) ? (
+                (page.attachmentId === undefined ||
+                  (detail !== null && (indexedPages.isSuccess || indexedPages.error !== null))) ? (
                 <Text className="text-sm text-foreground-secondary">
                   <T>The page is further back in the thread. Open the thread to see it.</T>
                 </Text>
@@ -385,24 +452,34 @@ function TriageCard(props: {
             className="gap-2 border-t border-border px-5 pt-3"
             style={{ paddingBottom: Math.max(insets.bottom, 12) }}
           >
-            {replyMode !== null ? (
+            {target?.kind === "ended" ? (
+              <Text className="text-sm text-foreground-secondary">
+                {gt`The question this answer was for has ended. Clear it to reply to what waits now.`}
+              </Text>
+            ) : null}
+            {target !== null && earlierAsk !== null ? (
+              <Text className="text-sm text-foreground-secondary">
+                {gt`Your reply answers an earlier ask: ${{ ask: earlierAsk.text }}`}
+              </Text>
+            ) : null}
+            {target !== null ? (
               <View className="flex-row items-end gap-2">
                 <TextInput
-                  accessibilityLabel={replyMode === "answer" ? gt`Your answer` : gt`Reply`}
+                  accessibilityLabel={target.kind === "answer" ? gt`Your answer` : gt`Reply`}
                   className="max-h-32 flex-1"
                   multiline
                   placeholder={
-                    replyMode === "answer" ? gt`Or type your answer` : gt`Reply to the agent`
+                    target.kind === "answer" ? gt`Or type your answer` : gt`Reply to the agent`
                   }
                   value={props.draft}
-                  onChangeText={props.onDraftChange}
+                  onChangeText={(text) => props.onDraftChange(text, needsYouDraftTarget(replyCard))}
                 />
                 <Button
                   label={gt`Send`}
                   icon="arrow.up"
                   tone="primary"
                   size="compact"
-                  disabled={sending || props.draft.trim().length === 0}
+                  disabled={sending || props.draft.trim().length === 0 || target.kind === "ended"}
                   loading={sending}
                   onPress={submitReply}
                 />

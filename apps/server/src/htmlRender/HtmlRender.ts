@@ -41,7 +41,6 @@ import * as HeadlessChrome from "./headlessChrome.ts";
 import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
 import * as PreviewBrowser from "../preview/PreviewBrowser.ts";
 import * as PreviewBrowserHost from "../preview/PreviewBrowserHost.ts";
-import * as HtmlRenderIndex from "./HtmlRenderIndex.ts";
 
 const MIB = 1024 * 1024;
 const MAX_IMAGE_BYTES = 10 * MIB;
@@ -219,7 +218,11 @@ export class HtmlRender extends Context.Service<
       html: string,
       localImages: boolean,
     ) => Effect.Effect<string, HtmlRenderPrepareError>;
-    /** With `renderId`, publishes that render's next version. */
+    /**
+     * With `renderId`, publishes that render's next version. `beforeShown` runs once the version is
+     * stored, before a provider can recover it, and the publish cannot be interrupted from there:
+     * what it showed stays. Its failure fails the publish and keeps the stored version.
+     */
     readonly publish: (
       input: HtmlRenderSource & {
         readonly threadId: ThreadId;
@@ -227,6 +230,9 @@ export class HtmlRender extends Context.Service<
         readonly title: string;
         readonly height: number;
         readonly localImages: boolean;
+        readonly beforeShown?: (
+          reference: HtmlRenderReference,
+        ) => Effect.Effect<void, HtmlRenderStoreError>;
       },
     ) => Effect.Effect<
       HtmlRenderReference,
@@ -511,7 +517,6 @@ const make = Effect.gen(function* () {
   const previewBrowser = yield* PreviewBrowser.PreviewBrowser;
   const threadViewers = yield* ThreadViewers.ThreadViewers;
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
-  const pages = yield* HtmlRenderIndex.HtmlRenderIndex;
   const services = yield* Effect.context<
     FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner
   >();
@@ -647,6 +652,9 @@ const make = Effect.gen(function* () {
       readonly title: string;
       readonly height: number;
       readonly localImages: boolean;
+      readonly beforeShown?: (
+        reference: HtmlRenderReference,
+      ) => Effect.Effect<void, HtmlRenderStoreError>;
     },
   ) {
     const source = yield* readSource(input);
@@ -668,56 +676,42 @@ const make = Effect.gen(function* () {
       title: input.title.trim().slice(0, HTML_RENDER_MAX_TITLE_LENGTH) || "HTML",
       height: clampHtmlRenderHeight(input.height),
     };
-    return yield* fileSystem.writeFileString(filePath, html).pipe(
+    // A publish that fails or is interrupted before its ask commits leaves neither an attachment
+    // nor a recoverable reference.
+    const discard = Effect.all(
+      [
+        fileSystem.remove(filePath, { force: true }).pipe(Effect.ignore),
+        mcpSessions.takeHtmlRender(input.threadId, input, baseReference).pipe(Effect.ignore),
+      ],
+      { discard: true },
+    );
+    const reference = yield* fileSystem.writeFileString(filePath, html).pipe(
       Effect.mapError((cause) => new HtmlRenderStoreError({ cause })),
       Effect.uninterruptible,
       Effect.andThen(measure(html)),
-      Effect.andThen((heights) => {
-        const reference: HtmlRenderReference = {
-          ...baseReference,
-          ...(heights === undefined ? {} : { heights }),
-        };
-        return mcpSessions
-          .recordHtmlRender(
-            input.threadId,
-            {
-              html: source,
-              path: "path" in input ? input.path : undefined,
-              title: input.title,
-              height: input.height,
-            },
-            reference,
-          )
-          .pipe(Effect.as(reference));
-      }),
-      // An interrupted publish must leave neither an attachment nor a recoverable reference.
-      Effect.onError(() =>
-        Effect.all(
-          [
-            fileSystem.remove(filePath, { force: true }).pipe(Effect.ignore),
-            mcpSessions.takeHtmlRender(input.threadId, input, baseReference).pipe(Effect.ignore),
-          ],
-          { discard: true },
+      Effect.map((heights): HtmlRenderReference => ({
+        ...baseReference,
+        ...(heights === undefined ? {} : { heights }),
+      })),
+      Effect.onError(() => discard),
+    );
+    // From `beforeShown` on, the caller may have shown the version, so it stays, also when the
+    // publish is interrupted or `beforeShown` fails.
+    return yield* (input.beforeShown?.(reference) ?? Effect.void).pipe(
+      Effect.andThen(
+        mcpSessions.recordHtmlRender(
+          input.threadId,
+          {
+            html: source,
+            path: "path" in input ? input.path : undefined,
+            title: input.title,
+            height: input.height,
+          },
+          reference,
         ),
       ),
-      // The page is shown either way; a missing index row only hides it from page lists.
-      Effect.tap((reference) =>
-        pages
-          .recordPublished({
-            threadId: input.threadId,
-            attachmentId,
-            renderId: input.renderId,
-            title:
-              input.renderId !== undefined && input.title.trim() === ""
-                ? undefined
-                : reference.title,
-          })
-          .pipe(
-            Effect.catch((cause) =>
-              Effect.logWarning("Could not index an HTML render.", { attachmentId, cause }),
-            ),
-          ),
-      ),
+      Effect.as(reference),
+      Effect.uninterruptible,
     );
   });
 

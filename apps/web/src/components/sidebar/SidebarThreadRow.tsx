@@ -1,7 +1,7 @@
 import { formatModelSlugName } from "@t3tools/shared/model";
 import { useSharedThreadPullRequestBadge } from "~/state/pullRequests";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
-import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
+import { asLaunchingThread, threadNeedsYou } from "@t3tools/client-runtime/state/thread-inbox";
 import { ThreadHoverCard, ThreadHoverCardTrigger } from "../ThreadHoverCard";
 import { ThreadTerminalStatusButton } from "../ThreadStatusIndicators";
 import { discardComposerDraft } from "../../lib/discardComposerDraft";
@@ -494,6 +494,8 @@ function SidebarThreadTooltip({
   const m = useMessages();
   const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
   const waits = presentPendingBackgroundWork(thread.pendingBackgroundTasks);
+  // What the thread asks, with its options and why, for someone who has not opened it.
+  const ask = threadNeedsYou(thread)?.ask;
   return (
     <>
       <ThreadHoverCard
@@ -528,6 +530,21 @@ function SidebarThreadTooltip({
           ) : null
         }
       >
+        {ask === undefined ? null : (
+          <div className="flex min-w-0 flex-col gap-1 pb-1">
+            <div className="wrap-break-word text-foreground">{ask.text}</div>
+            {ask.why === undefined ? null : <div className="wrap-break-word">{ask.why}</div>}
+            {ask.options === undefined ? null : (
+              <ul className="flex flex-col gap-0.5 pl-3">
+                {ask.options.map((option) => (
+                  <li key={option} className="list-disc wrap-break-word">
+                    {option}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
         {/* Where the thread lives (project, machine) reads a tier above its details. */}
         {projectDisplayName ? (
           <div className="flex min-w-0 items-center gap-2">

@@ -39,6 +39,7 @@ export function HtmlRenderPageDialog(props: {
     environmentId: props.environmentId,
     threadRef: props.threadRef,
     renderId: page.renderId,
+    version: page.latestAttachmentId,
     title: page.title,
     onSendMessage: props.onSendMessage,
   });

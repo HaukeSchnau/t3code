@@ -22,7 +22,12 @@ import {
 import { EnvironmentContextChip } from "../EnvironmentContextChip";
 import { ThreadContextChip } from "../ThreadContextChip";
 import { ResponseReplyCard } from "./AssistantCitationChip";
-import { MessageCircleIcon, MousePointerClickIcon, PaintbrushIcon } from "lucide-react";
+import {
+  MessageCircleIcon,
+  MessageCircleQuestionIcon,
+  MousePointerClickIcon,
+  PaintbrushIcon,
+} from "lucide-react";
 import type { ComposerContextId, KnownComposerContextRecord } from "@t3tools/contracts";
 import { buildExpandedImagePreview } from "./ExpandedImagePreview";
 import { WorkspaceEntryIcon, WorkspaceEntryTooltip } from "./WorkspaceEntryIcon";
@@ -284,6 +289,46 @@ function UserMessageElementDetails({
   );
 }
 
+/**
+ * A reply sent from an ask names it. The server stamps how the ask stood when the reply arrived, so
+ * the chip says when the reply answered an ask that had already ended.
+ */
+function AskReplyChip(props: {
+  readonly record: Extract<KnownComposerContextRecord, { kind: "ask" }>;
+  readonly copyMarkdown: string;
+  readonly m: MessageResolver;
+}) {
+  const { record, m } = props;
+  const older = record.status !== undefined && record.status !== "open";
+  const label = older
+    ? m(msg`Older ask: ${{ ask: record.text }}`)
+    : m(msg`Re: ${{ ask: record.text }}`);
+  return (
+    <ContextChipShell
+      kind="thread"
+      icon={<MessageCircleQuestionIcon />}
+      label={label}
+      aria-label={label}
+      data-markdown-copy={props.copyMarkdown}
+      tooltip={
+        !older
+          ? m(msg("Sent as the answer to this ask"))
+          : record.status === "replaced"
+            ? m(
+                msg(
+                  "A newer ask had replaced this one when your reply arrived. The agent was told it answers this older ask.",
+                ),
+              )
+            : m(
+                msg(
+                  "This ask had already ended when your reply arrived. The agent was told it answers this older ask.",
+                ),
+              )
+      }
+    />
+  );
+}
+
 interface UserMessageContextRenderContext {
   environmentId: import("@t3tools/contracts").EnvironmentId;
   reference: ChatMarkdownContextReference;
@@ -358,6 +403,16 @@ const userMessageContextPresentationRegistry = createContextPresentationRegistry
             data-markdown-copy={context.copyMarkdown}
             tooltip={context.m(msg("The page sent this when you clicked in it"))}
           />
+        ) : (
+          <UnavailableUserMessageContextChip {...context} />
+        ),
+    },
+    {
+      kind: "ask",
+      canRender: (record) => record.kind === "ask",
+      render: (record, context) =>
+        record.kind === "ask" ? (
+          <AskReplyChip record={record} copyMarkdown={context.copyMarkdown} m={context.m} />
         ) : (
           <UnavailableUserMessageContextChip {...context} />
         ),

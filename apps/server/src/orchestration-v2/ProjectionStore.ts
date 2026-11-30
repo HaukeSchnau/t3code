@@ -4,8 +4,10 @@ import {
   findProviderHandoffAtRewindBoundary,
   applyOrchestrationV2ThreadVisit,
   pendingGuestMessageCount,
+  ThreadAsk as ThreadAskSchema,
   threadOpenAsks,
   type ThreadAsk,
+  type ThreadOpenAsk,
 } from "@t3tools/contracts";
 import { isUserTurn } from "./userTurn.ts";
 import { applyThreadPullRequestLinkUpdate } from "../sourceControl/threadPullRequests.ts";
@@ -997,12 +999,33 @@ export interface ProjectionStoreV2Shape {
     runId: RunId,
   ) => Effect.Effect<OrchestrationV2Run | undefined, ProjectionStoreV2Error>;
   /**
-   * The newest `isUserReply` message by arrival, skipping queued sends cancelled before they ran.
+   * The open asks of the thread's orchestration: its own, its parent's, its children's and its
+   * siblings'. Only listed threads count, since only their asks reach the user.
+   */
+  readonly getOrchestrationOpenAsks: (threadId: ThreadId) => Effect.Effect<
+    {
+      /** The orchestration's top thread, which detections of its threads serialize on. */
+      readonly rootThreadId: ThreadId;
+      readonly groups: ReadonlyArray<OrchestrationOpenAsks>;
+    },
+    ProjectionStoreV2Error
+  >;
+  /**
+   * The newest `isUserReply` message by arrival, skipping queued sends cancelled before they ran
+   * and replies bound to an ask, which answer only that ask and so never stop a newer one.
    * With `after`, only a message that arrived later, so the read stops at that point.
    */
   readonly getLatestUserReply: (
     threadId: ThreadId,
     after?: DateTime.Utc,
+  ) => Effect.Effect<OrchestrationV2ConversationMessage | undefined, ProjectionStoreV2Error>;
+  /**
+   * What the user had last said by `at`: the newest `isUserReply` message that arrived by then,
+   * replies bound to an ask included, skipping queued sends cancelled before they ran.
+   */
+  readonly getUserReplyAt: (
+    threadId: ThreadId,
+    at: DateTime.Utc,
   ) => Effect.Effect<OrchestrationV2ConversationMessage | undefined, ProjectionStoreV2Error>;
   /**
    * One snapshot: the `windowSize` runs that ended last, unfinished runs, the runs of `taskIds` and
@@ -1442,6 +1465,17 @@ type PayloadRow = {
   readonly payload_json: string;
 };
 
+export interface OrchestrationOpenAsks {
+  readonly threadId: ThreadId;
+  readonly title: string;
+  readonly relation: "this" | "parent" | "child" | "sibling";
+  readonly asks: ReadonlyArray<ThreadOpenAsk>;
+}
+
+const decodeStoredAsks = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Array(ThreadAskSchema)),
+);
+
 type ShellAgentWatchRow = {
   readonly watch_id: string;
   readonly watcher_thread_id: string;
@@ -1510,6 +1544,7 @@ type ShellThreadRow = {
   readonly pending_link_request_payload_json: string | null;
   readonly latest_user_message_at: string | null;
   readonly latest_user_authored_message_at: string | null;
+  readonly latest_unbound_user_message_at: string | null;
   readonly has_actionable_proposed_plan: number;
 };
 
@@ -2090,6 +2125,17 @@ const waitsOnUser = (
     linkCardStillAsks(item, latestCompletedRunRequestedAt)) ||
   (item.type === "secret_request" && item.runId !== null && liveRunIds.has(item.runId));
 
+/**
+ * A reply sent to one ask answers that ask alone, and a page's send that names its version at
+ * most the page's ask (`boundAskReplies`); neither moves past anything else the thread waits on.
+ */
+const isAskBound = (message: Pick<OrchestrationV2ConversationMessage, "context">) =>
+  message.context?.records.some(
+    (record) =>
+      record.kind === "ask" ||
+      (record.kind === "html-render" && "versionId" in record && record.versionId !== undefined),
+  ) === true;
+
 const linkCardStillAsks = (item: OrchestrationV2TurnItem, movedOnAt: DateTime.Utc | null) =>
   movedOnAt === null || !DateTime.isGreaterThan(movedOnAt, item.startedAt ?? item.updatedAt);
 
@@ -2198,9 +2244,19 @@ export function threadShellFromProjection(
     userMessages.find(
       (message) => message.createdBy === "user" && message.scheduledTaskId === undefined,
     )?.updatedAt ?? null;
+  const latestUnboundUserMessageAt =
+    userMessages.find(
+      (message) =>
+        message.createdBy === "user" &&
+        message.scheduledTaskId === undefined &&
+        !isAskBound(message),
+    )?.updatedAt ?? null;
+  const boundMessageIds = new Set(
+    userMessages.filter((message) => isAskBound(message)).map((message) => message.id),
+  );
   const latestCompletedRunRequestedAt =
     runs
-      .filter((run) => run.status === "completed")
+      .filter((run) => run.status === "completed" && !boundMessageIds.has(run.userMessageId))
       .toSorted(
         (left, right) =>
           DateTime.toEpochMillis(right.requestedAt) - DateTime.toEpochMillis(left.requestedAt),
@@ -2214,7 +2270,7 @@ export function threadShellFromProjection(
             waitsOnUser(
               item,
               liveRunIds,
-              latestUserAuthoredMessageAt,
+              latestUnboundUserMessageAt,
               latestCompletedRunRequestedAt,
             ),
         )
@@ -2331,6 +2387,7 @@ export function threadShellFromProjection(
     latestVisibleMessage: null,
     latestUserMessageAt: latestUserMessage?.updatedAt ?? null,
     latestUserAuthoredMessageAt,
+    latestUnboundUserMessageAt,
     hasActionableProposedPlan: projection.plans.some(
       (plan) => plan.kind === "proposed_plan" && plan.status === "active",
     ),
@@ -2472,6 +2529,7 @@ type ShellThreadState = {
   readonly pendingRuntimeRequest: OrchestrationV2PendingRuntimeRequestSummary | null;
   readonly latestUserMessageAt: DateTime.Utc | null;
   readonly latestUserAuthoredMessageAt: DateTime.Utc | null;
+  readonly latestUnboundUserMessageAt: DateTime.Utc | null;
   readonly hasActionableProposedPlan: boolean;
   readonly pendingBackgroundTasks: OrchestrationV2ThreadShell["pendingBackgroundTasks"];
   readonly runningSubagentCount: number;
@@ -2668,6 +2726,7 @@ function shellFromState(input: {
     latestVisibleMessage: null,
     latestUserMessageAt: input.state.latestUserMessageAt,
     latestUserAuthoredMessageAt: input.state.latestUserAuthoredMessageAt,
+    latestUnboundUserMessageAt: input.state.latestUnboundUserMessageAt,
     hasActionableProposedPlan: input.state.hasActionableProposedPlan,
     pendingBackgroundTasks: input.state.pendingBackgroundTasks,
     ...(input.state.runningSubagentCount > 0 ||
@@ -8059,13 +8118,26 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         )
         .pipe(Effect.mapError(controlReadError(threadId)));
 
+    // A record that binds its reply (`isAskBound`): an ask, or a page that names its version.
+    const isBindingRecord = sql`(
+      json_extract(record.value, '$.kind') = 'ask'
+      OR (
+        json_extract(record.value, '$.kind') = 'html-render'
+        AND json_type(record.value, '$.versionId') IS NOT NULL
+      )
+    )`;
     // Mirrors `isUserReply` (userTurn.ts) for stored messages; keep the two in step.
-    const getLatestUserReply: ProjectionStoreV2Shape["getLatestUserReply"] = (threadId, after) =>
+    const latestUserReply = (
+      threadId: ThreadId,
+      window: { readonly after?: DateTime.Utc; readonly at?: DateTime.Utc },
+      askReplies: "skip" | "include",
+    ) =>
       sql<PayloadRow>`
         SELECT message.payload_json FROM orchestration_v2_projection_messages AS message
         LEFT JOIN orchestration_v2_projection_runs AS run ON run.run_id = message.run_id
         WHERE message.thread_id = ${threadId}
-          ${after === undefined ? sql`` : sql`AND message.created_at > ${DateTime.formatIso(after)}`}
+          ${window.after === undefined ? sql`` : sql`AND message.created_at > ${DateTime.formatIso(window.after)}`}
+          ${window.at === undefined ? sql`` : sql`AND message.created_at <= ${DateTime.formatIso(window.at)}`}
           AND message.role = 'user'
           AND json_extract(message.payload_json, '$.createdBy') = 'user'
           AND json_extract(message.payload_json, '$.creationSource') IS NOT 'provider'
@@ -8078,11 +8150,150 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             AND coalesce(json_array_length(message.payload_json, '$.context.records'), 0) = 0
           )
           AND NOT (run.status IS 'cancelled' AND json_extract(run.payload_json, '$.startedAt') IS NULL)
+          ${
+            askReplies === "include"
+              ? sql``
+              : sql`AND NOT EXISTS (
+            SELECT 1 FROM json_each(message.payload_json, '$.context.records') AS record
+            WHERE ${isBindingRecord}
+          )`
+          }
         ORDER BY message.created_at DESC, message.message_id DESC
         LIMIT 1`.pipe(
         Effect.flatMap(([row]) =>
           row === undefined ? Effect.undefined : decodeMessagePayload(row.payload_json),
         ),
+        Effect.mapError(controlReadError(threadId)),
+      );
+    const getLatestUserReply: ProjectionStoreV2Shape["getLatestUserReply"] = (threadId, after) =>
+      latestUserReply(threadId, after === undefined ? {} : { after }, "skip");
+    const getUserReplyAt: ProjectionStoreV2Shape["getUserReplyAt"] = (threadId, at) =>
+      latestUserReply(threadId, { at }, "include");
+
+    // Up the parents (lineage, else launch) to the top; a loop or a deep chain stops early.
+    const orchestrationRoot = Effect.fnUntraced(function* (
+      threadId: ThreadId,
+      parent: string | null,
+    ) {
+      const seen = new Set<string>([threadId]);
+      let root: string = threadId;
+      let next = parent;
+      while (next !== null && !seen.has(next) && seen.size < 32) {
+        seen.add(next);
+        root = next;
+        const [row] = yield* sql<{ readonly parent_thread_id: string | null }>`
+          SELECT coalesce(
+            json_extract(thread.payload_json, '$.lineage.parentThreadId'),
+            (
+              SELECT json_extract(message.payload_json, '$.senderThreadId')
+              FROM orchestration_v2_projection_messages AS message
+              WHERE message.thread_id = thread.thread_id AND message.role = 'user'
+              ORDER BY message.created_at, message.message_id
+              LIMIT 1
+            )
+          ) AS parent_thread_id
+          FROM orchestration_v2_projection_threads AS thread
+          WHERE thread.thread_id = ${next}`;
+        next = row?.parent_thread_id ?? null;
+      }
+      return ThreadId.make(root);
+    });
+
+    // A thread's parent is its lineage parent, else the thread whose agent launched it: the sender
+    // of its first message. Only threads that ask are read, so siblings need no index.
+    const getOrchestrationOpenAsks: ProjectionStoreV2Shape["getOrchestrationOpenAsks"] = (
+      threadId,
+    ) =>
+      sql<{
+        readonly thread_id: string;
+        readonly title: string;
+        readonly parent_thread_id: string | null;
+        readonly listed: number;
+        readonly asks_json: string | null;
+      }>`
+        SELECT
+          thread.thread_id,
+          thread.title,
+          coalesce(
+            json_extract(thread.payload_json, '$.lineage.parentThreadId'),
+            (
+              SELECT json_extract(message.payload_json, '$.senderThreadId')
+              FROM orchestration_v2_projection_messages AS message
+              WHERE message.thread_id = thread.thread_id AND message.role = 'user'
+              ORDER BY message.created_at, message.message_id
+              LIMIT 1
+            )
+          ) AS parent_thread_id,
+          (
+            coalesce(json_extract(thread.payload_json, '$.lineage.relationshipToParent'), '') <> 'subagent'
+            AND coalesce(json_extract(thread.payload_json, '$.lineage.sideChat'), 0) = 0
+            AND coalesce(json_extract(thread.payload_json, '$.lineage.workflowStep'), 0) = 0
+          ) AS listed,
+          json_extract(thread.payload_json, '$.asks') AS asks_json
+        FROM (
+          SELECT ${threadId} AS thread_id
+          UNION
+          -- Threads with an open ask. The text match can only widen the set; the JSON check below
+          -- decides. A partial index on this predicate comes with main's migration 175.
+          SELECT thread_id FROM orchestration_v2_projection_threads
+          WHERE deleted_at IS NULL
+            AND archived_at IS NULL
+            AND instr(payload_json, '"status":"open"') > 0
+        ) AS candidate
+        JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = candidate.thread_id
+        WHERE thread.deleted_at IS NULL
+          AND thread.archived_at IS NULL
+          AND (
+            thread.thread_id = ${threadId}
+            OR EXISTS (
+              SELECT 1 FROM json_each(thread.payload_json, '$.asks') AS ask
+              WHERE json_extract(ask.value, '$.status') = 'open'
+            )
+          )`.pipe(
+        Effect.flatMap((rows) => {
+          const own = rows.find((row) => row.thread_id === threadId);
+          if (own === undefined) return Effect.succeed({ rootThreadId: threadId, groups: [] });
+          const parent = own.parent_thread_id;
+          const relation = (row: (typeof rows)[number]): OrchestrationOpenAsks["relation"] | null =>
+            row.thread_id === threadId
+              ? "this"
+              : row.thread_id === parent
+                ? "parent"
+                : row.parent_thread_id === threadId
+                  ? "child"
+                  : parent !== null && row.parent_thread_id === parent
+                    ? "sibling"
+                    : null;
+          return Effect.forEach(rows, (row) => {
+            const related = relation(row);
+            if (related === null || row.listed !== 1 || row.asks_json === null) {
+              return Effect.succeed([]);
+            }
+            return decodeStoredAsks(row.asks_json).pipe(
+              Effect.map((asks) => {
+                const open = threadOpenAsks(asks);
+                return open.length === 0
+                  ? []
+                  : [
+                      {
+                        threadId: ThreadId.make(row.thread_id),
+                        title: row.title,
+                        relation: related,
+                        asks: open,
+                      },
+                    ];
+              }),
+              // One thread's unreadable asks must not hide the others'.
+              Effect.orElseSucceed(() => []),
+            );
+          }).pipe(
+            Effect.flatMap((groups) =>
+              orchestrationRoot(threadId, parent).pipe(
+                Effect.map((rootThreadId) => ({ rootThreadId, groups: groups.flat() })),
+              ),
+            ),
+          );
+        }),
         Effect.mapError(controlReadError(threadId)),
       );
 
@@ -10588,6 +10799,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         );
 
     // Mirror idleCompactionOf, including JavaScript trim whitespace.
+    // A reply bound to an ask, or a page's send, moves past nothing else (`isAskBound`).
+    const isAskBoundMessage = (alias: string) =>
+      sql`EXISTS (
+        SELECT 1 FROM json_each(${sql.literal(`${alias}.payload_json`)}, '$.context.records') AS record
+        WHERE ${isBindingRecord}
+      )`;
+    // The run a reply bound to an ask started.
+    const isAskBoundRun = (alias: string) =>
+      sql`EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_messages started
+        WHERE started.message_id = json_extract(${sql.literal(`${alias}.payload_json`)}, '$.userMessageId')
+          AND ${isAskBoundMessage("started")}
+      )`;
     const isIdleCompactionMessage = (alias: string) => {
       const payload = sql.literal(`${alias}.payload_json`);
       return sql`(
@@ -10864,7 +11088,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   INDEXED BY orchestration_v2_projection_turn_items_waiting_link_idx
                 WHERE link.thread_id = t.thread_id
                   AND link.type = 'link_request' AND link.status = 'waiting'
-                  -- linkCardStillAsks: a later completed run has moved past the card.
+                  -- linkCardStillAsks: a later completed run has moved past the card, unless a
+                  -- reply bound to an ask started it.
                   AND NOT EXISTS (
                     SELECT 1 FROM orchestration_v2_projection_runs later
                     WHERE later.thread_id = t.thread_id AND later.status = 'completed'
@@ -10872,6 +11097,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                         json_extract(link.payload_json, '$.startedAt'), link.updated_at
                       )
                       AND NOT ${isSilentShellRun("later")}
+                      AND NOT ${isAskBoundRun("later")}
                   )
                 ORDER BY link.updated_at DESC, link.turn_item_id DESC
                 LIMIT 1
@@ -10896,6 +11122,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ORDER BY message.updated_at DESC, message.message_id DESC
                 LIMIT 1
               ) AS latest_user_authored_message_at,
+              (
+                SELECT message.updated_at
+                FROM orchestration_v2_projection_messages message
+                WHERE message.thread_id = t.thread_id
+                  AND message.role = 'user'
+                  AND json_extract(message.payload_json, '$.createdBy') = 'user'
+                  AND NOT ${isIdleCompactionMessage("message")}
+                  AND NOT ${isAskBoundMessage("message")}
+                ORDER BY message.updated_at DESC, message.message_id DESC
+                LIMIT 1
+              ) AS latest_unbound_user_message_at,
               EXISTS (
                 SELECT 1
                 FROM orchestration_v2_projection_plans plan
@@ -11350,7 +11587,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 WHERE link.thread_id = t.thread_id
                   AND link.type = 'link_request' AND link.status = 'waiting'
                   -- linkCardStillAsks: once the user writes or a later run completes after the
-                  -- card, it stops asking.
+                  -- card, it stops asking. A reply bound to an ask, and its run, do not count.
                   AND NOT EXISTS (
                     SELECT 1 FROM orchestration_v2_projection_runs later
                     WHERE later.thread_id = t.thread_id AND later.status = 'completed'
@@ -11358,6 +11595,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                         json_extract(link.payload_json, '$.startedAt'), link.updated_at
                       )
                       AND NOT ${isSilentShellRun("later")}
+                      AND NOT ${isAskBoundRun("later")}
                   )
                   AND NOT EXISTS (
                     SELECT 1 FROM orchestration_v2_projection_messages message
@@ -11365,6 +11603,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       AND json_extract(message.payload_json, '$.createdBy') = 'user'
                       AND json_extract(message.payload_json, '$.scheduledTaskId') IS NULL
                       AND NOT ${isIdleCompactionMessage("message")}
+                      AND NOT ${isAskBoundMessage("message")}
                       AND message.updated_at > COALESCE(
                         json_extract(link.payload_json, '$.startedAt'), link.updated_at
                       )
@@ -11601,6 +11840,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           row.latest_user_authored_message_at === null
             ? null
             : DateTime.makeUnsafe(row.latest_user_authored_message_at);
+        const latestUnboundUserMessageAt =
+          row.latest_unbound_user_message_at === null
+            ? null
+            : DateTime.makeUnsafe(row.latest_unbound_user_message_at);
         const waitingCards = [
           row.pending_secret_request_payload_json === null
             ? null
@@ -11612,7 +11855,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           .filter((item) => item !== null)
           .filter(
             (item) =>
-              item.type !== "link_request" || linkCardStillAsks(item, latestUserAuthoredMessageAt),
+              item.type !== "link_request" || linkCardStillAsks(item, latestUnboundUserMessageAt),
           );
         let pendingRuntimeRequest =
           row.pending_request_payload_json !== null
@@ -11756,6 +11999,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ? null
               : DateTime.makeUnsafe(row.latest_user_message_at),
           latestUserAuthoredMessageAt,
+          latestUnboundUserMessageAt,
           hasActionableProposedPlan: row.has_actionable_proposed_plan === 1,
           pendingBackgroundTasks,
           runningSubagentCount,
@@ -12616,6 +12860,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getDelegatedChildControls: readOnReader(getDelegatedChildControls),
       getRun: readOnReader(getRun),
       getLatestUserReply: readOnReader(getLatestUserReply),
+      getUserReplyAt: readOnReader(getUserReplyAt),
+      getOrchestrationOpenAsks: readOnReader(getOrchestrationOpenAsks),
       canStartQueuedRun: readOnReader(canStartQueuedRun),
       getHeldQueuedRuns: readOnReader(getHeldQueuedRuns),
       getPendingNativeUserInputs: readOnReader(getPendingNativeUserInputs),

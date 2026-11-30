@@ -27,6 +27,11 @@ export const ThreadAskSource = Schema.Union([
     type: Schema.Literal("page"),
     renderId: TrimmedNonEmptyString,
     runId: Schema.optional(RunId),
+    /**
+     * The newest version that showed the ask's current line (`ThreadAsk.shown`): the only version
+     * a client shows or opens beside the ask. Absent when no recorded version showed it.
+     */
+    attachmentId: Schema.optional(TrimmedNonEmptyString),
   }),
 ]);
 export type ThreadAskSource = typeof ThreadAskSource.Type;
@@ -40,39 +45,80 @@ export const ThreadAskStatus = Schema.Literals([
 ]);
 export type ThreadAskStatus = typeof ThreadAskStatus.Type;
 
-/** One line for the user, phrased as what they must decide or do. */
+export const THREAD_ASK_WHY_MAX_LENGTH = 200;
+export const THREAD_ASK_OPTION_MAX_LENGTH = 60;
+export const THREAD_ASK_OPTIONS_MAX = 5;
+
+/** One line for the user, phrased as what they must decide or do: the decision. */
 export const ThreadAskText = TrimmedNonEmptyString.check(
   Schema.isMaxLength(THREAD_ASK_TEXT_MAX_LENGTH),
+);
+/** The choices the decision offers, each a short label the user can send back as the answer. */
+export const ThreadAskOptions = Schema.Array(
+  TrimmedNonEmptyString.check(Schema.isMaxLength(THREAD_ASK_OPTION_MAX_LENGTH)),
+).check(Schema.isMaxLength(THREAD_ASK_OPTIONS_MAX));
+/** One line of why, for someone who has not read the thread. */
+export const ThreadAskWhy = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(THREAD_ASK_WHY_MAX_LENGTH),
 );
 
 export const ThreadAsk = Schema.Struct({
   id: ThreadAskId,
   source: ThreadAskSource,
   text: TrimmedNonEmptyString,
+  /** Absent on asks without choices and on asks raised before asks carried them. */
+  options: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+  why: Schema.optional(TrimmedNonEmptyString),
   raisedAt: IsoDateTime,
   status: ThreadAskStatus,
   resolvedAt: Schema.optional(IsoDateTime),
   /** The user message that answered it, so cancelling that queued message reopens the ask. */
   answeredBy: Schema.optional(MessageId),
+  /**
+   * A page ask's record of what each version of the page showed, newest last and bounded: the
+   * line, or null for none. A page's send answers with the line its version showed. Absent on
+   * page asks raised before versions were recorded, and on turn-end asks.
+   */
+  shown: Schema.optional(
+    Schema.Array(
+      Schema.Struct({ attachmentId: TrimmedNonEmptyString, text: Schema.NullOr(Schema.String) }),
+    ),
+  ),
 });
 export type ThreadAsk = typeof ThreadAsk.Type;
 
+/** How many versions a page ask records; an older version's send answers nothing. */
+export const THREAD_ASK_SHOWN_LIMIT = 50;
+
 /** An open ask as thread lists see it. */
-export const ThreadOpenAsk = ThreadAsk.mapFields(({ id, source, text, raisedAt }) => ({
-  id,
-  source,
-  text,
-  raisedAt,
-}));
+export const ThreadOpenAsk = ThreadAsk.mapFields(
+  ({ id, source, text, options, why, raisedAt }) => ({
+    id,
+    source,
+    text,
+    options,
+    why,
+    raisedAt,
+  }),
+);
 export type ThreadOpenAsk = typeof ThreadOpenAsk.Type;
 
 /** The thread's open asks, oldest first, for its shell. */
 export const threadOpenAsks = (
   asks: ReadonlyArray<ThreadAsk> | null | undefined,
 ): ReadonlyArray<ThreadOpenAsk> =>
-  (asks ?? []).flatMap((ask) =>
-    ask.status === "open"
-      ? [{ id: ask.id, source: ask.source, text: ask.text, raisedAt: ask.raisedAt }]
+  (asks ?? []).flatMap(({ id, source, text, options, why, raisedAt, status }) =>
+    status === "open"
+      ? [
+          {
+            id,
+            source,
+            text,
+            ...(options === undefined || options.length === 0 ? {} : { options }),
+            ...(why === undefined ? {} : { why }),
+            raisedAt,
+          },
+        ]
       : [],
   );
 

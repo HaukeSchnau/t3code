@@ -53,6 +53,7 @@ import {
   retainAcknowledgedThreadMessage,
   forgetAcknowledgedThreadMessage,
 } from "./acknowledged-thread-messages";
+import { pendingAskReplies } from "./ask-replies";
 import { appAtomRegistry } from "./atom-registry";
 import { restoredNewTaskDraftKey } from "./new-task-draft-key";
 import {
@@ -336,6 +337,7 @@ export const completeQueuedMessageDelivery = Effect.fn("ThreadOutbox.completeDel
   deliveryRevision: number,
   sequence?: number,
 ) {
+  pendingAskReplies.accepted(queuedMessage);
   clearThreadComposerError(
     scopedThreadKey(queuedMessage.environmentId, queuedMessage.threadId),
     queuedMessage.messageId,

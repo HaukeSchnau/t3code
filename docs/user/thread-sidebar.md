@@ -42,9 +42,25 @@ Threads that wait on you sit under **Needs you** at the top of the sidebar, abov
 the one waiting longest first. A thread is there while its agent waits for an approval, an answer,
 a secret or a sign-in, or while a subagent or a guest's message waits on you. It is also there when
 an agent ends its turn on a question or a decision it needs from you, or shows a
-[page that waits for you](html-renders.md#pages-that-wait-for-you). The question shows under the
-thread's title. T3 Code spots these with the model in **Settings → Threads → Text generation
-model**, so each finished turn costs one short request to it.
+[page that waits for you](html-renders.md#pages-that-wait-for-you). The decision shows under the
+thread's title; hover the row on web and desktop to see why it matters and the choices the agent
+offered. T3 Code spots these with the model in **Settings → Threads → Text generation model**, so
+each finished turn costs one short request to it. It leans toward not asking: a turn that waits on
+another thread or service, says it will ask you later, or repeats your own question is not one, and
+neither is a decision that a related thread already asks you. A thread its agent started, the
+thread that started it and the other threads that one started count as related, so one problem asks
+you once.
+
+When an agent offered choices, the line at the end of the thread and the triage card show them as
+buttons, and picking one sends it as your answer to that ask. On iOS and Android, tap the ask above
+the composer to open its card with the choices and a reply box. A reply sent this way, from a
+triage card or from a notification names the ask it answers, and answers only that one: another
+open ask keeps waiting. A reply you started typing on a triage card stays with the ask that was on
+the card when you started, also when a newer ask takes its place, and the card says so. If that ask
+had already ended, because a newer one replaced it or you answered it elsewhere, the reply still
+goes out, the agent is told it answers the older ask, and the message shows **Older ask**. The same
+happens when a page changed what it asks after you saw it: your reply answers what you saw, and the
+page's new question keeps waiting.
 
 Opening a thread does not take it out of **Needs you**. Acting does: reply in the thread, answer
 its question, or choose **No reply needed** when the agent can carry on without you. On web and
@@ -82,8 +98,8 @@ and Android, tap **Triage** in the header or find it in the command palette. Tri
 threads that **Needs you** lists: it follows the thread list's project filter, and on iOS and
 Android also its environment filter.
 
-Each card shows the thread's project and title, how long it has waited, what it needs from you, and
-the agent's last message. A page that waits for you shows on the card and answers its thread as it
+Each card shows the thread's project and title, how long it has waited, what it needs from you with
+why it matters and the agent's choices, and the agent's last message. A page that waits for you shows on the card and answers its thread as it
 does in the thread. A single question shows its options; pick one, or type your own answer when the
 question allows it. Approvals, questions with several parts and questions that give you text to
 edit open the thread instead.

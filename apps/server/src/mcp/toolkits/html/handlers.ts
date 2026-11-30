@@ -1,10 +1,5 @@
-import {
-  CommandId,
-  OrchestratorMcpFailure,
-  THREAD_ASK_TEXT_MAX_LENGTH,
-  ThreadAskId,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { CommandId, OrchestratorMcpFailure, type ThreadId } from "@t3tools/contracts";
+import { htmlRenderAskText } from "@t3tools/shared/htmlRender";
 import * as Effect from "effect/Effect";
 
 import { attachmentBelongsToThread } from "../../../attachmentStore.ts";
@@ -66,59 +61,77 @@ const pageSource = Effect.fn("HtmlToolkit.pageSource")(function* (input: {
   return { path: input.path, localImages };
 });
 
-const askText = (ask: string) => {
-  const line = ask.replace(/\s+/g, " ").trim();
-  return line.length <= THREAD_ASK_TEXT_MAX_LENGTH
-    ? line
-    : `${line.slice(0, THREAD_ASK_TEXT_MAX_LENGTH - 1).trimEnd()}…`;
-};
+/**
+ * Records a version's ask: the line it asks, a withdrawal (""), or that it keeps the page's ask,
+ * and with it what the version showed (`ThreadAsk.shown`), before the tool returns the version.
+ * Its failure fails the publish, so the agent retries.
+ */
+const syncPageAsk = (
+  threads: ThreadManagementService.ThreadManagementService["Service"],
+  input: {
+    readonly threadId: ThreadId;
+    /** Absent for a new page, whose first version is its render. */
+    readonly renderId?: string;
+    readonly ask: string | undefined;
+  },
+) =>
+  Effect.fn("HtmlToolkit.syncPageAsk")(function* (reference: { readonly attachmentId: string }) {
+    // The calling run's own ending repeats the page's question, so the detector skips that run.
+    const runId = yield* threads.getThreadShell(input.threadId).pipe(
+      Effect.map((shell) => shell?.activeRunId ?? undefined),
+      Effect.orElseSucceed(() => undefined),
+    );
+    yield* threads
+      .dispatch({
+        type: "thread.ask.page-version",
+        commandId: CommandId.make(`html-render-ask:${reference.attachmentId}`),
+        threadId: input.threadId,
+        renderId: input.renderId ?? reference.attachmentId,
+        attachmentId: reference.attachmentId,
+        ...(input.ask === undefined ? {} : { ask: htmlRenderAskText(input.ask) }),
+        ...(runId === undefined ? {} : { runId }),
+      })
+      .pipe(Effect.mapError((cause) => new HtmlRender.HtmlRenderStoreError({ cause })));
+  });
 
 /**
- * Raises, updates or (with "") withdraws the page's ask. The page already shows, so a failure
- * is logged rather than returned: the agent would publish the page again.
+ * What the publish commits once the version is stored, holding the page's lock: its index row,
+ * then its ask (`syncPageAsk`). Readers pair a version only with what its ask recorded, so a
+ * failure leaves a listed version with no decision and an error the agent retries.
  */
-const syncPageAsk = Effect.fn("HtmlToolkit.syncPageAsk")(function* (input: {
-  readonly threadId: ThreadId;
-  readonly renderId: string;
-  readonly attachmentId: string;
-  readonly ask: string | undefined;
-}) {
-  if (input.ask === undefined) return;
-  const threads = yield* ThreadManagementService.ThreadManagementService;
-  const text = askText(input.ask);
-  // The calling run's own ending repeats the page's question, so the detector skips that run.
-  const runId = yield* threads.getThreadShell(input.threadId).pipe(
-    Effect.map((shell) => shell?.activeRunId ?? undefined),
-    Effect.orElseSucceed(() => undefined),
-  );
-  yield* threads
-    .dispatch(
-      text === ""
-        ? {
-            type: "thread.ask.withdraw",
-            commandId: CommandId.make(`html-render-ask:${input.attachmentId}`),
-            threadId: input.threadId,
-            renderId: input.renderId,
-          }
-        : {
-            type: "thread.ask.raise",
-            commandId: CommandId.make(`html-render-ask:${input.attachmentId}`),
-            threadId: input.threadId,
-            askId: ThreadAskId.make(`page:${input.attachmentId}`),
-            source: {
-              type: "page",
-              renderId: input.renderId,
-              ...(runId === undefined ? {} : { runId }),
-            },
-            text,
-          },
-    )
-    .pipe(
-      Effect.catch((cause) =>
-        Effect.logWarning("Could not update a page's ask.", { renderId: input.renderId, cause }),
-      ),
+const commitVersion =
+  (
+    pages: HtmlRenderIndex.HtmlRenderIndex["Service"],
+    threads: ThreadManagementService.ThreadManagementService["Service"],
+    input: {
+      readonly threadId: ThreadId;
+      /** Absent for a new page, whose first version is its render. */
+      readonly renderId?: string;
+      readonly ask: string | undefined;
+      /** Whether the call named a title; a later version without one keeps the page's. */
+      readonly titled: boolean;
+    },
+  ) =>
+  (reference: { readonly attachmentId: string; readonly title: string }) =>
+    pages.withPage(
+      input.renderId ?? reference.attachmentId,
+      pages
+        .recordPublished({
+          threadId: input.threadId,
+          attachmentId: reference.attachmentId,
+          renderId: input.renderId,
+          title: input.titled ? reference.title : undefined,
+        })
+        .pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("Could not index an HTML render.", {
+              attachmentId: reference.attachmentId,
+              cause,
+            }),
+          ),
+          Effect.andThen(syncPageAsk(threads, input)(reference)),
+        ),
     );
-});
 
 const handlers = {
   // Local-file access limits this host browser to T3-launched agents.
@@ -151,19 +164,22 @@ const handlers = {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const { thread } = yield* McpInvocationContext.requireThreadScope(scope, "html_render");
       const htmlRender = yield* HtmlRender.HtmlRender;
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const pages = yield* HtmlRenderIndex.HtmlRenderIndex;
       const source = yield* pageSource(input);
       const reference = yield* htmlRender
-        .publish({ ...source, threadId: thread.threadId, title: input.title, height: input.height })
-        .pipe(Effect.mapError(toFailure));
-      // An empty ask on a new page has nothing to withdraw.
-      if (input.ask?.trim()) {
-        yield* syncPageAsk({
+        .publish({
+          ...source,
           threadId: thread.threadId,
-          renderId: reference.attachmentId,
-          attachmentId: reference.attachmentId,
-          ask: input.ask,
-        });
-      }
+          title: input.title,
+          height: input.height,
+          beforeShown: commitVersion(pages, threads, {
+            threadId: thread.threadId,
+            ask: input.ask,
+            titled: true,
+          }),
+        })
+        .pipe(Effect.mapError(toFailure));
       return { htmlRender: reference, message: SHOWN_MESSAGE };
     }),
   ),
@@ -187,6 +203,7 @@ const handlers = {
         });
       }
       const htmlRender = yield* HtmlRender.HtmlRender;
+      const threads = yield* ThreadManagementService.ThreadManagementService;
       const source = yield* pageSource(input);
       // A missing title or height keeps the previous version's, which clients know and the server does not look up.
       const version = yield* htmlRender
@@ -196,14 +213,14 @@ const handlers = {
           renderId,
           title: title ?? "",
           height: height ?? 0,
+          beforeShown: commitVersion(pages, threads, {
+            threadId: thread.threadId,
+            renderId,
+            ask,
+            titled: Boolean(title?.trim()),
+          }),
         })
         .pipe(Effect.mapError(toFailure));
-      yield* syncPageAsk({
-        threadId: thread.threadId,
-        renderId,
-        attachmentId: version.attachmentId,
-        ask,
-      });
       return {
         htmlRenderUpdate: {
           renderId,

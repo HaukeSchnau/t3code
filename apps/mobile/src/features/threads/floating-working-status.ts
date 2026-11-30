@@ -22,6 +22,8 @@ export type FloatingWorkingStatus =
       /** A page asks, rather than the agent's last message. */
       readonly page: boolean;
       readonly label: string;
+      /** Opens the ask's card in Needs you, with its why, options and reply. */
+      readonly onPress: () => void;
       readonly action: FloatingStatusAction | null;
     }
   | {
@@ -57,6 +59,11 @@ export type FloatingWorkingStatus =
       readonly label: string;
       readonly onPress: () => void;
     };
+
+/** A status with its own `onPress` is a button; the others let touches through to the feed. */
+export function floatingStatusTakesTouches(status: FloatingWorkingStatus | null): boolean {
+  return status !== null && "onPress" in status;
+}
 
 /** A connection still retrying on its own; short enough for the thread header subtitle. */
 export function connectionRetryLabel(
