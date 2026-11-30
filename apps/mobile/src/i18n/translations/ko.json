@@ -2400,16 +2400,6 @@
   ],
   "fe8bc968196a546a": "From a thread",
   "6118724a750bfd5f": "Save it to",
-  "866e06f2e0fa7976": "Follow-up: {title}, back since {time}",
-  "c718ca6943b54c98": "Opens the follow-up.",
-  "04a98285f55744e9": [
-    "back since ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    }
-  ],
   "3f395579c5eb6f16": "This follow-up is not in its environment's list.",
   "8fe0f93317721e0e": "Loading follow-up…",
   "7760fbd998743c53": "Mark as done",

@@ -6793,7 +6793,7 @@
   "422c1671dfcfe474": "''{path}'' не существует.",
   "20194b81e50497ad": "Не удалось загрузить папку.",
   "2636a9773f05e023": "Move follow-up",
-  "57903bf4e925d3ff": "Choose when this follow-up comes back to your inbox.",
+  "9dd4c842930ed071": "Choose when this follow-up comes back.",
   "fd90424df6724cf2": "Back in",
   "841162cadd857c26": "Move",
   "e05357a50398306a": "Thread",
@@ -13315,17 +13315,6 @@
   "27727bda79d97ffa": "Проектами могут быть только папки",
   "eb9f51eb8bd8a43c": "Перетащите файлы на тред, чтобы прикрепить их.",
   "671a8b8ab44e83e2": "Перетащите папки, чтобы добавить проекты",
-  "560f12afb1d3a1da": "back now",
-  "19668f8462b9bf41": "back {duration}",
-  "a3e11bcfc6379b07": [
-    "Follow-up, back since",
-    " ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    }
-  ],
   "3134603052b8f460": ", ждёт вас",
   "18fc8976ddb6783d": ", ошибка",
   "10ae251c9435642b": ", готово",
