@@ -51,7 +51,9 @@ pkgs.stdenvNoCC.mkDerivation {
     root = ../native/agent-exec;
     fileset = lib.fileset.fileFilter (file: file.hasExt "py") ../native/agent-exec;
   };
-  nativeBuildInputs = [ pkgs.makeWrapper ];
+  # Binary wrappers: the environment's /bin/sh and /bin/bash re-enter `agent-exec activate`, and
+  # tools that follow a `#!/bin/sh` line (Vite+'s file tracking) refuse an interpreter that is a script.
+  nativeBuildInputs = [ pkgs.makeBinaryWrapper ];
   doCheck = true;
   nativeCheckInputs = [
     python
@@ -60,15 +62,23 @@ pkgs.stdenvNoCC.mkDerivation {
   ];
   checkPhase = "python3 -B -m unittest discover -p 'test_*.py'";
   installPhase = ''
-    mkdir -p $out/lib $out/bin
+    mkdir -p $out/lib $out/bin $out/libexec/agent-exec
     cp agent_exec.py capabilities.py workspaces.py worlds.py project_files.py projects.py tool_environments.py devenv_environment.py $out/lib/
+    launcher=(
+      --set AGENT_EXEC_LAUNCHER $out/bin/agent-exec
+      --set AGENT_EXEC_SHELLS $out/libexec/agent-exec
+      --set AGENT_EXEC_BASE_PROFILE ${baseline}
+      --set AGENT_EXEC_REAL_BASH ${pkgs.bashInteractive}/bin/bash
+      --set AGENT_EXEC_DEVENV ${devenv}/bin/devenv
+      --set AGENT_EXEC_BWRAP ${pkgs.bubblewrap}/bin/bwrap
+    )
+    # The shells leave PATH as their caller set it; activation chooses the project's tools.
+    for shell in bash sh; do
+      makeWrapper ${python}/bin/python3 $out/libexec/agent-exec/$shell \
+        --add-flags "$out/lib/agent_exec.py activate -- $shell" "''${launcher[@]}"
+    done
     makeWrapper ${python}/bin/python3 $out/bin/agent-exec \
-      --add-flags $out/lib/agent_exec.py \
-      --set AGENT_EXEC_LAUNCHER $out/bin/agent-exec \
-      --set AGENT_EXEC_BASE_PROFILE ${baseline} \
-      --set AGENT_EXEC_REAL_BASH ${pkgs.bashInteractive}/bin/bash \
-      --set AGENT_EXEC_DEVENV ${devenv}/bin/devenv \
-      --set AGENT_EXEC_BWRAP ${pkgs.bubblewrap}/bin/bwrap \
+      --add-flags $out/lib/agent_exec.py "''${launcher[@]}" \
       --prefix PATH : /run/wrappers/bin:${
         lib.makeBinPath [
           pkgs.bubblewrap
@@ -81,6 +91,12 @@ pkgs.stdenvNoCC.mkDerivation {
           pkgs.fuse3
         ]
       }
+  '';
+  doInstallCheck = true;
+  # A shell whose caller cleared the environment, as Vite+ does for a cached task, runs as started.
+  installCheckPhase = ''
+    [[ "$(head -c4 $out/libexec/agent-exec/sh | tail -c3)" == ELF ]]
+    [[ "$(env -i PATH=/caller/bin $out/libexec/agent-exec/sh -c 'echo "$PATH"')" == /caller/bin ]]
   '';
   meta = {
     mainProgram = "agent-exec";

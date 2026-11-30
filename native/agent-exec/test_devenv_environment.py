@@ -185,6 +185,21 @@ class DevenvEnvironmentTests(unittest.TestCase):
         self.assertTrue(command.startswith("agent-exec exec --cwd '/home/user/workspaces/my project/packages/app' --environment baseline -- bash\n"))
         self.assertIn("/home/user/project/packages/app/.devenv/agent-exec-baseline", command)
 
+    def test_shells_keep_the_environment_their_caller_set_up(self):
+        project = {"PATH": "/project/bin", "AGENT_EXEC_REAL_BASH": "/real/bash"}
+        for case, environment, cwd in [
+            # Vite+ runs a cached task with PATH and a few other variables, none of the launcher's.
+            ("cleared by the caller", project, self.root),
+            # check:changed resolves dependencies in a /tmp copy of the manifests.
+            ("outside the workspace", {**project, "AGENT_EXEC_ROOT": str(self.root),
+                                       "AGENT_EXEC_ENVIRONMENT_PATH": "/project/bin"}, Path("/tmp/copy")),
+        ]:
+            with self.subTest(case), patch.dict(os.environ, environment, clear=True), \
+                    patch.object(Path, "cwd", return_value=cwd), \
+                    patch.object(workspaces.os, "execvpe") as execute:
+                workspaces.activate(["sh", "-c", "tsc"])
+            execute.assert_called_once_with("/real/bash", ["/real/bash", "-c", "tsc"], environment)
+
     def test_editor_repair_marker_bypasses_broken_setup_until_removed(self):
         (self.root / "devenv.nix").write_text("invalid Nix")
         marker = self.root / ".devenv/agent-exec-baseline"

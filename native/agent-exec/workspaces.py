@@ -652,18 +652,32 @@ def service(runtime, record, cwd, port, command):
         forwarding(runtime, record, "remove_hostfwd", {"id": entry["id"]})
 
 
+def keeps_caller_environment(environment, cwd):
+    """Shells that run with the environment their caller set up instead of activating one."""
+    # Native task commands and package-manager hooks may invoke /bin/sh.
+    # They already have the environment supplied by devenv's task runner.
+    if environment.get("AGENT_EXEC_ACTIVATING") or environment.get("DEVENV_TASK_OUTPUT_FILE"):
+        return True
+    # A tool that clears the environment, such as Vite+ for a cached task,
+    # keeps PATH but drops the launcher's variables.
+    if "AGENT_EXEC_ROOT" not in environment:
+        return True
+    # A project's tool that runs a shell outside the workspace, such as an
+    # install in a /tmp copy, needs the project's tools, not the root's.
+    return ("AGENT_EXEC_ENVIRONMENT_PATH" in environment
+            and not cwd.is_relative_to(environment["AGENT_EXEC_ROOT"]))
+
+
 def activate(command):
     """Runs inside the namespace; environment evaluation sees the same paths as tools."""
-    root = Path(os.environ["AGENT_EXEC_ROOT"])
-    cache = Path(os.environ["AGENT_EXEC_TOOL_CACHE"])
     cwd = Path.cwd()
-    if os.environ.get("AGENT_EXEC_ACTIVATING") or os.environ.get("DEVENV_TASK_OUTPUT_FILE"):
-        # Native task commands and package-manager hooks may invoke /bin/sh.
-        # They already have the environment supplied by devenv's task runner.
+    if keeps_caller_environment(os.environ, cwd):
         if command[0] in ["bash", "sh", "/bin/bash", "/bin/sh"]:
             command[0] = os.environ["AGENT_EXEC_REAL_BASH"]
         os.execvpe(command[0], command, dict(os.environ))
         return
+    root = Path(os.environ["AGENT_EXEC_ROOT"])
+    cache = Path(os.environ["AGENT_EXEC_TOOL_CACHE"])
     selected_root, backend = devenv_environment.definition(
         root, cwd, os.environ.get("AGENT_EXEC_ENVIRONMENT", "auto")
     )
