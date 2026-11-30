@@ -1,9 +1,14 @@
 import {
   EnvironmentId,
+  FOLLOW_UP_NEXT_MAX_LENGTH,
   FollowUp,
   FollowUpFields,
   FollowUpId,
+  FollowUpLane,
   FollowUpLink,
+  FollowUpMap,
+  FollowUpPriority,
+  FollowUpSighting,
   FollowUpStatus,
   FollowUpType,
   FollowUpTypeField,
@@ -13,6 +18,7 @@ import {
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
+import * as Struct from "effect/Struct";
 import { Tool, Toolkit } from "effect/ai";
 
 import { ServerConfig } from "../../../config.ts";
@@ -39,21 +45,43 @@ export const LinkedFollowUp = Schema.Struct({
   link: Schema.optional(Schema.String),
 });
 
+/**
+ * A search row. Agents search before every write, so rows leave out the long parts (`body`,
+ * `fields`, the sightings) unless the caller asks for whole ones.
+ */
+export const FollowUpRow = Schema.Struct({
+  ...Struct.omit(LinkedFollowUp.fields, ["body", "fields", "sightings"]),
+  body: Schema.optional(Schema.String),
+  fields: Schema.optional(FollowUpFields),
+  sightings: Schema.optional(Schema.Array(FollowUpSighting)),
+  sightingCount: Schema.optional(Schema.Int),
+  lastSighting: Schema.optional(Schema.NullOr(FollowUpSighting)),
+});
+
 export const FollowUpsResult = Schema.Struct({
-  followUps: Schema.Array(LinkedFollowUp),
+  followUps: Schema.Array(FollowUpRow),
   types: Schema.Array(FollowUpType),
+  map: Schema.optional(Schema.NullOr(FollowUpMap)),
 });
 
 export const FollowUpsTool = Tool.make("follow_ups", {
   ...shared,
   description:
-    "Follow-ups are things worth doing later, kept for the user across threads and machines. Search before you write one, so you update it instead of adding a duplicate. Words in `query` match title, tags, type and body; `ids` reads exact ones. `status` defaults to open and picked_up. The result also lists the follow-up types agents defined. In your reply, name a follow-up by its `link` verbatim.",
+    "Follow-ups are things worth doing later, kept for the user across threads and machines. Search before you write one, so you update it instead of adding a duplicate. Words in `query` match title, summary, tags, type and body; `ids` reads exact ones. `status` defaults to open and picked_up. Rows leave out `body`, `fields` and all but the last sighting unless you pass `ids` or `full`. `includeMap` adds the map of the user's machines and services that `touches` names. The result also lists the follow-up types agents defined. In your reply, name a follow-up by its `link` verbatim.",
   parameters: Schema.Struct({
     query: Schema.optional(Schema.String),
     ids: Schema.optional(Schema.Array(FollowUpId)),
     status: Schema.optional(Schema.Array(FollowUpStatus)),
     tags: Schema.optional(Schema.Array(Schema.String)),
     type: Schema.optional(Schema.String),
+    lane: Schema.optional(Schema.Array(FollowUpLane)),
+    priority: Schema.optional(Schema.Array(FollowUpPriority)),
+    parentId: Schema.optional(
+      Schema.NullOr(FollowUpId).annotate({ description: "Its children; null: top-level ones." }),
+    ),
+    blocked: Schema.optional(Schema.Boolean),
+    full: Schema.optional(Schema.Boolean),
+    includeMap: Schema.optional(Schema.Boolean),
     limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))),
   }),
   success: FollowUpsResult,
@@ -67,6 +95,8 @@ export const FollowUpFromThread = Schema.Struct({
   environmentId: Schema.optional(EnvironmentId),
   messageId: Schema.optional(MessageId),
   quote: Schema.optional(Schema.String),
+  /** The home cannot read another environment's threads, so a forward carries the title. */
+  title: Schema.optional(Schema.String),
 });
 
 export const FollowUpSaveResult = Schema.Struct({
@@ -77,7 +107,7 @@ export const FollowUpSaveResult = Schema.Struct({
 export const FollowUpSaveTool = Tool.make("follow_up_save", {
   ...shared,
   description:
-    "Write down a follow-up so it doesn't depend on the user's memory, or change one (`id`). Updating one or writing nothing are normal outcomes. The body stands on its own. T3 records this thread as its origin; `fromThread` names another thread it came from. `dueAt` brings it back to the user's inbox then; `condition` is a moment in plain words a nightly pass checks. Tags are loose, projects included. Reuse a type, or define one with its fields in `defineType`. Close with `status` done or dropped and a `result`, or merge a duplicate with `mergeInto`. `picked_up` means this thread works on it. In your reply, name it by its `link` verbatim.",
+    "Write down a follow-up so it doesn't depend on the user's memory, or change one (`id`). Updating one or writing nothing are normal outcomes: a step of work a follow-up already covers goes into it, even a step that waits on it, and a chore you could finish now needs none. A new one needs `summary`, `next` and `lane`: `you` if only the user can move it (a decision, an answer, a message only they send, an account only they hold, something physical), `ready` if an agent can do it once the user starts it, `check` if a date (`dueAt`) or an event (`condition`) resolves it, `idea` for an option nobody owes. Write `summary` for someone who forgot this or never saw it: what part of their setup it's about, in plain words, what goes wrong or what they gain, where it came up, and what it connects to. Explain a name the first time unless every developer knows it. `next` is the one next step; in lane `you`, the question to answer and your recommendation. Details for whoever picks it up go in `body`. Ran into a known problem again? Add `seenAgain` to it instead of writing a new one. T3 records this thread as its origin; `fromThread` names another thread it came from. `dueAt` brings it back to the user's inbox then; `condition` is a moment in plain words a nightly pass checks. `touches` lists the map ids of the machines and services it is about. `parentId` makes it part of a bigger one; `dependsOn` lists separate work it waits on. Lists you pass replace the stored ones. Tags are loose, projects included. Reuse a type, or define one with its fields in `defineType`. Close with `status` done or dropped and a `result`, or merge a duplicate with `mergeInto`; `cascade` closes its open children too. `picked_up` means this thread works on it. In your reply, name it by its `link` verbatim.",
   parameters: Schema.Struct({
     id: Schema.optional(FollowUpId),
     title: Schema.optional(TrimmedNonEmptyString),
@@ -91,6 +121,19 @@ export const FollowUpSaveTool = Tool.make("follow_up_save", {
     fields: Schema.optional(FollowUpFields),
     result: Schema.optional(Schema.String),
     mergeInto: Schema.optional(FollowUpId),
+    lane: Schema.optional(FollowUpLane),
+    summary: Schema.optional(TrimmedNonEmptyString),
+    next: Schema.optional(
+      TrimmedNonEmptyString.check(Schema.isMaxLength(FOLLOW_UP_NEXT_MAX_LENGTH)),
+    ),
+    touches: Schema.optional(Schema.Array(Schema.String)),
+    parentId: Schema.optional(Schema.NullOr(FollowUpId)),
+    dependsOn: Schema.optional(Schema.Array(FollowUpId)),
+    priority: Schema.optional(Schema.NullOr(FollowUpPriority)),
+    cascade: Schema.optional(Schema.Boolean),
+    seenAgain: Schema.optional(
+      TrimmedNonEmptyString.annotate({ description: "What happened this time." }),
+    ),
     fromThread: Schema.optional(FollowUpFromThread),
     defineType: Schema.optional(
       Schema.Struct({

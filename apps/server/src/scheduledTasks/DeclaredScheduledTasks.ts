@@ -2,6 +2,7 @@ import {
   ModelSelection,
   type ScheduledTask,
   ScheduledTaskError,
+  ScheduledTaskThreadMode,
   type ScheduledTaskUpsertInput,
   ScheduledTaskUpsertSchedule,
   TrimmedNonEmptyString,
@@ -44,6 +45,8 @@ const Declaration = Schema.Struct({
   project: Schema.optional(TrimmedNonEmptyString),
   /** Default: the project's default model when the task is applied. */
   model: Schema.optional(ModelSelection),
+  /** Default: `new_thread`. The one-thread modes keep the thread the first run started. */
+  threadMode: Schema.optional(ScheduledTaskThreadMode),
 });
 type Declaration = typeof Declaration.Type;
 
@@ -58,7 +61,10 @@ const DeclarationsFile = Schema.fromJsonString(
 const decodeDeclarations = Schema.decodeUnknownEffect(DeclarationsFile);
 const sameModelSelection = Schema.toEquivalence(ModelSelection);
 
-type DesiredTask = ScheduledTaskUpsertInput & { readonly schedule: Declaration["schedule"] };
+type DesiredTask = ScheduledTaskUpsertInput & {
+  readonly schedule: Declaration["schedule"];
+  readonly threadMode: ScheduledTaskThreadMode;
+};
 
 function matches(task: ScheduledTask, desired: DesiredTask): boolean {
   return (
@@ -70,7 +76,7 @@ function matches(task: ScheduledTask, desired: DesiredTask): boolean {
     task.runtimeMode === desired.runtimeMode &&
     task.interactionMode === desired.interactionMode &&
     task.workspaceStrategy.type === "root" &&
-    scheduledTaskThreadMode(task) === "new_thread"
+    scheduledTaskThreadMode(task) === desired.threadMode
   );
 }
 
@@ -135,7 +141,7 @@ const make = Effect.gen(function* () {
       schedule: declaration.schedule,
       projectId,
       threadId: null,
-      threadMode: "new_thread",
+      threadMode: declaration.threadMode ?? "new_thread",
       workspaceStrategy: { type: "root" },
       modelSelection,
       runtimeMode: resolved.defaultRuntimeMode,

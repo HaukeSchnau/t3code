@@ -10,10 +10,14 @@ declare, change or remove one.
 ## Behavior
 
 - The host writes `<state dir>/declared-scheduled-tasks.json` (`~/.t3/userdata` in production):
-  `{"tasks": {"<key>": {"title", "prompt", "schedule", "project"?, "model"?}}}`. A schedule is a
-  time of day or an interval; webhook tasks need a token and a secret that a host file should not
-  carry. `project` is a project's absolute path, and without one the task runs in No project.
-  `model` defaults to the project's default model.
+  `{"tasks": {"<key>": {"title", "prompt", "schedule", "project"?, "model"?, "threadMode"?}}}`. A
+  schedule is a time of day or an interval; webhook tasks need a token and a secret that a host
+  file should not carry. `project` is a project's absolute path, and without one the task runs in
+  No project. `model` defaults to the project's default model. `threadMode` defaults to
+  `new_thread`; `continue` and `fresh_session` keep the thread the first run started, as for any
+  scheduled task, so the nightly gardener can stay one thread with a fresh session each night.
+  Deleting that thread unbinds the task instead of deleting it, so it keeps its pause state and run
+  history, and its next run starts a new thread.
 - `DeclaredScheduledTasks.ts` reads the file on every scheduler tick (5 s) and applies it when its
   content changed and again every five minutes, which picks up a new default model. It adds,
   updates and removes the tasks with id `declared:<key>` and never touches others. It re-reads the
@@ -35,7 +39,7 @@ declare, change or remove one.
 
 - `packages/contracts/src/scheduledTask.ts` (`declared`) and `orchestratorMcp.ts` (`declaredBy`).
 - `apps/server/src/scheduledTasks/ScheduledTaskService.ts` (declared ids, the refusal, the flag on
-  decode), `mcp/OrchestratorMcpService.ts` (summary and `enabled`-only updates),
+  decode, the unbinding in `deleteForThread`), `mcp/OrchestratorMcpService.ts` (summary and `enabled`-only updates),
   `mcp/toolkits/orchestrator/tools.ts` (the `schedule_task` description), `server.ts` (layer
   wiring).
 - Web `ScheduledTasksSettings.tsx` and mobile `SettingsScheduledTasksRouteScreen.tsx`.

@@ -1,3 +1,4 @@
+import * as Effect from "effect/Effect";
 import * as Rpc from "effect/rpc/Rpc";
 import * as Schema from "effect/Schema";
 
@@ -6,6 +7,7 @@ import {
   EnvironmentId,
   IsoDateTime,
   MessageId,
+  NonNegativeInt,
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
@@ -16,6 +18,24 @@ export type FollowUpId = typeof FollowUpId.Type;
 
 export const FollowUpStatus = Schema.Literals(["open", "picked_up", "done", "dropped", "merged"]);
 export type FollowUpStatus = typeof FollowUpStatus.Type;
+
+/**
+ * Who moves it next. `you`: only the user can (a decision, an answer, a message only they send, an
+ * account only they hold, something physical). `ready`: an agent can, once the user starts it.
+ * `check`: a date or an event resolves it, so it has `dueAt` or `condition`. `idea`: an option,
+ * not owed. Lanes `ready` and `idea` expire after 30 days without activity.
+ */
+export const FollowUpLane = Schema.Literals(["you", "ready", "check", "idea"]);
+export type FollowUpLane = typeof FollowUpLane.Type;
+
+export const FollowUpPriority = Schema.Literals(["urgent", "high", "medium", "low"]);
+export type FollowUpPriority = typeof FollowUpPriority.Type;
+
+/** At most this many characters in `next`, which is one line. */
+export const FOLLOW_UP_NEXT_MAX_LENGTH = 200;
+
+/** Lanes whose open follow-ups expire after this long without activity. */
+export const FOLLOW_UP_EXPIRY_DAYS = 30;
 
 export const FollowUpThreadRef = Schema.Struct({
   environmentId: EnvironmentId,
@@ -51,13 +71,30 @@ export const FollowUpLink = Schema.Struct({
 export type FollowUpLink = typeof FollowUpLink.Type;
 
 export const FollowUpActor = Schema.Struct({
-  kind: Schema.Literals(["agent", "user", "gardener"]),
+  /** `gardener` is the retired built-in gardener; `expiry` is the server closing stale ones. */
+  kind: Schema.Literals(["agent", "user", "gardener", "expiry"]),
   thread: Schema.NullOr(FollowUpThreadRef),
 });
 export type FollowUpActor = typeof FollowUpActor.Type;
 
 export const FollowUpFields = Schema.Record(Schema.String, Schema.Json);
 export type FollowUpFields = typeof FollowUpFields.Type;
+
+/** One more time an agent ran into it, in its own words. */
+export const FollowUpSighting = Schema.Struct({
+  at: IsoDateTime,
+  /** Null when no thread called, such as an outside MCP client. */
+  origin: Schema.NullOr(FollowUpOrigin),
+  note: Schema.String,
+});
+export type FollowUpSighting = typeof FollowUpSighting.Type;
+
+export const FollowUpChildCounts = Schema.Struct({ open: NonNegativeInt, total: NonNegativeInt });
+export type FollowUpChildCounts = typeof FollowUpChildCounts.Type;
+
+/** Servers from before a field send none; the default stands in for it. */
+const since = <S extends Schema.Top>(schema: S, missing: S["Encoded"]) =>
+  schema.pipe(Schema.withDecodingDefaultKey<S>(Effect.succeed(missing)));
 
 export const FollowUp = Schema.Struct({
   id: FollowUpId,
@@ -81,6 +118,31 @@ export const FollowUp = Schema.Struct({
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
   closedAt: Schema.NullOr(IsoDateTime),
+  /** Null on follow-ups written before lanes, and on the ones users write. */
+  lane: since(Schema.NullOr(FollowUpLane), null),
+  /** Plain words for a reader who forgot this or never saw it. */
+  summary: since(Schema.NullOr(Schema.String), null),
+  /** The one next step. In lane `you`, the question the user answers and the agent's advice. */
+  next: since(Schema.NullOr(Schema.String), null),
+  /** Ids of nodes on the follow-up map; ids the map lacks are plain tags. */
+  touches: since(Schema.Array(Schema.String), []),
+  /** The follow-up this one is part of, at any depth. */
+  parentId: since(Schema.NullOr(FollowUpId), null),
+  /** Follow-ups this one waits on. Merging one moves its dependents to what it merged into. */
+  dependsOn: since(Schema.Array(FollowUpId), []),
+  priority: since(Schema.NullOr(FollowUpPriority), null),
+  /** Append-only, oldest first. */
+  sightings: since(Schema.Array(FollowUpSighting), []),
+  /** The latest of `createdAt`, the last sighting and the user's last change; drives expiry. */
+  lastActivityAt: since(Schema.NullOr(IsoDateTime), null),
+  /** Set when expiry dropped it; a sighting then reopens it. */
+  expiredAt: since(Schema.NullOr(IsoDateTime), null),
+  /** Derived: follow-ups that depend on this one. */
+  blocks: since(Schema.Array(FollowUpId), []),
+  /** Derived: a dependency is still open or picked up. */
+  blocked: since(Schema.Boolean, false),
+  /** Derived: direct children, and how many of them are open or picked up. */
+  childCounts: since(FollowUpChildCounts, { open: 0, total: 0 }),
 });
 export type FollowUp = typeof FollowUp.Type;
 
@@ -113,9 +175,37 @@ export const FollowUpsSubscribeInput = Schema.Struct({
 });
 export type FollowUpsSubscribeInput = typeof FollowUpsSubscribeInput.Type;
 
+export const FollowUpMapNode = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  label: Schema.String,
+  kind: Schema.Literals(["host", "service", "external", "repo"]),
+  /** The node this one runs on or belongs to. */
+  parent: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type FollowUpMapNode = typeof FollowUpMapNode.Type;
+
+export const FollowUpMapEdge = Schema.Struct({
+  from: TrimmedNonEmptyString,
+  to: TrimmedNonEmptyString,
+  kind: Schema.String,
+});
+export type FollowUpMapEdge = typeof FollowUpMapEdge.Type;
+
+/**
+ * The user's machines and services, which `touches` names. The home reads it from the JSON file
+ * `T3CODE_FOLLOW_UP_MAP` names, which the host's configuration writes.
+ */
+export const FollowUpMap = Schema.Struct({
+  nodes: Schema.Array(FollowUpMapNode),
+  edges: Schema.Array(FollowUpMapEdge),
+});
+export type FollowUpMap = typeof FollowUpMap.Type;
+
 export const FollowUpsSnapshot = Schema.Struct({
   followUps: Schema.Array(FollowUp),
   types: Schema.Array(FollowUpType),
+  /** Null when the home has no map. */
+  map: since(Schema.NullOr(FollowUpMap), null),
   /** Clients from before the gardener became a declared task require it; servers send null. */
   lastGardenerRun: Schema.optional(Schema.Unknown),
 });
@@ -138,6 +228,18 @@ export const FollowUpSaveInput = Schema.Struct({
   pickedUpThread: Schema.optional(Schema.NullOr(FollowUpThreadRef)),
   /** Only on create. */
   origin: Schema.optional(FollowUpOrigin),
+  lane: Schema.optional(Schema.NullOr(FollowUpLane)),
+  summary: Schema.optional(Schema.NullOr(Schema.String)),
+  next: Schema.optional(Schema.NullOr(Schema.String)),
+  touches: Schema.optional(Schema.Array(Schema.String)),
+  parentId: Schema.optional(Schema.NullOr(FollowUpId)),
+  dependsOn: Schema.optional(Schema.Array(FollowUpId)),
+  priority: Schema.optional(Schema.NullOr(FollowUpPriority)),
+  /**
+   * Closing a follow-up with open children fails and names them, unless this closes them too,
+   * with the same status and result.
+   */
+  cascade: Schema.optional(Schema.Boolean),
 });
 export type FollowUpSaveInput = typeof FollowUpSaveInput.Type;
 
