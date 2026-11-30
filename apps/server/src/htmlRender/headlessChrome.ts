@@ -264,11 +264,12 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
       ),
     ).pipe(Effect.asVoid);
 
-  // Queue shared body bytes between JSON halves to avoid copies across capture widths.
+  // Queue shared body bytes between JSON halves to avoid copies across capture widths. The page gets
+  // the network a published page has (apps/server/src/http.ts), so a blocked fetch shows here too.
   const fulfillPage = (sessionId: string, requestId: string, body: Uint8Array) =>
     Queue.offerAll(outgoing, [
       textEncoder.encode(
-        `{"id":${++nextId},"sessionId":${JSON.stringify(sessionId)},"method":"Fetch.fulfillRequest","params":{"requestId":${JSON.stringify(requestId)},"responseCode":200,"responseHeaders":[{"name":"Content-Type","value":"text/html; charset=utf-8"}],"body":"`,
+        `{"id":${++nextId},"sessionId":${JSON.stringify(sessionId)},"method":"Fetch.fulfillRequest","params":{"requestId":${JSON.stringify(requestId)},"responseCode":200,"responseHeaders":[{"name":"Content-Type","value":"text/html; charset=utf-8"},{"name":"Content-Security-Policy","value":"connect-src 'none'"}],"body":"`,
       ),
       body,
       textEncoder.encode('"}}\0'),

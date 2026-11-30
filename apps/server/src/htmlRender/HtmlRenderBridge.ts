@@ -5,6 +5,9 @@ import {
   type HtmlRenderSetStateInput,
   type HtmlRenderState as HtmlRenderStateMap,
   type HtmlRenderStateInput,
+  type HtmlRenderSubscribeInput,
+  type HtmlRenderSubscriptionEvent,
+  type OrchestrationV2ThreadShell,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
@@ -13,6 +16,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
+import * as Stream from "effect/Stream";
 import { McpSchema } from "effect/ai";
 
 import { attachmentBelongsToThread } from "../attachmentStore.ts";
@@ -20,6 +24,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as McpToolDirectory from "../mcp/McpToolDirectory.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as HtmlRenderSources from "./HtmlRenderSources.ts";
 import * as HtmlRenderState from "./HtmlRenderState.ts";
 
 /**
@@ -27,6 +32,8 @@ import * as HtmlRenderState from "./HtmlRenderState.ts";
  * `Tool.Readonly` annotation, or from `PAGE_READ_CALLS` for action tools, not from this list.
  */
 export const HTML_RENDER_PAGE_TOOLS: ReadonlySet<string> = new Set([
+  "follow_ups",
+  "follow_up_save",
   "t3_thread_list",
   "t3_thread_read",
   "t3_thread_search",
@@ -54,6 +61,9 @@ const PAGE_READ_CALLS: Readonly<Record<string, (args: Record<string, unknown>) =
   t3_pending_request: (args) => args.action === "list" || args.action === "read",
   t3_thread_configure: (args) => args.modelSelection === undefined,
 };
+
+/** Tools whose confirmation can let the render keep calling them without asking. */
+const REMEMBERABLE_PAGE_TOOLS: ReadonlySet<string> = new Set(["follow_up_save"]);
 
 const RATE_LIMIT_CALLS = 30;
 const RATE_LIMIT_WINDOW_MS = 60_000;
@@ -83,6 +93,11 @@ export class HtmlRenderBridge extends Context.Service<
       input: HtmlRenderCallToolInput,
       viewer: HtmlRenderViewer,
     ) => Effect.Effect<HtmlRenderCallToolResult, HtmlRenderRequestError>;
+    /** The source's data now and after each change, while the page keeps the subscription. */
+    readonly subscribe: (
+      input: HtmlRenderSubscribeInput,
+      viewer: HtmlRenderViewer,
+    ) => Stream.Stream<HtmlRenderSubscriptionEvent, HtmlRenderRequestError>;
   }
 >()("t3/htmlRender/HtmlRenderBridge") {}
 
@@ -103,6 +118,7 @@ const schemaProperties = (tool: McpToolDirectory.McpToolEntry["tool"]) => {
 const make = Effect.gen(function* () {
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const states = yield* HtmlRenderState.HtmlRenderState;
+  const sources = yield* HtmlRenderSources.HtmlRenderSources;
   const directory = yield* McpToolDirectory.McpToolDirectory;
   const environmentId = yield* (yield* ServerEnvironment.ServerEnvironment).getEnvironmentId;
   const recentCalls = new Map<string, ReadonlyArray<number>>();
@@ -154,31 +170,30 @@ const make = Effect.gen(function* () {
     return true;
   });
 
-  const callTool = Effect.fn("HtmlRenderBridge.callTool")(function* (
-    input: HtmlRenderCallToolInput,
-    viewer: HtmlRenderViewer,
+  const pageTool = Effect.fn("HtmlRenderBridge.pageTool")(function* (
+    threadId: ThreadId,
+    name: string,
   ) {
-    const shell = yield* ownedRender(input);
-    const entry = HTML_RENDER_PAGE_TOOLS.has(input.name)
-      ? Option.getOrUndefined(yield* directory.find(input.name))
+    const entry = HTML_RENDER_PAGE_TOOLS.has(name)
+      ? Option.getOrUndefined(yield* directory.find(name))
       : undefined;
-    if (entry === undefined) return yield* fail(input.threadId, "tool-not-allowed");
-    const readOnly = entry.readOnly || PAGE_READ_CALLS[input.name]?.(input.arguments) === true;
-    if (!readOnly && input.confirmed !== true) {
-      return {
-        _tag: "ConfirmationRequired",
-        title: entry.tool.title ?? entry.tool.annotations?.title ?? input.name,
-      } satisfies HtmlRenderCallToolResult;
-    }
-    if (!(yield* takeCall(`${input.threadId}\u0000${input.renderId}`))) {
-      return yield* fail(input.threadId, "rate-limited");
-    }
+    if (entry === undefined) return yield* fail(threadId, "tool-not-allowed");
+    return entry;
+  });
+
+  /** Runs a tool as the page, a client caller limited to the thread's modes. */
+  const runTool = Effect.fn("HtmlRenderBridge.runTool")(function* (
+    entry: McpToolDirectory.McpToolEntry,
+    shell: OrchestrationV2ThreadShell,
+    viewer: HtmlRenderViewer,
+    toolArgs: Record<string, unknown>,
+  ) {
     // Tools that default to the calling thread would otherwise ask for one: a page has none.
     const properties = schemaProperties(entry.tool);
     const args = {
-      ...("threadId" in properties ? { threadId: input.threadId } : {}),
+      ...("threadId" in properties ? { threadId: shell.id } : {}),
       ...("projectId" in properties ? { projectId: shell.projectId } : {}),
-      ...input.arguments,
+      ...toolArgs,
     };
     const invocation: McpInvocationContext.McpInvocationScope = {
       environmentId,
@@ -193,13 +208,23 @@ const make = Effect.gen(function* () {
         narrowedTo: { runtimeMode: shell.runtimeMode, interactionMode: shell.interactionMode },
       },
     };
-    const outcome = yield* entry
+    return yield* entry
       .handle(args)
       .pipe(
         Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
         Effect.provideService(McpSchema.McpRequestContext, PAGE_REQUEST_CONTEXT),
         Effect.result,
       );
+  });
+
+  /** The tool's structured result, or its text when it has none or failed. */
+  const completed = Effect.fn("HtmlRenderBridge.completed")(function* (
+    entry: McpToolDirectory.McpToolEntry,
+    shell: OrchestrationV2ThreadShell,
+    viewer: HtmlRenderViewer,
+    toolArgs: Record<string, unknown>,
+  ) {
+    const outcome = yield* runTool(entry, shell, viewer, toolArgs);
     if (outcome._tag === "Failure") {
       return outcome.failure._tag === "InvalidParams"
         ? ({
@@ -207,11 +232,11 @@ const make = Effect.gen(function* () {
             isError: true,
             value: outcome.failure.message,
           } satisfies HtmlRenderCallToolResult)
-        : yield* fail(input.threadId, "request-failed", outcome.failure);
+        : yield* fail(shell.id, "request-failed", outcome.failure);
     }
     const result = outcome.success;
     if (Predicate.isTagged(result, "InputRequired")) {
-      return yield* fail(input.threadId, "request-failed");
+      return yield* fail(shell.id, "request-failed");
     }
     return {
       _tag: "Completed",
@@ -223,7 +248,63 @@ const make = Effect.gen(function* () {
     } satisfies HtmlRenderCallToolResult;
   });
 
-  return HtmlRenderBridge.of({ getState, setState, callTool });
+  const callTool = Effect.fn("HtmlRenderBridge.callTool")(function* (
+    input: HtmlRenderCallToolInput,
+    viewer: HtmlRenderViewer,
+  ) {
+    const shell = yield* ownedRender(input);
+    const entry = yield* pageTool(input.threadId, input.name);
+    const readOnly = entry.readOnly || PAGE_READ_CALLS[input.name]?.(input.arguments) === true;
+    const grant = { threadId: input.threadId, renderId: input.renderId, toolName: input.name };
+    const canRemember = REMEMBERABLE_PAGE_TOOLS.has(input.name);
+    const stateFailed = (cause: unknown) => fail(input.threadId, "request-failed", cause);
+    if (!readOnly && input.confirmed !== true) {
+      return {
+        _tag: "ConfirmationRequired",
+        title: entry.tool.title ?? entry.tool.annotations?.title ?? input.name,
+        ...(canRemember
+          ? {
+              canRemember: true,
+              remembered: yield* states.granted(grant).pipe(Effect.mapError(stateFailed)),
+            }
+          : {}),
+      } satisfies HtmlRenderCallToolResult;
+    }
+    if (!(yield* takeCall(`${input.threadId}\u0000${input.renderId}`))) {
+      return yield* fail(input.threadId, "rate-limited");
+    }
+    if (!readOnly && canRemember && input.remember === true) {
+      yield* states.grant(grant).pipe(Effect.mapError(stateFailed));
+    }
+    return yield* completed(entry, shell, viewer, input.arguments);
+  });
+
+  const subscribe = (input: HtmlRenderSubscribeInput, viewer: HtmlRenderViewer) =>
+    Stream.unwrap(
+      Effect.gen(function* () {
+        const shell = yield* ownedRender(input);
+        // Sources read only through read-only tools, so they need no confirmation, and their
+        // reads, which changes pace, stay out of the page's rate limit.
+        const readTool = (name: string, args: Record<string, unknown>) =>
+          pageTool(input.threadId, name).pipe(
+            Effect.filterOrFail(
+              (entry) => entry.readOnly,
+              () => fail(input.threadId, "tool-not-allowed"),
+            ),
+            Effect.flatMap((entry) => completed(entry, shell, viewer, args)),
+            Effect.mapError((error) => error.message),
+            Effect.flatMap((result) =>
+              result.isError ? Effect.fail(String(result.value)) : Effect.succeed(result.value),
+            ),
+          );
+        return sources.follow(input.source, input.arguments, {
+          threadId: input.threadId,
+          readTool,
+        });
+      }),
+    );
+
+  return HtmlRenderBridge.of({ getState, setState, callTool, subscribe });
 });
 
 export const layer = Layer.effect(HtmlRenderBridge, make).pipe(

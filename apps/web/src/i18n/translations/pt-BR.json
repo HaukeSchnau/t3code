@@ -6263,6 +6263,8 @@
   "4333d220c55ba5e4": "Falha na consulta ao workspace.",
   "422c1671dfcfe474": "''{path}'' não existe.",
   "20194b81e50497ad": "Não foi possível carregar a pasta.",
+  "88f7cba9b4ed2c30": "Permitir que {page} execute {tool}?",
+  "2a64acfa9c126a20": "Sempre permitir esta página",
   "2636a9773f05e023": "Move follow-up",
   "9dd4c842930ed071": "Choose when this follow-up comes back.",
   "fd90424df6724cf2": "Back in",
