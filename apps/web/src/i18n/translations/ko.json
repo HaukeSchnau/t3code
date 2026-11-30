@@ -6245,7 +6245,7 @@
   "422c1671dfcfe474": "''{path}''이(가) 없습니다.",
   "20194b81e50497ad": "폴더를 불러올 수 없습니다.",
   "2636a9773f05e023": "Move follow-up",
-  "57903bf4e925d3ff": "Choose when this follow-up comes back to your inbox.",
+  "9dd4c842930ed071": "Choose when this follow-up comes back.",
   "fd90424df6724cf2": "Back in",
   "841162cadd857c26": "Move",
   "e05357a50398306a": "Thread",
@@ -12608,17 +12608,6 @@
   "27727bda79d97ffa": "폴더만 프로젝트로 추가할 수 있습니다",
   "eb9f51eb8bd8a43c": "파일을 첨부하려면 스레드에 끌어다 놓으세요.",
   "671a8b8ab44e83e2": "프로젝트를 추가하려면 폴더를 끌어다 놓으세요",
-  "560f12afb1d3a1da": "back now",
-  "19668f8462b9bf41": "back {duration}",
-  "a3e11bcfc6379b07": [
-    "Follow-up, back since",
-    " ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    }
-  ],
   "3134603052b8f460": ", 응답 필요",
   "18fc8976ddb6783d": ", 실패",
   "10ae251c9435642b": ", 완료",

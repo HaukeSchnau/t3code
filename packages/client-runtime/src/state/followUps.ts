@@ -144,8 +144,8 @@ export function groupFollowUps(followUps: ReadonlyArray<FollowUp>) {
   };
 }
 
-/** Open follow-ups whose date has come, newest return first: the ones the inbox shows. */
-export function returnedFollowUps(followUps: ReadonlyArray<FollowUp>): ReadonlyArray<FollowUp> {
+/** Open follow-ups whose date has come, newest return first. */
+function returnedFollowUps(followUps: ReadonlyArray<FollowUp>): ReadonlyArray<FollowUp> {
   return followUps
     .filter((followUp) => followUp.status === "open" && followUp.returnedAt !== null)
     .sort((left, right) => (right.returnedAt ?? "").localeCompare(left.returnedAt ?? ""));

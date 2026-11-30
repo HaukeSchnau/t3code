@@ -37,7 +37,7 @@ import {
 } from "./ui/dialog";
 
 type SnoozeChoice = { readonly snoozedUntil: string };
-/** The dialog's words, as `msg()` descriptors, for things other than threads that come back to the inbox. */
+/** The dialog's words, as `msg()` descriptors, for things other than threads that come back later. */
 interface CustomSnoozeCopy {
   readonly title: string;
   readonly description: string;

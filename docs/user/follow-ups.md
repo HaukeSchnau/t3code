@@ -17,7 +17,8 @@ on an environment you aren't connected to shows as a plain link.
   from. The follow-up shows that thread, and the agent closes it with its result when the work is
   done.
 - **Done** and **Drop** close it. **Later** moves its date.
-- A follow-up with a date comes back to your inbox, in the thread list, when the date arrives.
+- A follow-up with a date comes back under **Back now** at the top of the follow-ups page when
+  the date arrives. Follow-ups don't appear in the thread list.
 
 ## Write one yourself
 
