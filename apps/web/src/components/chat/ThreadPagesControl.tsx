@@ -20,6 +20,7 @@ import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Skeleton } from "../ui/skeleton";
 import { HtmlRenderPageDialog } from "./HtmlRenderPageDialog";
+import { requestHtmlRenderVersion } from "~/state/htmlRenderOpenRequest";
 
 const GROUPS = [
   { key: "asks", label: msg("Waiting for you") },
@@ -33,8 +34,8 @@ const GROUPS = [
  */
 export function ThreadPagesControl(props: {
   readonly threadRef: ScopedThreadRef;
-  /** Scrolls to the page; false when the loaded timeline does not hold it. */
-  readonly onRevealPage: (renderId: string) => boolean;
+  /** Scrolls to the page that shows this version; false when the loaded timeline holds none. */
+  readonly onRevealPage: (renderId: string, attachmentId: string) => boolean;
   readonly onSendMessage:
     | ((text: string, context: OrchestrationMessageContext) => Promise<void>)
     | undefined;
@@ -48,9 +49,19 @@ export function ThreadPagesControl(props: {
   const [dialog, setDialog] = useState<HtmlRenderPage | null>(null);
   if (count === null || count === 0) return null;
   const label = gt`${plural({ count }, { one: part`${{ count }} page`, other: part`${{ count }} pages` })}`;
+  // Opens the version the list shows: in the timeline's frame when it holds that version,
+  // else in the page dialog.
   const openPage = (page: HtmlRenderPage) => {
     setOpen(false);
-    if (props.onRevealPage(page.renderId)) return;
+    const version = {
+      ...threadRef,
+      renderId: page.renderId,
+      attachmentId: page.latestAttachmentId,
+    };
+    if (props.onRevealPage(page.renderId, page.latestAttachmentId)) {
+      requestHtmlRenderVersion(version, false);
+      return;
+    }
     setDialog(page);
   };
 

@@ -83,9 +83,7 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
   };
   const { uri, resource } = document;
   useMarkHtmlRenderSeenOnOpen(
-    params.htmlRender === "1" && htmlRenderBridge !== undefined && uri
-      ? { ...htmlRenderBridge, attachmentId: params.attachmentId }
-      : null,
+    params.htmlRender === "1" && htmlRenderBridge !== undefined && uri ? htmlRenderBridge : null,
   );
   // A file only the native viewer can show opens it as soon as the file resolves.
   if (nativeViewer === "pending" && uri) {

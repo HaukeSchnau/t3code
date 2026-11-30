@@ -9,6 +9,7 @@ import {
   MessageId,
   ProjectId,
   ProviderInstanceId,
+  ThreadAskId,
   ThreadId,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
@@ -159,7 +160,9 @@ vi.mock("./thread-outbox", async () => {
 });
 
 import * as Option from "effect/Option";
+import { askReplyMessage } from "@t3tools/shared/composerContextReferences";
 import { scopedThreadKey } from "../lib/scopedEntities";
+import { pendingAskReplies } from "./ask-replies";
 import { appAtomRegistry } from "./atom-registry";
 import { pendingThreadCreationOutcomesAtom } from "./pending-thread-creation";
 import { threadComposerErrorsAtom } from "./thread-composer-error";
@@ -289,6 +292,28 @@ describe("thread outbox attachment preparation", () => {
 });
 
 describe("thread outbox drain delivery cleanup", () => {
+  it.effect("watches a delivered reply bound to an ask for its stamp, and no other message", () =>
+    Effect.gen(function* () {
+      const bound = askReplyMessage(
+        { id: ThreadAskId.make("turn_end:run-1"), text: "Approve the release?" },
+        "Yes",
+      );
+      const plain = queuedMessage({ messageId: "plain-reply", text: "Go ahead" });
+      const reply = { ...queuedMessage({ messageId: "ask-reply", text: bound.text }), ...bound };
+      for (const message of [plain, reply]) {
+        yield* Effect.promise(() => harness.manager.enqueue(message));
+        yield* completeQueuedMessageDelivery(
+          message,
+          harness.manager.revisionOf(message.messageId),
+          7,
+        );
+      }
+      expect(pendingAskReplies.getSnapshot().map((entry) => entry.messageId)).toEqual([
+        "ask-reply",
+      ]);
+    }),
+  );
+
   it.effect(
     "drops an acknowledged row once the open thread catches up, so a reload cannot resurrect it",
     () =>

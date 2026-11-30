@@ -46,6 +46,8 @@ export class HtmlRenderHostRefusal extends Error {}
 /** A render shown in a thread; pages elsewhere only get `copy`. */
 export interface HtmlRenderBridgeTarget {
   readonly renderId: string;
+  /** The version shown, which each send names, so the server binds it to that version's ask. */
+  readonly attachmentId: string;
   readonly title: string;
   readonly send: (message: {
     readonly text: string;
@@ -95,7 +97,7 @@ export interface HtmlRenderHost {
 
 /** The text carries a reference to the record, so the agent and the chip both see the page. */
 function htmlRenderMessage(
-  render: Pick<HtmlRenderBridgeTarget, "renderId" | "title">,
+  render: Pick<HtmlRenderBridgeTarget, "renderId" | "attachmentId" | "title">,
   text: string,
   resolve: M,
 ): { readonly text: string; readonly context: OrchestrationMessageContext } {
@@ -107,6 +109,7 @@ function htmlRenderMessage(
     label: resolve(msg`From ${{ title: render.title }}`),
     renderId: render.renderId,
     title: render.title,
+    versionId: render.attachmentId,
   };
   return {
     text: `${formatComposerContextReference(record)} ${text}`,

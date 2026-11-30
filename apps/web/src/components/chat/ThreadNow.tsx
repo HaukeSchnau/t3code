@@ -13,6 +13,8 @@ export interface ThreadNowItem {
   readonly title: ReactNode;
   readonly description?: ReactNode;
   readonly actions?: ReactNode;
+  /** A row under the line, such as an ask's options. */
+  readonly children?: ReactNode;
 }
 
 /** Matches ThreadStatusLine, so every line at the end of the timeline reads as one family. */
@@ -42,10 +44,10 @@ function ThreadNowLine({
     measure();
     return observeResize(text, measure);
   });
-  return (
+  const line = (
     <div
       role={announce ? "alert" : undefined}
-      className={cn(lineClassName, "items-baseline")}
+      className={cn(lineClassName, "items-baseline", item.children ? "pb-1" : undefined)}
       data-thread-now-line="true"
     >
       <span aria-hidden className="flex size-3.5 shrink-0 self-center items-center justify-center">
@@ -66,6 +68,16 @@ function ThreadNowLine({
         <span className="ms-1.5 flex shrink-0 items-baseline gap-2.5">{item.actions}</span>
       ) : null}
     </div>
+  );
+  if (!item.children) return line;
+  return (
+    <>
+      {line}
+      {/* Starts under the title, past the icon. */}
+      <div className="mx-auto w-full min-w-0 max-w-(--chat-content-max-width) ps-6 pe-1 pb-2">
+        {item.children}
+      </div>
+    </>
   );
 }
 

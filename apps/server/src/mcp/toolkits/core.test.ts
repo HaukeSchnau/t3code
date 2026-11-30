@@ -22,7 +22,10 @@ import {
 } from "@t3tools/contracts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ThreadViewers from "../../orchestration-v2/ThreadViewers.ts";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Semaphore from "effect/Semaphore";
 import * as TestClock from "effect/testing/TestClock";
 import * as Layer from "effect/Layer";
 import * as HandoffTestkit from "../../peer/handoff/ThreadHandoff.testkit.ts";
@@ -240,6 +243,20 @@ interface HtmlToolkitRecord {
   readonly indexed: Array<
     Parameters<HtmlRenderIndex.HtmlRenderIndex["Service"]["recordPublished"]>[0]
   >;
+  /** How many versions the page index held when each command went out. */
+  readonly indexedAtDispatch?: Array<number>;
+  /** The orchestrator refuses each command. */
+  readonly refuseDispatch?: boolean;
+  /** Asks and index writes in the order they committed, by attachment id. */
+  readonly log?: Array<string>;
+  /** Each index write waits for the next gate here, while there is one. */
+  readonly indexGates?: Array<Deferred.Deferred<void>>;
+  /** Each ask command completes the next signal here, while there is one. */
+  readonly asked?: Array<Deferred.Deferred<void>>;
+  /** Completed when a writer waits for a page another writer holds. */
+  readonly contended?: Deferred.Deferred<void>;
+  /** Completed when an index write starts waiting for its gate. */
+  readonly indexing?: Deferred.Deferred<void>;
 }
 
 const makeLayerHtmlToolkit = (record: HtmlToolkitRecord = { dispatched: [], indexed: [] }) =>
@@ -247,7 +264,43 @@ const makeLayerHtmlToolkit = (record: HtmlToolkitRecord = { dispatched: [], inde
     Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
     Layer.provide(
       Layer.mock(HtmlRenderIndex.HtmlRenderIndex)({
-        recordPublished: (input) => Effect.sync(() => void record.indexed.push(input)),
+        recordPublished: (input) =>
+          Effect.gen(function* () {
+            const gate = record.indexGates?.shift();
+            if (gate !== undefined) {
+              if (record.indexing !== undefined)
+                yield* Deferred.succeed(record.indexing, undefined);
+              yield* Deferred.await(gate);
+            }
+            record.indexed.push(input);
+            record.log?.push(`index:${input.attachmentId}`);
+          }),
+        withPage: (() => {
+          const lock = Semaphore.makeUnsafe(1);
+          let held = false;
+          return (_renderId, effect) =>
+            Effect.suspend(() =>
+              (held && record.contended !== undefined
+                ? Deferred.succeed(record.contended, undefined)
+                : Effect.void
+              ).pipe(
+                Effect.andThen(
+                  lock.withPermit(
+                    Effect.sync(() => {
+                      held = true;
+                    }).pipe(
+                      Effect.andThen(effect),
+                      Effect.ensuring(
+                        Effect.sync(() => {
+                          held = false;
+                        }),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+        })(),
         // Only a first version this test showed is a page to update.
         isPage: ({ renderId }) =>
           Effect.succeed(
@@ -257,7 +310,7 @@ const makeLayerHtmlToolkit = (record: HtmlToolkitRecord = { dispatched: [], inde
           ),
       }),
     ),
-    Layer.provide(McpProviderSessions.layer),
+    Layer.provideMerge(McpProviderSessions.layer),
     Layer.provide(ThreadViewers.layer),
     Layer.provide(PreviewBrowser.layer),
     Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-html-render-" })),
@@ -280,10 +333,24 @@ const makeLayerHtmlToolkit = (record: HtmlToolkitRecord = { dispatched: [], inde
             interactionMode: "default",
           } as OrchestrationV2ThreadShell),
         dispatch: (command) =>
-          Effect.sync(() => {
-            record.dispatched.push(command);
-            return {} as OrchestratorV2DispatchResult;
-          }),
+          record.refuseDispatch === true
+            ? Effect.fail(
+                new OrchestratorDispatchError({
+                  commandId: command.commandId,
+                  commandType: command.type,
+                  cause: "refused",
+                }),
+              )
+            : Effect.gen(function* () {
+                record.dispatched.push(command);
+                record.indexedAtDispatch?.push(record.indexed.length);
+                if (command.type === "thread.ask.page-version") {
+                  record.log?.push(`ask:${command.attachmentId}`);
+                }
+                const signal = record.asked?.shift();
+                if (signal !== undefined) yield* Deferred.succeed(signal, undefined);
+                return {} as OrchestratorV2DispatchResult;
+              }),
       }),
     ),
   );
@@ -429,59 +496,140 @@ it.effect("indexes each version and keeps the title an update leaves out", () =>
   }).pipe(Effect.provide(makeLayerHtmlToolkit(record)));
 });
 
-it.effect(
-  "a page that asks raises its ask; an update replaces it, and an empty one ends it",
-  () => {
-    const record: HtmlToolkitRecord = { dispatched: [], indexed: [] };
-    return Effect.gen(function* () {
-      const shown = yield* callHtmlTool("html_render", {
-        html: "<p>Layouts</p>",
-        title: "Layouts",
-        height: 240,
-        ask: "  Pick one of\n3 layouts ",
-      });
-      const renderId = htmlRenderFromToolItem({
-        toolName: "t3-code.html_render",
-        output: shown.structuredContent,
-      })!.attachmentId;
-      yield* callHtmlTool("html_render_update", {
-        renderId,
-        html: "<p>2</p>",
-        ask: "x".repeat(130),
-      });
-      yield* callHtmlTool("html_render_update", { renderId, html: "<p>3</p>" });
-      // Leaving the ask out keeps it open.
-      expect(record.dispatched.map((command) => command.type)).toEqual([
-        "thread.ask.raise",
-        "thread.ask.raise",
-      ]);
-      yield* callHtmlTool("html_render_update", { renderId, html: "<p>4</p>", ask: " " });
-      // A new page with a blank ask asks nothing and has nothing to end.
-      yield* callHtmlTool("html_render", {
-        html: "<p>Chart</p>",
-        title: "Chart",
-        height: 240,
-        ask: "",
-      });
+it.effect("lists each version before it records the version's ask", () => {
+  const record: HtmlToolkitRecord = { dispatched: [], indexed: [], indexedAtDispatch: [] };
+  return Effect.gen(function* () {
+    const shown = yield* callHtmlTool("html_render", {
+      html: "<p>Release</p>",
+      title: "Release",
+      height: 240,
+      ask: "Approve the npm release?",
+    });
+    const renderId = htmlRenderFromToolItem({
+      toolName: "t3-code.html_render",
+      output: shown.structuredContent,
+    })!.attachmentId;
+    yield* callHtmlTool("html_render_update", { renderId, html: "<p>2</p>", ask: "" });
+    // Readers pair a version only with the line its ask recorded, so a version listed before its
+    // ask commits shows no decision until it does: each ask went out after its version's row.
+    expect(record.indexedAtDispatch).toEqual([1, 2]);
+    expect(record.indexed.map((page) => page.renderId)).toEqual([undefined, renderId]);
+  }).pipe(Effect.provide(makeLayerHtmlToolkit(record)));
+});
 
-      expect(record.dispatched).toEqual([
-        expect.objectContaining({
-          type: "thread.ask.raise",
-          threadId,
-          askId: `page:${renderId}`,
-          source: { type: "page", renderId, runId: RunId.make("mcp-core-run") },
-          text: "Pick one of 3 layouts",
-        }),
-        expect.objectContaining({
-          type: "thread.ask.raise",
-          source: { type: "page", renderId, runId: RunId.make("mcp-core-run") },
-          text: `${"x".repeat(119)}…`,
-        }),
-        expect.objectContaining({ type: "thread.ask.withdraw", threadId, renderId }),
-      ]);
-    }).pipe(Effect.provide(makeLayerHtmlToolkit(record)));
-  },
-);
+it.effect("records each version's ask as the tool call passed it, whatever the provider", () => {
+  // OpenCode's code mode wraps the call in code, but the code calls this tool with the same
+  // arguments, so the handler reads `ask` from the call itself.
+  const record: HtmlToolkitRecord = { dispatched: [], indexed: [] };
+  return Effect.gen(function* () {
+    const shown = yield* callHtmlTool("html_render", {
+      html: "<p>Layouts</p>",
+      title: "Layouts",
+      height: 240,
+      ask: "  Pick one of\n3 layouts ",
+    });
+    const renderId = htmlRenderFromToolItem({
+      toolName: "t3-code.html_render",
+      output: shown.structuredContent,
+    })!.attachmentId;
+    yield* callHtmlTool("html_render_update", {
+      renderId,
+      html: "<p>2</p>",
+      ask: "x".repeat(130),
+    });
+    // Leaving the ask out keeps it; a blank one withdraws it.
+    yield* callHtmlTool("html_render_update", { renderId, html: "<p>3</p>" });
+    yield* callHtmlTool("html_render_update", { renderId, html: "<p>4</p>", ask: " " });
+
+    const run = { runId: RunId.make("mcp-core-run") };
+    expect(record.dispatched).toEqual([
+      expect.objectContaining({
+        type: "thread.ask.page-version",
+        threadId,
+        renderId,
+        attachmentId: renderId,
+        ask: "Pick one of 3 layouts",
+        ...run,
+      }),
+      expect.objectContaining({ renderId, ask: `${"x".repeat(119)}…`, ...run }),
+      expect.not.objectContaining({ ask: expect.anything() }),
+      expect.objectContaining({ renderId, ask: "" }),
+    ]);
+    expect(record.dispatched.map((command) => command.type)).toEqual(
+      Array(4).fill("thread.ask.page-version"),
+    );
+  }).pipe(Effect.provide(makeLayerHtmlToolkit(record)));
+});
+
+it.effect("returns an error when a version's ask could not be recorded", () => {
+  // The listed version shows no decision (readers pair only what its ask recorded); the agent
+  // gets the error and publishes again, and no provider recovers the failed call's page.
+  const record: HtmlToolkitRecord = { dispatched: [], indexed: [], refuseDispatch: true };
+  return Effect.gen(function* () {
+    const page = { html: "<p>Release</p>", title: "Release", height: 240 };
+    const result = yield* callHtmlTool("html_render", { ...page, ask: "Approve the release?" });
+    expect(result.isError).toBe(true);
+    expect(
+      htmlRenderFromToolItem({ toolName: "t3-code.html_render", output: result.content }),
+    ).toBeUndefined();
+    expect(record.indexed).toHaveLength(1);
+    const sessions = yield* McpProviderSessions.McpProviderSessions;
+    expect(yield* sessions.takeHtmlRender(threadId, page)).toBeUndefined();
+  }).pipe(Effect.provide(makeLayerHtmlToolkit(record)));
+});
+
+it.effect("commits each version's index row and ask in turn, under the page's lock", () => {
+  // S55: one update's index write waits while another update of the same page arrives.
+  const gate = Deferred.makeUnsafe<void>();
+  const indexing = Deferred.makeUnsafe<void>();
+  const askedC = Deferred.makeUnsafe<void>();
+  const contended = Deferred.makeUnsafe<void>();
+  const record: HtmlToolkitRecord = {
+    dispatched: [],
+    indexed: [],
+    log: [],
+    indexGates: [],
+    asked: [],
+    contended,
+    indexing,
+  };
+  const versionOf = (result: { readonly structuredContent?: unknown }) =>
+    htmlRenderUpdateFromToolItem({
+      toolName: "t3-code.html_render_update",
+      output: result.structuredContent,
+    })!.attachmentId;
+  return Effect.gen(function* () {
+    const shown = yield* callHtmlTool("html_render", {
+      html: "<p>A</p>",
+      title: "Choices",
+      height: 240,
+      ask: "Pick A?",
+    });
+    const renderId = htmlRenderFromToolItem({
+      toolName: "t3-code.html_render",
+      output: shown.structuredContent,
+    })!.attachmentId;
+    record.log!.length = 0;
+    record.indexGates!.push(gate);
+    const first = yield* Effect.forkChild(
+      callHtmlTool("html_render_update", { renderId, html: "<p>B</p>", ask: "Pick B?" }),
+    );
+    yield* Deferred.await(indexing);
+    // B's ask waits behind its index write, so the next ask to go out is C's, or B's once B
+    // finishes.
+    record.asked!.push(askedC);
+    const second = yield* Effect.forkChild(
+      callHtmlTool("html_render_update", { renderId, html: "<p>C</p>", ask: "Pick C?" }),
+    );
+    // The second update either waits for the page or, unlocked, commits its version now.
+    yield* Effect.race(Deferred.await(contended), Deferred.await(askedC));
+    yield* Deferred.succeed(gate, undefined);
+    const b = versionOf(yield* Fiber.join(first));
+    const c = versionOf(yield* Fiber.join(second));
+
+    expect(record.log).toEqual([`index:${b}`, `ask:${b}`, `index:${c}`, `ask:${c}`]);
+  }).pipe(Effect.provide(makeLayerHtmlToolkit(record)));
+});
 
 it.effect("captures send_to_user results for providers that drop MCP outputs", () =>
   Effect.gen(function* () {

@@ -75,7 +75,7 @@ interface ChatHeaderProps {
   onOpenProjectSettings?: (() => void) | undefined;
   onFindInThread?: ((threadRef: ScopedThreadRef) => void) | undefined;
   /** Scrolls to a page; false when the loaded timeline does not hold it. */
-  onRevealPage?: ((renderId: string) => boolean) | undefined;
+  onRevealPage?: ((renderId: string, attachmentId: string) => boolean) | undefined;
   onSendPageMessage?:
     | ((text: string, context: OrchestrationMessageContext) => Promise<void>)
     | undefined;

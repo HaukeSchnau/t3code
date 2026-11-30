@@ -45,6 +45,7 @@ import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { Button } from "../components/ui/button";
 import { StandalonePage, StandalonePageHeader } from "../components/ui/standalone-page";
 import { SharedTooltipProvider } from "../components/ui/shared-tooltip";
+import { AskReplyNotices } from "../components/needsYou/AskReplyNotices";
 import { AnchoredToastProvider, ToastProvider } from "../components/ui/toast";
 import { isElectron } from "../env";
 import { DictationKeyCoordinator } from "../components/desktop/DictationKeyCoordinator";
@@ -174,6 +175,7 @@ function RootRouteView() {
             thread, panel or message pay for tooltips nobody hovers. */}
         <SharedTooltipProvider>
           <RootRouteBranch />
+          <AskReplyNotices />
         </SharedTooltipProvider>
       </AnchoredToastProvider>
     </ToastProvider>

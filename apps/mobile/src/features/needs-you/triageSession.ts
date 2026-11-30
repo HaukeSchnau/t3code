@@ -1,6 +1,7 @@
 import {
   makeNeedsYouDraftStore,
   needsYouDeckKey,
+  type NeedsYouDraftAsk,
 } from "@t3tools/client-runtime/state/needs-you-triage";
 import {
   CommandId,
@@ -9,6 +10,7 @@ import {
   type OrchestrationMessageContext,
   type ThreadId,
 } from "@t3tools/contracts";
+import { askReplyMessage } from "@t3tools/shared/composerContextReferences";
 
 import { uuidv4 } from "../../lib/uuid";
 import { appAtomRegistry } from "../../state/atom-registry";
@@ -28,23 +30,18 @@ interface TriageThread {
   readonly threadId: ThreadId;
 }
 
-/**
- * A reply is a user message, which ends every open ask of the thread. It is on its way until
- * the outbox delivers or drops it.
- */
-export async function queueTriageMessage(
+/** Queues a message in the thread's outbox, where it waits until delivered or dropped. */
+async function queueTriageMessage(
   target: TriageThread,
-  text: string,
-  context?: OrchestrationMessageContext,
+  message: { readonly text: string; readonly context: OrchestrationMessageContext },
 ) {
-  const messageId = MessageId.make(uuidv4());
   await enqueueThreadOutboxMessage({
     environmentId: target.environmentId,
     threadId: target.threadId,
-    messageId,
+    messageId: MessageId.make(uuidv4()),
     commandId: CommandId.make(uuidv4()),
-    text,
-    ...(context === undefined ? {} : { context }),
+    text: message.text,
+    context: message.context,
     attachments: [],
     dispatchMode: "queue",
     createdAt: new Date().toISOString(),
@@ -52,9 +49,20 @@ export async function queueTriageMessage(
   return true;
 }
 
-/** The sends of a page on a triage card, also expanded full screen, one at a time with the card's. */
+/**
+ * Replies to one ask, the only way a typed reply or an option goes out from triage: the message
+ * names the ask, so it answers that ask alone.
+ */
+export function replyToAsk(target: TriageThread, ask: NeedsYouDraftAsk, text: string) {
+  return queueTriageMessage(target, askReplyMessage(ask, text));
+}
+
+/**
+ * The sends of a page on a triage card, also expanded full screen, one at a time with the card's.
+ * Each names the version shown, and the server binds it to the ask that version raised.
+ */
 export function triagePageSend(target: TriageThread) {
   const key = needsYouDeckKey({ environmentId: target.environmentId, id: target.threadId });
-  return (message: { readonly text: string; readonly context: OrchestrationMessageContext }) =>
-    triageDrafts.sendFromPage(key, () => queueTriageMessage(target, message.text, message.context));
+  return (sent: { readonly text: string; readonly context: OrchestrationMessageContext }) =>
+    triageDrafts.sendFromPage(key, () => queueTriageMessage(target, sent));
 }

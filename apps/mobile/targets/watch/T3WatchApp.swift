@@ -80,21 +80,43 @@ final class WatchAppDelegate: NSObject, WKApplicationDelegate, UNUserNotificatio
       let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
       guard !trimmed.isEmpty else { return }
       // The notification's id is the reply id, matching what the phone would have used.
-      _ = try? await PhoneLink.shared.sendReply(
+      let outcome = try? await PhoneLink.shared.sendReply(
         to: thread,
         replyId: response.notification.request.identifier,
-        text: trimmed
+        text: trimmed,
+        askId: info["askId"] as? String,
+        askText: info["askText"] as? String
       )
+      if outcome == .answeredOlderAsk { await Self.noteOlderAsk(info) }
     case "AGENT_RETRY":
       guard
         let replyId = info["replyId"] as? String,
         let text = info["replyText"] as? String
       else { return }
-      _ = try? await PhoneLink.shared.sendReply(to: thread, replyId: replyId, text: text)
+      let outcome = try? await PhoneLink.shared.sendReply(
+        to: thread,
+        replyId: replyId,
+        text: text,
+        askId: info["askId"] as? String,
+        askText: info["askText"] as? String
+      )
+      if outcome == .answeredOlderAsk { await Self.noteOlderAsk(info) }
     case UNNotificationDefaultActionIdentifier:
       await MainActor.run { AppModel.shared.open(thread) }
     default:
       break
     }
+  }
+
+  /// The reply went out as the answer to an ask that had already ended; the agent was told so.
+  private static func noteOlderAsk(_ info: [AnyHashable: Any]) async {
+    let content = UNMutableNotificationContent()
+    content.title = "Sent as the answer to an older ask"
+    content.body =
+      "That ask had already ended. The agent is told your reply answers it, not what it waits on now."
+    content.userInfo = info
+    try? await UNUserNotificationCenter.current().add(
+      UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
+    )
   }
 }

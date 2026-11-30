@@ -21,6 +21,8 @@ export interface HtmlRenderPageBridge {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly renderId: string;
+  /** The version shown, which each send names (`HtmlRenderBridgeTarget.attachmentId`). */
+  readonly version: string;
   readonly title: string;
   /** Undefined where this view cannot send, such as a held timeline. */
   readonly onSendMessage:
@@ -65,6 +67,7 @@ export function useHtmlRenderHost(
       bridge: bridged
         ? {
             renderId: live().renderId,
+            attachmentId: live().version,
             title: live().title,
             send: async (message) => {
               const send = live().onSendMessage;

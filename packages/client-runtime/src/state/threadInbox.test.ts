@@ -435,7 +435,7 @@ describe("threadNeedsYou", () => {
     [
       "the oldest ask",
       { ...none, openAsks: asks },
-      { kind: "turn_end", text: "Ask turn", since: "2026-06-01T00:03:00.000Z" },
+      { kind: "turn_end", text: "Ask turn", since: "2026-06-01T00:03:00.000Z", ask: asks[1] },
     ],
   ] as const)("reports %s", (_, shell, need) => {
     expect(threadNeedsYou(shell)).toEqual(need);

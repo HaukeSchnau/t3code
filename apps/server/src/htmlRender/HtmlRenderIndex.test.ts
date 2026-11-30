@@ -157,6 +157,67 @@ it.effect("lists newest first in pages, and a new version moves forward unseen",
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("lists a page's ask only beside the version that recorded its line", () =>
+  Effect.gen(function* () {
+    const { orchestrator, index } = yield* setup;
+    const version = (attachmentId: string, ask?: string) =>
+      orchestrator.dispatch({
+        type: "thread.ask.page-version",
+        commandId: CommandId.make(`version:${attachmentId}`),
+        threadId: threadA,
+        renderId: "a1",
+        attachmentId,
+        ...(ask === undefined ? {} : { ask }),
+      });
+    const shown = Effect.map(index.list({ threadId: threadA, filter: "all" }), ({ pages }) =>
+      pages.map((page) => [page.latestAttachmentId, page.ask?.text ?? null]),
+    );
+    const asking = Effect.map(index.list({ filter: "asks" }), ({ pages }) =>
+      pages.map((page) => page.latestAttachmentId),
+    );
+    yield* publish(index, { threadId: threadA, attachmentId: "a1", title: "Release" });
+    yield* version("a1", "Approve A?");
+    assert.deepEqual(yield* shown, [["a1", "Approve A?"]]);
+
+    // v2 recorded "Approve B?" while the list still has v1: v1 never shows B.
+    yield* version("a2", "Approve B?");
+    assert.deepEqual(yield* shown, [["a1", null]]);
+    assert.deepEqual(yield* asking, []);
+    yield* publish(index, {
+      threadId: threadA,
+      attachmentId: "a2",
+      renderId: "a1",
+      title: undefined,
+    });
+    assert.deepEqual(yield* shown, [["a2", "Approve B?"]]);
+    assert.deepEqual(yield* asking, ["a2"]);
+
+    // v3 is listed before its ask is recorded (or its ask failed): it shows no decision.
+    yield* publish(index, {
+      threadId: threadA,
+      attachmentId: "a3",
+      renderId: "a1",
+      title: undefined,
+    });
+    assert.deepEqual(yield* shown, [["a3", null]]);
+
+    // A page asked before versions were recorded pairs with no version.
+    yield* publish(index, { threadId: threadB, attachmentId: "b1", title: "Chart" });
+    yield* orchestrator.dispatch({
+      type: "thread.ask.raise",
+      commandId: CommandId.make("raise:b1"),
+      threadId: threadB,
+      askId: ThreadAskId.make("page:b1"),
+      source: { type: "page", renderId: "b1" },
+      text: "Approve the chart?",
+    });
+    assert.deepEqual(
+      (yield* index.list({ threadId: threadB, filter: "all" })).pages.map((page) => page.ask),
+      [null],
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("lists pages that ask, a thread's own first, and leaves deleted threads out", () =>
   Effect.gen(function* () {
     const { orchestrator, index } = yield* setup;
@@ -164,12 +225,12 @@ it.effect("lists pages that ask, a thread's own first, and leaves deleted thread
     yield* publish(index, { threadId: threadB, attachmentId: "b1", title: "Chart" });
     yield* publish(index, { threadId: threadA, attachmentId: "c1", title: "Icons" });
     yield* orchestrator.dispatch({
-      type: "thread.ask.raise",
-      commandId: CommandId.make("raise:a1"),
+      type: "thread.ask.page-version",
+      commandId: CommandId.make("version:a1"),
       threadId: threadA,
-      askId: ThreadAskId.make("page:a1"),
-      source: { type: "page", renderId: "a1" },
-      text: "Pick one of 3 layouts",
+      renderId: "a1",
+      attachmentId: "a1",
+      ask: "Pick one of 3 layouts",
     });
 
     // The list of every thread walks the newest-first index instead of sorting all pages.

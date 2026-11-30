@@ -1,5 +1,6 @@
 import type { ComposerContextRecord, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import {
+  askReplyChipLabel,
   composerChipSizeSuffix,
   contextChipIcon,
   contextChipPresentation,
@@ -43,7 +44,11 @@ export function enrichedContextLinkPresentation(
   return {
     ...(presentation.accent ? { accent: presentation.accent } : {}),
     icon: contextChipIcon(presentation, contextRecordFileName(record)),
-    ...(record && size ? { label: `${record.label} · ${size}` } : {}),
+    ...(record?.kind === "ask" && "askId" in record
+      ? { label: askReplyChipLabel(record, resolve) }
+      : record && size
+        ? { label: `${record.label} · ${size}` }
+        : {}),
   };
 }
 

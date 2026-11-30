@@ -10,7 +10,11 @@ import type * as Duration from "effect/Duration";
 import type * as Effect from "effect/Effect";
 
 import type { TextGenerationPolicy } from "./textGenerationPolicy.ts";
-import type { ChangeProducer, ThreadTitleForkSource } from "./textGenerationPrompts.ts";
+import type {
+  ChangeProducer,
+  ThreadTitleForkSource,
+  TurnEndOpenAsk,
+} from "./textGenerationPrompts.ts";
 
 export interface CommitMessageGenerationInput {
   cwd: string;
@@ -90,6 +94,8 @@ export interface TurnEndAskGenerationInput {
   finalMessage: string;
   /** The user's latest message, for context. */
   userMessage?: string | undefined;
+  /** Asks already open on this thread and the threads of its orchestration. */
+  openAsks?: ReadonlyArray<TurnEndOpenAsk> | undefined;
   modelSelection: ModelSelection;
   projectId?: ProjectId | null | undefined;
 }
@@ -97,8 +103,14 @@ export interface TurnEndAskGenerationInput {
 export interface TurnEndAskGenerationResult {
   /** The agent cannot or will not continue without the user. */
   waitsOnUser: boolean;
+  /** One of the open asks in the input already asks the user for this. */
+  alreadyAsked: boolean;
   /** One line for the user, phrased as what they must decide or do; empty when not waiting. */
   ask: string;
+  /** The choices the decision offers; empty when it offers none. */
+  options: ReadonlyArray<string>;
+  /** One line of why, for someone who has not read the thread; empty when not waiting. */
+  why: string;
 }
 
 export interface ReviewGuideStackLayer {

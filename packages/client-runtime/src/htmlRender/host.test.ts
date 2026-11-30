@@ -40,6 +40,7 @@ function setup(
     bridge: bridge
       ? {
           renderId: "thread-1-0f6b2b4e-html",
+          attachmentId: "thread-1-0f6b2b4e-html-v2",
           title: "Quiz",
           send: async (message) => {
             sent.push(message);
@@ -114,8 +115,13 @@ describe("makeHtmlRenderHost", () => {
     expect(message?.text).toMatch(
       /^\[From Quiz\]\(t3-context:\/\/v1\/html-render\/[^)]+\) Answer B$/,
     );
+    // It names the version shown, so the server binds it to the ask that version raised.
     expect(message?.context.records).toEqual([
-      expect.objectContaining({ kind: "html-render", renderId: "thread-1-0f6b2b4e-html" }),
+      expect.objectContaining({
+        kind: "html-render",
+        renderId: "thread-1-0f6b2b4e-html",
+        versionId: "thread-1-0f6b2b4e-html-v2",
+      }),
     ]);
     expect(await response("first")).toMatchObject({ result: null });
     expect(await response("second")).toMatchObject({ error: { code: -32000 } });

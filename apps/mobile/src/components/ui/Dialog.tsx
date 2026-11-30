@@ -10,6 +10,11 @@ export function alert(...args: Parameters<typeof Alert.alert>): void {
   Alert.alert(...args);
 }
 
+/** iOS presents each alert after the one on screen, so nothing waits here. */
+export function whenIdle(run: () => void): void {
+  run();
+}
+
 export function confirm(request: ConfirmDialogRequest): void {
   Alert.alert(request.title, request.message, [
     { text: request.cancelText ?? m(msg("Cancel")), style: "cancel", onPress: request.onCancel },

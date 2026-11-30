@@ -25,6 +25,7 @@ import {
   type ProviderDriverKind,
   type ScopedThreadRef,
   type ThreadAskId,
+  type ThreadOpenAsk,
   type ThreadId,
   ProviderInteractionMode,
   RuntimeMode,
@@ -84,8 +85,11 @@ import {
   runStopNowItem,
 } from "./ThreadActivityBanners";
 import type { TimelineEntry } from "../../session-logic";
-import { requestHtmlRenderOpen } from "../../state/htmlRenderOpenRequest";
+import { requestHtmlRenderVersion } from "../../state/htmlRenderOpenRequest";
+import { askPageVersion } from "./htmlRenderVersionTarget";
 import { useForceStopThread } from "./useForceStopThread";
+import { failAskOption, startAskOption } from "../needsYou/askOptionOnce";
+import { replyToAsk } from "../needsYou/askReply";
 import { useAtomValue } from "@effect/atom-react";
 import type { RunStopPresentation } from "@t3tools/client-runtime/state/thread-execution";
 import { Atom } from "effect/reactivity";
@@ -134,7 +138,7 @@ interface ThreadLifecycleInput {
   /** The loaded timeline, where a page ask finds its page. */
   readonly timelineEntries: ReadonlyArray<TimelineEntry>;
   /** Scrolls the timeline to a page; false when the loaded timeline does not hold it. */
-  readonly revealHtmlRender: (renderId: string) => boolean;
+  readonly revealHtmlRender: (renderId: string, attachmentId: string) => boolean;
   readonly activePendingApproval: PendingThreadRequests["activePendingApproval"];
   readonly activePendingUserInput: PendingThreadRequests["activePendingUserInput"];
   readonly localCheckoutBranchMismatch: {
@@ -736,19 +740,11 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
       );
     };
   const openAsk = threadAwaitingUser ? undefined : activeThreadShell?.openAsks?.[0];
-  const askPageTitle = (() => {
-    if (openAsk?.source.type !== "page") return null;
-    const { renderId } = openAsk.source;
-    const page = timelineEntries.find(
-      (entry) => entry.kind === "html-render" && entry.htmlRender.attachmentId === renderId,
-    );
-    return page?.kind === "html-render"
-      ? (page.versions.at(-1)?.htmlRender.title ?? page.htmlRender.title)
-      : null;
-  })();
-  const openAskPage = (renderId: string) => {
-    if (activeThreadRef === null || !revealHtmlRender(renderId)) return;
-    requestHtmlRenderOpen({ ...activeThreadRef, renderId });
+  // The ask's line shows and opens only the version paired with its current line.
+  const askPage = openAsk === undefined ? null : askPageVersion(openAsk, timelineEntries);
+  const showAskPage = (renderId: string, attachmentId: string, open: boolean) => {
+    if (activeThreadRef === null || !revealHtmlRender(renderId, attachmentId)) return;
+    requestHtmlRenderVersion({ ...activeThreadRef, renderId, attachmentId }, open);
   };
   const dismissAsk = (askId: ThreadAskId) => {
     if (activeThreadRef === null) return;
@@ -756,17 +752,37 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
       toastThreadActionFailure("Failed to end the ask"),
     );
   };
+  // The asks whose option went out, so a double click sends one reply and the options wait.
+  const [answering, setAnswering] = useState<ReadonlySet<ThreadAskId>>(() => new Set());
+  const answerAsk = (ask: ThreadOpenAsk, option: string) => {
+    if (activeThreadRef === null || !activeThreadShell) return;
+    const next = startAskOption(answering, ask.id);
+    if (next === null) return;
+    setAnswering(next);
+    replyToAsk(activeThreadRef, activeThreadShell, ask, option).catch((error: unknown) => {
+      setAnswering((current) => failAskOption(current, ask.id));
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: m(msg("Could not send the reply")),
+          description: thrownErrorMessage(error, m) ?? m(msg("An error occurred.")),
+        }),
+      );
+    });
+  };
   const askNow =
     openAsk === undefined
       ? null
       : askNowItem(
           {
             ask: openAsk,
-            pageTitle: askPageTitle,
+            page: askPage,
             canOperate: canOperateThread,
-            onOpenPage: openAskPage,
-            onJumpToPage: (renderId) => void revealHtmlRender(renderId),
+            onOpenPage: (renderId, attachmentId) => showAskPage(renderId, attachmentId, true),
+            onJumpToPage: (renderId, attachmentId) => showAskPage(renderId, attachmentId, false),
             onDismiss: dismissAsk,
+            onAnswer: answerAsk,
+            answering: answering.has(openAsk.id),
           },
           messages,
         );

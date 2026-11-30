@@ -1,6 +1,7 @@
 // Fork: notification replies and the Apple Watch. See patches/notification-replies.md and
 // patches/apple-watch.md.
 import {
+  AskReplyContextRecord,
   CommandId,
   MessageId,
   type OrchestrationV2ThreadShell,
@@ -8,10 +9,12 @@ import {
   type ThreadGlance,
   type ThreadGlanceList,
   type ThreadGlanceRow,
+  type ThreadAskId,
   ThreadId,
   type ThreadReplyResult,
 } from "@t3tools/contracts";
 import { projectThreadAwarenessV2 } from "@t3tools/shared/agentAwareness";
+import { askReplyMessage } from "@t3tools/shared/composerContextReferences";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -66,6 +69,9 @@ export class ThreadControl extends Context.Service<
       readonly threadId: ThreadId;
       readonly replyId: string;
       readonly text: string;
+      /** The ask whose notification the reply came from, and the decision it showed. */
+      readonly askId?: ThreadAskId | undefined;
+      readonly askText?: string | undefined;
     }) => Effect.Effect<ThreadReplyResult, DispatchError>;
     /** Stops the thread the way the app's Stop button does. */
     readonly stop: (threadId: ThreadId) => Effect.Effect<void, DispatchError>;
@@ -104,6 +110,10 @@ function phaseRank(phase: Phase): number {
       return 3;
   }
 }
+
+/** What a bound reply quotes when neither the thread nor the notification has the decision. */
+const UNKNOWN_ASK_TEXT = "An earlier ask";
+const isAskReply = Schema.is(AskReplyContextRecord);
 
 /** Retries of one reply share these ids, which makes them idempotent. */
 const threadReplyCommandId = (replyId: string) => CommandId.make(`thread-reply:${replyId}`);
@@ -167,51 +177,89 @@ const make = Effect.gen(function* () {
     return text === undefined ? undefined : glanceExcerpt(text);
   });
 
+  // How the committed reply's ask stood when it arrived, as the orchestrator stamped it, so a
+  // first response and a retry report the same thing.
+  const repliedToOlderAsk = Effect.fn("ThreadControl.repliedToOlderAsk")(function* (
+    threadId: ThreadId,
+    messageId: MessageId,
+  ) {
+    const message = (yield* threads.getMessagesById(threadId, [messageId])).get(messageId);
+    return (message?.context?.records ?? []).some(
+      (record) => isAskReply(record) && record.status !== undefined && record.status !== "open",
+    );
+  });
+  const sent = (outcome: "sent" | "already_delivered", olderAsk: boolean) =>
+    olderAsk ? ({ outcome, olderAsk: true } as const) : ({ outcome } as const);
+
   const reply: ThreadControl["Service"]["reply"] = Effect.fn("ThreadControl.reply")(
     function* (input) {
       const commandId = threadReplyCommandId(input.replyId);
+      const messageId = threadReplyMessageId(input.replyId);
       // A retry after a lost response finds the first attempt's receipt. This check comes first
       // because the answered question is gone by now, so planning again would decide differently.
       const receipt = yield* receipts.getByCommandId(commandId);
       if (Option.isSome(receipt)) {
-        if (receipt.value.status === "accepted") return { outcome: "already_delivered" } as const;
+        if (receipt.value.status === "accepted") {
+          return sent("already_delivered", yield* repliedToOlderAsk(input.threadId, messageId));
+        }
         return yield* new ThreadControlReplyRejectedError({ threadId: input.threadId, commandId });
       }
 
       const shell = yield* readShell(input.threadId);
-      const pending = yield* pendingReplyTarget(shell);
-      if (pending.kind === "approval") {
-        return { outcome: "rejected", reason: "approval_pending" } as const;
-      }
-      if (pending.kind === "needs_client") {
-        return { outcome: "rejected", reason: "question_needs_client" } as const;
-      }
-      if (pending.kind === "question") {
-        const answer = matchUserInputAnswer(pending.question, input.text);
-        if (answer === null) return { outcome: "rejected", reason: "no_matching_option" } as const;
-        yield* threads.dispatch({
-          type: "runtime-request.respond",
-          commandId,
-          threadId: shell.id,
-          requestId: pending.requestId,
-          answers: { [pending.question.id]: answer },
-        });
-        return { outcome: "answered" } as const;
+      // A reply from an ask's notification answers that ask, never a question or approval that
+      // came up since. Older apps send no ask, and their replies are routed as before.
+      if (input.askId === undefined) {
+        const pending = yield* pendingReplyTarget(shell);
+        if (pending.kind === "approval") {
+          return { outcome: "rejected", reason: "approval_pending" } as const;
+        }
+        if (pending.kind === "needs_client") {
+          return { outcome: "rejected", reason: "question_needs_client" } as const;
+        }
+        if (pending.kind === "question") {
+          const answer = matchUserInputAnswer(pending.question, input.text);
+          if (answer === null) {
+            return { outcome: "rejected", reason: "no_matching_option" } as const;
+          }
+          yield* threads.dispatch({
+            type: "runtime-request.respond",
+            commandId,
+            threadId: shell.id,
+            requestId: pending.requestId,
+            answers: { [pending.question.id]: answer },
+          });
+          return { outcome: "answered" } as const;
+        }
       }
 
+      // The record quotes the decision the notification showed, so a reply to a page's ask whose
+      // line changed since answers the earlier decision; older apps send no line.
+      const asked =
+        input.askId === undefined
+          ? undefined
+          : (yield* threads.getThreadRecords(shell.id, [])).thread.asks?.find(
+              (candidate) => candidate.id === input.askId,
+            );
+      const message =
+        input.askId === undefined
+          ? { text: input.text }
+          : askReplyMessage(
+              { id: input.askId, text: input.askText ?? asked?.text ?? UNKNOWN_ASK_TEXT },
+              input.text,
+            );
       // Queues behind a running turn, or starts one when the thread is idle.
       yield* threads.dispatch({
         type: "message.dispatch",
         commandId,
         threadId: shell.id,
-        messageId: threadReplyMessageId(input.replyId),
-        text: input.text,
+        messageId,
+        ...message,
         attachments: [],
         dispatchMode: { type: "queue_after_active" },
         createdBy: "user",
         creationSource: "mobile",
       });
-      return { outcome: "sent" } as const;
+      return sent("sent", yield* repliedToOlderAsk(shell.id, messageId));
     },
   );
 
