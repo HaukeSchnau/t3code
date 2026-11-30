@@ -13005,6 +13005,8 @@
   "94085cbbb38a0351": "Сделать панель шире",
   "d80ba0b64baf79e6": "Сделать панель уже",
   "8451b629b604f32b": ["Ширина ", ["width"], " pt"],
+  "63e28287901d9efd": ["Оповещения с ", ["machine"], " остановились"],
+  "517fc0362e52e3a8": ["С ", ["time"], " оттуда не приходят оповещения."],
   "2a1adc374948a52f": "Nothing needs you",
   "b0a08d2c548e5ce4": "Threads that wait for an answer, a decision or a review show up here.",
   "21d055a4d529205f": ["waiting ", ["time"]],

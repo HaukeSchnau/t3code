@@ -62,6 +62,14 @@ export interface EventStoreV2Shape {
     readonly eventType?: OrchestrationV2DomainEvent["type"];
     readonly limit?: number;
   }) => Stream.Stream<OrchestrationV2StoredEvent, EventStoreV2Error>;
+  /** Fork (patches/needs-you.md): `read` that hands back rows it cannot decode. */
+  readonly readOrUnreadable: (input: {
+    readonly afterSequence: number;
+    readonly throughSequence: number;
+  }) => Stream.Stream<
+    OrchestrationV2StoredEvent | OrchestrationEventStore.UnreadableAgentEvent,
+    EventStoreV2Error
+  >;
   readonly readByCommandId: (input: {
     readonly commandId: CommandId;
   }) => Stream.Stream<OrchestrationV2StoredEvent, EventStoreV2Error>;
@@ -126,6 +134,15 @@ const layerBase: Layer.Layer<EventStoreV2, never, OrchestrationEventStore.Orches
             );
         }),
         read,
+        readOrUnreadable: (input) =>
+          applicationEvents
+            .readAgentEventsOrUnreadable(input)
+            .pipe(
+              Stream.mapError(
+                (cause) =>
+                  new EventStoreReadEventsError({ afterSequence: input.afterSequence, cause }),
+              ),
+            ),
         readByCommandId: ({ commandId }) =>
           applicationEvents
             .readAgentEvents({ commandId })

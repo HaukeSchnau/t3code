@@ -10,9 +10,12 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
+import * as Stream from "effect/Stream";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as EventSink from "./EventSink.ts";
@@ -27,7 +30,7 @@ const layer = EventSink.layer.pipe(
       ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
     ),
   ),
-  Layer.provide(Sqlite.layerMemory),
+  Layer.provideMerge(Sqlite.layerMemory),
 );
 
 it.effect("rejects a planned fork whose source was deleted before it committed", () =>
@@ -151,5 +154,78 @@ it.effect("skips a project command's pre-commit write when a thread command owns
       })
       .pipe(Effect.flip);
     assert.isFalse(wrote);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("streams from a sequence past a row it cannot decode, says it caught up, then live", () =>
+  Effect.gen(function* () {
+    const sink = yield* EventSink.EventSinkV2;
+    const sql = yield* SqlClient.SqlClient;
+    const now = yield* DateTime.now;
+    const created = (id: string) => {
+      const threadId = ThreadId.make(id);
+      const providerInstanceId = ProviderInstanceId.make("codex");
+      return {
+        id: EventId.make(`${id}-created`),
+        type: "thread.created" as const,
+        threadId,
+        occurredAt: now,
+        payload: {
+          id: threadId,
+          projectId: ProjectId.make("project"),
+          title: id,
+          createdBy: "user" as const,
+          creationSource: "web" as const,
+          providerInstanceId,
+          modelSelection: { instanceId: providerInstanceId, model: "gpt-5" },
+          runtimeMode: "full-access" as const,
+          interactionMode: "default" as const,
+          branch: null,
+          worktreePath: null,
+          activeProviderThreadId: null,
+          lineage: { rootThreadId: threadId, parentThreadId: null, relationshipToParent: null },
+          forkedFrom: null,
+          createdAt: now,
+          updatedAt: now,
+          archivedAt: null,
+          deletedAt: null,
+          settledOverride: null,
+          settledAt: null,
+          snoozedUntil: null,
+          snoozedAt: null,
+          lastVisitedAt: null,
+        } satisfies OrchestrationV2AppThread,
+      };
+    };
+    yield* sink.write({ events: [created("before")] });
+    // A row a newer build wrote: this build does not know its type.
+    yield* sql`
+      INSERT INTO orchestration_events (
+        event_id, aggregate_kind, stream_id, stream_version, event_type,
+        occurred_at, actor_kind, payload_json, metadata_json, application_event_version
+      ) VALUES (
+        'future', 'thread', 'before', 1, 'thread.future-updated',
+        '2026-01-06T00:00:00.000Z', 'server', '{}', '{}', 2
+      )
+    `;
+    const read = yield* sink.streamOrUnreadable(0).pipe(
+      Stream.take(4),
+      Stream.map((stored) =>
+        "caughtUp" in stored
+          ? "caught up"
+          : "event" in stored
+            ? stored.event.threadId
+            : `unreadable ${stored.unreadableType}`,
+      ),
+      Stream.runCollect,
+      Effect.forkChild({ startImmediately: true }),
+    );
+    yield* sink.write({ events: [created("after")] });
+    assert.deepEqual(Array.from(yield* Fiber.join(read)), [
+      "before",
+      "unreadable thread.future-updated",
+      "caught up",
+      "after",
+    ]);
   }).pipe(Effect.provide(layer)),
 );

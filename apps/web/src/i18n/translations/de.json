@@ -22609,6 +22609,12 @@
   "4845d80ee1fe19a3": "Bis es behoben ist",
   "8ecce321b138f497": "Für 1 Stunde",
   "ade891d044b9530c": "Bis morgen",
+  "466ab2d42d4d0a56": ["Keine Benachrichtigungen mehr von ", { "i": 1, "v": "v" }],
+  "180b22ef87ef170f": [
+    "Seit ",
+    { "i": 1, "v": "v" },
+    " kann dich dort nichts mehr benachrichtigen. Threads warten vielleicht auf dich."
+  ],
   "7737f15cc36390b8": ", braucht dich",
   "47b0ec14afc8d78e": ", fehlgeschlagen",
   "d65c42826207b5ea": ", fertig",

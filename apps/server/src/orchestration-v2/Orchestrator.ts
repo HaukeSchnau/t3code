@@ -176,7 +176,7 @@ import {
   isBufferedProviderNotification,
   isUndeliveredMailboxSteer,
 } from "./NotificationMailbox.ts";
-import { EventSinkV2 } from "./EventSink.ts";
+import { type CaughtUp, EventSinkV2 } from "./EventSink.ts";
 import {
   decideGuestMessageSend,
   guestShareAfterCancelledSend,
@@ -197,6 +197,7 @@ import { isUserReply } from "./userTurn.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import { withCommandMetrics } from "../observability/Metrics.ts";
 import type { OrchestrationEffectRequestV2, PendingOrchestrationEffectV2 } from "./EffectOutbox.ts";
+import type { UnreadableAgentEvent } from "../persistence/OrchestrationEventStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import {
@@ -640,10 +641,17 @@ export interface OrchestratorV2Shape {
     readonly eventType?: OrchestrationV2DomainEvent["type"];
   }) => Stream.Stream<OrchestrationV2StoredEvent, OrchestratorV2Error>;
   readonly streamDomainEvents: Stream.Stream<OrchestrationV2DomainEvent, OrchestratorV2Error>;
-  /** Like `streamDomainEvents`, from a snapshot's sequence, so no change falls between them. */
+  /**
+   * Like `streamDomainEvents`, from a snapshot's sequence, so no change falls between them. Rows
+   * this build cannot decode come back as `UnreadableAgentEvent` instead of failing it, and
+   * `CaughtUp` comes once the stored events are replayed.
+   */
   readonly streamDomainEventsAfter: (
     afterSequence: number,
-  ) => Stream.Stream<OrchestrationV2StoredEvent, OrchestratorV2Error>;
+  ) => Stream.Stream<
+    OrchestrationV2StoredEvent | UnreadableAgentEvent | CaughtUp,
+    OrchestratorV2Error
+  >;
   /** Unbounded like `streamDomainEvents`, replaying from `afterSequence` first. */
   readonly streamDomainEventsFrom: (
     afterSequence: number,
@@ -19489,7 +19497,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     streamDomainEventsAfter: (afterSequence) =>
       eventSink
-        .stream({ afterSequence })
+        .streamOrUnreadable(afterSequence)
         .pipe(Stream.mapError((cause) => new OrchestratorDomainEventStreamError({ cause }))),
     // Start at the latest sequence; awareness needs no historical replay.
     streamDomainEvents: Stream.unwrap(

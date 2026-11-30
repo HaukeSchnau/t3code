@@ -22549,6 +22549,12 @@
   "4845d80ee1fe19a3": "Até resolver",
   "8ecce321b138f497": "Por 1 hora",
   "ade891d044b9530c": "Até amanhã",
+  "466ab2d42d4d0a56": ["Os alertas pararam em ", { "i": 1, "v": "v" }],
+  "180b22ef87ef170f": [
+    "Desde ",
+    { "i": 1, "v": "v" },
+    ", nada de lá consegue te avisar. Pode haver threads esperando por você."
+  ],
   "7737f15cc36390b8": ", precisa de você",
   "47b0ec14afc8d78e": ", falhou",
   "d65c42826207b5ea": ", pronto",
