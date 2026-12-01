@@ -48,6 +48,15 @@ and its scope is gone before T3 reads it, the turn fails without the OOM label. 
 its own budget; infra sets them for srv-2. Drop this once upstream caps sessions and keeps them
 running after a tool's OOM kill.
 
+A cap alone lets a session that keeps growing swap at its ceiling: Claude sessions on srv-2 grew to
+8 GiB over hours of back-to-back turns, and their swap slowed the whole host. So when a turn opens
+a live session whose scope holds more than half its memory cap (`AgentScope.memory`: anonymous
+memory and swap, page cache left out), `ProviderSessionManager` releases it first, as it does when
+Linked environments changed, and the turn resumes the thread natively in a fresh process. Releasing
+under the open lock means no turn holds the old process yet. A process several threads share (Codex)
+may be about to serve another thread's turn, so it stays until its idle release. Drop this once
+upstream bounds how much a provider process may grow.
+
 srv-2 also runs systemd-oomd on user slices, which kills a whole scope under sustained memory
 pressure, the agent included. The kernel counts nothing in `memory.events`, and systemd records
 the unit's `oom-kill` result only once the cgroup empties, which under heavy reclaim came long

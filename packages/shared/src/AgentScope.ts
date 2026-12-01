@@ -34,6 +34,18 @@ export interface AgentScopeShape {
    * it, even when the next session runs without one (Cursor, OpenCode).
    */
   readonly clear: (threadId: string) => Effect.Effect<void>;
+  /**
+   * What the scope of the thread's own provider process holds. Undefined where scopes are off,
+   * the thread has no scope of its own, or the scope has no memory cap.
+   */
+  readonly memory: (threadId: string) => Effect.Effect<AgentMemory | undefined>;
+}
+
+export interface AgentMemory {
+  /** Anonymous memory in RAM and swap; page cache is left out, since the kernel reclaims it. */
+  readonly held: number;
+  /** Half the scope's memory cap: past it, a session starts over in a fresh process. */
+  readonly recycleAt: number;
 }
 
 export interface AgentScopeCommand {
@@ -50,6 +62,7 @@ export const AgentScope = Context.Reference<AgentScopeShape>("@t3tools/shared/Ag
     stop: () => Effect.void,
     kill: () => Effect.succeed(false),
     clear: () => Effect.void,
+    memory: () => Effect.undefined,
   }),
 });
 
