@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off -- fake systemd binaries live in a temp dir.
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -263,8 +264,9 @@ const scopeHolds = (
   units.set(unit, { activeState: "active", result: "success", controlGroup });
 };
 
+const isToolScopes = (args: ReadonlyArray<string>) => args.at(-1)?.endsWith("-tool-*.scope");
 const stopsOf = (calls: ReadonlyArray<ReadonlyArray<string>>) =>
-  calls.filter(([, verb]) => verb === "stop");
+  calls.filter((args) => args[1] === "stop" && !isToolScopes(args));
 const launchCodex = (
   scope: Effect.Success<typeof make>,
   threadId: string,
@@ -382,7 +384,10 @@ describe("AgentScope service", () => {
             expect(NodeFS.existsSync(NodePath.join(cgroupRoot, unitOf(codex), "cgroup.kill"))).toBe(
               false,
             );
-            expect(calls.filter(([, verb]) => verb === "kill")).toEqual([]);
+            // The session's tools die with it.
+            expect(calls.filter(([, verb]) => verb === "kill")).toEqual([
+              ["--user", "kill", "--signal=SIGKILL", `${unitOf(agent).slice(0, -6)}-tool-*.scope`],
+            ]);
           }),
         { oomPolicy },
       ),
@@ -604,6 +609,12 @@ describe("AgentScope service", () => {
         expect(caps(server)).toEqual([]);
         expect(caps(agent)).toHaveLength(1);
         expect(caps(terminal)).toEqual(caps(agent));
+        // Only a session's own agent runs its commands in scopes of their own.
+        expect([server.tools, agent.tools?.env.T3CODE_AGENT_SCOPE, terminal.tools]).toEqual([
+          undefined,
+          agent.unit,
+          undefined,
+        ]);
       }),
     ),
   );
@@ -633,6 +644,76 @@ describe("AgentScope service", () => {
       { oomPolicy: false },
     ),
   );
+
+  it.effect("starts each command a session's agent runs in a capped scope of its own", () => {
+    // 16 GiB of RAM gives each session 4 GiB, and each of its commands as much.
+    memory.total = 16 * GiB;
+    return withFakeSystemd(({ scope, stateDir }) =>
+      Effect.gen(function* () {
+        const agent = yield* scope.wrap({ command: "agent", args: [], name: "c", threadId: "a" });
+        const tools = agent.tools!;
+        expect(tools.launcher).toBe(NodePath.join(stateDir, "agent-tool-scope"));
+        // The fake systemd-run records its arguments and runs the command after `--`.
+        const systemdRun = /^exec '([^']+)'/m.exec(
+          NodeFS.readFileSync(tools.launcher, "utf8"),
+        )![1]!;
+        const bin = NodePath.dirname(systemdRun);
+        const recorded = NodePath.join(bin, "systemd-run.args");
+        NodeFS.writeFileSync(
+          systemdRun,
+          `#!/bin/sh\nprintf '%s\\n' "$@" > '${recorded}'\nwhile [ "$1" != -- ]; do shift; done\nshift\nexec "$@"\n`,
+          { mode: 0o755 },
+        );
+        // Where the host's coreutils are: the launcher names its scope with od and tr.
+        const coreutils = NodeChildProcess.execFileSync(
+          "/bin/sh",
+          ["-c", 'dirname "$(command -v od)"'],
+          { encoding: "utf8" },
+        ).trim();
+        const bashDirectory = NodePath.join(bin, "bash");
+        NodeFS.mkdirSync(bashDirectory);
+        const run = NodeChildProcess.spawnSync(
+          tools.launcher,
+          [
+            'echo "${BASH_VERSION:+bash} ${T3CODE_AGENT_SCOPE-none} ${CLAUDE_CODE_SHELL_PREFIX-none}"',
+          ],
+          {
+            // Claude Code runs Bash commands with Bash or Zsh even when $SHELL names another.
+            env: {
+              ...tools.env,
+              CLAUDE_CODE_SHELL_PREFIX: tools.launcher,
+              // A directory passes `-x`; only an executable file is a shell.
+              CLAUDE_CODE_SHELL: bashDirectory,
+              SHELL: "/nonexistent/fish",
+              PATH: `${coreutils}:/bin`,
+            },
+            encoding: "utf8",
+          },
+        );
+        // An agent the command starts is no part of this session.
+        expect(run.stdout).toBe("bash none none\n");
+        const args = NodeFS.readFileSync(recorded, "utf8").trim().split("\n");
+        expect(args).toEqual(
+          expect.arrayContaining([
+            "--user",
+            "--scope",
+            "--collect",
+            "--expand-environment=no",
+            "--description=T3 Code agent tool",
+            `--slice=${sliceOf(agent)}`,
+            `--property=BindsTo=${agent.unit}`,
+            `--property=After=${agent.unit}`,
+            "--property=OOMPolicy=kill",
+            `--property=MemoryMax=${4 * GiB}`,
+            "--property=MemorySwapMax=0",
+          ]),
+        );
+        expect(args.find((arg) => arg.startsWith("--unit="))).toMatch(
+          new RegExp(`^--unit=${agent.unit!.slice(0, -6)}-tool-\\d+-r\\d+\\.scope$`),
+        );
+      }),
+    );
+  });
 
   it.effect("reports each OOM kill in a session that outlives it once", () =>
     withFakeSystemd(({ scope, units, cgroupRoot }) =>
