@@ -275,7 +275,7 @@ export const make = Effect.gen(function* () {
           world: payload.world ?? null,
           trackedFolders: payload.trackedFolders ?? [],
           pinnedAt: null,
-          archivedAt: null,
+          archivedAt: payload.archivedAt ?? null,
           createdAt: payload.createdAt,
           updatedAt: payload.updatedAt,
           deletedAt: null,

@@ -39,7 +39,7 @@ import {
   deleteIsolatedWorkspace,
   isolatedWorkspacesAvailable,
 } from "../workspace/IsolatedWorkspaces.ts";
-import { keepsWorkspace } from "../workspace/ManagedWorkspaces.ts";
+import { workspaceUse } from "../workspace/ManagedWorkspaces.ts";
 import { ManagedWorkspaceError, runWorkspaceCommand } from "../workspace/WorkspaceCommand.ts";
 import { withWorkspaceLease } from "../workspace/workspaceLease.ts";
 import { looseFiles, removeEmptyTree } from "./looseFiles.ts";
@@ -443,15 +443,6 @@ export const layerBackground = Layer.effectDiscard(
       }
     });
 
-    const threadUse = (shell: OrchestrationV2ThreadShell) => ({
-      active: keepsWorkspace(shell),
-      lastActivityMs: Math.max(
-        ...[shell.updatedAt, shell.settledAt, shell.archivedAt, shell.latestRunCompletedAt]
-          .filter((value) => value != null)
-          .map((value) => DateTime.toEpochMillis(value)),
-      ),
-    });
-
     /** The world repo's tracked files, when the thread world's root is one. */
     const worldRepoFiles = Effect.fn("ThreadWorlds.worldRepoFiles")(function* (root: string) {
       if (!NodeFS.existsSync(NodePath.join(root, ".git"))) return {};
@@ -547,7 +538,7 @@ export const layerBackground = Layer.effectDiscard(
           if (world === undefined) continue;
           const users = usersByRoot.get(root) ?? [];
           const createdMs = NodeFS.statSync(root).ctimeMs;
-          if (busyReason({ nowMs, createdMs, threads: users.map(threadUse) }) !== undefined) {
+          if (busyReason({ nowMs, createdMs, threads: users.map(workspaceUse) }) !== undefined) {
             continue;
           }
           // A world whose files can't be listed stays; the sweep goes on with the next one.
@@ -564,7 +555,7 @@ export const layerBackground = Layer.effectDiscard(
           const decision = teardownDecision({
             nowMs,
             createdMs,
-            threads: users.map(threadUse),
+            threads: users.map(workspaceUse),
             status:
               world.thread === undefined
                 ? emptyWorldThreadStatus(world.id, world.settings.path)
@@ -586,7 +577,7 @@ export const layerBackground = Layer.effectDiscard(
               const busyNow = busyReason({
                 nowMs: DateTime.toEpochMillis(yield* DateTime.now),
                 createdMs,
-                threads: fresh.flatMap((shell) => (shell === null ? [] : [threadUse(shell)])),
+                threads: fresh.flatMap((shell) => (shell === null ? [] : [workspaceUse(shell)])),
               });
               if (busyNow !== undefined) return;
               // An unregistered world goes only while empty, so a file written meanwhile keeps it.

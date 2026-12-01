@@ -61,6 +61,8 @@ export interface ProjectCreateInput extends ProjectCreatePayload {
   readonly projectId: ProjectId;
   /** Only the server creates world projects, from its `worlds` settings. */
   readonly world?: WorldId;
+  /** Only placement creates projects archived: the hidden ones of its clones. */
+  readonly archived?: boolean;
 }
 
 export interface ProjectUpdateInput extends ProjectUpdatePayload {
@@ -623,6 +625,7 @@ export const make = Effect.gen(function* () {
             : { defaultModelSelection: input.defaultModelSelection }),
           ...(input.scripts === undefined ? {} : { scripts: input.scripts }),
           ...(input.world === undefined ? {} : { world: input.world }),
+          ...(input.archived === true ? { archived: true } : {}),
           trackedFolders,
         },
         undefined,

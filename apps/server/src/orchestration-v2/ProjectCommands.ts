@@ -28,6 +28,7 @@ export interface ProjectCreateCommand {
   readonly scripts?: ReadonlyArray<ProjectScript>;
   readonly world?: WorldId;
   readonly trackedFolders?: ReadonlyArray<ProjectTrackedFolder>;
+  readonly archived?: boolean;
 }
 
 export interface ProjectMetaUpdateCommand {
@@ -173,6 +174,7 @@ export function planProjectCommand(input: {
           ...(command.trackedFolders === undefined || command.trackedFolders.length === 0
             ? {}
             : { trackedFolders: command.trackedFolders }),
+          ...(command.archived === true ? { archivedAt: occurredAt } : {}),
           createdAt: occurredAt,
           updatedAt: occurredAt,
         },
