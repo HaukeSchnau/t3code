@@ -327,6 +327,13 @@ describe("FollowUps", () => {
           .save({ ...explained, title: "Renew the certificate", next: "x".repeat(201) }, agent)
           .pipe(Effect.flip);
         assert.include(long.message, "at most 200 characters");
+        const twoLines = yield* followUps
+          .save(
+            { ...explained, title: "Renew the certificate", next: "Ask.\u2028Then renew." },
+            agent,
+          )
+          .pipe(Effect.flip);
+        assert.include(twoLines.message, "one line");
       }),
     ),
   );
@@ -379,6 +386,11 @@ describe("FollowUps", () => {
         yield* followUps.save({ id: srv2.id, status: "merged", mergedInto: offsite.id }, user);
         const [moved] = yield* followUps.search({ ids: [restore.id] });
         assert.deepEqual(moved?.followUp.dependsOn, [offsite.id]);
+        // Waiting on a duplicate that already merged names the follow-up that has its work.
+        const late = yield* followUps
+          .save({ title: "Check the copies", dependsOn: [srv2.id] }, user)
+          .pipe(Effect.flip);
+        assert.include(late.message, `Wait on ${offsite.id}`);
         assert.deepEqual(yield* ids({ blocked: true }), [restore.id]);
         yield* followUps.save({ id: offsite.id, status: "done", result: "Copied." }, user);
         assert.deepEqual(yield* ids({ blocked: true }), []);
