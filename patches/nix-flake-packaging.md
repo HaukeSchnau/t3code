@@ -108,7 +108,10 @@ node_modules without an interactive prompt. Production keeps its independent fla
 
 Native setup owns dependency installation. `scripts/setup-worktree.ts` runs the devenv
 `t3:dependencies` task when started inside the devenv root, and `pnpm install --frozen-lockfile --yes`
-elsewhere, instead of upstream's `vp i`. Like upstream, it closes stdin so a prompt fails instead of
+elsewhere, instead of upstream's `vp i`. The task runs one install at a time and starts from an empty
+node_modules after an install that didn't finish, because a killed install once left a package with
+part of its files that the next install kept. It records the inputs it installed under its lock and
+skips through `status`, not `execIfModified`, which devenv records after the task, outside that lock. Like upstream, it closes stdin so a prompt fails instead of
 hanging. It does not warm the Vite dependency cache; the dev server
 does that on start. Metro starts the installed Expo binary
 directly so pnpm does not attempt a second install when entering a managed
@@ -127,7 +130,10 @@ threads and can go idle (patches/fleet-placement.md). A running server that pred
 route answers 404, and the check goes on without it. The task prints each blocking thread's title
 and what it waits for, the user's questions and approvals first, and the deploy keeps that output
 as the reason the release waits (`deferred` in projects-sdk's `GET /status/<name>`). A pending
-question that needs the live provider blocks the release until someone answers or dismisses it. Upstream has no idle check. `t3 status idle` (`cli/status.ts`),
+question that needs the live provider blocks the release until someone answers or dismisses it.
+The task's `deferDeadlineSec` caps that wait at a day: once a release has waited that long, the
+deploy activates it although T3 is busy, and the restart cuts off whatever is running. Upstream has
+no idle check. `t3 status idle` (`cli/status.ts`),
 `GET /api/server/idle` (`status/http.ts`) and the `ServerIdleStatus` contract are fork additions.
 `idle` is a subcommand of upstream's own `t3 status`, so the command line stays the same.
 `apps/server/src/feedback/FeedbackReport.ts` lists it among the `t3` commands a feedback report may name.
