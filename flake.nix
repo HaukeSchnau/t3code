@@ -412,10 +412,8 @@
             T3CODE_OTLP_TRACES_URL="$(project-context parameter otlpTracesUrl)"
             T3CODE_OTLP_SERVICE_NAME="$(project-context parameter otlpServiceName)"
           ''
-          # TODO: Drop the host override once no host sets T3CODE_EXECUTION_LAUNCHER, which
-          # infra did while it installed its own agent-exec.
           + lib.optionalString isLinux ''
-            export T3CODE_EXECUTION_LAUNCHER="''${T3CODE_EXECUTION_LAUNCHER:-${lib.getExe agentExec}}"
+            export T3CODE_EXECUTION_LAUNCHER="${lib.getExe agentExec}"
           '';
           webAction = pkgs.writeShellApplication {
             name = "t3code-release-web";

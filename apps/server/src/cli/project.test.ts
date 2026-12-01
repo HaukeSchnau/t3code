@@ -28,6 +28,7 @@ import * as Stream from "effect/Stream";
 import { Command } from "effect/cli";
 import { FetchHttpClient } from "effect/http";
 import * as TestClock from "effect/testing/TestClock";
+import * as TestConsole from "effect/testing/TestConsole";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { cli } from "../binCli.ts";
@@ -42,6 +43,8 @@ import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as T3ProjectFileLoader from "../project/T3ProjectFileLoader.ts";
+import * as ProcessRunner from "../processRunner.ts";
+import { acquireServerOwnership } from "../serverOwnership.ts";
 import {
   makePersistedServerRuntimeState,
   persistServerRuntimeState,
@@ -266,6 +269,67 @@ it.effect("does not send a token to whatever took over a dead server's port", ()
     assert.equal(requests, 0);
     assert.equal((yield* readProjects(baseDir)).projects[0]?.workspaceRoot, workspaceRoot);
   }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "lists projects read-only, archived ones too, while a server owns the state directory",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-project-list-cli-" });
+      const baseDir = NodePath.join(root, "state");
+      const listProjects = Effect.gen(function* () {
+        const seen = (yield* TestConsole.logLines).length;
+        yield* runCli(["project", "list", "--json", "--base-dir", baseDir]);
+        return JSON.parse((yield* TestConsole.logLines).slice(seen).map(String).join("\n"));
+      });
+
+      // A home without a database lists nothing and gets none.
+      assert.deepEqual(yield* listProjects, []);
+      for (const database of ["statev2.sqlite", "state.sqlite"]) {
+        assert.isFalse(yield* fs.exists(NodePath.join(baseDir, "userdata", database)), database);
+      }
+
+      for (const name of ["alpha", "beta"]) {
+        yield* fs.makeDirectory(NodePath.join(root, name));
+        yield* runCli(["project", "add", NodePath.join(root, name), "--base-dir", baseDir]);
+      }
+      const [active, toArchive] = (yield* readProjects(baseDir)).projects;
+      assert.isDefined(active);
+      assert.isDefined(toArchive);
+      const archived = yield* withProjectService(baseDir, (projects) =>
+        projects.update({
+          commandId: CommandId.make("project-list-archive"),
+          projectId: toArchive!.id,
+          archived: true,
+        }),
+      );
+      // Listing never takes the lock, so a server that starts meanwhile is not turned away.
+      yield* acquireServerOwnership(NodePath.join(baseDir, "userdata", "server-runtime.json"));
+
+      assert.isString(archived.archivedAt);
+      assert.deepEqual(yield* listProjects, [
+        {
+          id: active!.id,
+          title: active!.title,
+          workspaceRoot: active!.workspaceRoot,
+          archivedAt: null,
+        },
+        {
+          id: archived.id,
+          title: archived.title,
+          workspaceRoot: archived.workspaceRoot,
+          archivedAt: archived.archivedAt,
+        },
+      ]);
+    }).pipe(
+      Effect.provide(
+        ProcessRunner.layer.pipe(
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        ),
+      ),
+      Effect.scoped,
+    ),
 );
 
 const makeProjectLookupFixture = Effect.fn("ProjectCliTest.makeProjectLookupFixture")(function* () {

@@ -2,10 +2,11 @@
 
 ## Requirement
 
-The infra repository declares server settings in Nix, per fleet and per host. A deploy applies
-them to every host, and a reconciler on srv-1 reads each host's settings to capture what was changed
-in the UI. Both need a scriptable way to read the stored settings and change them along the path
-the settings UI takes:
+The fleet repository (`schnau/fleet`) declares server settings in Nix, per fleet and per host. A
+deploy applies them to every host, and a reconciler on srv-1 reads each host's settings to capture
+what was changed in the UI. Project settings are keyed by project id, which differs per host, so
+both also need each host's projects. And both need a scriptable way to read the stored settings and
+change them along the path the settings UI takes:
 
 - T3 validates the change, so a bad declaration fails instead of breaking the server.
 - T3 strips defaults when it saves, so a reset to a default is recorded.
@@ -19,7 +20,8 @@ a value reset to its default from one that was never set.
 ## Why upstream doesn't meet it
 
 Upstream changes settings only through the `server.updateSettings` WebSocket RPC, which needs a
-paired client. It has no settings command and no HTTP route for settings.
+paired client. It has no settings command and no HTTP route for settings. Its `t3 project` can add,
+remove and rename projects, but not list them.
 
 ## Implementation
 
@@ -65,7 +67,7 @@ paired client. It has no settings command and no HTTP route for settings.
   (`StoredServerSettings.update`). That applies to every settings save, including the UI's. A write
   that timed out on the client but finished on the server is retried under `--wait` and then
   reports no change.
-- **Live and offline.** Like `t3 project`, the command uses the running server when
+- **Live and offline.** Like `t3 project add`, the command uses the running server when
   `server-runtime.json` names one that answers. It calls the fork routes `GET /api/server/settings`
   and `POST /api/server/settings` and `/api/server/settings/apply` (`status/http.ts`), with a
   two-minute local session that it revokes afterwards. The patch route requires the RPC's scopes,
@@ -73,6 +75,13 @@ paired client. It has no settings command and no HTTP route for settings.
   takes the server ownership lock and runs the same code against the state directory. With
   `--live-only` it exits 75 instead. It still attaches to the database to issue its session when a
   stale `server-runtime.json` names a server that is gone, but never takes the lock or migrates.
+- **`t3 project list`** prints every project that was not removed, archived ones too. With
+  `--json` it prints an array of `id`, `title`, `workspaceRoot` and `archivedAt`, which fleet uses to
+  map its project settings, keyed by git remote or folder, to this host's project ids. Like
+  upstream's `t3 feedback list`, it opens the database read-only, without the ownership lock or
+  migrations, so it answers with or without a server and never makes a starting server exit. A
+  home without a database lists no projects, and a database the server hasn't set up yet fails
+  the command.
 - **Offline `get` is not read-only.** It holds the ownership lock while it reads and may migrate
   the database, as the server does at start. A server that starts during those moments exits
   because the directory is owned. Callers that only read, such as the reconciler, pass
@@ -116,10 +125,13 @@ paired client. It has no settings command and no HTTP route for settings.
   the RPC and `t3 settings patch` share the `deviceHosts` filtering.
 - `apps/server/src/binCli.ts` registers the command, and `apps/server/src/feedback/FeedbackReport.ts`
   lists its paths among the `t3` commands an agent feedback report may name.
+- `apps/server/src/cli/project.ts` adds `list` to upstream's `t3 project`, and `FeedbackReport.ts`
+  lists it too.
 - `packages/contracts/src/environmentHttp.ts` adds the routes to the fork's `server` group, typed in
   `packages/contracts/src/settingsCli.ts`.
 
 ## Removal
 
 Drop this patch if upstream adds a settings command, or an HTTP API that applies a patch through
-the settings service with the same report. Infra's settings layers and reconciler would move to it.
+the settings service with the same report. Fleet's settings layers and reconciler would move to it.
+Drop `t3 project list` once upstream's CLI lists projects.
