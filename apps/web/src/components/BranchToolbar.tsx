@@ -14,6 +14,7 @@ import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import type {
   EnvironmentId,
   ManagedWorkspacesCapability,
+  PlacementCandidate,
   ProjectId,
   ThreadId,
 } from "@t3tools/contracts";
@@ -141,6 +142,8 @@ interface BranchToolbarProps {
   onStartFromOriginChange: (startFromOrigin: boolean) => void;
   autoEnvironmentLabel?: string | undefined;
   onAutoEnvironment?: (() => void) | undefined;
+  /** How much room each machine has, as the server's placement preview saw it. */
+  placementCandidates?: readonly PlacementCandidate[] | undefined;
   envLocked: boolean;
   onCheckoutPullRequestRequest?: (reference: string) => void;
   onComposerFocusRequest?: () => void;
@@ -185,6 +188,7 @@ interface WorkspaceMenuProps {
 interface MachineMenuProps {
   autoEnvironmentLabel?: string | undefined;
   onAutoEnvironment?: (() => void) | undefined;
+  placementCandidates?: readonly PlacementCandidate[] | undefined;
   envLocked: boolean;
   environmentId: EnvironmentId;
   availableEnvironments: readonly EnvironmentOption[] | undefined;
@@ -433,10 +437,39 @@ const WorkspaceMenu = memo(function WorkspaceMenu({
   );
 });
 
+/** The memory a machine has left for agents, where it reports a limit. */
+export function MachineRoom({ candidate }: { candidate: PlacementCandidate | undefined }) {
+  const gt = useGT();
+  const memory = candidate?.agentMemory;
+  if (memory === undefined) return null;
+  return (
+    <span className="shrink-0 text-meta text-dim-foreground tabular-nums">
+      {gt("{free} GiB free", {
+        free: (Math.max(0, memory.limitBytes - memory.usedBytes) / 1024 ** 3).toFixed(1),
+        $context: "memory a machine has left for agents",
+      })}
+    </span>
+  );
+}
+
+/** Room left for agents, and why Auto would pass the machine over now (the server's words). */
+function MachineCapacity({ candidate }: { candidate: PlacementCandidate | undefined }) {
+  if (candidate === undefined) return null;
+  return (
+    <>
+      <MachineRoom candidate={candidate} />
+      {candidate.admissible || candidate.note === null ? null : (
+        <span className="min-w-0 truncate text-meta text-dim-foreground">{candidate.note}</span>
+      )}
+    </>
+  );
+}
+
 /** The composer's machine chip, shown on remote threads: only the machines to run on. */
 const MachineMenu = memo(function MachineMenu({
   autoEnvironmentLabel,
   onAutoEnvironment,
+  placementCandidates,
   envLocked,
   environmentId,
   availableEnvironments,
@@ -564,6 +597,11 @@ const MachineMenu = memo(function MachineMenu({
                     className="size-4 shrink-0 text-muted-foreground"
                   />
                   <span className="min-w-0 flex-1 truncate">{env.label}</span>
+                  <MachineCapacity
+                    candidate={placementCandidates?.find(
+                      (candidate) => candidate.environmentId === env.environmentId,
+                    )}
+                  />
                   {env.isPrimary ? null : connectedEnvironmentIds.includes(env.environmentId) ? (
                     <Badge variant="success">
                       <T>Online</T>
@@ -1252,6 +1290,7 @@ export const BranchToolbar = memo(function BranchToolbar({
   onStartFromOriginChange,
   autoEnvironmentLabel,
   onAutoEnvironment,
+  placementCandidates,
   envLocked,
   onCheckoutPullRequestRequest,
   onComposerFocusRequest,
@@ -1447,6 +1486,7 @@ export const BranchToolbar = memo(function BranchToolbar({
     <MachineMenu
       autoEnvironmentLabel={autoEnvironmentLabel}
       onAutoEnvironment={onAutoEnvironment}
+      placementCandidates={placementCandidates}
       envLocked={envLocked}
       environmentId={environmentId}
       availableEnvironments={availableEnvironments}

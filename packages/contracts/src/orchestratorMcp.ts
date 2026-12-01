@@ -347,12 +347,14 @@ export const OrchestratorMcpEnvironmentTarget = Schema.optional(
 
 /** Fork (patches/fleet-placement.md): the environment placement picks for a new thread. */
 export const PLACEMENT_AUTO_ENVIRONMENT = "auto";
+/** `t3_thread_launch`'s name for the environment it was called in. */
+export const PLACEMENT_HERE_ENVIRONMENT = "here";
 
 /** Where a new thread starts: like `OrchestratorMcpEnvironmentTarget`, or "auto". */
 export const OrchestratorMcpLaunchEnvironmentTarget = Schema.optional(
   EnvironmentId.annotate({
     description:
-      'Linked environment to start in, or "auto" for the machine with the most room. Omit for this one. Ids are then that environment\'s.',
+      'Where to start. Omitted or "auto": the machine with the most room that has the project or can clone it. "here": this machine, for work bound to it, such as `just switch` for this host, its devices or uncommitted edits. Or a linked environment\'s id; ids are then that environment\'s.',
   }),
 );
 

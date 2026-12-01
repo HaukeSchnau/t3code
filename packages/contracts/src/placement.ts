@@ -80,6 +80,10 @@ export const PlacementCandidate = Schema.Struct({
   admissible: Schema.Boolean,
   /** Why the machine scored as it did, such as "memory pressure 34%". */
   note: Schema.NullOr(Schema.String),
+  /** What agents hold against the most the machine gives them, where it reports a limit. */
+  agentMemory: Schema.optionalKey(
+    Schema.Struct({ usedBytes: NonNegativeInt, limitBytes: NonNegativeInt }),
+  ),
 });
 export type PlacementCandidate = typeof PlacementCandidate.Type;
 
