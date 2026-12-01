@@ -1,7 +1,6 @@
 import {
   CommandId,
   MessageId,
-  OrchestrationV2ThreadLaunchWorkspaceStrategy,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   SCHEDULED_TASK_MAX_CONSECUTIVE_FAILURES,
   type ProjectId,
@@ -373,8 +372,6 @@ function nextRunAt(
   }
 }
 
-const sameWorkspaceStrategy = Schema.toEquivalence(OrchestrationV2ThreadLaunchWorkspaceStrategy);
-
 /**
  * Next run after an interrupted run. A one-time task counts from the run's start
  * (`lastRunAt`), so a manual run that began before its time does not use it up.
@@ -581,12 +578,16 @@ export const layer = Layer.effect(
     // since stopped being a repository, still carry a worktree strategy. Selected tracked
     // repositories get worktrees whether or not the project folder is a repository.
     const resolveWorkspaceStrategy = Effect.fn("ScheduledTaskService.resolveWorkspaceStrategy")(
-      // Scratch cannot hold a worktree. Other folders without Git keep the strategy, because
-      // their launches get a managed workspace (patches/workspaces.md).
       function* (projectId: ProjectId, strategy: ScheduledTask["workspaceStrategy"]) {
-        return strategy.type === "worktree" && (yield* managedFolders.isScratchProject(projectId))
-          ? ({ type: "root" } as const)
-          : strategy;
+        if (strategy.type !== "worktree") return strategy;
+        // Folders that get a managed workspace or task folder keep it (patches/workspaces.md).
+        const atRoot =
+          (yield* managedFolders.isScratchProject(projectId)) ||
+          (yield* threadLaunch.resolveClientWorkspaceStrategy({
+            projectId,
+            workspaceStrategy: strategy,
+          })).type === "root";
+        return atRoot ? ({ type: "root" } as const) : strategy;
       },
     );
     const webhookPolicyOrganization = ManagedPolicy.deniedBy(managedPolicy, "webhookTasks");
@@ -1856,24 +1857,6 @@ export const layer = Layer.effect(
         input.projectId,
         input.workspaceStrategy,
       );
-      // A run launches unattended, so a workspace it could never get fails here instead of on every run.
-      const needsCopyCheck =
-        (workspaceStrategy.type === "worktree" || workspaceStrategy.type === "workspace") &&
-        (existingTask === null ||
-          existingTask.projectId !== input.projectId ||
-          !sameWorkspaceStrategy(existingTask.workspaceStrategy, workspaceStrategy));
-      if (needsCopyCheck) {
-        yield* threadLaunch
-          .checkWorkspaceCopy({ projectId: input.projectId, workspaceStrategy })
-          .pipe(
-            Effect.mapError((error) =>
-              taskError(
-                `${error.detail} Each run would need its own copy of the project. Run it in the project folder or in an existing thread instead.`,
-                { taskId: id, cause: error },
-              ),
-            ),
-          );
-      }
       const scheduleUnchanged =
         existingTask !== null &&
         existingTask.enabled === input.enabled &&
