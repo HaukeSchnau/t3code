@@ -99,6 +99,28 @@ describe("buildFollowUpGraph", () => {
     ]);
   });
 
+  it("draws parts to their parent and each follow-up to what it waits on, threads hidden", () => {
+    const work = [
+      followUp("parent", { origin: origin("t1", null) }),
+      followUp("part", { parentId: FollowUpId.make("parent") }),
+      followUp("after", {
+        parentId: FollowUpId.make("parent"),
+        dependsOn: [FollowUpId.make("part"), FollowUpId.make("closed-elsewhere")],
+      }),
+    ];
+    const graph = buildFollowUpGraph([{ environmentId: home, followUps: work }], false, false);
+    expect(graph.nodes.map((node) => node.key)).toEqual([
+      "followUp:home:parent",
+      "followUp:home:part",
+      "followUp:home:after",
+    ]);
+    expect(graph.edges.map((edge) => [edge.from, edge.to, edge.labels])).toEqual([
+      ["followUp:home:part", "followUp:home:parent", ["part of"]],
+      ["followUp:home:after", "followUp:home:parent", ["part of"]],
+      ["followUp:home:after", "followUp:home:part", ["waits on"]],
+    ]);
+  });
+
   it("keeps its shape through edits that move no node or edge, so the layout stays put", () => {
     const edited = followUps.map((entry) =>
       entry.id === "a" ? { ...entry, title: "Renamed", body: "More detail" } : entry,

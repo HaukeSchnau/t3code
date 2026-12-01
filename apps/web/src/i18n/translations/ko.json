@@ -6778,14 +6778,117 @@
   "88f7cba9b4ed2c30": "{page}에서 {tool}을(를) 실행하도록 허용할까요?",
   "77bc7873d636e9b6": "허용",
   "2a64acfa9c126a20": "이 페이지 항상 허용",
+  "b3e40feb6e6d9693": "Could not update the follow-up",
+  "24b3819ebfbcbd56": "상위 항목",
+  "ed50ef90ad3332e1": "기다리는 항목",
+  "aa5193ab55b89d43": "차단 해제",
+  "58b7b0e79013a091": "연결됨",
+  "e05357a50398306a": "Thread",
+  "01f1b7ea80a6d537": "Your answer",
+  "bf2a9b0cce4792d5": "답변을 입력하세요. 이 Follow-up에 대한 스레드를 시작합니다.",
+  "eeb0376aca1bed70": "이 답변으로 스레드 시작",
+  "d3593619e3f104b4": "{total}개 중 {done}개 완료",
+  "e7a21681412cd937": "스레드 시작",
+  "e8b3620507ec4cf1": "아이디어",
+  "140d99b542392a50": "Back now",
+  "72bb21e8d3ab6be0": "시작 가능",
+  "0c9d25c7619c26e3": "미분류",
+  "253fe8f3f076bc6c": "Picked up",
+  "122b01e0437f3cf8": "나중에",
+  "655ace1b049d1c8e": "확인 항목",
+  "9de52522e9d7ef4d": "Closed",
+  "c663487d59cf2281": [
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    },
+    "개 중 ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    "개 완료"
+  ],
+  "58e9920174bcf744": [
+    "기다리는 항목: ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "e0417e1a9d160300": "완료",
+  "7a67e61edaf6c666": "출처",
+  "89b208f60f7f4ef3": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    "번 다시 발생, 마지막 ",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    }
+  ],
+  "0b61124b4d855fea": "결정할 사항",
+  "4569586474026f2e": "답변",
+  "98a70956ed70b724": "30일 후 다시 알림",
+  "aff114ed6745233f": [
+    "열린 하위 항목 ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    "개와 함께 폐기"
+  ],
+  "5c7a3da5c661d326": "Drop",
+  "b6fe092b53003164": [
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    },
+    "개 중 ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    "개 완료"
+  ],
+  "26ea711a8827d2b6": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    "개 더 차단 해제"
+  ],
+  "360d85b158391c0e": "아직 아이디어가 없습니다. 누구도 해야 할 의무가 없는 선택지를 에이전트가 여기에 모아 둡니다.",
+  "fb5864da7cdcf0c8": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " 관련 Follow-up"
+  ],
+  "6bc7d41e095831d3": "모두 표시",
+  "1cc4e8a7c5b84e5a": "Nothing to follow up on. Agents add follow-ups here as they work.",
   "2636a9773f05e023": "Move follow-up",
   "9dd4c842930ed071": "Choose when this follow-up comes back.",
   "fd90424df6724cf2": "Back in",
   "841162cadd857c26": "Move",
-  "e05357a50398306a": "Thread",
-  "b3e40feb6e6d9693": "Could not update the follow-up",
-  "140d99b542392a50": "Back now",
+  "45d99a13475faf31": "확인",
+  "26e44f51f9a6ff58": "아이디어",
   "24edb211d19b8889": "Came from",
+  "cede216ec52e0889": "관련 대상",
+  "230a86e3bbaf504d": "다시 발생",
   "12a46f713d714e93": "Date",
   "fd86024777652b7c": "When",
   "d226347c80736ba7": "Picked up in",
@@ -6794,6 +6897,7 @@
   "1ac9e43d3982234c": "Links",
   "5e7b197477b96ae4": "Written by",
   "e2f5a3551c85ac34": "You",
+  "74a21c42cd469e17": "만료",
   "b472ee9fef44ca70": "The nightly pass",
   "29c8ac20b6f0a823": "An agent",
   "2fc129176f790420": [
@@ -6829,32 +6933,88 @@
   "d196bbded33998b4": "Mark done",
   "182049c015041be2": "Reopen",
   "105682e782028eaf": "Start a thread",
-  "5c7a3da5c661d326": "Drop",
+  "39bbd757e4977de7": "다음 단계",
+  "61ffed08dd320026": "이번 주",
+  "8fd7447090471e6e": "이번 달",
+  "e99217ddf8aab8ed": "1~3개월",
+  "a5ed5e9d21c8e9f3": "그 이전",
+  "795c7897a9e2cc46": "흐름",
+  "ca217aca16372be4": "최근 {weeks}주 동안 주별 작성 및 닫힘 수",
+  "bc716e88395ae55e": "작성",
+  "ffed83c4fbd8cec3": "Done",
+  "cc4c1d5e720ddabd": "Dropped",
+  "b2a3a914922ecfbc": [
+    "열린 항목 ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    "개"
+  ],
+  "96429a08b9f245ed": [
+    "이번 주 작성 ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    "개, 닫힘 ",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    },
+    "개"
+  ],
+  "131b3e6853fac02f": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " 시작 주: 작성 ",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    },
+    "개, 완료 ",
+    {
+      "i": 3,
+      "k": "_gt_value_3",
+      "v": "v"
+    },
+    "개, 폐기 ",
+    {
+      "i": 4,
+      "k": "_gt_value_4",
+      "v": "v"
+    },
+    "개"
+  ],
+  "bd76c39820208bf5": "열린 항목이 기다린 기간",
   "53a528d4427134a2": "came from",
   "7fdecf9ffc6e27bd": "picked up in",
   "94164a5744ca6e20": "merged into",
+  "88e6d9a03a3326f9": "일부",
+  "947c3f3402c4f7e0": "대기",
   "223b1979aa86dfeb": "Follow-up graph",
   "246788abc46a37ec": "Drag or scroll to pan. Pinch or Ctrl+scroll to zoom. Plus, minus and 0 zoom from the keyboard.",
   "bdce93bfb9fe6d14": "untitled",
   "26d51675a9a74d11": "Open",
-  "253fe8f3f076bc6c": "Picked up",
-  "ffed83c4fbd8cec3": "Done",
-  "cc4c1d5e720ddabd": "Dropped",
   "d43919063808cc92": "Fit to view",
+  "7de6cc7b1fe0d9e6": "스레드",
+  "32463c40b1f3fda0": "{count, plural, other {{node}, Follow-up {count}개}}",
+  "82dceff28dac8e74": "구성 지도",
+  "569c105744311e54": "기타",
+  "b0e6737e1cc2cb86": "외부 서비스",
+  "c45c09f5dd718b59": "관련 대상",
   "003a47aae404b261": "Start it in which project?",
   "243721e90bba8618": "{environment} is not connected, so its follow-ups are not shown.",
   "873ce0835693cf85": "Could not load follow-ups from {environment}: {error}",
   "29e8fd1ea9a09e3b": "Follow-ups breadcrumb",
   "1e82f0fdfd3fce61": "Follow-ups view",
-  "1ac64f8f2c653753": [
-    "from ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    }
-  ],
-  "1cc4e8a7c5b84e5a": "Nothing to follow up on. Agents add follow-ups here as they work.",
   "bdb786ccba846db2": "No follow-up store connected",
   "b8a1e8f3dd68694c": "None of the environments connected in this mode keeps follow-ups.",
   "f1fcba29e2355326": "Follow-up not found",
@@ -6862,6 +7022,7 @@
   "c782eee4b6136b32": "Follow-ups",
   "258f86b97c45298b": "List",
   "107ba73439cd9413": "Graph",
+  "64290644ddfe539a": "아이디어",
   "094ba013f5468378": "Show closed",
   "61d6d0cf8ec3deae": "Save selection as a follow-up",
   "20336df328390d64": "Follow-up",
@@ -6874,8 +7035,10 @@
   "7343da3ad7324683": "It keeps this passage and links back to the message.",
   "3ac8ed47fe50bd34": "Title",
   "a607fcc7fb9f6cec": "Note (optional)",
-  "53fca08f6e5f2b3e": "Open",
-  "9de52522e9d7ef4d": "Closed",
+  "136faedeb12fc1ec": "긴급",
+  "f8352b269ec42284": "높음",
+  "77feece152fb3164": "보통",
+  "a92acb2c17b331b2": "낮음",
   "7c6fd347be5f4550": "Merged",
   "bf9237cd55e3ad6e": "Done {time}",
   "ea0d39e37cbe3c19": "Dropped {time}",
@@ -7193,7 +7356,6 @@
   "082222c4cdb10ba8": "waiting {duration}",
   "5c8772e727c04218": "Question",
   "48f1300d0da83889": "Last message",
-  "01f1b7ea80a6d537": "Your answer",
   "7f94cb821845a181": "Reply",
   "f2a53bdb770b809e": "Or type your answer",
   "64f4d42fb46f3d98": "Reply to the agent",
@@ -7921,7 +8083,6 @@
   "a3ed15609083a2ba": "스레드의 git 메뉴에서 PR을 만들면 여기에 표시됩니다.",
   "ae08b7478f19b1ab": "닫힘 및 병합됨",
   "f56a2442bcd9f4ba": "열린 것뿐 아니라 모든 풀 리퀘스트.",
-  "6bc7d41e095831d3": "모두 표시",
   "d4d9c45940115f92": "전체",
   "75126f06bdfcb493": "초안만",
   "154a81ff56965d6b": "초안 숨기기",

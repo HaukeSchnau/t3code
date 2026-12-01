@@ -2,7 +2,7 @@ import { isFollowUpClosed } from "@t3tools/client-runtime/state/follow-ups";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, FollowUp, FollowUpId } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { msg, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages } from "gt-react";
 import { MaximizeIcon, MinusIcon, PlusIcon } from "lucide-react";
 import { type ReactNode, useId, useLayoutEffect, useRef, useState } from "react";
 
@@ -14,6 +14,7 @@ import { buildThreadRouteParams } from "~/threadRoutes";
 import { Button } from "../ui/button";
 import { FloatingToolbar } from "../ui/floating-toolbar";
 import { Separator } from "../ui/separator";
+import { Switch } from "../ui/switch";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { buildFollowUpGraph, type FollowUpGraph, type FollowUpGraphNode } from "./followUps.logic";
 
@@ -22,6 +23,8 @@ const RELATION_LABELS: Readonly<Record<string, string>> = {
   "came from": msg("came from"),
   "picked up in": msg("picked up in"),
   "merged into": msg("merged into"),
+  "part of": msg("part of"),
+  "waits on": msg("waits on"),
 };
 
 interface View {
@@ -171,7 +174,8 @@ export function FollowUpGraphView(props: {
   const gt = useGT();
   const m = useMessages();
   const navigate = useNavigate();
-  const graph = buildFollowUpGraph(props.stores, props.showClosed);
+  const [showThreads, setShowThreads] = useState(true);
+  const graph = buildFollowUpGraph(props.stores, props.showClosed, showThreads);
   const [laidOut, setLaidOut] = useState(() => ({
     shape: graph.shape,
     layout: layoutGraph(graph),
@@ -342,6 +346,17 @@ export function FollowUpGraphView(props: {
           >
             <path d="M0,1 L10,5 L0,9 z" className="fill-muted-foreground/70" />
           </marker>
+          <marker
+            id={`${markerId}-waits`}
+            viewBox="0 0 10 10"
+            refX="10"
+            refY="5"
+            markerWidth="6"
+            markerHeight="6"
+            orient="auto"
+          >
+            <path d="M0,1 L10,5 L0,9 z" className="fill-warning" />
+          </marker>
         </defs>
         <g ref={sceneRef}>
           {graph.edges.map((edge) => {
@@ -356,6 +371,8 @@ export function FollowUpGraphView(props: {
             const end = (target ? nodeRadius(target) : 0) + 2;
             const touchesSelection =
               edge.from === props.selectedKey || edge.to === props.selectedKey;
+            const waits = edge.labels.includes("waits on");
+            const partOf = edge.labels.length === 1 && edge.labels[0] === "part of";
             // Most follow-ups came from a thread; that label shows only around the selection.
             const labelVisibility = touchesSelection
               ? "group-data-[zoom=far]/graph:hidden"
@@ -370,10 +387,24 @@ export function FollowUpGraphView(props: {
                   x2={to.x - unitX * end}
                   y2={to.y - unitY * end}
                   // Only links between follow-ups need a direction; a thread is always the target.
-                  markerEnd={target?.kind === "followUp" ? `url(#${markerId})` : undefined}
-                  strokeWidth={touchesSelection ? 1.75 : 1.25}
+                  // A part needs none either: it sits beside its parent.
+                  markerEnd={
+                    waits
+                      ? `url(#${markerId}-waits)`
+                      : target?.kind === "followUp" && !partOf
+                        ? `url(#${markerId})`
+                        : undefined
+                  }
+                  strokeWidth={partOf ? 2.25 : touchesSelection ? 1.75 : 1.25}
+                  strokeDasharray={waits ? "4 3" : undefined}
                   className={
-                    touchesSelection ? "stroke-foreground/60" : "stroke-muted-foreground/35"
+                    waits
+                      ? "stroke-warning/80"
+                      : touchesSelection
+                        ? "stroke-foreground/60"
+                        : partOf
+                          ? "stroke-muted-foreground/55"
+                          : "stroke-muted-foreground/35"
                   }
                 />
                 <text
@@ -520,9 +551,42 @@ export function FollowUpGraphView(props: {
               }
               label={gt("Thread", { $context: "noun" })}
             />
+            <LegendSwatch
+              mark={
+                <line
+                  x1={-5}
+                  y1={0}
+                  x2={5}
+                  y2={0}
+                  strokeWidth={2.5}
+                  className="stroke-muted-foreground/55"
+                />
+              }
+              label={gt("part of")}
+            />
+            <LegendSwatch
+              mark={
+                <line
+                  x1={-5}
+                  y1={0}
+                  x2={5}
+                  y2={0}
+                  strokeWidth={2}
+                  strokeDasharray="3 2"
+                  className="stroke-warning"
+                />
+              }
+              label={gt("waits on")}
+            />
           </span>
         </FloatingToolbar>
-        <div className="pointer-events-auto flex shrink-0">
+        <div className="pointer-events-auto flex shrink-0 gap-2">
+          <FloatingToolbar density="compact">
+            <label className="flex items-center gap-1.5 px-1.5 text-meta text-muted-foreground">
+              <Switch size="sm" checked={showThreads} onCheckedChange={setShowThreads} />
+              <T>Threads</T>
+            </label>
+          </FloatingToolbar>
           <FloatingToolbar density="compact">
             <GraphControl label={gt("Zoom out")} onClick={() => zoomBy(1 / 1.4)}>
               <MinusIcon />

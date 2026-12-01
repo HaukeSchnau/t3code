@@ -519,6 +519,10 @@
       "types": "./src/state/followUps.ts",
       "default": "./src/state/followUps.ts"
     },
+    "./state/follow-up-board": {
+      "types": "./src/state/followUpBoard.ts",
+      "default": "./src/state/followUpBoard.ts"
+    },
     "./state/vcs": {
       "types": "./src/state/vcs.ts",
       "default": "./src/state/vcs.ts"

@@ -158,13 +158,14 @@ function originThreadLink(origin: FollowUpOrigin): string {
   );
 }
 
-/** The first message of a thread that picks a follow-up up; its link names the home. */
-export function followUpSeedMessage(followUp: FollowUp, homeEnvironmentId: EnvironmentId): string {
-  const link = formatFollowUpLink(
-    { environmentId: homeEnvironmentId, followUpId: followUp.id },
-    followUp.title,
-  );
-  const lines = [`Pick up follow-up ${link}`];
+function followUpContext(followUp: FollowUp): ReadonlyArray<string> {
+  const lines: Array<string> = [];
+  if (followUp.summary !== null && followUp.summary.trim() !== "") {
+    lines.push("", followUp.summary.trim());
+  }
+  if (followUp.next !== null && followUp.next.trim() !== "") {
+    lines.push("", `Next step: ${followUp.next.trim()}`);
+  }
   if (followUp.body.trim() !== "") lines.push("", followUp.body.trim());
   if (followUp.origin !== null) {
     lines.push("", `It came from ${originThreadLink(followUp.origin)}.`);
@@ -172,9 +173,68 @@ export function followUpSeedMessage(followUp: FollowUp, homeEnvironmentId: Envir
       lines.push("", ...followUp.origin.quote.split("\n").map((line) => `> ${line}`));
     }
   }
+  return lines;
+}
+
+/**
+ * The first message of a thread that picks a follow-up up; its link names the home. An answer to
+ * the follow-up's question comes first, as the user's own words.
+ */
+export function followUpSeedMessage(
+  followUp: FollowUp,
+  homeEnvironmentId: EnvironmentId,
+  answer?: string,
+): string {
+  const link = formatFollowUpLink(
+    { environmentId: homeEnvironmentId, followUpId: followUp.id },
+    followUp.title,
+  );
+  const trimmedAnswer = answer?.trim() ?? "";
+  const lines =
+    trimmedAnswer === ""
+      ? [`Pick up follow-up ${link}`]
+      : [trimmedAnswer, "", `That answers follow-up ${link}.`];
   lines.push(
+    ...followUpContext(followUp),
     "",
     `This thread picked it up. When the work is done, close ${followUp.id} with its result.`,
+  );
+  return lines.join("\n");
+}
+
+/** The brief for one thread that takes on a parent and its open parts. */
+export function followUpGroupSeedMessage(
+  parent: FollowUp,
+  parts: ReadonlyArray<{ readonly followUp: FollowUp; readonly depth: number }>,
+  homeEnvironmentId: EnvironmentId,
+): string {
+  const linkOf = (followUp: FollowUp) =>
+    formatFollowUpLink(
+      { environmentId: homeEnvironmentId, followUpId: followUp.id },
+      followUp.title,
+    );
+  // Parts another thread already picked up stay with that thread.
+  const claimed = parts.filter(({ followUp }) => followUp.status === "open");
+  const lines = [
+    `Pick up follow-up ${linkOf(parent)} and its open parts.`,
+    ...followUpContext(parent),
+  ];
+  if (claimed.length > 0) {
+    lines.push("", "Its open parts:");
+    for (const { followUp } of claimed) {
+      const explained = followUp.next ?? followUp.summary;
+      const waitsOn =
+        followUp.dependsOn.length > 0 ? ` (waits on ${followUp.dependsOn.join(", ")})` : "";
+      lines.push(
+        `- ${linkOf(followUp)}${waitsOn}${
+          explained === null || explained.trim() === "" ? "" : `: ${explained.trim()}`
+        }`,
+      );
+    }
+  }
+  lines.push(
+    "",
+    `This thread picked them up. Read each part with follow_ups before you start it, and close each one with its result when it is done, ${parent.id} last.`,
   );
   return lines.join("\n");
 }
