@@ -182,8 +182,9 @@ function HomeFollowUps(props: {
   const layout = snapshot?.map ? layoutFollowUpMap(snapshot.map) : null;
   const followUps = snapshot?.followUps ?? [];
   const shownNode = node !== null && layout?.byId.has(node) ? node : null;
+  // The map and its filter show on the board only, so Ideas lists every idea.
   const matches =
-    layout === null || shownNode === null
+    props.view === "ideas" || layout === null || shownNode === null
       ? undefined
       : (followUp: FollowUp) => followUpTouchesNode(layout, followUp, shownNode);
   const board = buildFollowUpBoard(followUps, nowMs, matches);

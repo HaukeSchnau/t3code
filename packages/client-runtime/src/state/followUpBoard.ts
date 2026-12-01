@@ -213,11 +213,13 @@ export function buildFollowUpBoard(
   const index = indexActive(followUps, nowMs);
   const order = compareWork(index);
   const active = [...index.byId.values()];
-  // A question's card shows no parts, so the parts of one in Needs you take their own place.
+  // A question's card shows no parts, and a held-out part leaves its group, so their parts take
+  // their own place.
   const isPart = (followUp: FollowUp) => {
     const parent = followUp.parentId === null ? undefined : index.byId.get(followUp.parentId);
     return (
       parent !== undefined &&
+      !isHeldOut(parent, nowMs) &&
       !(parent.status === "open" && parent.lane === "you" && !isLater(parent, nowMs))
     );
   };
@@ -258,8 +260,11 @@ export function buildFollowUpBoard(
     else if (followUp.lane === "check") checks.push(followUp);
     else if (followUp.lane === "you") continue;
     else if (followUp.lane === null) unsorted.push(followUp);
-    else if (index.children.has(followUp.id)) readyGroups.push(groupOf(index, followUp));
-    else ready.push(followUp);
+    else {
+      const group = index.children.has(followUp.id) ? groupOf(index, followUp) : null;
+      if (group !== null && group.members.length > 0) readyGroups.push(group);
+      else ready.push(followUp);
+    }
   }
 
   return {

@@ -62,8 +62,8 @@ clients can show how work connects without asking an agent. The name stays "foll
   its nodes; unknown ids stay plain tags. The home re-reads the file on every scheduler tick, so a
   deploy that rewrites it needs no restart, keeps the last good map when the file breaks, and sends
   the map with the snapshot and to `follow_ups` with `includeMap`.
-- **A board, not a list.** The Follow-ups page and tab sort open follow-ups by lane from the
-  snapshot alone (`followUpBoard.ts` in client-runtime, shared by web and mobile): Needs you as
+- **A board, not a list.** The mobile Follow-ups tab sorts open follow-ups by lane from the
+  snapshot alone (`followUpBoard.ts` in client-runtime): Needs you as
   cards with Answer, Snooze 30 days and Drop; Ready to start with parents first, each with its
   open parts and one Start that hands the thread a brief of the open subtree and marks every
   member picked up; then Unsorted, Picked up, and folded Later and Checks. A question for the user
@@ -71,8 +71,9 @@ clients can show how work connects without asking an agent. The name stays "foll
   later date leave their parent's thread and show in Ideas and Later. Ideas get no count. The
   snapshot carries the last 12 weeks' written, done and dropped counts (ideas aside), so the flow
   chart needs no closed list. The map columns are hosts with what runs on them; a node counts the
-  follow-ups that touch it or anything on it, and choosing one filters the board the same way. The
-  web Graph draws parts beside their parent and dashed arrows to what each one waits on.
+  follow-ups that touch it or anything on it, and choosing one filters the board the same way. On
+  `main` the web page keeps its date-sorted list; `redesign` builds the same board on the web
+  (patches/redesign-integration.md, Redesign-only work).
 - **Old servers, new clients.** Fields added after the first release decode to their empty value
   when a server leaves them out, so a client or forwarding environment one release ahead still
   reads the home.

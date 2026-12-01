@@ -13,7 +13,8 @@ on an environment you aren't connected to shows as a plain link.
 
 ## What needs you, and what's ready
 
-The follow-ups page sorts open follow-ups by who moves them next:
+On your phone, the **Follow-ups** tab sorts open follow-ups by who moves them next. The web page
+lists them by date.
 
 - **Needs you** shows each follow-up only you can move as a card: what it's about in plain words,
   the question with the agent's recommendation, the thread it came from and what it connects to.
@@ -23,12 +24,13 @@ The follow-ups page sorts open follow-ups by who moves them next:
   many are done and lists the open ones; **Start a thread** hands one thread all of them. Work
   that waits on something open says what it waits on, and within a priority the work that unblocks
   the most comes first.
-- **Unsorted** holds follow-ups without a lane yet, until the nightly tidy-up sorts them.
+- **Unsorted** holds follow-ups without a lane yet, until a scheduled tidy-up sorts them (see
+  [Keep them tidy](#keep-them-tidy)).
 - **Later** and **Checks** stay folded: follow-ups you moved to a date, and ones a date or an event
   settles.
 - **Ideas** have their own view and are never counted.
 
-On top, the page shows how many follow-ups were written and closed each week and how long the open
+On top, the tab shows how many follow-ups were written and closed each week and how long the open
 ones have waited. When the home has a map of your setup, it shows your machines with their services
 and how many follow-ups touch each; choose one to see only those.
 
@@ -39,8 +41,8 @@ and how many follow-ups touch each; choose one to see only those.
   done.
 - **Done** and **Drop** close it. **Later** moves its date.
 - A follow-up with a date comes back under **Back now** at the top of the follow-ups page when
-  the date arrives, and a question comes back to **Needs you**. Follow-ups don't appear in the
-  thread list.
+  the date arrives. On your phone, a question comes back to **Needs you** instead. Follow-ups
+  don't appear in the thread list.
 
 ## Write one yourself
 
@@ -49,9 +51,8 @@ and how many follow-ups touch each; choose one to see only those.
 - On your phone, tap **+** in **Follow-ups**, or long-press the app icon and choose **New
   follow-up**, then type or dictate. The first line becomes the title.
 
-**Graph** on the follow-ups page shows how follow-ups connect: parts beside their parent, dashed
-arrows to what each one waits on, and the threads they came from or were picked up in. Switch
-**Threads** off to see only the work.
+**Graph** on the follow-ups page shows how follow-ups connect to each other and to the threads
+they came from or were picked up in.
 
 ## Keep them tidy
 
