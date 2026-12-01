@@ -7,6 +7,8 @@ import {
   agentScopeCommand,
   type AgentScopeShape,
   type AgentSystemdScope,
+  agentToolScopes,
+  agentToolScopeScript,
 } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveCommandPath } from "@t3tools/shared/shell";
@@ -277,6 +279,30 @@ export const make = Effect.gen(function* () {
       );
       yield* applyMemoryLimits;
       yield* setProperties(AGENTS_PARENT_SLICE, AGENTS_PARENT_PROPERTIES);
+      const toolLauncher = path.join(stateDir, "agent-tool-scope");
+      const wroteToolLauncher = yield* fileSystem
+        .writeFileString(
+          `${toolLauncher}.tmp`,
+          agentToolScopeScript({
+            systemdRun,
+            // Delegate=yes alone lets the tool's shell report success after a child's OOM kill.
+            options: [
+              ...SCOPE_OPTIONS,
+              ...noExpansion,
+              ...(supportsOomPolicy ? ["--property=OOMPolicy=kill"] : []),
+            ],
+          }),
+        )
+        .pipe(
+          Effect.andThen(fileSystem.chmod(`${toolLauncher}.tmp`, 0o755)),
+          Effect.andThen(fileSystem.rename(`${toolLauncher}.tmp`, toolLauncher)),
+          Effect.as(true),
+          Effect.catch((cause) =>
+            Effect.logWarning("Agents' tools run in their sessions' scopes: no launcher", {
+              cause,
+            }).pipe(Effect.as(false)),
+          ),
+        );
       yield* Effect.logInfo("Agent scopes are on", {
         slice: AGENT_SLICE,
         ...agentMemoryLimits(NodeOS.totalmem(), yield* readHasSwap, hostEnvironment),
@@ -291,6 +317,7 @@ export const make = Effect.gen(function* () {
         noExpansion,
         applyMemoryLimits,
         sessionMemoryMax: () => sessionMemoryMax,
+        toolLauncher: wroteToolLauncher ? toolLauncher : undefined,
       };
     }),
   );
@@ -520,6 +547,12 @@ export const make = Effect.gen(function* () {
           Effect.as(true),
           Effect.orElseSucceed(() => false),
         ));
+    yield* run(scope.systemctl, [
+      "--user",
+      "kill",
+      "--signal=SIGKILL",
+      agentToolScopes(tracked.unit),
+    ]);
     if (killedByCgroup) return true;
     const killed = yield* run(scope.systemctl, [
       "--user",
@@ -616,6 +649,18 @@ export const make = Effect.gen(function* () {
       return {
         ...agentScopeCommand({ command: executable, args, scope: systemdScope }),
         unit,
+        ...(owned && scope.toolLauncher !== undefined
+          ? {
+              tools: {
+                launcher: scope.toolLauncher,
+                env: {
+                  T3CODE_AGENT_SCOPE: unit,
+                  T3CODE_AGENT_SLICE: systemdScope.slice,
+                  T3CODE_AGENT_TOOL_MEMORY_MAX: String(scope.sessionMemoryMax()),
+                },
+              },
+            }
+          : {}),
       };
     }),
     oomKilled,
