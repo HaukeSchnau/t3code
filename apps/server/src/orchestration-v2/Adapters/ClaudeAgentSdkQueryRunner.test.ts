@@ -624,6 +624,65 @@ it.effect.each([
   }).pipe(Effect.provide(realQueryRunner)),
 );
 
+it.effect("runs each command the CLI starts through the agent scope's tool launcher", () =>
+  Effect.gen(function* () {
+    const querySpy = vi
+      .spyOn(ClaudeSdk, "query")
+      .mockImplementation(() => ({ close: vi.fn() }) as unknown as ClaudeSdk.Query);
+    yield* Effect.addFinalizer(() => Effect.sync(() => querySpy.mockRestore()));
+    const runner = yield* ClaudeAgentSdkQueryRunner;
+    const open = (env: NodeJS.ProcessEnv) =>
+      runner
+        .open({
+          threadId: ThreadId.make("thread-tool-launcher"),
+          providerSessionId: ProviderSessionId.make("session-tool-launcher"),
+          options: {
+            sessionId: "native-session-tool-launcher",
+            model: "claude-sonnet-4-6",
+            tools: [],
+            permissionMode: "default",
+            pathToClaudeCodeExecutable: "/opt/claude/claude",
+            env,
+          },
+        })
+        .pipe(Effect.tap((session) => Effect.addFinalizer(() => session.close.pipe(Effect.orDie))));
+    yield* open({ PATH: "/bin" });
+    // A host that set its own prefix keeps it.
+    yield* open({ PATH: "/bin", CLAUDE_CODE_SHELL_PREFIX: "/host/prefix" });
+    const envs = querySpy.mock.calls.map(([call]) => call.options?.env);
+    assert.deepStrictEqual(
+      envs.map((env) => [env?.CLAUDE_CODE_SHELL_PREFIX, env?.T3CODE_AGENT_SCOPE]),
+      [
+        ["/state/agent-tool-scope", "t3code-claude-test.scope"],
+        ["/host/prefix", undefined],
+      ],
+    );
+  }).pipe(
+    Effect.provide(
+      Layer.merge(
+        realQueryRunner.pipe(
+          Layer.provide(
+            Layer.succeed(AgentScope, {
+              ...AgentScope.defaultValue(),
+              wrap: ({ command, args }) =>
+                Effect.succeed({
+                  command,
+                  args,
+                  unit: "t3code-claude-test.scope",
+                  tools: {
+                    launcher: "/state/agent-tool-scope",
+                    env: { T3CODE_AGENT_SCOPE: "t3code-claude-test.scope" },
+                  },
+                }),
+            }),
+          ),
+        ),
+        NodeServices.layer,
+      ),
+    ),
+  ),
+);
+
 function fakeClaudeCli(script: string): string {
   const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-claude-cli-"));
   const cli = NodePath.join(dir, "claude");
