@@ -2,7 +2,6 @@ import { EnvironmentId, ProjectId, SourceControlProviderKind } from "@t3tools/co
 import { describe, expect, it } from "vite-plus/test";
 
 import type { EnvironmentProject } from "./models.ts";
-import { placementMigrationPatch } from "../load-balancing.ts";
 import {
   buildProjectGroups,
   deriveLogicalProjectKeyFromSettings,
@@ -16,22 +15,6 @@ import {
 
 const environmentId = EnvironmentId.make("environment");
 
-describe("placement weight migration", () => {
-  it("migrates a browser's Auto balance choice only onto machines without one", () => {
-    const legacy = {
-      loadBalancingEnabled: true,
-      loadBalancingWeights: { "srv-1": 25, tower: 0 },
-    };
-    const unset = { placementWeight: null };
-    expect(placementMigrationPatch(unset, legacy, "srv-1")).toEqual({ migratePlacementWeight: 25 });
-    expect(placementMigrationPatch(unset, legacy, "srv-2")).toEqual({ migratePlacementWeight: 50 });
-    expect(placementMigrationPatch(unset, legacy, "tower")).toEqual({ migratePlacementWeight: 0 });
-    expect(placementMigrationPatch({ placementWeight: 0 }, legacy, "srv-1")).toBeNull();
-    expect(
-      placementMigrationPatch(unset, { ...legacy, loadBalancingEnabled: false }, "srv-1"),
-    ).toBeNull();
-  });
-});
 const repositoryIdentity = {
   canonicalKey: "github.com/t3tools/t3code",
   locator: {

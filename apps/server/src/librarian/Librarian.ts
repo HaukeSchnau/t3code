@@ -1,10 +1,11 @@
-import * as Config from "effect/Config";
+import type { WorldId, WorldSettings } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
+import * as ServerSettings from "../serverSettings.ts";
 import * as ForgeRawFile from "./ForgeRawFile.ts";
 import {
   decodeContent,
@@ -19,14 +20,18 @@ import {
   type ZoektSearchResult,
 } from "./zoektQuery.ts";
 
-export const LibrarianWorld = Schema.Struct({ world: Schema.String, url: Schema.String });
-export type LibrarianWorld = typeof LibrarianWorld.Type;
+export interface LibrarianWorld {
+  readonly world: string;
+  readonly url: string;
+}
 
-/** Infra runs one `zoekt-webserver -rpc` per world and lists them here. */
-const librarianWorldsConfig = Config.schema(
-  Schema.fromJsonString(Schema.Array(LibrarianWorld)),
-  "T3CODE_LIBRARIAN_WORLDS",
-).pipe(Config.withDefault([]));
+/** The worlds whose settings name a Librarian, the `zoekt-webserver -rpc` infra runs per world. */
+export const librarianWorlds = (
+  worlds: Readonly<Record<WorldId, WorldSettings>>,
+): ReadonlyArray<LibrarianWorld> =>
+  Object.entries(worlds).flatMap(([world, settings]) =>
+    settings.librarianUrl === undefined ? [] : [{ world, url: settings.librarianUrl }],
+  );
 
 export class LibrarianWorldNotFoundError extends Schema.TaggedError<LibrarianWorldNotFoundError>()(
   "LibrarianWorldNotFoundError",
@@ -108,7 +113,6 @@ export interface LibrarianReadFileResult {
 export class Librarian extends Context.Service<
   Librarian,
   {
-    readonly worlds: ReadonlyArray<LibrarianWorld>;
     readonly search: (
       input: LibrarianSearchInput,
     ) => Effect.Effect<LibrarianSearchResult, LibrarianError>;
@@ -140,21 +144,25 @@ const READ_LINE_CAP = 2000;
 /** zoekt stops counting at these; past them a result reports truncation instead of a total. */
 const MATCH_COUNT_LIMIT = 100_000;
 
-export const make = Effect.fn("Librarian.make")(function* (worlds: ReadonlyArray<LibrarianWorld>) {
+export const make = Effect.gen(function* () {
   const http = yield* HttpClient.HttpClient;
   const forge = yield* ForgeRawFile.ForgeRawFile;
+  const settings = yield* ServerSettings.ServerSettingsService;
+  // Read on every call, so a settings change reaches the next search.
+  const worlds = settings.getSettings.pipe(
+    Effect.map((current) => librarianWorlds(current.worlds)),
+    Effect.orElseSucceed((): ReadonlyArray<LibrarianWorld> => []),
+  );
 
-  const select = (world: string | undefined) => {
-    const found = world === undefined ? worlds : worlds.filter((entry) => entry.world === world);
-    return found.length > 0
-      ? Effect.succeed(found)
-      : Effect.fail(
-          new LibrarianWorldNotFoundError({
-            world: world ?? "",
-            known: worlds.map((entry) => entry.world),
-          }),
-        );
-  };
+  const select = Effect.fn("Librarian.select")(function* (world: string | undefined) {
+    const known = yield* worlds;
+    const found = world === undefined ? known : known.filter((entry) => entry.world === world);
+    if (found.length > 0) return found;
+    return yield* new LibrarianWorldNotFoundError({
+      world: world ?? "",
+      known: known.map((entry) => entry.world),
+    });
+  });
 
   const post = Effect.fn("Librarian.post")(
     function* <A>(
@@ -338,20 +346,7 @@ export const make = Effect.fn("Librarian.make")(function* (worlds: ReadonlyArray
     },
   );
 
-  return Librarian.of({ worlds, search, readFile, listRepos });
+  return Librarian.of({ search, readFile, listRepos });
 });
 
-export const layer = Layer.effect(
-  Librarian,
-  Effect.gen(function* () {
-    const worlds = yield* librarianWorldsConfig.pipe(
-      Effect.tapError((cause) =>
-        Effect.logWarning("T3CODE_LIBRARIAN_WORLDS is invalid; the Librarian stays off.", {
-          cause,
-        }),
-      ),
-      Effect.orElseSucceed(() => []),
-    );
-    return yield* make(worlds);
-  }),
-).pipe(Layer.provide(ForgeRawFile.layer));
+export const layer = Layer.effect(Librarian, make).pipe(Layer.provide(ForgeRawFile.layer));

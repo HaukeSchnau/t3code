@@ -12,9 +12,11 @@ notion of any of it.
 
 ## Behavior
 
-- **Settings.** `worlds` maps a world's cache name to `{title, path, repo, mounts}`. Nothing is
-  hardcoded, so infra declares the worlds per host. The daemon's socket is `WORLDFS_SOCKET` or
-  agent-exec's default, the same rule agent-exec follows, so T3 and agent-exec reach one daemon.
+- **Settings.** `worlds` maps a world's cache name to `{title, path, repo, mounts, librarianUrl}`.
+  Nothing is hardcoded: fleet generates the worlds for each Linux host from its world catalog, and
+  `librarianUrl` points the [Librarian](librarian.md) at the world's index. The daemon's socket is
+  `WORLDFS_SOCKET` or agent-exec's default, the same rule agent-exec follows, so T3 and agent-exec
+  reach one daemon.
 - **World projects.** On a Linux host with the launcher, the server keeps one project per
   configured world at `<baseDir>/worlds/<world>`, created with `world` set
   (`world/ThreadWorlds.ts`, `layerBackground`). The project row stores it (migration 114), and

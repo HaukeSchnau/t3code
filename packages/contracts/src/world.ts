@@ -20,6 +20,10 @@ export const WorldSettings = Schema.Struct({
   mounts: Schema.Array(TrimmedNonEmptyString.check(Schema.isPattern(/^\//))).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
+  /** The world's `zoekt-webserver -rpc`, which the Librarian tools search: a base URL with a host. */
+  librarianUrl: Schema.optional(
+    TrimmedNonEmptyString.check(Schema.isPattern(/^https?:\/\/[^/?#@\s]+(?:\/[^?#\s]*)?$/)),
+  ),
 });
 export type WorldSettings = typeof WorldSettings.Type;
 
