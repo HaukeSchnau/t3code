@@ -40,8 +40,8 @@ srv-2 that left about 100 jj workspaces of 3 to 9 GB each, most of them for sett
   thread is deleted, with `agent-exec retire --remove-checkout`, and only when no non-empty change
   in its whole repository is missing from a remote bookmark or tag. Nothing recreates a fork for a
   thread that resumes.
-- Directory copies and isolated workspaces of plain directories have no history that shows what a
-  remote holds, so cleanup keeps them and says so.
+- Isolated workspaces of plain directories have no history that shows what a remote holds, so
+  cleanup keeps them and says so.
 - A deleted No project thread's folder is removed under **Delete worktrees with deleted threads**,
   with the same checks as an inactive one: under the default keep rule only a folder holding
   nothing but `node_modules` goes.
