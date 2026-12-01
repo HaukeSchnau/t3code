@@ -194,6 +194,38 @@ it.effect("reports updating while a release keeps asking, and takes work once it
   ),
 );
 
+it.effect("takes placed threads again an hour into a drain, while newer releases keep asking", () =>
+  withPlacement({}, (placement, { endedWaits }) =>
+    Effect.gen(function* () {
+      yield* placement.drain;
+      const waiter = yield* placement
+        .awaitRoom(ThreadId.make("thread-waiting"), 0)
+        .pipe(Effect.forkChild);
+      // A host whose deploy retries every 2 minutes.
+      for (let minute = 2; minute < 60; minute += 2) {
+        yield* TestClock.adjust("2 minutes");
+        yield* placement.drain;
+      }
+      assert.isTrue((yield* placement.report()).updating);
+      assert.isUndefined(waiter.pollUnsafe());
+      yield* TestClock.adjust("2 minutes");
+      yield* placement.drain;
+      assert.isFalse((yield* placement.report()).updating);
+      yield* TestClock.adjust("3 seconds");
+      yield* Fiber.join(waiter);
+      assert.equal(yield* Ref.get(endedWaits), 1);
+      // Retries past the hour leave the host available.
+      yield* TestClock.adjust("117 seconds");
+      yield* placement.drain;
+      assert.isFalse((yield* placement.report()).updating);
+      // Once nothing has asked for 15 minutes, the next call starts a new hour.
+      yield* TestClock.adjust("15 minutes");
+      yield* placement.drain;
+      assert.isTrue((yield* placement.report()).updating);
+    }),
+  ),
+);
+
 it.effect("keeps a thread waiting while a release waits for the host", () =>
   withPlacement({}, (placement, { endedWaits }) =>
     Effect.gen(function* () {

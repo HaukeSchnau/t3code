@@ -50,6 +50,10 @@ const ROOM_CHECK_INTERVAL = "3 seconds";
 // The deploy's idle check renews the drain on every retry of a waiting release, which infra
 // schedules every 2 to 10 minutes. A release that no longer waits releases the host after this.
 const RELEASE_DRAIN_MS = 15 * 60 * 1000;
+// A host still busy after this runs turns that waiting won't end: srv-2 deferred a release for 28
+// hours, and drained hosts left placement almost nowhere to send work. It takes placed threads
+// again, and the release lands once it goes idle.
+const RELEASE_DRAIN_LIMIT_MS = 60 * 60 * 1000;
 // A clone that borrows a mirror's objects takes seconds; a cold one of a large repository minutes.
 const CLONE_TIMEOUT = "15 minutes";
 interface Waiter {
@@ -76,9 +80,10 @@ export class LocalPlacement extends Context.Service<
     /** This environment's load, with the project that fits `match` when one is given. */
     readonly report: (match?: PlacementMatch) => Effect.Effect<PlacementReport>;
     /**
-     * A T3 release waits for this host to be idle: report it as updating, with no room, until the
-     * release lands or `RELEASE_DRAIN_MS` passes without another call. Placement passes it over,
-     * and threads placed here wait until then. Running threads and explicit launches still run.
+     * A T3 release waits for this host to be idle: report it as updating, with no room, until
+     * `RELEASE_DRAIN_MS` passes without a call or `RELEASE_DRAIN_LIMIT_MS` after the first.
+     * Placement passes it over, and threads placed here wait. Running threads and explicit
+     * launches still run.
      */
     readonly drain: Effect.Effect<void>;
     /**
@@ -122,26 +127,31 @@ const make = Effect.gen(function* () {
   const waiters = yield* Ref.make<ReadonlyMap<ThreadId, Waiter>>(new Map());
   const admission = yield* Semaphore.make(1);
   const admitted = yield* Ref.make(0);
-  const drainedUntil = yield* Ref.make(0);
+  // Wall time, so a night tower spent suspended ends the drain it slept through.
+  const drained = yield* Ref.make({ since: 0, until: 0 });
   const updating = Effect.zipWith(
     Clock.currentTimeMillis,
-    Ref.get(drainedUntil),
-    (now, until) => now < until,
+    Ref.get(drained),
+    (now, { since, until }) => now < until && now - since < RELEASE_DRAIN_LIMIT_MS,
   );
 
   // Under the admission permit, so a waiter leaving the queue has recorded that before this
   // returns. Then it waits until admitted launches have recorded their runs, which the idle check
   // that follows reads. The deploy's task timeout bounds that wait; a check it cuts off defers.
   const drain: LocalPlacement["Service"]["drain"] = Effect.gen(function* () {
-    const wasUpdating = yield* admission.withPermits(1)(
+    const started = yield* admission.withPermits(1)(
       Effect.gen(function* () {
-        const was = yield* updating;
-        yield* Ref.set(drainedUntil, (yield* Clock.currentTimeMillis) + RELEASE_DRAIN_MS);
-        return was;
+        const now = yield* Clock.currentTimeMillis;
+        const { since, until } = yield* Ref.get(drained);
+        const renewed = now < until;
+        yield* Ref.set(drained, { since: renewed ? since : now, until: now + RELEASE_DRAIN_MS });
+        return !renewed;
       }),
     );
-    if (!wasUpdating) {
-      yield* Effect.logInfo("A T3 release waits for this host; it takes no placed threads");
+    if (started) {
+      yield* Effect.logInfo(
+        "A T3 release waits for this host; it takes no placed threads for up to an hour",
+      );
     }
     yield* Ref.get(admitted).pipe(
       Effect.repeat({ until: (count) => count === 0, schedule: Schedule.spaced("100 millis") }),

@@ -117,7 +117,17 @@ the project, and never waits for room.
   deploy retries its idle check, `t3 status idle --drain`, which first calls
   `POST /api/server/drain`. `LocalPlacement` then reports the host as `updating` for 15 minutes,
   and each retry (every 2 to 10 minutes, as infra sets the host's update timer) renews that, so a
-  withdrawn release frees the host within 15 minutes. An updating host has no room
+  withdrawn release frees the host within 15 minutes. Calls less than 15 minutes apart form one
+  drain, whichever release makes them, and it ends an hour after its first call; after a 15-minute
+  gap the next call starts a new hour, even for the same release. Hosts with long agent turns
+  rarely go idle (srv-2 deferred a release for 28 hours until 1 Dec, and that evening dev-hauke and
+  tower had both waited since the morning), so a drain without that limit left placement almost
+  nowhere to send work. Past the hour the host takes placed threads again, and its release lands
+  once it goes idle. Both limits count wall time, so a night tower spends suspended ends the drain
+  it slept through. Past the hour a placed thread can start between the idle check and the switch,
+  as messages, explicit launches and scheduled tasks always could: placement checks for room every
+  3 seconds, and a check that lands after the idle answer and before the stop starts the thread,
+  which the restart then interrupts. An updating host has no room
   (`freeAgentSlots`, note "is updating"): placement passes it over, and a thread that has nowhere
   else to go waits there instead of starting on whichever host decided. A host that would first
   have to clone the repository is no place to wait, since the clone would start before the wait
