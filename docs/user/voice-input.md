@@ -100,6 +100,12 @@ the text then goes after your selection instead of replacing it.
 A file or thread you paste or drop in meanwhile can be removed by focusing its
 chip and pressing Backspace or Delete.
 
+On web and desktop, if the connection to the transcribing environment drops
+while you speak, recording continues without live preview, and the whole
+recording is transcribed when you stop. If transcription fails, T3 Code keeps
+the recording: press the microphone or the shortcut again to retry without
+speaking again, or press `Esc` to discard it.
+
 Pressing Send while dictating finishes the recording and sends the draft once
 the transcript has been inserted. Cancelling also cancels that queued send. In
 the other editors, Save, Comment, Reply, Submit review, or Attach works the
