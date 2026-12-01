@@ -1,7 +1,9 @@
 import {
   FOLLOW_UP_EXPIRY_DAYS,
+  FOLLOW_UP_FLOW_WEEKS,
   FOLLOW_UP_NEXT_MAX_LENGTH,
   type FollowUp,
+  type FollowUpFlowWeek,
   FollowUpActor,
   FollowUpError,
   FollowUpFields,
@@ -158,6 +160,29 @@ const TypeRow = Schema.Struct({
   updated_at: Schema.String,
 });
 const decodeTypeRow = Schema.decodeUnknownEffect(TypeRow);
+
+const FlowRow = Schema.Struct({
+  week: Schema.String,
+  kind: Schema.Literals(["written", "done", "dropped"]),
+  count: Schema.Number,
+});
+type FlowRow = typeof FlowRow.Type;
+const decodeFlowRows = Schema.decodeUnknownEffect(Schema.Array(FlowRow));
+
+const DAY_MS = 24 * 60 * 60 * 1_000;
+
+/** The Mondays (UTC) of the flow's weeks, oldest first, ending with the current week's. */
+const flowWeeks = (now: DateTime.Utc): ReadonlyArray<string> => {
+  const ms = DateTime.toEpochMillis(now);
+  const today = Math.floor(ms / DAY_MS) * DAY_MS;
+  // 1970-01-01 was a Thursday, so Mondays are 4 days off the epoch's weekday cycle.
+  const monday = today - ((Math.floor(today / DAY_MS) + 3) % 7) * DAY_MS;
+  return Array.from({ length: FOLLOW_UP_FLOW_WEEKS }, (_, index) =>
+    DateTime.formatIsoDateUtc(
+      DateTime.makeUnsafe(monday - (FOLLOW_UP_FLOW_WEEKS - 1 - index) * 7 * DAY_MS),
+    ),
+  );
+};
 const encodeTypeFields = Schema.encodeEffect(
   Schema.fromJsonString(Schema.Array(FollowUpTypeField)),
 );
@@ -541,6 +566,29 @@ const make = Effect.gen(function* () {
     Effect.mapError(failWith("Could not read follow-up types")),
   );
 
+  const loadFlow = Effect.gen(function* () {
+    const weeks = flowWeeks(yield* DateTime.now);
+    const since = weeks[0]!;
+    // `date(at, '-6 days', 'weekday 1')` is the Monday on or before `at`. Ideas are owed to
+    // nobody, so they stay out of the flow.
+    const rows = yield* sql`
+      SELECT date(created_at, '-6 days', 'weekday 1') AS week, 'written' AS kind, COUNT(*) AS count
+      FROM follow_ups WHERE created_at >= ${since} AND lane IS NOT 'idea' GROUP BY week
+      UNION ALL
+      SELECT date(closed_at, '-6 days', 'weekday 1') AS week,
+        CASE status WHEN 'done' THEN 'done' ELSE 'dropped' END AS kind, COUNT(*) AS count
+      FROM follow_ups
+      WHERE closed_at >= ${since} AND status IN ('done', 'dropped', 'merged')
+        AND lane IS NOT 'idea'
+      GROUP BY week, kind
+    `.pipe(NodeSqliteClient.readOnly, Effect.flatMap(decodeFlowRows));
+    return weeks.map((start): FollowUpFlowWeek => {
+      const count = (kind: FlowRow["kind"]) =>
+        rows.find((row) => row.week === start && row.kind === kind)?.count ?? 0;
+      return { start, written: count("written"), done: count("done"), dropped: count("dropped") };
+    });
+  });
+
   const snapshot: FollowUps["Service"]["snapshot"] = Effect.fn("FollowUps.snapshot")(
     function* (input) {
       const active = yield* loadActive;
@@ -550,6 +598,7 @@ const make = Effect.gen(function* () {
         followUps: [...active, ...closed].map((followUp) => derive(graph, followUp)),
         types: yield* types,
         map: yield* map,
+        flow: yield* loadFlow,
         lastGardenerRun: null,
       };
     },

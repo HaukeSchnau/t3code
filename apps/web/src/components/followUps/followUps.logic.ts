@@ -1,7 +1,8 @@
-import { groupFollowUps, isFollowUpClosed } from "@t3tools/client-runtime/state/follow-ups";
+import { isFollowUpClosed } from "@t3tools/client-runtime/state/follow-ups";
 import type {
   EnvironmentId,
   FollowUp,
+  FollowUpPriority,
   FollowUpStatus,
   FollowUpThreadRef,
 } from "@t3tools/contracts";
@@ -11,35 +12,12 @@ import { msg } from "gt-react";
 import { m, type MessageResolver } from "../../i18n/messages";
 import { formatRelativeTimeLabel, formatUpcomingTimestamp } from "../../timestampFormat";
 
-interface FollowUpSection {
-  readonly key: "returned" | "open" | "picked_up" | "closed";
-  readonly label: string;
-  readonly followUps: ReadonlyArray<FollowUp>;
-}
-
-/** The page's sections, in the order to act on them; empty ones are left out. */
-export function followUpSections(
-  followUps: ReadonlyArray<FollowUp>,
-  showClosed: boolean,
-  resolve: MessageResolver = m,
-): ReadonlyArray<FollowUpSection> {
-  const groups = groupFollowUps(followUps);
-  const sections: ReadonlyArray<FollowUpSection> = [
-    { key: "returned", label: resolve(msg("Back now")), followUps: groups.backNow },
-    {
-      key: "open",
-      label: resolve(msg("Open", { $context: "follow-ups not picked up yet" })),
-      followUps: groups.open,
-    },
-    { key: "picked_up", label: resolve(msg("Picked up")), followUps: groups.pickedUp },
-    {
-      key: "closed",
-      label: resolve(msg("Closed", { $context: "follow-ups that are done, dropped or merged" })),
-      followUps: showClosed ? groups.closed : [],
-    },
-  ];
-  return sections.filter((section) => section.followUps.length > 0);
-}
+export const PRIORITY_LABELS: Readonly<Record<FollowUpPriority, string>> = {
+  urgent: msg("Urgent", { $context: "follow-up priority" }),
+  high: msg("High", { $context: "follow-up priority" }),
+  medium: msg("Medium", { $context: "follow-up priority" }),
+  low: msg("Low", { $context: "follow-up priority" }),
+};
 
 const STATUS_LABELS: Record<FollowUpStatus, string> = {
   open: msg("Open", { $context: "follow-up status" }),
@@ -125,8 +103,9 @@ export function followUpGraphKey(homeEnvironmentId: EnvironmentId, id: string): 
 }
 
 /**
- * Follow-ups and the threads they name, joined by their links, origin, pick-up and merge.
- * Closed follow-ups join only when shown; relations to follow-ups that are not shown drop out.
+ * Follow-ups and the threads they name, joined by their parent, what they wait on, their links,
+ * origin, pick-up and merge. Closed follow-ups join only when shown; relations to follow-ups that
+ * are not shown drop out, and so do threads unless `showThreads`.
  */
 export function buildFollowUpGraph(
   stores: ReadonlyArray<{
@@ -134,6 +113,7 @@ export function buildFollowUpGraph(
     readonly followUps: ReadonlyArray<FollowUp>;
   }>,
   showClosed: boolean,
+  showThreads = true,
 ): FollowUpGraph {
   const followUpNodes = new Map<string, Extract<FollowUpGraphNode, { kind: "followUp" }>>();
   for (const store of stores) {
@@ -176,15 +156,22 @@ export function buildFollowUpGraph(
       const key = followUpGraphKey(homeEnvironmentId, id);
       return followUpNodes.has(key) ? key : null;
     };
-    if (followUp.origin !== null) {
+    const parent = followUp.parentId === null ? null : shownFollowUp(followUp.parentId);
+    if (parent !== null) relate(node.key, parent, "part of");
+    for (const dependency of followUp.dependsOn) {
+      const target = shownFollowUp(dependency);
+      if (target !== null) relate(node.key, target, "waits on");
+    }
+    if (showThreads && followUp.origin !== null) {
       relate(node.key, thread(followUp.origin, followUp.origin.threadTitle), "came from");
     }
-    if (followUp.pickedUpThread !== null) {
+    if (showThreads && followUp.pickedUpThread !== null) {
       relate(node.key, thread(followUp.pickedUpThread), "picked up in");
     }
     const mergedInto = followUp.mergedInto === null ? null : shownFollowUp(followUp.mergedInto);
     if (mergedInto !== null) relate(node.key, mergedInto, "merged into");
     for (const link of followUp.links) {
+      if (link.target.type === "thread" && !showThreads) continue;
       const target =
         link.target.type === "thread" ? thread(link.target) : shownFollowUp(link.target.followUpId);
       if (target !== null) relate(node.key, target, link.kind);

@@ -1,14 +1,19 @@
 import { isFollowUpClosed } from "@t3tools/client-runtime/state/follow-ups";
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId, FollowUp, FollowUpId, FollowUpType } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  FollowUp,
+  FollowUpFlowWeek,
+  FollowUpId,
+  FollowUpMap,
+  FollowUpType,
+} from "@t3tools/contracts";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { msg, T, useGT, useMessages } from "gt-react";
 import { ListTodoIcon, PlugZapIcon } from "lucide-react";
 import { AsyncResult } from "effect/reactivity";
 
 import { isElectron } from "~/env";
-import { useNowMinute } from "~/hooks/useNowMinute";
-import { useClientSettings } from "~/hooks/useSettings";
 import type { MessageResolver } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 import { environmentIdsKey } from "~/state/environmentAtomList";
@@ -19,7 +24,6 @@ import {
   openFollowUpSnapshotsAtom,
 } from "~/state/followUps";
 import { formatEnvironmentQueryError } from "~/state/query";
-import { Badge } from "../ui/badge";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
 import { Separator } from "../ui/separator";
 import { SidebarInset } from "../ui/sidebar";
@@ -34,22 +38,19 @@ import {
 } from "../WorkspaceBreadcrumb";
 import { WorkspacePageContainer } from "../WorkspacePageContainer";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
-import { PULL_REQUEST_ROW_CLASS, PullRequestRowLines } from "../pullRequest/PullRequestListRow";
-import {
-  PAGE_ROW_CLASS,
-  PAGE_ROW_HOVER_CLASS,
-  PAGE_ROW_PRESS_CLASS,
-} from "../pullRequest/PullRequestRow";
 import { FollowUpDetail } from "./FollowUpDetail";
 import { FollowUpGraphView } from "./FollowUpGraphView";
-import { followUpGraphKey, followUpSections, followUpWhenLabel } from "./followUps.logic";
+import { FollowUpBoardView } from "./FollowUpBoard";
+import { followUpGraphKey } from "./followUps.logic";
 
 export interface FollowUpsSearch {
   /** The home environment that keeps `id`; a follow-up link names it. */
   readonly home?: string;
   readonly id?: string;
   readonly closed?: true;
-  readonly view?: "graph";
+  readonly view?: "graph" | "ideas";
+  /** A node on the map the board is filtered to. */
+  readonly node?: string;
 }
 
 interface FollowUpStore {
@@ -60,6 +61,8 @@ interface FollowUpStore {
   readonly error: string | null;
   readonly followUps: ReadonlyArray<FollowUp>;
   readonly types: ReadonlyArray<FollowUpType>;
+  readonly map: FollowUpMap | null;
+  readonly flow: ReadonlyArray<FollowUpFlowWeek>;
 }
 
 /**
@@ -93,6 +96,8 @@ function useFollowUpStores(selectedId: string | undefined, showClosed: boolean) 
         error: null,
         followUps: [],
         types: [],
+        map: null,
+        flow: [],
       };
     }
     // While closed ones load, the open ones stay on screen.
@@ -106,73 +111,11 @@ function useFollowUpStores(selectedId: string | undefined, showClosed: boolean) 
       error: result._tag === "Failure" ? formatEnvironmentQueryError(result.cause) : null,
       followUps: snapshot?.followUps ?? [],
       types: snapshot?.types ?? [],
+      map: snapshot?.map ?? null,
+      flow: snapshot?.flow ?? [],
     };
   });
   return { stores, loadingClosed: wantClosed && all.some((result) => result._tag === "Initial") };
-}
-
-function FollowUpRow(props: {
-  readonly followUp: FollowUp;
-  readonly selected: boolean;
-  readonly onSelect: (id: FollowUpId) => void;
-}) {
-  const { followUp } = props;
-  const m = useMessages();
-  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
-  const nowMinute = useNowMinute();
-  const when = followUpWhenLabel(followUp, timestampFormat, Date.parse(`${nowMinute}:00.000Z`), m);
-  const origin = followUp.origin?.threadTitle ?? null;
-  // The pull request and issue pages' row.
-  return (
-    <div
-      className={cn(
-        "flex items-center rounded-control",
-        props.selected ? "bg-selection-subtle" : PAGE_ROW_HOVER_CLASS,
-      )}
-    >
-      <button
-        type="button"
-        aria-current={props.selected ? "true" : undefined}
-        onClick={() => props.onSelect(followUp.id)}
-        className={cn(
-          PULL_REQUEST_ROW_CLASS,
-          PAGE_ROW_CLASS,
-          PAGE_ROW_PRESS_CLASS,
-          "min-w-0 flex-1",
-        )}
-      >
-        <PullRequestRowLines
-          layout="page"
-          number={null}
-          title={followUp.title}
-          meta={
-            <>
-              {followUp.type !== null ? (
-                <Badge variant="outline" size="sm">
-                  {followUp.type}
-                </Badge>
-              ) : null}
-              {followUp.tags.map((tag) => (
-                <Badge key={tag} variant="secondary" size="sm">
-                  {tag}
-                </Badge>
-              ))}
-              {origin !== null ? (
-                <span className="min-w-0 truncate">
-                  <T>
-                    from <Var>{origin}</Var>
-                  </T>
-                </span>
-              ) : null}
-            </>
-          }
-          metaStatus={
-            when !== null ? <span className="min-w-0 truncate tabular-nums">{when}</span> : null
-          }
-        />
-      </button>
-    </div>
-  );
 }
 
 function storeNote(store: FollowUpStore, resolve: MessageResolver): string | null {
@@ -223,12 +166,14 @@ function FollowUpStoreList(props: {
   readonly store: FollowUpStore;
   readonly showLabel: boolean;
   readonly showClosed: boolean;
+  readonly view: "board" | "ideas";
+  readonly node: string | null;
+  readonly onSelectNode: (node: string | null) => void;
   readonly selectedId: string | undefined;
   readonly onSelect: (id: FollowUpId) => void;
 }) {
   const { store } = props;
   const m = useMessages();
-  const sections = followUpSections(store.followUps, props.showClosed, m);
   return (
     <section className="flex flex-col gap-3">
       <FollowUpStoreHeader store={store} showLabel={props.showLabel} />
@@ -237,30 +182,16 @@ function FollowUpStoreList(props: {
           <Skeleton className="h-10 w-full" />
           <Skeleton className="h-10 w-full" />
         </div>
-      ) : sections.length === 0 ? (
-        <p className="px-3 text-body text-muted-foreground">
-          <T>Nothing to follow up on. Agents add follow-ups here as they work.</T>
-        </p>
       ) : (
-        sections.map((section) => (
-          <div key={section.key} className="flex flex-col">
-            <div className="flex h-7 items-center gap-2 px-3 text-meta text-muted-foreground">
-              <h3 className="shrink-0">{section.label}</h3>
-              <span className="shrink-0 tabular-nums text-dim-foreground">
-                {section.followUps.length}
-              </span>
-              <Separator className="min-w-2 flex-1" />
-            </div>
-            {section.followUps.map((followUp) => (
-              <FollowUpRow
-                key={followUp.id}
-                followUp={followUp}
-                selected={followUp.id === props.selectedId}
-                onSelect={props.onSelect}
-              />
-            ))}
-          </div>
-        ))
+        <FollowUpBoardView
+          store={store}
+          view={props.view}
+          showClosed={props.showClosed}
+          node={props.node}
+          onSelectNode={props.onSelectNode}
+          selectedId={props.selectedId}
+          onSelect={props.onSelect}
+        />
       )}
     </section>
   );
@@ -289,6 +220,14 @@ export function FollowUpsPage() {
   const select = (id: FollowUpId) =>
     void navigate({ search: ({ home: _home, ...previous }) => ({ ...previous, id }) });
   const graph = search.view === "graph";
+  const view = search.view === "ideas" ? "ideas" : "board";
+  const selectNode = (node: string | null) =>
+    void navigate({
+      search: ({ node: _node, ...previous }) => ({
+        ...previous,
+        ...(node === null ? {} : { node }),
+      }),
+    });
   const noStores = (
     <Empty size="compact">
       <EmptyHeader>
@@ -315,6 +254,9 @@ export function FollowUpsPage() {
             store={store}
             showLabel={stores.length > 1}
             showClosed={showClosed}
+            view={view}
+            node={search.node ?? null}
+            onSelectNode={selectNode}
             selectedId={search.id}
             onSelect={select}
           />
@@ -372,6 +314,8 @@ export function FollowUpsPage() {
         homeEnvironmentId={selected.store.environmentId}
         followUp={selected.followUp}
         types={selected.store.types}
+        followUps={selected.store.followUps}
+        map={selected.store.map}
         titleOf={(id) =>
           selected.store.followUps.find((followUp) => followUp.id === id)?.title ?? null
         }
@@ -406,7 +350,8 @@ export function FollowUpsPage() {
                   to="/follow-ups"
                   search={{
                     ...(showClosed ? { closed: true as const } : {}),
-                    ...(graph ? { view: "graph" as const } : {}),
+                    ...(search.view === undefined ? {} : { view: search.view }),
+                    ...(search.node === undefined ? {} : { node: search.node }),
                   }}
                 >
                   <WorkspaceBreadcrumbText>
@@ -434,16 +379,17 @@ export function FollowUpsPage() {
               aria-label={gt("Follow-ups view")}
               size="segmented"
               variant="segmented"
-              value={[graph ? "graph" : "list"]}
+              value={[search.view ?? "list"]}
               onValueChange={(next) => {
-                const view = next[0];
-                if (view !== "list" && view !== "graph") return;
+                const picked = next[0];
+                if (picked !== "list" && picked !== "graph" && picked !== "ideas") return;
                 void navigate({
                   search: (previous) => ({
                     ...(previous.home === undefined ? {} : { home: previous.home }),
                     ...(previous.id === undefined ? {} : { id: previous.id }),
                     ...(previous.closed ? { closed: true as const } : {}),
-                    ...(view === "graph" ? { view: "graph" as const } : {}),
+                    ...(previous.node === undefined ? {} : { node: previous.node }),
+                    ...(picked === "list" ? {} : { view: picked }),
                   }),
                 });
               }}
@@ -453,6 +399,9 @@ export function FollowUpsPage() {
               </Toggle>
               <Toggle value="graph">
                 <T context="follow-ups shown as a graph">Graph</T>
+              </Toggle>
+              <Toggle value="ideas">
+                <T context="follow-ups that are only ideas">Ideas</T>
               </Toggle>
             </ToggleGroup>
           </div>
@@ -467,6 +416,7 @@ export function FollowUpsPage() {
                     ...(previous.id === undefined ? {} : { id: previous.id }),
                     ...(checked ? { closed: true as const } : {}),
                     ...(previous.view === undefined ? {} : { view: previous.view }),
+                    ...(previous.node === undefined ? {} : { node: previous.node }),
                   }),
                 })
               }

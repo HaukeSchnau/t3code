@@ -6801,14 +6801,120 @@
   "88f7cba9b4ed2c30": "允许 {page} 运行 {tool}？",
   "77bc7873d636e9b6": "允许",
   "2a64acfa9c126a20": "始终允许此页面",
+  "b3e40feb6e6d9693": "Could not update the follow-up",
+  "24b3819ebfbcbd56": "隶属于",
+  "ed50ef90ad3332e1": "等待",
+  "aa5193ab55b89d43": "解锁",
+  "58b7b0e79013a091": "已关联",
+  "e05357a50398306a": "Thread",
+  "01f1b7ea80a6d537": "Your answer",
+  "bf2a9b0cce4792d5": "你的回答。它会为这条 Follow-up 新建会话。",
+  "eeb0376aca1bed70": "用此回答新建会话",
+  "d3593619e3f104b4": "{total} 个部分中已完成 {done} 个",
+  "e7a21681412cd937": "新建会话",
+  "e8b3620507ec4cf1": "想法",
+  "140d99b542392a50": "Back now",
+  "72bb21e8d3ab6be0": "可以开始",
+  "0c9d25c7619c26e3": "未分类",
+  "253fe8f3f076bc6c": "Picked up",
+  "122b01e0437f3cf8": "稍后",
+  "655ace1b049d1c8e": "核查项",
+  "9de52522e9d7ef4d": "Closed",
+  "c663487d59cf2281": [
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    },
+    " 个部分中已完成 ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " 个"
+  ],
+  "58e9920174bcf744": [
+    "等待 ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "e0417e1a9d160300": "已完成",
+  "7a67e61edaf6c666": "来自",
+  "89b208f60f7f4ef3": [
+    "再次遇到 ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " 次，最近一次 ",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    }
+  ],
+  "0b61124b4d855fea": "由你决定",
+  "4569586474026f2e": "回答",
+  "98a70956ed70b724": "暂缓 30 天",
+  "aff114ed6745233f": [
+    "连同 ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " 个未完成部分一起放弃"
+  ],
+  "5c7a3da5c661d326": "Drop",
+  "b6fe092b53003164": [
+    "已完成 ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    "/",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    }
+  ],
+  "26ea711a8827d2b6": [
+    "还可解锁 ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " 项"
+  ],
+  "360d85b158391c0e": "还没有想法。智能体会把没人必须做的选项放在这里。",
+  "fb5864da7cdcf0c8": [
+    "涉及 ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " 的 Follow-up"
+  ],
+  "6bc7d41e095831d3": "全部显示",
+  "1cc4e8a7c5b84e5a": "Nothing to follow up on. Agents add follow-ups here as they work.",
   "2636a9773f05e023": "Move follow-up",
   "9dd4c842930ed071": "Choose when this follow-up comes back.",
   "fd90424df6724cf2": "Back in",
   "841162cadd857c26": "Move",
-  "e05357a50398306a": "Thread",
-  "b3e40feb6e6d9693": "Could not update the follow-up",
-  "140d99b542392a50": "Back now",
+  "45d99a13475faf31": "核查",
+  "26e44f51f9a6ff58": "想法",
   "24edb211d19b8889": "Came from",
+  "cede216ec52e0889": "涉及",
+  "230a86e3bbaf504d": "再次遇到",
   "12a46f713d714e93": "Date",
   "fd86024777652b7c": "When",
   "d226347c80736ba7": "Picked up in",
@@ -6817,6 +6923,7 @@
   "1ac9e43d3982234c": "Links",
   "5e7b197477b96ae4": "Written by",
   "e2f5a3551c85ac34": "You",
+  "74a21c42cd469e17": "过期",
   "b472ee9fef44ca70": "The nightly pass",
   "29c8ac20b6f0a823": "An agent",
   "2fc129176f790420": [
@@ -6852,32 +6959,88 @@
   "d196bbded33998b4": "Mark done",
   "182049c015041be2": "Reopen",
   "105682e782028eaf": "Start a thread",
-  "5c7a3da5c661d326": "Drop",
+  "39bbd757e4977de7": "下一步",
+  "61ffed08dd320026": "本周",
+  "8fd7447090471e6e": "本月",
+  "e99217ddf8aab8ed": "1 至 3 个月",
+  "a5ed5e9d21c8e9f3": "更早",
+  "795c7897a9e2cc46": "流转",
+  "ca217aca16372be4": "过去 {weeks} 周每周新增和关闭的数量",
+  "bc716e88395ae55e": "新增",
+  "ffed83c4fbd8cec3": "Done",
+  "cc4c1d5e720ddabd": "Dropped",
+  "b2a3a914922ecfbc": [
+    "待处理 ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " 项"
+  ],
+  "96429a08b9f245ed": [
+    "本周新增 ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " 项，关闭 ",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    },
+    " 项"
+  ],
+  "131b3e6853fac02f": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " 起的一周：新增 ",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    },
+    " 项，完成 ",
+    {
+      "i": 3,
+      "k": "_gt_value_3",
+      "v": "v"
+    },
+    " 项，放弃 ",
+    {
+      "i": 4,
+      "k": "_gt_value_4",
+      "v": "v"
+    },
+    " 项"
+  ],
+  "bd76c39820208bf5": "待处理项已等待多久",
   "53a528d4427134a2": "came from",
   "7fdecf9ffc6e27bd": "picked up in",
   "94164a5744ca6e20": "merged into",
+  "88e6d9a03a3326f9": "隶属于",
+  "947c3f3402c4f7e0": "等待",
   "223b1979aa86dfeb": "Follow-up graph",
   "246788abc46a37ec": "Drag or scroll to pan. Pinch or Ctrl+scroll to zoom. Plus, minus and 0 zoom from the keyboard.",
   "bdce93bfb9fe6d14": "untitled",
   "26d51675a9a74d11": "Open",
-  "253fe8f3f076bc6c": "Picked up",
-  "ffed83c4fbd8cec3": "Done",
-  "cc4c1d5e720ddabd": "Dropped",
   "d43919063808cc92": "Fit to view",
+  "7de6cc7b1fe0d9e6": "会话",
+  "32463c40b1f3fda0": "{count, plural, other {{node}，{count} 个 Follow-up}}",
+  "82dceff28dac8e74": "你的基础设施地图",
+  "569c105744311e54": "其他位置",
+  "b0e6737e1cc2cb86": "外部服务",
+  "c45c09f5dd718b59": "涉及",
   "003a47aae404b261": "Start it in which project?",
   "243721e90bba8618": "{environment} is not connected, so its follow-ups are not shown.",
   "873ce0835693cf85": "Could not load follow-ups from {environment}: {error}",
   "29e8fd1ea9a09e3b": "Follow-ups breadcrumb",
   "1e82f0fdfd3fce61": "Follow-ups view",
-  "1ac64f8f2c653753": [
-    "from ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    }
-  ],
-  "1cc4e8a7c5b84e5a": "Nothing to follow up on. Agents add follow-ups here as they work.",
   "bdb786ccba846db2": "No follow-up store connected",
   "b8a1e8f3dd68694c": "None of the environments connected in this mode keeps follow-ups.",
   "f1fcba29e2355326": "Follow-up not found",
@@ -6885,6 +7048,7 @@
   "c782eee4b6136b32": "Follow-ups",
   "258f86b97c45298b": "List",
   "107ba73439cd9413": "Graph",
+  "64290644ddfe539a": "想法",
   "094ba013f5468378": "Show closed",
   "61d6d0cf8ec3deae": "Save selection as a follow-up",
   "20336df328390d64": "Follow-up",
@@ -6897,8 +7061,10 @@
   "7343da3ad7324683": "It keeps this passage and links back to the message.",
   "3ac8ed47fe50bd34": "Title",
   "a607fcc7fb9f6cec": "Note (optional)",
-  "53fca08f6e5f2b3e": "Open",
-  "9de52522e9d7ef4d": "Closed",
+  "136faedeb12fc1ec": "紧急",
+  "f8352b269ec42284": "高",
+  "77feece152fb3164": "中",
+  "a92acb2c17b331b2": "低",
   "7c6fd347be5f4550": "Merged",
   "bf9237cd55e3ad6e": "Done {time}",
   "ea0d39e37cbe3c19": "Dropped {time}",
@@ -7217,7 +7383,6 @@
   "082222c4cdb10ba8": "waiting {duration}",
   "5c8772e727c04218": "Question",
   "48f1300d0da83889": "Last message",
-  "01f1b7ea80a6d537": "Your answer",
   "7f94cb821845a181": "Reply",
   "f2a53bdb770b809e": "Or type your answer",
   "64f4d42fb46f3d98": "Reply to the agent",
@@ -7958,7 +8123,6 @@
   "a3ed15609083a2ba": "在会话的 Git 菜单中创建 PR，它就会显示在这里。",
   "ae08b7478f19b1ab": "已关闭和已合并",
   "f56a2442bcd9f4ba": "所有 pull request，不仅是开放的。",
-  "6bc7d41e095831d3": "全部显示",
   "d4d9c45940115f92": "全部",
   "75126f06bdfcb493": "仅草稿",
   "154a81ff56965d6b": "隐藏草稿",

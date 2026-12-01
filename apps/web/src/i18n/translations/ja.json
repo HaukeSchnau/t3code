@@ -6776,14 +6776,119 @@
   "88f7cba9b4ed2c30": "{page} に {tool} の実行を許可しますか？",
   "77bc7873d636e9b6": "許可",
   "2a64acfa9c126a20": "このページを常に許可",
+  "b3e40feb6e6d9693": "Could not update the follow-up",
+  "24b3819ebfbcbd56": "所属先",
+  "ed50ef90ad3332e1": "依存先",
+  "aa5193ab55b89d43": "ブロック解除",
+  "58b7b0e79013a091": "リンク済み",
+  "e05357a50398306a": "Thread",
+  "01f1b7ea80a6d537": "Your answer",
+  "bf2a9b0cce4792d5": "回答を入力。この Follow-up のスレッドを開始します。",
+  "eeb0376aca1bed70": "この回答でスレッドを開始",
+  "d3593619e3f104b4": "{total} 件中 {done} 件完了",
+  "e7a21681412cd937": "スレッドを開始",
+  "e8b3620507ec4cf1": "アイデア",
+  "140d99b542392a50": "Back now",
+  "72bb21e8d3ab6be0": "開始可能",
+  "0c9d25c7619c26e3": "未分類",
+  "253fe8f3f076bc6c": "Picked up",
+  "122b01e0437f3cf8": "後で",
+  "655ace1b049d1c8e": "確認事項",
+  "9de52522e9d7ef4d": "Closed",
+  "c663487d59cf2281": [
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    },
+    " 件中 ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " 件完了"
+  ],
+  "58e9920174bcf744": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " 待ち"
+  ],
+  "e0417e1a9d160300": "完了",
+  "7a67e61edaf6c666": "発生元",
+  "89b208f60f7f4ef3": [
+    "再発 ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " 回、最終 ",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    }
+  ],
+  "0b61124b4d855fea": "あなたの判断",
+  "4569586474026f2e": "回答",
+  "98a70956ed70b724": "30日間スヌーズ",
+  "aff114ed6745233f": [
+    "未完了の ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " 件ごと破棄"
+  ],
+  "5c7a3da5c661d326": "Drop",
+  "b6fe092b53003164": [
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    },
+    " 件中 ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " 件完了"
+  ],
+  "26ea711a8827d2b6": [
+    "さらに ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " 件のブロックを解除"
+  ],
+  "360d85b158391c0e": "アイデアはまだありません。誰の義務でもない選択肢を、エージェントがここに残します。",
+  "fb5864da7cdcf0c8": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " に関わる Follow-up"
+  ],
+  "6bc7d41e095831d3": "すべて表示",
+  "1cc4e8a7c5b84e5a": "Nothing to follow up on. Agents add follow-ups here as they work.",
   "2636a9773f05e023": "Move follow-up",
   "9dd4c842930ed071": "Choose when this follow-up comes back.",
   "fd90424df6724cf2": "Back in",
   "841162cadd857c26": "Move",
-  "e05357a50398306a": "Thread",
-  "b3e40feb6e6d9693": "Could not update the follow-up",
-  "140d99b542392a50": "Back now",
+  "45d99a13475faf31": "確認",
+  "26e44f51f9a6ff58": "アイデア",
   "24edb211d19b8889": "Came from",
+  "cede216ec52e0889": "対象",
+  "230a86e3bbaf504d": "再発",
   "12a46f713d714e93": "Date",
   "fd86024777652b7c": "When",
   "d226347c80736ba7": "Picked up in",
@@ -6792,6 +6897,7 @@
   "1ac9e43d3982234c": "Links",
   "5e7b197477b96ae4": "Written by",
   "e2f5a3551c85ac34": "You",
+  "74a21c42cd469e17": "期限切れ",
   "b472ee9fef44ca70": "The nightly pass",
   "29c8ac20b6f0a823": "An agent",
   "2fc129176f790420": [
@@ -6827,32 +6933,88 @@
   "d196bbded33998b4": "Mark done",
   "182049c015041be2": "Reopen",
   "105682e782028eaf": "Start a thread",
-  "5c7a3da5c661d326": "Drop",
+  "39bbd757e4977de7": "次のステップ",
+  "61ffed08dd320026": "今週",
+  "8fd7447090471e6e": "今月",
+  "e99217ddf8aab8ed": "1〜3 か月",
+  "a5ed5e9d21c8e9f3": "それ以前",
+  "795c7897a9e2cc46": "推移",
+  "ca217aca16372be4": "過去 {weeks} 週間の週ごとの作成数とクローズ数",
+  "bc716e88395ae55e": "作成",
+  "ffed83c4fbd8cec3": "Done",
+  "cc4c1d5e720ddabd": "Dropped",
+  "b2a3a914922ecfbc": [
+    "未完了 ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " 件"
+  ],
+  "96429a08b9f245ed": [
+    "今週 作成 ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " 件、クローズ ",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    },
+    " 件"
+  ],
+  "131b3e6853fac02f": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " の週: 作成 ",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    },
+    " 件、完了 ",
+    {
+      "i": 3,
+      "k": "_gt_value_3",
+      "v": "v"
+    },
+    " 件、破棄 ",
+    {
+      "i": 4,
+      "k": "_gt_value_4",
+      "v": "v"
+    },
+    " 件"
+  ],
+  "bd76c39820208bf5": "未完了のものの待ち時間",
   "53a528d4427134a2": "came from",
   "7fdecf9ffc6e27bd": "picked up in",
   "94164a5744ca6e20": "merged into",
+  "88e6d9a03a3326f9": "所属",
+  "947c3f3402c4f7e0": "依存",
   "223b1979aa86dfeb": "Follow-up graph",
   "246788abc46a37ec": "Drag or scroll to pan. Pinch or Ctrl+scroll to zoom. Plus, minus and 0 zoom from the keyboard.",
   "bdce93bfb9fe6d14": "untitled",
   "26d51675a9a74d11": "Open",
-  "253fe8f3f076bc6c": "Picked up",
-  "ffed83c4fbd8cec3": "Done",
-  "cc4c1d5e720ddabd": "Dropped",
   "d43919063808cc92": "Fit to view",
+  "7de6cc7b1fe0d9e6": "スレッド",
+  "32463c40b1f3fda0": "{count, plural, other {{node}、Follow-up {count} 件}}",
+  "82dceff28dac8e74": "構成マップ",
+  "569c105744311e54": "その他",
+  "b0e6737e1cc2cb86": "外部サービス",
+  "c45c09f5dd718b59": "対象",
   "003a47aae404b261": "Start it in which project?",
   "243721e90bba8618": "{environment} is not connected, so its follow-ups are not shown.",
   "873ce0835693cf85": "Could not load follow-ups from {environment}: {error}",
   "29e8fd1ea9a09e3b": "Follow-ups breadcrumb",
   "1e82f0fdfd3fce61": "Follow-ups view",
-  "1ac64f8f2c653753": [
-    "from ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    }
-  ],
-  "1cc4e8a7c5b84e5a": "Nothing to follow up on. Agents add follow-ups here as they work.",
   "bdb786ccba846db2": "No follow-up store connected",
   "b8a1e8f3dd68694c": "None of the environments connected in this mode keeps follow-ups.",
   "f1fcba29e2355326": "Follow-up not found",
@@ -6860,6 +7022,7 @@
   "c782eee4b6136b32": "Follow-ups",
   "258f86b97c45298b": "List",
   "107ba73439cd9413": "Graph",
+  "64290644ddfe539a": "アイデア",
   "094ba013f5468378": "Show closed",
   "61d6d0cf8ec3deae": "Save selection as a follow-up",
   "20336df328390d64": "Follow-up",
@@ -6872,8 +7035,10 @@
   "7343da3ad7324683": "It keeps this passage and links back to the message.",
   "3ac8ed47fe50bd34": "Title",
   "a607fcc7fb9f6cec": "Note (optional)",
-  "53fca08f6e5f2b3e": "Open",
-  "9de52522e9d7ef4d": "Closed",
+  "136faedeb12fc1ec": "緊急",
+  "f8352b269ec42284": "高",
+  "77feece152fb3164": "中",
+  "a92acb2c17b331b2": "低",
   "7c6fd347be5f4550": "Merged",
   "bf9237cd55e3ad6e": "Done {time}",
   "ea0d39e37cbe3c19": "Dropped {time}",
@@ -7191,7 +7356,6 @@
   "082222c4cdb10ba8": "waiting {duration}",
   "5c8772e727c04218": "Question",
   "48f1300d0da83889": "Last message",
-  "01f1b7ea80a6d537": "Your answer",
   "7f94cb821845a181": "Reply",
   "f2a53bdb770b809e": "Or type your answer",
   "64f4d42fb46f3d98": "Reply to the agent",
@@ -7916,7 +8080,6 @@
   "a3ed15609083a2ba": "スレッドの Git メニューで PR を作成すると、ここに表示されます。",
   "ae08b7478f19b1ab": "クローズとマージ済み",
   "f56a2442bcd9f4ba": "オープン以外も含むすべてのプルリクエスト。",
-  "6bc7d41e095831d3": "すべて表示",
   "d4d9c45940115f92": "すべて",
   "75126f06bdfcb493": "下書きのみ",
   "154a81ff56965d6b": "下書きを非表示",

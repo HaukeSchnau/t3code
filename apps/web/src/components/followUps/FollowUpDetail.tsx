@@ -5,12 +5,20 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import {
+  followUpsByIds,
+  layoutFollowUpMap,
+  litFollowUpNodes,
+  unmappedTouches,
+} from "@t3tools/client-runtime/state/follow-up-board";
 import type {
   EnvironmentId,
   FollowUp,
   FollowUpActor,
   FollowUpId,
+  FollowUpLane,
   FollowUpLink,
+  FollowUpMap,
   FollowUpSaveInput,
   FollowUpThreadRef,
   FollowUpType,
@@ -44,7 +52,8 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import { isFollowUpClosed } from "@t3tools/client-runtime/state/follow-ups";
-import { followUpStatusLabel, followUpWhenLabel } from "./followUps.logic";
+import { followUpStatusLabel, followUpWhenLabel, PRIORITY_LABELS } from "./followUps.logic";
+import { FollowUpMapStrip } from "./FollowUpMapView";
 import { FollowUpProjectPicker } from "./FollowUpProjectPicker";
 import { useStartFollowUpThread } from "./useStartFollowUpThread";
 
@@ -100,6 +109,7 @@ function ThreadChip(props: { readonly threadRef: FollowUpThreadRef }) {
 function ActorLabel(props: { readonly actor: FollowUpActor }) {
   const { actor } = props;
   if (actor.kind === "user") return <T>You</T>;
+  if (actor.kind === "expiry") return <T>Expiry</T>;
   if (actor.thread === null) {
     return actor.kind === "gardener" ? <T>The nightly pass</T> : <T>An agent</T>;
   }
@@ -369,10 +379,41 @@ function FollowUpActions(props: {
   );
 }
 
+const LANE_LABELS: Readonly<Record<FollowUpLane, string>> = {
+  you: msg("Needs you"),
+  ready: msg("Ready to start"),
+  check: msg("Check", { $context: "a follow-up a date or an event settles" }),
+  idea: msg("Idea"),
+};
+
+function FollowUpList(props: {
+  readonly followUps: ReadonlyArray<FollowUp>;
+  readonly onOpen: (id: FollowUpId) => void;
+}) {
+  const m = useMessages();
+  return (
+    <ul className="flex flex-col gap-1">
+      {props.followUps.map((item) => (
+        <li key={item.id} className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <FollowUpLinkButton id={item.id} title={item.title} onOpen={props.onOpen} />
+          {item.status === "open" ? null : (
+            <Badge size="sm" variant={statusBadgeVariant(item)}>
+              {followUpStatusLabel(item.status, m)}
+            </Badge>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export function FollowUpDetail(props: {
   readonly homeEnvironmentId: EnvironmentId;
   readonly followUp: FollowUp;
   readonly types: ReadonlyArray<FollowUpType>;
+  /** The store's follow-ups, for its parent, parts and dependencies. */
+  readonly followUps: ReadonlyArray<FollowUp>;
+  readonly map: FollowUpMap | null;
   /** Titles of the follow-ups this store holds, for its links. */
   readonly titleOf: (id: FollowUpId) => string | null;
   readonly onOpenFollowUp: (id: FollowUpId) => void;
@@ -387,6 +428,13 @@ export function FollowUpDetail(props: {
   const fields = Object.entries(followUp.fields);
   const fieldDescription = (name: string) =>
     type?.fields.find((field) => field.name === name)?.description ?? undefined;
+  const layout = props.map === null ? null : layoutFollowUpMap(props.map);
+  const parent =
+    followUp.parentId === null ? [] : followUpsByIds(props.followUps, [followUp.parentId]);
+  const parts = props.followUps.filter((candidate) => candidate.parentId === followUp.id);
+  const waitsOn = followUpsByIds(props.followUps, followUp.dependsOn);
+  const unblocks = followUpsByIds(props.followUps, followUp.blocks);
+  const tags = unmappedTouches(layout, followUp.touches);
 
   return (
     <article className="flex flex-col gap-6">
@@ -397,6 +445,24 @@ export function FollowUpDetail(props: {
               ? gt("Back now")
               : followUpStatusLabel(followUp.status, m)}
           </Badge>
+          <Badge variant="outline">
+            {followUp.lane === null
+              ? gt("Unsorted", { $context: "follow-ups the nightly pass hasn't sorted yet" })
+              : m(LANE_LABELS[followUp.lane])}
+          </Badge>
+          {followUp.priority !== null ? (
+            <Badge
+              variant={
+                followUp.priority === "urgent"
+                  ? "error"
+                  : followUp.priority === "high"
+                    ? "warning"
+                    : "secondary"
+              }
+            >
+              {m(PRIORITY_LABELS[followUp.priority])}
+            </Badge>
+          ) : null}
           {followUp.type !== null ? <Badge variant="outline">{followUp.type}</Badge> : null}
           {followUp.tags.map((tag) => (
             <Badge key={tag} variant="secondary">
@@ -406,6 +472,17 @@ export function FollowUpDetail(props: {
         </div>
         <h2 className="text-title text-balance text-foreground">{followUp.title}</h2>
         {when !== null ? <p className="text-body text-muted-foreground">{when}</p> : null}
+        {followUp.summary !== null && followUp.summary.trim() !== "" ? (
+          <p className="text-body text-foreground">{followUp.summary}</p>
+        ) : null}
+        {followUp.next !== null && followUp.next.trim() !== "" ? (
+          <div className="flex flex-col gap-0.5 rounded-row surface-well px-3 py-2">
+            <span className="text-caption text-muted-foreground">
+              {followUp.lane === "you" ? <T>Your call</T> : <T>Next step</T>}
+            </span>
+            <p className="text-body text-foreground">{followUp.next}</p>
+          </div>
+        ) : null}
         <FollowUpActions homeEnvironmentId={homeEnvironmentId} followUp={followUp} />
       </header>
 
@@ -431,6 +508,75 @@ export function FollowUpDetail(props: {
                 </blockquote>
               ) : null}
             </div>
+          </Fact>
+        ) : null}
+        {parent.length > 0 ? (
+          <Fact label={gt("Part of")}>
+            <FollowUpList followUps={parent} onOpen={props.onOpenFollowUp} />
+          </Fact>
+        ) : null}
+        {parts.length > 0 || followUp.childCounts.total > 0 ? (
+          <Fact
+            label={gt("{done} of {total} parts done", {
+              done: followUp.childCounts.total - followUp.childCounts.open,
+              total: followUp.childCounts.total,
+            })}
+          >
+            <FollowUpList followUps={parts} onOpen={props.onOpenFollowUp} />
+          </Fact>
+        ) : null}
+        {waitsOn.length > 0 ? (
+          <Fact label={gt("Waits on")}>
+            <FollowUpList followUps={waitsOn} onOpen={props.onOpenFollowUp} />
+          </Fact>
+        ) : null}
+        {unblocks.length > 0 ? (
+          <Fact label={gt("Unblocks")}>
+            <FollowUpList followUps={unblocks} onOpen={props.onOpenFollowUp} />
+          </Fact>
+        ) : null}
+        {followUp.touches.length > 0 ? (
+          <Fact label={gt("Touches")}>
+            <div className="flex flex-col gap-1.5">
+              {layout !== null ? (
+                <FollowUpMapStrip
+                  layout={layout}
+                  lit={litFollowUpNodes(layout, followUp.touches)}
+                />
+              ) : null}
+              {tags.length > 0 ? (
+                <span className="flex flex-wrap gap-1">
+                  {tags.map((tag) => (
+                    <Badge key={tag} variant="secondary" size="sm">
+                      {tag}
+                    </Badge>
+                  ))}
+                </span>
+              ) : null}
+            </div>
+          </Fact>
+        ) : null}
+        {followUp.sightings.length > 0 ? (
+          <Fact label={gt("Seen again")}>
+            <ol className="flex flex-col gap-2">
+              {followUp.sightings.toReversed().map((sighting) => (
+                <li key={`${sighting.at}:${sighting.note}`} className="flex flex-col gap-1">
+                  <span className="flex flex-wrap items-center gap-1.5 text-meta text-muted-foreground">
+                    {formatDayAwareTimestamp(sighting.at, timestampFormat)}
+                    {sighting.origin !== null ? (
+                      <ThreadContextChip
+                        record={{
+                          environmentId: sighting.origin.environmentId,
+                          threadId: sighting.origin.threadId,
+                          title: sighting.origin.threadTitle ?? gt("Thread", { $context: "noun" }),
+                        }}
+                      />
+                    ) : null}
+                  </span>
+                  <span>{sighting.note}</span>
+                </li>
+              ))}
+            </ol>
           </Fact>
         ) : null}
         {followUp.dueAt !== null ? (

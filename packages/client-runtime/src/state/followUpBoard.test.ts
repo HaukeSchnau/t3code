@@ -1,0 +1,244 @@
+import { EnvironmentId, type FollowUp, FollowUpId, type FollowUpMap } from "@t3tools/contracts";
+import { describe, expect, it } from "vite-plus/test";
+
+import {
+  buildFollowUpBoard,
+  countFollowUpsByNode,
+  followUpAges,
+  followUpTouchesNode,
+  layoutFollowUpMap,
+} from "./followUpBoard.ts";
+import { followUpGroupSeedMessage, followUpSeedMessage } from "./followUps.ts";
+
+const NOW = Date.parse("2026-12-01T12:00:00.000Z");
+
+const followUp = (id: string, overrides: Partial<FollowUp> = {}): FollowUp => ({
+  id: FollowUpId.make(id),
+  title: id,
+  body: "",
+  status: "open",
+  dueAt: null,
+  condition: null,
+  tags: [],
+  links: [],
+  type: null,
+  fields: {},
+  origin: null,
+  pickedUpThread: null,
+  result: null,
+  mergedInto: null,
+  returnedAt: null,
+  createdBy: { kind: "agent", thread: null },
+  createdAt: "2026-11-20T09:00:00.000Z",
+  updatedAt: "2026-11-20T09:00:00.000Z",
+  closedAt: null,
+  lane: "ready",
+  summary: null,
+  next: null,
+  touches: [],
+  parentId: null,
+  dependsOn: [],
+  priority: null,
+  sightings: [],
+  lastActivityAt: null,
+  expiredAt: null,
+  blocks: [],
+  blocked: false,
+  childCounts: { open: 0, total: 0 },
+  ...overrides,
+});
+
+const ids = (followUps: ReadonlyArray<FollowUp>) => followUps.map((f) => f.id as string);
+
+describe("buildFollowUpBoard", () => {
+  it("keeps parts inside their parent but brings up a question for the user", () => {
+    const parent = followUp("parent", { childCounts: { open: 2, total: 3 } });
+    const part = followUp("part", { parentId: parent.id });
+    const question = followUp("question", { parentId: parent.id, lane: "you" });
+    const board = buildFollowUpBoard(
+      [
+        parent,
+        part,
+        question,
+        followUp("loose"),
+        followUp("unsorted", { lane: null }),
+        followUp("check", { lane: "check", condition: "once the M1 is back" }),
+        followUp("idea", { lane: "idea" }),
+        followUp("snoozed", { lane: "you", dueAt: "2026-12-31T09:00:00.000Z" }),
+        followUp("back", { lane: "you", returnedAt: "2026-12-01T08:00:00.000Z" }),
+        followUp("started", { status: "picked_up" }),
+        followUp("closed", { status: "done" }),
+      ],
+      NOW,
+    );
+    expect(ids(board.needsYou)).toEqual(["question"]);
+    expect(board.readyGroups.map((group) => group.parent.id as string)).toEqual(["parent"]);
+    expect(board.readyGroups[0]!.members.map((m) => m.followUp.id as string)).toEqual([
+      "part",
+      "question",
+    ]);
+    expect([board.readyGroups[0]!.done, board.readyGroups[0]!.total]).toEqual([1, 3]);
+    expect(ids(board.ready)).toEqual(["loose"]);
+    expect(ids(board.unsorted)).toEqual(["unsorted"]);
+    expect(ids(board.checks)).toEqual(["check"]);
+    expect(ids(board.ideas)).toEqual(["idea"]);
+    expect(ids(board.later)).toEqual(["snoozed"]);
+    expect(ids(board.backNow)).toEqual(["back"]);
+    expect(ids(board.pickedUp)).toEqual(["started"]);
+  });
+
+  it("orders work by priority, then startable before blocked, then by what it unblocks", () => {
+    const board = buildFollowUpBoard(
+      [
+        followUp("low", { priority: "low" }),
+        followUp("plain"),
+        followUp("blocked", { priority: "high", blocked: true, dependsOn: [FollowUpId.make("x")] }),
+        followUp("unblocks-two", {
+          priority: "high",
+          blocks: [FollowUpId.make("a"), FollowUpId.make("gone")],
+        }),
+        followUp("unblocks-chain", { priority: "high", blocks: [FollowUpId.make("b")] }),
+        followUp("a", { lane: "idea" }),
+        followUp("b", { lane: "idea", blocks: [FollowUpId.make("c")] }),
+        followUp("c", { lane: "idea", blocks: [FollowUpId.make("d")] }),
+        followUp("d", { lane: "idea" }),
+        followUp("x", { lane: "check", condition: "later" }),
+        followUp("urgent", { priority: "urgent" }),
+      ],
+      NOW,
+    );
+    expect(ids(board.ready)).toEqual([
+      "urgent",
+      "unblocks-chain",
+      "unblocks-two",
+      "blocked",
+      "low",
+      "plain",
+    ]);
+  });
+
+  it("keeps the follow-ups a filter matches, and the parents of matching parts", () => {
+    const parent = followUp("parent", { childCounts: { open: 1, total: 1 } });
+    const board = buildFollowUpBoard(
+      [
+        parent,
+        followUp("part", { parentId: parent.id, touches: ["postgres"] }),
+        followUp("other", { touches: ["github"] }),
+      ],
+      NOW,
+      (candidate) => candidate.touches.includes("postgres"),
+    );
+    expect(board.readyGroups.map((group) => group.parent.id as string)).toEqual(["parent"]);
+    expect(ids(board.ready)).toEqual([]);
+  });
+});
+
+describe("the follow-up map", () => {
+  const map: FollowUpMap = {
+    nodes: [
+      { id: "srv-2", label: "srv-2", kind: "host" },
+      { id: "postgres@srv-2", label: "postgres", kind: "service", parent: "srv-2" },
+      { id: "t3@srv-2", label: "T3 Code", kind: "service", parent: "srv-2" },
+      { id: "tower", label: "tower", kind: "host" },
+      { id: "repo:t3code", label: "t3code", kind: "repo" },
+      { id: "ext:github", label: "GitHub", kind: "external" },
+    ],
+    edges: [],
+  };
+  const layout = layoutFollowUpMap(map);
+
+  it("puts each host in a column with what runs on it, and outside services at the edge", () => {
+    expect(
+      layout.columns.map((column) => [
+        column.host?.id ?? null,
+        column.nodes.map((node) => node.id),
+      ]),
+    ).toEqual([
+      ["srv-2", ["postgres@srv-2", "t3@srv-2"]],
+      ["tower", []],
+      [null, ["repo:t3code"]],
+    ]);
+    expect(layout.externals.map((node) => node.id)).toEqual(["ext:github"]);
+  });
+
+  it("counts a host for the follow-ups that touch what runs on it, and filters the same way", () => {
+    const counts = countFollowUpsByNode(layout, [
+      { touches: ["postgres@srv-2", "t3@srv-2"] },
+      { touches: ["srv-2", "ext:github", "not-on-the-map"] },
+    ]);
+    expect(Object.fromEntries(counts)).toEqual({
+      "srv-2": 2,
+      "postgres@srv-2": 1,
+      "t3@srv-2": 1,
+      "ext:github": 1,
+    });
+    expect(followUpTouchesNode(layout, { touches: ["postgres@srv-2"] }, "srv-2")).toBe(true);
+    expect(followUpTouchesNode(layout, { touches: ["srv-2"] }, "postgres@srv-2")).toBe(false);
+  });
+});
+
+it("buckets the open follow-ups by age, ideas aside", () => {
+  expect(
+    followUpAges(
+      [
+        followUp("new", { createdAt: "2026-11-30T12:00:00.000Z" }),
+        followUp("weeks", { createdAt: "2026-11-10T12:00:00.000Z" }),
+        followUp("old", { createdAt: "2026-06-01T12:00:00.000Z" }),
+        followUp("idea", { lane: "idea", createdAt: "2026-06-01T12:00:00.000Z" }),
+        followUp("closed", { status: "done", createdAt: "2026-06-01T12:00:00.000Z" }),
+      ],
+      NOW,
+    ),
+  ).toEqual([
+    { bucket: "week", count: 1 },
+    { bucket: "month", count: 1 },
+    { bucket: "quarter", count: 0 },
+    { bucket: "older", count: 1 },
+  ]);
+});
+
+describe("seed messages", () => {
+  const home = EnvironmentId.make("env:home");
+  const question = followUp("fu-1", {
+    title: "Pick the backup target",
+    lane: "you",
+    summary: "Backups of srv-2 go nowhere since the NAS died.",
+    next: "Hetzner storage box or the new NAS? I recommend the storage box.",
+  });
+
+  it("puts the user's answer first and the follow-up's context after it", () => {
+    const lines = followUpSeedMessage(question, home, "  The storage box.  ").split("\n");
+    expect(lines.slice(0, 3)).toEqual([
+      "The storage box.",
+      "",
+      "That answers follow-up [Pick the backup target](t3-follow-up://env:home/fu-1).",
+    ]);
+    expect(lines).toContain("Backups of srv-2 go nowhere since the NAS died.");
+    expect(lines).toContain(
+      "Next step: Hetzner storage box or the new NAS? I recommend the storage box.",
+    );
+  });
+
+  it("briefs one thread on a parent and each open part, under its own parent", () => {
+    const parent = followUp("fu-p", { title: "Move backups off the NAS" });
+    const message = followUpGroupSeedMessage(
+      parent,
+      [
+        { followUp: followUp("fu-a", { title: "Order storage", next: "Order a box." }), depth: 1 },
+        {
+          followUp: followUp("fu-b", {
+            title: "Point restic at it",
+            dependsOn: [FollowUpId.make("fu-a")],
+          }),
+          depth: 2,
+        },
+      ],
+      home,
+    );
+    expect(message).toContain("- [Order storage](t3-follow-up://env:home/fu-a): Order a box.");
+    expect(message).toContain(
+      "  - [Point restic at it](t3-follow-up://env:home/fu-b) (waits on fu-a)",
+    );
+    expect(message).toContain("fu-p last");
+  });
+});

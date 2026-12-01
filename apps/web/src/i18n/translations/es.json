@@ -6795,14 +6795,119 @@
   "88f7cba9b4ed2c30": "¿Permitir que {page} ejecute {tool}?",
   "77bc7873d636e9b6": "Permitir",
   "2a64acfa9c126a20": "Permitir siempre esta página",
+  "b3e40feb6e6d9693": "Could not update the follow-up",
+  "24b3819ebfbcbd56": "Parte de",
+  "ed50ef90ad3332e1": "Espera a",
+  "aa5193ab55b89d43": "Desbloquea",
+  "58b7b0e79013a091": "Vinculados",
+  "e05357a50398306a": "Thread",
+  "01f1b7ea80a6d537": "Your answer",
+  "bf2a9b0cce4792d5": "Tu respuesta. Inicia un hilo sobre este follow-up.",
+  "eeb0376aca1bed70": "Iniciar un hilo con esta respuesta",
+  "d3593619e3f104b4": "{done} de {total} partes terminadas",
+  "e7a21681412cd937": "Iniciar un hilo",
+  "e8b3620507ec4cf1": "Ideas",
+  "140d99b542392a50": "Back now",
+  "72bb21e8d3ab6be0": "Listo para empezar",
+  "0c9d25c7619c26e3": "Sin clasificar",
+  "253fe8f3f076bc6c": "Picked up",
+  "122b01e0437f3cf8": "Más tarde",
+  "655ace1b049d1c8e": "Comprobaciones",
+  "9de52522e9d7ef4d": "Closed",
+  "c663487d59cf2281": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " de ",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    },
+    " partes terminadas"
+  ],
+  "58e9920174bcf744": [
+    "Espera a ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "e0417e1a9d160300": "Terminado",
+  "7a67e61edaf6c666": "De",
+  "89b208f60f7f4ef3": [
+    "Reapariciones: ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ", la última ",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    }
+  ],
+  "0b61124b4d855fea": "Tú decides",
+  "4569586474026f2e": "Responder",
+  "98a70956ed70b724": "Posponer 30 días",
+  "aff114ed6745233f": [
+    "Descartar con ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " partes abiertas"
+  ],
+  "5c7a3da5c661d326": "Drop",
+  "b6fe092b53003164": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " de ",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    },
+    " terminados"
+  ],
+  "26ea711a8827d2b6": [
+    "Desbloquea ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " más"
+  ],
+  "360d85b158391c0e": "Aún no hay ideas. Aquí los agentes guardan opciones que nadie está obligado a hacer.",
+  "fb5864da7cdcf0c8": [
+    "Follow-ups que afectan a ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "6bc7d41e095831d3": "Mostrar todas",
+  "1cc4e8a7c5b84e5a": "Nothing to follow up on. Agents add follow-ups here as they work.",
   "2636a9773f05e023": "Move follow-up",
   "9dd4c842930ed071": "Choose when this follow-up comes back.",
   "fd90424df6724cf2": "Back in",
   "841162cadd857c26": "Move",
-  "e05357a50398306a": "Thread",
-  "b3e40feb6e6d9693": "Could not update the follow-up",
-  "140d99b542392a50": "Back now",
+  "45d99a13475faf31": "Comprobación",
+  "26e44f51f9a6ff58": "Idea",
   "24edb211d19b8889": "Came from",
+  "cede216ec52e0889": "Afecta a",
+  "230a86e3bbaf504d": "Reapariciones",
   "12a46f713d714e93": "Date",
   "fd86024777652b7c": "When",
   "d226347c80736ba7": "Picked up in",
@@ -6811,6 +6916,7 @@
   "1ac9e43d3982234c": "Links",
   "5e7b197477b96ae4": "Written by",
   "e2f5a3551c85ac34": "You",
+  "74a21c42cd469e17": "Caducidad",
   "b472ee9fef44ca70": "The nightly pass",
   "29c8ac20b6f0a823": "An agent",
   "2fc129176f790420": [
@@ -6846,32 +6952,86 @@
   "d196bbded33998b4": "Mark done",
   "182049c015041be2": "Reopen",
   "105682e782028eaf": "Start a thread",
-  "5c7a3da5c661d326": "Drop",
-  "53a528d4427134a2": "came from",
-  "7fdecf9ffc6e27bd": "picked up in",
-  "94164a5744ca6e20": "merged into",
-  "223b1979aa86dfeb": "Follow-up graph",
-  "246788abc46a37ec": "Drag or scroll to pan. Pinch or Ctrl+scroll to zoom. Plus, minus and 0 zoom from the keyboard.",
-  "bdce93bfb9fe6d14": "untitled",
-  "26d51675a9a74d11": "Open",
-  "253fe8f3f076bc6c": "Picked up",
+  "39bbd757e4977de7": "Siguiente paso",
+  "61ffed08dd320026": "Esta semana",
+  "8fd7447090471e6e": "Este mes",
+  "e99217ddf8aab8ed": "De 1 a 3 meses",
+  "a5ed5e9d21c8e9f3": "Más antiguos",
+  "795c7897a9e2cc46": "Flujo",
+  "ca217aca16372be4": "Nuevos y cerrados por semana en las últimas {weeks} semanas",
+  "bc716e88395ae55e": "Nuevos",
   "ffed83c4fbd8cec3": "Done",
   "cc4c1d5e720ddabd": "Dropped",
-  "d43919063808cc92": "Fit to view",
-  "003a47aae404b261": "Start it in which project?",
-  "243721e90bba8618": "{environment} is not connected, so its follow-ups are not shown.",
-  "873ce0835693cf85": "Could not load follow-ups from {environment}: {error}",
-  "29e8fd1ea9a09e3b": "Follow-ups breadcrumb",
-  "1e82f0fdfd3fce61": "Follow-ups view",
-  "1ac64f8f2c653753": [
-    "from ",
+  "b2a3a914922ecfbc": [
+    "Abiertos: ",
     {
       "i": 1,
       "k": "_gt_value_1",
       "v": "v"
     }
   ],
-  "1cc4e8a7c5b84e5a": "Nothing to follow up on. Agents add follow-ups here as they work.",
+  "96429a08b9f245ed": [
+    "Esta semana: nuevos ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ", cerrados ",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    }
+  ],
+  "131b3e6853fac02f": [
+    "Semana del ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ": nuevos ",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    },
+    ", terminados ",
+    {
+      "i": 3,
+      "k": "_gt_value_3",
+      "v": "v"
+    },
+    ", descartados ",
+    {
+      "i": 4,
+      "k": "_gt_value_4",
+      "v": "v"
+    }
+  ],
+  "bd76c39820208bf5": "Cuánto llevan esperando los abiertos",
+  "53a528d4427134a2": "came from",
+  "7fdecf9ffc6e27bd": "picked up in",
+  "94164a5744ca6e20": "merged into",
+  "88e6d9a03a3326f9": "parte de",
+  "947c3f3402c4f7e0": "espera a",
+  "223b1979aa86dfeb": "Follow-up graph",
+  "246788abc46a37ec": "Drag or scroll to pan. Pinch or Ctrl+scroll to zoom. Plus, minus and 0 zoom from the keyboard.",
+  "bdce93bfb9fe6d14": "untitled",
+  "26d51675a9a74d11": "Open",
+  "d43919063808cc92": "Fit to view",
+  "7de6cc7b1fe0d9e6": "Hilos",
+  "32463c40b1f3fda0": "{count, plural, one {{node}, {count} follow-up} other {{node}, {count} follow-ups}}",
+  "82dceff28dac8e74": "Mapa de tu infraestructura",
+  "569c105744311e54": "En otro lugar",
+  "b0e6737e1cc2cb86": "Servicios externos",
+  "c45c09f5dd718b59": "Afecta a",
+  "003a47aae404b261": "Start it in which project?",
+  "243721e90bba8618": "{environment} is not connected, so its follow-ups are not shown.",
+  "873ce0835693cf85": "Could not load follow-ups from {environment}: {error}",
+  "29e8fd1ea9a09e3b": "Follow-ups breadcrumb",
+  "1e82f0fdfd3fce61": "Follow-ups view",
   "bdb786ccba846db2": "No follow-up store connected",
   "b8a1e8f3dd68694c": "None of the environments connected in this mode keeps follow-ups.",
   "f1fcba29e2355326": "Follow-up not found",
@@ -6879,6 +7039,7 @@
   "c782eee4b6136b32": "Follow-ups",
   "258f86b97c45298b": "List",
   "107ba73439cd9413": "Graph",
+  "64290644ddfe539a": "Ideas",
   "094ba013f5468378": "Show closed",
   "61d6d0cf8ec3deae": "Save selection as a follow-up",
   "20336df328390d64": "Follow-up",
@@ -6891,8 +7052,10 @@
   "7343da3ad7324683": "It keeps this passage and links back to the message.",
   "3ac8ed47fe50bd34": "Title",
   "a607fcc7fb9f6cec": "Note (optional)",
-  "53fca08f6e5f2b3e": "Open",
-  "9de52522e9d7ef4d": "Closed",
+  "136faedeb12fc1ec": "Urgente",
+  "f8352b269ec42284": "Alta",
+  "77feece152fb3164": "Media",
+  "a92acb2c17b331b2": "Baja",
   "7c6fd347be5f4550": "Merged",
   "bf9237cd55e3ad6e": "Done {time}",
   "ea0d39e37cbe3c19": "Dropped {time}",
@@ -7211,7 +7374,6 @@
   "082222c4cdb10ba8": "waiting {duration}",
   "5c8772e727c04218": "Question",
   "48f1300d0da83889": "Last message",
-  "01f1b7ea80a6d537": "Your answer",
   "7f94cb821845a181": "Reply",
   "f2a53bdb770b809e": "Or type your answer",
   "64f4d42fb46f3d98": "Reply to the agent",
@@ -7945,7 +8107,6 @@
   "a3ed15609083a2ba": "Crea una PR en el menú de git de un hilo y aparecerá aquí.",
   "ae08b7478f19b1ab": "Cerradas y fusionadas",
   "f56a2442bcd9f4ba": "Todas las pull requests, no solo las abiertas.",
-  "6bc7d41e095831d3": "Mostrar todas",
   "d4d9c45940115f92": "Todas",
   "75126f06bdfcb493": "Solo borradores",
   "154a81ff56965d6b": "Ocultar borradores",
