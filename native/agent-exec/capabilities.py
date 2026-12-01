@@ -106,7 +106,7 @@ def browser_command(command, argv, state, env):
     ]
 
 
-def command_context(runtime, record, request, state, publishing):
+def command_context(runtime, record, request, state, share):
     command = request["command"]
     argv = request["args"]
     if command not in COMMANDS:
@@ -119,20 +119,23 @@ def command_context(runtime, record, request, state, publishing):
     visible_root = Path(record.get("workspace", {}).get("visibleRoot", root))
     if cwd.is_relative_to(visible_root):
         cwd = root / cwd.relative_to(visible_root)
-    if not cwd.is_relative_to(root) and not cwd.is_relative_to(state):
-        for visible, actual in [
-            (Path("/tmp"), state / "tmp"),
-            (Path("/srv/agent-share"), publishing),
-            (Path(record["home"]), state / "home"),
-        ]:
-            if cwd.is_relative_to(visible):
-                cwd = actual / cwd.relative_to(visible)
-                break
+    home = Path(record["home"])
+    in_host_home = False
+    if not any(cwd.is_relative_to(path) for path in (root, state, share)):
+        if cwd.is_relative_to(home) and record.get("workspace"):
+            # A thread environment's home is the host's with the thread's writes over it.
+            cwd = runtime.home_layer.host_path(runtime, record, cwd.relative_to(home))
+            in_host_home = not cwd.is_relative_to(state)
+        elif cwd.is_relative_to(home):
+            cwd = state / "home" / cwd.relative_to(home)
+        elif cwd.is_relative_to("/tmp"):
+            cwd = state / "tmp" / cwd.relative_to("/tmp")
     cwd = cwd.resolve()
     if not (
         cwd.is_relative_to(root)
         or cwd.is_relative_to(state)
-        or cwd.is_relative_to(publishing)
+        or cwd.is_relative_to(share)
+        or (in_host_home and cwd.is_relative_to(home.resolve()))
     ):
         raise ValueError(
             "Host capability working directory must be in the project or its scratch space"
@@ -164,7 +167,6 @@ def command_context(runtime, record, request, state, publishing):
             for visible, actual in [
                 (str(visible_root) + "/", str(root) + "/"),
                 ("/tmp/", str(state / "tmp") + "/"),
-                ("/srv/agent-share/", str(state / "published") + "/"),
             ]:
                 if arg.startswith(visible):
                     return actual + arg[len(visible) :]
@@ -252,7 +254,6 @@ def command_context(runtime, record, request, state, publishing):
     mounts = [
         (root, str(visible_root)),
         (state / "tmp", "/tmp"),
-        (publishing, "/srv/agent-share"),
         (
             state / "attachments",
             str(Path(record["home"]) / ".local/state/agent-bitwarden/attachments"),
@@ -265,12 +266,7 @@ def command_context(runtime, record, request, state, publishing):
         source.mkdir(parents=True, exist_ok=True)
         wrapped += ["--bind", str(source), target]
     runtime.bind_ssh_configs(wrapped, state, Path(record["home"]))
-    execution_cwd = (
-        Path("/srv/agent-share") / cwd.relative_to(publishing)
-        if cwd.is_relative_to(publishing)
-        else cwd
-    )
-    return [*wrapped, "--chdir", str(execution_cwd), "--", *native], cwd, env
+    return [*wrapped, "--chdir", str(cwd), "--", *native], cwd, env
 
 
 def terminate(process, signum=signal.SIGTERM):
@@ -281,7 +277,7 @@ def terminate(process, signum=signal.SIGTERM):
             pass
 
 
-def serve_call(connection, runtime, record, state, publishing):
+def serve_call(connection, runtime, record, state, share):
     fds = []
     process = None
     master = None
@@ -307,7 +303,7 @@ def serve_call(connection, runtime, record, state, publishing):
         if not separator:
             raise ValueError("Capability request exceeds the size limit")
         request = json.loads(header)
-        command, cwd, env = command_context(runtime, record, request, state, publishing)
+        command, cwd, env = command_context(runtime, record, request, state, share)
         interactive = bool(request.get("tty"))
         if interactive:
             master, slave = pty.openpty()
@@ -392,10 +388,10 @@ def serve_call(connection, runtime, record, state, publishing):
             os.close(descriptor)
 
 
-def start_server(runtime, path, record, state, publishing):
+def start_server(runtime, path, record, state, share):
     class Handler(socketserver.BaseRequestHandler):
         def handle(self):
-            serve_call(self.request, runtime, record, state, publishing)
+            serve_call(self.request, runtime, record, state, share)
 
     class Server(socketserver.ThreadingUnixStreamServer):
         daemon_threads = True

@@ -853,6 +853,8 @@ export interface ClaudeAgentSdkQueryOpenInput {
   readonly resume?: true;
   readonly options: ClaudeAgentSdkQueryOptions;
   readonly threadId: ThreadId;
+  /** A thread world's own slice, where its agent and each command it runs get their scopes. */
+  readonly slice?: string;
   readonly providerSessionId: OrchestrationV2ProviderSession["id"];
   /** Reports the step the CLI is on before the turn can start, such as `mcp`; `undefined` ends it. */
   readonly onStartupPhase?: (phase: string | undefined) => Effect.Effect<void>;
@@ -1833,6 +1835,7 @@ export const layerQueryRunner: Layer.Layer<
               name: "claude",
               threadId: input.threadId,
               env: queryOptions.env,
+              slice: input.slice,
             });
       const scoped =
         launch === undefined || launch.args.length === 0
@@ -1842,13 +1845,13 @@ export const layerQueryRunner: Layer.Layer<
               pathToClaudeCodeExecutable: launch.command,
               executableArgs: [...launch.args, ...(queryOptions.executableArgs ?? [])],
             };
-      // Each command the CLI runs gets a capped scope of its own. Not inside a project's
-      // environment, where systemd-run cannot reach the user manager, and not over a prefix
-      // the host set itself.
+      // Each command the CLI runs gets a capped scope of its own. Not inside a separate
+      // project's environment, where systemd-run cannot reach the user manager (a thread world's
+      // can), and not over a prefix the host set itself.
       const tools = launch?.tools;
       const options =
         tools === undefined ||
-        queryOptions.spawnClaudeCodeProcess !== undefined ||
+        (queryOptions.spawnClaudeCodeProcess !== undefined && input.slice === undefined) ||
         (sdkOptions.env ?? hostEnvironment).CLAUDE_CODE_SHELL_PREFIX !== undefined
           ? scoped
           : {
@@ -13916,6 +13919,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   threadId: turnInput.threadId,
                   providerSessionId: input.providerSessionId,
                   options: withSeparateProjectLaunch(queryOptions, separateProject),
+                  ...(separateProject?.slice === undefined ? {} : { slice: separateProject.slice }),
                   ...(turnInput.resume ? { resume: true } : {}),
                   onStartupPhase: reportStartupPhase,
                 })

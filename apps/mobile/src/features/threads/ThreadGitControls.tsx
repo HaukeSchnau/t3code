@@ -1,8 +1,14 @@
+import { useAtomValue } from "@effect/atom-react";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import { msg, useGT, useMessages } from "gt-react-native";
 
 import * as Dialog from "../../components/ui/Dialog";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
-import type { AppBarMenu } from "../../components/ui/AppBar.types";
+import type { AppBarMenu, AppBarMenuItem } from "../../components/ui/AppBar.types";
 import {
   AuthSourceControlWriteScope,
   EnvironmentId,
@@ -10,6 +16,7 @@ import {
   type ProjectScript,
   ThreadId,
   type VcsStatusResult,
+  type WorldHomeChange,
   type WorldThreadStatus,
 } from "@t3tools/contracts";
 import {
@@ -23,6 +30,9 @@ import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 
 import { m, type MessageResolver } from "../../i18n/messages";
 import { useEnvironmentScope } from "../../state/session";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { showGitActionResult } from "../../state/use-vcs-action-state";
+import { vcsEnvironment } from "../../state/vcs";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import {
   basename,
@@ -34,11 +44,17 @@ import { projectScriptMenuLabel } from "@t3tools/shared/projectScriptsCopy";
 import { compactMenuBranchLabel } from "./ThreadGitControls.logic";
 import { jjBreadcrumb, jjPushState, jjStackViewFromStatus } from "./git/jj-stack-presentation";
 import {
+  worldHomeChangeKeepable,
+  worldHomeChangeKindLabel,
+  worldHomePath,
   worldRefusalLabel,
   worldRepoName,
   worldRepoWork,
+  worldServersLabel,
   worldSummary,
+  worldUsageLabels,
 } from "@t3tools/client-runtime/state/worlds";
+import { formatBytes } from "../../lib/formatBytes";
 
 function compactMenuStatus(gitStatus: VcsStatusResult | null, resolve: MessageResolver): string {
   if (!gitStatus) {
@@ -360,8 +376,115 @@ export function threadTerminalMenu(
   };
 }
 
-/** A thread world's repos, their unpushed work and refused checkouts (patches/worlds.md). */
-function worldMenu(world: WorldThreadStatus, resolve: MessageResolver): AppBarMenu {
+const HOME_CHANGE_ICONS = {
+  added: "doc.badge.plus",
+  changed: "square.and.pencil",
+  deleted: "trash",
+} satisfies Record<WorldHomeChange["kind"], string>;
+
+/** Keeps a thread world's home file on the host; null where this connection may not. */
+function useKeepWorldHomeFile(
+  environmentId: EnvironmentId | string,
+  threadId: ThreadId | string,
+): ((path: string) => void) | null {
+  const environment = EnvironmentId.make(String(environmentId));
+  const canKeep = useAtomValue(vcsEnvironment.keepWorldHomeFile.permissionAtom(environment));
+  const keepHomeFile = useAtomCommand(vcsEnvironment.keepWorldHomeFile, { reportFailure: false });
+  if (!canKeep) return null;
+  const thread = ThreadId.make(String(threadId));
+  return (path) => {
+    void keepHomeFile({ environmentId: environment, input: { threadId: thread, path } }).then(
+      (result) => {
+        if (isAtomCommandInterrupted(result)) return;
+        const shown = worldHomePath(path);
+        const threadRef = { environmentId: environment, threadId: thread };
+        if (result._tag === "Success") {
+          showGitActionResult({
+            threadRef,
+            type: "success",
+            title: m(msg("Kept {path} on the host", { path: shown })),
+          });
+          return;
+        }
+        const error = squashAtomCommandFailure(result);
+        showGitActionResult({
+          threadRef,
+          type: "error",
+          title: m(msg("Could not keep {path} on the host", { path: shown })),
+          description: thrownErrorMessage(error, m) ?? String(error),
+        });
+      },
+    );
+  };
+}
+
+function worldHomeItems(
+  home: NonNullable<WorldThreadStatus["home"]>,
+  resolve: MessageResolver,
+  keep: ((path: string) => void) | null,
+): ReadonlyArray<AppBarMenuItem> {
+  if (home.changes.length === 0 && home.omitted === 0) return [];
+  return [
+    {
+      id: "world-home",
+      title: resolve(msg("Home changes")),
+      inline: true,
+      items: [
+        ...home.changes.map((change): AppBarMenuItem => {
+          const path = worldHomePath(change.path);
+          const kind = worldHomeChangeKindLabel(change.kind, resolve);
+          return keep !== null && worldHomeChangeKeepable(change)
+            ? {
+                id: `world-home:${change.path}`,
+                title: path,
+                icon: HOME_CHANGE_ICONS[change.kind],
+                items: [
+                  {
+                    id: `world-home-keep:${change.path}`,
+                    title: resolve(msg("Keep on host")),
+                    icon: "tray.and.arrow.down",
+                    subtitle: resolve(
+                      msg("{kind}. Copy this thread's version into the host's home", { kind }),
+                    ),
+                    onPress: () => keep(change.path),
+                  },
+                ],
+              }
+            : {
+                id: `world-home:${change.path}`,
+                title: path,
+                icon: HOME_CHANGE_ICONS[change.kind],
+                disabled: true,
+                subtitle: kind,
+                onPress: () => {},
+              };
+        }),
+        ...(home.omitted > 0
+          ? [
+              {
+                id: "world-home-more",
+                title: resolve(msg("and {count} more", { count: home.omitted })),
+                disabled: true,
+                onPress: () => {},
+              },
+            ]
+          : []),
+      ],
+    },
+  ];
+}
+
+/**
+ * A thread world's repos, their unpushed work, refused checkouts, its usage, and the home files
+ * only it sees until they are kept on the host (patches/worlds.md).
+ */
+function worldMenu(
+  world: WorldThreadStatus,
+  resolve: MessageResolver,
+  keep: ((path: string) => void) | null,
+): AppBarMenu {
+  const usage =
+    world.usage === undefined ? null : worldUsageLabels(world.usage, formatBytes, resolve);
   return {
     title: resolve(msg("World", { $context: "a thread's isolated checkout" })),
     icon: "globe",
@@ -375,6 +498,29 @@ function worldMenu(world: WorldThreadStatus, resolve: MessageResolver): AppBarMe
         subtitle: worldSummary(world, resolve),
         onPress: () => {},
       },
+      ...(usage === null
+        ? []
+        : [
+            {
+              id: "world-usage",
+              title: usage.memory,
+              icon: "memorychip",
+              disabled: true,
+              ...(usage.detail === null ? {} : { subtitle: usage.detail }),
+              onPress: () => {},
+            },
+          ]),
+      ...(world.address === undefined
+        ? []
+        : [
+            {
+              id: "world-address",
+              title: worldServersLabel(world.address, resolve),
+              icon: "network",
+              disabled: true,
+              onPress: () => {},
+            },
+          ]),
       ...world.repos.map((repo) => ({
         id: `world-repo:${repo.repo}`,
         title: worldRepoName(repo),
@@ -395,6 +541,7 @@ function worldMenu(world: WorldThreadStatus, resolve: MessageResolver): AppBarMe
         subtitle: worldRefusalLabel(refusal, resolve),
         onPress: () => {},
       })),
+      ...(world.home === undefined ? [] : worldHomeItems(world.home, resolve, keep)),
     ],
   };
 }
@@ -404,7 +551,14 @@ export function useThreadGitMenuDefinition(props: ThreadGitMenuProps): AppBarMen
   const model = useThreadGitControlModel(props);
   const gt = useGT();
   const messages = useMessages();
-  if (props.gitStatus?.world !== undefined) return worldMenu(props.gitStatus.world, messages);
+  const keepWorldHomeFile = useKeepWorldHomeFile(props.environmentId, props.threadId);
+  if (props.gitStatus?.world !== undefined) {
+    return worldMenu(
+      props.gitStatus.world,
+      messages,
+      props.hasThread === false ? null : keepWorldHomeFile,
+    );
+  }
   // A plain folder that tracks repositories has no branch of its own; its turns still have diffs.
   const repositoriesOnly = !model.isRepo && props.tracksRepositories === true;
   return {

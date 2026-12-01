@@ -31,6 +31,7 @@ import * as ServerConfig from "../config.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import { readSeparateProject } from "../project/SeparateProjectRegistry.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
@@ -43,9 +44,12 @@ import { withWorkspaceLease } from "../workspace/workspaceLease.ts";
 import { looseFiles, removeEmptyTree } from "./looseFiles.ts";
 import {
   forgetThreadWorldState,
+  keepThreadWorldHomeFile,
   pushThreadWorldNotes,
   registeredThreadKey,
   registerThreadWorld,
+  threadSliceUsage,
+  threadWorldHomeChanges,
   threadWorldNotesState,
 } from "./ThreadWorldLauncher.ts";
 import {
@@ -54,6 +58,7 @@ import {
   threadWorldOf,
   threadWorldRoot,
   worldProjectRoot,
+  worldThreadSlice,
 } from "./threadWorldPaths.ts";
 import {
   type CheckoutOutcome,
@@ -131,9 +136,57 @@ const make = Effect.gen(function* () {
   const readStatus = Effect.fn("ThreadWorlds.readStatus")(function* (
     world: NonNullable<Effect.Success<ReturnType<typeof threadWorld>>>,
   ): Effect.fn.Return<WorldThreadStatus> {
-    const daemon = yield* readDaemonStatus(world);
-    const notes = yield* notesRepo(world);
-    return notes.length === 0 ? daemon : { ...daemon, repos: [...notes, ...daemon.repos] };
+    const thread = world.thread;
+    const [daemon, notes, home, usage] = yield* Effect.all(
+      [
+        readDaemonStatus(world),
+        notesRepo(world),
+        // A torn-down thread world keeps its home layer for a thread that resumes.
+        threadWorldHomeChanges(world.root).pipe(
+          Effect.provide(context),
+          Effect.orElseSucceed(() => undefined),
+        ),
+        thread === undefined
+          ? Effect.undefined
+          : threadSliceUsage(worldThreadSlice(thread)).pipe(
+              Effect.provide(context),
+              Effect.orElseSucceed(() => undefined),
+            ),
+      ],
+      { concurrency: "unbounded" },
+    );
+    // Shown when the registration says it; an unreadable one only leaves the address out.
+    const address = (yield* Effect.tryPromise({
+      try: () => readSeparateProject(world.root, environment.AGENT_EXEC_STATE),
+      catch: (cause) =>
+        new ManagedWorkspaceError({
+          operation: "ThreadWorlds.address",
+          detail: "Could not read the thread world's registration.",
+          cause,
+        }),
+    }).pipe(Effect.orElseSucceed(() => undefined)))?.network?.address;
+    return {
+      ...daemon,
+      repos: [...notes, ...daemon.repos],
+      ...(home === undefined ? {} : { home }),
+      ...(usage === undefined ? {} : { usage }),
+      ...(address === undefined ? {} : { address }),
+    };
+  });
+
+  /** Copies the thread's version of a home file to the host's home (agent-exec `home-keep`). */
+  const keepHomeFile = Effect.fn("ThreadWorlds.keepHomeFile")(function* (
+    cwd: string,
+    path: string,
+  ) {
+    const world = yield* threadWorld(cwd);
+    if (world === undefined) {
+      return yield* new ManagedWorkspaceError({
+        operation: "ThreadWorlds.keepHomeFile",
+        detail: "This thread has no thread world whose home could hold the file.",
+      });
+    }
+    yield* keepThreadWorldHomeFile(world.root, path).pipe(Effect.provide(context));
   });
 
   const readDaemonStatus = Effect.fn("ThreadWorlds.readDaemonStatus")(function* (
@@ -287,6 +340,7 @@ const make = Effect.gen(function* () {
     inWorld,
     claudePreToolUse,
     readStatus,
+    keepHomeFile,
     threadWorld,
     turnEnded,
   };
@@ -302,6 +356,8 @@ export const layer = Layer.effect(
       status: worlds.status,
       claudePreToolUse: worlds.claudePreToolUse,
       turnEnded: worlds.turnEnded,
+      keepHomeFile: ({ cwd, path }: { readonly cwd: string; readonly path: string }) =>
+        worlds.keepHomeFile(cwd, path).pipe(Effect.mapError((error) => error.message)),
     })),
   ),
 ).pipe(Layer.provide(ProcessRunner.layer));

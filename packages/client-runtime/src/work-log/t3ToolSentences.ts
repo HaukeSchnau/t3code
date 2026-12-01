@@ -330,6 +330,14 @@ const T3_TOOL_SENTENCES: ReadonlyMap<string, T3ToolSentence> = new Map<string, T
     },
   ],
   [
+    "Keep\nKeeping\nKept\na home file on the host",
+    {
+      detail: msg(
+        "{status, select, inProgress {Keeping a home file on the host} completed {Kept a home file on the host} failed {Failed to keep a home file on the host} declined {Declined to keep a home file on the host} stopped {Stopped keeping a home file on the host} other {Keeping a home file on the host}}",
+      ),
+    },
+  ],
+  [
     "Get\nGetting\nGot\npreview browser status",
     {
       detail: msg(

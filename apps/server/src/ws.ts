@@ -238,6 +238,7 @@ import * as TaskFolders from "./workspace/TaskFolders.ts";
 import * as KnownWorkspaces from "./workspace/KnownWorkspaces.ts";
 import * as WorkspaceFileSystem from "./workspace/WorkspaceFileSystem.ts";
 import { readWorldNamespaces } from "./world/worldCatalog.ts";
+import * as WorldHomeFiles from "./world/WorldHomeFiles.ts";
 import { readWorkflowScript } from "./orchestration-v2/workflowScriptQuery.ts";
 import * as WorkspacePaths from "./workspace/WorkspacePaths.ts";
 import * as VcsStatusBroadcaster from "./vcs/VcsStatusBroadcaster.ts";
@@ -766,6 +767,7 @@ const ServerUpstreamWsRpcGroup = ServerWsRpcGroup.omit(
   WS_METHODS.vcsJjRunAction,
   WS_METHODS.vcsJjAssignPaths,
   WS_METHODS.vcsJjThreadWork,
+  WS_METHODS.worldKeepHomeFile,
   WS_METHODS.htmlRenderMarkSeen,
   WS_METHODS.htmlRenderListPages,
   WS_METHODS.htmlRenderSubscribePageChanges,
@@ -783,6 +785,7 @@ const layerForkWsRpc = (currentSessionId: AuthSessionId) =>
       const htmlRenderPages = yield* HtmlRenderIndex.HtmlRenderIndex;
       const htmlRenderBridge = yield* HtmlRenderBridge.HtmlRenderBridge;
       const needsYou = yield* NeedsYouNotifications.NeedsYouNotifications;
+      const worldHomeFiles = yield* WorldHomeFiles.WorldHomeFiles;
       return ServerForkWsRpcGroup.of({
         [WS_METHODS.agentAwarenessRegisterDevice]: (input) =>
           localAgentAwareness.registerDevice(input),
@@ -803,6 +806,7 @@ const layerForkWsRpc = (currentSessionId: AuthSessionId) =>
           jjThreadWork.find(input.threadId).pipe(Effect.map((repositories) => ({ repositories }))),
         [WS_METHODS.vcsJjAssignPaths]: (input) =>
           jjTurns.assignPaths(input).pipe(Effect.map((assigned) => ({ assigned }))),
+        [WS_METHODS.worldKeepHomeFile]: (input) => worldHomeFiles.keep(input),
         [WS_METHODS.htmlRenderMarkSeen]: (input) => htmlRenderPages.markSeen(input),
         [WS_METHODS.htmlRenderListPages]: (input) => htmlRenderPages.list(input),
         [WS_METHODS.htmlRenderSubscribePageChanges]: (input) =>

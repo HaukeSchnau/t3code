@@ -5,6 +5,8 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import { worldThreadSlice } from "../world/threadWorldPaths.ts";
+
 /** Detect registrations even if the launcher is missing, so isolated projects never silently run on the host. */
 export async function isSeparateProject(cwd: string, stateDirectory?: string): Promise<boolean> {
   const state = stateDirectory ?? NodePath.join(NodeOS.homedir(), ".local/state/agent-exec");
@@ -49,6 +51,8 @@ const Registration = Schema.fromJsonString(
       Schema.Struct({ ...SeparateWorkspaceMetadata.fields, visibleRoot: Schema.String }),
     ),
     projectId: Schema.optional(Schema.NullOr(Schema.String)),
+    world: Schema.optional(Schema.Struct({ thread: Schema.String })),
+    network: Schema.optional(Schema.Struct({ address: Schema.String })),
   }),
 );
 
@@ -100,6 +104,8 @@ export async function projectProviderView(cwd: string, stateDirectory?: string) 
       if (["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)) url.hostname = "10.0.2.2";
       return url.toString();
     },
+    /** A thread world's slice, which holds its agent, commands and dev servers. */
+    ...(record.world === undefined ? {} : { slice: worldThreadSlice(record.world.thread) }),
   };
 }
 
@@ -112,6 +118,15 @@ function relativeWithin(root: string, path: string) {
     : relative;
 }
 
+const lexists = (path: string) =>
+  NodeFSP.lstat(path).then(
+    () => true,
+    (error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT" || error.code === "ENOTDIR") return false;
+      throw error;
+    },
+  );
+
 /** Resolve namespace files for media and editor reads without falling back to unrelated host files. */
 export async function projectHostPath(cwd: string, filePath: string, stateDirectory?: string) {
   const record = await readSeparateProject(cwd, stateDirectory);
@@ -121,15 +136,26 @@ export async function projectHostPath(cwd: string, filePath: string, stateDirect
   const requested = NodePath.isAbsolute(filePath)
     ? NodePath.normalize(filePath)
     : NodePath.resolve(cwd, filePath);
-  const publishedRoot = NodePath.join("/srv/agent-share/isolated", NodePath.basename(record.state));
-  if (
-    relativeWithin("/srv/agent-share/isolated", requested) !== undefined &&
-    relativeWithin(publishedRoot, requested) === undefined
-  ) {
-    throw new Error("File belongs to another workspace publication directory");
-  }
+  // A thread environment sees the host's home with its own writes over it (agent-exec's
+  // home_layer.py); a separate project's home is its private directory alone.
+  const homeLayer = NodePath.join(record.state, "home");
+  const inHome = relativeWithin(home, requested);
+  // A path the thread deleted, or one below a folder it deleted, has a unionfs whiteout.
+  const deletedInLayer = async (relative: string) => {
+    const parts = relative.split(NodePath.sep);
+    for (let end = 1; end <= parts.length; end++) {
+      const whiteout = `${NodePath.join(homeLayer, ".unionfs", ...parts.slice(0, end))}_HIDDEN~`;
+      if (await lexists(whiteout)) return true;
+    }
+    return false;
+  };
+  const homeActual =
+    record.workspace === undefined ||
+    (inHome !== undefined &&
+      ((await lexists(NodePath.join(homeLayer, inHome))) || (await deletedInLayer(inHome))))
+      ? homeLayer
+      : home;
   const mappings = [
-    [publishedRoot, publishedRoot],
     [record.root, record.root],
     [record.state, record.state],
     [
@@ -138,17 +164,18 @@ export async function projectHostPath(cwd: string, filePath: string, stateDirect
     ],
     [visibleRoot, record.root],
     ["/tmp", NodePath.join(record.state, "tmp")],
-    ["/srv/agent-share", publishedRoot],
-    [home, NodePath.join(record.state, "home")],
+    ["/srv/agent-share", "/srv/agent-share"],
+    [home, homeActual],
   ] as const;
   for (const [visible, actual] of mappings) {
     const relative = relativeWithin(visible, requested);
     if (relative === undefined) continue;
     const actualRoot = await NodeFSP.realpath(actual).catch(() => actual);
     const result = NodePath.join(actualRoot, relative);
-    // Host realpath must not follow a project symlink into another checkout.
+    // Host realpath must not follow a project symlink into another checkout. A host home path the
+    // server can't traverse (EACCES) leads nowhere else either; its read fails on its own.
     const canonical = await NodeFSP.realpath(result).catch((error: NodeJS.ErrnoException) => {
-      if (error.code === "ENOENT") return result;
+      if (error.code === "ENOENT" || error.code === "EACCES") return result;
       throw error;
     });
     if (relativeWithin(actualRoot, canonical) === undefined)

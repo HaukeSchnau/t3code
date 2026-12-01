@@ -3,6 +3,7 @@
 
 import argparse
 import capabilities
+import home_layer
 import workspaces
 import worlds
 import project_files
@@ -26,8 +27,7 @@ import uuid
 STATE = Path(
     os.environ.get("AGENT_EXEC_STATE", str(Path.home() / ".local/state/agent-exec"))
 )
-PUBLISH_ROOT = Path("/srv/agent-share/isolated")
-PUBLISH_URL = "https://files.schnau.dev/isolated"
+SHARE = Path("/srv/agent-share")
 LAUNCHER = os.environ.get("AGENT_EXEC_LAUNCHER", str(Path(__file__).resolve()))
 # Each Claude Bash command first activates the project in /bin/bash, then sources Claude's shell
 # snapshot, which exports the PATH Claude itself started with. Claude runs CLAUDE_ENV_FILE after
@@ -163,6 +163,8 @@ def ensure_bridge(record):
                 "--property=TimeoutStartSec=20",
                 "--property=Restart=on-failure",
                 "--property=RestartSec=2",
+                # Host commands it runs for a thread, such as its browser, count against the thread.
+                *(["--slice=" + thread_slice(record)] if record.get("workspace") else []),
                 "--setenv=PATH=" + os.environ["PATH"],
                 "--setenv=AGENT_EXEC_STATE=" + str(STATE),
                 *(
@@ -225,22 +227,22 @@ def bind_ssh_configs(args, state, host_home):
                     )
 
 
-def shares_files():
-    """Only hosts with the Tailnet file share serve what an environment publishes."""
-    return PUBLISH_ROOT.parent.is_dir()
+def thread_slice(record):
+    """The systemd slice under T3's agents slice that holds everything one thread runs: its
+    provider, each command, its dev servers and its namespaces. T3 names the same slice from its
+    thread id, whose world thread key is `t3-` and 20 hex digits of the id's SHA-256."""
+    thread = (record.get("world") or {}).get("thread") or (record.get("workspace") or {}).get("id") or record["root"]
+    key = re.fullmatch(r"t3-([0-9a-f]{20})", thread)
+    # A dash would nest the slice one level deeper.
+    return "app-t3code-agents-t" + (key[1] if key else hashlib.sha256(thread.encode()).hexdigest()[:20]) + ".slice"
 
 
-def publish_directory(record):
-    if not shares_files():
-        # The environment keeps its /srv/agent-share mount; nothing serves it.
-        directory = project_state(record) / "unshared"
-        directory.mkdir(parents=True, exist_ok=True)
-        return directory
-    directory = PUBLISH_ROOT / identity(record["root"])
-    directory.mkdir(parents=True, exist_ok=True)
-    if directory.is_symlink() or PUBLISH_ROOT.is_symlink():
-        raise ValueError("Separate publishing directories must not be symlinks")
-    return directory
+def in_slice(slice_name):
+    """Whether this process already runs in `slice_name`, such as a provider T3 scoped there."""
+    try:
+        return f"/{slice_name}/" in Path("/proc/self/cgroup").read_text()
+    except OSError:
+        return False
 
 
 def argument_fd(arguments):
@@ -262,38 +264,84 @@ def world_instructions(world):
     )
 
 
+def environment_instructions(record):
+    """How a thread environment differs from the host, for its agents' instructions."""
+    return (
+        "You see this machine as it is, with three differences. Files you write in your home stay in this "
+        "thread's own layer: other threads and the host don't see them until the user keeps them on the host. "
+        "/tmp is this thread's own. Servers you start listen in this thread's own network; from the host, port P "
+        f"is at {workspaces.network_address(sys.modules[__name__], record)}:P, so tell the user that address, not "
+        "localhost. "
+    )
+
+
+def user_paths(host_home):
+    """The host user's own PATH, after the environment's tools."""
+    candidates = [
+        host_home / ".local/bin",
+        host_home / ".nix-profile/bin",
+        Path("/etc/profiles/per-user") / host_home.name / "bin",
+        Path("/nix/var/nix/profiles/default/bin"),
+        Path("/run/current-system/sw/bin"),
+    ]
+    return [str(path) for path in candidates if path.is_dir()]
+
+
+def resolver_config(host_resolver=Path("/etc/resolv.conf")):
+    """pasta answers DNS at 10.0.2.3 with the host's resolver, which may sit on the host's loopback."""
+    kept = []
+    if host_resolver.exists():
+        kept = [line for line in host_resolver.read_text().splitlines()
+                if line.split()[:1] in (["search"], ["domain"], ["options"])]
+    return "nameserver 10.0.2.3\n" + "".join(line + "\n" for line in kept)
+
+
+def hosts_file(host_hosts=Path("/etc/hosts")):
+    """The host's hosts file, with localhost on IPv4 only: Node and Vite bind `localhost` to the first
+    address it resolves to, and the thread's forwarded ports reach IPv4 loopback."""
+    lines = host_hosts.read_text().splitlines() if host_hosts.exists() else ["127.0.0.1 localhost"]
+    kept = []
+    for line in lines:
+        fields = line.split("#", 1)[0].split()
+        if fields and ":" in fields[0] and "localhost" in fields[1:]:
+            names = [name for name in fields[1:] if name != "localhost"]
+            if not names:
+                continue
+            line = " ".join([fields[0], *names])
+        kept.append(line)
+    return "\n".join(kept) + "\n"
+
+
 def launch(record, cwd, command, *, project=None):
-    project_files.ensure(sys.modules[__name__], record)
-    project_files.isolate_devenv_cwd(sys.modules[__name__], record, cwd)
+    runtime = sys.modules[__name__]
+    project_files.ensure(runtime, record)
+    project_files.isolate_devenv_cwd(runtime, record, cwd)
     state = project_state(record)
     host_home = Path(record["home"])
-    private_home = state / "home"
+    workspace = record.get("workspace")
+    # A thread environment's home is the host's, with the thread's writes in this layer. A separate
+    # project's home is this directory alone.
+    private_home = home_layer.upper(runtime, record) if workspace else state / "home"
     private_home.mkdir(parents=True, exist_ok=True)
     ensure_bridge(record)
-    workspace = record.get("workspace")
-    project_environment = projects.activation(sys.modules[__name__], record, cwd)
+    project_environment = projects.activation(runtime, record, cwd)
     visible_root = workspaces.visible_root(record)
     minimal = workspace and workspace["profile"] == "minimal"
-    network = (
-        workspaces.ensure_network(sys.modules[__name__], record) if workspace else []
-    )
+    network = workspaces.ensure_network(runtime, record) if workspace else []
     runtime_directory = "/tmp/runtime"
     namespace_fds = []
     # Every --setenv goes to bwrap through argument_fd: a command line is world-readable.
     environment = []
     world = record.get("world")
     if workspace:
-        namespace = workspaces.ensure_process_namespace(sys.modules[__name__], record)
+        namespace = workspaces.ensure_process_namespace(runtime, record)
         runtime_directory = namespace["runtime"]
         if world:
-            world_binds, world_socket = worlds.register(sys.modules[__name__], record, namespace)
-        namespace_fds = [os.open(f"/proc/{namespace['pid']}/ns/{name}", os.O_RDONLY)
-                         for name in ["user", "pid_for_children"]]
+            world_binds, world_socket = worlds.register(runtime, record, namespace)
+        namespace_fds = [os.open(f"/proc/{namespace['pid']}/ns/user", os.O_RDONLY)]
     args = [
         "bwrap",
-        *(["--clearenv"] if workspace else []),
-        *(["--userns", str(namespace_fds[0]), "--pidns", str(namespace_fds[1])]
-          if workspace else ["--unshare-pid"]),
+        *(["--clearenv", "--userns", str(namespace_fds[0])] if workspace else ["--unshare-pid"]),
         "--unshare-uts",
         "--unshare-ipc",
         "--die-with-parent",
@@ -324,11 +372,12 @@ def launch(record, cwd, command, *, project=None):
                 "AGENT_EXEC_REAL_BASH",
                 "AGENT_EXEC_ENVIRONMENT",
                 "AGENT_EXEC_SETUP_TIMEOUT",
-            } or key.startswith(("T3CODE_", "T3_", "CODEX_", "OPENAI_", "ANTHROPIC_")):
+            } or key.startswith(("T3CODE_", "T3_", "CODEX_", "OPENAI_", "ANTHROPIC_", "CLAUDE_CODE_")):
                 environment += ["--setenv", key, value]
             elif project and (key.startswith("PROJECT_") or key == "NOTIFY_SOCKET"):
                 environment += ["--setenv", key, value]
-    # Nix store content and the OS are shared. User repositories and host process state are not.
+    # The OS, its configuration and the Nix store are the host's. A thread environment keeps its
+    # own /bin/sh, which activates the project's tools.
     for path in [
         "/nix",
         "/etc",
@@ -339,37 +388,17 @@ def launch(record, cwd, command, *, project=None):
         "/lib",
         "/lib64",
     ]:
-        if workspace and path != "/nix":
+        if workspace and path in ("/run/wrappers", "/bin"):
             continue
         bind(args, path)
-    if workspace:
-        for path in [
-            "/etc/ssl",
-            "/etc/static/ssl",
-            "/etc/nix",
-            "/etc/static/nix",
-            "/etc/hosts",
-            "/etc/localtime",
-            # Claude's managed settings and Codex's system config point at the fleet's key pool.
-            "/etc/claude-code/managed-settings.json",
-            "/etc/codex/config.toml",
-            # Prebuilt binaries, such as npm's native packages, ask for the FHS loader. The host's
-            # nix-ld answers at that path with the libraries the host declares for them.
-            "/lib",
-            "/lib64",
-            "/run/current-system/sw/share/nix-ld",
-        ]:
-            bind(args, path)
-        write_text(
-            state / "passwd",
-            f"{host_home.name}:x:{os.getuid()}:{os.getgid()}::{host_home}:/bin/bash\n",
-        )
-        write_text(state / "group", f"users:x:{os.getgid()}:\n")
-        bind(args, state / "passwd", "/etc/passwd")
-        bind(args, state / "group", "/etc/group")
-        bind(args, workspace["baseProfile"] + "/bin/env", "/usr/bin/env")
     bind(args, "/nix/var/nix/daemon-socket", writable=True)
-    bind(args, private_home, host_home, writable=True)
+    if workspace:
+        bind(args, home_layer.ensure(runtime, record), host_home, writable=True)
+        if minimal:
+            for name in [".agents/skills", ".codex/skills", ".codex/plugins"]:
+                home_layer.hide(private_home, name)
+    else:
+        bind(args, private_home, host_home, writable=True)
     if workspace:
         tools = state / "tools"
         tools.mkdir(exist_ok=True)
@@ -407,6 +436,12 @@ def launch(record, cwd, command, *, project=None):
         bind(args, state / "tmp" / runtime_directory.removeprefix("/tmp/"),
              "/tmp/runtime", writable=True)
         runtime_directory = "/tmp/runtime"
+    if workspace:
+        # The user's service manager, so a command can start in a scope of its own and agents can
+        # see their units. Its runtime directory stays this thread's.
+        host_runtime = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
+        bind(args, host_runtime / "systemd/private", runtime_directory + "/systemd/private", writable=True)
+        bind(args, host_runtime / "bus", runtime_directory + "/bus", writable=True)
     bind(
         args,
         state / "attachments",
@@ -423,16 +458,9 @@ def launch(record, cwd, command, *, project=None):
         bind(args, record["root"], visible_root, writable=True)
     else:
         bind(args, record["root"], writable=True)
-    publishing = publish_directory(record)
-    bind(args, publishing, "/srv/agent-share", writable=True)
-    # Host browsers return paths under this alias; the same path is readable
-    # inside without exposing the rest of the host publication directory.
-    publication_alias = state / "published"
-    if not publication_alias.exists():
-        publication_alias.symlink_to(publishing, target_is_directory=True)
-    bind(args, publishing, publication_alias, writable=True)
+    bind(args, SHARE, writable=True)
     bind(args, state / "bridge", "/run/agent-exec", writable=True)
-    projects.mounts(sys.modules[__name__], record, args)
+    projects.mounts(runtime, record, args)
     if project:
         bind(args, project["checkout"], "/tmp/project-devenv", writable=True)
         bind(args, Path(project["paths"]["cache"]) / "devenv", "/tmp/project-devenv/.devenv", writable=True)
@@ -441,36 +469,27 @@ def launch(record, cwd, command, *, project=None):
         if notify and not notify.startswith("@"):
             bind(args, notify, writable=True)
         environment += ["--setenv", "PROJECT_WORKSPACE_ENTERED", "1"]
-    bind(args, host_home / ".cache/ms-playwright")
     # Claude's managed apiKeyHelper reads it on hosts that use the fleet's key pool.
     bind(args, "/run/secrets/pool-client-key")
-    profile = host_home / ".nix-profile"
     if not workspace:
-        bind(args, profile)
+        bind(args, host_home / ".cache/ms-playwright")
+        bind(args, host_home / ".nix-profile")
         bind(args, host_home / ".local/state/nix/profiles")
-
-    # Preserve global instructions and installed capabilities, but not session history or memories.
-    for name in [
-        ".agents/skills",
-        ".codex/skills",
-        ".codex/plugins",
-        ".codex/AGENTS.md",
-        ".claude/skills",
-        ".claude/plugins",
-        ".config/git",
-        ".ssh",
-        ".gitconfig",
-    ]:
-        if minimal and (
-            "skills" in name
-            or "plugins" in name
-            or name.endswith("AGENTS.md")
-        ):
-            continue
-        bind(args, host_home / name)
-    # jj stores writable per-repository trust/config metadata next to user
-    # settings. Keep that state private, while sharing familiar user settings.
-    if not minimal:
+        # Preserve global instructions and installed capabilities, but not session history or memories.
+        for name in [
+            ".agents/skills",
+            ".codex/skills",
+            ".codex/plugins",
+            ".codex/AGENTS.md",
+            ".claude/skills",
+            ".claude/plugins",
+            ".config/git",
+            ".ssh",
+            ".gitconfig",
+        ]:
+            bind(args, host_home / name)
+        # jj stores writable per-repository trust/config metadata next to user
+        # settings. Keep that state private, while sharing familiar user settings.
         jj_home = host_home / ".config/jj"
         (private_home / ".config/jj").mkdir(parents=True, exist_ok=True)
         if jj_home.is_dir():
@@ -478,24 +497,32 @@ def launch(record, cwd, command, *, project=None):
                 if entry.name not in {"repos", "workspaces"}:
                     bind(args, entry)
     provider_home = Path(os.environ.get("CODEX_HOME", str(host_home / ".codex")))
-    private_codex = state / "codex" / identity(provider_home)
-    private_codex.mkdir(parents=True, exist_ok=True)
-    bind(args, private_codex, provider_home, writable=True)
-    for name in ["config.toml", "skills", "plugins"]:
-        if workspace and name == "config.toml":
-            workspaces.provider_config(provider_home / name, private_codex / name)
-            continue
-        if minimal and name in ["skills", "plugins"]:
-            continue
-        bind(args, provider_home / name)
+    if workspace and provider_home.is_relative_to(host_home):
+        # The thread's Codex state lives in its home layer, over the host's.
+        codex_instructions = private_home / provider_home.relative_to(host_home) / "AGENTS.md"
+        codex_instructions.parent.mkdir(parents=True, exist_ok=True)
+    else:
+        private_codex = state / "codex" / identity(provider_home)
+        private_codex.mkdir(parents=True, exist_ok=True)
+        bind(args, private_codex, provider_home, writable=True)
+        for name in ["config.toml", "skills", "plugins"]:
+            if workspace and name == "config.toml":
+                workspaces.provider_config(provider_home / name, private_codex / name)
+                continue
+            if minimal and name in ["skills", "plugins"]:
+                continue
+            bind(args, provider_home / name)
+        codex_instructions = private_codex / "AGENTS.md"
     instructions = provider_home / "AGENTS.md"
-    original = instructions.read_text() if instructions.exists() and not minimal else ""
-    if workspace and (state / "profile/codex.md").exists():
-        original = (state / "profile/codex.md").read_text()
+    if minimal:
+        original = (state / "profile/codex.md").read_text() if (state / "profile/codex.md").exists() else ""
+    else:
+        original = instructions.read_text() if instructions.exists() else ""
     write_text(
-        private_codex / "AGENTS.md",
-        original + "\n\n# Separate project environment\n"
-        + (world_instructions(world) if world else
+        codex_instructions,
+        original + "\n\n# Thread environment\n"
+        + (world_instructions(world) if world else "")
+        + (environment_instructions(record) if workspace else
            "You are in a separate filesystem environment for a fresh project. Other repositories are not mounted. ")
         + "Network and the tools selected for this environment are available. Use agent-service for project previews; "
         'it runs services in this same environment. For infrastructure or tooling problems, start a T3 thread in the infra project '
@@ -505,37 +532,23 @@ def launch(record, cwd, command, *, project=None):
         "play-console-browser drives the persistent Google Play Console browser signed in to the Urbs developer account; use it for console-only steps such as creating apps. "
         "asc (App Store Connect) and gplay (Google Play Console) run through the bridge with the Urbs UG store credentials; the app-stores skill covers them. "
         "Project tools come from the nearest devenv.nix, or flake.nix when there is none; every command activates it for the directory the command starts in, so start commands there instead of changing into it within one. To add project tools, write devenv.nix and commit the devenv.lock it creates; do not hard-code /nix/store paths. The first activation can take a few minutes.\n"
-        "Do not work around missing host paths by searching unrelated projects. Published URLs require the Tailnet route; use agent-service verify NAME to check a preview from the host. Local curl checks use the internal port, not the published hostname.\n"
-        + (
-            f"Publish files under /srv/agent-share; this is only your project directory. Its Tailnet URL prefix is {PUBLISH_URL}/{identity(record['root'])}. Use that prefix, not the global files.schnau.dev root. After copying or moving files, run chmod -R g+rX on the published files/directories so the web server can read them.\n"
-            if shares_files()
-            else ""
-        ),
+        "Published URLs require the Tailnet route; use agent-service verify NAME to check a preview from the host.\n",
     )
     claude_instructions = host_home / ".claude/CLAUDE.md"
-    if workspace and (state / "profile/claude.md").exists():
+    if minimal and (state / "profile/claude.md").exists():
         claude_instructions = state / "profile/claude.md"
     private_claude = private_home / ".claude"
     private_claude.mkdir(exist_ok=True)
     write_text(
         private_claude / "CLAUDE.md",
-        (
-            claude_instructions.read_text()
-            if claude_instructions.exists() and not minimal
-            else ""
-        )
-        + "\n\n# Separate project environment\n"
+        (claude_instructions.read_text() if claude_instructions.exists() else "")
+        + "\n\n# Thread environment\n"
         + (world_instructions(world) + "\n" if world else "")
+        + (environment_instructions(record) + "\n" if workspace else "Other project directories are not mounted.\n")
         + "Use agent-service for project previews. For infrastructure or tooling problems, start a T3 thread in the infra project with the problem and evidence, then watch that thread so its answer wakes you. "
-        + ("" if world else "Other project directories are not mounted. ")
-        + "Use agent-service verify NAME to check a published preview from the host; local curl checks use the internal port.\n"
+        + "Use agent-service verify NAME to check a published preview from the host.\n"
         + "Project tools come from the nearest devenv.nix, or flake.nix when there is none; every command activates it for the directory the command starts in, so start commands there instead of changing into it within one. To add project tools, write devenv.nix and commit the devenv.lock it creates; do not hard-code /nix/store paths. The first activation can take a few minutes.\n"
-        + "Account tools use native host authentication through the bridge. Use project paths or /tmp for file exchange. agent-browser starts a project browser; agent-browser-personal and agent-browser-buildlinx explicitly use existing account contexts, with bitwarden-browser-ui-personal and bitwarden-browser-ui-work for their passkey popups. play-console-browser drives the persistent Google Play Console browser signed in to the Urbs developer account. asc (App Store Connect) and gplay (Google Play Console) use the Urbs UG store credentials; the app-stores skill covers them.\n"
-        + (
-            f"Publish /srv/agent-share files using URL prefix {PUBLISH_URL}/{identity(record['root'])}. This overrides the global sharing path-to-URL mapping. These URLs are Tailnet-only. After copying or moving files, run chmod -R g+rX on the published files/directories so the web server can read them.\n"
-            if shares_files()
-            else ""
-        ),
+        + "Account tools use native host authentication through the bridge. Use project paths or /tmp for file exchange. agent-browser starts a project browser; agent-browser-personal and agent-browser-buildlinx explicitly use existing account contexts, with bitwarden-browser-ui-personal and bitwarden-browser-ui-work for their passkey popups. play-console-browser drives the persistent Google Play Console browser signed in to the Urbs developer account. asc (App Store Connect) and gplay (Google Play Console) use the Urbs UG store credentials; the app-stores skill covers them.\n",
     )
     # Codex 0.153.4 FileAuthStorage saves in place. Share the native auth inode,
     # not a copied refresh token. Account login/logout belongs to outside help.
@@ -588,25 +601,19 @@ def launch(record, cwd, command, *, project=None):
         # Home Manager installs this as a Nix-store symlink. Mount over its
         # resolved destination inside the namespace, not over the host symlink.
         bind(args, private_claude / "CLAUDE.md", (claude_home / "CLAUDE.md").resolve())
-    # Non-credential account preferences and settings can remain private.
-    for source, destination in [
-        (host_home / ".claude.json", private_home / ".claude.json"),
-        (host_home / ".claude/settings.json", private_home / ".claude/settings.json"),
-    ]:
-        if source.exists() and (
-            not destination.exists()
-            or source.stat().st_mtime > destination.stat().st_mtime
-        ):
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            if workspace:
-                settings = json.loads(source.read_text())
-                settings.pop("projects", None)
-                if minimal:
-                    settings.pop("hooks", None)
-                write_text(destination, json.dumps(settings) + "\n")
-            else:
+    if not workspace:
+        # Non-credential account preferences and settings can remain private.
+        for source, destination in [
+            (host_home / ".claude.json", private_home / ".claude.json"),
+            (host_home / ".claude/settings.json", private_home / ".claude/settings.json"),
+        ]:
+            if source.exists() and (
+                not destination.exists()
+                or source.stat().st_mtime > destination.stat().st_mtime
+            ):
+                destination.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(source, destination)
-            destination.chmod(0o600)
+                destination.chmod(0o600)
     if minimal:
         jj_config = private_home / ".config/jj/config.toml"
         if not jj_config.exists():
@@ -626,7 +633,8 @@ def launch(record, cwd, command, *, project=None):
                 + "\n",
             )
     t3_home = Path(os.environ.get("T3CODE_HOME", str(host_home / ".t3")))
-    bind(args, t3_home / "userdata/attachments")
+    if not workspace:
+        bind(args, t3_home / "userdata/attachments")
 
     bin_dir = state / "bin"
     bin_dir.mkdir(exist_ok=True)
@@ -648,7 +656,7 @@ def launch(record, cwd, command, *, project=None):
     # capability wrapper there; the host side validates --config itself.
     # A file in the private home reaches already-running sandboxes too, whose
     # mount namespace predates this launch; a bind only reaches new ones.
-    device = t3_home / "userdata/device/bin/agent-device"
+    device = home_layer.device_wrapper(record)
     if device.is_relative_to(host_home):
         target = private_home / device.relative_to(host_home)
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -695,9 +703,10 @@ def launch(record, cwd, command, *, project=None):
         write_text(state / "claude-env.sh", CLAUDE_ENV)
         bind(args, state / "claude-env.sh", "/run/agent-exec/claude-env.sh")
         environment += ["--setenv", "CLAUDE_ENV_FILE", "/run/agent-exec/claude-env.sh"]
-        # slirp supplies DNS independently of the host's loopback resolver.
-        write_text(state / "resolv.conf", "nameserver 10.0.2.3\n")
-        bind(args, state / "resolv.conf", "/etc/resolv.conf")
+        write_text(state / "resolv.conf", resolver_config())
+        bind(args, state / "resolv.conf", Path("/etc/resolv.conf").resolve())
+        write_text(state / "hosts", hosts_file())
+        bind(args, state / "hosts", Path("/etc/hosts").resolve())
     for name in [".bash_profile", ".zprofile", ".zshrc"]:
         startup = private_home / name
         update_shell_startup(startup)
@@ -726,7 +735,8 @@ def launch(record, cwd, command, *, project=None):
         bind(args, ssh_socket, writable=True)
     path = "/run/agent-exec-bin:" + os.environ["PATH"]
     if workspace:
-        path = "/run/agent-exec-bin:" + workspace["baseProfile"] + "/bin"
+        host_path = [*user_paths(host_home), *os.environ["PATH"].split(":")]
+        path = ":".join(dict.fromkeys(["/run/agent-exec-bin", workspace["baseProfile"] + "/bin", *host_path]))
         if project_environment:
             context_bin = str(Path(project["executable"]).parent) if project else project_environment["PROJECT_CONTEXT_BIN"]
             path = context_bin + ":" + path
@@ -778,11 +788,6 @@ def launch(record, cwd, command, *, project=None):
         "--setenv",
         "PATH",
         path,
-        *(
-            ["--setenv", "AGENT_SHARE_URL", f"{PUBLISH_URL}/{identity(record['root'])}"]
-            if shares_files()
-            else []
-        ),
         "--setenv",
         "AGENT_EXEC_ROOT",
         visible_root,
@@ -815,6 +820,11 @@ def launch(record, cwd, command, *, project=None):
         # Project's service already belongs to the workspace slice. Its native
         # readiness notification must come from that service's own cgroup.
         return workspaces.run_scope(args, None, [*namespace_fds, environment_fd])
+    if workspace and in_slice(thread_slice(record)):
+        # T3 started this launch in a scope of the thread's slice already, such as its provider's.
+        for fd in [*namespace_fds, environment_fd]:
+            os.set_inheritable(fd, True)
+        os.execvp(args[0], args)
     if workspace:
         scope = "agent-command-" + uuid.uuid4().hex + ".scope"
         args = [
@@ -825,7 +835,7 @@ def launch(record, cwd, command, *, project=None):
             "--expand-environment=no",
             "--unit=" + scope,
             "--property=TimeoutStopSec=10",
-            "--slice=agent-env-" + identity(record["root"]) + ".slice",
+            "--slice=" + thread_slice(record),
             *(
                 ["--property=BindsTo=" + os.environ["AGENT_SERVICE_UNIT"],
                  "--property=After=" + os.environ["AGENT_SERVICE_UNIT"]]
@@ -1016,7 +1026,7 @@ def bridge(record):
         state / "bridge/capabilities",
         record,
         state,
-        publish_directory(record),
+        SHARE,
     )
 
     class Handler(socketserver.StreamRequestHandler):
@@ -1112,6 +1122,13 @@ def main():
     collect.add_argument("--revision", required=True)
     network = sub.add_parser("network")
     network.add_argument("--root", required=True)
+    home = sub.add_parser("home", help="Serve a thread's home: the host's, with the thread's writes in its own layer")
+    home.add_argument("--root", required=True)
+    home_changes = sub.add_parser("home-changes", help="List the files a thread wrote, changed or deleted in its home")
+    home_changes.add_argument("root")
+    home_keep = sub.add_parser("home-keep", help="Copy a thread's own home file or folder to the host's home")
+    home_keep.add_argument("root")
+    home_keep.add_argument("path", help="Relative to the home")
     environment = sub.add_parser("environment", help="Inspect the workspace execution environment without starting it")
     environment.add_argument("--cwd", required=True)
     project_bind = sub.add_parser("bind-project")
@@ -1225,6 +1242,20 @@ def main():
         else:
             command = args.command[1:] if args.command[:1] == ["--"] else args.command
             return projects.run(runtime, record, args.file, command)
+    elif args.operation in ["home", "home-changes", "home-keep"]:
+        root = str(Path(args.root).resolve())
+        record = lookup(root)
+        if args.operation != "home" and (not record or record["root"] != root):
+            # A torn-down thread world keeps its layer for a thread that resumes.
+            record = {"root": root, "home": str(Path.home())}
+        elif not record or not record.get("workspace") or record["root"] != root:
+            raise ValueError("No thread environment registered here")
+        if args.operation == "home":
+            home_layer.serve(runtime, record)
+        elif args.operation == "home-changes":
+            print(json.dumps(home_layer.changes(runtime, record)))
+        else:
+            print(json.dumps(home_layer.keep_on_host(runtime, record, args.path)))
     elif args.operation in ["network", "process-namespace", "resolve-path", "retire", "workspace-service"]:
         record = lookup(
             args.cwd if args.operation == "workspace-service" else args.root
@@ -1251,6 +1282,8 @@ def main():
                 stop_unit("agent-service-" + file.stem + ".service")
             stop_unit("agent-exec-" + identity(record["root"]))
             if record.get("workspace"):
+                stop_unit(thread_slice(record))
+                # Where launches before the thread slice ran.
                 stop_unit("agent-env-" + identity(record["root"]) + ".slice")
             if args.remove_checkout and record.get("world"):
                 worlds.teardown(runtime, record)
