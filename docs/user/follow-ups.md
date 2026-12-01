@@ -23,7 +23,8 @@ The follow-ups page sorts open follow-ups by who moves them next:
   many are done and lists the open ones; **Start a thread** hands one thread all of them. Work
   that waits on something open says what it waits on, and within a priority the work that unblocks
   the most comes first.
-- **Unsorted** holds follow-ups without a lane yet, until the nightly tidy-up sorts them.
+- **Unsorted** holds follow-ups without a lane yet, until a scheduled tidy-up sorts them (see
+  [Keep them tidy](#keep-them-tidy)).
 - **Later** and **Checks** stay folded: follow-ups you moved to a date, and ones a date or an event
   settles.
 - **Ideas** have their own view and are never counted.

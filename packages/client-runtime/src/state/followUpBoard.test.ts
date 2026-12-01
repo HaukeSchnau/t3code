@@ -140,6 +140,17 @@ describe("buildFollowUpBoard", () => {
     expect(ids(board.ready)).toEqual(["part"]);
   });
 
+  it("gives a part under an idea part its own place", () => {
+    const parent = followUp("parent", { childCounts: { open: 1, total: 1 } });
+    const idea = followUp("idea", { parentId: parent.id, lane: "idea" });
+    const board = buildFollowUpBoard(
+      [parent, idea, followUp("under-idea", { parentId: idea.id })],
+      NOW,
+    );
+    expect(ids(board.ideas)).toEqual(["idea"]);
+    expect(ids(board.ready).sort()).toEqual(["parent", "under-idea"]);
+  });
+
   it("puts a group that can start before one whose every part waits", () => {
     const waiting = followUp("waiting", { childCounts: { open: 1, total: 1 } });
     const startable = followUp("startable", {

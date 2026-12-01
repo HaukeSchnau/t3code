@@ -639,14 +639,17 @@ export function RowsSection(props: {
 }) {
   // A part the section lists on its own shows there, not again under its parent.
   const listed = new Set(props.followUps.map((followUp) => followUp.id));
-  const rows = props.followUps.flatMap((followUp) => [
-    { followUp, depth: 0 },
-    ...(hasOpenParts(followUp)
-      ? followUpGroup(props.context.followUps, followUp, props.context.nowMs).members.filter(
-          (member) => !listed.has(member.followUp.id),
-        )
-      : []),
-  ]);
+  const emitted = new Set<string>();
+  const rows = props.followUps
+    .flatMap((followUp) => [
+      { followUp, depth: 0 },
+      ...(hasOpenParts(followUp)
+        ? followUpGroup(props.context.followUps, followUp, props.context.nowMs).members.filter(
+            (member) => !listed.has(member.followUp.id),
+          )
+        : []),
+    ])
+    .filter((row) => !emitted.has(row.followUp.id) && Boolean(emitted.add(row.followUp.id)));
   return (
     <SettingsSection title={props.title}>
       {rows.map((row, index) => (

@@ -99,9 +99,13 @@ function FollowUpScreen(props: {
   const insets = useSafeAreaInsets();
   const open = useEnvironmentQuery(openFollowUpsAtom(home));
   const openMatch = open.data?.followUps.find((followUp) => followUp.id === props.followUpId);
-  // Closed ones only come with the closed list; ask for it once the open list lacks this one.
+  // Closed ones only come with the closed list; ask for it once the open list lacks this one, or
+  // when some of its parts closed.
   const all = useEnvironmentQuery(
-    open.data !== null && openMatch === undefined ? allFollowUpsAtom(home) : null,
+    open.data !== null &&
+      (openMatch === undefined || openMatch.childCounts.total > openMatch.childCounts.open)
+      ? allFollowUpsAtom(home)
+      : null,
   );
   const match =
     openMatch ?? all.data?.followUps.find((followUp) => followUp.id === props.followUpId);
