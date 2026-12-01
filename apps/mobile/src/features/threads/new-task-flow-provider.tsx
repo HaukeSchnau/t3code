@@ -430,7 +430,6 @@ export function NewTaskFlowProvider(
         config: projectDefaults.serverConfig,
         projectRoot: selectedProject?.workspaceRoot,
         vcsKind: projectGitStatus.data?.kind,
-        isRepo: knownIsGitRepo ?? undefined,
         world: selectedProject?.world,
       });
   const projectSettings = projectDefaults.projectSettings;

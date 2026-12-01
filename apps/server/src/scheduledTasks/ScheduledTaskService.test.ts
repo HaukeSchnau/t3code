@@ -1289,7 +1289,7 @@ it.effect("a run interrupted right after it reserves the task does not block the
 );
 
 it.effect(
-  "a non-Git project's worktree task keeps its strategy, which launch gives a managed workspace",
+  "a worktree task saved before non-Git fallback runs at the root of a non-Git project",
   () =>
     Effect.gen(function* () {
       const strategies = yield* Ref.make<Array<unknown>>([]);
@@ -1298,7 +1298,7 @@ it.effect(
           Layer.mergeAll(
             ManagedPolicy.layerTest(),
             Layer.mock(ThreadLaunchService.ThreadLaunchService)({
-              isNonGitProject: () => Effect.succeed(true),
+              resolveClientWorkspaceStrategy: () => Effect.succeed({ type: "root" }),
               launch: (input) =>
                 Ref.update(strategies, (all) => [...all, input.workspaceStrategy]).pipe(
                   Effect.as({ threadId: ThreadId.make("thread:legacy"), resumed: false } as never),
@@ -1319,24 +1319,10 @@ it.effect(
       const now = "2026-11-16T00:00:00.000Z";
       yield* insertRow(sql, { id: "task:legacy", next: null, enabled: 1, status: "never" }, now);
       yield* sql`UPDATE scheduled_tasks SET workspace_strategy_json = ${'{"type":"worktree","baseRef":"main","startFromOrigin":true}'} WHERE task_id = ${"task:legacy"}`;
-      const tracked = {
-        type: "worktree",
-        baseRef: "main",
-        startFromOrigin: true,
-        repositories: [{ path: "/work/api" }],
-      };
-      yield* insertRow(sql, { id: "task:tracked", next: null, enabled: 1, status: "never" }, now);
-      yield* sql`UPDATE scheduled_tasks SET workspace_strategy_json = ${JSON.stringify(tracked)} WHERE task_id = ${"task:tracked"}`;
       yield* Effect.gen(function* () {
         const service = yield* ScheduledTaskService.ScheduledTaskService;
         yield* service.runNow({ id: ScheduledTaskId.make("task:legacy") });
-        yield* service.runNow({ id: ScheduledTaskId.make("task:tracked") });
-        // Upstream runs the first at the root; the fork launches it in a managed workspace
-        // (patches/workspaces.md), so only Scratch falls back to the root.
-        assert.deepEqual(yield* Ref.get(strategies), [
-          { type: "worktree", baseRef: "main", startFromOrigin: true },
-          tracked,
-        ]);
+        assert.deepEqual(yield* Ref.get(strategies), [{ type: "root" }]);
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
