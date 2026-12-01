@@ -24,8 +24,8 @@ export const withWorkspaceLease = <A, E, R>(
     );
   });
 
-// A restore rewrites files under its directory, so it must exclude provider
-// startup in any overlapping workspace: symlink aliases, parents, and children.
+// A restore rewrites files under its directory and a removal deletes them, so both must
+// exclude provider startup in any overlapping workspace: symlink aliases, parents, and children.
 // Kept apart from withWorkspaceLease because that lease is non-reentrant and
 // restores call Git work that leases the project root.
 interface Reservation {
@@ -109,6 +109,9 @@ const withReservation =
 
 /** Exclusive over every overlapping workspace while checkpoint files are restored. */
 export const withCheckpointRestoreReservation = withReservation("restore");
+
+/** Exclusive over every overlapping workspace while one is removed, as for a restore. */
+export const withWorkspaceRemovalReservation = withReservation("restore");
 
 /** Waits out overlapping restores; turn startups never wait on each other. */
 export const withTurnStartReservation = withReservation("turn-start");

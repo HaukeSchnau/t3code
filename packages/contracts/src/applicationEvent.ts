@@ -46,6 +46,7 @@ export const ApplicationProjectCreatedPayload = Schema.Struct({
   scripts: Schema.Array(ProjectScript),
   world: Schema.optional(Schema.NullOr(WorldId)),
   trackedFolders: Schema.optional(ProjectTrackedFolders),
+  archivedAt: Schema.optional(Schema.NullOr(IsoDateTime)),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
 });
