@@ -51,13 +51,17 @@
           action = "idle";
           failureMode = "defer";
           timeoutSec = 30;
+          # A thread waiting a day for an answer mustn't hold every release. Past the deadline the
+          # release activates although T3 is busy, and the restart interrupts running turns.
+          deferDeadlineSec = 24 * 60 * 60;
         };
       };
       health = {
         paths = [ "/healthz" ];
         # The server migrates before it answers health. Large databases need minutes for migrations
         # that scan the event store, and a timeout after a migration commits would roll back to a
-        # release that expects the older schema. Activation only runs while T3 is idle.
+        # release that expects the older schema. Activation runs once T3 is idle, or a day after
+        # the release was first deferred.
         startupTimeoutSec = 1800;
       };
       ingress = {
