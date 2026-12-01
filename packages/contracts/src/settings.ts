@@ -2051,8 +2051,6 @@ export const ServerSettingsPatch = Schema.Struct({
   ),
   placementWeight: Schema.optionalKey(Schema.NullOr(PlacementWeight)),
   placementAgentLimit: Schema.optionalKey(Schema.NullOr(PositiveInt)),
-  // Applied under the settings service's write lock, only while still unset.
-  migratePlacementWeight: Schema.optionalKey(PlacementWeight),
   favorites: Schema.optionalKey(ModelFavorites),
   providerModelPreferences: Schema.optionalKey(ProviderModelPreferences),
   // Applied under the settings service's write lock, only while still unset.

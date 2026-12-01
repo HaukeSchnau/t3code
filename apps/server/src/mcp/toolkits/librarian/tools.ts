@@ -1,6 +1,6 @@
 import { OrchestratorMcpFailure } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import { Tool, Toolkit } from "effect/ai";
+import { McpSchema, Tool, Toolkit } from "effect/ai";
 
 import * as Librarian from "../../../librarian/Librarian.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -52,7 +52,8 @@ const LibrarianSearchTool = Tool.make("librarian_search", {
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
-  .annotate(Tool.OpenWorld, false);
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutLibrarian);
 
 const LibrarianReadFileTool = Tool.make("librarian_read_file", {
   ...shared,
@@ -79,7 +80,8 @@ const LibrarianReadFileTool = Tool.make("librarian_read_file", {
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
-  .annotate(Tool.OpenWorld, false);
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutLibrarian);
 
 const LibrarianListReposTool = Tool.make("librarian_list_repos", {
   ...shared,
@@ -97,7 +99,8 @@ const LibrarianListReposTool = Tool.make("librarian_list_repos", {
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
-  .annotate(Tool.OpenWorld, false);
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutLibrarian);
 
 export const LibrarianToolkit = Toolkit.make(
   LibrarianSearchTool,

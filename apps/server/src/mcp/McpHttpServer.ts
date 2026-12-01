@@ -327,11 +327,13 @@ export const makeRequestAuthenticator = Effect.gen(function* () {
       linkedEnvironments: settings.linkedEnvironmentsEnabled,
       agentFeedback: settings.agentFeedback.mode,
       workflows: settings.workflowsEnabled,
+      librarian: Librarian.librarianWorlds(settings.worlds).length > 0,
     })),
     Effect.orElseSucceed(() => ({
       linkedEnvironments: false,
       agentFeedback: "off" as const,
       workflows: false,
+      librarian: false,
     })),
   );
   const pullRequests = yield* Effect.serviceOption(PullRequestService.PullRequestService);
@@ -383,7 +385,7 @@ export const makeRequestAuthenticator = Effect.gen(function* () {
     const asked = withModeLimit(withSenderThread(invocation, request), request);
     if (asked === undefined) return invalidModeLimit;
     const limited = McpInvocationContext.withRuntimeModeCeiling(asked, runtimeModeCeiling);
-    const { linkedEnvironments, agentFeedback, workflows } = yield* settingsFlags;
+    const { linkedEnvironments, agentFeedback, workflows, librarian } = yield* settingsFlags;
     if (limited.client?.linked === true && !linkedEnvironments) return linkedEnvironmentsOff;
     const origin = Option.getOrUndefined(Option.map(requestUrl(request), (url) => url.origin));
     // A hung forge CLI must not hold the request past the client's connect timeout, and an
@@ -403,6 +405,7 @@ export const makeRequestAuthenticator = Effect.gen(function* () {
       linkedEnvironments,
       agentFeedback,
       workflows,
+      librarian,
       origin,
       ...(forge === undefined ? {} : { forge }),
       ...(toolExposure === undefined ? {} : { toolExposure }),
@@ -1602,14 +1605,7 @@ const layerJjToolkit = toolkitRegistration(JjToolkit, JjHandlers.layer);
 const layerWatchToolkit = toolkitRegistration(WatchToolkit, WatchHandlers.layer);
 const layerFollowUpsToolkit = toolkitRegistration(FollowUpsToolkit, FollowUpHandlers.layer);
 
-/** A host without `T3CODE_LIBRARIAN_WORLDS` has no index to search, so agents never see the tools. */
-const layerLibrarianToolkit = Layer.unwrap(
-  Effect.map(Librarian.Librarian, (librarian) =>
-    librarian.worlds.length === 0
-      ? Layer.empty
-      : toolkitRegistration(LibrarianToolkit, LibrarianHandlers.layer),
-  ),
-);
+const layerLibrarianToolkit = toolkitRegistration(LibrarianToolkit, LibrarianHandlers.layer);
 
 const layerPreviewControlsRegistration = toolkitRegistration(
   PreviewControlsToolkit,
