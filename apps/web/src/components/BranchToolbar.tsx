@@ -903,7 +903,6 @@ export const BranchToolbar = memo(function BranchToolbar({
             <ManagedWorkspaceSelector
               environmentId={environmentId}
               projectId={activeProject.id}
-              isolated={managedWorkspaces.isolated}
               forceNewWorktree={forceNewWorktree}
               envLocked={envModeLocked}
               effectiveEnvMode={effectiveEnvMode}

@@ -1,9 +1,12 @@
 # Separate project environments
 
-Directories registered with the `agent-exec` launcher (`native/agent-exec`, shipped in the Linux
-Release) run their agents inside a separate filesystem environment, while T3 Code itself stays on the host. On srv-2 this covers the fork's
-separate projects and every isolated workspace created before the orchestration v2 merge, so
-continuing those threads must keep working. Upstream has no project execution backend.
+Directories with an agent-exec registration (`native/agent-exec`, shipped in the Linux Release)
+run their agents inside a separate filesystem environment, while T3 Code itself stays on the host.
+T3 no longer creates these registrations for projects or workspaces. Earlier versions did: the
+fork's separate projects and the isolated workspaces they forked, on srv-1, srv-2 and dev-hauke.
+Their threads must keep resuming, and deleting a workspace must still retire it. Thread worlds
+([Worlds](worlds.md)) are registrations too and are still created. Upstream has no project
+execution backend.
 
 ## Requirements
 
@@ -42,17 +45,20 @@ continuing those threads must keep working. Upstream has no project execution ba
 
 This reduces accidental context discovery. It is not a security boundary.
 
-New isolated workspaces return through [Workspaces](workspaces.md). On a host with the
-launcher, a jj or directory workspace launched with `isolated: true` is an `agent-exec fork`
-registered here, so the routing above runs its providers, terminals and setup scripts inside it.
-Other new workspaces stay on the host, except in a project whose root is registered here. Git projects get upstream's worktrees; isolated workspaces
-that earlier versions created by default, including those forked from Git projects, keep their
-registrations, so their threads still run and the workspaces can still be deleted.
+New workspaces stay on the host, also in a project whose root is registered ([Workspaces](workspaces.md)).
+A thread that resumes in an existing registration runs inside it through the routing above.
+Deleting such a workspace runs `agent-exec retire ROOT --remove-checkout`
+(`workspace/IsolatedWorkspaces.ts`). Isolated workspaces of plain directories read their files
+through a directory view: the `agent-workspace-files@` user unit that infra declares runs
+`agent-exec filesystem`, which mounts a unionfs-fuse overlay of the source directory. Nothing new
+uses the view, but those workspaces need it until they are retired; `nix/agent-exec.nix` keeps
+unionfs-fuse and its quiet patch.
 
 ## Not carried after the v2 merge
 
 Creating a separate project from T3 (`project.create.separateEnvironment`, `t3 project add
---separate`, `separateProjectsSupported`) went away. The pre-merge requirements are in
+--separate`, `separateProjectsSupported`) went away, and later agent-exec's `create`, `fork` and
+`collect`. The pre-merge requirements are in
 `git show 49e8d42dbde4:patches/separate-project-environments.md`. Claude's native fork and
 subagent helpers still pass the host cwd, and native forks with private provider homes remain
 unverified.
