@@ -150,8 +150,10 @@ describe("page bridge", () => {
     storage.setItem("score", "4");
     storage.removeItem("missing");
     dispatch("pagehide");
+    // The last save goes out before the notice that ends the page's bridge.
     expect(posted).toEqual([
       { jsonrpc: "2.0", method: "t3/notifications/storage", params: { state: { score: "4" } } },
+      { jsonrpc: "2.0", method: "t3/notifications/unload" },
     ]);
   });
 

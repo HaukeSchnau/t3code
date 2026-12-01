@@ -82,6 +82,7 @@ export function ConfirmDialogHost() {
     state.status !== "idle" && confirmVariant === "destructive" && state.deleteIcon === true;
   const onCancel = () => respondToConfirmDialog(false);
   const onConfirm = () => respondToConfirmDialog(true);
+  const rememberLabel = state.status === "idle" ? undefined : state.rememberLabel;
 
   return (
     <AlertDialog
@@ -124,6 +125,15 @@ export function ConfirmDialogHost() {
           <AlertDialogClose render={<Button size="standard" variant="secondary" />}>
             <T>Cancel</T>
           </AlertDialogClose>
+          {rememberLabel === undefined ? null : (
+            <Button
+              size="standard"
+              variant="secondary"
+              onClick={() => respondToConfirmDialog("remember")}
+            >
+              {rememberLabel}
+            </Button>
+          )}
           {focusConfirm && confirmVariant === "default" ? (
             <AlertDialogAction size="standard" onClick={onConfirm}>
               {confirmLabel}

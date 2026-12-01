@@ -15,7 +15,7 @@ export class HtmlRenderStateError extends Schema.TaggedError<HtmlRenderStateErro
 const decodeState = Schema.decodeUnknownEffect(Schema.fromJsonString(HtmlRenderStateSchema));
 const encodeState = Schema.encodeEffect(Schema.fromJsonString(HtmlRenderStateSchema));
 
-/** Ownership is the caller's to check; this only stores one map per render. */
+/** Ownership is the caller's to check; this only stores each render's map and grants. */
 export class HtmlRenderState extends Context.Service<
   HtmlRenderState,
   {
@@ -29,8 +29,17 @@ export class HtmlRenderState extends Context.Service<
       readonly renderId: string;
       readonly state: HtmlRenderStateSchema;
     }) => Effect.Effect<void, HtmlRenderStateError>;
+    /** Whether the reader let the render call this tool without asking. */
+    readonly granted: (input: RenderTool) => Effect.Effect<boolean, HtmlRenderStateError>;
+    readonly grant: (input: RenderTool) => Effect.Effect<void, HtmlRenderStateError>;
   }
 >()("t3/htmlRender/HtmlRenderState") {}
+
+interface RenderTool {
+  readonly threadId: ThreadId;
+  readonly renderId: string;
+  readonly toolName: string;
+}
 
 export const layer = Layer.effect(
   HtmlRenderState,
@@ -73,6 +82,24 @@ export const layer = Layer.effect(
       `;
     }, Effect.mapError(fail));
 
-    return HtmlRenderState.of({ get, set });
+    const granted = Effect.fn("HtmlRenderState.granted")(function* (input: RenderTool) {
+      const rows = yield* sql<{ tool_name: string }>`
+        SELECT tool_name FROM html_render_grants
+        WHERE thread_id = ${input.threadId} AND render_id = ${input.renderId}
+          AND tool_name = ${input.toolName}
+      `.pipe(NodeSqliteClient.readOnly);
+      return rows.length > 0;
+    }, Effect.mapError(fail));
+
+    const grant = Effect.fn("HtmlRenderState.grant")(function* (input: RenderTool) {
+      const grantedAt = DateTime.formatIso(yield* DateTime.now);
+      yield* sql`
+        INSERT INTO html_render_grants (thread_id, render_id, tool_name, granted_at)
+        VALUES (${input.threadId}, ${input.renderId}, ${input.toolName}, ${grantedAt})
+        ON CONFLICT(thread_id, render_id, tool_name) DO NOTHING
+      `;
+    }, Effect.mapError(fail));
+
+    return HtmlRenderState.of({ get, set, granted, grant });
   }),
 );
