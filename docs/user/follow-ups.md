@@ -11,6 +11,27 @@ When an agent mentions a follow-up in a chat, it shows as a chip with the follow
 and, once it's no longer open, its status. Click or tap it to open the follow-up. A follow-up kept
 on an environment you aren't connected to shows as a plain link.
 
+## What needs you, and what's ready
+
+The follow-ups page sorts open follow-ups by who moves them next:
+
+- **Needs you** shows each follow-up only you can move as a card: what it's about in plain words,
+  the question with the agent's recommendation, the thread it came from and what it connects to.
+  **Answer** starts a thread with your answer as its first message. **Snooze 30 days** moves it
+  under **Later** and brings it back here a month later, and **Drop** closes it.
+- **Ready to start** lists work an agent can do once you start it. A follow-up with parts shows how
+  many are done and lists the open ones; **Start a thread** hands one thread all of them. Work
+  that waits on something open says what it waits on, and within a priority the work that unblocks
+  the most comes first.
+- **Unsorted** holds follow-ups without a lane yet, until the nightly tidy-up sorts them.
+- **Later** and **Checks** stay folded: follow-ups you moved to a date, and ones a date or an event
+  settles.
+- **Ideas** have their own view and are never counted.
+
+On top, the page shows how many follow-ups were written and closed each week and how long the open
+ones have waited. When the home has a map of your setup, it shows your machines with their services
+and how many follow-ups touch each; choose one to see only those.
+
 ## Work with a follow-up
 
 - **Start a thread** opens a new thread seeded with the follow-up and a link to where it came
@@ -18,7 +39,8 @@ on an environment you aren't connected to shows as a plain link.
   done.
 - **Done** and **Drop** close it. **Later** moves its date.
 - A follow-up with a date comes back under **Back now** at the top of the follow-ups page when
-  the date arrives. Follow-ups don't appear in the thread list.
+  the date arrives, and a question comes back to **Needs you**. Follow-ups don't appear in the
+  thread list.
 
 ## Write one yourself
 
@@ -27,8 +49,9 @@ on an environment you aren't connected to shows as a plain link.
 - On your phone, tap **+** in **Follow-ups**, or long-press the app icon and choose **New
   follow-up**, then type or dictate. The first line becomes the title.
 
-**Graph** on the follow-ups page shows how follow-ups connect to each other and to the threads
-they came from or were picked up in.
+**Graph** on the follow-ups page shows how follow-ups connect: parts beside their parent, dashed
+arrows to what each one waits on, and the threads they came from or were picked up in. Switch
+**Threads** off to see only the work.
 
 ## Keep them tidy
 

@@ -606,3 +606,32 @@ describe("FollowUps", () => {
     ),
   );
 });
+
+describe("flow", () => {
+  it.effect(
+    "counts the follow-ups written, done and dropped in each of the last weeks, but no ideas",
+    () =>
+      withFollowUps(({ followUps }) =>
+        Effect.gen(function* () {
+          // A Wednesday; its week starts on Monday, Nov 23.
+          yield* TestClock.setTime(Date.UTC(2026, 10, 25, 12));
+          const kept = yield* followUps.save({ ...explained, title: "Keep the backups" }, agent);
+          const done = yield* followUps.save({ ...explained, title: "Rotate the key" }, agent);
+          yield* followUps.save({ id: done.id, status: "done" }, agent);
+          yield* followUps.save({ ...explained, lane: "idea", title: "Try a second NAS" }, agent);
+          // The next Monday starts a new week.
+          yield* TestClock.setTime(Date.UTC(2026, 10, 30, 9));
+          const merged = yield* followUps.save({ ...explained, title: "Keep backups" }, agent);
+          yield* followUps.save({ id: merged.id, status: "merged", mergedInto: kept.id }, agent);
+
+          const flow = (yield* followUps.snapshot({})).flow;
+          assert.strictEqual(flow.length, 12);
+          assert.deepEqual(flow.slice(-2), [
+            { start: "2026-11-23", written: 2, done: 1, dropped: 0 },
+            { start: "2026-11-30", written: 1, done: 0, dropped: 1 },
+          ]);
+          assert.strictEqual(flow[0]?.start, "2026-09-14");
+        }),
+      ),
+  );
+});

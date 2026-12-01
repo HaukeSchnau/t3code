@@ -1,5 +1,11 @@
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
-import type { FollowUp, FollowUpActor, FollowUpStatus } from "@t3tools/contracts";
+import type {
+  FollowUp,
+  FollowUpActor,
+  FollowUpLane,
+  FollowUpPriority,
+  FollowUpStatus,
+} from "@t3tools/contracts";
 import { msg } from "gt-react-native";
 
 import type { AppSymbolName } from "../../components/ui/AppSymbol";
@@ -23,6 +29,20 @@ export const FOLLOW_UP_STATUS_LABELS: Readonly<Record<FollowUpStatus, string>> =
   merged: msg("Merged"),
 };
 
+export const FOLLOW_UP_LANE_LABELS: Readonly<Record<FollowUpLane, string>> = {
+  you: msg("Needs you"),
+  ready: msg("Ready to start"),
+  check: msg("Check", { $context: "a follow-up a date or an event settles" }),
+  idea: msg("Idea"),
+};
+
+export const FOLLOW_UP_PRIORITY_LABELS: Readonly<Record<FollowUpPriority, string>> = {
+  urgent: msg("Urgent", { $context: "follow-up priority" }),
+  high: msg("High", { $context: "follow-up priority" }),
+  medium: msg("Medium", { $context: "follow-up priority" }),
+  low: msg("Low", { $context: "follow-up priority" }),
+};
+
 export function formatFollowUpDate(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
@@ -44,9 +64,11 @@ function followUpWhenLabel(followUp: FollowUp): string | null {
 export function followUpActorLabel(actor: FollowUpActor, resolve: MessageResolver = m): string {
   return actor.kind === "user"
     ? resolve(msg("You", { $context: "who changed a follow-up" }))
-    : actor.kind === "gardener"
-      ? resolve(msg("Gardener", { $context: "who changed a follow-up" }))
-      : resolve(msg("Agent", { $context: "who changed a follow-up" }));
+    : actor.kind === "expiry"
+      ? resolve(msg("Expiry", { $context: "who changed a follow-up" }))
+      : actor.kind === "gardener"
+        ? resolve(msg("Gardener", { $context: "who changed a follow-up" }))
+        : resolve(msg("Agent", { $context: "who changed a follow-up" }));
 }
 
 /** The row's second line: type, tags, date or condition, and where it came from. */
