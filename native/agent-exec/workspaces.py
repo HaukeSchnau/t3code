@@ -674,7 +674,10 @@ def activate(command):
     if keeps_caller_environment(os.environ, cwd):
         if command[0] in ["bash", "sh", "/bin/bash", "/bin/sh"]:
             command[0] = os.environ["AGENT_EXEC_REAL_BASH"]
-        os.execvpe(command[0], command, dict(os.environ))
+        env = dict(os.environ)
+        if "AGENT_EXEC_PATH" in env:
+            env["AGENT_EXEC_PATH"] = env.get("PATH", "")
+        os.execvpe(command[0], command, env)
         return
     root = Path(os.environ["AGENT_EXEC_ROOT"])
     cache = Path(os.environ["AGENT_EXEC_TOOL_CACHE"])
@@ -836,6 +839,9 @@ def activate(command):
         if backend != "devenv":
             env["PATH"] = os.pathsep.join([*additions, environment_path])
     env["AGENT_EXEC_ENVIRONMENT_PATH"] = environment_path
+    # The PATH the shell starts with, which CLAUDE_ENV (agent_exec.py) restores after Claude's
+    # shell snapshot. A shell hook sets it again once it has changed the PATH.
+    env["AGENT_EXEC_PATH"] = env["PATH"]
     env["SHELL"] = "/bin/bash"
     if command[0] in ["bash", "sh", "/bin/bash", "/bin/sh"]:
         command[0] = os.environ["AGENT_EXEC_REAL_BASH"]
@@ -861,7 +867,7 @@ def activate(command):
             "--noprofile",
             "--norc",
             "-c",
-            hook + '\nexec "$@"',
+            hook + '\nexport AGENT_EXEC_PATH="$PATH"\nexec "$@"',
             "agent-environment",
             *command,
         ]
