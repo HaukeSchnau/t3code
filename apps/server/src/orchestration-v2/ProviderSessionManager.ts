@@ -2397,27 +2397,53 @@ export const layerWithOptions = (
       });
 
       /** An exclusive runtime configures MCP at open, so it reopens once nothing would be lost. */
-      const releaseForLinkedEnvironments = Effect.fn(
-        "ProviderSessionManager.releaseForLinkedEnvironments",
-      )(function* (entry: LiveSessionEntry) {
+      const linkedEnvironmentsChanged = (entry: LiveSessionEntry) =>
+        entry.openedWithLinkedEnvironments === undefined
+          ? Effect.succeed(false)
+          : readLinkedEnvironments.pipe(
+              Effect.map(
+                (linked) =>
+                  typeof linked === "boolean" && linked !== entry.openedWithLinkedEnvironments,
+              ),
+            );
+
+      // Claude sessions have grown to 8 GiB over hours of back-to-back turns, swapping at their
+      // cap. One that outgrew half its budget starts its next turn in a fresh process.
+      const outgrewMemoryBudget = (entry: LiveSessionEntry, threadId: ThreadId) =>
+        entry.runtime.providerSession.capabilities.turns.supportsNativeResume === true
+          ? agentScope
+              .memory(threadId)
+              .pipe(
+                Effect.map((memory) =>
+                  memory !== undefined && memory.held > memory.recycleAt ? memory : undefined,
+                ),
+              )
+          : Effect.undefined;
+
+      // The next turn resumes a released session natively in a fresh process, as after an idle
+      // release. Released here, under the open lock, while no turn holds the old process. A
+      // process several threads share may be about to serve another thread's turn, so it stays.
+      const releaseBeforeOpen = Effect.fn("ProviderSessionManager.releaseBeforeOpen")(function* (
+        entry: LiveSessionEntry,
+        threadId: ThreadId,
+      ) {
         if (
           entry.supportsMultipleProviderThreads ||
           entry.runtime.canResumeAfterRestart === false ||
-          entry.openedWithLinkedEnvironments === undefined ||
           entry.busyTurns.size > 0
         ) {
           return;
         }
-        const linkedEnvironments = yield* readLinkedEnvironments;
-        if (
-          typeof linkedEnvironments !== "boolean" ||
-          linkedEnvironments === entry.openedWithLinkedEnvironments
-        ) {
-          return;
-        }
         const providerSessionId = entry.runtime.providerSessionId;
+        // The reads below can take seconds; the idle release must not take the runtime meanwhile.
+        yield* observeActivity(providerSessionId, touchActivity(providerSessionId));
         // Any activity during these reads bumps the generation and keeps the runtime.
-        const generation = entry.idleGeneration;
+        const generation =
+          (yield* Ref.get(sessions)).get(sessionKey(providerSessionId))?.idleGeneration ??
+          entry.idleGeneration;
+        const relinked = yield* linkedEnvironmentsChanged(entry);
+        const oversized = relinked ? undefined : yield* outgrewMemoryBudget(entry, threadId);
+        if (!relinked && oversized === undefined) return;
         const hasPendingWork =
           entry.runtime.hasPendingBackgroundWork === undefined
             ? false
@@ -2451,10 +2477,21 @@ export const layerWithOptions = (
         yield* releaseEntry({
           providerSessionId,
           reason: "idle_timeout",
-          detail: "Linked environments changed; reopening the provider session.",
+          detail: relinked
+            ? "Linked environments changed; reopening the provider session."
+            : "The agent's process outgrew half its memory budget; reopening the provider session.",
           onlyIfIdleGeneration: generation,
           keepIf: hasUnfinishedRecords,
         }).pipe(logReleaseFailure(providerSessionId));
+        const released =
+          (yield* Ref.get(sessions)).get(sessionKey(providerSessionId))?.scope !== entry.scope;
+        if (oversized !== undefined && released) {
+          yield* Effect.logInfo("orchestration-v2.driver-session.recycled", {
+            providerSessionId,
+            heldBytes: oversized.held,
+            recycleAtBytes: oversized.recycleAt,
+          });
+        }
       });
 
       const observeActivity = (
@@ -3270,7 +3307,7 @@ export const layerWithOptions = (
               }
               const key = sessionKey(input.providerSessionId);
               const live = (yield* Ref.get(sessions)).get(key);
-              if (live !== undefined) yield* releaseForLinkedEnvironments(live);
+              if (live !== undefined) yield* releaseBeforeOpen(live, input.threadId);
               const existing = (yield* Ref.get(sessions)).get(key);
               if (existing !== undefined) {
                 const attached = existing.attachedThreadIds.has(input.threadId);
