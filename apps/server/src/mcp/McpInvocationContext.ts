@@ -169,6 +169,8 @@ export interface McpInvocationScope {
   readonly origin?: string | undefined;
   /** False when the calling thread's project is on no forge T3 reads; `/mcp` reads it per request. */
   readonly forge?: boolean;
+  /** False while no world in settings names a Librarian; `/mcp` reads it per request. */
+  readonly librarian?: boolean;
 }
 
 /**
@@ -267,6 +269,13 @@ export const hiddenWithoutForge = (): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
   return scope?.forge !== false;
+};
+
+/** `McpSchema.EnabledWhen` for the Librarian tools, hidden where no world has an index. */
+export const hiddenWithoutLibrarian = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return scope?.librarian !== false;
 };
 
 export type McpCapabilityError<C extends McpCapability> = C extends "preview"
