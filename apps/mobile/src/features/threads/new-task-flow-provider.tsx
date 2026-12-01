@@ -96,7 +96,6 @@ import {
   resolveNewTaskLocalWorkspaceSelection,
 } from "./new-task-context-presentation";
 import { isSameRepository, resolveEnvironmentProjectMatch } from "./new-task-project-selection";
-import { managedWorkspaceCreation } from "./managed-workspaces";
 import { managedWorkspacesForProject } from "@t3tools/client-runtime/state/workspaces";
 import { useNewTaskProjectDefaults } from "./use-new-task-project-defaults";
 import { resolveNewThreadRuntimeMode } from "./thread-settings-options";
@@ -953,7 +952,7 @@ export function NewTaskFlowProvider(
         ...(mode !== "worktree"
           ? {}
           : managedWorkspaces !== null
-            ? managedWorkspaceCreation(managedWorkspaces)
+            ? { managedWorkspace: {} }
             : worktreeCreation(workspaceSelection.repositories)),
         ...(placesThread ? { placement: "auto" as const } : {}),
       },
