@@ -28,6 +28,7 @@ export function createBrowserPcmCapture(
   prepare: (
     options: VoiceTranscriptionOptions,
     canStream: () => boolean,
+    streamFailed: () => void,
   ) => Promise<PreparedBrowserTranscription>,
 ) {
   let stream: MediaStream | undefined;
@@ -119,8 +120,8 @@ export function createBrowserPcmCapture(
             input.onLevel(data);
             return;
           }
-          if (feed) feed(data);
-          else chunks.push(data);
+          chunks.push(data);
+          feed?.(data);
         };
         node.onprocessorerror = () => {
           stopped?.reject(new Error(m(msg("Microphone processing failed."))));
@@ -166,7 +167,7 @@ export function createBrowserPcmCapture(
       worklet.port.postMessage("stop");
       try {
         await pending;
-        if (!feed && chunks.length) {
+        if (chunks.length) {
           const blob = new Blob(chunks, { type: "application/octet-stream" });
           recordingUri = URL.createObjectURL(blob);
         }
@@ -193,16 +194,28 @@ export function createBrowserPcmCapture(
         };
         const canStream = () => acceptingAudio && !options.signal.aborted;
         let streaming: VoiceStreamingSession | undefined;
+        let streamBroken = false;
         let destination: PreparedBrowserTranscription | undefined;
-        const pending = prepare(options, canStream)
+        const streamFailed = () => {
+          streamBroken = true;
+          streaming = undefined;
+          feed = undefined;
+        };
+        const pending = prepare(options, canStream, streamFailed)
           .then((prepared) => {
             options.signal.throwIfAborted();
             destination = prepared;
-            if (canStream() && prepared.streaming) {
-              streaming = prepared.streaming;
-              feed = prepared.streaming.feed;
+            if (canStream() && prepared.streaming && !streamBroken) {
+              const session = prepared.streaming;
+              streaming = {
+                finish: (finishOptions) =>
+                  session.finish(finishOptions).catch((error: unknown) => {
+                    if (!streamBroken || !recordingUri) throw error;
+                    return transcribe(recordingUri, finishOptions);
+                  }),
+              };
+              feed = session.feed;
               for (const chunk of chunks) feed(chunk);
-              chunks = [];
             }
             return prepared;
           })
@@ -218,6 +231,8 @@ export function createBrowserPcmCapture(
             throw error;
           });
         void pending.catch(() => {});
+        const transcribe = async (uri: string, transcriptionOptions: VoiceTranscriptionOptions) =>
+          (await pending).transcribe(uri, transcriptionOptions);
         return {
           get locale() {
             return destination?.locale ?? "auto";
@@ -225,10 +240,7 @@ export function createBrowserPcmCapture(
           get streaming() {
             return streaming;
           },
-          async transcribe(uri, transcriptionOptions) {
-            const prepared = await pending;
-            return prepared.transcribe(uri, transcriptionOptions);
-          },
+          transcribe,
         };
       },
     },

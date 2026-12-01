@@ -26,7 +26,8 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("agentScopeComm
     });
     const [pid, score, ...args] = child.stdout.trimEnd().split("\n");
     expect(Number(pid)).toBe(child.pid);
-    expect(Number(score)).toBe(AGENT_OOM_SCORE_ADJ);
+    // At least: a CI job whose score systemd set to 1000 cannot lower it.
+    expect(Number(score)).toBeGreaterThanOrEqual(AGENT_OOM_SCORE_ADJ);
     expect(args).toEqual(["a b", "$HOME"]);
 
     const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-agent-launcher-"));
@@ -38,7 +39,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("agentScopeComm
       });
       const [launchedPid, launchedScore, ...launchedArgs] = launched.stdout.trimEnd().split("\n");
       expect(Number(launchedPid)).toBe(launched.pid);
-      expect(Number(launchedScore)).toBe(AGENT_OOM_SCORE_ADJ);
+      expect(Number(launchedScore)).toBeGreaterThanOrEqual(AGENT_OOM_SCORE_ADJ);
       expect(launchedArgs).toEqual(["a b", "$HOME", "--flag", "it's"]);
     } finally {
       NodeFS.rmSync(directory, { recursive: true, force: true });
