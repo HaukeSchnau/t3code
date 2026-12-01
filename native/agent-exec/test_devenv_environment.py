@@ -1,6 +1,7 @@
 import contextlib
 import fcntl
 import io
+import itertools
 import json
 import os
 from pathlib import Path
@@ -24,6 +25,11 @@ class DevenvEnvironmentTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
+
+    def progressing(self):
+        """Report CPU progress at every check, so a short child on a loaded host never hits the budget."""
+        cpu_seconds = itertools.count()
+        return patch.object(devenv_environment, "tree_cpu_seconds", side_effect=lambda _: next(cpu_seconds))
 
     def test_evaluation_snapshot_keeps_committed_wal_data_and_independent_writes(self):
         source = self.root / "source.sqlite"
@@ -119,7 +125,8 @@ class DevenvEnvironmentTests(unittest.TestCase):
     def test_slow_setup_reports_progress_without_corrupting_json(self):
         diagnostic = io.StringIO()
         command = [sys.executable, "-c", 'import time; print(\'{"ready":\', end="", flush=True); time.sleep(0.12); print("true}")']
-        with patch.object(devenv_environment, "PROGRESS_INTERVAL", 0.03), contextlib.redirect_stderr(diagnostic):
+        with patch.object(devenv_environment, "PROGRESS_INTERVAL", 0.03), self.progressing(), \
+                contextlib.redirect_stderr(diagnostic):
             result = devenv_environment.run_native(command, self.root, dict(os.environ), 2, "running setup")
         self.assertEqual(json.loads(result.stdout), {"ready": True})
         self.assertIn("running setup", diagnostic.getvalue())
@@ -128,7 +135,7 @@ class DevenvEnvironmentTests(unittest.TestCase):
     def test_setup_output_is_shown_only_when_the_step_fails_or_is_stopped(self):
         script = 'import sys; print("Running devenv:enterShell", file=sys.stderr); print("{}"); sys.exit(int(sys.argv[1]))'
         for status, expected in [(0, ""), (1, "Running devenv:enterShell\n")]:
-            with contextlib.redirect_stderr(io.StringIO()) as diagnostic:
+            with self.progressing(), contextlib.redirect_stderr(io.StringIO()) as diagnostic:
                 result = devenv_environment.run_native([sys.executable, "-c", script, str(status)], self.root, dict(os.environ), 2, "running setup")
             self.assertEqual((result.returncode, diagnostic.getvalue()), (status, expected))
             self.assertEqual(result.stdout, "{}\n")
@@ -141,8 +148,10 @@ class DevenvEnvironmentTests(unittest.TestCase):
         marker = self.root / "child.pid"
         command = [sys.executable, "-c", "import os, pathlib, sys, time; pid = os.fork(); "
                    "pathlib.Path(sys.argv[1]).write_text(str(pid)) if pid else None; time.sleep(30)", str(marker)]
-        with self.assertRaisesRegex(TimeoutError, "running setup timed out"):
-            devenv_environment.run_native(command, self.root, dict(os.environ), 0.3, "running setup")
+        # A starved child must still get to write its pid before the budget runs out.
+        with contextlib.redirect_stderr(io.StringIO()), \
+                self.assertRaisesRegex(TimeoutError, "running setup made no progress for 1s"):
+            devenv_environment.run_native(command, self.root, dict(os.environ), 1, "running setup")
         pid = int(marker.read_text())
         status = Path(f"/proc/{pid}/status")
         deadline = time.monotonic() + 2
@@ -157,6 +166,46 @@ class DevenvEnvironmentTests(unittest.TestCase):
             if time.monotonic() >= deadline:
                 self.fail(f"Setup child is still alive after termination:\n{state}")
             time.sleep(0.01)
+
+    def test_setup_whose_processes_keep_working_outlives_its_budget(self):
+        command = [sys.executable, "-c", 'import time; time.sleep(1); print("{}")']
+        with patch.object(devenv_environment, "PROGRESS_INTERVAL", 0.05), self.progressing(), \
+                contextlib.redirect_stderr(io.StringIO()):
+            result = devenv_environment.run_native(command, self.root, dict(os.environ), 0.3, "running setup")
+        self.assertEqual((result.returncode, result.stdout), (0, "{}\n"))
+
+    def test_a_child_reaped_during_a_scan_does_not_stop_a_working_setup(self):
+        # The thirteenth scan misses a reaped child's time; the next finds it in its parent's.
+        cpu_seconds = (0.0 if check == 12 else 0.01 * check for check in itertools.count())
+        command = [sys.executable, "-c", 'import time; time.sleep(1.5); print("{}")']
+        with patch.object(devenv_environment, "PROGRESS_INTERVAL", 0.05), \
+                patch.object(devenv_environment, "tree_cpu_seconds", side_effect=lambda _: next(cpu_seconds)), \
+                contextlib.redirect_stderr(io.StringIO()):
+            result = devenv_environment.run_native(command, self.root, dict(os.environ), 0.3, "running setup")
+        self.assertEqual((result.returncode, result.stdout), (0, "{}\n"))
+
+    def test_setup_with_rare_cpu_bursts_still_stops(self):
+        # A hung download that wakes now and then: 1 ms of CPU at every fourth check.
+        cpu_seconds = (check // 4 * 0.001 for check in itertools.count())
+        command = [sys.executable, "-c", "import time; time.sleep(30)"]
+        with patch.object(devenv_environment, "PROGRESS_INTERVAL", 0.05), \
+                patch.object(devenv_environment, "tree_cpu_seconds", side_effect=lambda _: next(cpu_seconds)), \
+                contextlib.redirect_stderr(io.StringIO()), \
+                self.assertRaisesRegex(TimeoutError, "running setup made no progress for 0.3s"):
+            devenv_environment.run_native(command, self.root, dict(os.environ), 0.3, "running setup")
+
+    def test_setup_cpu_time_counts_the_package_managers_below_it(self):
+        # pnpm runs two levels down, in the session of its own that devenv's task runner starts.
+        busy = ("import os, time\nos.setsid()\nwhile time.process_time() < 0.2: pass\n"
+                "print(os.getpid(), flush=True)\ntime.sleep(30)")
+        child = subprocess.Popen([sys.executable, "-c", "import subprocess, sys; subprocess.run([sys.executable, '-c', sys.argv[1]])", busy],
+                                 stdout=subprocess.PIPE, start_new_session=True)
+        self.addCleanup(child.wait)
+        self.addCleanup(os.killpg, child.pid, 9)
+        self.addCleanup(child.stdout.close)
+        grandchild = int(child.stdout.readline())
+        self.addCleanup(os.kill, grandchild, 9)
+        self.assertGreaterEqual(devenv_environment.tree_cpu_seconds(child.pid), 0.15)
 
     def test_competing_setup_has_progress_a_deadline_and_can_retry(self):
         diagnostic = io.StringIO()

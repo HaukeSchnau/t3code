@@ -1,5 +1,6 @@
 """Native devenv tasks and evaluation, with strict automatic-entry semantics."""
 
+import collections
 import fcntl
 from contextlib import closing
 import hashlib
@@ -17,6 +18,7 @@ import tempfile
 
 SETUP_TIMEOUT = 900
 PROGRESS_INTERVAL = 15
+PROGRESS_CPU_SHARE = 0.01
 
 
 def snapshot_evaluation_cache(source, destination):
@@ -81,21 +83,63 @@ def progress(start, timeout, phase):
           file=sys.stderr, flush=True)
 
 
+def tree_cpu_seconds(root):
+    """CPU time a process and its descendants used so far, including the children they reaped.
+
+    devenv's task runner starts each task in a session of its own, so only the parent links
+    reach pnpm.
+    """
+    children, ticks = {}, {}
+    for entry in os.scandir("/proc"):
+        if not entry.name.isdigit():
+            continue
+        try:
+            stat = Path(entry.path, "stat").read_bytes()
+        except OSError:
+            continue
+        # proc_pid_stat(5): after the command name come state and ppid; fields 14-17 are utime,
+        # stime, cutime and cstime.
+        fields = stat[stat.rindex(b")") + 2:].split()
+        children.setdefault(int(fields[1]), []).append(int(entry.name))
+        ticks[int(entry.name)] = sum(int(field) for field in fields[11:15])
+    total, pending = 0, [root]
+    while pending:
+        pid = pending.pop()
+        total += ticks.get(pid, 0)
+        pending += children.get(pid, [])
+    return total / os.sysconf("SC_CLK_TCK")
+
+
 def run_native(command, root, env, timeout, phase):
-    """Keep JSON on stdout private; show setup output only when the step fails or is stopped."""
+    """Keep JSON on stdout private; show setup output only when the step fails or is stopped.
+
+    The step stops once its processes have used less than PROGRESS_CPU_SHARE of a CPU
+    over the last `timeout` seconds, so an install on a busy host keeps going while a
+    hung download or lock still ends.
+    """
     start = time.monotonic()
+    # (time, CPU seconds) checks, from the newest one at least `timeout` old onwards.
+    checks = collections.deque([(start, 0.0)])
     child = subprocess.Popen(command, cwd=root, env=env, stdout=subprocess.PIPE,
                              stderr=subprocess.PIPE, text=True, start_new_session=True)
     try:
         while True:
             try:
-                stdout, stderr = child.communicate(timeout=wait_interval(start, timeout, phase))
+                stdout, stderr = child.communicate(timeout=min(PROGRESS_INTERVAL, timeout))
                 if child.returncode:
                     report_setup_output(stderr)
                 return subprocess.CompletedProcess(command, child.returncode, stdout, stderr)
             except subprocess.TimeoutExpired:
-                wait_interval(start, timeout, phase)
-                progress(start, timeout, phase)
+                now = time.monotonic()
+                # A child reaped between reading its parent and itself is missing from one scan; the
+                # next finds its time in the parent's. Never let that dip count as lost progress.
+                checks.append((now, max(tree_cpu_seconds(child.pid), checks[-1][1])))
+                while checks[1][0] <= now - timeout:
+                    checks.popleft()
+                then, used = checks[0]
+                if now - then >= timeout and checks[-1][1] - used < (now - then) * PROGRESS_CPU_SHARE:
+                    raise TimeoutError(f"{phase} made no progress for {timeout:g}s")
+                print(f"agent-exec: {phase} ({now - start:.0f}s elapsed)", file=sys.stderr, flush=True)
     except BaseException:
         # The native task runner can have package-manager children holding pipes.
         # Cancel the whole setup group before releasing the workspace entry lock.
