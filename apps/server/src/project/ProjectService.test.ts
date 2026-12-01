@@ -612,6 +612,20 @@ it.layer(layerTest)("ProjectService", (it) => {
     }),
   );
 
+  it.effect("creates a placement clone's project hidden in its first write", () =>
+    Effect.gen(function* () {
+      const service = yield* ProjectService.ProjectService;
+      const created = yield* service.create({
+        commandId: CommandId.make("command:hidden:create"),
+        projectId: ProjectId.make("project:hidden"),
+        title: "Clone",
+        workspaceRoot: "/work/hidden-clone",
+        archived: true,
+      });
+      assert.isNotNull(created.archivedAt);
+    }),
+  );
+
   it.effect("refuses a WSL share path on Windows and allows it elsewhere", () =>
     Effect.gen(function* () {
       const service = yield* ProjectService.ProjectService;
