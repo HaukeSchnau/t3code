@@ -168,7 +168,8 @@ export const threadWorldNotesState = Effect.fn("ThreadWorlds.notesState")(functi
       args: ["-C", root, ...args],
       timeout: "30 seconds",
     });
-  const changed = yield* git(["status", "--porcelain"]);
+  // Whatever `status.showUntrackedFiles` says: an untracked file is work too.
+  const changed = yield* git(["status", "--porcelain", "--untracked-files=normal"]);
   const ahead = yield* git([
     "rev-list",
     "--count",

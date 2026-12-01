@@ -15,6 +15,7 @@ import {
   type ThreadId,
   type ThreadPlacement,
 } from "@t3tools/contracts";
+import { cloneUrlProtocol } from "@t3tools/shared/cloneUrl";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { freeAgentSlots } from "@t3tools/shared/placement";
 import * as Clock from "effect/Clock";
@@ -40,11 +41,21 @@ import * as ProcessRunner from "../processRunner.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as HostResources from "../resourceTelemetry/HostResources.ts";
+import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as SourceControlRepositoryService from "../sourceControl/SourceControlRepositoryService.ts";
 import * as ReleaseLease from "../status/ReleaseLease.ts";
 import { worldProjectRoot } from "../world/threadWorldPaths.ts";
-import { decodeWorldCatalog, WORLDS_CACHE } from "../world/worldCatalog.ts";
+import { decodeWorldCatalog, worldsCacheRoot } from "../world/worldCatalog.ts";
 import { isolatedWorkspacesAvailable } from "../workspace/IsolatedWorkspaces.ts";
+import {
+  CLONE_BUDGET_BYTES,
+  evictClones,
+  hideEarlierClones,
+  isPlacementClone,
+  makeCloneOffers,
+  OFFER_HOLD_MS,
+} from "./PlacementClones.ts";
 
 /** How often a waiting thread checks for room. */
 const ROOM_CHECK_INTERVAL = "3 seconds";
@@ -56,7 +67,9 @@ const RELEASE_DRAIN_MS = 15 * 60 * 1000;
 // again, and the release lands once it goes idle.
 const RELEASE_DRAIN_LIMIT_MS = 60 * 60 * 1000;
 // A clone that borrows a mirror's objects takes seconds; a cold one of a large repository minutes.
-const CLONE_TIMEOUT = "15 minutes";
+const CLONE_TIMEOUT_MS = 15 * 60 * 1000;
+// Clones grow while threads work in them, and go quiet hours after their threads settle.
+const CLONE_SWEEP_INTERVAL = "1 hour";
 
 interface Waiter {
   readonly since: number;
@@ -123,6 +136,7 @@ const make = Effect.gen(function* () {
   const platform = yield* HostProcess.Platform;
   const fs = yield* FileSystem.FileSystem;
   const processRunner = yield* ProcessRunner.ProcessRunner;
+  const repositories = yield* SourceControlRepositoryService.SourceControlRepositoryService;
   const random = yield* SecureRandom.SecureRandom;
   const path = yield* Path.Path;
   const servesWorlds = isolatedWorkspacesAvailable(platform, yield* HostProcess.Environment);
@@ -134,6 +148,7 @@ const make = Effect.gen(function* () {
   const releaseLease = yield* Effect.serviceOption(ReleaseLease.ReleaseLease);
   // The release updater's lease admits nothing until the restart (patches/release-lease.md).
   const leaseHeld = Option.isSome(releaseLease) ? releaseLease.value.held : Effect.succeed(false);
+  const offers = yield* makeCloneOffers;
   const updating = Effect.zipWith(
     Effect.zipWith(
       Clock.currentTimeMillis,
@@ -196,11 +211,19 @@ const make = Effect.gen(function* () {
             yield* projects.listPage({ cursor, limit: 100 });
           for (const project of page.projects) {
             const identity = project.repositoryIdentity;
+            // Placement's own clones are hidden. The offer keeps the sweep from removing one before
+            // the launch arrives; one it removes, or removed, waits for the next clone.
+            const clone = isPlacementClone(path, config.baseDir, project.workspaceRoot);
             if (
-              project.archivedAt != null ||
+              (project.archivedAt != null && !clone) ||
               project.world != null ||
               identity == null ||
-              repositoryGroupingKeyOf(identity) !== match.repository
+              repositoryGroupingKeyOf(identity) !== match.repository ||
+              (clone &&
+                (!(yield* offers.offer(project.workspaceRoot)) ||
+                  !(yield* fs
+                    .exists(project.workspaceRoot)
+                    .pipe(Effect.orElseSucceed(() => false)))))
             ) {
               continue;
             }
@@ -380,12 +403,13 @@ const make = Effect.gen(function* () {
 
   /** The worlds mirror of `repository`, whose objects a clone borrows so it takes seconds. */
   const mirrorFor = Effect.fn("LocalPlacement.mirrorFor")(function* (repository: string) {
-    const worlds = yield* fs.readDirectory(WORLDS_CACHE).pipe(Effect.orElseSucceed(() => []));
+    const cache = yield* worldsCacheRoot;
+    const worlds = yield* fs.readDirectory(cache).pipe(Effect.orElseSucceed(() => []));
     for (const world of worlds) {
       const catalog = Option.getOrUndefined(
         decodeWorldCatalog(
           yield* fs
-            .readFileString(path.join(WORLDS_CACHE, world, "catalog.json"))
+            .readFileString(path.join(cache, world, "catalog.json"))
             .pipe(Effect.orElseSucceed(() => "")),
         ),
       );
@@ -432,7 +456,7 @@ const make = Effect.gen(function* () {
                 command: "git",
                 args,
                 env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
-                timeout: CLONE_TIMEOUT,
+                timeout: CLONE_TIMEOUT_MS,
                 timeoutBehavior: "timedOutResult",
               })
               .pipe(
@@ -495,14 +519,29 @@ const make = Effect.gen(function* () {
               // From the forge, borrowing the worlds mirror's objects so only what it lacks travels. The
               // mirror keeps forge branches under refs/remotes and its own under refs/heads, so it
               // is never the clone's source.
-              yield* git([
-                "clone",
-                // A mirror that is no longer a usable repository falls back to a plain clone.
-                ...(mirror === undefined ? [] : ["--reference-if-able", mirror]),
-                "--",
-                input.remoteUrl,
-                staging,
-              ]);
+              yield* repositories
+                .cloneRepository(
+                  {
+                    remoteUrl: input.remoteUrl,
+                    destinationPath: staging,
+                    // No retry over HTTPS for an SSH remote: a reuse checks the clone's origin.
+                    protocol: cloneUrlProtocol(input.remoteUrl) ?? "auto",
+                  },
+                  {
+                    timeoutMs: CLONE_TIMEOUT_MS,
+                    ...(mirror === undefined ? {} : { reference: mirror }),
+                  },
+                )
+                .pipe(
+                  // Git's output names this machine's folders, so it stays in the log.
+                  Effect.tapError((error) =>
+                    Effect.logWarning("Placement's clone failed", {
+                      repository: input.repository,
+                      detail: error.detail,
+                    }),
+                  ),
+                  Effect.mapError(() => failure(`Cloning ${input.repository} failed.`)),
+                );
               // A folder the default branch lacks would leave a checkout that never gets it.
               const stagedRoot = input.path === "" ? staging : inside(staging, input.path);
               const staged =
@@ -528,15 +567,10 @@ const make = Effect.gen(function* () {
               Effect.onError(() => fs.remove(staging, { recursive: true }).pipe(Effect.ignore)),
             );
           }
+          // A clone removed for room keeps its project while threads remain, and gets it back.
           const project = yield* projects
             .getByWorkspaceRoot(workspaceRoot)
             .pipe(Effect.mapError(() => failure("Could not read projects.")));
-          if (Option.isSome(project)) {
-            // An archived clone stays archived; placement does not bring it back.
-            if (project.value.archivedAt != null) {
-              return yield* failure(`The clone of ${input.repository} here is archived.`);
-            }
-          }
           // Paths are checked again on disk: a checked-out symlink must not carry a write outside.
           const [realRepoRoot, realRoot] = yield* Effect.all([
             fs.realPath(repoRoot),
@@ -558,7 +592,7 @@ const make = Effect.gen(function* () {
               .run({
                 command: "git",
                 args: ["-C", realRepoRoot, ...args],
-                timeout: CLONE_TIMEOUT,
+                timeout: CLONE_TIMEOUT_MS,
                 timeoutBehavior: "timedOutResult",
               })
               .pipe(
@@ -584,7 +618,7 @@ const make = Effect.gen(function* () {
               .run({
                 command: "git",
                 args: ["-C", realRepoRoot, ...args],
-                timeout: CLONE_TIMEOUT,
+                timeout: CLONE_TIMEOUT_MS,
                 timeoutBehavior: "timedOutResult",
               })
               .pipe(
@@ -733,12 +767,14 @@ const make = Effect.gen(function* () {
               );
           }
           if (Option.isSome(project)) return { projectId: project.value.id };
+          // Hidden: out of project pickers, while its threads still show with the repository.
           const created = yield* projects
             .create({
               commandId: CommandId.make(`placement:hydrate:${yield* random.uuidV4()}`),
               projectId: ProjectId.make(yield* random.uuidV4()),
               title: input.title,
               workspaceRoot,
+              archived: true,
             })
             .pipe(
               Effect.tapError((error) =>
@@ -752,6 +788,27 @@ const make = Effect.gen(function* () {
         }),
       );
     },
+  );
+
+  yield* forkParked(
+    Effect.gen(function* () {
+      yield* Effect.sleep("1 minute");
+      yield* hideEarlierClones().pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Placement could not hide its clones", cause),
+        ),
+      );
+      // Offers live in memory: the first sweep after a start waits out those a restart forgot.
+      yield* Effect.sleep(OFFER_HOLD_MS);
+      yield* evictClones({
+        budgetBytes: CLONE_BUDGET_BYTES,
+        exclusive: cloning.withPermits(1),
+        offers,
+      }).pipe(
+        Effect.catchCause((cause) => Effect.logWarning("Placement's clone sweep failed", cause)),
+        Effect.repeat(Schedule.spaced(CLONE_SWEEP_INTERVAL)),
+      );
+    }),
   );
 
   return LocalPlacement.of({ report, drain, admit, awaitRoom, startNow, hydrate });
