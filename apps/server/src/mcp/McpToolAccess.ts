@@ -4,6 +4,7 @@ import {
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpLaunchEnvironmentTarget,
   PLACEMENT_AUTO_ENVIRONMENT,
+  PLACEMENT_HERE_ENVIRONMENT,
   OrchestratorMcpFailure,
   type ProviderInteractionMode,
   type RuntimeMode,
@@ -27,6 +28,7 @@ import {
 } from "../orchestration-v2/DispatchModeLimit.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import { autoLaunch } from "../placement/autoLaunch.ts";
+import { PlacementStamp } from "../placement/LocalPlacement.ts";
 import * as Placement from "../placement/Placement.ts";
 import {
   assertFullAccessNamingLink,
@@ -491,7 +493,18 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
     handlers[name] = ({ environmentId, ...params }: { readonly environmentId?: EnvironmentId }) =>
       Effect.gen(function* () {
         const scope = yield* McpInvocationContext.McpInvocationContext;
-        if (targetKind === "launch" && environmentId === PLACEMENT_AUTO_ENVIRONMENT) {
+        if (targetKind === "launch" && environmentId === PLACEMENT_HERE_ENVIRONMENT) {
+          return yield* here(params);
+        }
+        // An agent's launch goes where there is room unless it names a machine. Others keep
+        // their machine: a launch a link forwarded (its target stripped), the CLI, a page, and one
+        // placement already sent here, which carries its stamp.
+        const implicit =
+          environmentId === undefined &&
+          scope.thread !== undefined &&
+          scope.client === undefined &&
+          (yield* PlacementStamp) === undefined;
+        if (targetKind === "launch" && (environmentId === PLACEMENT_AUTO_ENVIRONMENT || implicit)) {
           if (Option.isNone(placement)) return yield* here(params);
           const decodeResult = Schema.decodeUnknownEffect(
             tool.successSchema as Schema.Decoder<unknown>,
@@ -501,16 +514,22 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
             scope.linkedEnvironments === false
               ? Effect.fail(PeerForwarding.linkedEnvironmentsOff)
               : (remote as RemoteCheck<typeof params>)(params);
-          return yield* autoLaunch(placement.value, params as never, here, beforePeer, (result) =>
-            decodeResult(result).pipe(
-              Effect.mapError(
-                () =>
-                  new OrchestratorMcpFailure({
-                    code: "orchestration_error",
-                    message: "The linked environment's answer did not match this version.",
-                  }),
+          return yield* autoLaunch(
+            placement.value,
+            params as never,
+            here,
+            beforePeer,
+            (result) =>
+              decodeResult(result).pipe(
+                Effect.mapError(
+                  () =>
+                    new OrchestratorMcpFailure({
+                      code: "orchestration_error",
+                      message: "The linked environment's answer did not match this version.",
+                    }),
+                ),
               ),
-            ),
+            implicit,
           );
         }
         const target = PeerForwarding.remoteTarget(scope, environmentId);

@@ -33,6 +33,14 @@ export const HostResourcesSnapshot = Schema.Struct({
       memoryCurrentBytes: NonNegativeInt,
       /** Absent when the slice has no limit. */
       memoryMaxBytes: Schema.optionalKey(NonNegativeInt),
+      /**
+       * The enclosing cgroup that leaves agents the least room, such as `user.slice` where a
+       * host budgets all its users run. Reclaimable page cache counts as free. Absent when
+       * nothing above the slice has a limit.
+       */
+      budget: Schema.optionalKey(
+        Schema.Struct({ usedBytes: NonNegativeInt, limitBytes: NonNegativeInt }),
+      ),
     }),
   ),
 });
