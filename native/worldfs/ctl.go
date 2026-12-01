@@ -336,7 +336,7 @@ func (m *machine) stats() okResult {
 	for _, w := range m.worlds {
 		views += len(w.names)
 	}
-	res := okResult{"ok": true, "revision": revision, "worlds": len(m.worlds), "repos": views, "threads": len(m.threads),
+	res := okResult{"ok": true, "revision": revision, "cache": m.cache, "worlds": len(m.worlds), "repos": views, "threads": len(m.threads),
 		"rss": rss, "osThreads": threads, "goroutines": runtime.NumGoroutine(), "fds": len(fds)}
 	if m.upgrade != nil {
 		u := *m.upgrade
