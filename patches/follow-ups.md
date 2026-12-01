@@ -62,6 +62,17 @@ clients can show how work connects without asking an agent. The name stays "foll
   its nodes; unknown ids stay plain tags. The home re-reads the file on every scheduler tick, so a
   deploy that rewrites it needs no restart, keeps the last good map when the file breaks, and sends
   the map with the snapshot and to `follow_ups` with `includeMap`.
+- **A board, not a list.** The Follow-ups page and tab sort open follow-ups by lane from the
+  snapshot alone (`followUpBoard.ts` in client-runtime, shared by web and mobile): Needs you as
+  cards with Answer, Snooze 30 days and Drop; Ready to start with parents first, each with its
+  open parts and one Start that hands the thread a brief of the open subtree and marks every
+  member picked up; then Unsorted, Picked up, and folded Later and Checks. A question for the user
+  gets its card wherever it sits, also when it comes back from a snooze. Ideas and parts moved to a
+  later date leave their parent's thread and show in Ideas and Later. Ideas get no count. The
+  snapshot carries the last 12 weeks' written, done and dropped counts (ideas aside), so the flow
+  chart needs no closed list. The map columns are hosts with what runs on them; a node counts the
+  follow-ups that touch it or anything on it, and choosing one filters the board the same way. The
+  web Graph draws parts beside their parent and dashed arrows to what each one waits on.
 - **Old servers, new clients.** Fields added after the first release decode to their empty value
   when a server leaves them out, so a client or forwarding environment one release ahead still
   reads the home.
@@ -71,7 +82,8 @@ clients can show how work connects without asking an agent. The name stays "foll
 - **Every change is logged** in `follow_up_changes` with its actor, so the nightly gardener's edits
   stay visible and reversible.
 - **Dates bring follow-ups back.** The server's scheduler sets `returnedAt` when `dueAt` passes;
-  moving the date clears it. Returned follow-ups lead the Follow-ups page under Back now. They stay
+  moving the date clears it. Returned follow-ups lead the Follow-ups page under Back now, and a
+  returned question goes back to Needs you with its card. They stay
   out of the thread lists on web and mobile: the user scrolls those for threads, and follow-up rows
   there were clutter. `dueAt` is stored as UTC ISO text so the scan compares strings.
 
@@ -114,9 +126,7 @@ clients can show how work connects without asking an agent. The name stays "foll
   `mcp/McpHttpServer.ts` (toolkit registration), `provider/agentContextBudget.json`.
 - `packages/provider-core/src/server/orchestrationInstructions.ts` (the loose-ends line).
 - Web: the sidebar utility menu, `mainAppLocation.ts`, the command palette, and
-  `CustomSnoozeDialog.tsx` (optional wording for Later). The Follow-ups page rows borrow the pull
-  request page's row (`PullRequestRowLines`, `PULL_REQUEST_ROW_CLASS` and the `PAGE_ROW_*`
-  classes), so a sync that renames those breaks only fork files.
+  `CustomSnoozeDialog.tsx` (optional wording for Later).
 - Links: `packages/shared/src/markdownHast.ts` (the scheme passes sanitizing),
   `mcp/McpInvocationContext.ts`, the web `ChatMarkdown.tsx` anchor and `ContextChip.tsx` (a
   `follow-up` kind and accent), and on mobile `ThreadFeed.tsx`, `enrichedLinkPresentation.ts`,
