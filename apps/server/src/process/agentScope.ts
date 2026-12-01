@@ -536,6 +536,32 @@ export const make = Effect.gen(function* () {
     if (scope !== undefined) yield* track(scope.systemctl, threadId, undefined, false);
   });
 
+  const memory: AgentScopeShape["memory"] = Effect.fn("AgentScope.memory")(function* (threadId) {
+    const tracked = scopeByThread.get(threadId);
+    if (tracked === undefined || tracked.shared) return undefined;
+    const scope = yield* systemd;
+    if (scope === undefined) return undefined;
+    const shown = yield* run(scope.systemctl, [
+      "--user",
+      "show",
+      tracked.unit,
+      "--property=ControlGroup",
+    ]);
+    if (shown._tag === "None" || shown.value.code !== 0) return undefined;
+    const controlGroup = parseKeyValues(shown.value.stdout).get("ControlGroup") ?? "";
+    if (controlGroup.length === 0) return undefined;
+    // The cap the scope started with; `max` when the session has none.
+    const budget = Number((yield* readCgroupFile(controlGroup, "memory.max")).trim());
+    const anon = parseCgroupCounter(yield* readCgroupFile(controlGroup, "memory.stat"), "anon");
+    if (!Number.isSafeInteger(budget) || budget === 0 || anon === undefined) return undefined;
+    // Absent without swap accounting.
+    const swap = Number((yield* readCgroupFile(controlGroup, "memory.swap.current")).trim());
+    return {
+      held: anon + (Number.isSafeInteger(swap) ? swap : 0),
+      recycleAt: Math.floor(budget / 2),
+    };
+  });
+
   return {
     wrap: Effect.fn("AgentScope.wrap")(function* ({
       command,
@@ -596,6 +622,7 @@ export const make = Effect.gen(function* () {
     stop,
     kill,
     clear,
+    memory,
   } satisfies AgentScopeShape;
 });
 

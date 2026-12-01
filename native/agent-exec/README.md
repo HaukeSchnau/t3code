@@ -78,6 +78,11 @@ as Vite+ does for cached tasks. `/bin/sh` and `/bin/bash` are compiled
 wrappers that re-enter `agent-exec activate`, because tools that follow a
 `#!/bin/sh` line themselves, such as Vite+'s file tracking for cached tasks,
 refuse an interpreter that is a script. Existing processes retain their environment.
+Claude's Bash tool sources a shell snapshot after `/bin/bash` activated the
+project, and the snapshot exports the PATH Claude itself started with. Claude
+runs `CLAUDE_ENV_FILE` after the snapshot, so the launcher points it at a file
+that restores the PATH the activation chose (`AGENT_EXEC_PATH`). Codex runs its
+snapshot before it starts `/bin/bash`, so its commands activate last anyway.
 
 For devenv, commit `devenv.nix`, `devenv.yaml`, and `devenv.lock`. The runtime pins
 CLI 2.3.1 and runs `tasks run devenv:enterShell --mode all` followed by
@@ -93,11 +98,13 @@ broken definition or run an explicit `devenv update`. The override also accepts
 `auto`, `devenv`, and `flake`.
 
 Cold devenv setup reports its current phase on stderr every 15 seconds while it
-runs or waits for another entry. Warm entries stay quiet. Each setup step and
-lock wait has a 15-minute limit; timeout stops the setup processes and prints an
-exact baseline repair command. A known slow first install can use a larger
-budget, for example `agent-exec exec --cwd WORKSPACE --setup-timeout 1800 -- bash`.
-This changes the setup budget, not the requested command's runtime. Repairing a
+runs or waits for another entry. Warm entries stay quiet. A setup step stops
+once its processes have used less than 1% of a CPU for 15 minutes, so a first
+install on a busy host keeps going while a hung download or lock still ends; a
+wait for another entry's lock has a 15-minute limit. Stopping prints an exact
+baseline repair command. `--setup-timeout SECONDS` changes both, for example
+`agent-exec exec --cwd WORKSPACE --setup-timeout 1800 -- bash`, and leaves the
+requested command's runtime alone. Repairing a
 broken definition does not require successful setup. From an agent whose shell
 is blocked, use its editor/file tool to create `.devenv/agent-exec-baseline` at
 the selected environment root. Subsequent commands use baseline tools and print
