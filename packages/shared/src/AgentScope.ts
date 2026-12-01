@@ -53,6 +53,12 @@ export interface AgentScopeCommand {
   readonly args: ReadonlyArray<string>;
   /** The systemd scope the command runs in, for `stop`. */
   readonly unit?: string | undefined;
+  /**
+   * For an agent that runs commands through a launcher (Claude Code's
+   * `CLAUDE_CODE_SHELL_PREFIX`): `launcher` with the command line as its one argument starts
+   * the command in a capped scope of its own, given `env` in the agent's environment.
+   */
+  readonly tools?: { readonly launcher: string; readonly env: Readonly<Record<string, string>> };
 }
 
 export const AgentScope = Context.Reference<AgentScopeShape>("@t3tools/shared/AgentScope", {
@@ -101,6 +107,45 @@ export function agentScopeLauncherScript(launch: AgentScopeCommand): string {
   const command = [launch.command, ...launch.args].map(quoteShell).join(" ");
   return `#!/bin/sh\nexec ${command} "$@"\n`;
 }
+
+/**
+ * Starts `$1` in a scope beside the agent's, so a runaway dev server, typecheck or test run dies
+ * at its own cap instead of filling the session's scope or the slice. The scope is bound to the
+ * session's, which stops it with the session, and is named after it for a forced kill.
+ */
+export function agentToolScopeScript(input: {
+  readonly systemdRun: string;
+  readonly options: ReadonlyArray<string>;
+}): string {
+  const options = input.options.map(quoteShell).join(" ");
+  return [
+    "#!/bin/sh",
+    // Claude Code runs Bash commands with Bash or Zsh only, whatever $SHELL says.
+    "shell=",
+    'for candidate in "${CLAUDE_CODE_SHELL-}" "${SHELL-}"; do',
+    '  case $candidate in */bash | */zsh) [ -f "$candidate" ] && [ -x "$candidate" ] && shell=$candidate && break ;; esac',
+    "done",
+    '[ -n "$shell" ] || shell=$(command -v bash) || shell=/bin/sh',
+    "scope=${T3CODE_AGENT_SCOPE-} slice=${T3CODE_AGENT_SLICE-} max=${T3CODE_AGENT_TOOL_MEMORY_MAX-}",
+    // An agent the command starts gets its own session from T3, or none: not this one's.
+    "unset T3CODE_AGENT_SCOPE T3CODE_AGENT_SLICE T3CODE_AGENT_TOOL_MEMORY_MAX",
+    '[ "${CLAUDE_CODE_SHELL_PREFIX-}" != "$0" ] || unset CLAUDE_CODE_SHELL_PREFIX',
+    '[ -n "$scope" ] || exec "$shell" -c "$1"',
+    // A background job can outlive this PID, so the name takes a random part too, never 8 hex
+    // digits at the end, which HostPressure counts as an agent.
+    'id=$(od -An -N4 -tu4 /dev/urandom 2>/dev/null | tr -d " ")',
+    // The description lands in the journal; the command could hold a secret.
+    `exec ${quoteShell(input.systemdRun)} --user --scope --quiet --collect ${options} \\`,
+    '  --description="T3 Code agent tool" --slice="$slice" --unit="${scope%.scope}-tool-$$-r$id.scope" \\',
+    '  --property=BindsTo="$scope" --property=After="$scope" \\',
+    '  --property=MemoryMax="$max" --property=MemorySwapMax=0 \\',
+    '  -- "$shell" -c "$1"',
+    "",
+  ].join("\n");
+}
+
+/** The scopes `agentToolScopeScript` starts for a session's scope. */
+export const agentToolScopes = (unit: string) => `${unit.replace(/\.scope$/, "")}-tool-*.scope`;
 
 /** Exec at every step preserves the agent PID, stdio, and signals; systemd-run places it and descendants in the scope. */
 export function agentScopeCommand(input: {
