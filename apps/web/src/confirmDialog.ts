@@ -1,25 +1,23 @@
 import type { ConfirmDialogOptions, ConfirmDialogVariant } from "@t3tools/contracts";
 
-export type ConfirmDialogState =
-  | { readonly status: "idle" }
-  | {
-      readonly status: "confirming";
-      readonly message: string;
-      readonly variant: ConfirmDialogVariant;
-      readonly initialFocus: ConfirmDialogOptions["initialFocus"];
-    }
-  | {
-      readonly status: "closing";
-      readonly message: string;
-      readonly variant: ConfirmDialogVariant;
-      readonly initialFocus: ConfirmDialogOptions["initialFocus"];
-    };
+/** `true` confirms, `"remember"` confirms and remembers, `false` cancels. */
+export type ConfirmDialogAnswer = boolean | "remember";
 
-type PendingConfirmation = {
+type ConfirmDialogRequest = {
   readonly message: string;
   readonly variant: ConfirmDialogVariant;
   readonly initialFocus: ConfirmDialogOptions["initialFocus"];
-  readonly resolve: (confirmed: boolean) => void;
+  /** A second way to confirm that also remembers the answer, such as for a page's tool. */
+  readonly rememberLabel?: string | undefined;
+};
+
+export type ConfirmDialogState =
+  | { readonly status: "idle" }
+  | ({ readonly status: "confirming" } & ConfirmDialogRequest)
+  | ({ readonly status: "closing" } & ConfirmDialogRequest);
+
+type PendingConfirmation = ConfirmDialogRequest & {
+  readonly resolve: (answer: ConfirmDialogAnswer) => void;
 };
 
 const idleState: ConfirmDialogState = { status: "idle" };
@@ -66,13 +64,22 @@ export function requestConfirmDialog(
   message: string,
   options?: ConfirmDialogOptions,
 ): Promise<boolean> | undefined {
+  return requestConfirmAnswer(message, options)?.then((answer) => answer !== false);
+}
+
+/** Like `requestConfirmDialog`, with a second confirm button that remembers the answer. */
+export function requestConfirmAnswer(
+  message: string,
+  options?: ConfirmDialogOptions & { readonly rememberLabel?: string },
+): Promise<ConfirmDialogAnswer> | undefined {
   if (listeners.size === 0) return undefined;
 
-  const confirmation = new Promise<boolean>((resolve) => {
+  const confirmation = new Promise<ConfirmDialogAnswer>((resolve) => {
     const pending = {
       message,
       variant: options?.variant ?? "default",
       initialFocus: options?.initialFocus,
+      rememberLabel: options?.rememberLabel,
       resolve,
     } satisfies PendingConfirmation;
     if (activeConfirmation || state.status === "closing") {
@@ -86,6 +93,7 @@ export function requestConfirmDialog(
       message,
       variant: pending.variant,
       initialFocus: pending.initialFocus,
+      rememberLabel: pending.rememberLabel,
     });
   });
 
@@ -96,7 +104,7 @@ export function isConfirmDialogActive(): boolean {
   return state.status !== "idle" || activeConfirmation !== null || queuedConfirmations.length > 0;
 }
 
-export function respondToConfirmDialog(confirmed: boolean): void {
+export function respondToConfirmDialog(confirmed: ConfirmDialogAnswer): void {
   if (state.status !== "confirming" || !activeConfirmation) return;
 
   const confirmation = activeConfirmation;
@@ -107,6 +115,7 @@ export function respondToConfirmDialog(confirmed: boolean): void {
     message: state.message,
     variant: state.variant,
     initialFocus: state.initialFocus,
+    rememberLabel: state.rememberLabel,
   });
 }
 
@@ -125,6 +134,7 @@ export function completeConfirmDialogClose(): void {
     message: next.message,
     variant: next.variant,
     initialFocus: next.initialFocus,
+    rememberLabel: next.rememberLabel,
   });
 }
 

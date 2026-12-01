@@ -6270,6 +6270,8 @@
   "4333d220c55ba5e4": "工作区查询失败。",
   "422c1671dfcfe474": "''{path}'' 不存在。",
   "20194b81e50497ad": "无法加载文件夹。",
+  "88f7cba9b4ed2c30": "允许 {page} 运行 {tool}？",
+  "2a64acfa9c126a20": "始终允许此页面",
   "2636a9773f05e023": "Move follow-up",
   "9dd4c842930ed071": "Choose when this follow-up comes back.",
   "fd90424df6724cf2": "Back in",
