@@ -8,6 +8,12 @@ follow-ups in the app, they come back on their date, and picking one up starts a
 links back. Upstream has scheduled tasks, which wake a thread at a time, but nothing
 that keeps a tidy list of open work with its origin.
 
+Agents write far more follow-ups than get closed, and the user often can't tell what one is about,
+having never seen its thread. So a follow-up says who moves it next and explains itself in plain
+words, and the model is general task tracking (parts at any depth, dependencies, priorities) so
+clients can show how work connects without asking an agent. The name stays "follow-up" because
+"task" already means delegated and scheduled tasks in T3.
+
 ## Behavior
 
 - **One store per space.** An environment keeps its own follow-ups unless `T3CODE_FOLLOW_UP_HOME`
@@ -23,10 +29,42 @@ that keeps a tidy list of open work with its origin.
   Linked environments switched on.
 - **Origin is T3's.** A save records the calling thread and the user message that started its turn.
   The home sees a forwarded call as the link, not as a thread, so the forwarding environment sends
-  its caller as `fromThread`, completed with its own environment id. Agents use the same field when
-  a follow-up came from another thread they read. The home takes a thread on another environment
-  as given and checks only its own threads, so anyone who may save there can name any origin; the
-  maintainer's links are full access, and fenced links can save too (`linkedCallers: "allowed"`).
+  its caller as `fromThread`, completed with its own environment id and the thread's title, which
+  the home cannot read. Agents use the same field when a follow-up came from another thread they
+  read. The home takes a thread on another environment as given and checks only its own threads,
+  so anyone who may save there can name any origin; the maintainer's links are full access, and
+  fenced links can save too (`linkedCallers: "allowed"`).
+- **Lanes say who moves it.** `you` needs the user, `ready` waits for the user to start an agent
+  on it, `check` waits on a date or an event (so it has `dueAt` or `condition`), `idea` is owed to
+  nobody. An agent's new follow-up needs a lane, a plain-language `summary` and a one-line `next`
+  step; the user's quick captures and follow-ups from before lanes have none. The writing rule
+  sits in the `follow_up_save` description, the one text every writing agent reads.
+- **Work connects.** `parentId` makes a follow-up part of another, at any depth; a parent is work
+  one thread can do together. `dependsOn` lists what it waits on. A save that would make either a
+  cycle fails, and merging a follow-up moves what waited on it to the one it merged into. Reads
+  derive `blocks`, `blocked` and child counts from the other rows, so the store never keeps two
+  copies of a relation.
+  Closing a parent with open descendants fails and names them, unless `cascade` closes them with
+  the same status and result. `links` stays for loose relations. Lists a save passes replace the
+  stored ones, and the tool description says so.
+- **Stale work expires.** The due scan also drops open `ready` and `idea` follow-ups whose last
+  activity (creation, a sighting, or the user's own change) is more than 30 days old, logged by the
+  `expiry` actor. Agent edits don't count, so the gardener cannot keep work alive by touching it.
+  A parent waits until its children closed. An agent that runs into a known problem adds
+  `seenAgain`, which records a sighting with its thread as origin and reopens what expiry closed.
+  Migration 147 dates existing follow-ups' activity from the upgrade, so none of them expires
+  before the user has seen lanes in the app.
+- **Short search rows.** Every agent searches before it writes, and whole rows ran 2,760
+  characters each. `follow_ups` rows leave out `body`, `fields` and all but the last sighting
+  unless the caller passes `ids` or `full`.
+- **A map of the user's setup.** `T3CODE_FOLLOW_UP_MAP` names a JSON file of machines, services,
+  repositories and outside services, which the maintainer's `~/infra` generates. `touches` names
+  its nodes; unknown ids stay plain tags. The home re-reads the file on every scheduler tick, so a
+  deploy that rewrites it needs no restart, keeps the last good map when the file breaks, and sends
+  the map with the snapshot and to `follow_ups` with `includeMap`.
+- **Old servers, new clients.** Fields added after the first release decode to their empty value
+  when a server leaves them out, so a client or forwarding environment one release ahead still
+  reads the home.
 - **Types keep the vocabulary.** Fields belong to a type from the registry; saving an unknown type,
   a field the type lacks, or fields without a type fails with the names that exist. A type cannot
   drop a field that follow-ups still use.
@@ -67,10 +105,11 @@ that keeps a tidy list of open work with its origin.
 
 ## Upstream touch points
 
-- `apps/server/src/persistence/Migrations.ts` (fork migration 110).
+- `apps/server/src/persistence/Migrations.ts` (fork migrations 110 and 147).
 - `packages/contracts/src/rpc.ts` (`ForkWsRpcGroup`) and `server.ts` (`ServerConfig.followUpHome`).
 - `apps/server/src/orchestration-v2/ProviderTurnStartService.ts` (the hint joins the inline
   context of a thread's first turn).
+- `apps/server/src/cli/config.ts` and `config.ts` (`T3CODE_FOLLOW_UP_HOME`, `T3CODE_FOLLOW_UP_MAP`).
 - `apps/server/src/ws.ts` (fork RPC layer and the config field), `server.ts` (layer wiring),
   `mcp/McpHttpServer.ts` (toolkit registration), `provider/agentContextBudget.json`.
 - `packages/provider-core/src/server/orchestrationInstructions.ts` (the loose-ends line).
@@ -98,4 +137,4 @@ that keeps a tidy list of open work with its origin.
 ## Removal
 
 Remove when upstream keeps agent-written follow-ups with their origin and shares one store across
-linked environments. Migration 110 must stay in the registry.
+linked environments. Migrations 110 and 147 must stay in the registry.

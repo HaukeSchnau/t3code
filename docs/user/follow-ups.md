@@ -43,6 +43,18 @@ change appears in the follow-up's history.
 
 When you start a thread that clearly continues an open follow-up, the agent is told about it.
 
+## Lanes and expiry
+
+Agents file each new follow-up in a lane: **you** when only you can move it, **ready** when an
+agent can do it once you start it, **check** when a date or an event settles it, and **idea** for
+an option nobody owes. They also write a summary for someone who never saw the thread and the one
+next step. In lane **you**, the next step is the question for you and the agent's recommendation.
+
+A follow-up in lane **ready** or **idea** is dropped after 30 days without activity. Your own
+changes count, and so does an agent running into the same problem again, which also brings back a
+follow-up that expired. Follow-ups in lane **you** or **check**, picked-up ones and ones without a
+lane never expire, and a follow-up stays open while any of its parts is open.
+
 ## Share follow-ups across machines
 
 Each environment keeps its own follow-ups unless the server's `T3CODE_FOLLOW_UP_HOME` names another
@@ -52,3 +64,11 @@ link to the home (see [Link another environment](./remote-access.md#link-another
 
 The app shows the stores of the environments you have switched on, so an environment mode that
 switches between work and personal machines also switches between their follow-ups.
+
+## Map your setup
+
+Set `T3CODE_FOLLOW_UP_MAP` on the home to a JSON file that lists your machines, services,
+repositories and outside services as `nodes` (`id`, `label`, `kind`: `host`, `service`, `repo` or
+`external`, and an optional `parent`) with `edges` between them (`from`, `to`, `kind`). Agents then
+name the parts of your setup a follow-up touches by their ids. The home picks up changes to the
+file without a restart.

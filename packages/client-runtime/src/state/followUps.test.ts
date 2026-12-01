@@ -72,10 +72,23 @@ describe("createLinkedFollowUpAtomFamily", () => {
     createdAt: "2026-11-13T00:00:00.000Z",
     updatedAt: "2026-11-13T00:00:00.000Z",
     closedAt: null,
+    lane: null,
+    summary: null,
+    next: null,
+    touches: [],
+    parentId: null,
+    dependsOn: [],
+    priority: null,
+    sightings: [],
+    lastActivityAt: null,
+    expiredAt: null,
+    blocks: [],
+    blocked: false,
+    childCounts: { open: 0, total: 0 },
   });
   type Result = AsyncResult.AsyncResult<FollowUpsSnapshot, Error>;
   const listing = (...followUps: ReadonlyArray<FollowUp>): Result =>
-    AsyncResult.success({ followUps, types: [], lastGardenerRun: null });
+    AsyncResult.success({ followUps, types: [], map: null, lastGardenerRun: null });
 
   it.each<{
     readonly when: string;

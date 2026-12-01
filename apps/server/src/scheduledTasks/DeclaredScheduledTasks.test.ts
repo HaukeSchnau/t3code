@@ -21,6 +21,7 @@ import { ServerConfig } from "../config.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -47,6 +48,8 @@ const declaration = (prompt: string, extra: Record<string, unknown> = {}) => ({
 /** Runs a test against the real task service, with the scheduler's sources run by hand. */
 const withDeclarations = <A, E>(
   test: (input: {
+    /** Messages sent to bound threads so far. */
+    readonly sent: ReadonlyArray<{ readonly threadId: string; readonly freshContext?: boolean }>;
     readonly tick: Effect.Effect<void>;
     readonly write: (contents: unknown) => Effect.Effect<void>;
     readonly remove: Effect.Effect<void>;
@@ -58,6 +61,7 @@ const withDeclarations = <A, E>(
   Effect.gen(function* () {
     const sources = yield* Ref.make(new Map<string, Effect.Effect<void>>());
     const logged: string[] = [];
+    const sent: Array<{ readonly threadId: string; readonly freshContext?: boolean }> = [];
     const scheduler = Layer.succeed(Scheduler.Scheduler, {
       register: <E2, R>(name: string, work: Effect.Effect<void, E2, R>) =>
         Effect.gen(function* () {
@@ -75,7 +79,17 @@ const withDeclarations = <A, E>(
           Layer.mock(ThreadLaunchService.ThreadLaunchService)({
             launch: () => Effect.succeed({ threadId: ThreadId.make("thread:run") } as never),
           }),
-          Layer.mock(ThreadManagementService.ThreadManagementService)({}),
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            getThreadShell: (threadId) => Effect.succeed(liveThreadShell(threadId)),
+            sendToThread: (input) =>
+              Effect.sync(() => {
+                sent.push({
+                  threadId: input.threadId,
+                  ...(input.freshContext === undefined ? {} : { freshContext: input.freshContext }),
+                });
+                return { threadId: input.threadId } as never;
+              }),
+          }),
           Layer.mock(SecretRequests.SecretRequests)({}),
           NodeCrypto.layer,
         ),
@@ -114,6 +128,7 @@ const withDeclarations = <A, E>(
         Effect.flatMap((all) => all.get("declared-scheduled-tasks") ?? Effect.die("unregistered")),
       );
       return yield* test({
+        sent,
         tick,
         write: (contents) =>
           fs
@@ -309,6 +324,42 @@ it.effect("leaves declared tasks alone and logs an error when the file or a task
         (yield* declared).map((task) => task.id),
         ["declared:gardener"],
       );
+    }),
+  ),
+);
+
+it.effect("runs a declared one-thread task in its first thread across changes to the file", () =>
+  withDeclarations(({ tick, write, declared, sent }) =>
+    Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      yield* write({
+        tasks: { gardener: declaration("Tend the follow-ups.", { threadMode: "fresh_session" }) },
+      });
+      yield* tick;
+      const [task] = yield* declared;
+      assert.equal(task?.threadMode, "fresh_session");
+      yield* service.runNow({ id: task!.id });
+
+      yield* write({
+        tasks: {
+          gardener: declaration("Tend the follow-ups, and close what is done.", {
+            threadMode: "fresh_session",
+          }),
+        },
+      });
+      yield* tick;
+      const [changed] = yield* declared;
+      assert.equal(changed?.prompt, "Tend the follow-ups, and close what is done.");
+      assert.equal(changed?.threadId, ThreadId.make("thread:run"));
+      yield* service.runNow({ id: task!.id });
+      assert.deepEqual(sent, [{ threadId: "thread:run", freshContext: true }]);
+
+      // Deleting its thread leaves the task, paused as it was, for a new thread.
+      yield* service.setEnabled({ id: task!.id, enabled: false });
+      yield* service.deleteForThread(ThreadId.make("thread:run"));
+      const [unbound] = yield* declared;
+      assert.isNull(unbound?.threadId);
+      assert.isFalse(unbound?.enabled);
     }),
   ),
 );
