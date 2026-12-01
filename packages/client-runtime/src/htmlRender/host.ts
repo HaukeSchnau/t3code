@@ -1,7 +1,9 @@
 import {
+  HtmlRenderSource,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   type HtmlRenderCallToolResult,
   type HtmlRenderContextRecord,
+  type HtmlRenderSubscriptionEvent,
   type OrchestrationMessageContext,
 } from "@t3tools/contracts";
 import {
@@ -15,16 +17,23 @@ import {
   HTML_RENDER_SEND_METHOD,
   HTML_RENDER_STORAGE_MAX_BYTES,
   HTML_RENDER_STORAGE_METHOD,
+  HTML_RENDER_SUBSCRIBE_METHOD,
+  HTML_RENDER_SUBSCRIPTION_METHOD,
+  HTML_RENDER_UNLOAD_METHOD,
+  HTML_RENDER_UNSUBSCRIBE_METHOD,
 } from "@t3tools/shared/htmlRender";
 import * as Predicate from "effect/Predicate";
+import * as Schema from "effect/Schema";
 import { mFallback, msg } from "gt-i18n";
 import type { MFunctionType } from "gt-i18n/types";
 
 const MAX_PENDING_REQUESTS = 4;
-// Page script can post the activated notice itself while a click's transient activation lasts
-// (about 5 s), and the host cannot tell it from the bootstrap's. Every notice earns credit, so quick
-// real clicks all work. Messages, the one action nothing else gates, are capped at 3 per 5 s;
-// tools that change things ask first, and the server rate-limits tool calls.
+const MAX_SUBSCRIPTIONS = 8;
+const isSource = Schema.is(HtmlRenderSource);
+// Page script can post the activated notice during a click's transient activation (about 5 s),
+// so every notice earns credit and quick real clicks all work. Messages are capped at 3 per 5 s;
+// writes ask first unless the reader let the page keep making them; the server rate-limits tool
+// calls. Reads need no click.
 const MESSAGE_WINDOW_MS = 5_000;
 const MAX_MESSAGES_PER_WINDOW = 3;
 const encoder = new TextEncoder();
@@ -46,12 +55,21 @@ export interface HtmlRenderBridgeTarget {
     readonly name: string;
     readonly arguments: Record<string, unknown>;
     readonly confirmed: boolean;
+    readonly remember?: boolean;
   }) => Promise<HtmlRenderCallToolResult>;
+  /** "remember" allows this call and lets the render make it again without asking. */
   readonly confirm: (request: {
     readonly page: string;
     readonly tool: string;
     readonly arguments: Record<string, unknown>;
-  }) => Promise<boolean>;
+    /** Whether the reader may choose "remember". */
+    readonly canRemember: boolean;
+  }) => Promise<"allow" | "remember" | "decline">;
+  /** Calls `listener` with each read until the returned function stops it. */
+  readonly subscribe: (
+    request: { readonly source: HtmlRenderSource; readonly arguments: Record<string, unknown> },
+    listener: (event: HtmlRenderSubscriptionEvent) => void,
+  ) => () => void;
   /** Undefined for viewers who may read the state but not change it, such as guests. */
   readonly saveState: ((state: Readonly<Record<string, string>>) => void) | undefined;
 }
@@ -114,6 +132,7 @@ const readState = (value: unknown): Record<string, string> | undefined => {
 export function makeHtmlRenderHost(options: HtmlRenderHostOptions): HtmlRenderHost {
   let disposed = false;
   let pending = 0;
+  const subscriptions = new Map<JsonRpcId, () => void>();
   // One trusted click in the page buys one send or tool call.
   let clickCredit = false;
   let messages: ReadonlyArray<number> = [];
@@ -155,20 +174,38 @@ export function makeHtmlRenderHost(options: HtmlRenderHostOptions): HtmlRenderHo
     return messages.length;
   };
 
+  // A request takes the click when it arrives, so two quick clicks make two writes. The server says
+  // whether the call reads; a read gives the click back for the write that may follow it.
   const callTool = async (
     bridge: HtmlRenderBridgeTarget,
     name: string,
     args: Record<string, unknown>,
+    clicked: boolean,
   ) => {
     let result = await bridge.callTool({ name, arguments: args, confirmed: false });
+    if (result._tag !== "ConfirmationRequired" && clicked) clickCredit = true;
     if (result._tag === "ConfirmationRequired") {
-      const allowed = await bridge.confirm({
-        page: bridge.title,
-        tool: result.title,
+      if (!clicked) {
+        throw new HtmlRenderHostRefusal(
+          "A tool that changes things needs a click in the page, one call per click.",
+        );
+      }
+      const answer =
+        result.remembered === true
+          ? "allow"
+          : await bridge.confirm({
+              page: bridge.title,
+              tool: result.title,
+              arguments: args,
+              canRemember: result.canRemember === true,
+            });
+      if (answer === "decline") throw new HtmlRenderHostRefusal("Declined by the user.");
+      result = await bridge.callTool({
+        name,
         arguments: args,
+        confirmed: true,
+        ...(answer === "remember" ? { remember: true } : {}),
       });
-      if (!allowed) throw new HtmlRenderHostRefusal("Declined by the user.");
-      result = await bridge.callTool({ name, arguments: args, confirmed: true });
     }
     if (result._tag !== "Completed") throw new HtmlRenderHostRefusal("The tool did not run.");
     if (result.isError) {
@@ -254,15 +291,51 @@ export function makeHtmlRenderHost(options: HtmlRenderHostOptions): HtmlRenderHo
           fail(id, -32000, "Only a page shown in a thread can call tools.");
           return;
         }
-        if (!spendClick(active)) {
-          fail(id, -32000, "Calling a tool needs a click in the page, one call per click.");
+        const clicked = spendClick(active);
+        answer(id, () => callTool(bridge, name, args as Record<string, unknown>, clicked));
+        return;
+      }
+      case HTML_RENDER_SUBSCRIBE_METHOD: {
+        const source = params.source;
+        const args = params.arguments ?? {};
+        if (!isSource(source) || !Predicate.isObject(args)) {
+          fail(
+            id,
+            -32602,
+            `subscribe needs one of ${HtmlRenderSource.literals.join(", ")} and object arguments.`,
+          );
           return;
         }
-        answer(id, () => callTool(bridge, name, args as Record<string, unknown>));
+        if (bridge === undefined) {
+          fail(id, -32000, "Only a page shown in a thread can subscribe.");
+          return;
+        }
+        if (subscriptions.has(id) || subscriptions.size >= MAX_SUBSCRIPTIONS) {
+          fail(id, -32000, `A page can keep ${MAX_SUBSCRIPTIONS} subscriptions at a time.`);
+          return;
+        }
+        post({ jsonrpc: "2.0", id, result: null });
+        const stop = bridge.subscribe(
+          { source, arguments: args as Record<string, unknown> },
+          (event) =>
+            post({
+              jsonrpc: "2.0",
+              method: HTML_RENDER_SUBSCRIPTION_METHOD,
+              params:
+                event._tag === "Data" ? { id, value: event.value } : { id, error: event.message },
+            }),
+        );
+        subscriptions.set(id, stop);
         return;
       }
       default:
     }
+  };
+
+  const dispose = () => {
+    disposed = true;
+    for (const stop of subscriptions.values()) stop();
+    subscriptions.clear();
   };
 
   return {
@@ -282,10 +355,16 @@ export function makeHtmlRenderHost(options: HtmlRenderHostOptions): HtmlRenderHo
       if (method === HTML_RENDER_STORAGE_METHOD) {
         const state = readState(params.state);
         if (state !== undefined) options.bridge?.saveState?.(state);
+        return;
       }
+      if (method === HTML_RENDER_UNSUBSCRIBE_METHOD && isId(params.id)) {
+        subscriptions.get(params.id)?.();
+        subscriptions.delete(params.id);
+        return;
+      }
+      // A page the frame navigates away from says so first, so the next document gets no bridge.
+      if (method === HTML_RENDER_UNLOAD_METHOD) dispose();
     },
-    dispose: () => {
-      disposed = true;
-    },
+    dispose,
   };
 }

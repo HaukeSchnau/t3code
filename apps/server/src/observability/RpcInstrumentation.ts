@@ -241,6 +241,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.htmlRenderMarkSeen]: "orchestration",
   [WS_METHODS.htmlRenderListPages]: "orchestration",
   [WS_METHODS.htmlRenderSubscribePageChanges]: "orchestration",
+  [WS_METHODS.htmlRenderSubscribe]: "orchestration",
   [WS_METHODS.subscribeVcsStatus]: "vcs",
   [WS_METHODS.subscribeVcsBranch]: "vcs",
   [WS_METHODS.vcsRefreshBranch]: "vcs",

@@ -28,6 +28,8 @@ import {
   HtmlRenderSetStateInput,
   HtmlRenderState,
   HtmlRenderStateInput,
+  HtmlRenderSubscribeInput,
+  HtmlRenderSubscriptionEvent,
 } from "./htmlRender.ts";
 import {
   HtmlRenderListPagesInput,
@@ -578,6 +580,7 @@ export const WS_METHODS = {
   htmlRenderMarkSeen: "htmlRender.markSeen",
   htmlRenderListPages: "htmlRender.listPages",
   htmlRenderSubscribePageChanges: "htmlRender.subscribePageChanges",
+  htmlRenderSubscribe: "htmlRender.subscribe",
 
   providerUploadFeedback: "provider.uploadFeedback",
   providerMcpSignInStart: "provider.mcpSignIn.start",
@@ -1947,6 +1950,13 @@ const WsHtmlRenderCallToolRpc = Rpc.make(WS_METHODS.htmlRenderCallTool, {
   error: Schema.Union([HtmlRenderRequestError, EnvironmentAuthorizationError]),
 });
 
+const WsHtmlRenderSubscribeRpc = Rpc.make(WS_METHODS.htmlRenderSubscribe, {
+  payload: HtmlRenderSubscribeInput,
+  success: HtmlRenderSubscriptionEvent,
+  error: Schema.Union([HtmlRenderRequestError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
 const WsHtmlRenderMarkSeenRpc = Rpc.make(WS_METHODS.htmlRenderMarkSeen, {
   payload: HtmlRenderMarkSeenInput,
   error: Schema.Union([HtmlRenderRequestError, EnvironmentAuthorizationError]),
@@ -2668,6 +2678,7 @@ export const ForkWsRpcGroup = RpcGroup.make(
   WsHtmlRenderMarkSeenRpc,
   WsHtmlRenderListPagesRpc,
   WsHtmlRenderSubscribePageChangesRpc,
+  WsHtmlRenderSubscribeRpc,
 ).middleware(RpcScopeAuthorization);
 
 export const WsRpcGroup = RpcGroup.make(

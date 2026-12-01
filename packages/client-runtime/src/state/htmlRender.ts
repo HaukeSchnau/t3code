@@ -1,16 +1,18 @@
 import {
   type EnvironmentId,
   type HtmlRenderPage,
+  type HtmlRenderSubscriptionEvent,
   type ThreadId,
   WS_METHODS,
 } from "@t3tools/contracts";
-import { AsyncResult, Atom } from "effect/reactivity";
+import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
   createEnvironmentRpcSubscriptionAtomFamily,
+  squashAtomCommandFailure,
 } from "./runtime.ts";
 
 interface PageScope {
@@ -65,6 +67,12 @@ export function createHtmlRenderEnvironmentAtoms<R, E>(
       label: "environment-command:html-render:call-tool",
       tag: WS_METHODS.htmlRenderCallTool,
     }),
+    /** One `t3.subscribe` of a page; frames that ask for the same data share it. */
+    subscription: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:html-render:subscription",
+      tag: WS_METHODS.htmlRenderSubscribe,
+      idleTtlMs: 0,
+    }),
     /**
      * Reloads when a page it may show is published or seen, or its thread's asks, title or
      * deletion change, on any device. A thread's list reloads for that thread only.
@@ -82,6 +90,38 @@ export function createHtmlRenderEnvironmentAtoms<R, E>(
       tag: WS_METHODS.htmlRenderMarkSeen,
     }),
   };
+}
+
+/** Hands each new event of a page subscription to `listener` until the returned function stops it. */
+export function followHtmlRenderSubscription<E>(
+  registry: AtomRegistry.AtomRegistry,
+  atom: Atom.Atom<AsyncResult.AsyncResult<HtmlRenderSubscriptionEvent, E>>,
+  listener: (event: HtmlRenderSubscriptionEvent) => void,
+): () => void {
+  let last: unknown;
+  return registry.subscribe(
+    atom,
+    (result) => {
+      if (AsyncResult.isSuccess(result)) {
+        if (result.value === last) return;
+        last = result.value;
+        listener(result.value);
+        return;
+      }
+      if (!AsyncResult.isFailure(result) || result === last) return;
+      last = result;
+      const error = squashAtomCommandFailure(result);
+      listener({
+        _tag: "Failed",
+        message:
+          error instanceof Error && error.message.trim() !== ""
+            ? error.message
+            : // oxlint-disable-next-line t3code/no-untranslated-copy -- The page's script reads it, as it reads the server's errors.
+              "The subscription failed.",
+      });
+    },
+    { immediate: true },
+  );
 }
 
 export interface HtmlRenderSeenTarget {

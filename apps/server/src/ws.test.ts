@@ -856,6 +856,7 @@ const UpstreamWsRpcGroup = WsRpcGroup.omit(
   "htmlRender.markSeen",
   "htmlRender.listPages",
   "htmlRender.subscribePageChanges",
+  "htmlRender.subscribe",
 );
 
 const layerUnusedConfigRpcServices = Layer.mergeAll(

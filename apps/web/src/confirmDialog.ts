@@ -8,7 +8,12 @@ type ConfirmDialogRequest = {
   readonly confirmLabel?: string | undefined;
   readonly initialFocus: ConfirmDialogOptions["initialFocus"];
   readonly deleteIcon?: true | undefined;
+  /** A second way to confirm that also remembers the answer, such as for a page's tool. */
+  readonly rememberLabel?: string | undefined;
 };
+
+/** `true` confirms, `"remember"` confirms and remembers, `false` cancels. */
+export type ConfirmDialogAnswer = boolean | "remember";
 
 export type ConfirmDialogState =
   | { readonly status: "idle" }
@@ -16,7 +21,7 @@ export type ConfirmDialogState =
   | ({ readonly status: "closing" } & ConfirmDialogRequest);
 
 type PendingConfirmation = ConfirmDialogRequest & {
-  readonly resolve: (confirmed: boolean) => void;
+  readonly resolve: (answer: ConfirmDialogAnswer) => void;
 };
 
 function requestOf(confirmation: ConfirmDialogRequest): ConfirmDialogRequest {
@@ -27,6 +32,7 @@ function requestOf(confirmation: ConfirmDialogRequest): ConfirmDialogRequest {
     confirmLabel: confirmation.confirmLabel,
     initialFocus: confirmation.initialFocus,
     deleteIcon: confirmation.deleteIcon,
+    rememberLabel: confirmation.rememberLabel,
   };
 }
 
@@ -83,9 +89,17 @@ export function requestConfirmDialog(
   message: string,
   options?: ConfirmDialogOptions,
 ): Promise<boolean> | undefined {
+  return requestConfirmAnswer(message, options)?.then((answer) => answer !== false);
+}
+
+/** Like `requestConfirmDialog`, with a second confirm button that remembers the answer. */
+export function requestConfirmAnswer(
+  message: string,
+  options?: ConfirmDialogOptions & { readonly rememberLabel?: string },
+): Promise<ConfirmDialogAnswer> | undefined {
   if (listeners.size === 0) return undefined;
 
-  const confirmation = new Promise<boolean>((resolve) => {
+  const confirmation = new Promise<ConfirmDialogAnswer>((resolve) => {
     const pending = {
       message,
       variant: options?.variant ?? "default",
@@ -93,6 +107,7 @@ export function requestConfirmDialog(
       title: options?.title,
       confirmLabel: options?.confirmLabel,
       deleteIcon: options && deleteConfirmOptions.has(options) ? true : undefined,
+      rememberLabel: options?.rememberLabel,
       resolve,
     } satisfies PendingConfirmation;
     if (activeConfirmation || state.status === "closing") {
@@ -111,7 +126,7 @@ export function isConfirmDialogActive(): boolean {
   return state.status !== "idle" || activeConfirmation !== null || queuedConfirmations.length > 0;
 }
 
-export function respondToConfirmDialog(confirmed: boolean): void {
+export function respondToConfirmDialog(confirmed: ConfirmDialogAnswer): void {
   if (state.status !== "confirming" || !activeConfirmation) return;
 
   const confirmation = activeConfirmation;

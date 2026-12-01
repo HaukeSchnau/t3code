@@ -222,6 +222,8 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.htmlRenderCallTool]: AuthOrchestrationOperateScope,
   [WS_METHODS.htmlRenderListPages]: AuthOrchestrationReadScope,
   [WS_METHODS.htmlRenderSubscribePageChanges]: AuthOrchestrationReadScope,
+  // A subscription runs the same tools as a page's tool call.
+  [WS_METHODS.htmlRenderSubscribe]: AuthOrchestrationOperateScope,
   [WS_METHODS.subscribeVcsStatus]: AuthOrchestrationReadScope,
   [WS_METHODS.subscribeVcsBranch]: AuthOrchestrationReadScope,
   [WS_METHODS.vcsRefreshBranch]: AuthOrchestrationReadScope,

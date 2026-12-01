@@ -6,6 +6,7 @@ import {
   makeHtmlRenderHost,
   type HtmlRenderHost,
 } from "@t3tools/client-runtime/html-render";
+import { followHtmlRenderSubscription } from "@t3tools/client-runtime/state/html-render";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   CommandId,
@@ -45,6 +46,7 @@ import { mobileHtmlRenderTheme } from "../../lib/htmlRenderTheme";
 import { uuidv4 } from "../../lib/uuid";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
 import { useAssetUrlState, useRefreshAssetUrl } from "../../state/assets";
+import { appAtomRegistry } from "../../state/atom-registry";
 import { htmlRenderEnvironment, htmlRenderStateStore } from "../../state/htmlRender";
 import { useEnvironmentQuery } from "../../state/query";
 import { enqueueThreadOutboxMessage } from "../../state/thread-outbox";
@@ -89,17 +91,20 @@ window.__t3HtmlRenderReceive=function(m){live&&frame.contentWindow&&frame.conten
 frame.src=${JSON.stringify(src).replace(/</g, "\\u003c")};})();</script></body></html>`;
 }
 
-const confirm = (title: string, message: string) =>
-  new Promise<boolean>((resolve) => {
+const confirm = (title: string, message: string, canRemember: boolean) =>
+  new Promise<"allow" | "remember" | "decline">((resolve) => {
     Dialog.alert(
       title,
       message,
       [
-        { text: m(msg("Cancel")), style: "cancel", onPress: () => resolve(false) },
-        { text: m(msg("Allow")), onPress: () => resolve(true) },
+        { text: m(msg("Cancel")), style: "cancel", onPress: () => resolve("decline") },
+        ...(canRemember
+          ? [{ text: m(msg("Always allow this page")), onPress: () => resolve("remember") }]
+          : []),
+        { text: m(msg("Allow")), onPress: () => resolve("allow") },
       ],
       // Android dismisses earlier alerts when showing another; a dismissed request is declined.
-      { cancelable: true, onDismiss: () => resolve(false) },
+      { cancelable: true, onDismiss: () => resolve("decline") },
     );
   });
 
@@ -271,11 +276,23 @@ function HtmlRenderPage(
               if (result._tag !== "Success") throw commandFailure(result);
               return result.value;
             },
-            confirm: ({ page, tool, arguments: args }) =>
+            confirm: ({ page, tool, arguments: args, canRemember }) =>
               confirm(
                 m(msg("Allow {page} to run {tool}?", { page, tool })),
                 JSON.stringify(args, null, 2),
+                canRemember,
               ),
+            subscribe: (request, listener) => {
+              const { environmentId, threadId, renderId } = live().bridge;
+              return followHtmlRenderSubscription(
+                appAtomRegistry,
+                htmlRenderEnvironment.subscription({
+                  environmentId,
+                  input: { threadId, renderId, ...request },
+                }),
+                listener,
+              );
+            },
             saveState: (state) => live().save(state),
           }
         : undefined,
@@ -285,7 +302,8 @@ function HtmlRenderPage(
       documentHost.dispose();
       if (host.current === documentHost) host.current = null;
     };
-  }, [bridged]);
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- A restarted WebView is a new page document, which gets a host of its own.
+  }, [bridged, generation]);
 
   const reportUnloaded = useEffectEvent(() => props.onLoadedChange?.(false));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a document that unmounts stops counting as loaded, so the same document mounted again waits for its own load

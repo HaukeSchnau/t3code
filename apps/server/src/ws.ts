@@ -769,43 +769,49 @@ const ServerUpstreamWsRpcGroup = ServerWsRpcGroup.omit(
   WS_METHODS.htmlRenderMarkSeen,
   WS_METHODS.htmlRenderListPages,
   WS_METHODS.htmlRenderSubscribePageChanges,
+  WS_METHODS.htmlRenderSubscribe,
 );
 
-const layerForkWsRpc = ServerForkWsRpcGroup.toLayer(
-  Effect.gen(function* () {
-    const localAgentAwareness = yield* LocalAgentAwareness.LocalAgentAwareness;
-    const jjWorkflow = yield* JjWorkflow.JjWorkflow;
-    const jjTurns = yield* JjTurnService.JjTurnService;
-    const jjThreadWork = yield* JjThreadWork.JjThreadWork;
-    const followUps = yield* FollowUps.FollowUps;
-    const htmlRenderPages = yield* HtmlRenderIndex.HtmlRenderIndex;
-    const needsYou = yield* NeedsYouNotifications.NeedsYouNotifications;
-    return ServerForkWsRpcGroup.of({
-      [WS_METHODS.agentAwarenessRegisterDevice]: (input) =>
-        localAgentAwareness.registerDevice(input),
-      [WS_METHODS.agentAwarenessUnregisterDevice]: (input) =>
-        localAgentAwareness.unregisterDevice(input.deviceId),
-      [WS_METHODS.agentAwarenessRegisterLiveActivity]: (input) =>
-        localAgentAwareness.registerLiveActivity(input),
-      [WS_METHODS.agentAwarenessGetSnapshot]: () => localAgentAwareness.getSnapshot,
-      [FOLLOW_UP_WS_METHODS.subscribe]: (input) => followUps.subscribe(input),
-      [FOLLOW_UP_WS_METHODS.save]: (input) => followUps.save(input, { kind: "user", thread: null }),
-      [FOLLOW_UP_WS_METHODS.history]: (input) =>
-        followUps.history(input.id).pipe(Effect.map((changes) => ({ changes }))),
-      [NEEDS_YOU_WS_METHODS.subscribe]: () => needsYou.subjects,
-      [WS_METHODS.artifactsReadMarkdown]: (input) => readArtifactMarkdown(input.url),
-      [WS_METHODS.vcsJjRunAction]: (input) => jjWorkflow.runAction(input),
-      [WS_METHODS.vcsJjThreadWork]: (input) =>
-        jjThreadWork.find(input.threadId).pipe(Effect.map((repositories) => ({ repositories }))),
-      [WS_METHODS.vcsJjAssignPaths]: (input) =>
-        jjTurns.assignPaths(input).pipe(Effect.map((assigned) => ({ assigned }))),
-      [WS_METHODS.htmlRenderMarkSeen]: (input) => htmlRenderPages.markSeen(input),
-      [WS_METHODS.htmlRenderListPages]: (input) => htmlRenderPages.list(input),
-      [WS_METHODS.htmlRenderSubscribePageChanges]: (input) =>
-        htmlRenderPages.changes(input.threadId),
-    });
-  }),
-);
+const layerForkWsRpc = (currentSessionId: AuthSessionId) =>
+  ServerForkWsRpcGroup.toLayer(
+    Effect.gen(function* () {
+      const localAgentAwareness = yield* LocalAgentAwareness.LocalAgentAwareness;
+      const jjWorkflow = yield* JjWorkflow.JjWorkflow;
+      const jjTurns = yield* JjTurnService.JjTurnService;
+      const jjThreadWork = yield* JjThreadWork.JjThreadWork;
+      const followUps = yield* FollowUps.FollowUps;
+      const htmlRenderPages = yield* HtmlRenderIndex.HtmlRenderIndex;
+      const htmlRenderBridge = yield* HtmlRenderBridge.HtmlRenderBridge;
+      const needsYou = yield* NeedsYouNotifications.NeedsYouNotifications;
+      return ServerForkWsRpcGroup.of({
+        [WS_METHODS.agentAwarenessRegisterDevice]: (input) =>
+          localAgentAwareness.registerDevice(input),
+        [WS_METHODS.agentAwarenessUnregisterDevice]: (input) =>
+          localAgentAwareness.unregisterDevice(input.deviceId),
+        [WS_METHODS.agentAwarenessRegisterLiveActivity]: (input) =>
+          localAgentAwareness.registerLiveActivity(input),
+        [WS_METHODS.agentAwarenessGetSnapshot]: () => localAgentAwareness.getSnapshot,
+        [FOLLOW_UP_WS_METHODS.subscribe]: (input) => followUps.subscribe(input),
+        [FOLLOW_UP_WS_METHODS.save]: (input) =>
+          followUps.save(input, { kind: "user", thread: null }),
+        [FOLLOW_UP_WS_METHODS.history]: (input) =>
+          followUps.history(input.id).pipe(Effect.map((changes) => ({ changes }))),
+        [NEEDS_YOU_WS_METHODS.subscribe]: () => needsYou.subjects,
+        [WS_METHODS.artifactsReadMarkdown]: (input) => readArtifactMarkdown(input.url),
+        [WS_METHODS.vcsJjRunAction]: (input) => jjWorkflow.runAction(input),
+        [WS_METHODS.vcsJjThreadWork]: (input) =>
+          jjThreadWork.find(input.threadId).pipe(Effect.map((repositories) => ({ repositories }))),
+        [WS_METHODS.vcsJjAssignPaths]: (input) =>
+          jjTurns.assignPaths(input).pipe(Effect.map((assigned) => ({ assigned }))),
+        [WS_METHODS.htmlRenderMarkSeen]: (input) => htmlRenderPages.markSeen(input),
+        [WS_METHODS.htmlRenderListPages]: (input) => htmlRenderPages.list(input),
+        [WS_METHODS.htmlRenderSubscribePageChanges]: (input) =>
+          htmlRenderPages.changes(input.threadId),
+        [WS_METHODS.htmlRenderSubscribe]: (input) =>
+          htmlRenderBridge.subscribe(input, { sessionId: currentSessionId }),
+      });
+    }),
+  );
 
 // RpcGroup.toLayer derives each handler's requirements by scanning every RPC in
 // the group, so its type cost grows with handlers × RPCs. Near 200 methods that
@@ -4069,7 +4075,7 @@ export const layer = Layer.unwrap(
               reportProfiles,
               readSettingsClient(url.value),
             ).pipe(
-              Layer.merge(layerForkWsRpc),
+              Layer.merge(layerForkWsRpc(session.sessionId)),
               Layer.provideMerge(RpcSerialization.layerJson),
               // Handler-context reporters see only request defects, not server-wide defects.
               Layer.provide(DefectReporter.layer),
