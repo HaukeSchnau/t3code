@@ -10,6 +10,7 @@ import {
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Console from "effect/Console";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -27,6 +28,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 
 import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import type * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
 import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
 import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
@@ -561,7 +563,68 @@ const projectRenameCommand = Command.make("rename", {
   ),
 );
 
+const formatProjectList = (
+  projects: ReadonlyArray<ProjectStore.ProjectRow>,
+  options: { readonly json: boolean },
+) => {
+  if (options.json) {
+    return JSON.stringify(
+      projects.map((project) => ({
+        id: project.projectId,
+        title: project.title,
+        workspaceRoot: project.workspaceRoot,
+        archivedAt: project.archivedAt,
+      })),
+      null,
+      2,
+    );
+  }
+  if (projects.length === 0) return "No projects.";
+  return projects
+    .map(
+      (project) =>
+        `${project.title} (${project.projectId})${project.archivedAt === null ? "" : ", archived"}\n  ${project.workspaceRoot}`,
+    )
+    .join("\n");
+};
+
+// Fork: fleet maps its project settings to this host's project ids (patches/settings-cli.md).
+const projectListCommand = Command.make("list", {
+  ...projectLocationFlags,
+  json: Flag.Boolean("json").pipe(
+    Flag.withDescription("Emit JSON instead of human-readable output."),
+    Flag.withDefault(false),
+  ),
+}).pipe(
+  Command.withDescription("List projects, archived ones included."),
+  Command.withHandler(
+    Effect.fn("projectList")(function* (flags) {
+      const config = yield* resolveCliAuthConfig(flags, yield* GlobalFlag.LogLevel, {
+        quietLogs: true,
+      });
+      // Read-only like `t3 feedback list`: no lock, migrations or writes, so a server may start.
+      const projects = (yield* (yield* FileSystem.FileSystem).exists(config.dbPath))
+        ? yield* ProjectStore.ProjectStoreV2.pipe(
+            Effect.flatMap((store) => store.list()),
+            Effect.provide(
+              ProjectStore.layer.pipe(
+                Layer.provide(NodeSqliteClient.layer({ filename: config.dbPath, readonly: true })),
+              ),
+            ),
+            Effect.provideService(References.MinimumLogLevel, "Error"),
+          )
+        : [];
+      yield* Console.log(formatProjectList(projects, { json: flags.json }));
+    }),
+  ),
+);
+
 export const projectCommand = Command.make("project").pipe(
   Command.withDescription("Manage projects."),
-  Command.withSubcommands([projectAddCommand, projectRemoveCommand, projectRenameCommand]),
+  Command.withSubcommands([
+    projectAddCommand,
+    projectRemoveCommand,
+    projectRenameCommand,
+    projectListCommand,
+  ]),
 );
