@@ -179,9 +179,8 @@ around them:
 ## What this does not replace yet
 
 The BuildlinX and Schnau worlds run next to `~/Buildlinx` and the other umbrella projects until
-Hauke switches (decision 5), and nothing has moved to worlds yet. So agent-exec's directory
-projects and isolated workspaces keep callers, and this patch removes none of them. [worldfs](worldfs.md) lists what goes once
-the switch is done.
+Hauke switches (decision 5), and nothing has moved to worlds yet. [worldfs](worldfs.md) lists
+what goes once the switch is done.
 
 ## Removal
 

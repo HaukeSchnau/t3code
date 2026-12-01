@@ -72,12 +72,9 @@ and package in `flake.nix`, and the generated package list in `.calder/flake.ts`
 ## What worlds replace later
 
 Once the BuildlinX and Schnau worlds have replaced `~/Buildlinx` and the other umbrella
-directories (decision 5 keeps both running until then), these fork additions have no remaining
+directories (decision 5 keeps both running until then), this fork addition has no remaining
 caller and should go:
 
-- agent-exec's directory projects: the unionfs-fuse overlay (`nix/agent-exec-unionfs-quiet.patch`),
-  repository discovery with four-at-a-time cloning, and the `agent-workspace-files@` unit. A thread
-  world does the same job per repository, at checkout speed, with nothing to clone.
 - The Librarian's `librarian_read_file` fallback through the forges, since every indexed
   repository is then a readable path ([Librarian](librarian.md)).
 

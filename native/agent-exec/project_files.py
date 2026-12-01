@@ -1,4 +1,5 @@
-"""Lazy directory views with private, independent checkouts at repository boundaries."""
+"""Directory views of the isolated directory workspaces earlier versions created, and the removal of
+any registration's checkout and private state."""
 
 import fcntl
 import json
@@ -16,22 +17,6 @@ DISCOVERY_EXCLUDES = {
     ".git", ".jj", ".t3", ".claude", ".codex", ".direnv", ".devenv",
     ".cache", ".pnpm-store", "node_modules", "__pycache__", ".venv", "venv",
 }
-
-
-def repositories(source):
-    """Find repository boundaries at any depth without walking their contents."""
-    found = []
-    for directory, children, files in os.walk(source, followlinks=False):
-        if ".git" in children or ".git" in files or ".jj" in children:
-            found.append(Path(directory).relative_to(source).as_posix())
-            children[:] = []
-        else:
-            children[:] = sorted(
-                name for name in children
-                if name not in DISCOVERY_EXCLUDES
-                and not Path(directory, name).is_symlink()
-            )
-    return sorted(found)
 
 
 def unit_name(runtime, record):
