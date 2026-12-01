@@ -245,6 +245,24 @@ const exitedAgent = (
   units.set(unit, { activeState: "active", result: "success", controlGroup });
 };
 
+/** A running scope's memory as its cgroup reports it; page cache (file) is left out of `held`. */
+const scopeHolds = (
+  units: Map<string, FakeUnit>,
+  cgroupRoot: string,
+  unit: string,
+  { cap, anon, swap }: { readonly cap: number; readonly anon: number; readonly swap: number },
+) => {
+  const controlGroup = `/${unit}`;
+  NodeFS.mkdirSync(NodePath.join(cgroupRoot, controlGroup), { recursive: true });
+  NodeFS.writeFileSync(NodePath.join(cgroupRoot, controlGroup, "memory.max"), `${cap}\n`);
+  NodeFS.writeFileSync(
+    NodePath.join(cgroupRoot, controlGroup, "memory.stat"),
+    `anon ${anon}\nfile ${8 * GiB}\nkernel 0\n`,
+  );
+  NodeFS.writeFileSync(NodePath.join(cgroupRoot, controlGroup, "memory.swap.current"), `${swap}\n`);
+  units.set(unit, { activeState: "active", result: "success", controlGroup });
+};
+
 const stopsOf = (calls: ReadonlyArray<ReadonlyArray<string>>) =>
   calls.filter(([, verb]) => verb === "stop");
 const launchCodex = (
@@ -587,6 +605,32 @@ describe("AgentScope service", () => {
         expect(caps(agent)).toHaveLength(1);
         expect(caps(terminal)).toEqual(caps(agent));
       }),
+    ),
+  );
+
+  it.effect("reports what a session's scope holds against half its memory cap", () =>
+    withFakeSystemd(({ scope, units, cgroupRoot }) =>
+      Effect.gen(function* () {
+        const claude = yield* scope.wrap({ command: "agent", args: [], name: "c", threadId: "a" });
+        scopeHolds(units, cgroupRoot, unitOf(claude), { cap: 4 * GiB, anon: 2 * GiB, swap: GiB });
+        expect(yield* scope.memory("a")).toEqual({ held: 3 * GiB, recycleAt: 2 * GiB });
+
+        yield* scope.clear("a");
+        expect(yield* scope.memory("a")).toBeUndefined();
+      }),
+    ),
+  );
+
+  it.effect("reports nothing for an app-server several threads share", () =>
+    withFakeSystemd(
+      ({ scope, units, cgroupRoot }) =>
+        Effect.gen(function* () {
+          // Without OOMPolicy on scopes, the app-server gets a capped scope its thread tracks.
+          const codex = yield* launchCodex(scope, "b");
+          scopeHolds(units, cgroupRoot, unitOf(codex), { cap: 4 * GiB, anon: 3 * GiB, swap: 0 });
+          expect(yield* scope.memory("b")).toBeUndefined();
+        }),
+      { oomPolicy: false },
     ),
   );
 

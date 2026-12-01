@@ -1763,6 +1763,177 @@ it.effect("ProviderSessionManagerV2 resumes a thread natively again after its st
   }),
 );
 
+it.effect(
+  "ProviderSessionManagerV2 starts the next turn of a session that outgrew its budget in a fresh process, which resumes it",
+  () =>
+    Effect.gen(function* () {
+      const GiB = 1024 ** 3;
+      const state = yield* Ref.make(emptyState);
+      const eventStreamsEnded = yield* Queue.unbounded<ProviderSessionId>();
+      const scopeMemory = { held: GiB };
+      const agentScope = {
+        ...AgentScope.defaultValue(),
+        memory: () => Effect.sync(() => ({ held: scopeMemory.held, recycleAt: 2 * GiB })),
+      };
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-provider-session-manager-recycle");
+        const providerSessionId = idAllocator.derive.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        const providerThread = makeProviderThread({
+          idAllocator,
+          threadId,
+          providerSessionId,
+          now,
+          nativeThreadId: `native-${threadId}`,
+        });
+        const open = manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+        const runTurn = Effect.fn(function* (
+          runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime,
+          runOrdinal: number,
+        ) {
+          const subscriber = yield* runtime.subscribeEvents!;
+          const terminal = yield* subscriber.events.pipe(
+            Stream.filter((event) => event.type === "turn.terminal"),
+            Stream.runHead,
+            Effect.forkScoped,
+          );
+          const runId = idAllocator.derive.run({ threadId, ordinal: runOrdinal });
+          yield* runtime.startTurn({
+            appThread: (yield* projectionStore.getThreadProjection(threadId)).thread,
+            threadId,
+            runId,
+            runOrdinal,
+            providerTurnOrdinal: runOrdinal,
+            attemptId: idAllocator.derive.runAttempt({ runId, attemptOrdinal: 1 }),
+            rootNodeId: idAllocator.derive.rootNode({ runId }),
+            providerThread,
+            message: {
+              createdBy: "user",
+              creationSource: "web",
+              messageId: yield* idAllocator.allocate.message({ threadId, ordinal: runOrdinal }),
+              text: "turn",
+              attachments: [],
+            },
+            modelSelection,
+            runtimePolicy,
+          });
+          const queue = (yield* Ref.get(state)).eventQueues.get(String(providerSessionId));
+          assert.isDefined(queue);
+          yield* Queue.offer(queue!, {
+            type: "turn.terminal",
+            driver: CODEX_DRIVER,
+            providerThreadId: providerThread.id,
+            providerTurnId: idAllocator.derive.providerTurn({
+              driver: CODEX_DRIVER,
+              nativeTurnId: `native-turn-${runOrdinal}`,
+            }),
+            runOrdinal,
+            status: "completed",
+            failure: null,
+            threadDisposition: "reusable",
+          });
+          yield* Fiber.join(terminal);
+        });
+
+        const first = yield* open;
+        yield* first.resumeThread({ providerThread, threadId, modelSelection, runtimePolicy });
+        // Under half its budget, the session serves the next turn.
+        yield* runTurn(first, 1);
+        assert.strictEqual(yield* open, first);
+        yield* runTurn(first, 2);
+
+        scopeMemory.held = 3 * GiB;
+        const fresh = yield* open;
+        assert.notStrictEqual(fresh, first);
+        assert.equal(yield* Queue.take(eventStreamsEnded), providerSessionId);
+        yield* fresh.resumeThread({ providerThread, threadId, modelSelection, runtimePolicy });
+        const { openCount, resumeCount } = yield* Ref.get(state);
+        assert.deepStrictEqual({ openCount, resumeCount }, { openCount: 2, resumeCount: 2 });
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 60_000,
+            eventStreamsEnded,
+            // One thread per process, as Claude runs.
+            capabilities: {
+              ...CodexCapabilities,
+              sessions: {
+                ...CodexCapabilities.sessions,
+                supportsMultipleProviderThreadsPerSession: false,
+              },
+            },
+          }),
+        ),
+        Effect.provideService(AgentScope, agentScope),
+      );
+    }),
+);
+
+it.effect("ProviderSessionManagerV2 keeps a reused session through a slow memory probe", () =>
+  Effect.gen(function* () {
+    const GiB = 1024 ** 3;
+    const state = yield* Ref.make(emptyState);
+    const probing = yield* Deferred.make<void>();
+    const answer = yield* Deferred.make<void>();
+    const agentScope = {
+      ...AgentScope.defaultValue(),
+      memory: () =>
+        Deferred.succeed(probing, undefined).pipe(
+          Effect.andThen(Deferred.await(answer)),
+          Effect.as({ held: GiB, recycleAt: 2 * GiB }),
+        ),
+    };
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread-provider-session-manager-slow-probe");
+      const providerSessionId = idAllocator.derive.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+      });
+      yield* eventSink.write({
+        events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+      });
+      const open = manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+      const first = yield* open;
+      yield* TestClock.adjust("900 millis");
+      const reopening = yield* open.pipe(Effect.forkChild);
+      yield* Deferred.await(probing);
+      // Past the idle timeout since the first open, but not since the reuse began.
+      yield* TestClock.adjust("500 millis");
+      yield* Deferred.succeed(answer, undefined);
+      assert.strictEqual(yield* Fiber.join(reopening), first);
+      assert.equal((yield* Ref.get(state)).openCount, 1);
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          state,
+          idleTimeoutMs: 1_000,
+          capabilities: {
+            ...CodexCapabilities,
+            sessions: {
+              ...CodexCapabilities.sessions,
+              supportsMultipleProviderThreadsPerSession: false,
+            },
+          },
+        }),
+      ),
+      Effect.provideService(AgentScope, agentScope),
+    );
+  }),
+);
+
 it.effect("ProviderSessionManagerV2 still idles out a session releaseUnlessBusy kept", () =>
   Effect.gen(function* () {
     const state = yield* Ref.make(emptyState);
