@@ -65,6 +65,7 @@ export interface BoardContext {
   readonly homeEnvironmentId: EnvironmentId;
   readonly followUps: ReadonlyArray<FollowUp>;
   readonly layout: FollowUpMapLayout | null;
+  readonly nowMs: number;
   readonly onOpen: (followUp: FollowUp) => void;
 }
 
@@ -636,9 +637,15 @@ export function RowsSection(props: {
   readonly title: string;
   readonly followUps: ReadonlyArray<FollowUp>;
 }) {
+  // A part the section lists on its own shows there, not again under its parent.
+  const listed = new Set(props.followUps.map((followUp) => followUp.id));
   const rows = props.followUps.flatMap((followUp) => [
     { followUp, depth: 0 },
-    ...(hasOpenParts(followUp) ? followUpGroup(props.context.followUps, followUp).members : []),
+    ...(hasOpenParts(followUp)
+      ? followUpGroup(props.context.followUps, followUp, props.context.nowMs).members.filter(
+          (member) => !listed.has(member.followUp.id),
+        )
+      : []),
   ]);
   return (
     <SettingsSection title={props.title}>

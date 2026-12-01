@@ -70,6 +70,7 @@ interface BoardContext {
   readonly homeEnvironmentId: EnvironmentId;
   readonly followUps: ReadonlyArray<FollowUp>;
   readonly layout: FollowUpMapLayout | null;
+  readonly nowMs: number;
   readonly selectedId: string | undefined;
   readonly onSelect: (id: FollowUpId) => void;
 }
@@ -639,20 +640,24 @@ function Rows(props: {
   readonly context: BoardContext;
   readonly followUps: ReadonlyArray<FollowUp>;
 }) {
+  // A part the section lists on its own shows there, not again under its parent.
+  const listed = new Set(props.followUps.map((followUp) => followUp.id));
   return (
     <div className="flex flex-col">
       {props.followUps.map((followUp) => (
         <div key={followUp.id} className="flex flex-col">
           <FollowUpRow context={props.context} followUp={followUp} />
           {hasOpenParts(followUp)
-            ? followUpGroup(props.context.followUps, followUp).members.map((member) => (
-                <FollowUpRow
-                  key={member.followUp.id}
-                  context={props.context}
-                  followUp={member.followUp}
-                  depth={member.depth}
-                />
-              ))
+            ? followUpGroup(props.context.followUps, followUp, props.context.nowMs)
+                .members.filter((member) => !listed.has(member.followUp.id))
+                .map((member) => (
+                  <FollowUpRow
+                    key={member.followUp.id}
+                    context={props.context}
+                    followUp={member.followUp}
+                    depth={member.depth}
+                  />
+                ))
             : null}
         </div>
       ))}
@@ -687,6 +692,7 @@ export function FollowUpBoardView(props: {
     homeEnvironmentId: store.environmentId,
     followUps: store.followUps,
     layout,
+    nowMs,
     selectedId: props.selectedId,
     onSelect: props.onSelect,
   };
@@ -707,7 +713,9 @@ export function FollowUpBoardView(props: {
     );
   }
 
-  const closed = props.showClosed ? groupFollowUps(store.followUps).closed : [];
+  const closed = props.showClosed
+    ? groupFollowUps(store.followUps).closed.filter((followUp) => matches?.(followUp) ?? true)
+    : [];
   const readyCount = board.readyGroups.length + board.ready.length;
   const nothing =
     board.backNow.length +

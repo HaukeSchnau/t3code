@@ -17,8 +17,8 @@ The follow-ups page sorts open follow-ups by who moves them next:
 
 - **Needs you** shows each follow-up only you can move as a card: what it's about in plain words,
   the question with the agent's recommendation, the thread it came from and what it connects to.
-  **Answer** starts a thread with your answer as its first message. **Snooze 30 days** brings it
-  back under **Back now** a month later, and **Drop** closes it.
+  **Answer** starts a thread with your answer as its first message. **Snooze 30 days** moves it
+  under **Later** and brings it back here a month later, and **Drop** closes it.
 - **Ready to start** lists work an agent can do once you start it. A follow-up with parts shows how
   many are done and lists the open ones; **Start a thread** hands one thread all of them. Work
   that waits on something open says what it waits on, and within a priority the work that unblocks
@@ -39,7 +39,8 @@ and how many follow-ups touch each; choose one to see only those.
   done.
 - **Done** and **Drop** close it. **Later** moves its date.
 - A follow-up with a date comes back under **Back now** at the top of the follow-ups page when
-  the date arrives. Follow-ups don't appear in the thread list.
+  the date arrives, and a question comes back to **Needs you**. Follow-ups don't appear in the
+  thread list.
 
 ## Write one yourself
 

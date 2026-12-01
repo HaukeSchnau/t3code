@@ -182,13 +182,11 @@ function HomeFollowUps(props: {
   const layout = snapshot?.map ? layoutFollowUpMap(snapshot.map) : null;
   const followUps = snapshot?.followUps ?? [];
   const shownNode = node !== null && layout?.byId.has(node) ? node : null;
-  const board = buildFollowUpBoard(
-    followUps,
-    nowMs,
+  const matches =
     layout === null || shownNode === null
       ? undefined
-      : (followUp) => followUpTouchesNode(layout, followUp, shownNode),
-  );
+      : (followUp: FollowUp) => followUpTouchesNode(layout, followUp, shownNode);
+  const board = buildFollowUpBoard(followUps, nowMs, matches);
   const owed = followUps.filter(
     (followUp) => !isFollowUpClosed(followUp) && followUp.lane !== "idea",
   );
@@ -196,9 +194,12 @@ function HomeFollowUps(props: {
     homeEnvironmentId: props.home.environmentId,
     followUps,
     layout,
+    nowMs,
     onOpen: props.onOpen,
   };
-  const closed = props.showClosed ? groupFollowUps(followUps).closed : [];
+  const closed = props.showClosed
+    ? groupFollowUps(followUps).closed.filter((followUp) => matches?.(followUp) ?? true)
+    : [];
   const readyCount = board.readyGroups.length + board.ready.length;
   const counted = (title: string, count: number) => `${title} ${count}`;
   const nothing =

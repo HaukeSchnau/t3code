@@ -52,7 +52,7 @@ const ids = (followUps: ReadonlyArray<FollowUp>) => followUps.map((f) => f.id as
 
 describe("buildFollowUpBoard", () => {
   it("keeps parts inside their parent but brings up a question for the user", () => {
-    const parent = followUp("parent", { childCounts: { open: 2, total: 3 } });
+    const parent = followUp("parent", { childCounts: { open: 4, total: 5 } });
     const part = followUp("part", { parentId: parent.id });
     const question = followUp("question", { parentId: parent.id, lane: "you" });
     const board = buildFollowUpBoard(
@@ -60,29 +60,45 @@ describe("buildFollowUpBoard", () => {
         parent,
         part,
         question,
+        // Moved to later and owed to nobody: both leave the parent's thread.
+        followUp("snoozed-part", {
+          parentId: parent.id,
+          lane: "you",
+          dueAt: "2026-12-20T09:00:00.000Z",
+        }),
+        followUp("idea-part", { parentId: parent.id, lane: "idea" }),
+        // Started anyway: it is work now and stays with its parent.
+        followUp("started-idea-part", { parentId: parent.id, lane: "idea", status: "picked_up" }),
         followUp("loose"),
         followUp("unsorted", { lane: null }),
         followUp("check", { lane: "check", condition: "once the M1 is back" }),
         followUp("idea", { lane: "idea" }),
         followUp("snoozed", { lane: "you", dueAt: "2026-12-31T09:00:00.000Z" }),
-        followUp("back", { lane: "you", returnedAt: "2026-12-01T08:00:00.000Z" }),
+        followUp("back", { lane: "check", returnedAt: "2026-12-01T08:00:00.000Z" }),
+        // A question that came back keeps its card.
+        followUp("back-question", {
+          lane: "you",
+          dueAt: "2026-12-01T07:00:00.000Z",
+          returnedAt: "2026-12-01T08:00:00.000Z",
+        }),
         followUp("started", { status: "picked_up" }),
         followUp("closed", { status: "done" }),
       ],
       NOW,
     );
-    expect(ids(board.needsYou)).toEqual(["question"]);
+    expect(ids(board.needsYou)).toEqual(["question", "back-question"]);
     expect(board.readyGroups.map((group) => group.parent.id as string)).toEqual(["parent"]);
     expect(board.readyGroups[0]!.members.map((m) => m.followUp.id as string)).toEqual([
       "part",
       "question",
+      "started-idea-part",
     ]);
-    expect([board.readyGroups[0]!.done, board.readyGroups[0]!.total]).toEqual([1, 3]);
+    expect([board.readyGroups[0]!.done, board.readyGroups[0]!.total]).toEqual([1, 5]);
     expect(ids(board.ready)).toEqual(["loose"]);
     expect(ids(board.unsorted)).toEqual(["unsorted"]);
     expect(ids(board.checks)).toEqual(["check"]);
-    expect(ids(board.ideas)).toEqual(["idea"]);
-    expect(ids(board.later)).toEqual(["snoozed"]);
+    expect(ids(board.ideas).sort()).toEqual(["idea", "idea-part"]);
+    expect(ids(board.later)).toEqual(["snoozed-part", "snoozed"]);
     expect(ids(board.backNow)).toEqual(["back"]);
     expect(ids(board.pickedUp)).toEqual(["started"]);
   });
@@ -117,6 +133,34 @@ describe("buildFollowUpBoard", () => {
     ]);
   });
 
+  it("places the parts of a question by their own lane, since its card shows no parts", () => {
+    const question = followUp("question", { lane: "you", childCounts: { open: 1, total: 1 } });
+    const board = buildFollowUpBoard([question, followUp("part", { parentId: question.id })], NOW);
+    expect(ids(board.needsYou)).toEqual(["question"]);
+    expect(ids(board.ready)).toEqual(["part"]);
+  });
+
+  it("puts a group that can start before one whose every part waits", () => {
+    const waiting = followUp("waiting", { childCounts: { open: 1, total: 1 } });
+    const startable = followUp("startable", {
+      childCounts: { open: 1, total: 1 },
+      createdAt: "2026-11-01T09:00:00.000Z",
+    });
+    const board = buildFollowUpBoard(
+      [
+        waiting,
+        followUp("waiting-part", { parentId: waiting.id, blocked: true }),
+        startable,
+        followUp("startable-part", { parentId: startable.id }),
+      ],
+      NOW,
+    );
+    expect(board.readyGroups.map((group) => group.parent.id as string)).toEqual([
+      "startable",
+      "waiting",
+    ]);
+  });
+
   it("keeps the follow-ups a filter matches, and the parents of matching parts", () => {
     const parent = followUp("parent", { childCounts: { open: 1, total: 1 } });
     const board = buildFollowUpBoard(
@@ -130,6 +174,21 @@ describe("buildFollowUpBoard", () => {
     );
     expect(board.readyGroups.map((group) => group.parent.id as string)).toEqual(["parent"]);
     expect(ids(board.ready)).toEqual([]);
+    // A part moved to later shows under Later and no longer brings its parent along.
+    const laterBoard = buildFollowUpBoard(
+      [
+        parent,
+        followUp("part", {
+          parentId: parent.id,
+          touches: ["postgres"],
+          dueAt: "2026-12-20T09:00:00.000Z",
+        }),
+      ],
+      NOW,
+      (candidate) => candidate.touches.includes("postgres"),
+    );
+    expect(laterBoard.readyGroups).toEqual([]);
+    expect(ids(laterBoard.later)).toEqual(["part"]);
   });
 });
 
@@ -219,7 +278,7 @@ describe("seed messages", () => {
     );
   });
 
-  it("briefs one thread on a parent and each open part, under its own parent", () => {
+  it("briefs one thread on a parent and each open part", () => {
     const parent = followUp("fu-p", { title: "Move backups off the NAS" });
     const message = followUpGroupSeedMessage(
       parent,
@@ -228,6 +287,7 @@ describe("seed messages", () => {
         {
           followUp: followUp("fu-b", {
             title: "Point restic at it",
+            parentId: FollowUpId.make("fu-a"),
             dependsOn: [FollowUpId.make("fu-a")],
           }),
           depth: 2,
@@ -237,8 +297,27 @@ describe("seed messages", () => {
     );
     expect(message).toContain("- [Order storage](t3-follow-up://env:home/fu-a): Order a box.");
     expect(message).toContain(
-      "  - [Point restic at it](t3-follow-up://env:home/fu-b) (waits on fu-a)",
+      "- [Point restic at it](t3-follow-up://env:home/fu-b) (waits on fu-a)",
     );
     expect(message).toContain("fu-p last");
+    expect(
+      followUpGroupSeedMessage(
+        parent,
+        [{ followUp: followUp("fu-c", { title: "Taken", status: "picked_up" }), depth: 1 }],
+        home,
+      ),
+    ).not.toContain("Taken");
+    // A part under a left-out part is still listed.
+    const taken = followUp("fu-t", { title: "Taken", status: "picked_up" });
+    expect(
+      followUpGroupSeedMessage(
+        parent,
+        [
+          { followUp: taken, depth: 1 },
+          { followUp: followUp("fu-u", { title: "Under taken", parentId: taken.id }), depth: 2 },
+        ],
+        home,
+      ),
+    ).toContain("\n- [Under taken]");
   });
 });

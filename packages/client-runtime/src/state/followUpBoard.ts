@@ -63,10 +63,23 @@ const priorityRank = (priority: FollowUpPriority | null) =>
 interface Index {
   readonly byId: ReadonlyMap<FollowUpId, FollowUp>;
   readonly children: ReadonlyMap<FollowUpId, ReadonlyArray<FollowUp>>;
+  readonly nowMs: number;
 }
 
+/** Moved to a later date and not back yet. */
+const isLater = (followUp: FollowUp, nowMs: number) =>
+  followUp.status === "open" &&
+  followUp.dueAt !== null &&
+  followUp.returnedAt === null &&
+  Date.parse(followUp.dueAt) > nowMs;
+
+/** Parts a parent's thread doesn't take on: ideas, owed to nobody, and parts moved to later. */
+const isHeldOut = (followUp: FollowUp, nowMs: number) =>
+  (followUp.lane === "idea" && followUp.status === "open") ||
+  (followUp.lane !== "check" && isLater(followUp, nowMs));
+
 /** Open and picked-up follow-ups, so closed ones never order or group the board. */
-function indexActive(followUps: ReadonlyArray<FollowUp>): Index {
+function indexActive(followUps: ReadonlyArray<FollowUp>, nowMs: number): Index {
   const byId = new Map<FollowUpId, FollowUp>();
   for (const followUp of followUps) {
     if (!isFollowUpClosed(followUp)) byId.set(followUp.id, followUp);
@@ -76,16 +89,16 @@ function indexActive(followUps: ReadonlyArray<FollowUp>): Index {
     if (followUp.parentId === null || !byId.has(followUp.parentId)) continue;
     children.set(followUp.parentId, [...(children.get(followUp.parentId) ?? []), followUp]);
   }
-  return { byId, children };
+  return { byId, children, nowMs };
 }
 
-/** The ids of a follow-up's open parts at any depth, unordered. */
+/** The ids of a follow-up's open parts at any depth, unordered, without held-out ones. */
 function subtreeIds(index: Index, id: FollowUpId): ReadonlySet<FollowUpId> {
   const ids = new Set<FollowUpId>();
   const stack = [id];
   for (let current = stack.pop(); current !== undefined; current = stack.pop()) {
     for (const child of index.children.get(current) ?? []) {
-      if (ids.has(child.id) || child.id === id) continue;
+      if (ids.has(child.id) || child.id === id || isHeldOut(child, index.nowMs)) continue;
       ids.add(child.id);
       stack.push(child.id);
     }
@@ -97,7 +110,7 @@ function descendants(index: Index, id: FollowUpId): ReadonlyArray<FollowUpGroupM
   const seen = new Set<FollowUpId>([id]);
   const walk = (parentId: FollowUpId, depth: number): ReadonlyArray<FollowUpGroupMember> =>
     [...(index.children.get(parentId) ?? [])].sort(compareWork(index)).flatMap((followUp) => {
-      if (seen.has(followUp.id)) return [];
+      if (seen.has(followUp.id) || isHeldOut(followUp, index.nowMs)) return [];
       seen.add(followUp.id);
       return [{ followUp, depth }, ...walk(followUp.id, depth + 1)];
     });
@@ -162,38 +175,69 @@ function groupOf(index: Index, parent: FollowUp): FollowUpGroup {
 }
 
 /** A parent and its open parts, for any follow-up the board shows with parts. */
-export function followUpGroup(followUps: ReadonlyArray<FollowUp>, parent: FollowUp): FollowUpGroup {
-  return groupOf(indexActive(followUps), parent);
+export function followUpGroup(
+  followUps: ReadonlyArray<FollowUp>,
+  parent: FollowUp,
+  nowMs: number,
+): FollowUpGroup {
+  return groupOf(indexActive(followUps, nowMs), parent);
+}
+
+/** Like work, but a group waits while the parent or every part Start would claim waits. */
+function compareGroups(index: Index) {
+  const order = compareWork(index);
+  const blocked = (group: FollowUpGroup) => {
+    const claimable = group.members.filter((member) => member.followUp.status === "open");
+    return (
+      group.parent.blocked ||
+      (claimable.length > 0 && claimable.every((member) => member.followUp.blocked))
+    );
+  };
+  return (left: FollowUpGroup, right: FollowUpGroup) =>
+    priorityRank(left.parent.priority) - priorityRank(right.parent.priority) ||
+    Number(blocked(left)) - Number(blocked(right)) ||
+    right.unblocks - left.unblocks ||
+    order(left.parent, right.parent);
 }
 
 /**
- * Sorts open follow-ups into the board. Parts of a shown parent stay inside it, except those that
- * came back or need the user. `matches` keeps a follow-up, or a parent any of whose parts it keeps.
+ * Sorts open follow-ups into the board. Parts of a shown parent stay inside it, except questions
+ * for the user, which also get their card, and ideas and parts moved to later, which leave it.
+ * `matches` keeps a follow-up, or a parent any of whose parts it keeps.
  */
 export function buildFollowUpBoard(
   followUps: ReadonlyArray<FollowUp>,
   nowMs: number,
   matches: (followUp: FollowUp) => boolean = () => true,
 ): FollowUpBoard {
-  const index = indexActive(followUps);
+  const index = indexActive(followUps, nowMs);
   const order = compareWork(index);
   const active = [...index.byId.values()];
-  const isPart = (followUp: FollowUp) =>
-    followUp.parentId !== null && index.byId.has(followUp.parentId);
-  const later = (followUp: FollowUp) =>
-    followUp.dueAt !== null && Date.parse(followUp.dueAt) > nowMs;
+  // A question's card shows no parts, so the parts of one in Needs you take their own place.
+  const isPart = (followUp: FollowUp) => {
+    const parent = followUp.parentId === null ? undefined : index.byId.get(followUp.parentId);
+    return (
+      parent !== undefined &&
+      !(parent.status === "open" && parent.lane === "you" && !isLater(parent, nowMs))
+    );
+  };
   const shown = (followUp: FollowUp) =>
     matches(followUp) ||
     [...subtreeIds(index, followUp.id)].some((id) => matches(index.byId.get(id)!));
 
+  // A question that came back keeps its card, so it can still be answered.
   const backNow = active
-    .filter((f) => f.status === "open" && f.returnedAt !== null && matches(f))
-    .sort(newestFirst((f) => f.returnedAt));
-  const needsYou = active
     .filter(
       (f) =>
-        f.status === "open" && f.lane === "you" && f.returnedAt === null && !later(f) && shown(f),
+        f.status === "open" &&
+        f.returnedAt !== null &&
+        f.lane !== "you" &&
+        f.lane !== "idea" &&
+        matches(f),
     )
+    .sort(newestFirst((f) => f.returnedAt));
+  const needsYou = active
+    .filter((f) => f.status === "open" && f.lane === "you" && !isLater(f, nowMs) && shown(f))
     .sort(order);
 
   const readyGroups: Array<FollowUpGroup> = [];
@@ -204,12 +248,14 @@ export function buildFollowUpBoard(
   const checks: Array<FollowUp> = [];
   const ideas: Array<FollowUp> = [];
   for (const followUp of active) {
-    if (isPart(followUp) || !shown(followUp)) continue;
-    if (followUp.status === "picked_up") pickedUp.push(followUp);
+    if (!shown(followUp)) continue;
+    // Held-out parts leave their parent, so they show here at any depth.
+    if (followUp.status === "open" && followUp.lane === "idea") ideas.push(followUp);
+    else if (followUp.lane !== "check" && isLater(followUp, nowMs)) laterList.push(followUp);
+    else if (isPart(followUp)) continue;
+    else if (followUp.status === "picked_up") pickedUp.push(followUp);
     else if (followUp.returnedAt !== null) continue;
     else if (followUp.lane === "check") checks.push(followUp);
-    else if (followUp.lane === "idea") ideas.push(followUp);
-    else if (later(followUp)) laterList.push(followUp);
     else if (followUp.lane === "you") continue;
     else if (followUp.lane === null) unsorted.push(followUp);
     else if (index.children.has(followUp.id)) readyGroups.push(groupOf(index, followUp));
@@ -219,7 +265,7 @@ export function buildFollowUpBoard(
   return {
     backNow,
     needsYou,
-    readyGroups: readyGroups.sort((left, right) => order(left.parent, right.parent)),
+    readyGroups: readyGroups.sort(compareGroups(index)),
     ready: ready.sort(order),
     unsorted: unsorted.sort(order),
     pickedUp: pickedUp.sort(newestFirst((f) => f.updatedAt)),

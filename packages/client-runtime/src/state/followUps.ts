@@ -213,18 +213,20 @@ export function followUpGroupSeedMessage(
       { environmentId: homeEnvironmentId, followUpId: followUp.id },
       followUp.title,
     );
+  // Parts another thread already picked up stay with that thread.
+  const claimed = parts.filter(({ followUp }) => followUp.status === "open");
   const lines = [
     `Pick up follow-up ${linkOf(parent)} and its open parts.`,
     ...followUpContext(parent),
   ];
-  if (parts.length > 0) {
+  if (claimed.length > 0) {
     lines.push("", "Its open parts:");
-    for (const { followUp, depth } of parts) {
+    for (const { followUp } of claimed) {
       const explained = followUp.next ?? followUp.summary;
       const waitsOn =
         followUp.dependsOn.length > 0 ? ` (waits on ${followUp.dependsOn.join(", ")})` : "";
       lines.push(
-        `${"  ".repeat(depth - 1)}- ${linkOf(followUp)}${waitsOn}${
+        `- ${linkOf(followUp)}${waitsOn}${
           explained === null || explained.trim() === "" ? "" : `: ${explained.trim()}`
         }`,
       );
