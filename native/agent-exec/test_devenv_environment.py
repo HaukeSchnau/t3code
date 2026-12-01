@@ -14,6 +14,7 @@ import time
 import unittest
 from unittest.mock import patch
 
+import agent_exec
 import devenv_environment
 import project_files
 import workspaces
@@ -294,6 +295,42 @@ class DevenvEnvironmentTests(unittest.TestCase):
         self.assertEqual(result.stderr, "hook-noise\n")
         self.assertEqual(env["HOME"], os.environ["HOME"])
         self.assertNotIn("REMOVED_VALUE", env)
+
+    def test_claude_env_file_restores_the_path_its_shell_snapshot_replaced(self):
+        (self.root / "devenv.nix").touch()
+        project_bin = self.root / "project-bin"
+        bash = shutil.which("bash")
+        claude_env = self.root / "claude-env.sh"
+        claude_env.write_text(agent_exec.CLAUDE_ENV)
+        # Claude's Bash tool: source the snapshot, which exports Claude's own PATH, then CLAUDE_ENV_FILE.
+        claude_command = 'activated=$PATH; export PATH=/claude/bin; . "$1"; printf "%s|%s" "$activated" "$PATH"'
+        shared = self.root / "shared"
+        settings = {"AGENT_EXEC_ROOT": str(self.root), "AGENT_EXEC_TOOL_CACHE": str(self.root / "cache"),
+                    "AGENT_EXEC_BASE_PATH": "/base/bin", "AGENT_EXEC_REAL_BASH": bash,
+                    "AGENT_EXEC_ENVIRONMENT_PATH": "/base/bin", "PATH": "/claude/bin:/base/bin",
+                    "AGENT_EXEC_SHARED_TOOL_CACHE": str(shared)}
+        # The project's shell hook adds to PATH after activation built it.
+        variables = {"PATH": {"type": "exported", "value": str(project_bin)},
+                     "shellHook": {"type": "exported", "value": "export PATH=/hook/bin:$PATH"}}
+        (shared / "flake-key").mkdir(parents=True)
+        (shared / "flake-key/environment.json").write_text(json.dumps({"variables": variables}))
+        for backend in ["devenv", "flake", "baseline"]:
+            with self.subTest(backend), patch.dict(os.environ, settings, clear=True), \
+                    patch.object(Path, "cwd", return_value=self.root), \
+                    patch.object(devenv_environment, "definition", return_value=(self.root, backend)), \
+                    patch.object(devenv_environment, "evaluate", return_value=({"variables": variables}, {})), \
+                    patch.object(workspaces.tool_environments, "snapshot_untracked_files"), \
+                    patch.object(workspaces.tool_environments, "tracked_fingerprint", return_value="flake-key"), \
+                    patch.object(workspaces.os, "execvpe") as execute:
+                workspaces.activate([bash, "-c", claude_command, "claude", str(claude_env)])
+                _, argv, env = execute.call_args.args
+                # Bash reads the system bashrc when its stdin is a socket, as it can be under a test runner.
+                result = subprocess.run(argv, env=env, cwd=self.root, capture_output=True, text=True,
+                                        stdin=subprocess.DEVNULL)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                activated, restored = result.stdout.split("|")
+                self.assertEqual(restored, activated)
+                self.assertEqual("/hook/bin" in restored.split(":"), backend != "baseline")
 
     def test_plain_directory_cache_is_masked_but_private_state_is_retained(self):
         source, upper = self.root / "source", self.root / "upper"

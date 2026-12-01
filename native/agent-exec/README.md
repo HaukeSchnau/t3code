@@ -78,6 +78,11 @@ as Vite+ does for cached tasks. `/bin/sh` and `/bin/bash` are compiled
 wrappers that re-enter `agent-exec activate`, because tools that follow a
 `#!/bin/sh` line themselves, such as Vite+'s file tracking for cached tasks,
 refuse an interpreter that is a script. Existing processes retain their environment.
+Claude's Bash tool sources a shell snapshot after `/bin/bash` activated the
+project, and the snapshot exports the PATH Claude itself started with. Claude
+runs `CLAUDE_ENV_FILE` after the snapshot, so the launcher points it at a file
+that restores the PATH the activation chose (`AGENT_EXEC_PATH`). Codex runs its
+snapshot before it starts `/bin/bash`, so its commands activate last anyway.
 
 For devenv, commit `devenv.nix`, `devenv.yaml`, and `devenv.lock`. The runtime pins
 CLI 2.3.1 and runs `tasks run devenv:enterShell --mode all` followed by
