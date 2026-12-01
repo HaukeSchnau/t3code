@@ -10,10 +10,11 @@ search.
 
 ## Behavior
 
-- **Infra owns the index.** `~/infra` runs one `zoekt-webserver -rpc` per world and sets
-  `T3CODE_LIBRARIAN_WORLDS` on each host to a JSON array of `{world, url}`. T3 only calls zoekt's
-  `/api/search` and `/api/list`. Without the variable, or with an invalid one (logged as a warning),
-  the server does not register the tools, so agents elsewhere never see them.
+- **Infra owns the index.** Fleet runs one `zoekt-webserver -rpc` per world and writes its URL into
+  that world's `librarianUrl` in the `worlds` setting ([Worlds](worlds.md)). T3 only calls zoekt's
+  `/api/search` and `/api/list`, and reads the URLs on every call. `/mcp` lists the tools only while
+  some world has a `librarianUrl` (`hiddenWithoutLibrarian`), so agents elsewhere never see them,
+  and a settings change shows or hides them without a restart.
 - **Repository names are forge paths** without scheme, such as `git.schnau.dev/schnau/t3code`, set
   by infra with `zoekt.name`. Output paths are `<repo>/<path>`; `librarian_read_file` takes that
   string back and finds the repository by the longest indexed name that prefixes it.
@@ -42,8 +43,10 @@ search.
 ## Upstream touch points
 
 - `apps/server/src/librarian/` is fork-only.
-- `apps/server/src/mcp/toolkits/librarian/` and one conditional registration in
-  `McpHttpServer.layerTools`; `server.ts` provides `Librarian.layer`.
+- `apps/server/src/mcp/toolkits/librarian/` and its registration in `McpHttpServer.layerTools`, the
+  `librarian` flag `McpHttpServer` reads per request, and `hiddenWithoutLibrarian` in
+  `McpInvocationContext.ts`; `server.ts` provides `Librarian.layer`.
+- contracts: `librarianUrl` on `WorldSettings`.
 - `AgentContextBudget.test.ts` measures the tools as a configured host sees them, so
   `agentContextBudget.json` includes them.
 - `evals/mcp-tool-use` lists the toolkit and has `cases/librarian.ndjson`.
