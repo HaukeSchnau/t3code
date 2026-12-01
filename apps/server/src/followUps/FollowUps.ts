@@ -710,8 +710,21 @@ const make = Effect.gen(function* () {
     if (sameList(dependsOn, before?.dependsOn ?? [])) return;
     for (const dependency of dependsOn) {
       if (dependency === id) return yield* fail("A follow-up cannot wait on itself.");
-      if (!graph.byId.has(dependency)) {
+      let target = graph.byId.get(dependency);
+      if (target === undefined) {
         return yield* fail(`There is no follow-up ${dependency} to wait on.`);
+      }
+      // A merged duplicate is closed, so waiting on it would never block; its work lives on.
+      for (
+        const seen = new Set<FollowUpId>();
+        target.status === "merged" && !seen.has(target.id);
+      ) {
+        seen.add(target.id);
+        target =
+          (target.merged_into === null ? undefined : graph.byId.get(target.merged_into)) ?? target;
+      }
+      if (target.id !== dependency) {
+        return yield* fail(`${dependency} is merged into another follow-up. Wait on ${target.id}.`);
       }
     }
     const cycle = dependencyCycle(graph, id, dependsOn);
@@ -749,7 +762,7 @@ const make = Effect.gen(function* () {
     }
     if (
       nextStep != null &&
-      (nextStep.length > FOLLOW_UP_NEXT_MAX_LENGTH || /[\r\n]/.test(nextStep))
+      (nextStep.length > FOLLOW_UP_NEXT_MAX_LENGTH || /[\r\n\u2028\u2029]/.test(nextStep))
     ) {
       return yield* fail(
         `\`next\` is one line of at most ${FOLLOW_UP_NEXT_MAX_LENGTH} characters. Put the rest in \`body\`.`,
