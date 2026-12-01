@@ -4,6 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   buildFollowUpBoard,
   countFollowUpsByNode,
+  countOpenDescendants,
   followUpAges,
   followUpTouchesNode,
   layoutFollowUpMap,
@@ -138,6 +139,30 @@ describe("buildFollowUpBoard", () => {
     const board = buildFollowUpBoard([question, followUp("part", { parentId: question.id })], NOW);
     expect(ids(board.needsYou)).toEqual(["question"]);
     expect(ids(board.ready)).toEqual(["part"]);
+  });
+
+  it("keeps a returned parent under a filter that matches one of its parts", () => {
+    const parent = followUp("parent", {
+      returnedAt: "2026-12-01T08:00:00.000Z",
+      childCounts: { open: 1, total: 1 },
+    });
+    const board = buildFollowUpBoard(
+      [parent, followUp("part", { parentId: parent.id, touches: ["postgres"] })],
+      NOW,
+      (candidate) => candidate.touches.includes("postgres"),
+    );
+    expect(ids(board.backNow)).toEqual(["parent"]);
+  });
+
+  it("counts the open parts a cascade closes, at any depth", () => {
+    const parent = followUp("parent", { lane: "you", childCounts: { open: 1, total: 1 } });
+    const part = followUp("part", { parentId: parent.id, childCounts: { open: 1, total: 1 } });
+    expect(
+      countOpenDescendants(
+        [parent, part, followUp("grandchild", { parentId: part.id, lane: "idea" })],
+        parent,
+      ),
+    ).toBe(2);
   });
 
   it("gives a part under an idea part its own place", () => {
@@ -318,6 +343,14 @@ describe("seed messages", () => {
         home,
       ),
     ).not.toContain("Taken");
+    // Questions stay with the user, so the brief leaves them out.
+    expect(
+      followUpGroupSeedMessage(
+        parent,
+        [{ followUp: followUp("fu-q", { title: "Which box?", lane: "you" }), depth: 1 }],
+        home,
+      ),
+    ).not.toContain("Which box?");
     // A part under a left-out part is still listed.
     const taken = followUp("fu-t", { title: "Taken", status: "picked_up" });
     expect(

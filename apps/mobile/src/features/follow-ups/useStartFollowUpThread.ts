@@ -2,6 +2,7 @@ import type { FollowUpGroupMember } from "@t3tools/client-runtime/state/follow-u
 import {
   followUpGroupSeedMessage,
   followUpSeedMessage,
+  isClaimablePart,
 } from "@t3tools/client-runtime/state/follow-ups";
 import {
   isAtomCommandInterrupted,
@@ -119,7 +120,7 @@ export function useStartFollowUpThread(input: {
       pickUp(input.followUp.id),
       Promise.all(
         (seed.parts ?? []).flatMap((part) =>
-          part.followUp.status === "open" ? [pickUp(part.followUp.id)] : [],
+          isClaimablePart(part.followUp) ? [pickUp(part.followUp.id)] : [],
         ),
       ),
     ]);
