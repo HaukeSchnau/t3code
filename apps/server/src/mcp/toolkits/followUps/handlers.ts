@@ -1,9 +1,9 @@
 import {
   type EnvironmentId,
+  type FollowUp,
   type FollowUpActor,
   type FollowUpError,
   type FollowUpOrigin,
-  type FollowUpSaveInput,
   OrchestratorMcpFailure,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -18,11 +18,11 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import {
   type FollowUpFromThread,
+  type FollowUpRow,
   type FollowUpSaveResult,
   FollowUpSaveTool,
   FollowUpsTool,
   FollowUpsToolkit,
-  type LinkedFollowUp,
 } from "./tools.ts";
 
 const toFailure = (error: FollowUpError) =>
@@ -53,7 +53,16 @@ const forward = Effect.fn("FollowUpTools.forward")(function* <T extends Tool.Any
  */
 const linkedTo =
   (scope: McpInvocationContext.McpInvocationScope, home: EnvironmentId) =>
-  ({ link: _forwarded, ...followUp }: typeof LinkedFollowUp.Type): typeof LinkedFollowUp.Type => {
+  <
+    T extends {
+      readonly id: FollowUp["id"];
+      readonly title: string;
+      readonly link?: string | undefined;
+    },
+  >({
+    link: _forwarded,
+    ...followUp
+  }: T): Omit<T, "link"> & { readonly link?: string } => {
     const link = McpInvocationContext.followUpLinkFor(
       scope,
       { environmentId: home, followUpId: followUp.id },
@@ -92,8 +101,26 @@ const callingThread = Effect.gen(function* () {
   };
 });
 
+/** The long parts stay out of a search row unless the agent asks for whole rows. */
+const shorten = ({
+  body: _body,
+  fields: _fields,
+  sightings,
+  ...row
+}: typeof FollowUpRow.Type): typeof FollowUpRow.Type => ({
+  ...row,
+  sightingCount: row.sightingCount ?? sightings?.length ?? 0,
+  lastSighting: row.lastSighting ?? sightings?.at(-1) ?? null,
+});
+
+const rowOf = (followUp: FollowUp): typeof FollowUpRow.Type => ({
+  ...followUp,
+  sightingCount: followUp.sightings.length,
+  lastSighting: followUp.sightings.at(-1) ?? null,
+});
+
 const originOf = (
-  from: typeof FollowUpFromThread.Type,
+  from: Omit<typeof FollowUpFromThread.Type, "title">,
   here: EnvironmentId,
   threadTitle: string | null,
 ): FollowUpOrigin => ({
@@ -133,15 +160,17 @@ const save = Effect.fn("FollowUpTools.save")(function* (params: SaveParams) {
     // ignores origin, so it carries the caller, who acts and may pick the follow-up up.
     const scope = yield* McpInvocationContext.McpInvocationContext;
     const named = params.id === undefined ? params.fromThread : undefined;
-    if (
-      named !== undefined &&
-      (named.environmentId ?? scope.environmentId) === scope.environmentId
-    ) {
-      yield* titleOf(named.threadId);
-    }
+    const namedTitle =
+      named !== undefined && (named.environmentId ?? scope.environmentId) === scope.environmentId
+        ? yield* titleOf(named.threadId)
+        : null;
     const fromThread =
       named !== undefined
-        ? { ...named, environmentId: named.environmentId ?? scope.environmentId }
+        ? {
+            ...named,
+            environmentId: named.environmentId ?? scope.environmentId,
+            ...(namedTitle === null ? {} : { title: namedTitle }),
+          }
         : caller === undefined
           ? params.fromThread === undefined
             ? undefined
@@ -153,6 +182,7 @@ const save = Effect.fn("FollowUpTools.save")(function* (params: SaveParams) {
               threadId: caller.threadId,
               environmentId: caller.environmentId,
               ...(caller.messageId === undefined ? {} : { messageId: caller.messageId }),
+              ...(caller.title === null ? {} : { title: caller.title }),
             };
     return yield* forward(FollowUpSaveTool, home, {
       ...params,
@@ -167,7 +197,11 @@ const save = Effect.fn("FollowUpTools.save")(function* (params: SaveParams) {
     from !== undefined && (from.environmentId ?? scope.environmentId) === scope.environmentId;
   const origin: FollowUpOrigin | undefined =
     from !== undefined
-      ? originOf(from, scope.environmentId, fromHere ? yield* titleOf(from.threadId) : null)
+      ? originOf(
+          from,
+          scope.environmentId,
+          fromHere ? yield* titleOf(from.threadId) : (from.title ?? null),
+        )
       : caller === undefined
         ? undefined
         : originOf(caller, scope.environmentId, caller.title);
@@ -198,7 +232,7 @@ const save = Effect.fn("FollowUpTools.save")(function* (params: SaveParams) {
       message: "Only an agent in a thread can pick up a follow-up.",
     });
   }
-  const input: FollowUpSaveInput = {
+  const input: FollowUps.FollowUpSaveRequest = {
     ...(params.id === undefined ? {} : { id: params.id }),
     ...(params.title === undefined ? {} : { title: params.title }),
     ...(params.body === undefined ? {} : { body: params.body }),
@@ -214,6 +248,26 @@ const save = Effect.fn("FollowUpTools.save")(function* (params: SaveParams) {
     ...(params.type === undefined ? {} : { type: params.type }),
     ...(params.fields === undefined ? {} : { fields: params.fields }),
     ...(params.result === undefined ? {} : { result: params.result }),
+    ...(params.lane === undefined ? {} : { lane: params.lane }),
+    ...(params.summary === undefined ? {} : { summary: params.summary }),
+    ...(params.next === undefined ? {} : { next: params.next }),
+    ...(params.touches === undefined ? {} : { touches: params.touches }),
+    ...(params.parentId === undefined ? {} : { parentId: params.parentId }),
+    ...(params.dependsOn === undefined ? {} : { dependsOn: params.dependsOn }),
+    ...(params.priority === undefined ? {} : { priority: params.priority }),
+    ...(params.cascade === undefined ? {} : { cascade: params.cascade }),
+    ...(params.seenAgain === undefined
+      ? {}
+      : {
+          seenAgain: {
+            note: params.seenAgain,
+            // The thread that ran into it; a forwarded call carries its caller as `fromThread`.
+            origin:
+              caller === undefined
+                ? (origin ?? null)
+                : originOf(caller, scope.environmentId, caller.title),
+          },
+        }),
     ...(params.status === "picked_up" && actingThread !== null
       ? { pickedUpThread: actingThread }
       : {}),
@@ -235,9 +289,13 @@ const search = Effect.fn("FollowUpTools.search")(function* (
 ) {
   const scope = yield* McpInvocationContext.McpInvocationContext;
   const home = yield* remoteHome;
+  const whole = params.ids !== undefined || params.full === true;
   if (home !== undefined) {
     const result = yield* forward(FollowUpsTool, home, params);
-    return { ...result, followUps: result.followUps.map(linkedTo(scope, home)) };
+    return {
+      ...result,
+      followUps: result.followUps.map((row) => linkedTo(scope, home)(whole ? row : shorten(row))),
+    };
   }
   const followUps = yield* FollowUps.FollowUps;
   const matches = yield* followUps
@@ -247,13 +305,23 @@ const search = Effect.fn("FollowUpTools.search")(function* (
       statuses: params.status,
       tags: params.tags,
       type: params.type,
+      lanes: params.lane,
+      priorities: params.priority,
+      parentId: params.parentId,
+      blocked: params.blocked,
       limit: params.limit,
     })
     .pipe(Effect.mapError(toFailure));
   const types = yield* followUps.types.pipe(Effect.mapError(toFailure));
+  // Peers get whole rows and shorten them for their agent; peers from before short rows need them.
+  const wholeRows = whole || scope.client?.linked === true;
   return {
-    followUps: matches.map((match) => linkedTo(scope, scope.environmentId)(match.followUp)),
+    followUps: matches.map((match) => {
+      const row = rowOf(match.followUp);
+      return linkedTo(scope, scope.environmentId)(wholeRows ? row : shorten(row));
+    }),
     types,
+    ...(params.includeMap === true ? { map: yield* followUps.map } : {}),
   };
 });
 

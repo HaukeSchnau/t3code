@@ -57,6 +57,11 @@ const agentOnTower: McpInvocationContext.McpInvocationScope = {
   capabilities: new Set(["orchestration"]),
 };
 
+const agentOnHome: McpInvocationContext.McpInvocationScope = {
+  ...agentOnTower,
+  environmentId: home,
+};
+
 const towerLinkOnHome: McpInvocationContext.McpInvocationScope = {
   environmentId: home,
   requestNamespace: "link-session",
@@ -89,7 +94,32 @@ const stored = (input: FollowUpSaveInput, actor: FollowUpActor): FollowUp => ({
   createdAt: "2026-11-12T00:00:00.000Z",
   updatedAt: "2026-11-12T00:00:00.000Z",
   closedAt: null,
+  lane: null,
+  summary: null,
+  next: null,
+  touches: [],
+  parentId: null,
+  dependsOn: [],
+  priority: null,
+  sightings: [],
+  lastActivityAt: "2026-11-12T00:00:00.000Z",
+  expiredAt: null,
+  blocks: [],
+  blocked: false,
+  childCounts: { open: 0, total: 0 },
 });
+
+const sighting = {
+  at: "2026-11-20T00:00:00.000Z",
+  origin: null,
+  note: "The forwarder check failed silently again.",
+};
+const searched: FollowUp = {
+  ...stored({ title: "Check the M2 forwarder" }, { kind: "agent", thread: null }),
+  body: "A long note for whoever picks it up.",
+  fields: {},
+  sightings: [sighting, sighting],
+};
 
 const serve = (
   scope: McpInvocationContext.McpInvocationScope,
@@ -116,9 +146,14 @@ const serve = (
           call: (_scope, tool, environmentId, params) =>
             Effect.sync(() => {
               record({ tool: tool.name, environmentId, params });
-              return {
-                followUp: stored({ title: "forwarded" }, { kind: "agent", thread: null }),
-              } as never;
+              return (
+                tool.name === "follow_ups"
+                  ? {
+                      followUps: [{ ...searched, sightingCount: 2, lastSighting: sighting }],
+                      types: [],
+                    }
+                  : { followUp: stored({ title: "forwarded" }, { kind: "agent", thread: null }) }
+              ) as never;
             }),
         }),
         Layer.mock(FollowUps.FollowUps)({
@@ -127,22 +162,31 @@ const serve = (
               record({ input, actor });
               return input === undefined ? {} : { followUp: stored(input, actor) };
             }),
+          search: () => Effect.succeed([{ followUp: searched, score: 1 }]),
+          types: Effect.succeed([]),
+          map: Effect.succeed({ nodes: [{ id: "m2", label: "M2", kind: "host" }], edges: [] }),
         }),
       ),
     ),
     Layer.provide(Layer.succeed(McpInvocationContext.McpInvocationContext, scope)),
   );
 
-const callSave = (scope: McpInvocationContext.McpInvocationScope, args: Record<string, unknown>) =>
+const callTool = (
+  name: string,
+  scope: McpInvocationContext.McpInvocationScope,
+  args: Record<string, unknown>,
+) =>
   Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
     return yield* server
-      .callTool({ name: "follow_up_save", arguments: args })
+      .callTool({ name, arguments: args })
       .pipe(
         Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
         Effect.provideService(McpSchema.McpServerClient, client),
       );
   });
+const callSave = (scope: McpInvocationContext.McpInvocationScope, args: Record<string, unknown>) =>
+  callTool("follow_up_save", scope, args);
 
 it.effect(
   "an agent away from the home forwards its follow-up with its thread as the origin",
@@ -175,7 +219,8 @@ it.effect(
               environmentId: home,
               params: {
                 title: "Check the M2 forwarder",
-                fromThread: { threadId, environmentId: peer, messageId },
+                // The home cannot read tower's threads, so the title travels along.
+                fromThread: { threadId, environmentId: peer, messageId, title: threadId },
               },
             },
             {
@@ -183,7 +228,7 @@ it.effect(
               environmentId: home,
               params: {
                 title: "From a thread it read",
-                fromThread: { threadId: readThread, environmentId: peer },
+                fromThread: { threadId: readThread, environmentId: peer, title: readThread },
               },
             },
           ]),
@@ -198,7 +243,7 @@ it.effect("the home records a linked peer's thread as origin and actor", () => {
   const calls: Array<unknown> = [];
   return callSave(towerLinkOnHome, {
     title: "Check the M2 forwarder",
-    fromThread: { threadId, environmentId: peer, messageId },
+    fromThread: { threadId, environmentId: peer, messageId, title: "Tower work" },
   }).pipe(
     Effect.tap((result) =>
       Effect.sync(() => {
@@ -212,7 +257,13 @@ it.effect("the home records a linked peer's thread as origin and actor", () => {
           {
             input: {
               title: "Check the M2 forwarder",
-              origin: { environmentId: peer, threadId, messageId, quote: null, threadTitle: null },
+              origin: {
+                environmentId: peer,
+                threadId,
+                messageId,
+                quote: null,
+                threadTitle: "Tower work",
+              },
             },
             actor: { kind: "agent", thread: { environmentId: peer, threadId } },
           },
@@ -242,5 +293,99 @@ it.effect("an outside client, which cannot open follow-up links, gets none", () 
       }),
     ),
     Effect.provide(serve(outside, { followUpHome: home }, () => {})),
+  );
+});
+
+it.effect("a sighting from a linked peer's thread names that thread", () => {
+  const calls: Array<unknown> = [];
+  return callSave(towerLinkOnHome, {
+    id: "fu-1",
+    seenAgain: "The forwarder check failed silently again.",
+    fromThread: { threadId, environmentId: peer, messageId, title: "Tower work" },
+  }).pipe(
+    Effect.tap((result) => Effect.sync(() => expect(result.isError).not.toBe(true))),
+    Effect.andThen(
+      Effect.sync(() =>
+        expect(calls).toEqual([
+          {
+            input: {
+              id: "fu-1",
+              seenAgain: {
+                note: "The forwarder check failed silently again.",
+                origin: {
+                  environmentId: peer,
+                  threadId,
+                  messageId,
+                  quote: null,
+                  threadTitle: "Tower work",
+                },
+              },
+            },
+            actor: { kind: "agent", thread: { environmentId: peer, threadId } },
+          },
+        ]),
+      ),
+    ),
+    Effect.provide(serve(towerLinkOnHome, { followUpHome: home }, (entry) => calls.push(entry))),
+  );
+});
+
+it.effect("an agent's search gets short rows, and a peer gets whole ones to shorten itself", () => {
+  const rowsOf = (result: { readonly structuredContent?: unknown }) =>
+    (
+      result.structuredContent as {
+        followUps: ReadonlyArray<Record<string, unknown>>;
+        map?: unknown;
+      }
+    ).followUps;
+  const search = (scope: McpInvocationContext.McpInvocationScope, args: Record<string, unknown>) =>
+    callTool("follow_ups", scope, args).pipe(
+      Effect.provide(serve(scope, { followUpHome: home }, () => {})),
+    );
+  return Effect.all([
+    search(agentOnHome, { query: "forwarder" }),
+    search(agentOnHome, { query: "forwarder", full: true, includeMap: true }),
+    search(towerLinkOnHome, { query: "forwarder" }),
+    search(agentOnTower, { query: "forwarder" }),
+  ]).pipe(
+    Effect.tap(([short, whole, peer, forwarded]) =>
+      Effect.sync(() => {
+        for (const result of [short, forwarded]) {
+          const [row] = rowsOf(result);
+          expect(row).not.toHaveProperty("body");
+          expect(row).not.toHaveProperty("sightings");
+          expect(row).toMatchObject({ sightingCount: 2, lastSighting: sighting });
+        }
+        expect(short.structuredContent).not.toHaveProperty("map");
+        for (const result of [whole, peer]) {
+          expect(rowsOf(result)[0]).toMatchObject({
+            body: searched.body,
+            sightings: searched.sightings,
+          });
+        }
+        expect(whole.structuredContent).toHaveProperty("map.nodes.0.id", "m2");
+      }),
+    ),
+  );
+});
+
+it.effect("a sighting names the thread that ran into it, not the one fromThread names", () => {
+  const calls: Array<{ readonly input?: { readonly seenAgain?: unknown } }> = [];
+  return callSave(agentOnHome, {
+    id: "fu-1",
+    seenAgain: "Failed again.",
+    fromThread: { threadId: ThreadId.make("thread:elsewhere") },
+  }).pipe(
+    Effect.andThen(
+      Effect.sync(() =>
+        expect(calls[0]?.input?.seenAgain).toEqual({
+          note: "Failed again.",
+          origin: { environmentId: home, threadId, messageId, quote: null, threadTitle: threadId },
+        }),
+      ),
+    ),
+    Effect.provide(
+      serve(agentOnHome, { followUpHome: home }, (entry) => calls.push(entry as never)),
+    ),
   );
 });

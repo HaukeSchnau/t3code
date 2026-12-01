@@ -31,14 +31,16 @@ const CANDIDATE_LIMIT = 100;
 // A long paste repeats most titles' words; the opening says what the thread is for.
 const MATCHED_TEXT_CHARS = 2_000;
 
+type Candidate = Pick<FollowUp, "id" | "title" | "status">;
+
 /** Most of the title's words appear in the message, and at least two of them. */
-const isStrongMatch = (followUp: FollowUp, messageTerms: ReadonlySet<string>) => {
+const isStrongMatch = (followUp: Candidate, messageTerms: ReadonlySet<string>) => {
   const titleTerms = FollowUps.searchTerms(followUp.title);
   const matched = titleTerms.filter((term) => messageTerms.has(term)).length;
   return matched >= 2 && matched / titleTerms.length >= 0.6;
 };
 
-export const hintFor = (text: string, candidates: ReadonlyArray<FollowUp>) => {
+export const hintFor = (text: string, candidates: ReadonlyArray<Candidate>) => {
   const terms = new Set(FollowUps.searchTerms(text.slice(0, MATCHED_TEXT_CHARS)));
   const strong = candidates
     .filter(
@@ -87,7 +89,7 @@ export const layerLookup = Layer.effectDiscard(
         ? null
         : config.followUpHome;
     const openFollowUps: Effect.Effect<
-      ReadonlyArray<FollowUp>,
+      ReadonlyArray<Candidate>,
       FollowUpError | OrchestratorMcpFailure
     > = home === null
       ? followUps
