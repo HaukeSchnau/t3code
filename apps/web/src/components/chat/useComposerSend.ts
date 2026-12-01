@@ -119,7 +119,7 @@ import {
   sendPlacesThread,
 } from "./composerSend.logic";
 import { formatInlineReplyPrompt, type InlineReplyDraftStore } from "./inlineReplies";
-import { managedWorkspaceBootstrap, setIsolatedWorkspaceChoice } from "../../lib/managedWorkspaces";
+import { managedWorkspaceBootstrap } from "../../lib/managedWorkspaces";
 import {
   enqueueComposerSend,
   handOffUnconfirmedSend,
@@ -1197,7 +1197,6 @@ export function useComposerSend(input: ComposerSendInput) {
       }
       sendInFlightRef.current = false;
       clearComposerDraftContent(composerDraftTarget);
-      if (managedWorkspace?.isolated) setIsolatedWorkspaceChoice(false);
       inlineReplyStore.clear();
       if (currentRouteThreadKeyRef.current === routeThreadKey) {
         promptRef.current = "";
@@ -1544,7 +1543,6 @@ export function useComposerSend(input: ComposerSendInput) {
     // Keep new-thread flows from reusing this draft while attachments and worktree setup settle.
     if (sentDraftThreadRef) markPromotedDraftThreadByRef(sentDraftThreadRef);
     clearComposerDraftContent(composerDraftTarget);
-    if (managedWorkspace?.isolated) setIsolatedWorkspaceChoice(false);
     inlineReplyStore.clear();
     // The prompt ref and cursor belong to the thread on screen, which may no longer be this one.
     if (currentRouteThreadKeyRef.current === routeThreadKey) {
@@ -1828,7 +1826,6 @@ export function useComposerSend(input: ComposerSendInput) {
     }
 
     if (failure !== null) {
-      if (managedWorkspace?.isolated) setIsolatedWorkspaceChoice(true);
       if (isLocalDraftThread && draftId && draftThread) {
         restoreFailedDraftThread(
           draftId,

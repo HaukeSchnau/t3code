@@ -88,7 +88,7 @@ import {
 } from "../keyboard/hardwareKeyboardCommands";
 import { resolveProjectThreadCreationBranch } from "./projectThreadCreationValidation";
 import { resolveDraftProjectSelection } from "./new-task-project-selection";
-import { managedWorkspaceDisplayLabel, workspaceIsolatedAtom } from "./managed-workspaces";
+import { managedWorkspaceDisplayLabel } from "./managed-workspaces";
 import {
   resolveNewTaskBranchLabel,
   resolveNewTaskWorkspaceLabel,
@@ -261,7 +261,6 @@ export function NewTaskDraftScreen(props: {
     }
   };
   const uploadStates = useAtomValue(composerAttachmentUploadsAtom);
-  const isolatedWorkspace = useAtomValue(workspaceIsolatedAtom);
   const attachmentBlockReason = selectedProject
     ? composerAttachmentUploadBlockReason(
         {
@@ -586,7 +585,6 @@ export function NewTaskDraftScreen(props: {
           {
             workspaceMode: flow.workspaceMode,
             worktreePath: flow.selectedWorktreePath,
-            isolated: managedWorkspaces.isolated && isolatedWorkspace,
           },
           m,
         );
@@ -740,7 +738,6 @@ export function NewTaskDraftScreen(props: {
       clearWorkspaceSelection: true,
       deferAttachmentCleanup: true,
     });
-    appAtomRegistry.set(workspaceIsolatedAtom, false);
     scheduleUnusedComposerAttachmentCleanup(draftSnapshot.attachments);
     return message.messageId;
   }

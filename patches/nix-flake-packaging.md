@@ -9,7 +9,7 @@ The flake exposes:
 - `apps.t3`: a runnable `t3` app entrypoint. The flake intentionally has no default app.
 - `packages.projectRelease`: the immutable server artifact and its idle-gated release actions. On Linux it
   also contains `bin/agent-exec`, and the web action sets `T3CODE_EXECUTION_LAUNCHER` to it.
-- `packages.agent-exec` (Linux): the isolated workspace launcher from `native/agent-exec`. It pins devenv
+- `packages.agent-exec` (Linux): the agent-exec launcher from `native/agent-exec`. It pins devenv
   2.3.1 through the `devenv` input, on the same revision as infra's Projects devenv manager.
 - `project.nix`: shared typed requirements, parameters and release policy.
 - `devenv.nix`: native dependency setup, web/server development and Metro, using the same pinned toolchain.

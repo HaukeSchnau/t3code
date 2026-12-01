@@ -1,49 +1,25 @@
 /**
- * Isolated workspaces through the `agent-exec` launcher (`native/agent-exec`), which owns cloning,
- * private homes, mounts, networking and retirement. T3 asks it to fork the project and reads back
- * the registration that `project/ProjectExecution.ts` later uses to route processes.
+ * Isolated workspaces that earlier versions created through the `agent-exec` launcher
+ * (`native/agent-exec`). T3 no longer creates them, but their agent-exec registrations keep
+ * routing processes (`project/ProjectExecution.ts`) until deletion retires them.
  */
-import type { ManagedWorkspacesCapability, ProjectId, WorkspaceProfile } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
-import * as Schema from "effect/Schema";
 
 import {
   isSeparateProject,
   projectProviderView,
   readSeparateProject,
 } from "../project/SeparateProjectRegistry.ts";
-import { findRepositoryMarker } from "../vcs/RepositoryMarker.ts";
-import { resolveJjStartRevision } from "./JjWorkspaces.ts";
-import { slug } from "./WorkspaceNaming.ts";
 import { ManagedWorkspaceError, runWorkspaceCommandOrFail } from "./WorkspaceCommand.ts";
 
-/** What the environment descriptor advertises to clients. */
-export function managedWorkspacesCapability(
-  platform: NodeJS.Platform,
-  environment: NodeJS.ProcessEnv,
-): ManagedWorkspacesCapability {
-  return { isolated: isolatedWorkspacesAvailable(platform, environment) };
-}
-
+/** Linux with the agent-exec launcher, which runs registrations and thread worlds. */
 export function isolatedWorkspacesAvailable(
   platform: NodeJS.Platform,
   environment: NodeJS.ProcessEnv,
 ): boolean {
   return platform === "linux" && Boolean(environment.T3CODE_EXECUTION_LAUNCHER);
 }
-
-const decodeRegistration = Schema.decodeEffect(
-  Schema.fromJsonString(
-    Schema.Struct({
-      root: Schema.String,
-      workspace: Schema.Struct({
-        id: Schema.optional(Schema.NullOr(Schema.String)),
-        ready: Schema.optional(Schema.Boolean),
-      }),
-    }),
-  ),
-);
 
 const fail = (operation: string, detail: string, cause?: unknown) =>
   new ManagedWorkspaceError({ operation, detail, ...(cause === undefined ? {} : { cause }) });
@@ -53,81 +29,9 @@ const requireLauncher = Effect.fn("IsolatedWorkspaces.launcher")(function* (oper
   const environment = yield* HostProcess.Environment;
   const launcher = environment.T3CODE_EXECUTION_LAUNCHER;
   if (!launcher || !isolatedWorkspacesAvailable(platform, environment)) {
-    return yield* fail(operation, "This host cannot create or remove isolated workspaces.");
+    return yield* fail(operation, "This host cannot remove isolated workspaces.");
   }
   return launcher;
-});
-
-/** The launcher's `--name`: the agent sees the workspace at `~/<name>`. */
-function isolatedVisibleName(projectRoot: string): string {
-  const name = slug(projectRoot.split(/[\\/]/).at(-1) ?? "")
-    .replaceAll(".", "-")
-    .slice(0, 64);
-  return /^[a-z0-9]/.test(name) ? name : `p${name}`.slice(0, 64);
-}
-
-export const createIsolatedWorkspace = Effect.fn("IsolatedWorkspaces.create")(function* (input: {
-  readonly source: string;
-  readonly destination: string;
-  readonly projectId: ProjectId;
-  readonly workspaceId: string;
-  readonly profile: WorkspaceProfile;
-  readonly baseRef?: string | undefined;
-  readonly startFromOrigin?: boolean | undefined;
-}) {
-  const launcher = yield* requireLauncher("IsolatedWorkspaces.create");
-  const environment = yield* HostProcess.Environment;
-  const marker = findRepositoryMarker(input.source);
-  // Git projects use upstream's worktrees, so the source is a jj repository or a directory.
-  const revision =
-    marker?.kind === "jj"
-      ? ((yield* resolveJjStartRevision({
-          repository: marker.root,
-          baseRef: input.baseRef,
-          startFromOrigin: input.startFromOrigin === true,
-        })) ?? "@")
-      : "@";
-  const sourceRegistration = yield* Effect.tryPromise({
-    try: () => readSeparateProject(input.source, environment.AGENT_EXEC_STATE),
-    catch: (cause) =>
-      fail("IsolatedWorkspaces.create", "Could not inspect the project's environment.", cause),
-  });
-  const output = yield* runWorkspaceCommandOrFail({
-    operation: "IsolatedWorkspaces.create",
-    command: launcher,
-    args: [
-      "fork",
-      input.source,
-      input.destination,
-      "--name",
-      isolatedVisibleName(sourceRegistration?.workspace?.visibleRoot ?? input.source),
-      "--revision",
-      revision,
-      "--profile",
-      input.profile,
-      "--workspace-id",
-      input.workspaceId,
-      "--project-id",
-      input.projectId,
-    ],
-    timeout: "10 minutes",
-  });
-  const registration = yield* decodeRegistration(output).pipe(
-    Effect.mapError((cause) =>
-      fail("IsolatedWorkspaces.create", "The launcher returned an unreadable registration.", cause),
-    ),
-  );
-  if (
-    registration.root !== input.destination ||
-    registration.workspace.id !== input.workspaceId ||
-    registration.workspace.ready === false
-  ) {
-    return yield* fail(
-      "IsolatedWorkspaces.create",
-      "The launcher returned another workspace's registration.",
-    );
-  }
-  return input.destination;
 });
 
 /** The registered isolated workspace containing `path`, if any. */

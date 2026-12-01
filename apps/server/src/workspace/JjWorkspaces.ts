@@ -83,7 +83,7 @@ const revsetString = (value: string) =>
 const revisionCandidates = (ref: string) => [revsetString(ref), ref];
 
 /** The revset a new workspace starts from; undefined keeps jj's default parents. */
-export const resolveJjStartRevision = Effect.fn("JjWorkspaces.startRevision")(function* (input: {
+const resolveJjStartRevision = Effect.fn("JjWorkspaces.startRevision")(function* (input: {
   readonly repository: string;
   readonly baseRef: string | undefined;
   readonly startFromOrigin: boolean;

@@ -96,45 +96,6 @@ def stop_unit(unit):
         run(["systemctl", "--user", "stop", unit])
 
 
-def create(root, project_id=None):
-    root = Path(root).expanduser().resolve()
-    existing = lookup(root)
-    if existing and existing["root"] == str(root):
-        # The root owns the environment; T3 allocates a new ID when readding
-        # a removed project. Keep its state and files while updating that link.
-        if not root.exists():
-            root.mkdir(parents=True)
-            (root / "t3.json").write_text(
-                json.dumps({"defaultThreadEnvMode": "local"}, indent=2) + "\n"
-            )
-        if project_id and existing.get("projectId") != project_id:
-            existing = {**existing, "projectId": project_id}
-            write_text(record_path(root), json.dumps(existing) + "\n")
-        ensure_bridge(existing)
-        return existing
-    if root.exists() and any(root.iterdir()):
-        raise ValueError("Separate environments must start in a new or empty directory")
-    if lookup(root):
-        raise ValueError("This directory already belongs to a separate environment")
-    root.mkdir(parents=True, exist_ok=True)
-    record = {
-        "version": 1,
-        "root": str(root),
-        "home": str(Path.home()),
-        "projectId": project_id,
-    }
-    state = project_state(record)
-    state.mkdir(parents=True, exist_ok=True)
-    record_path(root).parent.mkdir(parents=True, exist_ok=True)
-    write_text(record_path(root), json.dumps(record) + "\n")
-    # The registry is outside the checkout: editing project files cannot silently disable it.
-    (root / "t3.json").write_text(
-        json.dumps({"defaultThreadEnvMode": "local"}, indent=2) + "\n"
-    )
-    ensure_bridge(record)
-    return record
-
-
 def ensure_bridge(record):
     bridge = project_state(record) / "bridge"
     bridge.mkdir(parents=True, exist_ok=True)
@@ -1078,19 +1039,6 @@ def main():
         return request(sys.argv[2], sys.argv[3:])
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="operation", required=True)
-    new = sub.add_parser("create", help="Create an empty separate project environment")
-    new.add_argument("root")
-    new.add_argument("--project-id")
-    fork = sub.add_parser(
-        "fork", help="Create an independent jj environment at a selected revision"
-    )
-    fork.add_argument("source")
-    fork.add_argument("destination")
-    fork.add_argument("--name", required=True)
-    fork.add_argument("--revision", required=True)
-    fork.add_argument("--profile", choices=["minimal", "familiar"], default="minimal")
-    fork.add_argument("--workspace-id", help="T3 workspace identity; enables safe creation retries")
-    fork.add_argument("--project-id", help="Owning T3 project")
     world = sub.add_parser("world", help="Create a thread world served by the worldfs daemon")
     world.add_argument("root")
     world.add_argument("--thread", required=True, help="T3's thread key; the worldfs thread id")
@@ -1103,13 +1051,6 @@ def main():
     world.add_argument("--mount", action="append", default=[], help="A host path every launch reads at the same path, read-only")
     notes = sub.add_parser("world-notes", help="Commit, merge and push a thread world's notes")
     notes.add_argument("root")
-    collect = sub.add_parser(
-        "collect",
-        help="Import a selected jj change without editing the destination working copy",
-    )
-    collect.add_argument("source")
-    collect.add_argument("destination")
-    collect.add_argument("--revision", required=True)
     network = sub.add_parser("network")
     network.add_argument("--root", required=True)
     environment = sub.add_parser("environment", help="Inspect the workspace execution environment without starting it")
@@ -1164,22 +1105,7 @@ def main():
     inspect.add_argument("root")
     args = parser.parse_args()
     runtime = sys.modules[__name__]
-    if args.operation == "fork":
-        print(
-            json.dumps(
-                workspaces.fork(
-                    runtime,
-                    args.source,
-                    args.destination,
-                    args.name,
-                    args.revision,
-                    args.profile,
-                    workspace_id=args.workspace_id,
-                    project_id=args.project_id,
-                )
-            )
-        )
-    elif args.operation == "world":
+    if args.operation == "world":
         print(json.dumps(worlds.create(
             runtime, args.root, thread=args.thread, world=args.world, path=args.path,
             layout=worlds.parse_layout(args.layout), profile=args.profile, project_id=args.project_id,
@@ -1201,10 +1127,6 @@ def main():
                 print(f"agent-exec: {root}: {error}", file=sys.stderr)
         print(json.dumps(outcomes))
         return 1 if failed else 0
-    elif args.operation == "collect":
-        print(
-            json.dumps(workspaces.collect(args.source, args.destination, args.revision))
-        )
     elif args.operation == "filesystem":
         if not re.fullmatch(r"[0-9a-f]{20}", args.id):
             raise ValueError("Invalid workspace filesystem id")
@@ -1257,8 +1179,6 @@ def main():
             elif args.remove_checkout:
                 project_files.remove_checkout(runtime, record)
             print(json.dumps({"root": record["root"], "retained": not args.remove_checkout}))
-    elif args.operation == "create":
-        print(json.dumps(create(args.root, args.project_id)))
     elif args.operation in ["inspect", "bridge"]:
         record = lookup(args.root)
         if not record:

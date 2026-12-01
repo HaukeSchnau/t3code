@@ -31,6 +31,15 @@ class ProjectEnvironmentTests(unittest.TestCase):
         self.bridge.start()
         self.addCleanup(self.bridge.stop)
 
+    def register(self, root, project_id=None):
+        """A separate project's registration, as earlier versions wrote it."""
+        root.mkdir(parents=True, exist_ok=True)
+        record = {"version": 1, "root": str(root), "home": str(Path.home()), "projectId": project_id}
+        runtime.project_state(record).mkdir(parents=True, exist_ok=True)
+        runtime.record_path(root).parent.mkdir(parents=True, exist_ok=True)
+        runtime.write_text(runtime.record_path(root), json.dumps(record) + "\n")
+        return record
+
     def test_managed_login_startup_restores_project_tools_and_preserves_custom_files(self):
         startup = self.base / ".bash_profile"
         startup.write_text('export PATH="/run/agent-exec-bin:$PATH"\n')
@@ -50,7 +59,7 @@ class ProjectEnvironmentTests(unittest.TestCase):
         self.assertEqual(startup.read_text(), "# user-managed startup\n")
 
     def test_hosts_without_the_file_share_still_launch(self):
-        record = runtime.create(self.base / "project")
+        record = self.register(self.base / "project")
         with patch.object(runtime, "PUBLISH_ROOT", self.base / "missing-share" / "isolated"):
             with patch.object(runtime.os, "execvp") as execute:
                 runtime.launch(record, record["root"], ["true"])
@@ -61,8 +70,8 @@ class ProjectEnvironmentTests(unittest.TestCase):
         self.assertNotIn("AGENT_SHARE_URL", args)
 
     def test_publishing_has_a_distinct_directory_per_project(self):
-        first = runtime.create(self.base / "first")
-        second = runtime.create(self.base / "second")
+        first = self.register(self.base / "first")
+        second = self.register(self.base / "second")
         own = runtime.publish_directory(first)
         other = runtime.publish_directory(second)
         (other / "private-example.html").write_text("another project")
@@ -76,7 +85,7 @@ class ProjectEnvironmentTests(unittest.TestCase):
         self.assertFalse((own / "private-example.html").exists())
 
     def test_t3_device_cli_path_runs_the_capability_wrapper(self):
-        record = runtime.create(self.base / "project")
+        record = self.register(self.base / "project")
         t3_home = Path(record["home"]) / ".t3"
         # Earlier releases left a read-only mount point placeholder here.
         target = (runtime.project_state(record) / "home/.t3"
@@ -90,7 +99,7 @@ class ProjectEnvironmentTests(unittest.TestCase):
         self.assertTrue(runtime.os.access(target, runtime.os.X_OK))
 
     def test_user_settings_mount_read_only_without_host_repository_state(self):
-        record = runtime.create(self.base / "project")
+        record = self.register(self.base / "project")
         home = self.base / "home"
         record["home"] = str(home)
         settings = home / ".config/jj"
@@ -109,47 +118,15 @@ class ProjectEnvironmentTests(unittest.TestCase):
         self.assertNotIn(str(settings / "workspaces"), args)
         self.assertTrue((runtime.project_state(record) / "home/.config/jj").is_dir())
 
-    def test_registration_is_idempotent_and_follows_descendants_not_siblings(self):
+    def test_registration_follows_descendants_not_siblings(self):
         root = self.base / "project"
-        first = runtime.create(root, "p1")
+        record = self.register(root, "p1")
         (root / "src").mkdir()
-        (root / "app.ts").write_text("application")
-        self.assertEqual(runtime.create(root, "p1"), first)
-        self.assertEqual(runtime.lookup(root / "src"), first)
+        self.assertEqual(runtime.lookup(root / "src"), record)
         self.assertIsNone(runtime.lookup(self.base / "project-other"))
-        rebound = runtime.create(root, "p2")
-        self.assertEqual(rebound["projectId"], "p2")
-        self.assertEqual(runtime.lookup(root), rebound)
-        self.assertEqual((root / "app.ts").read_text(), "application")
-        with self.assertRaises(ValueError):
-            runtime.create(root / "nested", "nested")
-
-    def test_readding_deleted_root_preserves_environment_and_recreates_directory(self):
-        root = self.base / "project"
-        first = runtime.create(root, "original")
-        state = runtime.project_state(first)
-        (state / "keep").write_text("environment state")
-        (root / "t3.json").unlink()
-        root.rmdir()
-        rebound = runtime.create(root, "replacement")
-        self.assertTrue(root.is_dir())
-        self.assertEqual(rebound["projectId"], "replacement")
-        self.assertEqual((state / "keep").read_text(), "environment state")
-        self.assertEqual(
-            json.loads((root / "t3.json").read_text())["defaultThreadEnvMode"], "local"
-        )
-
-    def test_refuses_existing_project_without_changing_files(self):
-        root = self.base / "existing"
-        root.mkdir()
-        (root / "important").write_text("keep")
-        with self.assertRaises(ValueError):
-            runtime.create(root)
-        self.assertIsNone(runtime.lookup(root))
-        self.assertEqual((root / "important").read_text(), "keep")
 
     def test_service_process_reenters_environment_and_names_are_project_scoped(self):
-        record = runtime.create(self.base / "project")
+        record = self.register(self.base / "project")
         command = runtime.service_command(
             record, ["run", "preview", "--port", "auto", "--", "node", "app.js"]
         )
@@ -178,7 +155,7 @@ class ProjectEnvironmentTests(unittest.TestCase):
             )
 
     def test_service_output_uses_guest_paths_and_ports(self):
-        record = runtime.create(self.base / "project")
+        record = self.register(self.base / "project")
         record["workspace"] = {"visibleRoot": "/home/agent/project"}
         metadata = {"port": 19016, "command": ["agent-exec", "workspace-service", "--cwd", record["root"], "--port", "3000", "--", "node", "server.mjs"]}
         output = runtime.service_output(record, ["inspect", "preview"], metadata,
@@ -192,7 +169,7 @@ class ProjectEnvironmentTests(unittest.TestCase):
         self.assertEqual(runtime.service_output(record, ["logs", "preview"], metadata, "raw process output"), "raw process output")
 
     def test_credentials_keep_native_storage_and_claude_history_is_masked(self):
-        record = runtime.create(self.base / "project")
+        record = self.register(self.base / "project")
         home = self.base / "home"
         record["home"] = str(home)
         codex = home / ".codex"
@@ -218,7 +195,7 @@ class ProjectEnvironmentTests(unittest.TestCase):
         self.assertEqual((claude / ".credentials.json").read_text(), "test-credential")
 
     def test_workspace_secrets_stay_out_of_the_command_line(self):
-        record = runtime.create(self.base / "project")
+        record = self.register(self.base / "project")
         record["home"] = str(self.base / "home")
         record["workspace"] = {
             "profile": "familiar",

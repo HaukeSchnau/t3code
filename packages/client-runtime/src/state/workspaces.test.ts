@@ -50,7 +50,7 @@ describe("workspace groups", () => {
 });
 
 describe("managedWorkspacesForProject", () => {
-  const capability = { isolated: true };
+  const capability = { isolated: false };
   const config = {
     environment: { capabilities: { managedWorkspaces: capability } },
     scratchWorkspaceRoot: "/home/me/.t3/scratch",
