@@ -118,9 +118,9 @@ Keep changes to upstream-owned code narrow. Document each fork-specific behavior
 
 Feature and fix work starts from `redesign@origin`, so you build and test it in the UI production runs. Commit completed work, push a feature bookmark with `jj-push <bookmark>`, and automatically open or update a pull request into `redesign` after relevant checks pass and the working copy has no file changes. Merge it with squash (`do=squash`); merge commits are for `main`. Then backport the landed commit in a second pull request into `main`: `jj duplicate <commit> -o main@origin` (merging `redesign` would carry Maria's stack into `main`), push the revision it prints with `jj-push <bookmark> <revision>`, and open the pull request with base `main`, since T3's pull request action targets `trunk()`, which is `redesign`. A commit that only fits the redesigned UI stays on `redesign`; list it under "Redesign-only work" in `patches/redesign-integration.md`. Upstream syncs target `main` (`.agents/skills/upstream-sync`). Both bookmarks change only through pull requests, except the sync's `redesign` refresh. If concurrent work has an uncertain destination, finish the authorized local work and ask before including it in the push.
 
-## Coupling to `infra`
+## Coupling to `schnau/fleet`
 
-Since this is a purely personal fork, we have the freedom to invent concepts that are dependent on my specific NixOS-based infrastructure. I have T3 Code mostly running on NixOS servers. While we should maintain clear boundaries as to what belongs in T3 Code vs what belongs in `infra`, we absolutely can make them dependent on each other, forming a kind of symbiosis between the two.
+Since this is a purely personal fork, we have the freedom to invent concepts that are dependent on my specific NixOS-based infrastructure. I have T3 Code mostly running on NixOS servers. While we should maintain clear boundaries as to what belongs in T3 Code vs what belongs in `schnau/fleet`, the repository for my machines, we absolutely can make them dependent on each other, forming a kind of symbiosis between the two.
 
 ## Documentation
 
