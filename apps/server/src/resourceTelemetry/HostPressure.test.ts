@@ -73,6 +73,7 @@ describe("readAgentSlice", () => {
         "t3code-claude-8236af65.scope",
         "app-t3code-agents-7726cddc2d66.slice/t3code-codex-5f367bdd.scope",
         "app-t3code-agents-7726cddc2d66.slice/t3code-claude-e396511f.scope",
+        "app-t3code-agents-7726cddc2d66.slice/t3code-claude-e396511f-tool-4194304-r12345678.scope",
         "app-t3code-agents-7726cddc2d66.slice/t3code-terminal-0a1b2c3d.scope",
         "app-t3code-agents-cb94db26343b.slice/t3code-watch-0a1b2c3d.scope",
         "app-t3code-agents-cb94db26343b.slice/t3code-preview-browser-0a1b2c3d.scope",

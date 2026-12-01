@@ -57,6 +57,21 @@ under the open lock means no turn holds the old process yet. A process several t
 may be about to serve another thread's turn, so it stays until its idle release. Drop this once
 upstream bounds how much a provider process may grow.
 
+Each command a Claude session runs through a shell (Bash, shell-form hooks, stdio MCP servers)
+starts in a scope of its own beside the session's, through `CLAUDE_CODE_SHELL_PREFIX` and the
+launcher T3 writes to its state directory (`agentToolScopeScript`). Each scope gets the session's
+cap, no swap and `OOMPolicy=kill`, so a runaway dev server or typecheck dies alone at its cap instead
+of swapping with the session, and the session's memory is the agent's own. The cap is per command:
+several commands at once can still fill the agents' slice. The scope is bound to the session's
+(`BindsTo=`), so it stops with the session, and is named after it, so a forced kill reaches it. Its
+description is constant, since systemd logs it and a command can hold a secret. The launcher runs
+the command with Bash or Zsh as Claude Code would and clears its own variables, so an agent the
+command starts is not part of this session. Exec-form and PowerShell hooks bypass the prefix and
+stay in the session's scope, and so do Codex's commands, which run inside its app-server. Sessions
+in a project's environment keep their tools too: `systemd-run` there cannot reach the user manager.
+A host that sets its own `CLAUDE_CODE_SHELL_PREFIX` keeps it. Drop this once Claude Code or upstream
+caps a command's memory.
+
 srv-2 also runs systemd-oomd on user slices, which kills a whole scope under sustained memory
 pressure, the agent included. The kernel counts nothing in `memory.events`, and systemd records
 the unit's `oom-kill` result only once the cgroup empties, which under heavy reclaim came long
