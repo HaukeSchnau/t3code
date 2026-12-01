@@ -48,7 +48,8 @@ function setup(
             toolCalls.push(input);
             return { _tag: "Completed", isError: false, value: { ok: true } };
           },
-          confirm: async () => true,
+          confirm: async () => "allow",
+          subscribe: () => () => undefined,
           saveState: (state) => saved.push(state),
           ...overrides,
         }
@@ -166,7 +167,7 @@ describe("makeHtmlRenderHost", () => {
       },
       confirm: async (request) => {
         asked.push(request);
-        return true;
+        return "allow";
       },
     });
     host.receive(click, active);
@@ -174,7 +175,12 @@ describe("makeHtmlRenderHost", () => {
 
     expect(await response("send")).toMatchObject({ result: { sequence: 3 } });
     expect(asked).toEqual([
-      { page: "Quiz", tool: "Send to a T3 thread", arguments: { message: "go" } },
+      {
+        page: "Quiz",
+        tool: "Send to a T3 thread",
+        arguments: { message: "go" },
+        canRemember: false,
+      },
     ]);
     expect(toolCalls.map((call) => call.confirmed)).toEqual([false, true]);
   });
@@ -185,7 +191,7 @@ describe("makeHtmlRenderHost", () => {
         toolCalls.push(input);
         return { _tag: "ConfirmationRequired", title: "Interrupt a thread" };
       },
-      confirm: async () => false,
+      confirm: async () => "decline",
     });
     host.receive(click, active);
     host.receive(callTool("interrupt", "t3_thread_interrupt"), active);
@@ -193,6 +199,157 @@ describe("makeHtmlRenderHost", () => {
       error: { message: "Declined by the user." },
     });
     expect(toolCalls).toHaveLength(1);
+  });
+
+  it("runs reads when the page opens and needs a click only for a tool that changes things", async () => {
+    const { host, toolCalls, response } = setup({
+      callTool: async (input) => {
+        toolCalls.push(input);
+        return input.name === "t3_thread_send" && input.confirmed !== true
+          ? { _tag: "ConfirmationRequired", title: "Send to a T3 thread" }
+          : { _tag: "Completed", isError: false, value: { ok: true } };
+      },
+    });
+    host.receive(callTool("list", "follow_ups"), idle);
+    expect(await response("list")).toMatchObject({ result: { ok: true } });
+
+    host.receive(callTool("unclicked", "t3_thread_send"), idle);
+    expect(await response("unclicked")).toMatchObject({
+      error: { message: expect.stringContaining("needs a click") },
+    });
+
+    // A read the page makes before its write leaves the click to the write.
+    host.receive(click, active);
+    host.receive(callTool("before", "follow_ups"), active);
+    expect(await response("before")).toMatchObject({ result: { ok: true } });
+    host.receive(callTool("clicked", "t3_thread_send"), active);
+    expect(await response("clicked")).toMatchObject({ result: { ok: true } });
+    expect(toolCalls.map((call) => [call.name, call.confirmed])).toEqual([
+      ["follow_ups", false],
+      ["t3_thread_send", false],
+      ["follow_ups", false],
+      ["t3_thread_send", false],
+      ["t3_thread_send", true],
+    ]);
+  });
+
+  it("gives each of two quick clicks its own save while the server answers", async () => {
+    const answer = Promise.withResolvers<void>();
+    const { host, response } = setup({
+      callTool: async (input) => {
+        if (input.confirmed) return { _tag: "Completed", isError: false, value: { saved: true } };
+        await answer.promise;
+        return { _tag: "ConfirmationRequired", title: "Save a follow-up" };
+      },
+    });
+    host.receive(click, active);
+    host.receive(callTool("first", "follow_up_save"), active);
+    host.receive(click, active);
+    host.receive(callTool("second", "follow_up_save"), active);
+    answer.resolve();
+    expect(await response("first")).toMatchObject({ result: { saved: true } });
+    expect(await response("second")).toMatchObject({ result: { saved: true } });
+  });
+
+  it("lets the reader allow a page to keep calling a tool without asking", async () => {
+    let remembered = false;
+    const asked: Array<unknown> = [];
+    const { host, toolCalls, response } = setup({
+      callTool: async (input) => {
+        toolCalls.push(input);
+        if (input.confirmed === true) {
+          remembered ||= input.remember === true;
+          return { _tag: "Completed", isError: false, value: { saved: true } };
+        }
+        return {
+          _tag: "ConfirmationRequired",
+          title: "Save a follow-up",
+          canRemember: true,
+          remembered,
+        };
+      },
+      confirm: async (request) => {
+        asked.push(request);
+        return "remember";
+      },
+    });
+    host.receive(click, active);
+    host.receive(callTool("first", "follow_up_save", { title: "A" }), active);
+    expect(await response("first")).toMatchObject({ result: { saved: true } });
+    host.receive(click, active);
+    host.receive(callTool("second", "follow_up_save", { title: "B" }), active);
+    expect(await response("second")).toMatchObject({ result: { saved: true } });
+
+    expect(asked).toEqual([expect.objectContaining({ canRemember: true })]);
+    expect(
+      toolCalls.filter((call) => call.confirmed === true).map((call) => call.remember),
+    ).toEqual([true, undefined]);
+  });
+
+  it("passes a subscription's reads to the page until it unsubscribes or the page goes", async () => {
+    const listeners = new Map<string, Parameters<HtmlRenderBridgeTarget["subscribe"]>[1]>();
+    const stopped: Array<string> = [];
+    const { host, posted, response } = setup({
+      subscribe: (request, listener) => {
+        listeners.set(request.source, listener);
+        return () => stopped.push(request.source);
+      },
+    });
+    const subscribe = (id: string, source: string) => ({
+      jsonrpc: "2.0",
+      id,
+      method: "t3/subscribe",
+      params: { source, arguments: {} },
+    });
+    host.receive(subscribe("follow", "follow_ups"), idle);
+    host.receive(subscribe("threads", "threads"), idle);
+    host.receive(subscribe("unknown", "weather"), idle);
+    expect(await response("follow")).toMatchObject({ result: null });
+    expect(await response("unknown")).toMatchObject({ error: { code: -32602 } });
+
+    listeners.get("follow_ups")?.({ _tag: "Data", value: { followUps: [] } });
+    listeners.get("follow_ups")?.({ _tag: "Failed", message: "Could not read follow-ups" });
+    expect(posted.filter((message) => message.method === "t3/notifications/subscription")).toEqual([
+      {
+        jsonrpc: "2.0",
+        method: "t3/notifications/subscription",
+        params: { id: "follow", value: { followUps: [] } },
+      },
+      {
+        jsonrpc: "2.0",
+        method: "t3/notifications/subscription",
+        params: { id: "follow", error: "Could not read follow-ups" },
+      },
+    ]);
+
+    host.receive(
+      { jsonrpc: "2.0", method: "t3/notifications/unsubscribe", params: { id: "follow" } },
+      idle,
+    );
+    expect(stopped).toEqual(["follow_ups"]);
+    host.dispose();
+    expect(stopped).toEqual(["follow_ups", "threads"]);
+  });
+
+  it("ends the bridge when the page's document goes, before another loads in its frame", async () => {
+    const stopped: Array<string> = [];
+    const { host, posted, toolCalls } = setup({
+      subscribe: (request) => () => stopped.push(request.source),
+    });
+    host.receive(
+      {
+        jsonrpc: "2.0",
+        id: "s",
+        method: "t3/subscribe",
+        params: { source: "threads", arguments: {} },
+      },
+      idle,
+    );
+    host.receive({ jsonrpc: "2.0", method: "t3/notifications/unload" }, idle);
+    host.receive(callTool("replacement", "follow_ups"), idle);
+    expect(stopped).toEqual(["threads"]);
+    expect(toolCalls).toEqual([]);
+    expect(posted.some((message) => message.id === "replacement")).toBe(false);
   });
 
   it("rejects with the tool's own error text", async () => {

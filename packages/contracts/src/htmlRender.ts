@@ -39,6 +39,8 @@ export const HtmlRenderCallToolInput = Schema.Struct({
   arguments: Schema.Record(Schema.String, Schema.Unknown),
   /** Set after the reader approved a tool that changes things. */
   confirmed: Schema.optional(Schema.Boolean),
+  /** With `confirmed`: the reader let this render keep calling the tool without asking. */
+  remember: Schema.optional(Schema.Boolean),
 });
 export type HtmlRenderCallToolInput = typeof HtmlRenderCallToolInput.Type;
 
@@ -48,9 +50,39 @@ export const HtmlRenderCallToolResult = Schema.Union([
     /** The tool's structured result, or its text when it has none. */
     value: Schema.Unknown,
   }),
-  Schema.TaggedStruct("ConfirmationRequired", { title: Schema.String }),
+  Schema.TaggedStruct("ConfirmationRequired", {
+    title: Schema.String,
+    /** The reader may let this render keep calling the tool without asking. */
+    canRemember: Schema.optional(Schema.Boolean),
+    /** The reader already did, so the call needs only the click. */
+    remembered: Schema.optional(Schema.Boolean),
+  }),
 ]);
 export type HtmlRenderCallToolResult = typeof HtmlRenderCallToolResult.Type;
+
+/** Live data a page follows with `t3.subscribe`. */
+export const HtmlRenderSource = Schema.Literals([
+  "follow_ups",
+  "threads",
+  "pull_requests",
+  "usage_limits",
+  "calder_runs",
+]);
+export type HtmlRenderSource = typeof HtmlRenderSource.Type;
+
+export const HtmlRenderSubscribeInput = Schema.Struct({
+  ...HtmlRenderTarget,
+  source: HtmlRenderSource,
+  arguments: Schema.Record(Schema.String, Schema.Unknown),
+});
+export type HtmlRenderSubscribeInput = typeof HtmlRenderSubscribeInput.Type;
+
+/** A read that failed keeps the subscription: the next change reads again. */
+export const HtmlRenderSubscriptionEvent = Schema.Union([
+  Schema.TaggedStruct("Data", { value: Schema.Unknown }),
+  Schema.TaggedStruct("Failed", { message: Schema.String }),
+]);
+export type HtmlRenderSubscriptionEvent = typeof HtmlRenderSubscriptionEvent.Type;
 
 export const HtmlRenderRequestErrorReason = Schema.Literals([
   "render-not-found",
