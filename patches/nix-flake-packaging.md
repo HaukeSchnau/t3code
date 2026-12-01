@@ -108,7 +108,10 @@ node_modules without an interactive prompt. Production keeps its independent fla
 
 Native setup owns dependency installation. `scripts/setup-worktree.ts` runs the devenv
 `t3:dependencies` task when started inside the devenv root, and `pnpm install --frozen-lockfile --yes`
-elsewhere, instead of upstream's `vp i`. Like upstream, it closes stdin so a prompt fails instead of
+elsewhere, instead of upstream's `vp i`. The task runs one install at a time and starts from an empty
+node_modules after an install that didn't finish, because a killed install once left a package with
+part of its files that the next install kept. It records the inputs it installed under its lock and
+skips through `status`, not `execIfModified`, which devenv records after the task, outside that lock. Like upstream, it closes stdin so a prompt fails instead of
 hanging. It does not warm the Vite dependency cache; the dev server
 does that on start. Metro starts the installed Expo binary
 directly so pnpm does not attempt a second install when entering a managed

@@ -1155,7 +1155,8 @@ def main():
         command.add_argument("--environment", choices=["auto", "devenv", "flake", "baseline"],
                              help="Select a tool backend; baseline skips project setup for repairs")
         command.add_argument("--setup-timeout", type=int,
-                             help="Seconds allowed per devenv setup step or lock wait (default: 900)")
+                             help="Seconds over which a devenv setup step must average 1%% of a CPU, "
+                                  "and a lock wait may last (default: 900)")
         command.add_argument("command", nargs=argparse.REMAINDER)
     server = sub.add_parser("bridge")
     server.add_argument("--root", required=True)

@@ -3,6 +3,9 @@ let
   nodePkgs = inputs.nixpkgs-node.legacyPackages.${pkgs.stdenv.system};
   nodejs = nodePkgs.nodejs_26;
   pnpm = import ./nix/pnpm.nix nodePkgs;
+  # What an install depends on: pnpm itself, the manifests, the lockfile and the patches.
+  # Each file's hash is listed with its path, so renaming a package changes the fingerprint too.
+  dependencyInputs = "${pkgs.coreutils}/bin/sha256sum devenv.lock nix/pnpm.nix package.json pnpm-lock.yaml pnpm-workspace.yaml apps/*/package.json packages/*/package.json patches/*.patch | ${pkgs.coreutils}/bin/sha256sum";
 in
 {
   imports = [
@@ -26,23 +29,32 @@ in
     export PATH="$DEVENV_ROOT/node_modules/.bin:$PATH"
   '';
   project.enable = true;
+  # On 2026-12-01 a killed install left @effect/tsgo-linux-arm64 with part of its files, and the next
+  # install kept them. After an install that didn't finish, the task starts from an empty node_modules;
+  # the store keeps what it downloaded. Drop this once a killed pnpm install heals on the next run.
+  # A shell entry and the services can run the task at once, so the install records what it installed
+  # under its lock: its inputs and the node_modules it left, so another install, such as a manual
+  # `pnpm install --prod`, makes the next shell install again. devenv's execIfModified would record its
+  # files after the lock, maybe mid-install.
   tasks."t3:dependencies" = {
     before = [ "devenv:enterShell" ];
+    status = ''
+      [ ! -e .devenv/state/pnpm-install-unfinished ] &&
+        [ "$({ ${dependencyInputs}; ${pkgs.coreutils}/bin/sha256sum node_modules/.modules.yaml; } 2>/dev/null)" = "$(${pkgs.coreutils}/bin/cat .devenv/state/pnpm-installed 2>/dev/null)" ]
+    '';
     exec = ''
       export CI=true
-      pnpm install --frozen-lockfile
+      exec 9>.devenv/state/pnpm-install.lock
+      ${pkgs.flock}/bin/flock 9
+      if [ -e .devenv/state/pnpm-install-unfinished ]; then
+        rm -rf node_modules
+      fi
+      touch .devenv/state/pnpm-install-unfinished
+      installing="$(${dependencyInputs})"
+      pnpm install --frozen-lockfile || exit
+      { echo "$installing"; ${pkgs.coreutils}/bin/sha256sum node_modules/.modules.yaml; } > .devenv/state/pnpm-installed
+      rm .devenv/state/pnpm-install-unfinished
     '';
-    execIfModified = [
-      "devenv.lock"
-      "nix/pnpm.nix"
-      "package.json"
-      "pnpm-lock.yaml"
-      "pnpm-workspace.yaml"
-      "apps/*/package.json"
-      "packages/*/package.json"
-      "patches/*.patch"
-      "node_modules/.modules.yaml"
-    ];
   };
   processes.web = {
     after = [ "t3:dependencies" ];
