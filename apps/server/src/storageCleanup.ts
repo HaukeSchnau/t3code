@@ -1280,8 +1280,8 @@ const make = Effect.gen(function* () {
       .pipe(Effect.orElseSucceed(() => null));
     const isScratchFolder = (key: string) =>
       scratchRoot !== null && pathKey(path.dirname(key)) === pathKey(scratchRoot);
-    // The fork's managed workspaces (patches/workspaces.md): jj workspaces, agent-exec forks and
-    // directory copies, at `<baseDir>/workspaces/<project>/<name>`.
+    // The fork's managed workspaces (patches/workspaces.md): jj workspaces and agent-exec forks, at
+    // `<baseDir>/workspaces/<project>/<name>`.
     const workspacesRoot = path.join(config.baseDir, "workspaces");
     const realWorkspacesRoot = yield* fs
       .realPath(workspacesRoot)
@@ -1736,7 +1736,7 @@ const make = Effect.gen(function* () {
             return keep("workspace is inside another workspace's environment");
           const ownStore = isolatedRoot !== null;
           const store = yield* fs.stat(path.join(managedRoot, ".jj", "repo")).pipe(Effect.option);
-          // Directory copies have no history that tells what a remote holds.
+          // A workspace without a jj store has no history that tells what a remote holds.
           if (Option.isNone(store) || (store.value.type === "Directory") !== ownStore)
             return keep("not a jj workspace");
           // Nothing recreates an agent-exec fork when its thread resumes.

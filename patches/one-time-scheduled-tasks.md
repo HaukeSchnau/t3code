@@ -6,21 +6,14 @@ thread each day. Every run failed during workspace preparation, the task still s
 and the agent that created it never heard about it, so it failed for a week.
 
 Upstream now ships one-time tasks (`{type: "once", runAt}`, #28104), so the fork's own `once`
-trigger is gone. This patch still catches a workspace that can never be copied when the task is
-saved, counts preparation failures as failed runs, pauses a task after repeated failures, and tells
-the agent thread that created a task when its runs fail.
+trigger is gone. This patch still counts preparation failures as failed runs, pauses a task after
+repeated failures, and tells the agent thread that created a task when its runs fail.
 
 ## Requirements
 
 - Fork builds stored one-time tasks as `{type: "once", at}`. Fork migration 109 rewrites them to
   upstream's `runAt`, so they still decode. A finished one-time task follows upstream: it stays
   enabled with no next run until its turn completes, and then upstream removes it.
-- Saving a task whose runs launch into a `worktree` or `workspace` fails when the project is a
-  plain directory that is missing or unreadable, too big to copy, or one a workspace may not copy, such as the
-  home directory. The MCP `schedule_task` tool hard-codes `worktree` for tasks not
-  bound to a thread, so the error tells the caller to run the task in the project folder or an
-  existing thread. The check runs only when the task is new or its project or workspace strategy
-  changed, because `du` over a large project is slow.
 - A run that launches a new thread is recorded as succeeded at launch, because due tasks run one
   at a time and preparation can take minutes. `ThreadLaunchInput.preparation` is a `Deferred` that
   `ThreadLaunchService` completes when the background preparation ends. The scheduler watches it in
@@ -50,6 +43,6 @@ the agent thread that created a task when its runs fail.
 - `ScheduledTaskService.ts` records a run in upstream's transaction and wakes the creator and the
   preparation watch only after it commits, so no dispatch waits on SQLite's writer lock.
 
-Remove this when upstream checks a task's workspace when it is saved and reports workspace
-preparation failures back to the task and its creator. Keep migrations 99 and 109 in the registry
+Remove this when upstream reports workspace preparation failures back to the task and its
+creator. Keep migrations 99 and 109 in the registry
 when removing the code.
