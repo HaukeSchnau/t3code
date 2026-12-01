@@ -127,7 +127,10 @@ threads and can go idle (patches/fleet-placement.md). A running server that pred
 route answers 404, and the check goes on without it. The task prints each blocking thread's title
 and what it waits for, the user's questions and approvals first, and the deploy keeps that output
 as the reason the release waits (`deferred` in projects-sdk's `GET /status/<name>`). A pending
-question that needs the live provider blocks the release until someone answers or dismisses it. Upstream has no idle check. `t3 status idle` (`cli/status.ts`),
+question that needs the live provider blocks the release until someone answers or dismisses it.
+The task's `deferDeadlineSec` caps that wait at a day: once a release has waited that long, the
+deploy activates it although T3 is busy, and the restart cuts off whatever is running. Upstream has
+no idle check. `t3 status idle` (`cli/status.ts`),
 `GET /api/server/idle` (`status/http.ts`) and the `ServerIdleStatus` contract are fork additions.
 `idle` is a subcommand of upstream's own `t3 status`, so the command line stays the same.
 `apps/server/src/feedback/FeedbackReport.ts` lists it among the `t3` commands a feedback report may name.

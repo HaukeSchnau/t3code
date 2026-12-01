@@ -69,16 +69,16 @@
     "projectSdk": {
       "flake": false,
       "locked": {
-        "lastModified": 1795741271,
-        "narHash": "sha256-xaMY/Lmzo5TieoNNnoORjEZKR2BGiTDm7kSb1sXvXSs=",
+        "lastModified": 1796119619,
+        "narHash": "sha256-7VCPYVAec8QIXV0dzAlXhwWGr+F894vSzZ4JMVK1RbE=",
         "owner": "HaukeSchnau",
         "repo": "projects-sdk",
-        "rev": "721be53734ff2ec1a65c519de69e8617999d957f",
+        "rev": "92034ec132c8c6420288a680d5a274f235235fd3",
         "type": "github"
       },
       "original": {
         "owner": "HaukeSchnau",
-        "ref": "v0.1.0",
+        "ref": "v0.2.0",
         "repo": "projects-sdk",
         "type": "github"
       }

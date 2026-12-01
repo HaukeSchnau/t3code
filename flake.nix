@@ -10,7 +10,7 @@
     # exactly and pnpm 12, which the main pin predates. Drop once `nixpkgs` ships both.
     nixpkgs-node.url = "github:NixOS/nixpkgs/3ec636362e1816bc2f0888fa0fa2c69f1bc9e504";
     projects-sdk = {
-      url = "github:HaukeSchnau/projects-sdk/v0.1.0";
+      url = "github:HaukeSchnau/projects-sdk/v0.2.0";
       inputs.nixpkgs.follows = "nixpkgs";
     };
     # agent-exec runs devenv in isolated workspaces, where infra's Projects
