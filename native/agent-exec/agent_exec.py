@@ -29,6 +29,10 @@ STATE = Path(
 PUBLISH_ROOT = Path("/srv/agent-share/isolated")
 PUBLISH_URL = "https://files.schnau.dev/isolated"
 LAUNCHER = os.environ.get("AGENT_EXEC_LAUNCHER", str(Path(__file__).resolve()))
+# Each Claude Bash command first activates the project in /bin/bash, then sources Claude's shell
+# snapshot, which exports the PATH Claude itself started with. Claude runs CLAUDE_ENV_FILE after
+# the snapshot, so it puts back the PATH the activation chose.
+CLAUDE_ENV = 'export PATH="${AGENT_EXEC_PATH:-$PATH}"\n'
 
 
 def write_text(path, text):
@@ -688,6 +692,9 @@ def launch(record, cwd, command, *, project=None):
             # require the interpreter to be a binary.
             for target in ["/bin/" + name, "/run/agent-exec-bin/" + name]:
                 bind(args, Path(os.environ["AGENT_EXEC_SHELLS"]) / name, target)
+        write_text(state / "claude-env.sh", CLAUDE_ENV)
+        bind(args, state / "claude-env.sh", "/run/agent-exec/claude-env.sh")
+        environment += ["--setenv", "CLAUDE_ENV_FILE", "/run/agent-exec/claude-env.sh"]
         # slirp supplies DNS independently of the host's loopback resolver.
         write_text(state / "resolv.conf", "nameserver 10.0.2.3\n")
         bind(args, state / "resolv.conf", "/etc/resolv.conf")
