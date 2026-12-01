@@ -34,8 +34,8 @@ interface WorkspaceGroup {
 }
 
 /**
- * The managed workspace capability for a project confirmed to be a jj checkout or a folder without
- * a repository. Plain Git projects, scratch threads and projects whose status hasn't loaded yet get
+ * The managed workspace capability for a project confirmed to be a jj checkout. Git projects,
+ * folders without a repository, scratch threads and projects whose status hasn't loaded yet get
  * null and use upstream's worktree flow, whose base-branch guard then applies.
  */
 export function managedWorkspacesForProject(input: {
@@ -53,17 +53,15 @@ export function managedWorkspacesForProject(input: {
     | undefined;
   readonly projectRoot: string | null | undefined;
   readonly vcsKind: VcsDriverKind | undefined;
-  readonly isRepo: boolean | undefined;
   /** A world project gives every thread its own thread world, so there is nothing to choose. */
   readonly world?: string | null | undefined;
 }): ManagedWorkspacesCapability | null {
   const { config, projectRoot } = input;
-  const managedKind = input.vcsKind === "jj" || input.isRepo === false;
   if (
     input.world != null ||
     config == null ||
     projectRoot == null ||
-    !managedKind ||
+    input.vcsKind !== "jj" ||
     isScratchProject({ workspaceRoot: projectRoot }, config.scratchWorkspaceRoot)
   ) {
     return null;

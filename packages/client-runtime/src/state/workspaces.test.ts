@@ -55,24 +55,14 @@ describe("managedWorkspacesForProject", () => {
     environment: { capabilities: { managedWorkspaces: capability } },
     scratchWorkspaceRoot: "/home/me/.t3/scratch",
   };
-  const forProject = (
-    projectRoot: string,
-    status: { readonly kind?: "git" | "jj"; readonly isRepo: boolean } | undefined,
-  ) =>
-    managedWorkspacesForProject({
-      config,
-      projectRoot,
-      vcsKind: status?.kind,
-      isRepo: status?.isRepo,
-    });
+  const forProject = (projectRoot: string, vcsKind: "git" | "jj" | undefined) =>
+    managedWorkspacesForProject({ config, projectRoot, vcsKind });
 
-  it("leaves plain Git projects to upstream's worktree flow", () => {
-    expect(forProject("/code/app", { kind: "git", isRepo: true })).toBeNull();
-  });
-
-  it("offers managed workspaces for jj checkouts and folders without a repository", () => {
-    expect(forProject("/code/app", { kind: "jj", isRepo: true })).toBe(capability);
-    expect(forProject("/code/notes", { isRepo: false })).toBe(capability);
+  it("offers managed workspaces only for jj checkouts", () => {
+    expect(forProject("/code/app", "jj")).toBe(capability);
+    // Git projects and folders without a repository keep upstream's worktree flow.
+    expect(forProject("/code/app", "git")).toBeNull();
+    expect(forProject("/code/notes", undefined)).toBeNull();
   });
 
   it("offers none in a world, where every thread gets its own thread world", () => {
@@ -80,26 +70,19 @@ describe("managedWorkspacesForProject", () => {
       managedWorkspacesForProject({
         config,
         projectRoot: "/home/me/.t3/worlds/buildlinx",
-        vcsKind: undefined,
-        isRepo: false,
+        vcsKind: "jj",
         world: "buildlinx",
       }),
     ).toBeNull();
   });
 
-  // Upstream's flow applies its base-branch guard until the status says otherwise.
-  it("offers none while the project's status is unknown", () => {
-    expect(forProject("/code/app", undefined)).toBeNull();
-  });
-
   it("offers none for scratch threads or servers without the capability", () => {
-    expect(forProject("/home/me/.t3/scratch", { isRepo: false })).toBeNull();
+    expect(forProject("/home/me/.t3/scratch", "jj")).toBeNull();
     expect(
       managedWorkspacesForProject({
         config: { environment: { capabilities: {} } },
         projectRoot: "/code/app",
         vcsKind: "jj",
-        isRepo: true,
       }),
     ).toBeNull();
   });

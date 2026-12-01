@@ -308,8 +308,7 @@ snapshots its working copy and keeps it when any change in it is on no remote bo
 when jj could not snapshot a file, such as one over jj's size limit for new files. Merge cleanup
 counts a workspace as merged when every pull request linked to its threads is closed and at least
 one was merged. Starting another turn recreates the workspace on the same commits. Isolated
-workspaces are removed only when their thread is deleted, and copies of folders without version
-control are always kept.
+workspaces are removed only when their thread is deleted.
 
 The inactive and settled retention periods, and deletion cleanup, also apply to the folders of
 [threads without a project](./thread-sidebar.md#start-without-a-project). Those folders are not

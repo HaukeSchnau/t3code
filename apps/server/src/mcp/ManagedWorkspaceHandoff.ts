@@ -179,7 +179,7 @@ export const managedWorkspaceHandoff = Effect.fn("ManagedWorkspaceHandoff.handof
         startedFromOrigin: input.startFromOrigin,
         setupScript,
         continuation,
-        note: `Handoff recorded into a new ${created.backend === "jj" ? "jj workspace" : created.backend === "isolated" ? "isolated workspace" : "workspace copy"} named after the requested branch; no Git branch was created. Changing the workspace detaches this provider session, so the current turn ends shortly after this call.${continuation.status === "scheduled" ? " The queued continuation prompt starts the next turn inside the workspace." : " Pass continuationPrompt to resume automatically."} The workspace is kept when the thread is deleted.`,
+        note: `Handoff recorded into a new ${created.backend === "jj" ? "jj workspace" : created.backend === "isolated" ? "isolated workspace" : "thread world"} named after the requested branch; no Git branch was created. Changing the workspace detaches this provider session, so the current turn ends shortly after this call.${continuation.status === "scheduled" ? " The queued continuation prompt starts the next turn inside the workspace." : " Pass continuationPrompt to resume automatically."} The workspace is kept when the thread is deleted.`,
       } satisfies WorktreeMcpHandoffResult;
     }),
   );
