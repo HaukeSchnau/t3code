@@ -68,6 +68,9 @@ export function freeAgentSlots(load: AgentLoad): {
     if (agents.memoryMaxBytes !== undefined) {
       memoryRoom = Math.min(memoryRoom, agents.memoryMaxBytes - agents.memoryCurrentBytes);
     }
+    if (agents.budget !== undefined) {
+      memoryRoom = Math.min(memoryRoom, agents.budget.limitBytes - agents.budget.usedBytes);
+    }
     if (agents.running > 0) {
       agentMemory = Math.max(agentMemory, agents.memoryCurrentBytes / agents.running);
     }
@@ -94,6 +97,22 @@ export interface PlacementOption {
   readonly warmth: number | { readonly unavailable: string };
 }
 
+/** What agents hold against whichever limit leaves them less room, as the slots count it. */
+function agentMemoryOf(
+  agents: AgentLoad["resources"]["agents"],
+): { readonly usedBytes: number; readonly limitBytes: number } | undefined {
+  if (agents === undefined) return undefined;
+  const slice =
+    agents.memoryMaxBytes === undefined
+      ? undefined
+      : { usedBytes: agents.memoryCurrentBytes, limitBytes: agents.memoryMaxBytes };
+  const room = (memory: { usedBytes: number; limitBytes: number }) =>
+    memory.limitBytes - memory.usedBytes;
+  return slice === undefined || (agents.budget !== undefined && room(agents.budget) <= room(slice))
+    ? agents.budget
+    : slice;
+}
+
 export interface PlacementDecision {
   readonly chosen: PlacementCandidate;
   /** No machine has room; the thread waits on `chosen`. */
@@ -112,8 +131,18 @@ export function decidePlacement(
   now: number,
 ): PlacementDecision | null {
   const scored = options.map((option) => {
-    const base = { environmentId: option.environmentId, label: option.label };
     const { report } = option;
+    const fresh =
+      report !== null &&
+      now - option.receivedAt <= PLACEMENT_REPORT_FRESH_MS &&
+      option.receivedAt <= now + 5_000;
+    // Shown for every machine with a fresh report, also one Auto passes over.
+    const agentMemory = fresh ? agentMemoryOf(report.resources.agents) : undefined;
+    const base = {
+      environmentId: option.environmentId,
+      label: option.label,
+      ...(agentMemory === undefined ? {} : { agentMemory }),
+    };
     if (typeof option.warmth !== "number") {
       return {
         ...base,
@@ -126,10 +155,6 @@ export function decidePlacement(
         queue: 0,
       };
     }
-    const fresh =
-      report !== null &&
-      now - option.receivedAt <= PLACEMENT_REPORT_FRESH_MS &&
-      option.receivedAt <= now + 5_000;
     if (!fresh) {
       return {
         ...base,
