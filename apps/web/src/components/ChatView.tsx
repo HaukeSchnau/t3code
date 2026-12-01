@@ -2096,7 +2096,6 @@ export default function ChatView(props: ChatViewProps) {
     environmentId,
     activeProject?.workspaceRoot,
     vcsKind,
-    liveIsGitRepo ?? recallCheckoutIsRepo(environmentId, gitStatusCwd),
     activeProject?.world,
   );
   // Every thread in a world gets its own thread world (patches/worlds.md).

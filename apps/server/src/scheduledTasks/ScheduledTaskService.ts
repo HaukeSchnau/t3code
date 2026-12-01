@@ -1,7 +1,6 @@
 import {
   CommandId,
   MessageId,
-  OrchestrationV2ThreadLaunchWorkspaceStrategy,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   SCHEDULED_TASK_MAX_CONSECUTIVE_FAILURES,
   type ProjectId,
@@ -370,8 +369,6 @@ function nextRunAt(
     return null;
   }
 }
-
-const sameWorkspaceStrategy = Schema.toEquivalence(OrchestrationV2ThreadLaunchWorkspaceStrategy);
 
 /**
  * Next run after an interrupted run. A one-time task counts from the run's start
@@ -1820,31 +1817,15 @@ export const layer = Layer.effect(
               return { token, secret, secretChanged };
             })
           : { token: null, secret: null, secretChanged: true };
-      // Scratch cannot hold a worktree. Other folders without Git keep the strategy, because
-      // their launches get a managed workspace (patches/workspaces.md).
+      // A folder that is not a Git repository, Scratch included, cannot hold a worktree.
+      // Selected tracked repositories get worktrees whether or not the folder is a repository.
       const workspaceStrategy: ScheduledTask["workspaceStrategy"] =
         input.workspaceStrategy.type === "worktree" &&
-        (yield* managedFolders.isScratchProject(input.projectId))
+        ((yield* managedFolders.isScratchProject(input.projectId)) ||
+          ((input.workspaceStrategy.repositories ?? []).length === 0 &&
+            (yield* threadLaunch.isNonGitProject(input.projectId))))
           ? { type: "root" }
           : input.workspaceStrategy;
-      // A run launches unattended, so a workspace it could never get fails here instead of on every run.
-      const needsCopyCheck =
-        (workspaceStrategy.type === "worktree" || workspaceStrategy.type === "workspace") &&
-        (existingTask === null ||
-          existingTask.projectId !== input.projectId ||
-          !sameWorkspaceStrategy(existingTask.workspaceStrategy, workspaceStrategy));
-      if (needsCopyCheck) {
-        yield* threadLaunch
-          .checkWorkspaceCopy({ projectId: input.projectId, workspaceStrategy })
-          .pipe(
-            Effect.mapError((error) =>
-              taskError(
-                `${error.detail} Each run would need its own copy of the project. Run it in the project folder or in an existing thread instead.`,
-                { taskId: id, cause: error },
-              ),
-            ),
-          );
-      }
       const scheduleUnchanged =
         existingTask !== null &&
         existingTask.enabled === input.enabled &&

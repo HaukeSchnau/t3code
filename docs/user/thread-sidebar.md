@@ -29,10 +29,10 @@ if that project exists there. Otherwise it selects an environment that has it.
 
 The workspace control below the composer (`mod+shift+x`) decides where a new thread works. In Git
 projects it switches between the current checkout and a new worktree, which starts from the base
-branch you pick. In jj repositories and folders without version control, **Project checkout** uses
-the project folder and **New workspace** gives the task a folder of its own: a jj workspace for jj
-repositories and a copy for other folders. A copy over 5 GiB needs a file system that clones files
-(APFS or Btrfs). On mobile, tap the workspace control to choose.
+branch you pick. In jj repositories, **Project checkout** uses the project folder and **New
+workspace** gives the task a jj workspace of its own. A folder without version control offers a
+new worktree only when it tracks Git folders (see [Multi-repo projects](./multi-repo-projects.md));
+otherwise its threads work in the folder. On mobile, tap the workspace control to choose.
 
 There, to continue where other threads already work, pick their workspace from the list. Settled
 and archived threads keep their workspaces; search or **Show settled** finds them. Settling never

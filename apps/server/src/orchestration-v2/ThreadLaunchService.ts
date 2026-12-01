@@ -279,11 +279,10 @@ export class ThreadLaunchService extends Context.Service<
       | ThreadLaunchNotRepositoryError
       | TaskFolderError
     >;
-    /** Check before a scheduled launch that a directory project can be copied; nobody watches that launch. */
-    readonly checkWorkspaceCopy: (
-      input: Pick<ThreadLaunchInput, "projectId" | "workspaceStrategy">,
-    ) => Effect.Effect<void, ManagedWorkspaceError>;
-    /** True only when the project's folder is known not to be a Git repository. */
+    /**
+     * True only when the project's folder is known not to be a Git repository and gives a new
+     * thread no workspace of its own: jj projects, worlds and task folders do (patches/workspaces.md).
+     */
     readonly isNonGitProject: (projectId: ProjectId) => Effect.Effect<boolean>;
     readonly retryPreparation: (
       input: ThreadLaunchPreparationInput,
@@ -533,6 +532,10 @@ const make = Effect.gen(function* () {
       .getById(projectId)
       .pipe(Effect.orElseSucceed(() => Option.none()));
     if (Option.isNone(project)) return false;
+    const launch = yield* managedWorkspaces
+      .launchBackendFor({ projectId, projectRoot: project.value.workspaceRoot })
+      .pipe(Effect.orElseSucceed(() => null));
+    if (launch?.backend !== "git" || launch.taskPlan !== null) return false;
     // Unlike `git.repositoryRoot`, this fails on a repository Git cannot read, which is not "no repository".
     return yield* checkpointStore.isGitRepository(project.value.workspaceRoot).pipe(
       Effect.map((isRepository) => !isRepository),
@@ -587,21 +590,6 @@ const make = Effect.gen(function* () {
     return (yield* git.hasCommit({ cwd, refName: "HEAD" }))
       ? { startRef: "HEAD", baseRefName: "HEAD" }
       : null;
-  });
-
-  const checkWorkspaceCopy: ThreadLaunchService["Service"]["checkWorkspaceCopy"] = Effect.fn(
-    "ThreadLaunchService.checkWorkspaceCopy",
-  )(function* (input) {
-    if (yield* managedFolders.isScratchProject(input.projectId)) return;
-    const project = Option.getOrUndefined(
-      yield* projects.getById(input.projectId).pipe(Effect.orElseSucceed(() => Option.none())),
-    );
-    if (project === undefined) return;
-    yield* managedWorkspaces.checkCopy({
-      projectId: project.id,
-      projectRoot: project.workspaceRoot,
-      strategy: input.workspaceStrategy,
-    });
   });
 
   const prepareInBackground = Effect.fn("ThreadLaunchService.prepareInBackground")(function* (
@@ -2028,7 +2016,6 @@ const make = Effect.gen(function* () {
   return ThreadLaunchService.of({
     launch,
     checkWorktreeBase,
-    checkWorkspaceCopy,
     isNonGitProject,
     retryPreparation,
     prepareRun,

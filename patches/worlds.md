@@ -178,8 +178,7 @@ around them:
 
 The BuildlinX and Schnau worlds run next to `~/Buildlinx` and the other umbrella projects until
 Hauke switches (decision 5), and nothing has moved to worlds yet. So agent-exec's directory
-projects, the guarded directory copy in [Workspaces](workspaces.md) and isolated workspaces all
-keep callers, and this patch removes none of them. [worldfs](worldfs.md) lists what goes once
+projects and isolated workspaces keep callers, and this patch removes none of them. [worldfs](worldfs.md) lists what goes once
 the switch is done.
 
 ## Removal
