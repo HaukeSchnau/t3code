@@ -3,6 +3,7 @@
 
 import argparse
 import capabilities
+import capsules
 import home_layer
 import workspaces
 import worlds
@@ -873,7 +874,7 @@ def service_command(record, argv):
         )
     if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,48}", name):
         raise ValueError("Use a short project-local service name")
-    name = "px-" + identity(record["root"])[:10] + "-" + name
+    name = service_prefix(record) + name
     if "--follow" in rest:
         raise ValueError("Use finite log reads through the project bridge")
     if operation == "run":
@@ -922,6 +923,16 @@ def service_command(record, argv):
                 *command,
             ]
     return ["agent-service", operation, name, *rest]
+
+
+def service_prefix(record):
+    return "px-" + identity(record["root"])[:10] + "-"
+
+
+def service_files(record):
+    """The agent-service metadata of the environment's services."""
+    directory = Path(record["home"]) / ".local/state/agent-service/services"
+    return sorted(directory.glob(service_prefix(record) + "*.json"))
 
 
 def service_metadata(record, name):
@@ -981,14 +992,12 @@ def host_request(record, request):
             "stderr": "",
         }
     if method == "service" and argv == ["list"]:
-        prefix = "px-" + identity(record["root"])[:10] + "-"
-        directory = Path(record["home"]) / ".local/state/agent-service/services"
         services = []
-        for file in sorted(directory.glob(prefix + "*.json")):
+        for file in service_files(record):
             metadata = json.loads(file.read_text())
             services.append(
                 {
-                    "name": file.stem.removeprefix(prefix),
+                    "name": file.stem.removeprefix(service_prefix(record)),
                     **{
                         key: metadata.get(key)
                         for key in ["published", "hostName"]
@@ -1056,6 +1065,26 @@ def bridge(record):
             capability_server.server_close()
 
 
+def retire(record):
+    """Stops everything the environment runs, and keeps its files, state and registration."""
+    projects.retire(sys.modules[__name__], record)
+    for file in service_files(record):
+        run(["agent-service", "unpublish", file.stem])
+        stop_unit("agent-service-" + file.stem + ".service")
+    stop_unit("agent-exec-" + identity(record["root"]))
+    if record.get("workspace"):
+        stop_unit(thread_slice(record))
+        # Where launches before the thread slice ran.
+        stop_unit("agent-env-" + identity(record["root"]) + ".slice")
+
+
+def world_record(root):
+    record = lookup(root)
+    if not record or not record.get("world") or record["root"] != str(Path(root).resolve()):
+        raise ValueError("No thread world registered here")
+    return record
+
+
 def request(method, argv):
     with socket.socket(socket.AF_UNIX) as client:
         client.connect("/run/agent-exec/socket")
@@ -1113,6 +1142,15 @@ def main():
     world.add_argument("--mount", action="append", default=[], help="A host path every launch reads at the same path, read-only")
     notes = sub.add_parser("world-notes", help="Commit, merge and push a thread world's notes")
     notes.add_argument("root")
+    capsule_export = sub.add_parser("capsule-export", help="Stop a thread world and pack it into a capsule, to move or shelve it")
+    capsule_export.add_argument("root")
+    capsule_export.add_argument("--out", required=True, help="The capsule directory")
+    capsule_release = sub.add_parser("capsule-release", help="Let a thread world whose capsule went nowhere run here again")
+    capsule_release.add_argument("root")
+    capsule_import = sub.add_parser("capsule-import", help="Unpack a capsule into a thread world at the root it left")
+    capsule_import.add_argument("root")
+    capsule_import.add_argument("--from", dest="source", required=True, help="The capsule directory")
+    capsule_import.add_argument("--project-id", help="This host's T3 project for the world; default: the capsule's")
     collect = sub.add_parser(
         "collect",
         help="Import a selected jj change without editing the destination working copy",
@@ -1161,6 +1199,9 @@ def main():
     stop.add_argument("root")
     stop.add_argument("--remove-checkout", action="store_true",
                       help="Also remove the checkout and private state; used after T3's workspace deletion checks")
+    stop.add_argument("--moved", action="store_true",
+                      help="With --remove-checkout: a capsule carried the thread world away, so its work, "
+                           "notes, loose files and home layer go too")
     forget = sub.add_parser(
         "forget-state",
         help="Remove the private state of roots that have no registration, such as a thread world whose threads were deleted",
@@ -1203,10 +1244,13 @@ def main():
             repo=args.repo, mounts=args.mount,
         )))
     elif args.operation == "world-notes":
-        record = lookup(args.root)
-        if not record or not record.get("world") or record["root"] != str(Path(args.root).resolve()):
-            raise ValueError("No thread world registered here")
-        print(json.dumps(worlds.push_notes(runtime, record)))
+        print(json.dumps(worlds.push_notes(runtime, world_record(args.root))))
+    elif args.operation == "capsule-export":
+        print(json.dumps(capsules.export(runtime, world_record(args.root), args.out)))
+    elif args.operation == "capsule-release":
+        print(json.dumps(capsules.release(runtime, world_record(args.root))))
+    elif args.operation == "capsule-import":
+        print(json.dumps(capsules.import_world(runtime, args.root, args.source, args.project_id)))
     elif args.operation == "forget-state":
         # One root's failure leaves the others to go; stdout has every outcome either way.
         outcomes, failed = {}, False
@@ -1274,19 +1318,13 @@ def main():
         else:
             if args.remove_checkout and Path(args.root).resolve() != Path(record["root"]):
                 raise ValueError("Remove the workspace root, not a directory inside it")
-            projects.retire(runtime, record)
-            prefix = "px-" + identity(record["root"])[:10] + "-"
-            directory = Path(record["home"]) / ".local/state/agent-service/services"
-            for file in directory.glob(prefix + "*.json"):
-                run(["agent-service", "unpublish", file.stem])
-                stop_unit("agent-service-" + file.stem + ".service")
-            stop_unit("agent-exec-" + identity(record["root"]))
-            if record.get("workspace"):
-                stop_unit(thread_slice(record))
-                # Where launches before the thread slice ran.
-                stop_unit("agent-env-" + identity(record["root"]) + ".slice")
+            if args.moved and not (args.remove_checkout and record.get("world")):
+                raise ValueError("--moved removes a thread world a capsule carried away; use it with --remove-checkout")
+            retire(record)
             if args.remove_checkout and record.get("world"):
-                worlds.teardown(runtime, record)
+                worlds.teardown(runtime, record, moved=args.moved)
+                if args.moved:
+                    project_files.forget_private_state(runtime, record["root"])
             elif args.remove_checkout:
                 project_files.remove_checkout(runtime, record)
             print(json.dumps({"root": record["root"], "retained": not args.remove_checkout}))
