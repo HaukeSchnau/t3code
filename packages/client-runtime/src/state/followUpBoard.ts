@@ -190,7 +190,8 @@ function groupOf(index: Index, parent: FollowUp): FollowUpGroup {
 
 /**
  * A section's rows: each follow-up, then its open parts under it. A part the section lists itself
- * shows in its own row, with its own parts under it.
+ * shows in its own row, with its own parts under it. Parts of an idea or of a follow-up moved to
+ * later take their own place on the board, so they don't nest here.
  */
 export function followUpSectionRows(
   followUps: ReadonlyArray<FollowUp>,
@@ -201,6 +202,7 @@ export function followUpSectionRows(
   const listed = new Set(section.map((followUp) => followUp.id));
   return section.flatMap((followUp) => {
     const rows: Array<FollowUpGroupMember> = [{ followUp, depth: 0 }];
+    if (isHeldOut(followUp, nowMs)) return rows;
     let skipBelow = Infinity;
     for (const member of descendants(index, followUp.id)) {
       if (member.depth > skipBelow) continue;

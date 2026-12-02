@@ -170,6 +170,17 @@ describe("buildFollowUpBoard", () => {
         (row) => `${row.followUp.id}@${row.depth}`,
       ),
     ).toEqual(["parent@0", "other@1", "child@0", "grandchild@1"]);
+    // A snoozed question's parts take their own place on the board instead.
+    const snoozed = followUp("snoozed", {
+      lane: "you",
+      dueAt: "2026-12-20T09:00:00.000Z",
+      childCounts: { open: 1, total: 1 },
+    });
+    const part = followUp("part", { parentId: snoozed.id });
+    expect(
+      followUpSectionRows([snoozed, part], [snoozed], NOW).map((row) => row.followUp.id),
+    ).toEqual(["snoozed"]);
+    expect(ids(buildFollowUpBoard([snoozed, part], NOW).ready)).toEqual(["part"]);
   });
 
   it("keeps a returned parent under a filter that matches one of its parts", () => {
@@ -389,7 +400,7 @@ describe("seed messages", () => {
       home,
     );
     expect(onlyQuestion).not.toContain("parts listed below");
-    expect(onlyQuestion).toContain("close fu-p last, once none of its parts is open");
+    expect(onlyQuestion).toContain("close fu-p with its result once none of them is open");
     // A part under a left-out part is still listed.
     const taken = followUp("fu-t", { title: "Taken", status: "picked_up" });
     expect(

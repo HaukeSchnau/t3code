@@ -6796,6 +6796,7 @@
   "88f7cba9b4ed2c30": "¿Permitir que {page} ejecute {tool}?",
   "77bc7873d636e9b6": "Permitir",
   "2a64acfa9c126a20": "Permitir siempre esta página",
+  "3303c45410515c05": "{total, plural, one {{done} de {total} parte terminada} other {{done} de {total} partes terminadas}}",
   "b3e40feb6e6d9693": "Could not update the follow-up",
   "24b3819ebfbcbd56": "Parte de",
   "ed50ef90ad3332e1": "Espera a",
@@ -6805,7 +6806,7 @@
   "01f1b7ea80a6d537": "Your answer",
   "bf2a9b0cce4792d5": "Tu respuesta. Inicia un hilo sobre este follow-up.",
   "eeb0376aca1bed70": "Iniciar un hilo con esta respuesta",
-  "d3593619e3f104b4": "{done} de {total} partes terminadas",
+  "6e87de8f96b0aa27": "{count, plural, one {Descartar con {count} parte abierta} other {Descartar con {count} partes abiertas}}",
   "e7a21681412cd937": "Iniciar un hilo",
   "e8b3620507ec4cf1": "Ideas",
   "140d99b542392a50": "Back now",
@@ -6815,20 +6816,6 @@
   "122b01e0437f3cf8": "Más tarde",
   "655ace1b049d1c8e": "Comprobaciones",
   "9de52522e9d7ef4d": "Closed",
-  "c663487d59cf2281": [
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " de ",
-    {
-      "i": 2,
-      "k": "_gt_value_2",
-      "v": "v"
-    },
-    " partes terminadas"
-  ],
   "58e9920174bcf744": [
     "Espera a ",
     {
@@ -6856,15 +6843,6 @@
   "0b61124b4d855fea": "Tú decides",
   "4569586474026f2e": "Responder",
   "98a70956ed70b724": "Posponer 30 días",
-  "aff114ed6745233f": [
-    "Descartar con ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " partes abiertas"
-  ],
   "5c7a3da5c661d326": "Drop",
   "b6fe092b53003164": [
     {

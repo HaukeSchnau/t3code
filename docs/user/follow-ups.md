@@ -20,8 +20,8 @@ The follow-ups page sorts open follow-ups by who moves them next:
   **Answer** starts a thread with your answer as its first message. **Snooze 30 days** moves it
   under **Later** and brings it back here a month later, and **Drop** closes it.
 - **Ready to start** lists work an agent can do once you start it. A follow-up with parts shows how
-  many are done and lists the open ones; **Start a thread** hands one thread all of them except
-  questions, which stay yours to answer. Work
+  many are done and lists the open ones; **Start a thread** hands one thread the parent and its
+  open parts. Questions stay yours to answer, and parts another thread took stay with it. Work
   that waits on something open says what it waits on, and within a priority the work that unblocks
   the most comes first.
 - **Unsorted** holds follow-ups without a lane yet, until a scheduled tidy-up sorts them (see

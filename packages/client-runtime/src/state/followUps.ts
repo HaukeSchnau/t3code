@@ -242,13 +242,12 @@ export function followUpGroupSeedMessage(
       );
     }
   }
-  // The server closes a parent only once none of its parts is open.
+  // The server closes a follow-up only once none of its parts is open.
   lines.push(
     "",
     claimed.length > 0
-      ? "This thread picked them up. Read each part with follow_ups before you start it, and close each one with its result when it is done."
-      : "This thread picked it up.",
-    `Leave parts not listed here alone, and close ${parent.id} last, once none of its parts is open.`,
+      ? `This thread picked them up. Read each part with follow_ups before you start it. Close each one with its result once its work is done and none of its own parts is open, and close ${parent.id} last. Leave parts not listed here alone.`
+      : `This thread picked it up. Leave its open parts alone, and close ${parent.id} with its result once none of them is open.`,
   );
   return lines.join("\n");
 }

@@ -493,7 +493,10 @@ export function NeedsYouCard(props: {
         <Button
           label={
             openParts > 0
-              ? gt("Drop with {count} open parts", { count: openParts })
+              ? gt(
+                  "{count, plural, one {Drop with {count} open part} other {Drop with {count} open parts}}",
+                  { count: openParts },
+                )
               : gt("Drop", { $context: "button that drops a follow-up" })
           }
           icon="xmark"
@@ -562,12 +565,18 @@ export function GroupCard(props: {
       <View className="gap-1">
         <Text textRole="footnote" className="text-foreground-muted">
           {group.unblocks > 0
-            ? gt("{done} of {total} parts done, unblocks {count} more", {
-                done: group.done,
-                total: group.total,
-                count: group.unblocks,
-              })
-            : gt("{done} of {total} parts done", { done: group.done, total: group.total })}
+            ? gt(
+                "{total, plural, one {{done} of {total} part done, unblocks {count} more} other {{done} of {total} parts done, unblocks {count} more}}",
+                {
+                  done: group.done,
+                  total: group.total,
+                  count: group.unblocks,
+                },
+              )
+            : gt(
+                "{total, plural, one {{done} of {total} part done} other {{done} of {total} parts done}}",
+                { done: group.done, total: group.total },
+              )}
         </Text>
         <View className="h-1.5 overflow-hidden rounded-full bg-border">
           <View
@@ -622,10 +631,13 @@ export function FollowUpRow(props: {
       detail={[
         priority,
         hasOpenParts(followUp)
-          ? gt("{done} of {total} parts done", {
-              done: followUp.childCounts.total - followUp.childCounts.open,
-              total: followUp.childCounts.total,
-            })
+          ? gt(
+              "{total, plural, one {{done} of {total} part done} other {{done} of {total} parts done}}",
+              {
+                done: followUp.childCounts.total - followUp.childCounts.open,
+                total: followUp.childCounts.total,
+              },
+            )
           : null,
         waitsOn.length > 0
           ? gt("Waits on {titles}", { titles: waitsOn.map((item) => item.title).join(", ") })

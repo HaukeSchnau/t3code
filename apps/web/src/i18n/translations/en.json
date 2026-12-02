@@ -6798,6 +6798,7 @@
   "88f7cba9b4ed2c30": "Allow {page} to run {tool}?",
   "77bc7873d636e9b6": "Allow",
   "2a64acfa9c126a20": "Always allow this page",
+  "3303c45410515c05": "{total, plural, one {{done} of {total} part done} other {{done} of {total} parts done}}",
   "b3e40feb6e6d9693": "Could not update the follow-up",
   "24b3819ebfbcbd56": "Part of",
   "ed50ef90ad3332e1": "Waits on",
@@ -6807,7 +6808,7 @@
   "01f1b7ea80a6d537": "Your answer",
   "bf2a9b0cce4792d5": "Your answer. It starts a thread on this follow-up.",
   "eeb0376aca1bed70": "Start a thread with this answer",
-  "d3593619e3f104b4": "{done} of {total} parts done",
+  "6e87de8f96b0aa27": "{count, plural, one {Drop with {count} open part} other {Drop with {count} open parts}}",
   "e7a21681412cd937": "Start a thread",
   "e8b3620507ec4cf1": "Ideas",
   "140d99b542392a50": "Back now",
@@ -6817,21 +6818,6 @@
   "122b01e0437f3cf8": "Later",
   "655ace1b049d1c8e": "Checks",
   "9de52522e9d7ef4d": "Closed",
-  "c663487d59cf2281": [
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " of",
-    " ",
-    {
-      "i": 2,
-      "k": "_gt_value_2",
-      "v": "v"
-    },
-    " parts done"
-  ],
   "58e9920174bcf744": [
     "Waits on ",
     {
@@ -6860,15 +6846,6 @@
   "0b61124b4d855fea": "Your call",
   "4569586474026f2e": "Answer",
   "98a70956ed70b724": "Snooze 30 days",
-  "aff114ed6745233f": [
-    "Drop with ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " open parts"
-  ],
   "5c7a3da5c661d326": "Drop",
   "b6fe092b53003164": [
     {
