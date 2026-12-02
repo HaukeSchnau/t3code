@@ -197,8 +197,8 @@ class ContextTests(unittest.TestCase):
     def test_device_uses_environment_shim_and_host_file_exchange(self):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
-            root, state, publishing = [
-                base / name for name in ("project", "state", "published")
+            root, state, share = [
+                base / name for name in ("project", "state", "share")
             ]
             root.mkdir()
             device = base / "t3" / "userdata" / "device"
@@ -230,13 +230,12 @@ class ContextTests(unittest.TestCase):
                         },
                     },
                     state,
-                    publishing,
+                    share,
                 )
             self.assertEqual(command[-len(args) - 1 :], [str(shim), *args])
             self.assertNotIn("AGENT_DEVICE_DAEMON_BASE_URL", env)
             self.assertNotIn("--unshare-net", command)
             self.assertIn(str(state / "tmp"), command)
-            self.assertIn(str(publishing), command)
 
     def test_device_help_needs_no_config(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -309,10 +308,10 @@ class ContextTests(unittest.TestCase):
     def test_native_config_and_shared_working_directories(self):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
-            root, state, publishing = [
-                base / name for name in ("project", "state", "published")
+            root, state, share = [
+                base / name for name in ("project", "state", "share")
             ]
-            for path in (root, state / "tmp", state / "home", publishing):
+            for path in (root, state / "tmp", state / "home", share):
                 path.mkdir(parents=True)
             record = {"root": str(root), "home": str(base / "host-home")}
             # Home Manager links ~/.ssh/config to a root-owned store file, which
@@ -323,7 +322,8 @@ class ContextTests(unittest.TestCase):
             (base / "host-home/.ssh/config").symlink_to(store_config)
             for visible, actual in [
                 ("/tmp", state / "tmp"),
-                ("/srv/agent-share", publishing),
+                # The host's share is the thread's, at the same path.
+                (str(share), share),
                 (str(root), root),
             ]:
                 with patch.object(
@@ -344,7 +344,7 @@ class ContextTests(unittest.TestCase):
                             },
                         },
                         state,
-                        publishing,
+                        share,
                     )
                 self.assertEqual(cwd, actual)
                 self.assertEqual(env["HOME"], record["home"])
@@ -355,6 +355,26 @@ class ContextTests(unittest.TestCase):
                 owned = Path(command[command.index(str(store_config)) - 1])
                 self.assertTrue(owned.is_relative_to(state))
                 self.assertEqual(owned.read_text(), "Host m1\n")
+
+
+    def test_a_thread_runs_host_commands_from_its_home_as_it_sees_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            root, share, home = base / "project", base / "share", base / "host-home"
+            for path in (root, share, home / "Code/repo"):
+                path.mkdir(parents=True)
+            record = {"root": str(root), "home": str(home), "workspace": {"visibleRoot": str(base / "world")}}
+            with patch.object(agent_exec, "STATE", base / "state"):
+                state = agent_exec.project_state(record)
+                layer = agent_exec.home_layer.upper(agent_exec, record)
+                (layer / "Notes").mkdir(parents=True)
+                for visible, actual in [(home / "Code/repo", home / "Code/repo"), (home / "Notes", layer / "Notes")]:
+                    with patch.object(capabilities.shutil, "which", return_value="/native/gh"):
+                        _, cwd, _ = capabilities.command_context(
+                            agent_exec, record, {"command": "gh", "args": ["pr", "view"], "cwd": str(visible)},
+                            state, share,
+                        )
+                    self.assertEqual(cwd, actual)
 
 
 if __name__ == "__main__":

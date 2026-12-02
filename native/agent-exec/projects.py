@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 
 
 def environment(runtime, cwd):
@@ -89,44 +90,26 @@ def run(runtime, record, file, command):
         raise ValueError(
             "Project execution environment no longer matches its workspace"
         )
-    entries = []
-    manager = os.environ.get("PROJECT_EXECUTION_ACTION") == "manager"
-    if manager:
+    rules = []
+    if os.environ.get("PROJECT_EXECUTION_ACTION") == "manager":
         runtime.workspaces.ensure_network(runtime, record)
-        existing = runtime.workspaces.forwarding(runtime, record, "list_hostfwd")[
-            "entries"
-        ]
         for endpoint in spec["endpoints"].values():
-            # A killed launcher can leave its slirp entry behind. Only replace
-            # this instance's allocated host port, never another service's entry.
-            for entry in existing:
-                if entry["host_port"] == endpoint["host"]:
-                    runtime.workspaces.forwarding(
-                        runtime, record, "remove_hostfwd", {"id": entry["id"]}
-                    )
-            entries.append(
-                runtime.workspaces.forwarding(
-                    runtime,
-                    record,
-                    "add_hostfwd",
-                    {
-                        "proto": "tcp",
-                        "host_addr": "127.0.0.1",
-                        "host_port": endpoint["host"],
-                        "guest_addr": "10.0.2.100",
-                        "guest_port": endpoint["guest"],
-                    },
-                )["id"]
-            )
+            rule = f"127.0.0.1/{endpoint['host']}:{endpoint['guest']}"
+            # A killed launcher can leave its rule behind. Only this instance's allocated host port
+            # is replaced, never another service's.
+            try:
+                runtime.workspaces.forward(runtime, record, "-D", rule)
+            except (OSError, subprocess.SubprocessError):
+                pass
+            runtime.workspaces.forward(runtime, record, "-A", rule)
+            rules.append(rule)
     try:
         return runtime.launch(record, spec["checkout"], command, project=spec)
     finally:
-        for entry in entries:
+        for rule in rules:
             try:
-                runtime.workspaces.forwarding(
-                    runtime, record, "remove_hostfwd", {"id": entry}
-                )
-            except (OSError, ValueError):
+                runtime.workspaces.forward(runtime, record, "-D", rule)
+            except (OSError, subprocess.SubprocessError):
                 pass
 
 

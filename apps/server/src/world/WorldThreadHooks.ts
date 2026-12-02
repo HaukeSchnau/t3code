@@ -24,6 +24,14 @@ export const WorldThreadHooks = Context.Reference<{
   }) => Effect.Effect<void>;
   /** Claude's PreToolUse hook for Bash, for a session whose host cwd is `cwd`. */
   readonly claudePreToolUse: (cwd: string | null) => Effect.Effect<HookCallback | undefined>;
+  /**
+   * Copies the thread's own version of a home file or folder, relative to the home, into the
+   * host's home for the thread world containing `cwd`. Fails with a readable reason.
+   */
+  readonly keepHomeFile: (input: {
+    readonly cwd: string;
+    readonly path: string;
+  }) => Effect.Effect<void, string>;
 }>("t3/world/WorldThreadHooks", {
   defaultValue: () => ({
     ensure: () => Effect.void,
@@ -31,5 +39,6 @@ export const WorldThreadHooks = Context.Reference<{
     status: () => Effect.undefined,
     turnEnded: () => Effect.void,
     claudePreToolUse: () => Effect.undefined,
+    keepHomeFile: () => Effect.fail("This server runs no thread worlds."),
   }),
 });

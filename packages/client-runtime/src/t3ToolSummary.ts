@@ -463,6 +463,23 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    case "home-file-keep": {
+      const count = countEntities(entityIds("path"));
+      label = done
+        ? resolve(
+            msg(
+              "{count, plural, one {Kept {count} home file on the host} other {Kept {count} home files on the host}}",
+              { count },
+            ),
+          )
+        : resolve(
+            msg(
+              "{count, plural, one {Tried to keep {count} home file on the host} other {Tried to keep {count} home files on the host}}",
+              { count },
+            ),
+          );
+      break;
+    }
     case "project-read": {
       const count = countEntities(projectIds);
       label = done

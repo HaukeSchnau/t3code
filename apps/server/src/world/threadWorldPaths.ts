@@ -18,6 +18,14 @@ export function worldThreadKey(threadId: ThreadId): string {
   return `t3-${NodeCrypto.createHash("sha256").update(threadId).digest("hex").slice(0, 20)}`;
 }
 
+/**
+ * The systemd slice under the agents slice that holds everything a thread world runs: its agent,
+ * each command and its dev servers. agent-exec names it the same way (`thread_slice`).
+ */
+export function worldThreadSlice(threadKey: string): string {
+  return `app-t3code-agents-t${threadKey.replace(/^t3-/, "")}.slice`;
+}
+
 export interface ConfiguredWorld {
   readonly id: WorldId;
   readonly settings: WorldSettings;

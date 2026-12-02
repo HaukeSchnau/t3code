@@ -87,6 +87,39 @@ describe("readAgentSlice", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("reports a typical thread's peak from the threads' own slices", () =>
+    Effect.gen(function* () {
+      const threads = ["0", "1", "2", "3", "4"].map(
+        (digit) => `app-t3code-agents-t${digit.repeat(20)}.slice`,
+      );
+      const root = withSlice({ "memory.current": "1000\n" }, [
+        ...threads,
+        `${threads[0]}/t3code-claude-8236af65.scope`,
+      ]);
+      // Peaks of 1 to 5 GiB; the server's own slice has a peak too, which is no thread's.
+      threads.forEach((thread, index) =>
+        NodeFS.writeFileSync(
+          NodePath.join(root, thread, "memory.peak"),
+          `${(index + 1) * 2 ** 30}\n`,
+        ),
+      );
+      NodeFS.mkdirSync(NodePath.join(root, "app-t3code-agents-7726cddc2d66.slice"));
+      NodeFS.writeFileSync(
+        NodePath.join(root, "app-t3code-agents-7726cddc2d66.slice/memory.peak"),
+        `${64 * 2 ** 30}\n`,
+      );
+      expect(yield* readAgentSlice(root)).toEqual({
+        running: 1,
+        memoryCurrentBytes: 1000,
+        threadPeakBytes: 4 * 2 ** 30,
+      });
+      // With two threads, the heavier one sets the budget.
+      for (const thread of threads.slice(1, 4))
+        NodeFS.rmSync(NodePath.join(root, thread), { recursive: true });
+      expect((yield* readAgentSlice(root))?.threadPeakBytes).toBe(5 * 2 ** 30);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("reports the budget above the slice that leaves agents the least room", () =>
     Effect.gen(function* () {
       const GiB = 1024 ** 3;

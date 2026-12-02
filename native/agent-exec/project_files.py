@@ -193,6 +193,8 @@ def forget_private_state(runtime, root):
             return "absent"
         runtime.stop_unit("agent-exec-" + runtime.identity(root))
         runtime.stop_unit("agent-env-" + runtime.identity(root) + ".slice")
+        # Its union keeps the layer in this state open.
+        runtime.stop_unit("agent-home-" + runtime.identity(root) + ".service")
         # Another root's stuck removal must not keep failing this one's.
         remove_private_state(runtime, record, only_own=True)
         return "removed"

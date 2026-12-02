@@ -101,6 +101,7 @@ import * as ProviderInstanceRegistryHydration from "./provider/ProviderInstanceR
 import * as ProviderHostPathWatcher from "./provider/ProviderHostPathWatcher.ts";
 import * as ProjectSettingsOverrideSweep from "./provider/ProjectSettingsOverrideSweep.ts";
 import * as ThreadWorlds from "./world/ThreadWorlds.ts";
+import * as WorldHomeFiles from "./world/WorldHomeFiles.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import * as Librarian from "./librarian/Librarian.ts";
 import * as McpHttpServer from "./mcp/McpHttpServer.ts";
@@ -802,6 +803,8 @@ const layerRuntimeCoreDependenciesWithoutProviders = Layer.mergeAll(
   layerThreadSettlementWorker,
   layerIdleCompactionWorker,
   StorageCleanup.layer.pipe(Layer.provide(ProjectionStoreV2.layer)),
+  // Above ThreadWorlds.layer below, so it reads the WorldThreadHooks that layer provides.
+  WorldHomeFiles.layer.pipe(Layer.provide(ProjectionStoreV2.layer)),
   DatabaseStorage.layer.pipe(
     Layer.provide(ProjectionMaintenance.layer),
     Layer.provide(layerServerRestart),
