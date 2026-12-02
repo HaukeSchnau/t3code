@@ -1,9 +1,9 @@
 import {
   countOpenDescendants,
-  followUpGroup,
   type FollowUpAgeBucket,
   type FollowUpGroup,
   type FollowUpMapLayout,
+  followUpSectionRows,
   followUpsByIds,
   hasOpenParts,
   litFollowUpNodes,
@@ -493,7 +493,10 @@ export function NeedsYouCard(props: {
         <Button
           label={
             openParts > 0
-              ? gt("Drop with {count} open parts", { count: openParts })
+              ? gt(
+                  "{count, plural, one {Drop with {count} open part} other {Drop with {count} open parts}}",
+                  { count: openParts },
+                )
               : gt("Drop", { $context: "button that drops a follow-up" })
           }
           icon="xmark"
@@ -562,12 +565,18 @@ export function GroupCard(props: {
       <View className="gap-1">
         <Text textRole="footnote" className="text-foreground-muted">
           {group.unblocks > 0
-            ? gt("{done} of {total} parts done, unblocks {count} more", {
-                done: group.done,
-                total: group.total,
-                count: group.unblocks,
-              })
-            : gt("{done} of {total} parts done", { done: group.done, total: group.total })}
+            ? gt(
+                "{total, plural, one {{done} of {total} part done, unblocks {count} more} other {{done} of {total} parts done, unblocks {count} more}}",
+                {
+                  done: group.done,
+                  total: group.total,
+                  count: group.unblocks,
+                },
+              )
+            : gt(
+                "{total, plural, one {{done} of {total} part done} other {{done} of {total} parts done}}",
+                { done: group.done, total: group.total },
+              )}
         </Text>
         <View className="h-1.5 overflow-hidden rounded-full bg-border">
           <View
@@ -622,10 +631,13 @@ export function FollowUpRow(props: {
       detail={[
         priority,
         hasOpenParts(followUp)
-          ? gt("{done} of {total} parts done", {
-              done: followUp.childCounts.total - followUp.childCounts.open,
-              total: followUp.childCounts.total,
-            })
+          ? gt(
+              "{total, plural, one {{done} of {total} part done} other {{done} of {total} parts done}}",
+              {
+                done: followUp.childCounts.total - followUp.childCounts.open,
+                total: followUp.childCounts.total,
+              },
+            )
           : null,
         waitsOn.length > 0
           ? gt("Waits on {titles}", { titles: waitsOn.map((item) => item.title).join(", ") })
@@ -645,19 +657,7 @@ export function RowsSection(props: {
   readonly title: string;
   readonly followUps: ReadonlyArray<FollowUp>;
 }) {
-  // A part the section lists on its own shows there, not again under its parent.
-  const listed = new Set(props.followUps.map((followUp) => followUp.id));
-  const emitted = new Set<string>();
-  const rows = props.followUps
-    .flatMap((followUp) => [
-      { followUp, depth: 0 },
-      ...(hasOpenParts(followUp)
-        ? followUpGroup(props.context.followUps, followUp, props.context.nowMs).members.filter(
-            (member) => !listed.has(member.followUp.id),
-          )
-        : []),
-    ])
-    .filter((row) => !emitted.has(row.followUp.id) && Boolean(emitted.add(row.followUp.id)));
+  const rows = followUpSectionRows(props.context.followUps, props.followUps, props.context.nowMs);
   return (
     <SettingsSection title={props.title}>
       {rows.map((row, index) => (
