@@ -175,6 +175,12 @@ func (m *machine) checkout(t *thread, r *repo, who, why string, force bool) erro
 		return err
 	}
 	defer leave()
+	m.mu.Lock()
+	held := t.Held
+	m.mu.Unlock()
+	if held {
+		return apiErr("held", "%s: this thread is moving to another host", r.name)
+	}
 	tr, err := m.ensureAdmin(t, r)
 	if err != nil {
 		return err
@@ -478,8 +484,11 @@ func (m *machine) close(t *thread, r *repo, idle bool) error {
 	}
 	defer leave()
 	m.mu.Lock()
-	tr := t.Repos[r.name]
+	tr, held := t.Repos[r.name], t.Held
 	m.mu.Unlock()
+	if idle && held {
+		return apiErr("held", "%s: this thread is moving to another host", r.name)
+	}
 	if tr == nil {
 		return apiErr("not-checked-out", "%s is not checked out in this thread", r.name)
 	}
@@ -575,7 +584,7 @@ func (m *machine) closeIdle() {
 	for _, t := range m.threads {
 		w := m.worlds[t.World]
 		for name, tr := range t.Repos {
-			if tr.Phase == phaseOut && now.Sub(tr.CheckedOutAt) >= m.policy.Idle && w != nil && w.repos[name] != nil {
+			if !t.Held && tr.Phase == phaseOut && now.Sub(tr.CheckedOutAt) >= m.policy.Idle && w != nil && w.repos[name] != nil {
 				due = append(due, item{t, w.repos[name]})
 			}
 		}
@@ -618,33 +627,45 @@ func (m *machine) advance(worldName string, names []string) {
 	}
 	m.mu.Unlock()
 	for _, t := range ts {
-		leave, err := m.enter(t)
-		if err != nil {
+		m.advanceThread(t, names)
+	}
+}
+
+// advanceThread is advance for one thread. A held thread stays as it is;
+// releasing the hold catches it up.
+func (m *machine) advanceThread(t *thread, names []string) {
+	leave, err := m.enter(t)
+	if err != nil {
+		return
+	}
+	defer leave()
+	m.mu.Lock()
+	held := t.Held
+	m.mu.Unlock()
+	if held {
+		return
+	}
+	for _, n := range names {
+		r := m.repo(t.World, n)
+		if r == nil {
 			continue
 		}
-		for _, n := range names {
-			r := m.repo(worldName, n)
-			if r == nil {
-				continue
-			}
-			m.mu.Lock()
-			tr, latest := t.Repos[n], r.latest
-			m.mu.Unlock()
-			if latest != "" {
-				if err := os.MkdirAll(t.hostDir(n), 0o755); err != nil {
-					log.Printf("advance %s in %s: %v", n, t.ID, err)
-				}
-			}
-			if tr == nil || latest == "" {
-				continue
-			}
-			if err := m.advanceOne(t, r, tr, latest); err != nil {
-				log.Printf("advance %s in %s: %v", r.name, t.ID, err)
+		m.mu.Lock()
+		tr, latest := t.Repos[n], r.latest
+		m.mu.Unlock()
+		if latest != "" {
+			if err := os.MkdirAll(t.hostDir(n), 0o755); err != nil {
+				log.Printf("advance %s in %s: %v", n, t.ID, err)
 			}
 		}
-		m.sync(t, names...)
-		leave()
+		if tr == nil || latest == "" {
+			continue
+		}
+		if err := m.advanceOne(t, r, tr, latest); err != nil {
+			log.Printf("advance %s in %s: %v", r.name, t.ID, err)
+		}
 	}
+	m.sync(t, names...)
 }
 
 // advanceOne moves one follower's HEAD and index under git's own index
@@ -807,18 +828,19 @@ func (w *world) repoOrStub(name string) *repo {
 	return &repo{name: name}
 }
 
-// teardown removes a thread's worktrees, checkouts and links, unless that
-// would lose work no remote has or the thread still runs. It holds the
+// teardown removes a thread's worktrees, checkouts, links and capsule refs,
+// unless the thread still runs or that would lose work no remote has. With
+// moved, the work went with a capsule and no longer counts. It holds the
 // thread against every other operation until it is done.
-func (m *machine) teardown(t *thread) error {
-	t.ops.Lock()
-	defer t.ops.Unlock()
-	m.mu.Lock()
-	key, gone := t.Key, t.gone
-	m.mu.Unlock()
-	if gone {
-		return apiErr("unknown-thread", "thread %s was torn down", t.ID)
+func (m *machine) teardown(t *thread, moved bool) error {
+	leave, err := m.exclusive(t)
+	if err != nil {
+		return err
 	}
+	defer leave()
+	m.mu.Lock()
+	key := t.Key
+	m.mu.Unlock()
 	if key != 0 && m.ns.live(key) {
 		return apiErr("live", "processes still run in thread %s; stop them first", t.ID)
 	}
@@ -831,6 +853,9 @@ func (m *machine) teardown(t *thread) error {
 	m.mu.Unlock()
 	var held []string
 	for n, tr := range repos {
+		if moved {
+			break // the work lives in a capsule now
+		}
 		var wk work
 		var err error
 		// A clearing repo was clean when it closed, and its checkout may
@@ -861,6 +886,9 @@ func (m *machine) teardown(t *thread) error {
 			if err := os.RemoveAll(tr.Admin); err != nil {
 				return apiErr("failed", "removing %s: %v", tr.Admin, err)
 			}
+			if err := deleteRefs(mirrorOf(tr.Admin), capsuleRefs(t.ID)); err != nil {
+				return apiErr("failed", "%v", err)
+			}
 		}
 	}
 	if w != nil {
@@ -877,9 +905,9 @@ func (m *machine) teardown(t *thread) error {
 	if m.byKey[t.Key] == t {
 		delete(m.byKey, t.Key)
 	}
-	err := m.save()
+	err = m.save()
 	m.mu.Unlock()
-	log.Printf("TEARDOWN %s: %d repos", t.ID, len(repos))
+	log.Printf("TEARDOWN %s: %d repos (moved %v)", t.ID, len(repos), moved)
 	return err
 }
 

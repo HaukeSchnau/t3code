@@ -90,37 +90,33 @@ func inspectCheckout(dir string) (work, error) {
 			return w, err
 		}
 		w.JJCommits = countLines(string(out))
-		n, err := gitOnlyReflogCommits(dir)
+		only, err := gitOnlyReflogCommits(dir)
 		if err != nil {
 			return w, err
 		}
-		w.Commits += n
+		w.Commits += len(only)
 	}
 	return w, nil
 }
 
-// gitOnlyReflogCommits counts commits only the HEAD reflog reaches that
-// jj never imported, such as a git commit reset away before any jj command
-// ran. Commits jj rewrote are in its store and are not counted.
-func gitOnlyReflogCommits(dir string) (int, error) {
+// gitOnlyReflogCommits lists commits only the HEAD reflog reaches that jj
+// never imported, such as a git commit reset away before any jj command
+// ran. Commits jj rewrote are in its store and are not listed.
+func gitOnlyReflogCommits(dir string) ([]string, error) {
 	log, err := runGit(dir, nil, "reflog", "show", "--format=%H", "HEAD")
 	if err != nil {
-		return 0, nil // no reflog
+		return nil, nil // no reflog
 	}
 	tips := strings.Fields(log)
 	if len(tips) == 0 {
-		return 0, nil
+		return nil, nil
 	}
 	out, err := runGit(dir, nil, append(append([]string{"rev-list"}, tips...), "--not", "HEAD", "--remotes", "--branches", "--tags")...)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	ids := strings.Fields(out)
-	if len(ids) == 0 {
-		return 0, nil
-	}
-	unknown := len(ids)
-	for len(ids) > 0 {
+	var unknown []string
+	for ids := strings.Fields(out); len(ids) > 0; {
 		batch := ids[:min(len(ids), 100)]
 		ids = ids[len(batch):]
 		revset := make([]string, len(batch))
@@ -131,9 +127,13 @@ func gitOnlyReflogCommits(dir string) (int, error) {
 			"-r", strings.Join(revset, " | "), "-T", `commit_id ++ "\n"`)
 		known, err := jj.Output()
 		if err != nil {
-			return 0, err
+			return nil, err
 		}
-		unknown -= countLines(string(known))
+		for _, id := range batch {
+			if !strings.Contains(string(known), id) {
+				unknown = append(unknown, id)
+			}
+		}
 	}
 	return unknown, nil
 }
