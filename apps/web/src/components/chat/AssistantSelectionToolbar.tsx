@@ -225,7 +225,7 @@ export function AssistantSelectionToolbar({
         <div
           ref={toolbarRef}
           role="group"
-          aria-label={gt("Selection actions")}
+          aria-label={gt`Selection actions`}
           className="fixed z-50 flex max-w-[calc(100vw-1rem)] gap-1"
           style={{ left: selection.position.x, top: selection.position.y }}
           onPointerDown={(event) => event.preventDefault()}
@@ -243,25 +243,25 @@ export function AssistantSelectionToolbar({
             variant="glass"
             disabled={tooLong}
             aria-label={
-              tooLong ? gt("Selection is too long to cite") : gt("Cite selection in composer")
+              tooLong ? gt`Selection is too long to cite` : gt`Cite selection in composer`
             }
             onClick={cite}
           >
             <QuoteIcon aria-hidden="true" className="size-3.5" />
             {tooLong
-              ? gt("Shorten selection")
-              : gt("Cite", { $context: "verb, button that quotes the selected text" })}
+              ? gt`Shorten selection`
+              : gt({ context: "verb, button that quotes the selected text" })`Cite`}
           </Button>
           {canSaveFollowUp ? (
             <Button
               type="button"
               size="xs"
               variant="glass"
-              aria-label={gt("Save selection as a follow-up")}
+              aria-label={gt`Save selection as a follow-up`}
               onClick={followUp}
             >
               <ListTodoIcon aria-hidden="true" className="size-3.5" />
-              {gt("Follow-up", { $context: "button that saves the selected text for later" })}
+              {gt({ context: "button that saves the selected text for later" })`Follow-up`}
             </Button>
           ) : null}
         </div>,

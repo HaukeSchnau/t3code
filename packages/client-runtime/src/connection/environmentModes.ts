@@ -8,7 +8,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 import { ConnectionBlockedError, type ConnectionAttemptError } from "./model.ts";
 
@@ -72,10 +72,10 @@ export function activeEnvironmentMode(
 export function environmentModeLabel(
   modes: ReadonlyArray<EnvironmentMode>,
   selection: EnvironmentModeSelection | "custom",
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string {
   if (selection === "custom") {
-    return resolve(msg("Custom", { $context: "an environment mode the user picked by hand" }));
+    return resolve(msg({ context: "an environment mode the user picked by hand" })`Custom`);
   }
   return modes.find((mode) => mode.id === selection)?.name ?? resolve(msg("All environments"));
 }

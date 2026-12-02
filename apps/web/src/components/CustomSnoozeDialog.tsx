@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from "react";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, type Msg } from "gt-react";
 import { useNavigate } from "@tanstack/react-router";
 import { create } from "zustand";
 import {
@@ -39,16 +39,16 @@ import {
 type SnoozeChoice = { readonly snoozedUntil: string };
 /** The dialog's words, as `msg()` descriptors, for things other than threads that come back later. */
 interface CustomSnoozeCopy {
-  readonly title: string;
-  readonly description: string;
-  readonly durationLabel: string;
-  readonly submitLabel: string;
+  readonly title: string | Msg;
+  readonly description: string | Msg;
+  readonly durationLabel: string | Msg;
+  readonly submitLabel: string | Msg;
 }
 const THREAD_SNOOZE_COPY: CustomSnoozeCopy = {
   title: msg("Custom snooze"),
   description: msg("Choose when snoozed threads return to your inbox."),
   durationLabel: msg("Snooze for"),
-  submitLabel: msg("Snooze", { $context: "verb" }),
+  submitLabel: msg({ context: "verb" })`Snooze`,
 };
 type Request = {
   readonly copy: CustomSnoozeCopy;
@@ -117,8 +117,8 @@ function CustomSnoozeDialog({ copy }: { readonly copy: CustomSnoozeCopy }) {
             if (!snoozedUntil) {
               setError(
                 mode === "date"
-                  ? gt("Choose a valid date and time in the future.")
-                  : gt("Enter a positive duration."),
+                  ? gt`Choose a valid date and time in the future.`
+                  : gt`Enter a positive duration.`,
               );
               return;
             }
@@ -132,7 +132,7 @@ function CustomSnoozeDialog({ copy }: { readonly copy: CustomSnoozeCopy }) {
           <DialogPanel>
             <div className="flex flex-col gap-4">
               <ToggleGroup
-                aria-label={gt("Schedule type")}
+                aria-label={gt`Schedule type`}
                 className="w-full *:flex-1"
                 value={[mode]}
                 onValueChange={(next) => {
@@ -172,7 +172,7 @@ function CustomSnoozeDialog({ copy }: { readonly copy: CustomSnoozeCopy }) {
                           })}
                           <CalendarIcon className="size-4 text-muted-foreground" />
                         </PopoverTrigger>
-                        <PopoverPopup align="start" aria-label={gt("Choose date")}>
+                        <PopoverPopup align="start" aria-label={gt`Choose date`}>
                           <Calendar
                             mode="single"
                             required
@@ -219,16 +219,16 @@ function CustomSnoozeDialog({ copy }: { readonly copy: CustomSnoozeCopy }) {
                     >
                       <Label htmlFor={`${id}-amount`}>{m(copy.durationLabel)}</Label>
                       <NumberFieldGroup>
-                        <NumberFieldDecrement aria-label={gt("Decrease duration")} />
+                        <NumberFieldDecrement aria-label={gt`Decrease duration`} />
                         <NumberFieldInput required />
-                        <NumberFieldIncrement aria-label={gt("Increase duration")} />
+                        <NumberFieldIncrement aria-label={gt`Increase duration`} />
                       </NumberFieldGroup>
                     </NumberField>
                     <Label className="flex min-w-0 flex-col items-stretch" htmlFor={`${id}-unit`}>
                       <T context="unit of time">Unit</T>
                       <Select
                         value={unit}
-                        items={{ minutes: gt("Minutes"), hours: gt("Hours"), days: gt("Days") }}
+                        items={{ minutes: gt`Minutes`, hours: gt`Hours`, days: gt`Days` }}
                         onValueChange={(value) => {
                           if (value === "minutes" || value === "hours" || value === "days")
                             setUnit(value);

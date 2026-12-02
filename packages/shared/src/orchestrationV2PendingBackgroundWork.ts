@@ -295,7 +295,8 @@ export function derivePendingBackgroundWork(input: {
   if (hasActiveRun) {
     return [];
   }
-  if (input.latestRun == null) {
+  // A rewind leaves the thread's pull request and agent watches in place.
+  if (input.latestRun == null || input.latestRun.status === "rolled_back") {
     return [...pullRequestWatchTasks(input.pullRequests), ...agentWatchTasks(input.watches)];
   }
   if (!isLatestRunSettledForBackgroundWait(input.latestRun)) {

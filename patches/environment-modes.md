@@ -10,7 +10,7 @@ personal ones with one shortcut. Upstream has only the per-environment switch.
 
 - Modes live per device in the connection catalog document (`environmentModes`), next to
   `disabledEnvironmentIds`. Nothing crosses the wire, so the server and contracts schemas are
-  untouched apart from the `environments.cycleMode` keybinding command (default `mod+alt+e`).
+  untouched apart from the `environments.cycleMode` keybinding command (default `mod+alt+o`; upstream took `mod+alt+e` for maximizing the right panel).
 - The active mode is derived from the switches (`activeEnvironmentMode` in
   `packages/client-runtime/src/connection/environmentModes.ts`), so a manual switch shows as
   Custom without extra state.

@@ -119,7 +119,6 @@ export function TriageCard(props: {
       environmentId: threadRef.environmentId,
       threadId: threadRef.threadId,
       messageId,
-      // oxlint-disable-next-line react/purity -- runs in an event handler (oxc#27309)
       createdAt: new Date().toISOString(),
       text,
       context,
@@ -201,14 +200,14 @@ export function TriageCard(props: {
         <div className="mx-auto flex w-full max-w-3xl flex-col gap-5 px-5 py-6">
           <div className="flex min-w-0 flex-col gap-1">
             <p className="truncate text-muted-foreground text-xs">
-              {project?.isScratch ? gt("No project") : (project?.title ?? gt("Project"))}
+              {project?.isScratch ? gt`No project` : (project?.title ?? gt`Project`)}
               {" · "}
               {kindLabel}
               {waited === null
                 ? null
                 : waited.suffix === null
-                  ? ` · ${gt("just now")}`
-                  : ` · ${gt("waiting {duration}", { duration: waited.value })}`}
+                  ? ` · ${gt`just now`}`
+                  : ` · ${gt`waiting ${{ duration: waited.value }}`}`}
             </p>
             <h2 className="font-semibold text-lg leading-snug">{thread.title}</h2>
           </div>
@@ -237,7 +236,7 @@ export function TriageCard(props: {
             )
           ) : null}
           {question !== null ? (
-            <section className="flex flex-col gap-2" aria-label={gt("Question")}>
+            <section className="flex flex-col gap-2" aria-label={gt`Question`}>
               <p className="font-medium text-sm">{question.question}</p>
               <div className="flex flex-col gap-1.5">
                 {question.options.map((option) => (
@@ -265,7 +264,7 @@ export function TriageCard(props: {
               ))}
             </ul>
           ) : null}
-          <section className="flex min-w-0 flex-col gap-2" aria-label={gt("Last message")}>
+          <section className="flex min-w-0 flex-col gap-2" aria-label={gt`Last message`}>
             <h3 className="text-muted-foreground text-xs">
               <T>Last message</T>
             </h3>
@@ -299,11 +298,11 @@ export function TriageCard(props: {
             <div className="flex items-end gap-2">
               <Textarea
                 aria-label={
-                  replyMode === "answer" ? gt("Your answer") : gt("Reply", { $context: "noun" })
+                  replyMode === "answer" ? gt`Your answer` : gt({ context: "noun" })`Reply`
                 }
                 className="flex-1"
                 placeholder={
-                  replyMode === "answer" ? gt("Or type your answer") : gt("Reply to the agent")
+                  replyMode === "answer" ? gt`Or type your answer` : gt`Reply to the agent`
                 }
                 rows={2}
                 value={props.draft}
@@ -317,7 +316,7 @@ export function TriageCard(props: {
                 }}
               />
               <Button
-                aria-label={gt("Send", { $context: "verb" })}
+                aria-label={gt({ context: "verb" })`Send`}
                 size="icon"
                 disabled={sending || props.draft.trim().length === 0}
                 onClick={submitReply}
@@ -329,7 +328,7 @@ export function TriageCard(props: {
           <div className="flex flex-wrap items-center gap-1.5">
             <Button size="sm" variant={answersHere ? "ghost" : "default"} onClick={openThread}>
               <ArrowUpRightIcon />
-              {answersHere ? gt("Open thread") : gt("Open thread to answer")}
+              {answersHere ? gt`Open thread` : gt`Open thread to answer`}
               <Kbd>O</Kbd>
             </Button>
             <Button size="sm" variant="ghost" disabled={!snoozable} onClick={snooze}>

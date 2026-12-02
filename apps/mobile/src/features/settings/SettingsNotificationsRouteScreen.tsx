@@ -95,7 +95,7 @@ export function SettingsNotificationsRouteScreen() {
   const agentAwarenessPlatform = resolveAgentAwarenessPlatformPresentation(Platform.OS, m);
   const agentAwarenessSubtitle =
     Platform.OS === "android" && !agentAwarenessPushAvailable
-      ? gt("Install a newer app build to enable notifications")
+      ? gt`Install a newer app build to enable notifications`
       : agentAwarenessPlatform.subtitle;
   const insets = useSafeAreaInsets();
   const { savedConnectionsById } = useSavedRemoteConnections();
@@ -128,8 +128,8 @@ export function SettingsNotificationsRouteScreen() {
   const requestNotifications = async () => {
     if (!hasPairedEnvironment) {
       Dialog.alert(
-        gt("Pair an environment first"),
-        gt("Notifications are delivered by a paired {product} server.", { product: "T3 Code" }),
+        gt`Pair an environment first`,
+        gt`Notifications are delivered by a paired ${{ product: "T3 Code" }} server.`,
       );
       return;
     }
@@ -146,10 +146,10 @@ export function SettingsNotificationsRouteScreen() {
       if (!isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
         Dialog.alert(
-          gt("Notifications unavailable"),
+          gt`Notifications unavailable`,
           error instanceof Error
             ? (errorDisplayMessage(error, resolveMessage) ?? error.message)
-            : gt("Could not request notification permission."),
+            : gt`Could not request notification permission.`,
         );
       }
       return;
@@ -158,10 +158,8 @@ export function SettingsNotificationsRouteScreen() {
       setNotificationStatus("enabled");
       if (!agentAwarenessNotificationsReady()) {
         Dialog.alert(
-          gt("Couldn't finish enabling notifications"),
-          gt(
-            "Notification access was granted, but the paired server could not accept this device. Check its APNs provider configuration.",
-          ),
+          gt`Couldn't finish enabling notifications`,
+          gt`Notification access was granted, but the paired server could not accept this device. Check its APNs provider configuration.`,
         );
       }
       return;
@@ -169,22 +167,22 @@ export function SettingsNotificationsRouteScreen() {
     if (result.value.type === "unsupported") {
       setNotificationStatus("unsupported");
       Dialog.alert(
-        gt("Notifications unavailable"),
-        gt("Agent notifications are unavailable on this platform."),
+        gt`Notifications unavailable`,
+        gt`Agent notifications are unavailable on this platform.`,
       );
       return;
     }
     setNotificationStatus("disabled");
     if (result.value.canAskAgain) {
-      Dialog.alert(gt("Notifications disabled"), gt("Notifications were not enabled."));
+      Dialog.alert(gt`Notifications disabled`, gt`Notifications were not enabled.`);
       return;
     }
     Dialog.alert(
-      gt("Notifications disabled"),
-      gt("Notifications were denied for this app. Open Settings to enable them."),
+      gt`Notifications disabled`,
+      gt`Notifications were denied for this app. Open Settings to enable them.`,
       [
-        { text: gt("Cancel"), style: "cancel" },
-        { text: gt("Open Settings"), onPress: () => void Linking.openSettings() },
+        { text: gt`Cancel`, style: "cancel" },
+        { text: gt`Open Settings`, onPress: () => void Linking.openSettings() },
       ],
     );
   };
@@ -192,10 +190,8 @@ export function SettingsNotificationsRouteScreen() {
   const updateLiveActivities = async (enabled: boolean) => {
     if (enabled && !hasPairedEnvironment) {
       Dialog.alert(
-        gt("Pair an environment first"),
-        gt("Live Activity updates are delivered by a paired {product} server.", {
-          product: "T3 Code",
-        }),
+        gt`Pair an environment first`,
+        gt`Live Activity updates are delivered by a paired ${{ product: "T3 Code" }} server.`,
       );
       return;
     }
@@ -214,10 +210,10 @@ export function SettingsNotificationsRouteScreen() {
       if (!isAtomCommandInterrupted(updateResult)) {
         const error = squashAtomCommandFailure(updateResult);
         Dialog.alert(
-          gt("Live Activities unavailable"),
+          gt`Live Activities unavailable`,
           error instanceof Error
             ? (errorDisplayMessage(error, resolveMessage) ?? error.message)
-            : gt("Could not enable Live Activity updates."),
+            : gt`Could not enable Live Activity updates.`,
         );
       }
       return;
@@ -226,10 +222,8 @@ export function SettingsNotificationsRouteScreen() {
     setLiveActivityStatus(enabled ? "enabled" : "disabled");
     if (enabled && getAgentAwarenessRegistrationStatus() !== "registered") {
       Dialog.alert(
-        gt("Couldn't finish enabling Live Activities"),
-        gt(
-          "The paired server could not accept this device. Check its APNs provider configuration.",
-        ),
+        gt`Couldn't finish enabling Live Activities`,
+        gt`The paired server could not accept this device. Check its APNs provider configuration.`,
       );
     }
   };
@@ -241,14 +235,11 @@ export function SettingsNotificationsRouteScreen() {
     }
 
     Dialog.alert(
-      gt("Disable notifications"),
-      gt(
-        "Notification permission is controlled by the operating system. Open Settings to disable notifications for {product}.",
-        { product: "T3 Code" },
-      ),
+      gt`Disable notifications`,
+      gt`Notification permission is controlled by the operating system. Open Settings to disable notifications for ${{ product: "T3 Code" }}.`,
       [
-        { text: gt("Cancel"), style: "cancel" },
-        { text: gt("Open Settings"), onPress: () => void Linking.openSettings() },
+        { text: gt`Cancel`, style: "cancel" },
+        { text: gt`Open Settings`, onPress: () => void Linking.openSettings() },
       ],
     );
   };
@@ -261,7 +252,7 @@ export function SettingsNotificationsRouteScreen() {
   };
 
   return (
-    <SettingsScreen title={gt("Notifications")}>
+    <SettingsScreen title={gt`Notifications`}>
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}
@@ -271,10 +262,10 @@ export function SettingsNotificationsRouteScreen() {
           paddingBottom: Math.max(insets.bottom, 18) + 18,
         }}
       >
-        <SettingsSection title={gt("Agent activity")}>
+        <SettingsSection title={gt`Agent activity`}>
           <SettingsSwitchRow
             icon="bell.badge"
-            label={gt("Device Notifications")}
+            label={gt`Device Notifications`}
             disabled={
               !agentAwarenessPlatform.supported ||
               !agentAwarenessPushAvailable ||
@@ -300,9 +291,9 @@ export function SettingsNotificationsRouteScreen() {
             label={
               Platform.OS === "android"
                 ? supportsAndroidLiveUpdateSettings()
-                  ? gt("Agent Live Updates")
-                  : gt("Ongoing Agent Activity")
-                : gt("Live Activity Updates")
+                  ? gt`Agent Live Updates`
+                  : gt`Ongoing Agent Activity`
+                : gt`Live Activity Updates`
             }
             subtitle={agentAwarenessSubtitle}
             value={
@@ -315,15 +306,12 @@ export function SettingsNotificationsRouteScreen() {
           {supportsAndroidLiveUpdateSettings() ? (
             <SettingsRow
               icon="bolt.circle"
-              label={gt("Live Update Settings")}
+              label={gt`Live Update Settings`}
               onPress={() => {
                 void openAndroidLiveUpdateSettings().catch(() => {
                   Dialog.alert(
-                    gt("Couldn't open Settings"),
-                    gt(
-                      "Open Android Settings, select {product}, then enable Live Updates in Notifications.",
-                      { product: "T3 Code" },
-                    ),
+                    gt`Couldn't open Settings`,
+                    gt`Open Android Settings, select ${{ product: "T3 Code" }}, then enable Live Updates in Notifications.`,
                   );
                 });
               }}

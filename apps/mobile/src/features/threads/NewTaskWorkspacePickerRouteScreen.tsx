@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { projectWorkspaceGroups } from "@t3tools/client-runtime/state/workspaces";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useNavigation } from "@react-navigation/native";
-import { useGT } from "gt-react-native";
+import { useGT, plural, part } from "gt-react-native";
 import { useMemo, useState } from "react";
 import { Pressable, ScrollView, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -79,7 +79,7 @@ export function NewTaskWorkspacePickerRouteScreen() {
 
   return (
     <View className="flex-1 bg-sheet" collapsable={false}>
-      <AppBar title={gt("Workspace")} hideBottomBorder onBack={() => navigation.goBack()} />
+      <AppBar title={gt`Workspace`} hideBottomBorder onBack={() => navigation.goBack()} />
       <ScreenContent>
         <ScrollView
           contentInsetAdjustmentBehavior="automatic"
@@ -92,8 +92,8 @@ export function NewTaskWorkspacePickerRouteScreen() {
         >
           <PickerSurface>
             <SelectionRow
-              title={gt("New workspace")}
-              subtitle={gt("A separate copy for this task")}
+              title={gt`New workspace`}
+              subtitle={gt`A separate copy for this task`}
               selected={isNew && !isolated}
               onPress={() => {
                 appAtomRegistry.set(workspaceIsolatedAtom, false);
@@ -103,8 +103,8 @@ export function NewTaskWorkspacePickerRouteScreen() {
             />
             {managed?.isolated ? (
               <SelectionRow
-                title={gt("New isolated workspace")}
-                subtitle={gt("A clean room that can't see your other projects")}
+                title={gt`New isolated workspace`}
+                subtitle={gt`A clean room that can't see your other projects`}
                 selected={isNew && isolated}
                 onPress={() => {
                   appAtomRegistry.set(workspaceIsolatedAtom, true);
@@ -114,7 +114,7 @@ export function NewTaskWorkspacePickerRouteScreen() {
               />
             ) : null}
             <SelectionRow
-              title={gt("Project checkout")}
+              title={gt`Project checkout`}
               selected={!isNew && flow.selectedWorktreePath === null}
               onPress={() => {
                 appAtomRegistry.set(workspaceIsolatedAtom, false);
@@ -134,8 +134,8 @@ export function NewTaskWorkspacePickerRouteScreen() {
             />
           </PickerSurface>
           <TextInput
-            accessibilityLabel={gt("Find workspace")}
-            placeholder={gt("Find workspace…")}
+            accessibilityLabel={gt`Find workspace`}
+            placeholder={gt`Find workspace…`}
             value={query}
             onChangeText={setQuery}
             autoCorrect={false}
@@ -149,22 +149,10 @@ export function NewTaskWorkspacePickerRouteScreen() {
                 title={workspace.label}
                 subtitle={
                   workspace.runningCount > 0
-                    ? gt(
-                        "{threadCount, plural, one {{threadCount} thread} other {{threadCount} threads}} · {runningCount} running",
-                        {
-                          threadCount: workspace.threadCount,
-                          runningCount: workspace.runningCount,
-                        },
-                      )
+                    ? gt`${plural({ threadCount: workspace.threadCount }, { one: part`${{ threadCount: workspace.threadCount }} thread`, other: part`${{ threadCount: workspace.threadCount }} threads` })} · ${{ runningCount: workspace.runningCount }} running`
                     : workspace.settled
-                      ? gt(
-                          "{threadCount, plural, one {{threadCount} thread} other {{threadCount} threads}} · Settled",
-                          { threadCount: workspace.threadCount },
-                        )
-                      : gt(
-                          "{threadCount, plural, one {{threadCount} thread} other {{threadCount} threads}}",
-                          { threadCount: workspace.threadCount },
-                        )
+                      ? gt`${plural({ threadCount: workspace.threadCount }, { one: part`${{ threadCount: workspace.threadCount }} thread`, other: part`${{ threadCount: workspace.threadCount }} threads` })} · Settled`
+                      : gt`${plural({ threadCount: workspace.threadCount }, { one: part`${{ threadCount: workspace.threadCount }} thread`, other: part`${{ threadCount: workspace.threadCount }} threads` })}`
                 }
                 selected={!isNew && flow.selectedWorktreePath === workspace.path}
                 onPress={() => selectWorkspace(workspace.path, workspace.branch)}
@@ -174,14 +162,14 @@ export function NewTaskWorkspacePickerRouteScreen() {
             {workspaces.length === 0 ? (
               <Text className="p-4 text-sm text-foreground-muted">
                 {archive.isLoading
-                  ? gt("Loading settled workspaces…")
-                  : (archive.error ?? gt("No matching workspaces."))}
+                  ? gt`Loading settled workspaces…`
+                  : (archive.error ?? gt`No matching workspaces.`)}
               </Text>
             ) : null}
           </PickerSurface>
           <PickerSurface>
             <ToggleRow
-              title={gt("Show settled")}
+              title={gt`Show settled`}
               value={showSettled}
               onValueChange={setShowSettled}
             />
@@ -194,7 +182,7 @@ export function NewTaskWorkspacePickerRouteScreen() {
                 className="px-4 py-2"
               >
                 <Text className="text-sm text-foreground-muted">
-                  {advanced ? gt("Hide clean room setup") : gt("Clean room setup")}
+                  {advanced ? gt`Hide clean room setup` : gt`Clean room setup`}
                 </Text>
               </Pressable>
               {advanced ? (
@@ -204,13 +192,13 @@ export function NewTaskWorkspacePickerRouteScreen() {
                       key={value}
                       title={
                         value === "familiar"
-                          ? gt("Familiar", { $context: "clean room setup profile" })
-                          : gt("Minimal", { $context: "clean room setup profile" })
+                          ? gt({ context: "clean room setup profile" })`Familiar`
+                          : gt({ context: "clean room setup profile" })`Minimal`
                       }
                       subtitle={
                         value === "familiar"
-                          ? gt("Keeps your global instructions and skills")
-                          : gt("Starts with the project's own instructions and tools")
+                          ? gt`Keeps your global instructions and skills`
+                          : gt`Starts with the project's own instructions and tools`
                       }
                       selected={profile === value}
                       onPress={() => appAtomRegistry.set(workspaceProfileAtom, value)}

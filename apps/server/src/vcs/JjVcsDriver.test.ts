@@ -86,7 +86,14 @@ it.layer(DriverLayer)("jj checkpoints", (it) => {
       yield* checkpoints.captureCheckpoint({ cwd, checkpointRef: before });
       yield* writeFile(cwd, "a.ts", "one\ntwo\n");
       yield* writeFile(cwd, "b.ts", "new\n");
-      yield* checkpoints.captureCheckpoint({ cwd, checkpointRef: after });
+      // Null would tell CheckpointService there is no earlier checkpoint, skipping the turn's files.
+      assert.isUndefined(
+        yield* checkpoints.captureCheckpoint({
+          cwd,
+          checkpointRef: after,
+          previousCheckpointRef: before,
+        }),
+      );
       assert.isTrue(yield* checkpoints.hasCheckpointRef({ cwd, checkpointRef: after }));
 
       const numstat = yield* checkpoints.diffCheckpoints({

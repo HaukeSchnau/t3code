@@ -49,7 +49,7 @@ export function DurableOutboxDelivery() {
         type: "error",
         title: m(msg("A saved message was not delivered")),
         ...(entry.state._tag === "Rejected" ? { description: entry.state.failure.message } : {}),
-        actionProps: { children: m(msg("Open", { $context: "verb" })), onClick: open },
+        actionProps: { children: m(msg({ context: "verb" })`Open`), onClick: open },
       }),
     );
   };
@@ -95,7 +95,7 @@ export const DurableOutboxStrip = memo(function DurableOutboxStrip({
       await action();
     } catch (cause) {
       setActionError(
-        cause instanceof Error ? cause.message : gt("The saved message could not change."),
+        cause instanceof Error ? cause.message : gt`The saved message could not change.`,
       );
     }
     setBusyId(null);
@@ -104,7 +104,7 @@ export const DurableOutboxStrip = memo(function DurableOutboxStrip({
   return (
     <div
       data-durable-outbox-strip="true"
-      aria-label={gt("Messages waiting to send ({count})", { count: views.length })}
+      aria-label={gt`Messages waiting to send (${{ count: views.length }})`}
       className={cn(
         "mx-auto mb-2 max-h-48 max-w-3xl space-y-1 overflow-y-auto rounded-xl border border-info/25 bg-info/6 px-3 py-2 text-xs shadow-xs",
         className,
@@ -170,7 +170,7 @@ export const DurableOutboxStrip = memo(function DurableOutboxStrip({
                     type="button"
                     size="icon-xs"
                     variant="ghost"
-                    aria-label={gt("Discard saved message")}
+                    aria-label={gt`Discard saved message`}
                     disabled={busy}
                     onClick={() =>
                       void run(entry.id, async () => {

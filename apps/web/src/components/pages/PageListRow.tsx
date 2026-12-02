@@ -65,7 +65,7 @@ export function PageListRow(props: {
             <TooltipTrigger
               render={
                 <Button
-                  aria-label={gt("Open the thread {title}", { title: page.threadTitle })}
+                  aria-label={gt`Open the thread ${{ title: page.threadTitle }}`}
                   size="icon-xs"
                   variant="ghost-muted"
                   onClick={() => onOpenThread(page)}

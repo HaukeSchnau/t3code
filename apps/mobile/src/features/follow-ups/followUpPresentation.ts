@@ -6,7 +6,7 @@ import type {
   FollowUpPriority,
   FollowUpStatus,
 } from "@t3tools/contracts";
-import { msg } from "gt-react-native";
+import { msg, type Msg } from "gt-react-native";
 
 import type { AppSymbolName } from "../../components/ui/AppSymbol";
 import { m, type MessageResolver } from "../../i18n/messages";
@@ -29,18 +29,18 @@ export const FOLLOW_UP_STATUS_LABELS: Readonly<Record<FollowUpStatus, string>> =
   merged: msg("Merged"),
 };
 
-export const FOLLOW_UP_LANE_LABELS: Readonly<Record<FollowUpLane, string>> = {
+export const FOLLOW_UP_LANE_LABELS: Readonly<Record<FollowUpLane, string | Msg>> = {
   you: msg("Needs you"),
   ready: msg("Ready to start"),
-  check: msg("Check", { $context: "a follow-up a date or an event settles" }),
+  check: msg({ context: "a follow-up a date or an event settles" })`Check`,
   idea: msg("Idea"),
 };
 
-export const FOLLOW_UP_PRIORITY_LABELS: Readonly<Record<FollowUpPriority, string>> = {
-  urgent: msg("Urgent", { $context: "follow-up priority" }),
-  high: msg("High", { $context: "follow-up priority" }),
-  medium: msg("Medium", { $context: "follow-up priority" }),
-  low: msg("Low", { $context: "follow-up priority" }),
+export const FOLLOW_UP_PRIORITY_LABELS: Readonly<Record<FollowUpPriority, string | Msg>> = {
+  urgent: msg({ context: "follow-up priority" })`Urgent`,
+  high: msg({ context: "follow-up priority" })`High`,
+  medium: msg({ context: "follow-up priority" })`Medium`,
+  low: msg({ context: "follow-up priority" })`Low`,
 };
 
 export function formatFollowUpDate(iso: string): string {
@@ -63,12 +63,12 @@ function followUpWhenLabel(followUp: FollowUp): string | null {
 
 export function followUpActorLabel(actor: FollowUpActor, resolve: MessageResolver = m): string {
   return actor.kind === "user"
-    ? resolve(msg("You", { $context: "who changed a follow-up" }))
+    ? resolve(msg({ context: "who changed a follow-up" })`You`)
     : actor.kind === "expiry"
-      ? resolve(msg("Expiry", { $context: "who changed a follow-up" }))
+      ? resolve(msg({ context: "who changed a follow-up" })`Expiry`)
       : actor.kind === "gardener"
-        ? resolve(msg("Gardener", { $context: "who changed a follow-up" }))
-        : resolve(msg("Agent", { $context: "who changed a follow-up" }));
+        ? resolve(msg({ context: "who changed a follow-up" })`Gardener`)
+        : resolve(msg({ context: "who changed a follow-up" })`Agent`);
 }
 
 /** The row's second line: type, tags, date or condition, and where it came from. */
@@ -76,7 +76,7 @@ export function followUpRowDescription(followUp: FollowUp, resolve: MessageResol
   const origin =
     followUp.origin !== null
       ? followUp.origin.threadTitle !== null
-        ? resolve(msg("From {title}", { title: followUp.origin.threadTitle }))
+        ? resolve(msg`From ${{ title: followUp.origin.threadTitle }}`)
         : resolve(msg("From a thread"))
       : followUp.createdBy.kind === "user"
         ? resolve(msg("Added by you"))

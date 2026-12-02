@@ -84,7 +84,7 @@ export function useHtmlRenderHost(
             },
             confirm: async ({ page, tool, arguments: args, canRemember }) => {
               const answer = await requestConfirmAnswer(
-                `${m(msg("Allow {page} to run {tool}?", { page, tool }))}\n${JSON.stringify(args, null, 2)}`,
+                `${m(msg`Allow ${{ page }} to run ${{ tool }}?`)}\n${JSON.stringify(args, null, 2)}`,
                 canRemember ? { rememberLabel: m(msg("Always allow this page")) } : undefined,
               );
               if (answer === undefined) {

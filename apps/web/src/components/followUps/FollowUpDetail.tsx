@@ -52,7 +52,7 @@ const LATER_COPY = {
   title: msg("Move follow-up"),
   description: msg("Choose when this follow-up comes back."),
   durationLabel: msg("Back in"),
-  submitLabel: msg("Move", { $context: "verb" }),
+  submitLabel: msg({ context: "verb" })`Move`,
 };
 
 function statusBadgeVariant(followUp: FollowUp) {
@@ -91,7 +91,7 @@ function ThreadChip(props: { readonly threadRef: FollowUpThreadRef }) {
       record={{
         environmentId: threadRef.environmentId,
         threadId: threadRef.threadId,
-        title: gt("Thread", { $context: "noun" }),
+        title: gt({ context: "noun" })`Thread`,
       }}
     />
   );
@@ -306,8 +306,8 @@ function FollowUpActions(props: {
       const failure = squashAtomCommandFailure(result);
       toastManager.add({
         type: "error",
-        title: gt("Could not update the follow-up"),
-        description: failure instanceof Error ? failure.message : gt("An error occurred."),
+        title: gt`Could not update the follow-up`,
+        description: failure instanceof Error ? failure.message : gt`An error occurred.`,
       });
     }
     return result._tag === "Success";
@@ -394,7 +394,7 @@ export function FollowUpDetail(props: {
         <div className="flex flex-wrap items-center gap-1.5">
           <Badge variant={statusBadgeVariant(followUp)}>
             {followUp.status === "open" && followUp.returnedAt !== null
-              ? gt("Back now")
+              ? gt`Back now`
               : followUpStatusLabel(followUp.status, m)}
           </Badge>
           {followUp.type !== null ? <Badge variant="outline">{followUp.type}</Badge> : null}
@@ -415,13 +415,13 @@ export function FollowUpDetail(props: {
 
       <dl className="flex flex-col gap-3 text-sm">
         {followUp.origin !== null ? (
-          <Fact label={gt("Came from")}>
+          <Fact label={gt`Came from`}>
             <div className="flex flex-col items-start gap-2">
               <ThreadContextChip
                 record={{
                   environmentId: followUp.origin.environmentId,
                   threadId: followUp.origin.threadId,
-                  title: followUp.origin.threadTitle ?? gt("Thread", { $context: "noun" }),
+                  title: followUp.origin.threadTitle ?? gt({ context: "noun" })`Thread`,
                 }}
               />
               {followUp.origin.quote !== null ? (
@@ -433,22 +433,22 @@ export function FollowUpDetail(props: {
           </Fact>
         ) : null}
         {followUp.dueAt !== null ? (
-          <Fact label={gt("Date")}>
+          <Fact label={gt`Date`}>
             {formatChatTimestampTooltip(followUp.dueAt, timestampFormat)}
           </Fact>
         ) : null}
         {followUp.condition !== null && when !== followUp.condition ? (
-          <Fact label={gt("When", { $context: "the condition a follow-up waits for" })}>
+          <Fact label={gt({ context: "the condition a follow-up waits for" })`When`}>
             {followUp.condition}
           </Fact>
         ) : null}
         {followUp.pickedUpThread !== null ? (
-          <Fact label={gt("Picked up in")}>
+          <Fact label={gt`Picked up in`}>
             <ThreadChip threadRef={followUp.pickedUpThread} />
           </Fact>
         ) : null}
         {followUp.result !== null && followUp.result.trim() !== "" ? (
-          <Fact label={gt("Result")}>
+          <Fact label={gt`Result`}>
             <ChatMarkdown
               text={followUp.result}
               cwd={undefined}
@@ -457,7 +457,7 @@ export function FollowUpDetail(props: {
           </Fact>
         ) : null}
         {followUp.mergedInto !== null ? (
-          <Fact label={gt("Merged into")}>
+          <Fact label={gt`Merged into`}>
             <FollowUpLinkButton
               id={followUp.mergedInto}
               title={props.titleOf(followUp.mergedInto)}
@@ -466,7 +466,7 @@ export function FollowUpDetail(props: {
           </Fact>
         ) : null}
         {followUp.links.length > 0 ? (
-          <Fact label={gt("Links")}>
+          <Fact label={gt`Links`}>
             <ul className="flex flex-col gap-1.5">
               {followUp.links.map((link) => (
                 <li key={linkKey(link)} className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -499,7 +499,7 @@ export function FollowUpDetail(props: {
             </Fact>
           );
         })}
-        <Fact label={gt("Written by")}>
+        <Fact label={gt`Written by`}>
           <span className="inline-flex flex-wrap items-center gap-1">
             <ActorLabel actor={followUp.createdBy} />,{" "}
             {formatDayAwareTimestamp(followUp.createdAt, timestampFormat)}

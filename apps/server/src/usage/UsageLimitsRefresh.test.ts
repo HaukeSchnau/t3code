@@ -18,7 +18,7 @@ const recordReads = Effect.gen(function* () {
       refresh: Ref.update(hubReads, (count) => count + 1),
     }),
     Layer.mock(ProviderRegistry.ProviderRegistry)({
-      refreshUsageLimits: ({ probeFallback }) =>
+      readUsageLimits: ({ probeFallback }) =>
         Ref.update(providerReads, (reads) => [...reads, probeFallback]).pipe(Effect.as([])),
     }),
     Layer.mock(SessionStore.SessionStore)({

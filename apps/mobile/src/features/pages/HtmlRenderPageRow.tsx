@@ -1,5 +1,5 @@
 import type { HtmlRenderPage } from "@t3tools/contracts";
-import { useGT, useMessages } from "gt-react-native";
+import { useGT, useMessages, plural, part } from "gt-react-native";
 import { Platform, View } from "react-native";
 import { useResolveClassNames } from "uniwind";
 
@@ -28,13 +28,11 @@ export function HtmlRenderPageRow(props: {
   const nowMs = useNowMinuteMs();
   const rippleStyle = useResolveClassNames("bg-subtle-strong");
   const markNew = onOpenThread !== undefined && page.seenAt === null;
-  const threadTitle = page.threadTitle.trim() || gt("Untitled thread");
+  const threadTitle = page.threadTitle.trim() || gt`Untitled thread`;
   const facts = [
     onOpenThread === undefined ? null : threadTitle,
     page.versionCount > 1
-      ? gt("{count, plural, one {{count} version} other {{count} versions}}", {
-          count: page.versionCount,
-        })
+      ? gt`${plural({ count: page.versionCount }, { one: part`${{ count: page.versionCount }} version`, other: part`${{ count: page.versionCount }} versions` })}`
       : null,
   ]
     .filter((fact) => fact !== null)
@@ -46,18 +44,18 @@ export function HtmlRenderPageRow(props: {
       accessibilityLabel={[
         page.title,
         page.ask?.text,
-        markNew ? gt("New", { $context: "page not seen yet" }) : null,
+        markNew ? gt({ context: "page not seen yet" })`New` : null,
         facts,
         time,
       ]
         .filter(Boolean)
         .join(", ")}
-      accessibilityHint={gt("Opens the page.")}
+      accessibilityHint={gt`Opens the page.`}
       // VoiceOver cannot focus the thread button inside the row, so the row offers it as an action.
       accessibilityActions={
         onOpenThread === undefined
           ? undefined
-          : [{ name: "openThread", label: gt("Open thread {thread}", { thread: threadTitle }) }]
+          : [{ name: "openThread", label: gt`Open thread ${{ thread: threadTitle }}` }]
       }
       onAccessibilityAction={({ nativeEvent }) => {
         if (nativeEvent.actionName === "openThread") onOpenThread?.();
@@ -85,7 +83,7 @@ export function HtmlRenderPageRow(props: {
             <View className="flex-row items-center gap-1.5">
               {markNew ? (
                 <Text textRole="footnote" className="font-t3-bold text-primary-text">
-                  {gt("New", { $context: "page not seen yet" })}
+                  {gt({ context: "page not seen yet" })`New`}
                 </Text>
               ) : null}
               {facts !== "" ? (
@@ -112,7 +110,7 @@ export function HtmlRenderPageRow(props: {
             />
           ) : (
             <IconButton
-              accessibilityLabel={gt("Open thread {thread}", { thread: threadTitle })}
+              accessibilityLabel={gt`Open thread ${{ thread: threadTitle }}`}
               icon="text.bubble"
               tintColorClassName="accent-icon"
               onPress={onOpenThread}

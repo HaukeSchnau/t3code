@@ -43,11 +43,9 @@ function counterLabel(session: ThreadFindSession, resolve: MessageResolver = m):
   if (session.status === "searching") return resolve(msg("Searching…"));
   if (session.matchCount === 0) return resolve(msg("No matches"));
   return resolve(
-    msg("{current} of {total}", {
-      current: session.activeIndex + 1,
-      total: session.matchCount,
-      $context: "find match position",
-    }),
+    msg({
+      context: "find match position",
+    })`${{ current: session.activeIndex + 1 }} of ${{ total: session.matchCount }}`,
   );
 }
 
@@ -121,8 +119,8 @@ export function ThreadFindBar(props: {
               />
               <TextInput
                 ref={inputRef}
-                accessibilityLabel={gt("Find in thread")}
-                placeholder={gt("Find in thread")}
+                accessibilityLabel={gt`Find in thread`}
+                placeholder={gt`Find in thread`}
                 placeholderTextColorClassName="accent-placeholder"
                 cursorColorClassName="accent-focus"
                 selectionColorClassName="accent-focus/32"
@@ -156,19 +154,19 @@ export function ThreadFindBar(props: {
               {session.status === "error" ? (
                 <FindIconButton
                   icon="arrow.clockwise"
-                  accessibilityLabel={gt("Retry search")}
+                  accessibilityLabel={gt`Retry search`}
                   onPress={session.retry}
                 />
               ) : null}
               <FindIconButton
                 icon="chevron.up"
-                accessibilityLabel={gt("Previous match")}
+                accessibilityLabel={gt`Previous match`}
                 disabled={navigationDisabled}
                 onPress={session.previous}
               />
               <FindIconButton
                 icon="chevron.down"
-                accessibilityLabel={gt("Next match")}
+                accessibilityLabel={gt`Next match`}
                 disabled={navigationDisabled}
                 onPress={session.next}
               />
@@ -177,13 +175,13 @@ export function ThreadFindBar(props: {
         </View>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={gt("Done", { $context: "closes find in thread" })}
+          accessibilityLabel={gt({ context: "closes find in thread" })`Done`}
           hitSlop={6}
           onPress={props.onDone}
           className="h-11 justify-center px-1.5"
         >
           <Text className="font-t3-medium text-base text-foreground">
-            {gt("Done", { $context: "closes find in thread" })}
+            {gt({ context: "closes find in thread" })`Done`}
           </Text>
         </Pressable>
       </View>

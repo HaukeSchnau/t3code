@@ -23,6 +23,7 @@ import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as ProjectFaviconResolver from "./project/ProjectFaviconResolver.ts";
 import * as T3ProjectFileLoader from "./project/T3ProjectFileLoader.ts";
 import * as WorkspacePaths from "./workspace/WorkspacePaths.ts";
+import * as BuiltInDrivers from "./sourceControl/builtInDrivers.ts";
 
 const encodeProjectRegistration = Schema.encodeEffect(
   Schema.fromJsonString(Schema.Struct({ root: Schema.String })),
@@ -120,7 +121,11 @@ describe("snapshotObservedImage", () => {
           attachment: attachment!,
         }),
       });
-    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(testLayer),
+      Effect.provideService(BuiltInDrivers.SourceControlDrivers, []),
+    ),
   );
 
   it.effect("skips files that are not previewable images, too large, or missing", () =>

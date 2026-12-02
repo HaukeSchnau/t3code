@@ -8,7 +8,9 @@ import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import { HttpServer } from "effect/http";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as NetAddress from "effect/net/NetAddress";
@@ -161,7 +163,7 @@ const headlessServeLayer = EnvironmentAuth.layer.pipe(
 
 const headlessServe = (stdoutIsTerminal: boolean) =>
   Effect.gen(function* () {
-    const output = yield* headlessServeOutput().pipe(
+    const output = yield* headlessServeOutput({ serviceManaged: false }).pipe(
       Effect.provideService(HostProcess.StdoutIsTerminal, stdoutIsTerminal),
     );
     const pairingLinks = yield* (yield* EnvironmentAuth.EnvironmentAuth).listPairingLinks({
@@ -184,7 +186,6 @@ it.layer(NodeServices.layer)("headless serve output", (it) => {
     Effect.gen(function* () {
       const { output, pairingLinks } = yield* headlessServe(false);
 
-      expect(output.split("\n")).toHaveLength(1);
       expect(output).toContain("t3 pair");
       expect(output).not.toMatch(/token|█|▀|▄/i);
       expect(pairingLinks).toHaveLength(0);
@@ -236,6 +237,63 @@ describe("closeNonPrivateNetworkConnections", () => {
       expect(sockets.every((socket) => socket.destroyed)).toBe(true);
       expect(warnings).toHaveLength(2);
       expect(Logger.formatLogFmt.log(warnings[1]!)).toMatch(/closedSinceLastLog\W+999/);
+    }),
+  );
+});
+
+describe("headlessServeOutput", () => {
+  const output = (serviceManaged: boolean) =>
+    Effect.gen(function* () {
+      let issued = 0;
+      const text = yield* headlessServeOutput({ serviceManaged }).pipe(
+        Effect.provideService(HostProcess.StdoutIsTerminal, true),
+        Effect.provide(
+          Layer.mergeAll(
+            Layer.mock(EnvironmentAuth.EnvironmentAuth)({
+              issueStartupPairingCredential: () =>
+                Effect.sync(() => {
+                  issued += 1;
+                  return {
+                    id: "startup",
+                    credential: "FIXTURECODE1",
+                    expiresAt: DateTime.makeUnsafe("2026-01-01T00:05:00Z"),
+                  };
+                }),
+            }),
+            Layer.mock(HttpServer.HttpServer)({
+              address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 3773),
+            }),
+            ServerConfig.layerTest(process.cwd(), { prefix: "t3code-startup-access-test-" }).pipe(
+              Layer.provide(NodeServices.layer),
+            ),
+          ),
+        ),
+      );
+      return { text, issued };
+    });
+
+  it.effect("prints pairing details for a server run in a terminal", () =>
+    Effect.gen(function* () {
+      const { text, issued } = yield* output(false);
+      expect(issued).toBe(1);
+      expect(text).toContain("Token: FIXTURECODE1");
+      expect(text).toContain("#token=FIXTURECODE1");
+    }),
+  );
+
+  it.effect("prints the address and the pair command for the background service", () =>
+    Effect.gen(function* () {
+      const { text, issued } = yield* output(true);
+      expect(issued).toBe(0);
+      expect(text).not.toContain("oken");
+      expect(text).toBe(
+        [
+          "T3 Code server is ready.",
+          "Connection string: http://127.0.0.1:3773",
+          "Run `t3 pair` on this machine to connect a device.",
+          "",
+        ].join("\n"),
+      );
     }),
   );
 });

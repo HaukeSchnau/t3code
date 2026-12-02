@@ -57,6 +57,7 @@ vi.mock(import("../../state/usage"), async (original) => {
     canReadDiagnostics: true,
     error: null,
     summary: null,
+    accessRequests: [],
   };
   return {
     ...(await original()),

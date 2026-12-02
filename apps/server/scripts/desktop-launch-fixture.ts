@@ -3,6 +3,7 @@
 // and two threads, written by this build's migrations and its V1 thread importer, as a server
 // leaves them. See patches/fast-project-qa.md for which revision the committed fixture comes from.
 
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Console from "effect/Console";
@@ -88,7 +89,7 @@ const persistence = (databasePath: string) => {
   const stores = Layer.mergeAll(
     database,
     EventStore.layer.pipe(Layer.provideMerge(database)),
-    ProjectionStore.layer.pipe(Layer.provideMerge(database)),
+    ProjectionStore.layer.pipe(Layer.provideMerge(database), Layer.provide(NodeCrypto.layerDigest)),
   );
   const eventSink = EventSink.layer.pipe(Layer.provide(stores));
   return Layer.mergeAll(

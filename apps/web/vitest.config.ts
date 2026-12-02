@@ -1,6 +1,3 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Vite config runs before any Effect runtime.
-import * as NodeFSP from "node:fs/promises";
-
 import * as Hash from "effect/Hash";
 import { playwright } from "vite-plus/test/browser-playwright";
 import {
@@ -15,6 +12,7 @@ import {
   isolatedTestFiles,
   vmIncompatibleTestFiles,
 } from "../../packages/shared/src/testing/isolatedTestFiles.ts";
+import { cliTestFiles } from "../../scripts/lib/cli-test-files.ts";
 import viteConfig from "./vite.config";
 
 const include = ["src/**/*.test.{ts,tsx}"];
@@ -44,6 +42,12 @@ const unitSetupFiles = [
 // workers, and Playwright's click waits share that budget.
 const browserTimeouts = { hookTimeout: 30_000, testTimeout: 30_000 };
 
+// Starting the browser project costs several seconds; skip whichever project
+// a run of named test files does not need.
+const namedTestFiles = await cliTestFiles();
+const namesBrowserTest = namedTestFiles?.some((file) => /\.browser\.test\.tsx?$/.test(file));
+const namesUnitTest = namedTestFiles?.some((file) => !/\.browser\.test\.tsx?$/.test(file));
+
 // Vitest's fixed browser API port (63315) collides when two checkouts run browser tests at once.
 // Hash the checkout path like scripts/dev-runner.ts does, into 20000-23999. Stay below ephemeral
 // ranges: Windows reserves Hyper-V/WSL blocks there and EACCES is not skipped.
@@ -66,6 +70,12 @@ const browserTestProject = {
       "@pierre/diffs/ssr",
       "effect/testing",
       "saxes",
+      "@noble/ciphers/aes.js",
+      "@noble/hashes/hmac.js",
+      "@noble/hashes/legacy.js",
+      "@noble/hashes/pbkdf2.js",
+      "@noble/hashes/sha2.js",
+      "@noble/hashes/utils.js",
       "@betteroffice/docx/editor",
       "@betteroffice/docx/layout",
       "@betteroffice/docx/layout/render",
@@ -75,6 +85,7 @@ const browserTestProject = {
       "@betteroffice/xlsx",
       "@betteroffice/xlsx/headless",
       "fast-xml-parser",
+      "parse5",
       "entities",
       "dompurify",
       "heic-to/csp",
@@ -116,38 +127,55 @@ const browserTestProject = {
         resetPointer: async ({ page }) => {
           await page.mouse.move(-1, -1);
         },
-      },
-    },
-  },
-} satisfies TestProjectInlineConfiguration;
-
-// Render scenarios count React commits; they run only through scripts/render-metrics.ts,
-// which reads the per-scenario reports this command writes.
-const renderScenariosProject = {
-  ...browserTestProject,
-  test: {
-    ...browserTestProject.test,
-    name: "renders",
-    include: ["test/*.renders.tsx"],
-    // App scenarios mount the whole app per test, which outlasts 15s on a loaded machine.
-    hookTimeout: 60_000,
-    testTimeout: 60_000,
-    setupFiles: ["./test/renderCounter.ts", ...browserTestProject.test.setupFiles],
-    browser: {
-      ...browserTestProject.test.browser,
-      // Vitest names each instance in place, so a shared array would clash with the browser project.
-      instances: [{ browser: "chromium" }],
-      commands: {
-        ...browserTestProject.test.browser.commands,
-        writeRenderReport: async (_context, scenario: string, json: string) => {
-          const directory = process.env.T3CODE_RENDER_REPORT_DIR;
-          if (!directory) throw new Error("T3CODE_RENDER_REPORT_DIR is not set");
-          await NodeFSP.writeFile(`${directory}/${scenario}.json`, json);
+        // A press held across a render: userEvent only offers whole clicks.
+        pointerDown: async ({ page }) => {
+          await page.mouse.down();
+        },
+        pointerUp: async ({ page }) => {
+          await page.mouse.up();
         },
       },
     },
   },
 } satisfies TestProjectInlineConfiguration;
+
+const unitTestProjects = [
+  // Most files share one module graph per worker: a fresh one per file took more CPU than
+  // their tests.
+  defineProject({
+    extends: true,
+    test: {
+      name: "unit",
+      include,
+      exclude: [...isolated, ...browserInclude],
+      isolate: false,
+      setupFiles: unitSetupFiles,
+      ...timeouts,
+    },
+  }),
+  // Files that mock or stub get a VM context each, in workers that run many files. A process
+  // per file cost most of the suite's CPU.
+  defineProject({
+    extends: true,
+    test: {
+      name: "unit-vm",
+      include: isolated,
+      exclude: vmIncompatible,
+      pool: "vmForks",
+      setupFiles: unitSetupFiles,
+      ...timeouts,
+    },
+  }),
+  defineProject({
+    extends: true,
+    test: {
+      name: "unit-isolated",
+      include: vmIncompatible,
+      setupFiles: unitSetupFiles,
+      ...timeouts,
+    },
+  }),
+];
 
 export default defineConfig(async (configEnv) => {
   const resolvedViteConfig =
@@ -161,43 +189,8 @@ export default defineConfig(async (configEnv) => {
       // close to a Calder worker's 4.5 GB MemoryHigh. Replacing them at 512 MB cost no CPU.
       vmMemoryLimit: "512MB",
       projects: [
-        // Most files share one module graph per worker: a fresh one per file took more CPU than
-        // their tests.
-        defineProject({
-          extends: true,
-          test: {
-            name: "unit",
-            include,
-            exclude: [...isolated, ...browserInclude],
-            isolate: false,
-            setupFiles: unitSetupFiles,
-            ...timeouts,
-          },
-        }),
-        // Files that mock or stub get a VM context each, in workers that run many files. A process
-        // per file cost most of the suite's CPU.
-        defineProject({
-          extends: true,
-          test: {
-            name: "unit-vm",
-            include: isolated,
-            exclude: vmIncompatible,
-            pool: "vmForks",
-            setupFiles: unitSetupFiles,
-            ...timeouts,
-          },
-        }),
-        defineProject({
-          extends: true,
-          test: {
-            name: "unit-isolated",
-            include: vmIncompatible,
-            setupFiles: unitSetupFiles,
-            ...timeouts,
-          },
-        }),
-        defineProject(browserTestProject),
-        defineProject(renderScenariosProject),
+        ...(namesUnitTest === false ? [] : unitTestProjects),
+        ...(namesBrowserTest === false ? [] : [defineProject(browserTestProject)]),
       ],
     },
   });

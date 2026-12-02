@@ -25,7 +25,7 @@ import {
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 const MAX_PENDING_REQUESTS = 4;
 const MAX_SUBSCRIPTIONS = 8;
@@ -81,7 +81,7 @@ export interface HtmlRenderHostOptions {
   /** Milliseconds; defaults to `Date.now`. */
   readonly now?: () => number;
   /** Resolves the sent message's chip label; defaults to English. */
-  readonly resolve?: MFunctionType;
+  readonly resolve?: M;
 }
 
 export interface HtmlRenderHost {
@@ -97,14 +97,14 @@ export interface HtmlRenderHost {
 function htmlRenderMessage(
   render: Pick<HtmlRenderBridgeTarget, "renderId" | "title">,
   text: string,
-  resolve: MFunctionType,
+  resolve: M,
 ): { readonly text: string; readonly context: OrchestrationMessageContext } {
   const contextId = toKindScopedComposerContextId("html-render", render.renderId);
   const record: HtmlRenderContextRecord = {
     version: 1,
     kind: "html-render",
     contextId,
-    label: resolve(msg("From {title}", { title: render.title })),
+    label: resolve(msg`From ${{ title: render.title }}`),
     renderId: render.renderId,
     title: render.title,
   };

@@ -15,14 +15,14 @@ import { useSearchableSetting } from "./settingsSearch";
 
 const preferences = [
   { value: 100, label: msg("Prefer") },
-  { value: 50, label: msg("Normal", { $context: "load balancing preference" }) },
+  { value: 50, label: msg({ context: "load balancing preference" })`Normal` },
   { value: 25, label: msg("Less often") },
   { value: 0, label: msg("Manual only") },
 ] as const;
 
 const summaryLabels = {
-  100: msg("{environment} prefer"),
-  25: msg("{environment} less often"),
+  100: ({ environment }: { environment: string }) => msg`${{ environment }} prefer`,
+  25: ({ environment }: { environment: string }) => msg`${{ environment }} less often`,
 } as const;
 
 type LoadPreference = (typeof preferences)[number]["value"];
@@ -43,10 +43,10 @@ function summarizeLoadPreferences(
     if (preference === 0) return [];
     return preference === 50
       ? [environment.label]
-      : [resolve(summaryLabels[preference], { environment: environment.label })];
+      : [resolve(summaryLabels[preference]({ environment: environment.label }))];
   });
   return parts.length === 0
-    ? resolve(msg("Off", { $context: "load balancing is turned off" }))
+    ? resolve(msg({ context: "load balancing is turned off" })`Off`)
     : parts.join(" · ");
 }
 
@@ -83,8 +83,8 @@ function AgentLimitInput({
         // Text, so a stray character stays visible instead of reading as an empty, clearing value.
         inputMode="numeric"
         pattern="[0-9]*"
-        placeholder={gt("No limit", { $context: "placeholder for an empty agent limit" })}
-        aria-label={gt("{environment} agent limit", { environment: label })}
+        placeholder={gt({ context: "placeholder for an empty agent limit" })`No limit`}
+        aria-label={gt`${{ environment: label }} agent limit`}
         value={shown}
         disabled={disabled || limit === undefined}
         onChange={(event) => setDraft(event.target.value)}
@@ -136,7 +136,7 @@ function PlacementRow({
           <SelectTrigger
             size="xs"
             className="w-32"
-            aria-label={gt("{environment} load preference", { environment: environment.label })}
+            aria-label={gt`${{ environment: environment.label }} load preference`}
           >
             <SelectValue />
           </SelectTrigger>

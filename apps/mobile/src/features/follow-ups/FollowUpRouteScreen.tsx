@@ -19,7 +19,7 @@ import {
 } from "@t3tools/contracts";
 import { parseFollowUpLinkHref } from "@t3tools/shared/followUpLinks";
 import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
-import { useGT, useMessages } from "gt-react-native";
+import { useGT, useMessages, plural, part } from "gt-react-native";
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 import { Platform, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -116,7 +116,7 @@ function FollowUpScreen(props: {
   const error = open.error ?? all.error;
 
   return (
-    <SettingsScreen title={gt("Follow-up")}>
+    <SettingsScreen title={gt`Follow-up`}>
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}
@@ -136,8 +136,8 @@ function FollowUpScreen(props: {
           <Text className="px-2 text-base text-foreground-muted">
             {error ??
               (open.data !== null && all.data !== null
-                ? gt("This follow-up is not in its environment's list.")
-                : gt("Loading follow-up…"))}
+                ? gt`This follow-up is not in its environment's list.`
+                : gt`Loading follow-up…`)}
           </Text>
         )}
       </ScrollView>
@@ -238,27 +238,27 @@ function FollowUpDetail(props: {
   const closed = isFollowUpClosed(followUp);
   const markDone = () =>
     Dialog.prompt({
-      title: gt("Mark as done"),
-      message: gt("Add the result, if there is one."),
-      placeholder: gt("Result"),
+      title: gt`Mark as done`,
+      message: gt`Add the result, if there is one.`,
+      placeholder: gt`Result`,
       initialValue: "",
-      confirmText: gt("Done", { $context: "button that marks a follow-up done" }),
+      confirmText: gt({ context: "button that marks a follow-up done" })`Done`,
       onConfirm: (result) =>
-        void save(gt("Could not mark it done"), {
+        void save(gt`Could not mark it done`, {
           status: "done",
           ...(result.trim() === "" ? {} : { result: result.trim() }),
         }),
     });
   const drop = () =>
     Dialog.confirm({
-      title: gt("Drop this follow-up?"),
+      title: gt`Drop this follow-up?`,
       message: followUp.title,
-      confirmText: gt("Drop", { $context: "button that drops a follow-up" }),
+      confirmText: gt({ context: "button that drops a follow-up" })`Drop`,
       destructive: true,
-      onConfirm: () => void save(gt("Could not drop it"), { status: "dropped" }),
+      onConfirm: () => void save(gt`Could not drop it`, { status: "dropped" }),
     });
   const reopen = () =>
-    void save(gt("Could not reopen it"), {
+    void save(gt`Could not reopen it`, {
       status: "open",
       ...(followUp.status === "picked_up" ? { pickedUpThread: null } : {}),
       ...(followUp.status === "merged" ? { mergedInto: null } : {}),
@@ -273,18 +273,12 @@ function FollowUpDetail(props: {
   const relations = [
     {
       key: "parent",
-      title: gt("Part of"),
+      title: gt`Part of`,
       followUps: followUp.parentId === null ? [] : byId([followUp.parentId]),
     },
     {
       key: "parts",
-      title: gt(
-        "{total, plural, one {{done} of {total} part done} other {{done} of {total} parts done}}",
-        {
-          done: followUp.childCounts.total - followUp.childCounts.open,
-          total: followUp.childCounts.total,
-        },
-      ),
+      title: gt`${plural({ total: followUp.childCounts.total }, { one: part`${{ done: followUp.childCounts.total - followUp.childCounts.open }} of ${{ total: followUp.childCounts.total }} part done`, other: part`${{ done: followUp.childCounts.total - followUp.childCounts.open }} of ${{ total: followUp.childCounts.total }} parts done` })}`,
       // `known` lists the open snapshot first, which is fresher for parts in both.
       followUps: props.known.filter(
         (candidate, index) =>
@@ -292,8 +286,8 @@ function FollowUpDetail(props: {
           props.known.findIndex((other) => other.id === candidate.id) === index,
       ),
     },
-    { key: "waits-on", title: gt("Waits on"), followUps: byId(followUp.dependsOn) },
-    { key: "unblocks", title: gt("Unblocks"), followUps: byId(followUp.blocks) },
+    { key: "waits-on", title: gt`Waits on`, followUps: byId(followUp.dependsOn) },
+    { key: "unblocks", title: gt`Unblocks`, followUps: byId(followUp.blocks) },
   ];
   const mapNodes = new Map((props.map?.nodes ?? []).map((node) => [node.id, node]));
   const links: ReadonlyArray<FollowUpLink> = [
@@ -318,13 +312,13 @@ function FollowUpDetail(props: {
           {[
             messages(FOLLOW_UP_STATUS_LABELS[followUp.status]),
             followUp.lane === null
-              ? gt("Unsorted", { $context: "follow-ups the nightly pass hasn't sorted yet" })
+              ? gt({ context: "follow-ups the nightly pass hasn't sorted yet" })`Unsorted`
               : messages(FOLLOW_UP_LANE_LABELS[followUp.lane]),
             followUp.priority === null
               ? null
               : messages(FOLLOW_UP_PRIORITY_LABELS[followUp.priority]),
             followUp.returnedAt !== null && followUp.status === "open"
-              ? gt("back since {time}", { time: formatFollowUpDate(followUp.returnedAt) })
+              ? gt`back since ${{ time: formatFollowUpDate(followUp.returnedAt) }}`
               : null,
             followUp.type,
             ...followUp.tags.map((tag) => `#${tag}`),
@@ -340,7 +334,7 @@ function FollowUpDetail(props: {
         {followUp.next !== null && followUp.next.trim() !== "" ? (
           <View className="gap-0.5 rounded-2xl bg-subtle px-3 py-2">
             <Text textRole="caption" className="text-foreground-muted">
-              {followUp.lane === "you" ? gt("Your call") : gt("Next step")}
+              {followUp.lane === "you" ? gt`Your call` : gt`Next step`}
             </Text>
             <Text textRole="body" selectable className="text-foreground">
               {followUp.next}
@@ -352,7 +346,7 @@ function FollowUpDetail(props: {
       {closed ? (
         <View className="flex-row flex-wrap gap-2 px-2">
           <Button
-            label={gt("Reopen")}
+            label={gt`Reopen`}
             icon="arrow.uturn.backward"
             disabled={!canSave}
             loading={saving}
@@ -371,7 +365,7 @@ function FollowUpDetail(props: {
             />
           ) : null}
           <Button
-            label={gt("Done", { $context: "button that marks a follow-up done" })}
+            label={gt({ context: "button that marks a follow-up done" })`Done`}
             icon="checkmark"
             disabled={!canSave || starting}
             loading={saving}
@@ -381,18 +375,18 @@ function FollowUpDetail(props: {
             <LaterButton
               followUp={followUp}
               disabled={!canSave || saving || starting}
-              onReschedule={(dueAt) => void save(gt("Could not move its date"), { dueAt })}
+              onReschedule={(dueAt) => void save(gt`Could not move its date`, { dueAt })}
             />
           ) : (
             <Button
-              label={gt("Reopen")}
+              label={gt`Reopen`}
               icon="arrow.uturn.backward"
               disabled={!canSave || saving}
               onPress={reopen}
             />
           )}
           <Button
-            label={gt("Drop", { $context: "button that drops a follow-up" })}
+            label={gt({ context: "button that drops a follow-up" })`Drop`}
             icon="xmark"
             tone="danger"
             disabled={!canSave || saving || starting}
@@ -412,27 +406,25 @@ function FollowUpDetail(props: {
       ) : null}
 
       {followUp.result !== null ? (
-        <SettingsSection title={gt("Result")}>
+        <SettingsSection title={gt`Result`}>
           <Text textRole="body" selectable className="px-4 py-3 text-foreground">
             {followUp.result}
           </Text>
         </SettingsSection>
       ) : null}
 
-      <SettingsSection title={gt("Came from")}>
+      <SettingsSection title={gt`Came from`}>
         {origin === null ? (
           <Text textRole="body" className="px-4 py-3 text-foreground-muted">
             {followUp.createdBy.kind === "user"
-              ? gt("You added it.")
-              : gt("{actor} added it outside a thread.", {
-                  actor: followUpActorLabel(followUp.createdBy, messages),
-                })}
+              ? gt`You added it.`
+              : gt`${{ actor: followUpActorLabel(followUp.createdBy, messages) }} added it outside a thread.`}
           </Text>
         ) : (
           <>
             <ListRow
               icon="text.bubble"
-              label={origin.threadTitle ?? originShell?.title ?? gt("Thread")}
+              label={origin.threadTitle ?? originShell?.title ?? gt`Thread`}
               description={formatFollowUpDate(followUp.createdAt)}
               onPress={() => openThread(origin)}
             />
@@ -449,30 +441,30 @@ function FollowUpDetail(props: {
         )}
       </SettingsSection>
 
-      <SettingsSection title={gt("Details")}>
+      <SettingsSection title={gt`Details`}>
         <DetailRow
           first
-          label={followUp.dueAt !== null ? gt("Comes back") : gt("Comes back when")}
+          label={followUp.dueAt !== null ? gt`Comes back` : gt`Comes back when`}
           value={
             followUp.dueAt !== null
               ? formatFollowUpDate(followUp.dueAt)
-              : (followUp.condition ?? gt("No date"))
+              : (followUp.condition ?? gt`No date`)
           }
         />
         <DetailRow
-          label={gt("Type", { $context: "a follow-up's kind" })}
-          value={followUp.type ?? gt("None")}
+          label={gt({ context: "a follow-up's kind" })`Type`}
+          value={followUp.type ?? gt`None`}
         />
         {fieldRows.map(([name, value]) => (
           <DetailRow key={name} label={name} value={followUpFieldValue(value)} />
         ))}
         <DetailRow
-          label={gt("Tags")}
-          value={followUp.tags.length > 0 ? followUp.tags.join(", ") : gt("None")}
+          label={gt`Tags`}
+          value={followUp.tags.length > 0 ? followUp.tags.join(", ") : gt`None`}
         />
         {followUp.closedAt !== null ? (
           <DetailRow
-            label={gt("Closed", { $context: "when a follow-up was closed" })}
+            label={gt({ context: "when a follow-up was closed" })`Closed`}
             value={formatFollowUpDate(followUp.closedAt)}
           />
         ) : null}
@@ -499,7 +491,7 @@ function FollowUpDetail(props: {
       )}
 
       {followUp.touches.length > 0 ? (
-        <SettingsSection title={gt("Touches")}>
+        <SettingsSection title={gt`Touches`}>
           <Text textRole="body" selectable className="px-4 py-3 text-foreground">
             {followUp.touches.map((id) => mapNodes.get(id)?.label ?? id).join(", ")}
           </Text>
@@ -507,7 +499,7 @@ function FollowUpDetail(props: {
       ) : null}
 
       {followUp.sightings.length > 0 ? (
-        <SettingsSection title={gt("Seen again")}>
+        <SettingsSection title={gt`Seen again`}>
           {[...followUp.sightings].reverse().map((sighting, index) => (
             <View
               key={`${sighting.at}:${sighting.note}`}
@@ -529,10 +521,10 @@ function FollowUpDetail(props: {
       ) : null}
 
       {followUp.pickedUpThread !== null ? (
-        <SettingsSection title={gt("Picked up by")}>
+        <SettingsSection title={gt`Picked up by`}>
           <ListRow
             icon="text.bubble"
-            label={pickedUpShell?.title ?? gt("Thread")}
+            label={pickedUpShell?.title ?? gt`Thread`}
             onPress={() => {
               if (followUp.pickedUpThread !== null) openThread(followUp.pickedUpThread);
             }}
@@ -541,7 +533,7 @@ function FollowUpDetail(props: {
       ) : null}
 
       {links.length > 0 ? (
-        <SettingsSection title={gt("Links")}>
+        <SettingsSection title={gt`Links`}>
           {links.map((link, index) => (
             <View
               key={`${link.kind}:${linkTargetKey(link)}`}
@@ -558,10 +550,10 @@ function FollowUpDetail(props: {
         </SettingsSection>
       ) : null}
 
-      <SettingsSection title={gt("History")}>
+      <SettingsSection title={gt`History`}>
         {history.data === null ? (
           <Text className="px-4 py-3 text-base text-foreground-muted">
-            {history.error ?? gt("Loading history…")}
+            {history.error ?? gt`Loading history…`}
           </Text>
         ) : (
           history.data.changes.map((change, index) => (
@@ -643,7 +635,7 @@ function FollowUpLinkRow(props: {
   return (
     <ListRow
       icon="text.bubble"
-      label={shell?.title ?? gt("Thread")}
+      label={shell?.title ?? gt`Thread`}
       description={props.link.kind}
       onPress={() => props.onOpenThread(target)}
     />
@@ -661,7 +653,7 @@ export function StartThreadButton(props: {
   readonly icon?: AppSymbolName;
 }) {
   const gt = useGT();
-  const label = props.label ?? gt("Start a thread");
+  const label = props.label ?? gt`Start a thread`;
   const icon = props.icon ?? "plus.bubble";
   const projects = useProjects();
   const connected = useAtomValue(connectedEnvironmentIdsAtom);
@@ -725,7 +717,7 @@ export function StartThreadButton(props: {
   }
   return (
     <Menu
-      title={gt("Start the thread in")}
+      title={gt`Start the thread in`}
       actions={actions}
       onPressAction={({ nativeEvent }) => {
         const project = choices.find(
@@ -761,9 +753,9 @@ function LaterButton(props: {
       title: preset.label,
       subtitle: preset.whenLabel,
     })),
-    { id: "pick", title: gt("Pick a date…") },
+    { id: "pick", title: gt`Pick a date…` },
     ...(props.followUp.dueAt !== null
-      ? [{ id: "clear", title: gt("Clear the date"), attributes: { destructive: true } }]
+      ? [{ id: "clear", title: gt`Clear the date`, attributes: { destructive: true } }]
       : []),
   ];
   const pickDefault = () => {
@@ -780,14 +772,14 @@ function LaterButton(props: {
     <>
       {props.disabled ? (
         <Button
-          label={gt("Later", { $context: "button that snoozes a follow-up" })}
+          label={gt({ context: "button that snoozes a follow-up" })`Later`}
           icon="clock"
           disabled
           onPress={noop}
         />
       ) : (
         <Menu
-          title={gt("Bring it back")}
+          title={gt`Bring it back`}
           actions={actions}
           onPressAction={({ nativeEvent }) => {
             const id = nativeEvent.event;
@@ -805,7 +797,7 @@ function LaterButton(props: {
           }}
         >
           <Button
-            label={gt("Later", { $context: "button that snoozes a follow-up" })}
+            label={gt({ context: "button that snoozes a follow-up" })`Later`}
             icon="clock"
             onPress={noop}
           />
@@ -850,8 +842,8 @@ function DatePickerCard(props: {
     <View className="w-full gap-3 rounded-[24px] border-continuous bg-grouped-card p-3">
       {props.children}
       <View className="flex-row justify-end gap-2">
-        <Button label={gt("Cancel")} tone="text" onPress={props.onCancel} />
-        <Button label={gt("Set date")} tone="primary" onPress={props.onConfirm} />
+        <Button label={gt`Cancel`} tone="text" onPress={props.onCancel} />
+        <Button label={gt`Set date`} tone="primary" onPress={props.onConfirm} />
       </View>
     </View>
   );

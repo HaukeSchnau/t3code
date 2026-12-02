@@ -1,4 +1,4 @@
-import { useGT } from "gt-react-native";
+import { useGT, plural, part } from "gt-react-native";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { peerLinkHealth } from "@t3tools/client-runtime/state/peerLinks";
@@ -55,10 +55,7 @@ export function LinkedEnvironmentsSection(props: {
     void addLinkedEnvironment(link)
       .then((outcome) => {
         if (!outcome.ok && outcome.error)
-          Dialog.alert(
-            gt("Could not add {environment}", { environment: link.label }),
-            outcome.error,
-          );
+          Dialog.alert(gt`Could not add ${{ environment: link.label }}`, outcome.error);
       })
       .finally(() => setAdding(null));
   };
@@ -82,24 +79,25 @@ export function LinkedEnvironmentsSection(props: {
   const now = DateTime.makeUnsafe(nowMs);
   return (
     <View className="mt-5 gap-3">
-      <SettingsSection
-        title={gt("Linked from {environment}", { environment: props.environmentLabel })}
-      >
+      <SettingsSection title={gt`Linked from ${{ environment: props.environmentLabel }}`}>
         {links.data.links.map((link) => {
           const health = peerLinkHealth(link, now);
           const status =
             health.kind === "expired"
-              ? gt("Expired. Link it again with a new pairing code.")
+              ? gt`Expired. Link it again with a new pairing code.`
               : health.kind === "unreachable"
-                ? (health.detail ?? gt("Not answering right now."))
+                ? (health.detail ?? gt`Not answering right now.`)
                 : health.kind === "failing"
                   ? health.detail
                   : health.expiresInDays !== null
-                    ? gt(
-                        "{count, plural, one {Expires in {count} day} other {Expires in {count} days}}",
+                    ? gt`${plural(
                         { count: health.expiresInDays },
-                      )
-                    : gt("Reachable");
+                        {
+                          one: part`Expires in ${{ count: health.expiresInDays }} day`,
+                          other: part`Expires in ${{ count: health.expiresInDays }} days`,
+                        },
+                      )}`
+                    : gt`Reachable`;
           return (
             <View key={link.environmentId}>
               <View className="gap-0.5 p-4">
@@ -118,7 +116,7 @@ export function LinkedEnvironmentsSection(props: {
               {health.kind !== "expired" && !saved.has(link.environmentId) ? (
                 <ListActionRow
                   icon="plus"
-                  label={gt("Add to this device")}
+                  label={gt`Add to this device`}
                   loading={adding === link.environmentId}
                   disabled={adding !== null}
                   onPress={() => add(link)}

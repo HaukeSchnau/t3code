@@ -21,7 +21,7 @@ export function placementWaitBannerItem(input: {
     variant: "info",
     group: "environment",
     icon: <HourglassIcon />,
-    title: input.resolve(msg("Waiting for room on {machine}", { machine: input.placement.label })),
+    title: input.resolve(msg`Waiting for room on ${{ machine: input.placement.label }}`),
     description: input.placement.reason,
     ...(!input.canOperate
       ? {}

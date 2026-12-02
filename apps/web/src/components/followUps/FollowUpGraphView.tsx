@@ -282,10 +282,8 @@ export function FollowUpGraphView(props: {
       <svg
         ref={svgRef}
         role="group"
-        aria-label={gt("Follow-up graph")}
-        aria-description={gt(
-          "Drag or scroll to pan. Pinch or Ctrl+scroll to zoom. Plus, minus and 0 zoom from the keyboard.",
-        )}
+        aria-label={gt`Follow-up graph`}
+        aria-description={gt`Drag or scroll to pan. Pinch or Ctrl+scroll to zoom. Plus, minus and 0 zoom from the keyboard.`}
         tabIndex={0}
         data-zoom="near"
         className="group/graph block size-full cursor-grab touch-none outline-none select-none active:cursor-grabbing focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
@@ -420,10 +418,8 @@ export function FollowUpGraphView(props: {
                 tabIndex={0}
                 aria-label={
                   node.kind === "followUp"
-                    ? gt("Follow-up, {title}", { title: node.followUp.title })
-                    : gt("Thread, {title}", {
-                        title: threadTitles.get(node.key) || node.recordedTitle || gt("untitled"),
-                      })
+                    ? gt`Follow-up, ${{ title: node.followUp.title }}`
+                    : gt`Thread, ${{ title: threadTitles.get(node.key) || node.recordedTitle || gt`untitled` }}`
                 }
                 aria-current={selected ? "true" : undefined}
                 className="group/node cursor-pointer outline-none"
@@ -487,35 +483,35 @@ export function FollowUpGraphView(props: {
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md bg-background/85 px-2 py-1 text-xs text-muted-foreground">
           <LegendSwatch
             className="rounded-full bg-primary"
-            label={gt("Open", { $context: "follow-up status" })}
+            label={gt({ context: "follow-up status" })`Open`}
           />
-          <LegendSwatch className="rounded-full bg-warning" label={gt("Back now")} />
-          <LegendSwatch className="rounded-full border-2 border-primary" label={gt("Picked up")} />
+          <LegendSwatch className="rounded-full bg-warning" label={gt`Back now`} />
+          <LegendSwatch className="rounded-full border-2 border-primary" label={gt`Picked up`} />
           {props.showClosed ? (
             <>
               <LegendSwatch
                 className="rounded-full bg-success/60"
-                label={gt("Done", { $context: "follow-up status" })}
+                label={gt({ context: "follow-up status" })`Done`}
               />
               <LegendSwatch
                 className="rounded-full bg-muted-foreground/45"
-                label={gt("Dropped", { $context: "follow-up status" })}
+                label={gt({ context: "follow-up status" })`Dropped`}
               />
             </>
           ) : null}
           <LegendSwatch
             className="rounded-xs bg-muted-foreground/70"
-            label={gt("Thread", { $context: "noun" })}
+            label={gt({ context: "noun" })`Thread`}
           />
         </div>
         <div className="pointer-events-auto flex shrink-0 gap-1">
-          <GraphControl label={gt("Zoom out")} onClick={() => zoomBy(1 / 1.4)}>
+          <GraphControl label={gt`Zoom out`} onClick={() => zoomBy(1 / 1.4)}>
             <MinusIcon />
           </GraphControl>
-          <GraphControl label={gt("Zoom in")} onClick={() => zoomBy(1.4)}>
+          <GraphControl label={gt`Zoom in`} onClick={() => zoomBy(1.4)}>
             <PlusIcon />
           </GraphControl>
-          <GraphControl label={gt("Fit to view")} onClick={fit}>
+          <GraphControl label={gt`Fit to view`} onClick={fit}>
             <MaximizeIcon />
           </GraphControl>
         </div>

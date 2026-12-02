@@ -59,19 +59,15 @@ function DictationKeyRows({ dictation }: { readonly dictation: DesktopDictationB
 
   const globeWarning =
     key === "fn" && status && status.globeKey !== "none"
-      ? gt(
-          'macOS also acts on the Globe key. In System Settings › Keyboard, set "Press 🌐 key to" to "Do Nothing".',
-        )
+      ? gt`macOS also acts on the Globe key. In System Settings › Keyboard, set "Press 🌐 key to" to "Do Nothing".`
       : null;
 
   return (
     <>
       <SettingsRow
         {...searchableSetting("dictation-key")}
-        title={gt("Dictation key")}
-        description={gt(
-          "Dictate with one key, in T3 and, if allowed, in other apps. It follows the shortcut mode above. Add Shift to save a new draft thread, or Control to speak an instruction that rewrites the selection.",
-        )}
+        title={gt`Dictation key`}
+        description={gt`Dictate with one key, in T3 and, if allowed, in other apps. It follows the shortcut mode above. Add Shift to save a new draft thread, or Control to speak an instruction that rewrites the selection.`}
         status={status?.message ?? globeWarning}
         control={
           <Select
@@ -85,7 +81,7 @@ function DictationKeyRows({ dictation }: { readonly dictation: DesktopDictationB
                 .catch(() => undefined);
             }}
           >
-            <SelectTrigger size="sm" aria-label={gt("Dictation key")} className="max-w-72">
+            <SelectTrigger size="sm" aria-label={gt`Dictation key`} className="max-w-72">
               <SelectValue>{KEY_LABELS[key]}</SelectValue>
             </SelectTrigger>
             <SelectPopup align="end" alignItemWithTrigger={false}>
@@ -101,13 +97,11 @@ function DictationKeyRows({ dictation }: { readonly dictation: DesktopDictationB
       {key === "off" ? null : (
         <SettingsRow
           {...searchableSetting("dictation-in-other-apps")}
-          title={gt("Use the key in other apps")}
-          description={gt(
-            "Text lands where you started: pasted at the cursor of that app, or copied if you moved on. Keep T3's window open.",
-          )}
+          title={gt`Use the key in other apps`}
+          description={gt`Text lands where you started: pasted at the cursor of that app, or copied if you moved on. Keep T3's window open.`}
           status={
             inOtherApps && status && !status.accessibility
-              ? gt("T3 Code needs Accessibility permission to paste into other apps.")
+              ? gt`T3 Code needs Accessibility permission to paste into other apps.`
               : null
           }
           control={
@@ -124,7 +118,7 @@ function DictationKeyRows({ dictation }: { readonly dictation: DesktopDictationB
               ) : null}
               <Switch
                 checked={inOtherApps}
-                aria-label={gt("Use the dictation key in other apps")}
+                aria-label={gt`Use the dictation key in other apps`}
                 onCheckedChange={(checked) =>
                   void updateClientSettings({ dictationInOtherApps: checked })
                 }
@@ -136,14 +130,12 @@ function DictationKeyRows({ dictation }: { readonly dictation: DesktopDictationB
       {key !== "off" && inOtherApps ? (
         <SettingsRow
           {...searchableSetting("dictation-reads-field")}
-          title={gt("Read the text around the cursor")}
-          description={gt(
-            "Sends up to about 1 KB around your cursor in the other app to transcript cleanup. Mac apps share it; most browsers and Electron apps don't, and password fields never do.",
-          )}
+          title={gt`Read the text around the cursor`}
+          description={gt`Sends up to about 1 KB around your cursor in the other app to transcript cleanup. Mac apps share it; most browsers and Electron apps don't, and password fields never do.`}
           control={
             <Switch
               checked={readsField}
-              aria-label={gt("Read the text around the cursor")}
+              aria-label={gt`Read the text around the cursor`}
               onCheckedChange={(checked) =>
                 void updateClientSettings({ dictationReadsField: checked })
               }

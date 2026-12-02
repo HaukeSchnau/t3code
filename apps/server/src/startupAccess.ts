@@ -268,16 +268,20 @@ const formatHeadlessServeOutput = (accessInfo: HeadlessServeAccessInfo): string 
     "",
   ].join("\n");
 
-const issueHeadlessServeAccessInfo = Effect.fn("issueHeadlessServeAccessInfo")(function* () {
+const resolveServeConnectionString = Effect.gen(function* () {
   const serverConfig = yield* ServerConfig.ServerConfig;
   const httpServer = yield* HttpServer.HttpServer;
-  const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
   const platform = yield* HostProcess.Platform;
-  const connectionString = resolveHeadlessConnectionString(
+  return resolveHeadlessConnectionString(
     serverConfig.host,
     resolveListeningPort(httpServer.address, serverConfig.port),
     { privateNetworkOnly: serverConfig.privateNetworkOnly, platform },
   );
+});
+
+const issueHeadlessServeAccessInfo = Effect.fn("issueHeadlessServeAccessInfo")(function* () {
+  const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+  const connectionString = yield* resolveServeConnectionString;
   const issued = yield* serverAuth.issueStartupPairingCredential();
 
   return {
@@ -288,12 +292,21 @@ const issueHeadlessServeAccessInfo = Effect.fn("issueHeadlessServeAccessInfo")(f
 });
 
 /**
- * The startup token grants admin access, so only a terminal gets it. Pipes and
- * service managers keep stdout in logs, so they get a hint and no token is minted.
+ * What `t3 serve` prints once it is ready. The startup token grants admin access, so only a
+ * terminal gets pairing details. The background service, pipes and other service managers keep
+ * stdout in logs, so they get the address and the command that pairs a device, and no token is
+ * minted.
  */
-export const headlessServeOutput = Effect.fn("headlessServeOutput")(function* () {
-  if (!(yield* HostProcess.StdoutIsTerminal)) {
-    return "T3 Code server is ready. Pairing details print only to a terminal; run `t3 pair` on this host to create a pairing URL.";
+export const headlessServeOutput = Effect.fn("headlessServeOutput")(function* (options: {
+  readonly serviceManaged: boolean;
+}) {
+  if (!options.serviceManaged && (yield* HostProcess.StdoutIsTerminal)) {
+    return formatHeadlessServeOutput(yield* issueHeadlessServeAccessInfo());
   }
-  return formatHeadlessServeOutput(yield* issueHeadlessServeAccessInfo());
+  return [
+    "T3 Code server is ready.",
+    `Connection string: ${yield* resolveServeConnectionString}`,
+    "Run `t3 pair` on this machine to connect a device.",
+    "",
+  ].join("\n");
 });

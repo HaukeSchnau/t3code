@@ -26,17 +26,17 @@ export function ThreadPagesSheet({ route }: StaticScreenProps<PagesTarget>) {
   const sections = [
     {
       key: "asks",
-      title: gt("Waiting for you", { $context: "section, pages that ask for input" }),
+      title: gt({ context: "section, pages that ask for input" })`Waiting for you`,
       pages: groups?.asks ?? [],
     },
     {
       key: "unseen",
-      title: gt("New", { $context: "section, pages not seen yet" }),
+      title: gt({ context: "section, pages not seen yet" })`New`,
       pages: groups?.unseen ?? [],
     },
     {
       key: "seen",
-      title: gt("Seen", { $context: "section, pages already seen" }),
+      title: gt({ context: "section, pages already seen" })`Seen`,
       pages: groups?.seen ?? [],
     },
   ].filter((section) => section.pages.length > 0);
@@ -50,7 +50,7 @@ export function ThreadPagesSheet({ route }: StaticScreenProps<PagesTarget>) {
 
   return (
     <View collapsable={false} className="flex-1 bg-sheet">
-      <SheetHeader title={gt("Pages")} onClose={() => navigation.goBack()} />
+      <SheetHeader title={gt`Pages`} onClose={() => navigation.goBack()} />
       <ScreenContent>
         <ScrollView
           nestedScrollEnabled
@@ -61,7 +61,7 @@ export function ThreadPagesSheet({ route }: StaticScreenProps<PagesTarget>) {
         >
           {query.data === null ? (
             <Text className="pt-6 text-center text-sm text-foreground-muted">
-              {query.error ?? gt("Loading pages…")}
+              {query.error ?? gt`Loading pages…`}
             </Text>
           ) : sections.length === 0 ? (
             <Text className="pt-6 text-center text-sm text-foreground-muted">

@@ -67,7 +67,10 @@ renders; MCP Apps cover only third-party MCP servers through a provider session.
   and interaction mode, so `McpToolAccess` applies the same checks as for an OAuth MCP client. A thread caller would need a live run for
   every write, and pages are used after the agent stops.
 - Mobile loads the page in a sandboxed frame behind a relay document, like MCP apps, so the bridge
-  and reported heights work there too. The relay never scrolls or zooms, so it pins the viewport
+  and reported heights work there too. Upstream instead loads the page as the WebView's top
+  document and injects `HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT` for image taps; the fork reads the
+  framed bootstrap's open-image message from the relay and opens the viewer only when the relay
+  reports the reader active, as for links. The relay never scrolls or zooms, so it pins the viewport
   scale (iOS zooms focused small text and the frame could not pan back) and leaves room for the
   header and keyboard itself. A framed page reports where a focused field sits, so the feed can
   scroll it above the keyboard.

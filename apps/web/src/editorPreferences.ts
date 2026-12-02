@@ -31,9 +31,7 @@ export class PreferredEditorEnvironmentRequiredError extends Schema.TaggedError<
 ) {
   override get message(): string {
     return m(
-      msg("Cannot open {targetPath} because no environment is selected.", {
-        targetPath: this.targetPath,
-      }),
+      msg`Cannot open ${{ targetPath: this.targetPath }} because no environment is selected.`,
     );
   }
 }
@@ -48,10 +46,7 @@ export class PreferredEditorUnavailableError extends Schema.TaggedError<Preferre
 ) {
   override get message(): string {
     return m(
-      msg("No available editor can open {targetPath} in environment {environmentId}.", {
-        targetPath: this.targetPath,
-        environmentId: this.environmentId,
-      }),
+      msg`No available editor can open ${{ targetPath: this.targetPath }} in environment ${{ environmentId: this.environmentId }}.`,
     );
   }
 }
@@ -61,13 +56,17 @@ export class PreferredEditorUnavailableError extends Schema.TaggedError<Preferre
  * Callers order `availableEditors` by preference (the server's PATH probe
  * follows the EDITORS catalog; the browser remote list leads with VS Code).
  */
+// Devin is only ever a chosen editor, never the default for an install that has another one.
+const defaultEditor = (availableEditors: ReadonlyArray<EditorId>): EditorId | null =>
+  availableEditors.find((editor) => editor !== "devin") ?? availableEditors[0] ?? null;
+
 export function usePreferredEditor(availableEditors: ReadonlyArray<EditorId>) {
   const [lastEditor, setLastEditor] = useLocalStorage(LAST_EDITOR_KEY, null, EditorId);
 
   const effectiveEditor =
     lastEditor && availableEditors.includes(lastEditor)
       ? lastEditor
-      : (availableEditors[0] ?? null);
+      : defaultEditor(availableEditors);
 
   return [effectiveEditor, setLastEditor] as const;
 }
@@ -81,7 +80,7 @@ function resolveAndPersistPreferredEditor(availableEditors: readonly EditorId[])
     console.warn("Could not read the preferred editor.", error);
   }
   if (stored && availableEditorIds.has(stored)) return stored;
-  const editor = availableEditors[0] ?? null;
+  const editor = defaultEditor(availableEditors);
   if (editor) {
     try {
       setLocalStorageItem(LAST_EDITOR_KEY, editor, EditorId);

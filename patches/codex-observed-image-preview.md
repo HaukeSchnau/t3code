@@ -45,9 +45,10 @@ Upstream-owned files with hooks:
 - `apps/server/src/orchestration-v2/ProjectionStore.ts` adds `observedImage` ids to
   `getThreadAttachmentIds`. Thread deletion's
   `attachment.cleanup` effect then removes them.
-- `packages/client-runtime/src/work-log/presentation.ts` adds `workEntryObservedImage` and
-  `workEntriesViewedImages`, which gives upstream's viewed-images row each path's latest copy.
-  `resolveViewedImageAsset` uses the copy when there is one.
+- `packages/client-runtime/src/work-log/presentation.ts` adds `workEntryObservedImage` and an
+  `observedImage` field on upstream's `ViewedImage`, so `workEntriesViewedImages` gives the
+  viewed-images row each path's latest copy. `resolveViewedImageAsset` uses the copy when there
+  is one.
 - `apps/web/src/components/chat/TimelineWorkEntryRow.tsx` passes the copy to `resolveViewedImageAsset`
   in the expanded row and in upstream's `ViewedImagesTimelineRow` below a collapsed group
   (`viewedImagesRows` in `MessagesTimeline.logic.ts`).

@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off -- shared on-disk launcher protocol uses canonical paths and SHA-256 identities.
 import * as Schema from "effect/Schema";
 import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -63,6 +64,12 @@ export async function readSeparateProject(cwd: string, stateDirectory?: string) 
   const state = stateDirectory ?? NodePath.join(NodeOS.homedir(), ".local/state/agent-exec");
   const canonicalCwd = await NodeFSP.realpath(cwd).catch((error: NodeJS.ErrnoException) => {
     if (error.code === "ENOENT") return NodePath.resolve(cwd);
+    // As in WorkspaceFileSystem: native realpath fails with UNKNOWN on some FUSE drives.
+    if (error.code === "UNKNOWN") {
+      return new Promise<string>((resolve, reject) =>
+        NodeFS.realpath(cwd, (cause, resolved) => (cause ? reject(cause) : resolve(resolved))),
+      );
+    }
     throw error;
   });
   let candidate = canonicalCwd;

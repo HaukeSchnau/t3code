@@ -95,6 +95,7 @@ const THREAD_EVENT_TYPES: ReadonlySet<string> = new Set(
     "thread.provider-switched": true,
     "thread.guest-share-updated": true,
     "thread.asks-updated": true,
+    "thread.tool-overrides-updated": true,
   } satisfies Record<ThreadEvent["type"], true>),
 );
 

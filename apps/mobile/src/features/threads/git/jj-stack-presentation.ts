@@ -33,5 +33,5 @@ export function jjPushState(view: JjStackView, resolve: MessageResolver = m): st
   if (bookmark === undefined) {
     return resolve(msg("Not pushed"));
   }
-  return target.pushed ? bookmark : resolve(msg("{bookmark} · not pushed", { bookmark }));
+  return target.pushed ? bookmark : resolve(msg`${{ bookmark }} · not pushed`);
 }

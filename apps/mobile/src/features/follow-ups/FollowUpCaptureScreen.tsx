@@ -102,7 +102,7 @@ function FollowUpCapture(props: { readonly origin: FollowUpOrigin | null }) {
   const saved = useRef(false);
   const voice = useVoiceInputController({
     ownerKey: `follow-up-capture:${routeKey}`,
-    label: gt("New follow-up"),
+    label: gt`New follow-up`,
     readDraftMessage: () => appAtomRegistry.get(textAtom),
     selection,
     onChangeDraftMessage: setText,
@@ -126,7 +126,7 @@ function FollowUpCapture(props: { readonly origin: FollowUpOrigin | null }) {
     inFlight.current = false;
     setSaving(false);
     const message = failureMessage(result);
-    if (message !== null) Dialog.alert(gt("Could not save the follow-up"), message);
+    if (message !== null) Dialog.alert(gt`Could not save the follow-up`, message);
     if (result._tag !== "Success") return;
     saved.current = true;
     void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
@@ -140,10 +140,10 @@ function FollowUpCapture(props: { readonly origin: FollowUpOrigin | null }) {
     }
     if (saving) return;
     Dialog.confirm({
-      title: gt("Discard this follow-up?"),
-      message: gt("What you wrote or dictated will be lost."),
-      confirmText: gt("Discard"),
-      cancelText: gt("Keep editing"),
+      title: gt`Discard this follow-up?`,
+      message: gt`What you wrote or dictated will be lost.`,
+      confirmText: gt`Discard`,
+      cancelText: gt`Keep editing`,
       destructive: true,
       onConfirm: () => {
         if (voice.isBusy) voice.cancel();
@@ -155,34 +155,30 @@ function FollowUpCapture(props: { readonly origin: FollowUpOrigin | null }) {
   const notice =
     origin !== null
       ? threadHome === null
-        ? gt("This thread's environment keeps no follow-ups.")
+        ? gt`This thread's environment keeps no follow-ups.`
         : destination === null
-          ? gt("{environment} keeps this thread's follow-ups but isn't connected.", {
-              environment: label(threadHome),
-            })
+          ? gt`${{ environment: label(threadHome) }} keeps this thread's follow-ups but isn't connected.`
           : null
       : connectedHomes.length === 0
-        ? gt("No connected environment keeps follow-ups.")
+        ? gt`No connected environment keeps follow-ups.`
         : null;
   const picking = origin === null && connectedHomes.length > 1;
   const destinationNotice =
     destination === null
       ? null
       : !canSave
-        ? gt("This device may not add follow-ups on {environment}.", {
-            environment: label(destination),
-          })
+        ? gt`This device may not add follow-ups on ${{ environment: label(destination) }}.`
         : homes.length > 1 && !picking
-          ? gt("Saves to {environment}.", { environment: label(destination) })
+          ? gt`Saves to ${{ environment: label(destination) }}.`
           : null;
 
   return (
     <View className="flex-1 bg-sheet">
       <SheetHeader
-        title={gt("New follow-up")}
+        title={gt`New follow-up`}
         onCancel={() => navigation.goBack()}
         confirm={{
-          label: gt("Save"),
+          label: gt`Save`,
           onPress: () => void save(),
           disabled: !ready,
           loading: saving,
@@ -238,9 +234,9 @@ function FollowUpCapture(props: { readonly origin: FollowUpOrigin | null }) {
                   autoFocus
                   multiline
                   scrollEnabled
-                  accessibilityLabel={origin === null ? gt("Follow-up") : gt("Title")}
+                  accessibilityLabel={origin === null ? gt`Follow-up` : gt`Title`}
                   placeholder={
-                    origin === null ? gt("What's worth doing later?") : gt("Title (optional)")
+                    origin === null ? gt`What's worth doing later?` : gt`Title (optional)`
                   }
                   placeholderTextColorClassName="accent-foreground-muted"
                   value={text}

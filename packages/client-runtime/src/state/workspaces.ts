@@ -4,7 +4,7 @@
 import type { ManagedWorkspacesCapability, ServerConfig, VcsDriverKind } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 import type { ArchivedSnapshotEntry } from "./archivedThreads.ts";
 import { type EnvironmentThreadShell, threadRuntimeIsActive } from "./models.ts";
@@ -71,7 +71,7 @@ export function managedWorkspacesForProject(input: {
   return config.environment.capabilities.managedWorkspaces ?? null;
 }
 
-export function workspaceLabel(path: string, resolve: MFunctionType = mFallback): string {
+export function workspaceLabel(path: string, resolve: M = mFallback): string {
   return (
     path
       .replace(/[\\/]+$/, "")

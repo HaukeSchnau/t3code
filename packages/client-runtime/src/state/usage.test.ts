@@ -1,17 +1,25 @@
 import {
   EnvironmentId,
+  ProviderInstanceId,
+  ProviderSetupError,
   UsageDay,
   USAGE_CONTRACT_VERSION,
   type UsageModelFilter,
   type UsageSummary,
   type UsageSummaryInput,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { EnvironmentPresentation } from "../connection/presentation.ts";
-import { refreshUsage, refreshUsageLimits } from "./usage.ts";
+import {
+  environmentIdsKey,
+  refreshUsage,
+  refreshUsageLimits,
+  resetCreditFailureText,
+} from "./usage.ts";
 
 const input = {
   sinceDay: UsageDay.make("2026-09-05"),
@@ -197,6 +205,12 @@ describe("manual usage refresh", () => {
   });
 });
 
+it("keeps an environment id containing a comma apart from two environments", () => {
+  expect(environmentIdsKey([EnvironmentId.make("a,b")])).not.toBe(
+    environmentIdsKey([EnvironmentId.make("b"), EnvironmentId.make("a")]),
+  );
+});
+
 describe("limits refresh cooldown", () => {
   it("shares an in-flight check and skips duplicate automatic refreshes", async () => {
     const id = EnvironmentId.make("limits-in-flight");
@@ -234,6 +248,27 @@ describe("limits refresh cooldown", () => {
       // The server spaces the reads, so a settled check never blocks the next one.
       const next = vi.fn(async () => "again");
       expect(await refreshUsageLimits(id, next, true)).toBe("again");
+    }
+  });
+});
+
+describe("reset credit failure text", () => {
+  it("shows the server's reason, falling back only when there is none", () => {
+    const refused = new ProviderSetupError({
+      instanceId: ProviderInstanceId.make("claude"),
+      operation: "consume-reset-credit",
+      detail: "This provider is disabled.",
+    });
+    expect(resetCreditFailureText(AsyncResult.failure(Cause.fail(refused)))).toBe(
+      "This provider is disabled.",
+    );
+    expect(resetCreditFailureText(AsyncResult.failure(Cause.die("Socket closed")))).toBe(
+      "Socket closed",
+    );
+    for (const cause of [Cause.fail({}), Cause.interrupt()]) {
+      expect(resetCreditFailureText(AsyncResult.failure(cause))).toBe(
+        "Could not use the reset credit.",
+      );
     }
   });
 });

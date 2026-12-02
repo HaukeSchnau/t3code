@@ -82,10 +82,7 @@ type Phase = ThreadGlanceRow["phase"];
 const isFinished = (phase: Phase) => phase === "completed" || phase === "failed";
 
 /** What the thread waits on the user for, by the app icon count's rule, else its own phase. */
-const needPhase = <P extends Phase | null | undefined>(
-  entry: NeedsYouThread | undefined,
-  own: P,
-) =>
+const needPhase = <P extends Phase | null | undefined>(entry: NeedsYouThread | undefined, own: P) =>
   entry?.need == null
     ? own
     : entry.need.kind === "approval"
