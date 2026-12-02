@@ -4,13 +4,14 @@ import { Tooltip, TooltipTrigger, TooltipPopup } from "./ui/tooltip";
 import { useAtomValue } from "@effect/atom-react";
 import { shortcutLabelForCommand } from "../keybindings";
 import { primaryServerKeybindingsAtom } from "../state/server";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId, PlacementCandidate } from "@t3tools/contracts";
 import { PlusIcon, ScaleIcon } from "lucide-react";
 import { memo } from "react";
 import { T, useGT } from "gt-react";
 
 import { ADD_TO_MACHINE_LABEL_CLASS, type EnvironmentOption } from "./BranchToolbar.logic";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
+import { MachineCapacity } from "./MachineRoom";
 import { useComposerMenuProps } from "./chat/composerEventScope";
 import {
   Select,
@@ -24,6 +25,8 @@ import {
 interface BranchToolbarEnvironmentSelectorProps {
   autoEnvironmentLabel?: string | undefined;
   onAutoEnvironment?: (() => void) | undefined;
+  /** How much room each machine has, as the server's placement preview saw it. */
+  placementCandidates?: readonly PlacementCandidate[] | undefined;
   envLocked: boolean;
   environmentId: EnvironmentId;
   availableEnvironments: readonly EnvironmentOption[];
@@ -39,6 +42,7 @@ const environmentValue = (id: EnvironmentId) => `env:${id}`;
 export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvironmentSelector({
   autoEnvironmentLabel,
   onAutoEnvironment,
+  placementCandidates,
   envLocked,
   environmentId,
   availableEnvironments,
@@ -159,6 +163,10 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
               <span className="inline-flex items-center gap-1.5">
                 <EnvironmentMachineIcon kind={env.machine} className="size-3" />
                 {env.label}
+                <MachineCapacity
+                  candidates={placementCandidates}
+                  environmentId={env.environmentId}
+                />
               </span>
             </SelectItem>
           ))}

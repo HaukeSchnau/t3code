@@ -3,6 +3,8 @@ import {
   EnvironmentId,
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
+  OrchestratorMcpLaunchEnvironmentTarget,
+  ProjectId,
   ProviderInstanceId,
   ProviderInteractionMode,
   RuntimeMode,
@@ -12,6 +14,7 @@ import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
@@ -19,6 +22,8 @@ import { McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
 
 import { OrchestratorProjectionError } from "../orchestration-v2/Orchestrator.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
+import * as LocalPlacement from "../placement/LocalPlacement.ts";
+import * as Placement from "../placement/Placement.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
@@ -481,6 +486,172 @@ it.effect.each([
     Effect.map((outcome) => expect(outcome).toBe(expected)),
     Effect.provide(linkedProbeServer),
   ),
+);
+
+const LaunchProbeToolkit = Toolkit.make(
+  Tool.make("launches", {
+    ...probe,
+    parameters: Schema.Struct({
+      environmentId: OrchestratorMcpLaunchEnvironmentTarget,
+      projectId: Schema.optional(ProjectId),
+      title: Schema.String,
+      runtimeMode: Schema.optional(RuntimeMode),
+      interactionMode: Schema.optional(ProviderInteractionMode),
+      generateTitle: Schema.optional(Schema.Boolean),
+      outputSchema: Schema.optional(Schema.Record(Schema.String, Schema.Json)),
+    }),
+  }),
+);
+
+it.effect.each([
+  [supervised, {}, 1],
+  [supervised, { environmentId: "auto" }, 1],
+  // Work bound to this machine, such as `just switch` here, names it.
+  [supervised, { environmentId: "here" }, 0],
+  [supervised, { environmentId: here }, 0],
+  // A client (the CLI, a page, a link that forwarded the call) keeps its machine unless it asks.
+  [supervisedClient, {}, 0],
+  [supervisedClient, { environmentId: "auto" }, 1],
+] as const)("a launch from %o with %o asks placement %d times", ([caller, args, decisions]) =>
+  Effect.gen(function* () {
+    const decided = yield* Ref.make(0);
+    const server = McpHttpServer.toolkitRegistration(
+      LaunchProbeToolkit,
+      McpToolAccess.toLayer(LaunchProbeToolkit, {
+        launches: McpToolAccess.startsThreads((input) => input, ranHere, "stamped"),
+      }),
+    ).pipe(
+      Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+      Layer.provideMerge(
+        Layer.mock(ThreadManagement.ThreadManagementService)({
+          getThreadShell: (threadId) => Effect.succeed(shells.get(threadId) ?? null),
+        }),
+      ),
+      Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
+      Layer.provide(
+        Layer.mock(Placement.Placement)({
+          decide: () =>
+            Ref.update(decided, (count) => count + 1).pipe(
+              Effect.as({ _tag: "Here", placement: undefined } as const),
+            ),
+        }),
+      ),
+    );
+    const outcome = yield* call("launches", caller, {
+      projectId: "project",
+      title: "Fix the typo",
+      ...args,
+    }).pipe(Effect.provide(server));
+    expect([outcome, yield* Ref.get(decided)]).toEqual(["here", decisions]);
+  }),
+);
+
+it.effect.each([
+  // An agent that names no workspace gets the project checkout, wherever the thread starts.
+  { name: "an agent's", caller: supervised, workspace: { type: "root" } },
+  // An outside caller gets the project's defaults there, as it would here.
+  { name: "a client's", caller: supervisedClient, workspace: undefined },
+])("sends $name launch placed on another machine with what it asked for", ({ caller, workspace }) =>
+  Effect.gen(function* () {
+    const sent = yield* Ref.make<ReadonlyArray<Record<string, unknown>>>([]);
+    const choice = {
+      _tag: "Peer",
+      environmentId: box,
+      target: { projectId: "project-there" },
+      placement: {
+        decidedBy: { environmentId: here, label: "here" },
+        environmentId: box,
+        label: "box",
+        reason: "it has the most room",
+        candidates: [],
+        decidedAt: "2026-12-01T00:00:00.000Z",
+        waitingSince: null,
+      },
+    } as const;
+    const server = McpHttpServer.toolkitRegistration(
+      LaunchProbeToolkit,
+      McpToolAccess.toLayer(LaunchProbeToolkit, {
+        launches: McpToolAccess.startsThreads((input) => input, ranHere, "stamped"),
+      }),
+    ).pipe(
+      Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+      Layer.provideMerge(
+        Layer.mock(ThreadManagement.ThreadManagementService)({
+          getThreadShell: (threadId) => Effect.succeed(shells.get(threadId) ?? null),
+        }),
+      ),
+      Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
+      Layer.provide(
+        Layer.mock(Placement.Placement)({
+          decide: () => Effect.succeed(choice as never),
+          prepareTarget: () => Effect.succeed({ projectId: ProjectId.make("project-there") }),
+          runIsLive: () => Effect.succeed(true),
+          abandon: () => Effect.void,
+          launchOnPeer: (_choice, args) =>
+            Ref.update(sent, (all) => [...all, args]).pipe(
+              Effect.as({ threadId: ThreadId.make("thread-there"), result: { ran: "box" } }),
+            ),
+        }),
+      ),
+    );
+    const outcome = yield* call("launches", caller, {
+      environmentId: "auto",
+      projectId: "project",
+      title: "Summarize the logs",
+      generateTitle: true,
+      outputSchema: { type: "object" },
+    }).pipe(Effect.provide(server));
+    expect(outcome).toBe("box");
+    const [args] = yield* Ref.get(sent);
+    expect(args).toMatchObject({ generateTitle: true, outputSchema: { type: "object" } });
+    expect(args?.workspaceStrategy).toEqual(workspace);
+  }),
+);
+
+it.effect("starts a launch that placement already sent here without placing it again", () =>
+  Effect.gen(function* () {
+    const decided = yield* Ref.make(0);
+    const server = McpHttpServer.toolkitRegistration(
+      LaunchProbeToolkit,
+      McpToolAccess.toLayer(LaunchProbeToolkit, {
+        launches: McpToolAccess.startsThreads((input) => input, ranHere, "stamped"),
+      }),
+    ).pipe(
+      Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+      Layer.provideMerge(
+        Layer.mock(ThreadManagement.ThreadManagementService)({
+          getThreadShell: (threadId) => Effect.succeed(shells.get(threadId) ?? null),
+        }),
+      ),
+      Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
+      Layer.provide(
+        Layer.mock(Placement.Placement)({
+          decide: () =>
+            Ref.update(decided, (count) => count + 1).pipe(
+              Effect.as({ _tag: "Here", placement: undefined } as const),
+            ),
+        }),
+      ),
+    );
+    const outcome = yield* call("launches", supervised, {
+      projectId: "project",
+      title: "Fix the typo",
+    }).pipe(
+      Effect.provide(server),
+      Effect.provideService(LocalPlacement.PlacementStamp, {
+        placement: {
+          decidedBy: { environmentId: box, label: "box" },
+          environmentId: here,
+          label: "here",
+          reason: "it has the most room",
+          candidates: [],
+          decidedAt: "2026-12-01T00:00:00.000Z",
+          waitingSince: null,
+        },
+      } as never),
+    );
+    expect([outcome, yield* Ref.get(decided)]).toEqual(["here", 0]);
+  }),
 );
 
 it.effect("refuses a linked environment to a tool that acts as its calling thread", () =>
