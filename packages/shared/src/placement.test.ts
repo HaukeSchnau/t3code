@@ -153,6 +153,59 @@ describe("decidePlacement", () => {
     expect(decidePlacement([option("dev-hauke"), roomySlice], now)?.chosen.label).toBe("srv-2");
   });
 
+  it("counts room left in the budget a host sets above the agents slice", () => {
+    // srv-2 on 1 Dec: an unlimited T3 slice inside a full 5 GiB user.slice, with 14 GiB available.
+    const budgetFull = option("srv-2", {
+      resources: {
+        ...idle,
+        availableMemoryBytes: 14 * GiB,
+        agents: {
+          running: 3,
+          memoryCurrentBytes: 3 * GiB,
+          budget: { usedBytes: 4.8 * GiB, limitBytes: 5 * GiB },
+        },
+      },
+    });
+    const decision = decidePlacement([budgetFull, option("dev-hauke")], now);
+    expect(decision?.chosen.label).toBe("dev-hauke");
+    expect(decision?.candidates.find((candidate) => candidate.label === "srv-2")).toMatchObject({
+      note: "has 0.2 GiB free",
+      agentMemory: { usedBytes: 4.8 * GiB, limitBytes: 5 * GiB },
+    });
+  });
+
+  it("shows the memory of whichever limit leaves agents less room", () => {
+    const tightSlice = option("srv-2", {
+      resources: {
+        ...idle,
+        agents: {
+          running: 1,
+          memoryCurrentBytes: 3.9 * GiB,
+          memoryMaxBytes: 4 * GiB,
+          budget: { usedBytes: 4 * GiB, limitBytes: 10 * GiB },
+        },
+      },
+    });
+    expect(decidePlacement([tightSlice], now)?.candidates[0]?.agentMemory).toEqual({
+      usedBytes: 3.9 * GiB,
+      limitBytes: 4 * GiB,
+    });
+  });
+
+  it("shows the memory of a machine Auto passes over", () => {
+    const optedOut = option("m1", {
+      weight: 0,
+      resources: {
+        ...idle,
+        agents: { running: 0, memoryCurrentBytes: GiB, memoryMaxBytes: 8 * GiB },
+      },
+    });
+    expect(decidePlacement([option("dev-hauke"), optedOut], now)?.candidates[1]).toMatchObject({
+      note: "takes no placed work",
+      agentMemory: { usedBytes: GiB, limitBytes: 8 * GiB },
+    });
+  });
+
   it("prefers a warm machine over a cold one with the same room", () => {
     const warm = option("dev-hauke");
     const cold = option("srv-2", {}, { warmth: 0.5 });

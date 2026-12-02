@@ -73,6 +73,7 @@ describe("readAgentSlice", () => {
         "t3code-claude-8236af65.scope",
         "app-t3code-agents-7726cddc2d66.slice/t3code-codex-5f367bdd.scope",
         "app-t3code-agents-7726cddc2d66.slice/t3code-claude-e396511f.scope",
+        "app-t3code-agents-7726cddc2d66.slice/t3code-claude-e396511f-tool-4194304-r12345678.scope",
         "app-t3code-agents-7726cddc2d66.slice/t3code-terminal-0a1b2c3d.scope",
         "app-t3code-agents-cb94db26343b.slice/t3code-watch-0a1b2c3d.scope",
         "app-t3code-agents-cb94db26343b.slice/t3code-preview-browser-0a1b2c3d.scope",
@@ -82,6 +83,37 @@ describe("readAgentSlice", () => {
         running: 4,
         memoryCurrentBytes: 12530712576,
         memoryMaxBytes: 29280190464,
+      });
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("reports the budget above the slice that leaves agents the least room", () =>
+    Effect.gen(function* () {
+      const GiB = 1024 ** 3;
+      const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-agent-budget-"));
+      const write = (dir: string, files: Record<string, string>) => {
+        NodeFS.mkdirSync(NodePath.join(root, dir), { recursive: true });
+        for (const [file, content] of Object.entries(files)) {
+          NodeFS.writeFileSync(NodePath.join(root, dir, file), content);
+        }
+      };
+      // fleet hosts budget everything their users run on user.slice; T3's own slice is unlimited.
+      write("user.slice", {
+        "memory.max": `${5 * GiB}\n`,
+        "memory.current": `${4.75 * GiB}\n`,
+        "memory.stat": `anon ${3 * GiB}\ninactive_file ${GiB / 4}\n`,
+      });
+      write("user.slice/user-1000.slice", {
+        "memory.max": `${12 * GiB}\n`,
+        "memory.current": `${4.75 * GiB}\n`,
+      });
+      const agents =
+        "user.slice/user-1000.slice/user@1000.service/app.slice/app-t3code-agents.slice";
+      write(agents, { "memory.current": `${2 * GiB}\n`, "memory.max": "max\n" });
+      expect(yield* readAgentSlice(NodePath.join(root, agents), root)).toEqual({
+        running: 0,
+        memoryCurrentBytes: 2 * GiB,
+        budget: { usedBytes: 4.5 * GiB, limitBytes: 5 * GiB },
       });
     }).pipe(Effect.provide(NodeServices.layer)),
   );

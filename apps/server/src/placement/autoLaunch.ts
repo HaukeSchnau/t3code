@@ -15,7 +15,7 @@ import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 
-import { assertNotLinked } from "../mcp/linkOrigin.ts";
+import { assertNotLinked, fencingLinkOrigin } from "../mcp/linkOrigin.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import type * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import { readCaller } from "../mcp/threadAccess.ts";
@@ -34,6 +34,8 @@ interface LaunchParams {
   readonly message?: string | undefined;
   readonly attachments?: ReadonlyArray<unknown> | undefined;
   readonly clientRequestId?: string | undefined;
+  readonly generateTitle?: boolean | undefined;
+  readonly outputSchema?: unknown;
 }
 
 const unavailable = (message: string) =>
@@ -46,9 +48,12 @@ export const autoLaunch = Effect.fn("Placement.autoLaunch")(function* <A, E, R, 
   /** The caller's checks for acting on another environment, run once a peer is chosen. */
   beforePeer: Effect.Effect<unknown, E2, R2>,
   decodeResult: (result: unknown) => Effect.Effect<A, OrchestratorMcpFailure>,
+  /** The caller named no machine; one a fenced link started then stays here, as before. */
+  implicit = false,
 ) {
   const context = yield* readCaller();
   const { caller, limits, scope } = context;
+  if (implicit && fencingLinkOrigin(context) !== undefined) return yield* here(params);
   const callerContext = yield* Effect.context<
     McpInvocationContext.McpInvocationContext | ThreadManagement.ThreadManagementService
   >();
@@ -70,13 +75,34 @@ export const autoLaunch = Effect.fn("Placement.autoLaunch")(function* <A, E, R, 
   if (projectId === undefined) {
     return yield* new OrchestratorMcpFailure({
       code: "invalid_request",
-      message: 'environmentId "auto" outside a thread needs projectId or scratch:true.',
+      message: "Outside a thread, pass projectId or scratch:true.",
     });
   }
   const mayClone = Placement.limitsMayClone({
     runtimeMode: params.runtimeMode ?? limits.runtimeMode,
     interactionMode: params.interactionMode ?? limits.interactionMode,
   });
+  const wakeContext = yield* Effect.context<
+    McpInvocationContext.McpInvocationContext | ThreadManagement.ThreadManagementService | R2
+  >();
+  // Waking a machine runs a host command: only while the caller still asks and could send this
+  // launch there. Placement asks right before it would start one.
+  const mayWake = readCaller().pipe(
+    Effect.flatMap((now) =>
+      stillAsking(now).pipe(
+        Effect.flatMap((live) =>
+          live
+            ? assertNotLinked(now, "use this environment's links").pipe(
+                Effect.andThen(beforePeer),
+                Effect.as(true),
+              )
+            : Effect.succeed(false),
+        ),
+      ),
+    ),
+    Effect.provideContext(wakeContext),
+    Effect.orElseSucceed(() => false),
+  );
   const choice = yield* placement
     .decide(
       {
@@ -86,6 +112,8 @@ export const autoLaunch = Effect.fn("Placement.autoLaunch")(function* <A, E, R, 
         hasAttachments: (params.attachments?.length ?? 0) > 0,
         hasContext: false,
         mayClone,
+        mayWake,
+        runtimeMode: params.runtimeMode,
       },
       params.clientRequestId === undefined
         ? undefined
@@ -156,6 +184,8 @@ export const autoLaunch = Effect.fn("Placement.autoLaunch")(function* <A, E, R, 
           ),
         )}`;
   const modelSelection = params.modelSelection ?? caller?.modelSelection;
+  const workspaceStrategy =
+    params.workspaceStrategy ?? (caller === undefined ? undefined : ({ type: "root" } as const));
   const launched = yield* placement
     .launchOnPeer(
       choice,
@@ -167,10 +197,15 @@ export const autoLaunch = Effect.fn("Placement.autoLaunch")(function* <A, E, R, 
         ...(params.interactionMode === undefined
           ? {}
           : { interactionMode: params.interactionMode }),
-        ...(params.workspaceStrategy === undefined || "scratch" in choice.target
+        // An agent that names no workspace gets the project checkout here; the peer would give an
+        // outside caller the project's worktree default instead.
+        ...(workspaceStrategy === undefined || "scratch" in choice.target
           ? {}
-          : { workspaceStrategy: params.workspaceStrategy }),
+          : { workspaceStrategy }),
         ...(params.message === undefined ? {} : { message: params.message }),
+        // The peer's own launch checks them, so the thread behaves as it would here.
+        ...(params.generateTitle === undefined ? {} : { generateTitle: params.generateTitle }),
+        ...(params.outputSchema === undefined ? {} : { outputSchema: params.outputSchema }),
         ...(clientRequestId === undefined ? {} : { clientRequestId }),
       },
       current,

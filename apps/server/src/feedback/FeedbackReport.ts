@@ -153,6 +153,8 @@ export const T3_CLI_COMMANDS: ReadonlyArray<string> = [
   "t3 project add",
   "t3 project remove",
   "t3 project rename",
+  // Fork: `t3 project list` (patches/settings-cli.md).
+  "t3 project list",
   // Fork: `t3 settings` (patches/settings-cli.md).
   "t3 settings",
   "t3 settings get",

@@ -1782,13 +1782,26 @@ export const layerQueryRunner: Layer.Layer<
               threadId: input.threadId,
               env: queryOptions.env,
             });
-      const options =
+      const scoped =
         launch === undefined || launch.args.length === 0
           ? queryOptions
           : {
               ...queryOptions,
               pathToClaudeCodeExecutable: launch.command,
               executableArgs: [...launch.args, ...(queryOptions.executableArgs ?? [])],
+            };
+      // Each command the CLI runs gets a capped scope of its own. Not inside a project's
+      // environment, where systemd-run cannot reach the user manager, and not over a prefix
+      // the host set itself.
+      const tools = launch?.tools;
+      const options =
+        tools === undefined ||
+        queryOptions.spawnClaudeCodeProcess !== undefined ||
+        (sdkOptions.env ?? hostEnvironment).CLAUDE_CODE_SHELL_PREFIX !== undefined
+          ? scoped
+          : {
+              ...scoped,
+              env: { ...queryOptions.env, ...tools.env, CLAUDE_CODE_SHELL_PREFIX: tools.launcher },
             };
       const unit = launch?.unit;
       const stopScope = unit === undefined ? undefined : () => void runFork(agentScope.stop(unit));
