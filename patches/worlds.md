@@ -79,6 +79,11 @@ notion of any of it.
   Only thread worlds are covered. A separate project keeps its state on purpose, so re-adding
   its root resumes it, and an isolated workspace whose retire failed still has the registration
   that keeps it.
+- **Capsules ([#301](https://git.schnau.dev/schnau/t3code/issues/301)).** `agent-exec
+  capsule-export` stops a thread world and packs its world repo clone, home layer and `/tmp` next
+  to worldfs's export of its checkouts, and `capsule-import` unpacks that at the same root, here
+  or on another host. Once the thread runs from the capsule, `retire --remove-checkout --moved`
+  removes the old copy, home layer included.
 - **Sandbox (Hauke's decision of 2026-12-01, t3code#191).** A thread world is an overlay on the
   host, not a clean room, and no security boundary: the host's `/etc`, home, `/srv/agent-share`,
   processes and user service manager, with only the colliding parts the thread's own: its world
