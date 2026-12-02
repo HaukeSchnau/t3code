@@ -7,10 +7,11 @@ import * as NodePath from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Result from "effect/Result";
 import * as Layer from "effect/Layer";
 
 import * as ProcessRunner from "../processRunner.ts";
-import { inspectJjWorkspace } from "./JjWorkspaces.ts";
+import { inspectJjWorkspace, resolveJjStartRevision } from "./JjWorkspaces.ts";
 
 const run = (cwd: string, command: string, ...args: ReadonlyArray<string>) =>
   NodeChildProcess.execFileSync(command, args, { cwd, encoding: "utf8" }).trim();
@@ -61,6 +62,49 @@ describe("inspectJjWorkspace", () => {
       run(root, "git", "stash");
       const inspection = yield* inspectJjWorkspace({ root, ownStore: true });
       assert.equal(inspection.keep, "has a Git stash");
+    }).pipe(Effect.provide(layer)),
+  );
+});
+
+describe("resolveJjStartRevision", () => {
+  it.effect("fetches a commit another machine names, and refuses one no remote has", () =>
+    Effect.gen(function* () {
+      const root = pushedRepository();
+      // The other machine pushes the parent's commit and one more, then commits one it keeps.
+      const elsewhere = NodePath.join(NodePath.dirname(root), "elsewhere");
+      run(NodePath.dirname(root), "git", "clone", "remote.git", elsewhere);
+      const commit = (message: string) =>
+        run(
+          elsewhere,
+          "git",
+          "-c",
+          "user.name=Test",
+          "-c",
+          "user.email=test@example.test",
+          "commit",
+          "--allow-empty",
+          "-m",
+          message,
+        );
+      commit("the parent's commit");
+      const base = run(elsewhere, "git", "rev-parse", "HEAD");
+      commit("later");
+      run(elsewhere, "git", "push", "origin", "HEAD:main");
+      commit("unpushed");
+      const unpushed = run(elsewhere, "git", "rev-parse", "HEAD");
+
+      const revision = yield* resolveJjStartRevision({
+        repository: root,
+        baseRef: base,
+        startFromOrigin: true,
+      });
+      assert.equal(run(root, "jj", "log", "--no-graph", "-r", revision!, "-T", "commit_id"), base);
+      const refused = yield* resolveJjStartRevision({
+        repository: root,
+        baseRef: unpushed,
+        startFromOrigin: true,
+      }).pipe(Effect.result);
+      assert.isTrue(Result.isFailure(refused));
     }).pipe(Effect.provide(layer)),
   );
 });
