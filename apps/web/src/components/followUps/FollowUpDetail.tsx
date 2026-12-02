@@ -517,10 +517,13 @@ export function FollowUpDetail(props: {
         ) : null}
         {parts.length > 0 || followUp.childCounts.total > 0 ? (
           <Fact
-            label={gt("{done} of {total} parts done", {
-              done: followUp.childCounts.total - followUp.childCounts.open,
-              total: followUp.childCounts.total,
-            })}
+            label={gt(
+              "{total, plural, one {{done} of {total} part done} other {{done} of {total} parts done}}",
+              {
+                done: followUp.childCounts.total - followUp.childCounts.open,
+                total: followUp.childCounts.total,
+              },
+            )}
           >
             <FollowUpList followUps={parts} onOpen={props.onOpenFollowUp} />
           </Fact>

@@ -5,9 +5,9 @@ import {
   countFollowUpsByNode,
   countOpenDescendants,
   followUpAges,
-  followUpGroup,
   type FollowUpGroup,
   followUpPullRequestUrls,
+  followUpSectionRows,
   followUpsByIds,
   followUpTouchesNode,
   hasOpenParts,
@@ -100,6 +100,7 @@ function FollowUpRow(props: {
   readonly depth?: number;
 }) {
   const { followUp, context } = props;
+  const gt = useGT();
   const m = useMessages();
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const when = followUpWhenLabel(followUp, timestampFormat, useNowMs(), m);
@@ -126,10 +127,13 @@ function FollowUpRow(props: {
             <PriorityBadge priority={followUp.priority} />
             {hasOpenParts(followUp) ? (
               <Badge size="sm" variant="outline">
-                <T>
-                  <Var>{followUp.childCounts.total - followUp.childCounts.open}</Var> of{" "}
-                  <Var>{followUp.childCounts.total}</Var> parts done
-                </T>
+                {gt(
+                  "{total, plural, one {{done} of {total} part done} other {{done} of {total} parts done}}",
+                  {
+                    done: followUp.childCounts.total - followUp.childCounts.open,
+                    total: followUp.childCounts.total,
+                  },
+                )}
               </Badge>
             ) : null}
             <span className="min-w-0 flex-1" />
@@ -532,9 +536,10 @@ function NeedsYouCard(props: { readonly context: BoardContext; readonly followUp
           >
             <Trash2Icon />
             {openParts > 0 ? (
-              <T>
-                Drop with <Var>{openParts}</Var> open parts
-              </T>
+              gt(
+                "{count, plural, one {Drop with {count} open part} other {Drop with {count} open parts}}",
+                { count: openParts },
+              )
             ) : (
               <T context="verb, drops the follow-up">Drop</T>
             )}
@@ -589,10 +594,13 @@ function GroupCard(props: { readonly context: BoardContext; readonly group: Foll
               max={Math.max(1, group.total)}
               role="progressbar"
               tone="success"
-              aria-label={gt("{done} of {total} parts done", {
-                done: group.done,
-                total: group.total,
-              })}
+              aria-label={gt(
+                "{total, plural, one {{done} of {total} part done} other {{done} of {total} parts done}}",
+                {
+                  done: group.done,
+                  total: group.total,
+                },
+              )}
             />
           </span>
         </div>
@@ -641,19 +649,7 @@ function Rows(props: {
   readonly context: BoardContext;
   readonly followUps: ReadonlyArray<FollowUp>;
 }) {
-  // A part the section lists on its own shows there, not again under its parent.
-  const listed = new Set(props.followUps.map((followUp) => followUp.id));
-  const emitted = new Set<string>();
-  const rows = props.followUps
-    .flatMap((followUp) => [
-      { followUp, depth: 0 },
-      ...(hasOpenParts(followUp)
-        ? followUpGroup(props.context.followUps, followUp, props.context.nowMs).members.filter(
-            (member) => !listed.has(member.followUp.id),
-          )
-        : []),
-    ])
-    .filter((row) => !emitted.has(row.followUp.id) && Boolean(emitted.add(row.followUp.id)));
+  const rows = followUpSectionRows(props.context.followUps, props.followUps, props.context.nowMs);
   return (
     <div className="flex flex-col">
       {rows.map((row) => (
