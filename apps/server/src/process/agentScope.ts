@@ -69,6 +69,28 @@ export function agentMemoryLimits(totalBytes: number, hasSwap: boolean, env: Nod
   };
 }
 
+/**
+ * A session whose process holds more than this starts its next turn in a fresh process, even
+ * below half its cap. On 2 Dec dev-hauke's agents ran out of memory with Claude sessions of 1 to
+ * 2.4 GB, while its 8 GiB cap put half at 4 GiB.
+ */
+const DEFAULT_SESSION_RECYCLE_AT = 1.5 * GiB;
+
+const SIZE_UNITS: Record<string, number> = { "": 1, K: 1024, M: 1024 ** 2, G: GiB, T: 1024 ** 4 };
+
+/**
+ * The host's `T3CODE_AGENT_SESSION_RECYCLE_AT`: one size, in bytes or with a K, M, G or T suffix
+ * (`1536M`, `1.5G`), or `infinity` to recycle at half the cap only. Undefined when it is not one.
+ */
+export function sessionRecycleAt(env: NodeJS.ProcessEnv): number | undefined {
+  const setting = env.T3CODE_AGENT_SESSION_RECYCLE_AT?.trim();
+  if (!setting) return DEFAULT_SESSION_RECYCLE_AT;
+  if (setting === "infinity") return Number.POSITIVE_INFINITY;
+  const match = /^(\d+(?:\.\d+)?)([KMGT]?)$/.exec(setting);
+  const bytes = match === null ? Number.NaN : Number(match[1]) * SIZE_UNITS[match[2]!]!;
+  return Number.isFinite(bytes) && bytes >= 1 ? Math.floor(bytes) : undefined;
+}
+
 export interface ScopeState {
   readonly loadState: string;
   readonly activeState: string;
@@ -339,9 +361,17 @@ export const make = Effect.gen(function* () {
             }).pipe(Effect.as(false)),
           ),
         );
+      const configuredRecycleAt = sessionRecycleAt(hostEnvironment);
+      if (configuredRecycleAt === undefined) {
+        yield* Effect.logWarning("T3CODE_AGENT_SESSION_RECYCLE_AT is not a size; using 1.5G", {
+          value: hostEnvironment.T3CODE_AGENT_SESSION_RECYCLE_AT,
+        });
+      }
+      const recycleAt = configuredRecycleAt ?? DEFAULT_SESSION_RECYCLE_AT;
       yield* Effect.logInfo("Agent scopes are on", {
         slice: AGENT_SLICE,
         ...agentMemoryLimits(NodeOS.totalmem(), yield* readHasSwap, hostEnvironment),
+        recycleAt,
         oomPolicy: supportsOomPolicy,
       });
       return {
@@ -353,6 +383,7 @@ export const make = Effect.gen(function* () {
         noExpansion,
         applyMemoryLimits,
         sessionMemoryMax: () => sessionMemoryMax,
+        recycleAt,
         toolLauncher: wroteToolLauncher ? toolLauncher : undefined,
       };
     }),
@@ -659,14 +690,16 @@ export const make = Effect.gen(function* () {
     if (controlGroup.length === 0) return undefined;
     // The cap the scope started with; `max` when the session has none.
     const budget = Number((yield* readCgroupFile(controlGroup, "memory.max")).trim());
+    const halfBudget =
+      Number.isSafeInteger(budget) && budget > 0
+        ? Math.floor(budget / 2)
+        : Number.POSITIVE_INFINITY;
+    const recycleAt = Math.min(halfBudget, scope.recycleAt);
     const anon = parseCgroupCounter(yield* readCgroupFile(controlGroup, "memory.stat"), "anon");
-    if (!Number.isSafeInteger(budget) || budget === 0 || anon === undefined) return undefined;
+    if (recycleAt === Number.POSITIVE_INFINITY || anon === undefined) return undefined;
     // Absent without swap accounting.
     const swap = Number((yield* readCgroupFile(controlGroup, "memory.swap.current")).trim());
-    return {
-      held: anon + (Number.isSafeInteger(swap) ? swap : 0),
-      recycleAt: Math.floor(budget / 2),
-    };
+    return { held: anon + (Number.isSafeInteger(swap) ? swap : 0), recycleAt };
   });
 
   return {

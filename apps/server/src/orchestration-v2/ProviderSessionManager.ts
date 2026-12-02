@@ -2563,7 +2563,8 @@ export const layerWithOptions = (
             );
 
       // Claude sessions have grown to 8 GiB over hours of back-to-back turns, swapping at their
-      // cap. One that outgrew half its budget starts its next turn in a fresh process.
+      // cap. One that outgrew half its budget, or the host's recycle size, starts its next turn in
+      // a fresh process.
       const outgrewMemoryBudget = (entry: LiveSessionEntry, threadId: ThreadId) =>
         entry.runtime.providerSession.capabilities.turns.supportsNativeResume === true
           ? agentScope
@@ -2634,7 +2635,7 @@ export const layerWithOptions = (
           reason: "idle_timeout",
           detail: relinked
             ? "Linked environments changed; reopening the provider session."
-            : "The agent's process outgrew half its memory budget; reopening the provider session.",
+            : "The agent's process grew past the size where a session starts over; reopening the provider session.",
           onlyIfIdleGeneration: generation,
           keepIf: hasUnfinishedRecords,
         }).pipe(logReleaseFailure(providerSessionId));
