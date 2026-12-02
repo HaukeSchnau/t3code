@@ -1284,16 +1284,17 @@ export const layerWithOptions = (
                 : [{ providerThreadId, work }];
             }),
           ];
+          const now = yield* DateTime.now;
+          const cancelledAt = DateTime.formatIso(now);
           const workByRun = new Map<RunId, { run: OrchestrationV2Run; work: Array<Work> }>();
           for (const { providerThreadId, work } of lost) {
             const run = latestStartedRun(runs, providerThreadId);
             if (run === undefined) continue;
             const entry = workByRun.get(run.id) ?? { run, work: [] };
-            entry.work.push(work);
+            entry.work.push({ ...work, cancelledAt });
             workByRun.set(run.id, entry);
           }
           if (workByRun.size === 0) return;
-          const now = yield* DateTime.now;
           const events: Array<OrchestrationV2DomainEvent> = [];
           const effects: Array<EffectOutbox.PendingOrchestrationEffectV2> = [];
           for (const { run, work } of workByRun.values()) {

@@ -41,6 +41,7 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as HostResources from "../resourceTelemetry/HostResources.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as ReleaseLease from "../status/ReleaseLease.ts";
 import { worldProjectRoot } from "../world/threadWorldPaths.ts";
 import { decodeWorldCatalog, WORLDS_CACHE } from "../world/worldCatalog.ts";
 import { isolatedWorkspacesAvailable } from "../workspace/IsolatedWorkspaces.ts";
@@ -129,10 +130,17 @@ const make = Effect.gen(function* () {
   const admitted = yield* Ref.make(0);
   // Wall time, so a night tower spent suspended ends the drain it slept through.
   const drained = yield* Ref.make({ since: 0, until: 0 });
+  const releaseLease = yield* Effect.serviceOption(ReleaseLease.ReleaseLease);
+  // The release updater's lease admits nothing until the restart (patches/release-lease.md).
+  const leaseHeld = Option.isSome(releaseLease) ? releaseLease.value.held : Effect.succeed(false);
   const updating = Effect.zipWith(
-    Clock.currentTimeMillis,
-    Ref.get(drained),
-    (now, { since, until }) => now < until && now - since < RELEASE_DRAIN_LIMIT_MS,
+    Effect.zipWith(
+      Clock.currentTimeMillis,
+      Ref.get(drained),
+      (now, { since, until }) => now < until && now - since < RELEASE_DRAIN_LIMIT_MS,
+    ),
+    leaseHeld,
+    (draining, leased) => draining || leased,
   );
 
   // Under the admission permit, so a waiter leaving the queue has recorded that before this

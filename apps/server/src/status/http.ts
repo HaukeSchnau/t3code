@@ -6,8 +6,12 @@ import {
   EnvironmentHttpApi,
   EnvironmentHttpBadRequestError,
   requiredScopesForServerSettingsPatch,
+  type ServerReleaseLease,
+  type ServerReleaseLeaseRequest,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
 import {
@@ -21,7 +25,64 @@ import {
   readSettingsSnapshot,
 } from "../settingsAccess.ts";
 import * as LocalPlacement from "../placement/LocalPlacement.ts";
-import { getServerIdleStatus } from "./IdleStatus.ts";
+import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
+import { getRunningToolCalls, getServerIdleStatus } from "./IdleStatus.ts";
+import * as ReleaseLease from "./ReleaseLease.ts";
+
+/**
+ * The updater's check before a release restart (patches/release-lease.md). The lease closes the
+ * server's gates before the check reads its work, so whatever starts after the check waits for
+ * the restart. A release that waited past its time restarts once no tool call runs; otherwise only
+ * an idle server takes the lease.
+ */
+const releaseLease = Effect.fn("environment.server.releaseLease.acquire")(function* (
+  request: ServerReleaseLeaseRequest,
+) {
+  const lease = yield* ReleaseLease.ReleaseLease;
+  const forced = yield* lease.forced(request.waitingSince);
+  const granted = yield* lease.grant(request.leaseId);
+  // Waits until launches placement already admitted have recorded their runs.
+  yield* (yield* LocalPlacement.LocalPlacement).drain;
+  let status = yield* getServerIdleStatus({ askingIsIdle: true });
+  // A turn that waits on its user's answer may still run a tool beside the question.
+  if (
+    !forced &&
+    status.idle &&
+    status.pendingUserInputCount > 0 &&
+    (yield* getRunningToolCalls(yield* lease.heldTools, { forced: false })).length > 0
+  ) {
+    status = yield* getServerIdleStatus();
+  }
+  if (!forced) {
+    if (!status.idle) {
+      yield* lease.release(granted.leaseId);
+      // Turn starts the lease held for this moment go on now rather than at the next poll.
+      const outbox = yield* Effect.serviceOption(EffectOutbox.EffectOutboxV2);
+      if (Option.isSome(outbox)) yield* outbox.value.notifyAvailable(4);
+    }
+    return {
+      ready: status.idle,
+      forced,
+      ...(status.idle
+        ? {
+            leaseId: granted.leaseId,
+            expiresAt: DateTime.formatIso(DateTime.makeUnsafe(granted.expiresAt)),
+          }
+        : {}),
+      status,
+      runningTools: [],
+    } satisfies ServerReleaseLease;
+  }
+  const runningTools = yield* getRunningToolCalls(yield* lease.heldTools, { forced: true });
+  return {
+    ready: runningTools.length === 0,
+    forced,
+    leaseId: granted.leaseId,
+    expiresAt: DateTime.formatIso(DateTime.makeUnsafe(granted.expiresAt)),
+    status,
+    runningTools,
+  } satisfies ServerReleaseLease;
+});
 
 // Clients get the error's own message; its cause can hold payload fragments or provider
 // diagnostics, so only the server log sees it.
@@ -51,6 +112,16 @@ export const layer = HttpApiBuilder.group(
           yield* annotateEnvironmentRequest(args.endpoint.name);
           yield* requireEnvironmentScope(AuthEnvironmentMaintainScope);
           yield* (yield* LocalPlacement.LocalPlacement).drain;
+        }),
+      )
+      .handle(
+        "releaseLease",
+        Effect.fn("environment.server.releaseLease")(function* (args) {
+          yield* annotateEnvironmentRequest(args.endpoint.name);
+          yield* requireEnvironmentScope(AuthEnvironmentMaintainScope);
+          return yield* releaseLease(args.payload).pipe(
+            Effect.catch((cause) => failEnvironmentInternal("internal_error", cause)),
+          );
         }),
       )
       .handle(

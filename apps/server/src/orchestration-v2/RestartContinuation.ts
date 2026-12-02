@@ -24,10 +24,8 @@ import * as ThreadManagementService from "./ThreadManagementService.ts";
 import {
   type BackgroundWorkLossCause,
   awaitingProviderThreadId,
-  cancelledRosterTaskWork,
   cancelledTurnItemWork,
   continuationFailedBeforePrompt,
-  wakesAfterRestart,
   isRestartContinuationSource,
   cancelledBeforeStart,
   isRestartNoteSource,
@@ -136,8 +134,11 @@ export const restartStopRequested = Effect.fn("RestartContinuation.restartStopRe
   },
 );
 
-/** App-owned delegations continue in their own threads and report back. */
-function hasOpenAwaitedWork(
+/**
+ * Background work the restart cuts, each of which wakes the thread (patches/thread-waits.md).
+ * App-owned delegations continue in their own threads and report back.
+ */
+function hasOpenBackgroundWork(
   projection: Pick<ProjectionRuntimeRecoveryState, "runs" | "turnItems">,
   providerThread: ProjectionRuntimeRecoveryState["providerThreads"][number],
 ): boolean {
@@ -150,19 +151,15 @@ function hasOpenAwaitedWork(
       (item.childThreadId !== null || item.remoteChild !== undefined)
     )
       return false;
-    const work = cancelledTurnItemWork(item);
     return (
-      work !== undefined &&
-      wakesAfterRestart(work) &&
+      cancelledTurnItemWork(item) !== undefined &&
       awaitingProviderThreadId(item, projection.runs) === providerThread.id
     );
   });
   return (
     openItem ||
     (providerThread.ownerNodeId === null &&
-      (providerThread.pendingBackgroundTasks ?? []).some((task) =>
-        wakesAfterRestart(cancelledRosterTaskWork(task)),
-      ))
+      (providerThread.pendingBackgroundTasks ?? []).length > 0)
   );
 }
 
@@ -224,7 +221,7 @@ export function restartContinuationRun(
     (!preparedContinuation && (session.status === "stopped" || session.status === "error"))
   )
     return;
-  if (settled) return hasOpenAwaitedWork(projection, providerThread) ? run : undefined;
+  if (settled) return hasOpenBackgroundWork(projection, providerThread) ? run : undefined;
   if (
     liveTurnRequired &&
     !projection.providerTurns.some(
