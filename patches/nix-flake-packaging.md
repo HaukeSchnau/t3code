@@ -8,8 +8,7 @@ The flake exposes:
 - `packages.default`: a packaged `t3` server with the bundled web client and production dependencies.
 - `apps.t3`: a runnable `t3` app entrypoint. The flake intentionally has no default app.
 - `packages.projectRelease`: the immutable server artifact and its idle-gated release actions. On Linux it
-  also contains `bin/agent-exec`, and the web action sets `T3CODE_EXECUTION_LAUNCHER` to it unless the host
-  already set one.
+  also contains `bin/agent-exec`, and the web action sets `T3CODE_EXECUTION_LAUNCHER` to it.
 - `packages.agent-exec` (Linux): the isolated workspace launcher from `native/agent-exec`. It pins devenv
   2.3.1 through the `devenv` input, on the same revision as infra's Projects devenv manager.
 - `project.nix`: shared typed requirements, parameters and release policy.
@@ -125,8 +124,8 @@ Its cold-start readiness allowance is 300 seconds.
 Release promotion depends on the candidate release's `t3 status idle --drain`. `project.nix` runs
 it as the `wait-for-idle` pre-deploy task (`idleAction` in `flake.nix`). A failed task leaves the
 running release untouched, and `failureMode = "defer"` keeps the new release queued so the updater
-retries later. `--drain` first tells the running server that a release waits, so it takes no placed
-threads and can go idle (patches/fleet-placement.md). A running server that predates the drain
+retries later. `--drain` first tells the running server that a release waits, so for up to an hour it takes no
+placed threads and can go idle (patches/fleet-placement.md). A running server that predates the drain
 route answers 404, and the check goes on without it. The task prints each blocking thread's title
 and what it waits for, the user's questions and approvals first, and the deploy keeps that output
 as the reason the release waits (`deferred` in projects-sdk's `GET /status/<name>`). A pending
