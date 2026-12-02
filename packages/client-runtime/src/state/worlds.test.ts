@@ -7,6 +7,7 @@ import {
   worldOfScopeKey,
   worldRepoName,
   worldScopeKey,
+  worldUsageLabels,
 } from "./worlds.ts";
 
 const identity = (canonicalKey: string, origin?: string): RepositoryIdentity =>
@@ -204,5 +205,30 @@ describe("world scope keys", () => {
     expect(worldOfScopeKey(worldScopeKey("buildlinx"))).toBe("buildlinx");
     expect(worldOfScopeKey(worldScopeKey(null))).toBeNull();
     expect(worldOfScopeKey("git.schnau.dev/schnau/t3code")).toBeUndefined();
+  });
+});
+
+describe("worldUsageLabels", () => {
+  const mb = (bytes: number) => `${bytes / 1_048_576} MB`;
+
+  it("shows memory against the slice's limit, then its peak and CPU time", () => {
+    expect(
+      worldUsageLabels(
+        {
+          memoryCurrentBytes: 512 * 1_048_576,
+          memoryPeakBytes: 900 * 1_048_576,
+          memoryMaxBytes: 2_048 * 1_048_576,
+          cpuSeconds: 192.4,
+        },
+        mb,
+      ),
+    ).toEqual({ memory: "512 MB of 2048 MB memory", detail: "peak 900 MB · 3m 12s CPU time" });
+  });
+
+  it("leaves out what the slice does not report", () => {
+    expect(worldUsageLabels({ memoryCurrentBytes: 1_048_576 }, mb)).toEqual({
+      memory: "1 MB memory",
+      detail: null,
+    });
   });
 });

@@ -265,8 +265,11 @@ const scopeHolds = (
 };
 
 const isToolScopes = (args: ReadonlyArray<string>) => args.at(-1)?.endsWith("-tool-*.scope");
+// Every startup also stops the server's leftover agents in threads' slices, by pattern.
+const isThreadLeftovers = (args: ReadonlyArray<string>) =>
+  args[1] === "stop" && /^t3code-[0-9a-f]{12}-\*\.scope$/.test(args.at(-1) ?? "");
 const stopsOf = (calls: ReadonlyArray<ReadonlyArray<string>>) =>
-  calls.filter((args) => args[1] === "stop" && !isToolScopes(args));
+  calls.filter((args) => args[1] === "stop" && !isToolScopes(args) && !isThreadLeftovers(args));
 const launchCodex = (
   scope: Effect.Success<typeof make>,
   threadId: string,
@@ -526,6 +529,32 @@ describe("AgentScope service", () => {
     ),
   );
 
+  it.effect("runs a thread world's agent in the thread's slice and stops it after a restart", () =>
+    withFakeSystemd(
+      ({ scope, calls, stateDir }) =>
+        Effect.gen(function* () {
+          // The server's key names its agents in threads' slices, so a restarted server stops what
+          // a killed one left there before any session resumes.
+          const owner = ownedAgentSlice(stateDir).replace(/^app-t3code-agents-|\.slice$/g, "");
+          expect(calls.filter(isThreadLeftovers)).toEqual([
+            ["--user", "stop", `t3code-${owner}-*.scope`],
+          ]);
+          const slice = "app-t3code-agents-t0123456789abcdef0123.slice";
+          const agent = yield* scope.wrap({
+            command: "agent",
+            args: [],
+            name: "claude",
+            threadId: "a",
+            slice,
+          });
+          expect(sliceOf(agent)).toBe(slice);
+          expect(agent.unit).toMatch(new RegExp(`^t3code-${owner}-claude-[0-9a-f]{8}\\.scope$`));
+          expect(agent.tools?.env.T3CODE_AGENT_SLICE).toBe(slice);
+        }),
+      { leftovers: true },
+    ),
+  );
+
   it.effect("leaves the slice to another live server sharing this home", () =>
     withFakeSystemd(({ calls }) => Effect.sync(() => expect(stopsOf(calls)).toEqual([])), {
       leftovers: true,
@@ -779,7 +808,7 @@ describe("AgentScope service", () => {
     withFakeSystemd(({ scope, calls }) =>
       Effect.gen(function* () {
         yield* scope.wrap({ command: "agent", args: [], name: "t", threadId: "a" });
-        expect(calls.filter(([, verb]) => verb === "stop")).toEqual([]);
+        expect(stopsOf(calls)).toEqual([]);
       }),
     ),
   );

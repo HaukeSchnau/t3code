@@ -15,6 +15,11 @@ export interface AgentScopeShape {
      * Falls back to ordinary scope behavior on older systemd.
      */
     readonly shared?: boolean | undefined;
+    /**
+     * The thread's own slice under the agents slice, which also holds its commands and dev
+     * servers, as a thread world's does. Without it, the scope goes to the server's slice.
+     */
+    readonly slice?: string | undefined;
   }) => Effect.Effect<AgentScopeCommand>;
   readonly oomKilled: (threadId: string) => Effect.Effect<boolean>;
   /**

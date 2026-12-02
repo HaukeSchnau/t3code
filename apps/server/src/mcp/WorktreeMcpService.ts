@@ -12,6 +12,7 @@ import {
   type WorktreeMcpStatusResult,
   type VcsListRefsInput,
   type VcsListRefsResult,
+  type WorldKeepHomeFileInput,
 } from "@t3tools/contracts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Cause from "effect/Cause";
@@ -33,6 +34,7 @@ import * as ManagedWorkspaces from "../workspace/ManagedWorkspaces.ts";
 import { managedWorkspaceHandoff } from "./ManagedWorkspaceHandoff.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 import type { McpInvocationScope, McpThreadInvocationScope } from "./McpInvocationContext.ts";
+import * as WorldHomeFiles from "../world/WorldHomeFiles.ts";
 import { WorldThreadHooks } from "../world/WorldThreadHooks.ts";
 
 export class WorktreeMcpService extends Context.Service<
@@ -45,6 +47,10 @@ export class WorktreeMcpService extends Context.Service<
     readonly status: (
       scope: McpInvocationScope,
     ) => Effect.Effect<WorktreeMcpStatusResult, WorktreeMcpFailure>;
+    readonly keepHomeFile: (
+      scope: McpInvocationScope,
+      input: WorldKeepHomeFileInput,
+    ) => Effect.Effect<void, WorktreeMcpFailure>;
     readonly listRefs: (
       input: Omit<VcsListRefsInput, "cwd"> & {
         readonly worktreePath: string | null;
@@ -82,6 +88,7 @@ const make = Effect.gen(function* () {
   const vcsStatusBroadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
   const managedWorkspaces = yield* ManagedWorkspaces.ManagedWorkspaces;
   const taskFolders = yield* TaskFolders.TaskFolders;
+  const worldHomeFiles = yield* WorldHomeFiles.WorldHomeFiles;
 
   // Serialize handoffs per thread to avoid creating two worktrees and orphaning one.
   const handoffThreadsInFlight = new Set<string>();
@@ -525,6 +532,27 @@ const make = Effect.gen(function* () {
     },
   );
 
+  // A thread world's home layer keeps its agent's writes off the host until someone outside it
+  // keeps them, so an agent in a world never keeps files, its own or another thread's.
+  const keepHomeFile: WorktreeMcpService["Service"]["keepHomeFile"] = Effect.fn(
+    "WorktreeMcpService.keepHomeFile",
+  )(function* (callerScope, input) {
+    yield* requireCapability(callerScope);
+    if (callerScope.thread !== undefined) {
+      const caller = yield* loadThread(callerScope as McpThreadInvocationScope);
+      const worktreePath = caller.thread.worktreePath;
+      if (worktreePath !== null && (yield* (yield* WorldThreadHooks).inWorld(worktreePath))) {
+        return yield* failure(
+          "capability_denied",
+          "A thread in a world cannot keep home files on the host. Ask the user to keep them from the thread's details.",
+        );
+      }
+    }
+    yield* worldHomeFiles
+      .keep(input)
+      .pipe(Effect.mapError((error) => failure("operation_failed", error.message)));
+  });
+
   const listRefs: WorktreeMcpService["Service"]["listRefs"] = Effect.fn(
     "WorktreeMcpService.listRefs",
   )(function* ({ worktreePath, workspaceRoot, ...refs }) {
@@ -536,7 +564,7 @@ const make = Effect.gen(function* () {
     return yield* gitWorkflow.listRefs({ ...refs, cwd });
   });
 
-  return WorktreeMcpService.of({ handoff, status, listRefs });
+  return WorktreeMcpService.of({ handoff, status, keepHomeFile, listRefs });
 });
 
 export const layer: Layer.Layer<
@@ -552,4 +580,5 @@ export const layer: Layer.Layer<
   | VcsStatusBroadcaster.VcsStatusBroadcaster
   | ManagedWorkspaces.ManagedWorkspaces
   | TaskFolders.TaskFolders
+  | WorldHomeFiles.WorldHomeFiles
 > = Layer.effect(WorktreeMcpService, make);

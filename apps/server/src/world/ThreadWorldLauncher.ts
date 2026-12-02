@@ -3,7 +3,14 @@
  * namespaces and its registration with the worldfs daemon; T3 picks the host directory and the
  * daemon's thread key, and reads back the registration that routes the thread's processes.
  */
-import type { ProjectId, ThreadId, WorldId, WorldSettings } from "@t3tools/contracts";
+import {
+  type ProjectId,
+  type ThreadId,
+  WorldHomeChange,
+  type WorldId,
+  type WorldSettings,
+  type WorldThreadUsage,
+} from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -176,4 +183,83 @@ export const threadWorldNotesState = Effect.fn("ThreadWorlds.notesState")(functi
     dirty: changed === "" ? 0 : changed.split("\n").length,
     ahead: Number.parseInt(ahead, 10) || 0,
   };
+});
+
+const decodeHomeChanges = Schema.decodeEffect(
+  Schema.fromJsonString(
+    Schema.Struct({ changes: Schema.Array(WorldHomeChange), omitted: Schema.Number }),
+  ),
+);
+
+/** `agent-exec home-changes`: the files the thread wrote over the host's home. */
+export const threadWorldHomeChanges = Effect.fn("ThreadWorlds.homeChanges")(function* (
+  root: string,
+) {
+  const launcher = yield* requireLauncher("ThreadWorlds.homeChanges");
+  const output = yield* runWorkspaceCommandOrFail({
+    operation: "ThreadWorlds.homeChanges",
+    command: launcher,
+    args: ["home-changes", root],
+    timeout: "30 seconds",
+  });
+  return yield* decodeHomeChanges(output).pipe(
+    Effect.mapError((cause) =>
+      fail("ThreadWorlds.homeChanges", "agent-exec returned unreadable home changes.", cause),
+    ),
+  );
+});
+
+/**
+ * `agent-exec home-keep`: copies the thread's version of a home file or folder into the host's
+ * home, and the thread reads the host's file from then on.
+ */
+export const keepThreadWorldHomeFile = Effect.fn("ThreadWorlds.keepHomeFile")(function* (
+  root: string,
+  path: string,
+) {
+  const launcher = yield* requireLauncher("ThreadWorlds.keepHomeFile");
+  yield* runWorkspaceCommandOrFail({
+    operation: "ThreadWorlds.keepHomeFile",
+    command: launcher,
+    args: ["home-keep", root, path],
+    timeout: "2 minutes",
+  });
+});
+
+const sliceNumber = (value: string | undefined) => {
+  // systemd prints `[not set]` or the 64-bit maximum for a value it has no limit or reading for.
+  const parsed = value === undefined || !/^\d+$/.test(value) ? undefined : Number(value);
+  return parsed !== undefined && Number.isSafeInteger(parsed) ? parsed : undefined;
+};
+
+/** What a thread's slice holds now and at its peak; undefined while the slice doesn't run. */
+export const threadSliceUsage = Effect.fn("ThreadWorlds.sliceUsage")(function* (slice: string) {
+  const result = yield* runWorkspaceCommand({
+    operation: "ThreadWorlds.sliceUsage",
+    command: "systemctl",
+    args: [
+      "--user",
+      "show",
+      slice,
+      "--property=ActiveState,MemoryCurrent,MemoryPeak,MemoryMax,CPUUsageNSec",
+    ],
+    timeout: "5 seconds",
+  });
+  const values = new Map(
+    result.stdout
+      .split("\n")
+      .map((line) => line.split("=", 2) as [string, string | undefined])
+      .map(([key, value]) => [key, value?.trim()] as const),
+  );
+  const current = sliceNumber(values.get("MemoryCurrent"));
+  if (values.get("ActiveState") !== "active" || current === undefined) return undefined;
+  const peak = sliceNumber(values.get("MemoryPeak"));
+  const max = sliceNumber(values.get("MemoryMax"));
+  const cpu = sliceNumber(values.get("CPUUsageNSec"));
+  return {
+    memoryCurrentBytes: current,
+    ...(peak === undefined ? {} : { memoryPeakBytes: peak }),
+    ...(max === undefined ? {} : { memoryMaxBytes: max }),
+    ...(cpu === undefined ? {} : { cpuSeconds: cpu / 1e9 }),
+  } satisfies WorldThreadUsage;
 });

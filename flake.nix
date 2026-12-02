@@ -383,6 +383,9 @@
         pkgs:
         pkgs.callPackage ./nix/agent-exec.nix {
           devenv = devenv.packages.${pkgs.stdenv.hostPlatform.system}.devenv;
+          # A thread's ports reach the host at its own address (`-t ADDR/auto`) and agent-service adds
+          # forwards at runtime (pesto), both from passt 2026_05_07. Drop once `nixpkgs` ships it.
+          inherit (nixpkgs-node.legacyPackages.${pkgs.stdenv.hostPlatform.system}) passt;
         };
 
       mkWorldfs = pkgs: pkgs.callPackage ./nix/worldfs.nix { };

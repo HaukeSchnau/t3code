@@ -199,6 +199,7 @@ import * as ProjectEnrichment from "./project/ProjectEnrichmentService.ts";
 import * as ProjectService from "./project/ProjectService.ts";
 import * as LocalAgentAwareness from "./agentAwareness/LocalAgentAwareness.ts";
 import * as JjThreadWork from "./jj/JjThreadWork.ts";
+import * as WorldHomeFiles from "./world/WorldHomeFiles.ts";
 import * as JjTurnService from "./jj/JjTurnService.ts";
 import * as JjWorkflow from "./jj/JjWorkflow.ts";
 import * as FollowUps from "./followUps/FollowUps.ts";
@@ -853,6 +854,7 @@ const UpstreamWsRpcGroup = WsRpcGroup.omit(
   "vcs.jj.runAction",
   "vcs.jj.assignPaths",
   "vcs.jj.threadWork",
+  "world.keepHomeFile",
   "htmlRender.markSeen",
   "htmlRender.listPages",
   "htmlRender.subscribePageChanges",
@@ -949,6 +951,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(ThreadSearch.ThreadSearch)({}),
   Layer.mock(LocalAgentAwareness.LocalAgentAwareness)({}),
   Layer.mock(JjThreadWork.JjThreadWork)({}),
+  Layer.mock(WorldHomeFiles.WorldHomeFiles)({}),
   Layer.mock(JjTurnService.JjTurnService)({}),
   Layer.mock(JjWorkflow.JjWorkflow)({}),
   Layer.mock(FollowUps.FollowUps)({}),

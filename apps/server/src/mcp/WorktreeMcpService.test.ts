@@ -37,6 +37,8 @@ import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
 import * as ManagedWorkspaces from "../workspace/ManagedWorkspaces.ts";
 import type * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
+import * as WorldHomeFiles from "../world/WorldHomeFiles.ts";
+import { WorldThreadHooks } from "../world/WorldThreadHooks.ts";
 import * as WorktreeMcpService from "./WorktreeMcpService.ts";
 
 const environmentId = EnvironmentId.make("environment-worktree-test");
@@ -278,9 +280,11 @@ const makeHarness = (options: HarnessOptions = {}) => {
     }
   });
 
+  const keepHomeFile = vi.fn((_: unknown) => Effect.void);
   const layer = WorktreeMcpService.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
+        Layer.mock(WorldHomeFiles.WorldHomeFiles)({ keep: keepHomeFile }),
         Layer.mock(ThreadManagementService.ThreadManagementService)({
           dispatch,
           getThreadRecords,
@@ -351,6 +355,7 @@ const makeHarness = (options: HarnessOptions = {}) => {
   return {
     layer,
     scope,
+    keepHomeFile,
     listRefs,
     dispatch,
     fetchWorktreeBaseCommit,
@@ -720,6 +725,40 @@ describe("t3_worktree_status", () => {
         branch: "feature/existing",
         defaultStartFromOrigin: true,
       });
+    });
+  });
+});
+
+describe("t3_worktree_keep_home_file", () => {
+  const keep = (harness: ReturnType<typeof makeHarness>) =>
+    Effect.gen(function* () {
+      const service = yield* WorktreeMcpService.WorktreeMcpService;
+      return yield* service.keepHomeFile(harness.scope, { threadId, path: ".npmrc" });
+    }).pipe(
+      Effect.provide(
+        Layer.merge(
+          harness.layer,
+          Layer.mock(WorldThreadHooks)({
+            inWorld: (cwd) => Effect.succeed(cwd.startsWith("/worlds/")),
+          }),
+        ),
+      ),
+    );
+
+  it.effect("refuses a caller in a world, whose writes stay in its layer until kept", () => {
+    const harness = makeHarness({ thread: { worktreePath: "/worlds/acme/threads/caller" } });
+    return Effect.gen(function* () {
+      const exit = yield* Effect.exit(keep(harness));
+      expectTypedFailure(exit, { _tag: "WorktreeMcpFailure", code: "capability_denied" });
+      expect(harness.keepHomeFile).not.toHaveBeenCalled();
+    });
+  });
+
+  it.effect("keeps for a caller outside worlds", () => {
+    const harness = makeHarness({ thread: { worktreePath: "/worktrees/project/existing" } });
+    return Effect.gen(function* () {
+      yield* keep(harness);
+      expect(harness.keepHomeFile).toHaveBeenCalledWith({ threadId, path: ".npmrc" });
     });
   });
 });

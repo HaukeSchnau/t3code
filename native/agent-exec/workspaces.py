@@ -369,29 +369,74 @@ def visible_root(record):
 
 def host_path(runtime, record, path):
     """Translate namespace paths using this registration, never a sibling's state."""
+    import home_layer
+
     path = Path(os.path.normpath(path))
     state = runtime.project_state(record)
     mappings = [
         (Path(visible_root(record)), Path(record["root"])),
         (Path("/tmp"), state / "tmp"),
-        (Path("/srv/agent-share"), runtime.publish_directory(record)),
-        (Path(record["home"]), state / "home"),
     ]
     if record.get("workspace", {}).get("stableRuntimePath") and path.is_relative_to("/tmp/runtime"):
         namespace = json.loads((state / "process-namespace.json").read_text())
         mappings.insert(0, (Path("/tmp/runtime"), state / "tmp" / namespace["runtime"].removeprefix("/tmp/")))
     # Host paths are accepted for T3's provider startup and native account results.
-    for root in [Path(record["root"]), state, runtime.publish_directory(record)]:
+    for root in [Path(record["root"]), state, runtime.SHARE]:
         if path.is_relative_to(root):
             return path
     for visible, actual in mappings:
         if path.is_relative_to(visible):
             return actual / path.relative_to(visible)
+    home = Path(record["home"])
+    if path.is_relative_to(home):
+        relative = path.relative_to(home)
+        if not record.get("workspace"):
+            return state / "home" / relative
+        return home_layer.host_path(runtime, record, relative) if relative.parts else home
     raise ValueError("Path is not part of this environment")
 
 
 def network_unit(runtime, record):
     return "agent-net-" + runtime.identity(record["root"])
+
+
+# A thread's listeners appear on the host at an address of its own, so threads can serve the same
+# port at once: 127.64.0.1 to 127.127.255.254.
+ADDRESS_SLOTS = 64 * 256 * 254
+
+
+def first_slot(runtime, root):
+    return int(runtime.identity(root), 16) % ADDRESS_SLOTS
+
+
+def network_address(runtime, record):
+    """The thread's host address, chosen once and kept in its registration."""
+    import fcntl
+
+    if record.get("network", {}).get("address"):
+        return record["network"]["address"]
+    projects_dir = runtime.STATE / "projects"
+    locks = runtime.STATE / "provision-locks"
+    locks.mkdir(parents=True, exist_ok=True)
+    with (locks / "network-addresses").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        file = runtime.record_path(record["root"])
+        stored = json.loads(file.read_text()) if file.exists() else record
+        if not stored.get("network", {}).get("address"):
+            used = set()
+            for other in projects_dir.glob("*.json") if projects_dir.is_dir() else []:
+                used.add(json.loads(other.read_text()).get("network", {}).get("address"))
+            start = first_slot(runtime, record["root"])
+            for offset in range(ADDRESS_SLOTS):
+                slot = (start + offset) % ADDRESS_SLOTS
+                address = f"127.{64 + slot // (256 * 254)}.{slot // 254 % 256}.{slot % 254 + 1}"
+                if address not in used:
+                    break
+            stored["network"] = {"address": address}
+            if file.exists():
+                runtime.write_text(file, json.dumps(stored) + "\n")
+        record["network"] = stored["network"]
+    return record["network"]["address"]
 
 
 def ensure_network(runtime, record):
@@ -402,7 +447,14 @@ def ensure_network(runtime, record):
     with (state / "network-lock").open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         active = subprocess.run(["systemctl", "--user", "is-active", "--quiet", unit])
+        if active.returncode == 0 and not (state / "pasta.sock").exists():
+            # A network from before pasta: its slice goes with it, previews and terminals included,
+            # so every process of the thread lands in the same namespace from here on.
+            runtime.stop_unit("agent-env-" + runtime.identity(record["root"]) + ".slice")
+            runtime.stop_unit(unit)
+            active = subprocess.run(["systemctl", "--user", "is-active", "--quiet", unit])
         if active.returncode:
+            network_address(runtime, record)
             runtime.run(
                 [
                     "systemd-run",
@@ -411,7 +463,7 @@ def ensure_network(runtime, record):
                     "--collect",
                     "--unit",
                     unit,
-                    "--slice=agent-env-" + runtime.identity(record["root"]) + ".slice",
+                    "--slice=" + runtime.thread_slice(record),
                     "--property=Type=notify",
                     "--property=TimeoutStartSec=30",
                     "--property=MemoryMax=256M",
@@ -423,18 +475,6 @@ def ensure_network(runtime, record):
                     record["root"],
                 ]
             )
-            runtime.run(
-                [
-                    "systemctl",
-                    "--user",
-                    "set-property",
-                    "--runtime",
-                    "agent-env-" + runtime.identity(record["root"]) + ".slice",
-                    "MemoryMax=8G",
-                    "TasksMax=2048",
-                    "CPUWeight=50",
-                ]
-            )
     pid = int((state / "network-pid").read_text())
     return [
         "nsenter",
@@ -444,63 +484,77 @@ def ensure_network(runtime, record):
     ]
 
 
+def pasta_arguments(address, control, pid_file, target):
+    """pasta forwards every port the thread listens on to `address` on the host, maps 10.0.2.2 to the
+    host's loopback, where T3 listens, and answers DNS at 10.0.2.3 with the host's resolver."""
+    return [
+        "pasta", "--config-net", "--quiet",
+        "-t", f"{address}/auto", "-u", "none", "-T", "none", "-U", "none",
+        # A connection to the thread's address reaches its loopback, where dev servers listen.
+        "--host-lo-to-ns-lo",
+        "--map-host-loopback", "10.0.2.2", "--dns-forward", "10.0.2.3",
+        "-c", str(control), "-P", str(pid_file), str(target),
+    ]
+
+
+def nat_rules(address):
+    """pasta delivers a forwarded connection to the thread's own address; a server bound to
+    127.0.0.1 alone gets it through this rule."""
+    return ("table ip agent_exec {\n  chain output {\n    type nat hook output priority -100;\n"
+            f"    ip daddr {address} dnat to 127.0.0.1;\n  }}\n}}\n")
+
+
 def network(runtime, record):
     state = runtime.project_state(record)
-    api = state / "network.sock"
-    api.unlink(missing_ok=True)
+    control, pid_file = state / "pasta.sock", state / "pasta.pid"
+    for file in (control, pid_file):
+        file.unlink(missing_ok=True)
     holder = subprocess.Popen(
         ["unshare", "--user", "--map-current-user", "--net", "sleep", "infinity"]
     )
-    slirp = None
-    read_fd, write_fd = os.pipe()
+    pasta = None
     try:
         # unshare execs sleep, so this PID remains the namespace owner. Wait for
         # the namespace transition, not merely for successful process creation.
-        import time
-
         host_ns = os.readlink("/proc/self/ns/net")
         deadline = time.monotonic() + 10
         while os.readlink(f"/proc/{holder.pid}/ns/net") == host_ns:
             if holder.poll() is not None or time.monotonic() > deadline:
                 raise RuntimeError("Network namespace did not start")
             time.sleep(0.01)
-        slirp = subprocess.Popen(
-            [
-                "slirp4netns",
-                "--configure",
-                "--ready-fd",
-                str(write_fd),
-                "--api-socket",
-                str(api),
-                str(holder.pid),
-                "tap0",
-            ],
-            pass_fds=[write_fd],
+        address = network_address(runtime, record)
+        # pasta forks into the background once the namespace's network is up.
+        runtime.run(pasta_arguments(address, control, pid_file, holder.pid), timeout=30)
+        pasta = int(pid_file.read_text())
+        runtime.run(
+            ["nsenter", f"--user=/proc/{holder.pid}/ns/user", f"--net=/proc/{holder.pid}/ns/net",
+             "--preserve-credentials", "--keep-caps", "nft", "-f", "-"],
+            input=nat_rules(address), timeout=30,
         )
-        os.close(write_fd)
-        write_fd = None
-        if not select.select([read_fd], [], [], 20)[0] or os.read(read_fd, 1) != b"1":
-            raise RuntimeError("Outbound network did not become ready")
         runtime.write_text(state / "network-pid", str(holder.pid))
         # Send from the service's main process; a helper child is not accepted
         # by Type=notify's default NotifyAccess=main policy.
-        address = os.environ["NOTIFY_SOCKET"]
+        address_env = os.environ["NOTIFY_SOCKET"]
         with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as notification:
             notification.connect(
-                "\0" + address[1:] if address.startswith("@") else address
+                "\0" + address_env[1:] if address_env.startswith("@") else address_env
             )
             notification.sendall(b"READY=1")
-        slirp.wait()
+        # pasta exits with the namespace's holder, and the network with either.
+        watched = os.pidfd_open(pasta)
+        try:
+            select.select([watched], [], [])
+        finally:
+            os.close(watched)
     finally:
-        for process in [slirp, holder]:
-            if process and process.poll() is None:
-                process.terminate()
-                process.wait(timeout=5)
-        os.close(read_fd)
-        if write_fd is not None:
-            os.close(write_fd)
-        api.unlink(missing_ok=True)
-        (state / "network-pid").unlink(missing_ok=True)
+        if pasta is not None:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pasta, signal.SIGTERM)
+        if holder.poll() is None:
+            holder.terminate()
+            holder.wait(timeout=5)
+        for file in (control, pid_file, state / "network-pid"):
+            file.unlink(missing_ok=True)
 
 
 def run_scope(command, unit, pass_fds):
@@ -533,7 +587,7 @@ def run_scope(command, unit, pass_fds):
 
 
 def ensure_process_namespace(runtime, record):
-    """Commands sharing sockets and PID files must also share process IDs."""
+    """Every launch of a thread joins one user namespace, by which worldfs knows the thread."""
     state = runtime.project_state(record)
     unit = "agent-pid-" + runtime.identity(record["root"])
     import fcntl
@@ -544,7 +598,7 @@ def ensure_process_namespace(runtime, record):
         if active.returncode:
             runtime.run([
                 "systemd-run", "--user", "--quiet", "--collect", "--unit", unit,
-                "--slice=agent-env-" + runtime.identity(record["root"]) + ".slice",
+                "--slice=" + runtime.thread_slice(record),
                 "--property=Type=notify", "--property=TimeoutStartSec=20",
                 "--property=BindsTo=" + network_unit(runtime, record) + ".service",
                 "--property=After=" + network_unit(runtime, record) + ".service",
@@ -555,14 +609,11 @@ def ensure_process_namespace(runtime, record):
 
 
 def process_namespace(runtime, record):
-    import time
-
     state = runtime.project_state(record)
-    holder = subprocess.Popen([
-        *ensure_network(runtime, record), "--keep-caps",
-        "unshare", "--user", "--map-current-user", "--pid", "--fork",
-        "--kill-child", "--forward-signals", "tini", "--", "sleep", "infinity",
-    ])
+    entered = ensure_network(runtime, record)
+    network_userns = os.readlink(entered[1].removeprefix("--user="))
+    holder = subprocess.Popen([*entered, "unshare", "--user", "--map-current-user", "sleep", "infinity"])
+
     def stop(signum, frame):
         if holder.poll() is None:
             holder.send_signal(signum)
@@ -572,18 +623,18 @@ def process_namespace(runtime, record):
     runtime_directory = "/tmp/runtime/" + uuid.uuid4().hex[:12]
     directory = state / "tmp" / runtime_directory.removeprefix("/tmp/")
     try:
-        # pid_for_children becomes usable only after the namespace init exists.
-        host_ns = os.readlink("/proc/self/ns/pid")
+        # The holder's own user namespace exists once unshare has run.
+        own_userns = os.readlink("/proc/self/ns/user")
         deadline = time.monotonic() + 10
         while True:
             try:
-                ready = os.readlink(f"/proc/{holder.pid}/ns/pid_for_children") != host_ns
+                ready = os.readlink(f"/proc/{holder.pid}/ns/user") not in (own_userns, network_userns)
             except FileNotFoundError:
                 ready = False
             if ready:
                 break
             if holder.poll() is not None or time.monotonic() > deadline:
-                raise RuntimeError("Process namespace did not start")
+                raise RuntimeError("The thread's user namespace did not start")
             time.sleep(0.01)
         directory.mkdir(parents=True, mode=0o700, exist_ok=True)
         runtime.write_text(state / "process-namespace.json", json.dumps({
@@ -602,38 +653,17 @@ def process_namespace(runtime, record):
         shutil.rmtree(directory, ignore_errors=True)
 
 
-def forwarding(runtime, record, operation, arguments=None):
-    with socket.socket(socket.AF_UNIX) as connection:
-        connection.settimeout(10)
-        connection.connect(str(runtime.project_state(record) / "network.sock"))
-        connection.sendall(
-            json.dumps({"execute": operation, "arguments": arguments or {}}).encode()
-        )
-        connection.shutdown(socket.SHUT_WR)
-        data = b""
-        while chunk := connection.recv(65536):
-            data += chunk
-    result = json.loads(data)
-    if "error" in result:
-        raise ValueError(str(result["error"]))
-    return result.get("return", result)
+def forward(runtime, record, operation, rule):
+    """Adds (-A) or deletes (-D) a forwarding rule in the thread's running pasta."""
+    runtime.run(["pesto", operation, "-t", rule, str(runtime.project_state(record) / "pasta.sock")],
+                capture_output=True, timeout=15)
 
 
 def service(runtime, record, cwd, port, command):
     ensure_network(runtime, record)
-    host_port = int(os.environ["PORT"])
-    entry = forwarding(
-        runtime,
-        record,
-        "add_hostfwd",
-        {
-            "proto": "tcp",
-            "host_addr": "127.0.0.1",
-            "host_port": host_port,
-            "guest_addr": "10.0.2.100",
-            "guest_port": port,
-        },
-    )
+    # agent-service reaches its services on the host's loopback at the port it chose.
+    rule = f"127.0.0.1/{int(os.environ['PORT'])}:{port}"
+    forward(runtime, record, "-A", rule)
     child = None
 
     def stop(signum, frame):
@@ -649,7 +679,7 @@ def service(runtime, record, cwd, port, command):
         )
         return child.wait()
     finally:
-        forwarding(runtime, record, "remove_hostfwd", {"id": entry["id"]})
+        forward(runtime, record, "-D", rule)
 
 
 def keeps_caller_environment(environment, cwd):

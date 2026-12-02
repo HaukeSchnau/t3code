@@ -68,7 +68,7 @@ notion of any of it.
   between. agent-exec asks the daemon again and keeps everything on a refusal. Explicit deletion
   goes through `ManagedWorkspaces.removeWorktree`, which retires the same way. An unregistered
   thread world goes only by removing empty directories, so any file keeps it.
-- **Private state.** Teardown keeps the thread world's private home for a thread that resumes.
+- **Private state.** Teardown keeps the thread world's home layer for a thread that resumes.
   Each sweep reads the deleted threads' `worktreePath`s. For each root among them, or torn
   down by the sweep, that no thread that isn't deleted names and that is gone from disk, it
   runs `agent-exec forget-state`, one call for all of them (`rootsToForget` in
@@ -79,6 +79,26 @@ notion of any of it.
   Only thread worlds are covered. A separate project keeps its state on purpose, so re-adding
   its root resumes it, and an isolated workspace whose retire failed still has the registration
   that keeps it.
+- **Sandbox (Hauke's decision of 2026-12-01, t3code#191).** A thread world is an overlay on the
+  host, not a clean room, and no security boundary: the host's `/etc`, home, `/srv/agent-share`,
+  processes and user service manager, with only the colliding parts the thread's own: its world
+  checkouts, `/tmp`, a network namespace, and a home layer for writes. The home layer is unionfs
+  over the live home (`native/agent-exec/home_layer.py` says why not overlayfs); the old private
+  home is its upper, so resumed threads keep their sessions. pasta forwards every port the thread
+  listens on to the thread's own host address in 127.64.0.0/10 (`network.address` in the
+  registration, `address` in the status), so threads can serve one port at once; agent-service
+  adds its forward with pesto. Everything a thread runs sits in its slice
+  `app-t3code-agents-t<key>.slice`: the provider scope (`AgentScope.wrap`'s `slice`, named with the server's
+  key so a restarted server stops what a killed one left), each command's scope
+  (the user manager's socket is bound into the thread's runtime directory), its dev servers, and
+  the home union, pasta and namespace holder. Placement sizes a new agent by the 75th percentile
+  of the threads' slice peaks (`threadPeakBytes`).
+- **Home changes.** What a thread world's agent writes in `~` stays in the thread's own layer
+  until someone keeps it. The status lists those files with the thread slice's usage and the
+  loopback address where the host reaches its servers. `world.keepHomeFile` (`terminal:operate`,
+  `world/WorldHomeFiles.ts`) and `t3_worktree_keep_home_file` copy one into the host's home and
+  refresh the thread's status. The tool refuses a caller in a world, so no sandboxed agent
+  moves its own writes, or a child thread's, past the layer.
 - **No world, no host.** A provider session whose cwd is a world's project root, as for a thread
   whose world could not be created, is refused instead of running on the host.
 
@@ -116,6 +136,8 @@ around them:
 - Web: `ThreadWorldPanel` in the thread details card; the git actions control hides for world
   projects and thread worlds, whose roots are no repository.
 - Mobile: the thread header's git menu becomes a World menu for a thread world.
+- Both show the thread's usage, server address and home changes, with Keep on host on added
+  and changed files for a connection that may run terminals.
 - Both offer no workspace choice for a world project (`managedWorkspacesForProject` returns null,
   and the composers' `canChooseWorkspace` is false).
 
@@ -123,16 +145,19 @@ around them:
 
 - contracts: `world.ts` (fork-only), `world` on project shells, `project.created` and VCS local
   status, `worlds` in settings and the patch, `world` on `WorktreeMcpStatusResult`,
-  `worldRepos` on threads and `thread.metadata.update`.
+  `worldRepos` on threads and `thread.metadata.update`, `world.keepHomeFile` in `rpc.ts`'s
+  `ForkWsRpcGroup` and `clientRpcPermissions.ts`.
 - server: `orchestration-v2/ThreadLaunchService.ts` (one normalization),
   `orchestration-v2/CheckpointCaptureService.ts` (one `turnEnded` after the jj seal), `ProviderSessionManager.ts`
   (one `ensure` before the workspace check), `Adapters/ClaudeAdapterV2.ts` (the PreToolUse
   matcher), `vcs/VcsStatusBroadcaster.ts`, `ProjectStore.ts`, `ProjectCommands.ts`,
   `ProjectService.ts`, `mcp/WorktreeMcpService.ts`, `server.ts`, and a `deleted` option on
-  `orchestration-v2/ProjectionStore.ts`'s `getThreadWorktreePaths` (deleted threads' roots).
+  `orchestration-v2/ProjectionStore.ts`'s `getThreadWorktreePaths` (deleted threads' roots),
+  `mcp/toolkits/worktree/*`, `observability/RpcInstrumentation.ts` and the MCP budget in
+  `provider/agentContextBudget.json`.
 - server `orchestration-v2/WorldRepoSync.ts` (fork-only) and its line in `runtimeLayer.ts`;
   `ThreadManagementService.ts` strips the server-only field from client commands; `ws.ts` sends
-  `worldNamespaces` in the server config (contracts `server.ts`).
+  `worldNamespaces` in the server config (contracts `server.ts`) and serves `world.keepHomeFile`.
 - web `ThreadDetailsPanel.tsx`, `ChatView.tsx`, `Sidebar.tsx` (the scope expansion, the lens
   row, a row's world props), `shortcuts/chatRouteCommands.ts` (the lens's New thread),
   `sidebar/SidebarThreadRow.tsx` (first line, stripe, machine); mobile `ThreadGitControls.tsx`,
@@ -140,7 +165,9 @@ around them:
   `ThreadNavigationSidebar.tsx`, `thread-list-v2-items.tsx`, `AdaptiveWorkspaceLayout.tsx` and
   `new-task-project-selection.ts` (the lens's New), `homeThreadList.ts` and every caller of
   `resolveHomeProjectFilterScope`; client-runtime `state/workspaces.ts`, `state/models.ts`,
-  `state/projectGrouping.ts` (one key).
+  `state/projectGrouping.ts` (one key), `state/vcs.ts` (the keep command), and the keep tool's
+  rows in `t3ToolSummary.ts`, `work-log/presentation.ts`, `work-log/t3ToolSentences.ts` and
+  shared `t3McpToolPresentation*.ts`.
 
 ## What this does not replace yet
 
