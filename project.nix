@@ -50,9 +50,11 @@
         "wait-for-idle" = {
           action = "idle";
           failureMode = "defer";
-          timeoutSec = 30;
-          # A thread waiting a day for an answer mustn't hold every release. Past the deadline the
-          # release activates although T3 is busy, and the restart interrupts running turns.
+          # A release that waited past T3CODE_RELEASE_RESTART_AFTER_HOURS (6 by default) waits up
+          # to 10 minutes for running tool calls before it restarts T3 (patches/release-lease.md).
+          timeoutSec = 15 * 60;
+          # The last resort, for a server that can't answer: past the deadline the release
+          # activates although T3 is busy, and the restart interrupts running turns.
           deferDeadlineSec = 24 * 60 * 60;
         };
       };

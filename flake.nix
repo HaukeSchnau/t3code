@@ -436,8 +436,11 @@
             name = "t3code-release-idle";
             text = ''
               ${runtimeIdentity}
-              # The deploy reports what this prints as the reason a release still waits.
+              # The deploy reports what this prints as the reason a release still waits. It names
+              # when the host first put the release off, so T3 can restart at a tool boundary
+              # once the release has waited too long (patches/release-lease.md).
               exec ${lib.getExe package} status idle --drain \
+                --waiting-since "''${PROJECT_RELEASE_DEFERRED_SINCE:-}" \
                 --base-dir "$T3CODE_HOME"
             '';
           };
