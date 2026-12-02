@@ -105,9 +105,12 @@ workspaces get through thread-scoped file restore in the jj driver (see `jujutsu
   the thread's title). `prepareInBackground` resolves the strategy, tracks a `workspace` like a
   worktree, creates the managed workspace in its own block, and discards it when a cancelled or
   failed preparation abandons it. `schedulePreparation` races a `workspace` preparation against
-  run cancellation, as it does for worktrees. `checkWorktreeBase` asks `launchBackendFor` before
-  upstream's Git checks, so a `worktree` request that gets a managed workspace is not refused as
-  "not a Git repository".
+  run cancellation, as it does for worktrees, and holds the thread's workspace for both.
+  `checkWorktreeBase` asks `launchBackendFor` before upstream's Git checks, so a `worktree` request
+  that gets a managed workspace is not refused as "not a Git repository". Upstream's
+  `resolveClientWorkspaceStrategy` runs a client's `worktree` request in a folder without Git at
+  the project root when the folder has no task folder plan; it asks `launchBackendFor` too, so a
+  jj or directory project keeps the request and gets its managed workspace.
 - shared `orchestrationV2ThreadError.ts`: `preparesWorktree` treats an unfinished `workspace`
   preparation like a worktree's. The orchestrator's queue holds and the side-chat guard on server,
   web and mobile use it, so neither queued messages nor side chats start in the project checkout.

@@ -2,9 +2,9 @@
 
 Upstream's storage cleanup (`apps/server/src/storageCleanup.ts`) removes Git worktrees in the
 worktree folders and the folders of No project threads. The fork's managed workspaces
-(`workspaces.md`) live in `<baseDir>/workspaces`, which upstream never looks at, and a deleted No
-project thread's folder stayed forever because deleted threads only counted with a branch. On
-srv-2 that left about 100 jj workspaces of 3 to 9 GB each, most of them for settled threads.
+(`workspaces.md`) live in `<baseDir>/workspaces`, which upstream never looks at, and upstream counts
+a deleted thread without a branch only when its folder is a No project scratch folder. On srv-2
+that left about 100 jj workspaces of 3 to 9 GB each, most of them for settled threads.
 
 ## Behavior
 
@@ -48,9 +48,9 @@ srv-2 that left about 100 jj workspaces of 3 to 9 GB each, most of them for sett
 
 ## Upstream hooks
 
-- `storageCleanup.ts`: deleted threads count when they have a branch, a No project folder or a
-  managed workspace; `managedWorkspaceRoot` and the managed-workspace block before the task-folder
-  block; `measureWorktree`'s `"jj"` mode, which treats the workspace's own `.git` and `.jj` as part
+- `storageCleanup.ts`: upstream's deleted-thread filter also admits a thread without a branch
+  whose folder is a managed workspace; `managedWorkspaceRoot` and the managed-workspace block
+  before the task-folder block; `measureWorktree`'s `"jj"` mode, which treats the workspace's own `.git` and `.jj` as part
   of it; `ignoredFilesReason`, split out of `localChangesReason`; the layer provides
   `ProcessRunner` for jj and agent-exec.
 - `workspace/restoreMissingWorktree.ts`: `recreateJjWorkspace` before the No project folder for a

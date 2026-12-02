@@ -14,9 +14,18 @@ const local = EnvironmentId.make("local");
 const localThread = threadContextRecord(scopeThreadRef(local, ThreadId.make("a")), "Local");
 
 it("detects draft edits during upload preparation without treating upload metadata as an edit", () => {
+  const image = {
+    type: "image" as const,
+    id: "image",
+    name: "a.png",
+    mimeType: "image/png",
+    sizeBytes: 1,
+    previewUrl: "blob:image",
+    file: new File(["before"], "a.png", { type: "image/png" }),
+  };
   const draft: ComposerThreadDraftState = {
     prompt: "before",
-    images: [],
+    images: [image],
     files: [
       {
         type: "file",
@@ -52,6 +61,13 @@ it("detects draft edits during upload preparation without treating upload metada
   expect(composerDraftContentChanged(draft, { ...draft, threadContexts: [localThread] })).toBe(
     true,
   );
+  expect(composerDraftContentChanged(draft, { ...draft, images: [{ ...image }] })).toBe(false);
+  expect(
+    composerDraftContentChanged(draft, {
+      ...draft,
+      images: [{ ...image, file: new File(["after"], "a.png", { type: "image/png" }) }],
+    }),
+  ).toBe(true);
 });
 
 describe("multipleModelSendBlock", () => {

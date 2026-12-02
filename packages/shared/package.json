@@ -59,6 +59,10 @@
       "types": "./src/projectFavicon.ts",
       "import": "./src/projectFavicon.ts"
     },
+    "./projectMonogram": {
+      "types": "./src/projectMonogram.ts",
+      "import": "./src/projectMonogram.ts"
+    },
     "./mobileSourceMaps": {
       "types": "./src/mobileSourceMaps.ts",
       "import": "./src/mobileSourceMaps.ts"
@@ -151,6 +155,10 @@
       "types": "./src/schemaYaml.ts",
       "import": "./src/schemaYaml.ts"
     },
+    "./grepOutput": {
+      "types": "./src/grepOutput.ts",
+      "import": "./src/grepOutput.ts"
+    },
     "./toolActivity": {
       "types": "./src/toolActivity.ts",
       "import": "./src/toolActivity.ts"
@@ -158,6 +166,10 @@
     "./terminalOutput": {
       "types": "./src/terminalOutput.ts",
       "import": "./src/terminalOutput.ts"
+    },
+    "./notebookOutput": {
+      "types": "./src/notebookOutput.ts",
+      "import": "./src/notebookOutput.ts"
     },
     "./toolOutput": {
       "types": "./src/toolOutput.ts",
@@ -186,6 +198,10 @@
     "./placement": {
       "types": "./src/placement.ts",
       "import": "./src/placement.ts"
+    },
+    "./agentTools": {
+      "types": "./src/agentTools.ts",
+      "import": "./src/agentTools.ts"
     },
     "./backgroundActivitySettings": {
       "types": "./src/backgroundActivitySettings.ts",
@@ -595,6 +611,10 @@
       "types": "./src/threadSearch.ts",
       "import": "./src/threadSearch.ts"
     },
+    "./markdownScriptPunctuationAutolinks": {
+      "types": "./src/markdownScriptPunctuationAutolinks.ts",
+      "import": "./src/markdownScriptPunctuationAutolinks.ts"
+    },
     "./fileLinks": {
       "types": "./src/fileLinks.ts",
       "import": "./src/fileLinks.ts"
@@ -707,7 +727,7 @@
     "effect": "catalog:",
     "ffi-rs": "1.3.2",
     "get-east-asian-width": "^1.6.0",
-    "gt-i18n": "1.0.40",
+    "gt-i18n": "2.0.0-samsara.15",
     "hast-util-sanitize": "^5.0.2",
     "mdast-util-directive": "catalog:",
     "mdast-util-to-hast": "^13.2.1",
@@ -718,6 +738,8 @@
     "rehype-raw": "catalog:",
     "rehype-sanitize": "catalog:",
     "remark-breaks": "catalog:",
+    "remark-cjk-friendly": "catalog:",
+    "remark-cjk-friendly-gfm-strikethrough": "catalog:",
     "remark-gfm": "catalog:",
     "remark-math": "6.0.0",
     "remark-parse": "catalog:",

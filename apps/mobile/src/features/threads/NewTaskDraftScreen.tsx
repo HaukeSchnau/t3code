@@ -93,7 +93,12 @@ import {
   resolveNewTaskBranchLabel,
   resolveNewTaskWorkspaceLabel,
 } from "./new-task-context-presentation";
-import { incomingShareImports, useIncomingShare } from "../sharing/IncomingShareProvider";
+import {
+  handedShareIdAtom,
+  incomingShareImports,
+  noHandedShareIdAtom,
+  useIncomingShare,
+} from "../sharing/IncomingShareProvider";
 import { idleShareFlagAtom, idleShareImportPhaseAtom } from "./incomingShareImport";
 import { newTaskFlowKey } from "./new-task-flow-state";
 import { newTaskPlacementLabel } from "./new-task-placement";
@@ -237,7 +242,7 @@ export function NewTaskDraftScreen(props: {
     const result = await action();
     if (AsyncResult.isFailure(result)) {
       const error = Cause.squash(result.cause);
-      Dialog.alert(title, errorDisplayMessage(error, m) ?? gt("An error occurred."));
+      Dialog.alert(title, errorDisplayMessage(error, m) ?? gt`An error occurred.`);
     }
   };
   const deleteProject = useAtomCommand(projectEnvironment.delete, { reportFailure: false });
@@ -251,8 +256,8 @@ export function NewTaskDraftScreen(props: {
     if (AsyncResult.isFailure(result)) {
       const error = Cause.squash(result.cause);
       Dialog.alert(
-        gt("Failed to remove project"),
-        errorDisplayMessage(error, m) ?? gt("An error occurred."),
+        gt`Failed to remove project`,
+        errorDisplayMessage(error, m) ?? gt`An error occurred.`,
       );
       return;
     }
@@ -328,12 +333,19 @@ export function NewTaskDraftScreen(props: {
     !incomingShare &&
     !hasImportedIncomingShare,
   );
-  const shareImportTarget = (() => {
-    if (!props.incomingShareId || flowKey === undefined || !flow.draftKey) return null;
-    if (!selectedProject || !incomingShare || isIncomingShareAwaitingServerConfig) return null;
+  // The route's share was prepared for the draft's initial project; a handed share joins whichever project is selected.
+  const importTargetFor = (share: typeof incomingShare, requireInitialProject: boolean) => {
+    if (flowKey === undefined || !flow.draftKey || !selectedProject || !share) return null;
+    if (
+      share.attachments.some((attachment) => attachment.type === "file") &&
+      selectedEnvironmentServerConfig === null
+    ) {
+      return null;
+    }
     const initialEnvironmentId = props.initialProjectRef?.environmentId;
     const initialProjectId = props.initialProjectRef?.projectId;
     if (
+      requireInitialProject &&
       initialEnvironmentId &&
       initialProjectId &&
       (selectedProject.environmentId !== initialEnvironmentId ||
@@ -349,9 +361,24 @@ export function NewTaskDraftScreen(props: {
         environmentId: String(selectedProject.environmentId),
         projectId: String(selectedProject.id),
       },
-      shareId: incomingShare.id,
+      shareId: share.id,
     };
-  })();
+  };
+  const shareImportTarget = props.incomingShareId ? importTargetFor(incomingShare, true) : null;
+  const handedShareId = useAtomValue(
+    flowKey === undefined ? noHandedShareIdAtom : handedShareIdAtom(flowKey),
+  );
+  // A share handed to this open draft merges in once the route's own share has finished. Not while
+  // submitting: the post-submit clear would drop content the queued message doesn't contain.
+  const handedShareImportTarget =
+    handedShareId && handedShareId !== props.incomingShareId && !incomingShare && !flow.submitting
+      ? importTargetFor(getShare(handedShareId), false)
+      : null;
+  useAtomValue(
+    handedShareImportTarget === null
+      ? idleShareImportPhaseAtom
+      : incomingShareImports.phaseAtom(handedShareImportTarget),
+  );
   const shareImportPhase = useAtomValue(
     shareImportTarget === null
       ? idleShareImportPhaseAtom
@@ -548,7 +575,7 @@ export function NewTaskDraftScreen(props: {
   const selectedEnvironmentLabel =
     flow.environments.find(
       (environment) => environment.environmentId === flow.selectedEnvironmentId,
-    )?.environmentLabel ?? gt("Environment");
+    )?.environmentLabel ?? gt`Environment`;
   const autoEnvironmentLabel = flow.placement.automatic
     ? newTaskPlacementLabel(flow.placement, selectedEnvironmentLabel, m)
     : null;
@@ -667,17 +694,15 @@ export function NewTaskDraftScreen(props: {
     // Recovery may retain over-cap attachments; block send before uploading a turn the server would reject.
     if (draft.attachments.length > PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
       Dialog.alert(
-        gt("Too many attachments"),
-        gt("Remove attachments until there are at most {max}.", {
-          max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-        }),
+        gt`Too many attachments`,
+        gt`Remove attachments until there are at most ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }}.`,
       );
       return null;
     }
 
     const contextBlockReason = composerContextSendBlockReason(draft.context);
     if (contextBlockReason) {
-      Dialog.alert(gt("Too much context"), contextBlockReason);
+      Dialog.alert(gt`Too much context`, contextBlockReason);
       return null;
     }
     const strandedThread = threadContextsOutsideEnvironment({
@@ -691,16 +716,10 @@ export function NewTaskDraftScreen(props: {
         (environment) => environment.environmentId === strandedThread.environmentId,
       )?.environmentLabel;
       Dialog.alert(
-        gt("Attached thread unavailable"),
+        gt`Attached thread unavailable`,
         owner === undefined
-          ? gt(
-              '"{title}" is on another machine. Switch back to its machine or remove it from the draft.',
-              { title: strandedThread.title },
-            )
-          : gt(
-              '"{title}" is on another machine. Switch back to {owner} or remove it from the draft.',
-              { title: strandedThread.title, owner },
-            ),
+          ? gt`"${{ title: strandedThread.title }}" is on another machine. Switch back to its machine or remove it from the draft.`
+          : gt`"${{ title: strandedThread.title }}" is on another machine. Switch back to ${{ owner }} or remove it from the draft.`,
       );
       return null;
     }
@@ -718,8 +737,8 @@ export function NewTaskDraftScreen(props: {
     if (AsyncResult.isFailure(queued)) {
       const error = squashAtomCommandFailure(queued);
       Dialog.alert(
-        gt("Could not queue task"),
-        errorDisplayMessage(error, m) ?? gt("The task could not be saved to the outbox."),
+        gt`Could not queue task`,
+        errorDisplayMessage(error, m) ?? gt`The task could not be saved to the outbox.`,
       );
       return null;
     }
@@ -752,15 +771,15 @@ export function NewTaskDraftScreen(props: {
   const setupBlockReason =
     isIncomingShareReady && !isImportingShare
       ? cloneBlocksStart
-        ? gt("Wait for the project clone to finish.")
+        ? gt`Wait for the project clone to finish.`
         : flow.submitting
-          ? gt("Starting the thread…")
+          ? gt`Starting the thread…`
           : flow.workspaceMode === "worktree" &&
               managedWorkspaces === null &&
               (!flow.isGitRepoKnown || (flow.isGitRepo && !flow.selectedBranchName))
-            ? gt("Choose a base branch before creating a worktree.")
+            ? gt`Choose a base branch before creating a worktree.`
             : null
-      : gt("Wait for shared content to finish importing.");
+      : gt`Wait for shared content to finish importing.`;
   const chooseProject = () => {
     if (isComposerInteractionLocked) {
       return;
@@ -795,9 +814,9 @@ export function NewTaskDraftScreen(props: {
       <T>The shared content is no longer in the inbox. You can continue editing this task draft.</T>
     </Text>
   ) : null;
-  const headingParts = gt("What should we build in {project}?", {
-    project: HEADING_PROJECT_SLOT,
-  }).split(HEADING_PROJECT_SLOT);
+  const headingParts = gt`What should we build in ${{ project: HEADING_PROJECT_SLOT }}?`.split(
+    HEADING_PROJECT_SLOT,
+  );
   const headingBefore = headingParts[0] ?? "";
   const headingAfter = headingParts[1] ?? "";
   const headingBreak = headingBefore.trimEnd().lastIndexOf(" ");
@@ -810,12 +829,12 @@ export function NewTaskDraftScreen(props: {
       </Text>
       <View className="flex-row flex-wrap items-center justify-center gap-x-1">
         <ComposerInlineControl
-          accessibilityHint={gt("Opens the project picker")}
-          accessibilityLabel={gt("No project")}
+          accessibilityHint={gt`Opens the project picker`}
+          accessibilityLabel={gt`No project`}
           chevronDirection="right"
           disabled={isComposerInteractionLocked}
           icon="folder"
-          label={gt("No project")}
+          label={gt`No project`}
           onPress={chooseProject}
         />
         {environmentControl}
@@ -833,7 +852,7 @@ export function NewTaskDraftScreen(props: {
             {headingLead}
           </Text>
           <Pressable
-            accessibilityHint={gt("Opens the project picker")}
+            accessibilityHint={gt`Opens the project picker`}
             accessibilityLabel={selectedProjectLabel ?? selectedProject.title}
             accessibilityRole="button"
             disabled={isComposerInteractionLocked}
@@ -895,14 +914,14 @@ export function NewTaskDraftScreen(props: {
     );
 
   const contextProjectLabel = flow.isScratchDraft
-    ? gt("No project")
+    ? gt`No project`
     : (selectedProjectLabel ?? selectedProject.title);
   const contextControls = (
     <View className="flex-row items-center gap-1 px-2">
       <View className="min-w-0 shrink">
         <ComposerInlineControl
-          accessibilityHint={gt("Opens the project picker")}
-          accessibilityLabel={gt("Project: {project}", { project: contextProjectLabel })}
+          accessibilityHint={gt`Opens the project picker`}
+          accessibilityLabel={gt`Project: ${{ project: contextProjectLabel }}`}
           chevronDirection="right"
           disabled={isComposerInteractionLocked}
           icon="folder"
@@ -915,8 +934,8 @@ export function NewTaskDraftScreen(props: {
         <ComposerInlineControl
           accessibilityLabel={
             connectionState === "connected"
-              ? gt("Choose environment, {label}, Connected", { label: environmentControlLabel })
-              : gt("Choose environment, {label}, Offline", { label: environmentControlLabel })
+              ? gt`Choose environment, ${{ label: environmentControlLabel }}, Connected`
+              : gt`Choose environment, ${{ label: environmentControlLabel }}, Offline`
           }
           chevronDirection="right"
           disabled={isComposerInteractionLocked}
@@ -952,8 +971,8 @@ export function NewTaskDraftScreen(props: {
       <ComposerInlineControl
         accessibilityHint={
           flow.workspaceMode === "local"
-            ? gt("Switches to a new worktree")
-            : gt("Switches to the current checkout")
+            ? gt`Switches to a new worktree`
+            : gt`Switches to the current checkout`
         }
         accessibilityLabel={workspaceLabel}
         disabled={isComposerInteractionLocked || !(flow.isGitRepo || flow.tracksGitRepositories)}
@@ -977,10 +996,8 @@ export function NewTaskDraftScreen(props: {
       {offersRepositoryChoice ? (
         <View className="min-w-0 shrink">
           <ComposerInlineControl
-            accessibilityHint={gt("Chooses the repositories the new worktree holds")}
-            accessibilityLabel={gt("Repositories in the new worktree: {selection}", {
-              selection: flow.worktreeRepositorySelection.label,
-            })}
+            accessibilityHint={gt`Chooses the repositories the new worktree holds`}
+            accessibilityLabel={gt`Repositories in the new worktree: ${{ selection: flow.worktreeRepositorySelection.label }}`}
             chevronDirection="right"
             disabled={isComposerInteractionLocked}
             icon="folder.badge.plus"
@@ -1002,13 +1019,13 @@ export function NewTaskDraftScreen(props: {
           <ComposerInlineControl
             accessibilityLabel={
               startsNewWorktree
-                ? gt("Base branch: {branch}", { branch: selectedBranchLabel })
-                : gt("Branch: {branch}", { branch: selectedBranchLabel })
+                ? gt`Base branch: ${{ branch: selectedBranchLabel }}`
+                : gt`Branch: ${{ branch: selectedBranchLabel }}`
             }
             chevronDirection="right"
             disabled={isComposerInteractionLocked || !flow.isGitRepo}
             icon="arrow.triangle.branch"
-            label={showBranchLoading ? gt("Loading branches…") : selectedBranchLabel}
+            label={showBranchLoading ? gt`Loading branches…` : selectedBranchLabel}
             maxWidth="100%"
             onPress={() => openContextPicker("NewTaskBranch")}
           />
@@ -1024,7 +1041,7 @@ export function NewTaskDraftScreen(props: {
           <ProjectCloneBanner
             clone={projectClone}
             onCancel={() =>
-              void runCloneAction(gt("Failed to cancel clone"), () =>
+              void runCloneAction(gt`Failed to cancel clone`, () =>
                 cancelProjectClone({
                   environmentId: selectedProject.environmentId,
                   input: { projectId: selectedProject.id },
@@ -1032,7 +1049,7 @@ export function NewTaskDraftScreen(props: {
               )
             }
             onRetry={() =>
-              void runCloneAction(gt("Failed to retry clone"), () =>
+              void runCloneAction(gt`Failed to retry clone`, () =>
                 retryProjectClone({
                   environmentId: selectedProject.environmentId,
                   input: { projectId: selectedProject.id },
@@ -1050,7 +1067,7 @@ export function NewTaskDraftScreen(props: {
 
   if (!flow.selectedModel) {
     return (
-      <ThreadScreenFallback header={<AppBar title={gt("New thread")} onBack={goBack} />}>
+      <ThreadScreenFallback header={<AppBar title={gt`New thread`} onBack={goBack} />}>
         <KeyboardStickyView pointerEvents="box-none" style={{ flex: 1 }}>
           <View pointerEvents="box-none" className="flex-1 justify-end gap-3 p-4">
             {environmentControl}
@@ -1071,7 +1088,7 @@ export function NewTaskDraftScreen(props: {
               draftKey={flow.draftKey}
               value={flow.prompt}
               onChangeText={flow.setPrompt}
-              placeholder={gt("Ask anything")}
+              placeholder={gt`Ask anything`}
               multiline
               style={{ minHeight: 64 }}
             />

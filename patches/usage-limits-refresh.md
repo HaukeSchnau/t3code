@@ -23,8 +23,11 @@ per account when it is read too often, and upstream cannot tell that apart from 
   `features/usage/usageLimitsRefresh.ts` and the usage widget's refresher
   (`widgets/useSubscriptionUsage.ts`) send the flag.
 - `makeManagedServerProvider` (`packages/provider-core/src/server/managedProvider.ts`) takes an
-  optional `readUsageLimits` and exposes `refreshUsageLimits`. `ProviderRegistry.refreshUsageLimits`
-  (`apps/server/src/provider/ProviderRegistry.ts`) runs it for every instance.
+  optional `readUsageLimits` and exposes `refreshUsageLimits`. `ProviderRegistry.readUsageLimits`
+  (`apps/server/src/provider/ProviderRegistry.ts`) runs it for every instance. Upstream's
+  `ProviderRegistry.refreshUsageLimits` and `refreshProviders` with `limitsOnly` rerun only the
+  usage probe (`checkUsageLimits`), which still starts the provider's CLI, so they keep their
+  name and the fork's direct reads use `readUsageLimits`.
 - Claude reads `/api/oauth/usage?cedar_ember=1&skip_spend=1` with the login file the CLI keeps,
   which also returns banked resets (`readClaudeUsageLimits` in `provider/claudeUsageLimits.ts`).
   Codex reads `wham/usage` with the ChatGPT login in `auth.json` and keeps the probe's reset credits

@@ -1,5 +1,5 @@
 import { EnvironmentId } from "@t3tools/contracts";
-import { refreshUsageLimits } from "@t3tools/client-runtime/state/usage";
+import { environmentIdsKey, refreshUsageLimits } from "@t3tools/client-runtime/state/usage";
 import * as Cause from "effect/Cause";
 import { AsyncResult, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
@@ -17,19 +17,27 @@ vi.mock("../../state/server", async () => {
     serverEnvironment: {
       refreshProviders: {
         label: "refresh providers",
-        run: (_registry: unknown, input: { readonly environmentId: string }) =>
-          Effect.promise(() => state.refresh(input.environmentId)).pipe(
+        run: (
+          _registry: unknown,
+          input: {
+            readonly environmentId: string;
+            readonly input?: { readonly usageLimitsOnly?: boolean };
+          },
+        ) => {
+          expect(input.input).toEqual({ usageLimitsOnly: true });
+          return Effect.promise(() => state.refresh(input.environmentId)).pipe(
             Effect.flatMap((result) =>
               result._tag === "Failure" ? Effect.failCause(result.cause) : Effect.void,
             ),
-          ),
+          );
+        },
       },
     },
   };
 });
 
 import {
-  environmentIdsKey,
+  limitsAutoRefreshSetAtom,
   limitsRefreshFailuresAtom,
   refreshEnvironmentLimits,
 } from "./usageLimitsRefresh";
@@ -91,4 +99,23 @@ it("does not let an older refresh clear a newer failure for the same environment
   bFirst.resolve(success);
   await older;
   expect(failures([a, b])).toEqual([a]);
+});
+
+it("keeps an environment id containing a comma as one environment", async () => {
+  const id = EnvironmentId.make("lab,west");
+  const requested: string[] = [];
+  const firstRequest = Promise.withResolvers<void>();
+  const pending = Promise.withResolvers<RefreshResult>();
+  const { registry, failures } = setup((environmentId) => {
+    requested.push(environmentId);
+    firstRequest.resolve();
+    return pending.promise;
+  });
+  registry.mount(limitsAutoRefreshSetAtom(environmentIdsKey([id])));
+  await firstRequest.promise;
+  expect(requested).toEqual(["lab,west"]);
+
+  pending.resolve(failure);
+  await refreshEnvironmentLimits(registry, id);
+  expect(failures([id])).toEqual([id]);
 });

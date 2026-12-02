@@ -24,6 +24,7 @@ import {
   htmlRenderThemeMessage,
   readHtmlRenderContentHeight,
   readHtmlRenderFocus,
+  readHtmlRenderImageRequest,
   readHtmlRenderLinkRequest,
   type HtmlRenderReference,
   type HtmlRenderTheme,
@@ -40,6 +41,7 @@ import { WebView, type WebViewMessageEvent } from "react-native-webview";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { useContentTopInset } from "../../components/ui/useBarInset";
+import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { AppText as Text } from "../../components/ui/AppText";
 import { m } from "../../i18n/messages";
 import { mobileHtmlRenderTheme } from "../../lib/htmlRenderTheme";
@@ -64,7 +66,7 @@ export function htmlRenderRowHeight(frameHeight: number) {
   return ACTION_ROW_HEIGHT + frameHeight + ROW_BOTTOM_MARGIN;
 }
 
-function useHtmlRenderTheme() {
+export function useHtmlRenderTheme() {
   const { themeId, themeAppearance, themeVariables, systemColorsActive } =
     useAppearancePreferences();
   return mobileHtmlRenderTheme({
@@ -162,6 +164,18 @@ function useHtmlRenderSavedState(target: HtmlRenderBridgeTarget | undefined) {
   };
 }
 
+function imagePreviewSource(message: unknown): FilePreviewSource | null {
+  const request = readHtmlRenderImageRequest(message);
+  if (request === undefined) return null;
+  const gallery = request.images.map((image) => ({
+    kind: "image" as const,
+    uri: image.src,
+    name: image.name,
+  }));
+  const selected = gallery[request.index];
+  return selected ? { ...selected, gallery } : null;
+}
+
 type HtmlRenderWebViewProps = {
   readonly uri: string;
   readonly title: string;
@@ -205,6 +219,7 @@ function HtmlRenderPage(
   const [secret] = useState(uuidv4);
   const [generation, setGeneration] = useState(0);
   const [loaded, setLoaded] = useState(false);
+  const [preview, setPreview] = useState<FilePreviewSource | null>(null);
   const webView = useRef<WebView<object>>(null);
   const host = useRef<HtmlRenderHost | null>(null);
   const crashes = useRef(0);
@@ -278,7 +293,7 @@ function HtmlRenderPage(
             },
             confirm: ({ page, tool, arguments: args, canRemember }) =>
               confirm(
-                m(msg("Allow {page} to run {tool}?", { page, tool })),
+                m(msg`Allow ${{ page }} to run ${{ tool }}?`),
                 JSON.stringify(args, null, 2),
                 canRemember,
               ),
@@ -361,6 +376,11 @@ function HtmlRenderPage(
       post(htmlRenderResult(link.id));
       return;
     }
+    const image = imagePreviewSource(message);
+    if (image !== null) {
+      if (active) setPreview(image);
+      return;
+    }
     host.current?.receive(message, { active });
   };
 
@@ -402,6 +422,7 @@ function HtmlRenderPage(
         onContentProcessDidTerminate={restart}
         onRenderProcessGone={restart}
       />
+      <FilePreviewModal source={preview} onRequestClose={() => setPreview(null)} />
       {loaded ? null : (
         <View pointerEvents="none" className="absolute inset-0 items-center justify-center">
           <AppActivityIndicator />
@@ -500,7 +521,7 @@ export function ThreadHtmlRender(props: {
           <View className="flex-row items-center gap-1">
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={gt("Previous version")}
+              accessibilityLabel={gt`Previous version`}
               disabled={index === 0}
               hitSlop={8}
               className="h-7 w-7 items-center justify-center rounded-full border border-border/60 bg-card/80"
@@ -516,13 +537,13 @@ export function ThreadHtmlRender(props: {
             </Pressable>
             <View className="rounded-full border border-border/60 bg-card/80 px-2 py-0.5">
               <Text className="text-xs text-foreground">
-                {gt("{current} of {total}", { current: index + 1, total: last + 1 })}
+                {gt`${{ current: index + 1 }} of ${{ total: last + 1 }}`}
               </Text>
             </View>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={
-                index < last ? gt("Next version, a newer one exists") : gt("Next version")
+                index < last ? gt`Next version, a newer one exists` : gt`Next version`
               }
               disabled={index === last}
               hitSlop={8}
@@ -545,7 +566,7 @@ export function ThreadHtmlRender(props: {
         {uri !== null && !failed ? (
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={gt("Open {title}", { title })}
+            accessibilityLabel={gt`Open ${{ title }}`}
             hitSlop={8}
             className="h-7 w-7 items-center justify-center rounded-full border border-border/60 bg-card/80"
             onPress={() =>
@@ -587,7 +608,7 @@ export function ThreadHtmlRender(props: {
         ) : failed || asset._tag === "Failure" ? (
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={gt("Reload {title}", { title })}
+            accessibilityLabel={gt`Reload ${{ title }}`}
             className="flex-1 items-center justify-center"
             onPress={() => {
               retried.current = false;

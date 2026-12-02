@@ -35,9 +35,9 @@ import { HtmlRenderDocument } from "../files/BrowserDocumentFrame";
 import type { HtmlRenderPageBridge } from "../files/useHtmlRenderHost";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { HtmlRenderDialog } from "./HtmlRenderDialog";
 import { observeResize } from "~/lib/observeResize";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 const MIN_URL_LIFE_MS = 5 * 60_000;
 const NO_STATE: HtmlRenderState = {};
@@ -110,7 +110,7 @@ export function HtmlRenderFrame(props: {
           )}
         >
           <Button
-            aria-label={gt("Previous version")}
+            aria-label={gt`Previous version`}
             size="icon-xs"
             variant="glass"
             disabled={index === 0}
@@ -121,29 +121,24 @@ export function HtmlRenderFrame(props: {
           <span className="rounded-full surface-glass px-2 py-0.5 text-foreground text-xs tabular-nums">
             {index + 1} of {last + 1}
           </span>
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  aria-label={
-                    index < last ? gt("Next version, a newer one exists") : gt("Next version")
-                  }
-                  size="icon-xs"
-                  variant="glass"
-                  disabled={index === last}
-                  onClick={() => select(index + 1)}
-                />
-              }
-            >
-              <ChevronRightIcon className="size-3.5" />
-              {index < last ? (
-                <span className="absolute -end-0.5 -top-0.5 size-2 rounded-full bg-primary" />
-              ) : null}
-            </TooltipTrigger>
-            <TooltipPopup side="bottom">
-              {index < last ? gt("A newer version exists") : gt("Newest version")}
-            </TooltipPopup>
-          </Tooltip>
+          <SharedTooltipTrigger
+            render={
+              <Button
+                aria-label={index < last ? gt`Next version, a newer one exists` : gt`Next version`}
+                size="icon-xs"
+                variant="glass"
+                disabled={index === last}
+                onClick={() => select(index + 1)}
+              />
+            }
+            label={index < last ? gt`A newer version exists` : gt`Newest version`}
+            side="bottom"
+          >
+            <ChevronRightIcon className="size-3.5" />
+            {index < last ? (
+              <span className="absolute -end-0.5 -top-0.5 size-2 rounded-full bg-primary" />
+            ) : null}
+          </SharedTooltipTrigger>
         </div>
       ) : null}
     </div>
@@ -215,8 +210,8 @@ function HtmlRenderVersionFrame(props: {
     } else
       toastManager.add({
         type: "error",
-        title: gt("Page unavailable"),
-        description: gt("Reconnect to the environment and try again."),
+        title: gt`Page unavailable`,
+        description: gt`Reconnect to the environment and try again.`,
       });
   };
   const openFullScreenStable = useStableCallback(() => void openFullScreen());
@@ -266,23 +261,24 @@ function HtmlRenderVersionFrame(props: {
             onFullscreenChange={onFullscreenChange}
           />
           <div className="absolute end-2 top-2 flex gap-1 opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover/html-render:opacity-100 pointer-coarse:opacity-100">
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    aria-label={gt("Open full screen")}
-                    size="icon-xs"
-                    variant="glass"
-                    onClick={() => void openFullScreen()}
-                  />
-                }
-              >
-                <Maximize2Icon className="size-3.5" />
-              </TooltipTrigger>
-              <TooltipPopup side="left">
-                <T>Open full screen</T>
-              </TooltipPopup>
-            </Tooltip>
+            <SharedTooltipTrigger
+              render={
+                <Button
+                  aria-label={gt`Open full screen`}
+                  size="icon-xs"
+                  variant="glass"
+                  onClick={() => void openFullScreen()}
+                />
+              }
+              label={
+                <>
+                  <T>Open full screen</T>
+                </>
+              }
+              side="left"
+            >
+              <Maximize2Icon className="size-3.5" />
+            </SharedTooltipTrigger>
           </div>
         </>
       ) : failed ? (

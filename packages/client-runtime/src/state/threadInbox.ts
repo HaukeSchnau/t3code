@@ -1,7 +1,6 @@
 // @effect-diagnostics globalTimers:off - Shelf placement timers run in web and native clients, outside an Effect runtime.
 import * as DateTime from "effect/DateTime";
-import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { mFallback, msg, type M, type Msg } from "gt-i18n";
 
 import { threadRuntimeIsActive, type EnvironmentThreadShell } from "./models.ts";
 import { toSortableTimestamp } from "./threadSort.ts";
@@ -16,11 +15,13 @@ type WorkingThreadInput = Pick<
   | "interactionMode"
   | "latestRun"
   | "runtime"
+  | "remoteWorking"
 >;
 
 export function isThreadWorking(thread: WorkingThreadInput): boolean {
   if (thread.hasPendingApprovals || thread.hasPendingUserInput) return false;
   if (thread.pendingSubagentRequest != null) return false;
+  if (thread.remoteWorking) return true;
   if (!threadRuntimeIsActive(thread.runtime) && thread.runtime?.status !== "idle") return false;
   const run = thread.latestRun;
   const runSettled =
@@ -104,18 +105,18 @@ export function oldestOpenAsk(thread: Pick<ThreadNeedsYouInput, "openAsks">) {
   );
 }
 
-const NEED_LABELS: Record<ThreadNeedKind, string> = {
-  approval: msg("Approval", { $context: "what a thread waits on the user for" }),
-  question: msg("Question", { $context: "what a thread waits on the user for" }),
-  request: msg("Request", { $context: "what a thread waits on the user for" }),
+const NEED_LABELS: Record<ThreadNeedKind, string | Msg> = {
+  approval: msg({ context: "what a thread waits on the user for" })`Approval`,
+  question: msg({ context: "what a thread waits on the user for" })`Question`,
+  request: msg({ context: "what a thread waits on the user for" })`Request`,
   subagent: msg("Subagent waiting"),
   guest: msg("Guest message"),
-  turn_end: msg("Question", { $context: "what a thread waits on the user for" }),
-  page: msg("Page", { $context: "what a thread waits on the user for" }),
+  turn_end: msg({ context: "what a thread waits on the user for" })`Question`,
+  page: msg({ context: "what a thread waits on the user for" })`Page`,
 };
 
 /** One line for a list row: the ask's text, or what kind of request waits. */
-export function threadNeedLabel(need: ThreadNeed, resolve: MFunctionType = mFallback): string {
+export function threadNeedLabel(need: ThreadNeed, resolve: M = mFallback): string {
   return need.text ?? resolve(NEED_LABELS[need.kind]);
 }
 
@@ -326,7 +327,13 @@ export function createInboxReturnTracker() {
   const keyOf = (thread: ThreadKeyInput) => `${thread.environmentId}:${thread.id}`;
   const states = new Map<
     string,
-    { working: boolean; deadline: number | null; placement: string | null; quiet: boolean }
+    {
+      working: boolean;
+      deadline: number | null;
+      placement: string | null;
+      quiet: boolean;
+      endedAt: number | null;
+    }
   >();
   const returns = new Map<string, number>();
   const listeners = new Set<() => void>();
@@ -420,7 +427,9 @@ export function createInboxReturnTracker() {
           effectiveSnoozed(thread, { now: observedAt });
         // Only shelf placement is held: execution state and attention requests stay authoritative.
         const endedAt = toSortableTimestamp(thread.latestRun?.completedAt ?? undefined);
-        const endedLongAgo = endedAt !== null && endedAt <= at - STALE_EXIT_MS;
+        // A run end already seen while the thread kept working (background subagents) is not stale.
+        const endedLongAgo =
+          endedAt !== null && endedAt <= at - STALE_EXIT_MS && previous?.endedAt !== endedAt;
         const deadline =
           !actual && previous?.working && !actionable && !moved && !excluded && !endedLongAgo
             ? (previous.deadline ?? at + WORKING_EXIT_GRACE_MS)
@@ -428,7 +437,13 @@ export function createInboxReturnTracker() {
         const working = actual || (deadline !== null && deadline > at);
         const quiet = isQuietRun(thread);
         if (previous?.working && !working && !quiet) returns.set(key, at);
-        states.set(key, { working, deadline: working ? deadline : null, placement, quiet });
+        states.set(key, {
+          working,
+          deadline: working ? deadline : null,
+          placement,
+          quiet,
+          endedAt,
+        });
       }
       for (const key of states.keys()) {
         if (!present.has(key)) {

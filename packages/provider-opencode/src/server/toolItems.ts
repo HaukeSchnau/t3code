@@ -1,4 +1,6 @@
 import type { OrchestrationV2FileChangeDetail, OrchestrationV2TurnItem } from "@t3tools/contracts";
+import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
+import { parseGrepOutput } from "@t3tools/shared/grepOutput";
 import { HTML_RENDER_TOOL_NAME } from "@t3tools/shared/htmlRender";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import { formatReadToolLabel, formatSearchToolLabel } from "@t3tools/shared/toolActivity";
@@ -30,6 +32,14 @@ export function openCodeToolOutput(
 
 // Search results stay on the timeline wire, so keep their text a preview.
 const SEARCH_PREVIEW_MAX_CHARS = 8_000;
+
+const searchPreview = (output: string) =>
+  output.slice(
+    0,
+    splitsSurrogatePair(output, SEARCH_PREVIEW_MAX_CHARS)
+      ? SEARCH_PREVIEW_MAX_CHARS - 1
+      : SEARCH_PREVIEW_MAX_CHARS,
+  );
 
 type ToolItemBase = Omit<
   Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" }>,
@@ -337,34 +347,46 @@ export function openCodeToolTurnItem(
       const diffStr =
         recordString(tool.completedMetadata, "diff", "patch") ??
         (base.status === "failed" && output?.trim() ? output : undefined);
-      const changes = tool.name.toLowerCase().includes("patch")
+      const files = tool.name.toLowerCase().includes("patch")
         ? patchFileChanges(input, tool.completedMetadata)
         : [];
+      // Clients read the diff of a lone add or delete change as raw file contents.
+      const lone = files.length === 1 && ["add", "delete"].includes(files[0]?.operation ?? "");
+      const changes = lone ? [] : files;
       return {
         ...base,
         type: "file_change",
-        fileName: changes[0]?.path ?? recordString(input, "filePath", "path", "file") ?? tool.name,
-        ...(changes.length === 0 ? {} : { changes }),
+        fileName: recordString(input, "filePath", "path", "file") ?? files[0]?.path ?? tool.name,
         ...(oldStr === undefined ? {} : { oldStr }),
         ...(newStr === undefined ? {} : { newStr }),
         ...(diffStr === undefined ? {} : { diffStr }),
+        ...(changes.length === 0 ? {} : { changes }),
       };
     }
     case "file_search": {
-      const pattern = recordString(input, "pattern", "query", "path", "filePath");
-      const searchRoot = (recordString(input, "path", "filePath") ?? pattern)?.trim();
+      const query = recordString(input, "pattern", "query");
+      const path = recordString(input, "path", "filePath");
+      const pattern = query ?? path;
+      const searchRoot = (path ?? pattern)?.trim();
+      // Glob lists paths, and a filename like `rules:12:strict.ts` reads as a grep match.
+      const isListing = tool.name.toLowerCase().includes("glob");
       return {
         ...base,
         title:
-          formatSearchToolLabel({ input, ...(pattern === undefined ? {} : { pattern }) }) ??
-          base.title,
+          formatSearchToolLabel(
+            isListing && query !== undefined
+              ? { globPattern: query, path }
+              : { input, ...(pattern === undefined ? {} : { pattern }) },
+          ) ?? base.title,
         type: "file_search",
         ...(pattern === undefined ? {} : { pattern }),
         ...(!output?.trim() || searchRoot === undefined
           ? {}
           : {
               results: [
-                { fileName: searchRoot, preview: output.slice(0, SEARCH_PREVIEW_MAX_CHARS) },
+                ...((isListing ? undefined : parseGrepOutput(output, searchRoot)) ?? [
+                  { fileName: searchRoot, preview: searchPreview(output) },
+                ]),
               ],
             }),
       };
@@ -382,7 +404,7 @@ export function openCodeToolTurnItem(
               results: [
                 {
                   ...(url === undefined ? {} : { url }),
-                  snippet: output.slice(0, SEARCH_PREVIEW_MAX_CHARS),
+                  snippet: searchPreview(output),
                 },
               ],
             }),

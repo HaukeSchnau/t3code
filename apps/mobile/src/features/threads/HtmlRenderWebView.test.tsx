@@ -9,6 +9,7 @@ const harness = vi.hoisted(() => ({
   openedLinks: [] as string[],
   html: "",
   onMessage: null as RelayMessage | null,
+  preview: null as unknown,
 }));
 
 type Children = { children?: ReactNode };
@@ -22,6 +23,12 @@ vi.mock("react-native-webview", () => ({
   WebView: (props: { source: { html: string }; onMessage: RelayMessage }) => {
     harness.html = props.source.html;
     harness.onMessage = props.onMessage;
+    return null;
+  },
+}));
+vi.mock("../../components/ui/FilePreviewModal", () => ({
+  FilePreviewModal: (props: { source: unknown }) => {
+    harness.preview = props.source;
     return null;
   },
 }));
@@ -95,5 +102,44 @@ it("opens a page's link the way the thread's own links open, only from a tap in 
   await relay({ secret, active: true }, issueUrl);
 
   expect(harness.openedLinks).toEqual([issueUrl]);
+  await act(async () => root.unmount());
+});
+
+it("opens a tapped render image in the image viewer with the page's other images", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const root = createRoot(document.createElement("div"));
+  await act(async () =>
+    root.render(
+      <HtmlRenderWebView uri="https://assets.test/render.html" title="Gallery" nested={false} />,
+    ),
+  );
+  const secret = JSON.parse(/secret=("[^"]+")/.exec(harness.html)![1]!) as string;
+  const images = [
+    { src: "data:image/png;base64,AAAA", name: "settings.png" },
+    { src: "https://assets.test/profile.png", name: "profile.png" },
+  ];
+  const relay = (envelope: { secret: string; active: boolean }) =>
+    act(async () =>
+      harness.onMessage?.({
+        nativeEvent: {
+          data: JSON.stringify({
+            ...envelope,
+            message: {
+              jsonrpc: "2.0",
+              method: "t3/notifications/open-image",
+              params: { src: images[1]!.src, name: images[1]!.name, images, index: 1 },
+            },
+          }),
+        },
+      }),
+    );
+
+  await relay({ secret, active: false });
+  await relay({ secret: "forged", active: true });
+  expect(harness.preview).toBeNull();
+  await relay({ secret, active: true });
+
+  const gallery = images.map((image) => ({ kind: "image", uri: image.src, name: image.name }));
+  expect(harness.preview).toEqual({ ...gallery[1], gallery });
   await act(async () => root.unmount());
 });

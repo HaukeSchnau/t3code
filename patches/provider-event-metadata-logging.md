@@ -16,7 +16,10 @@ characters per record.
 - Both streams write to one global file, upstream's `providerEventLogPath`
   (`logs/provider/events.log`), which `t3 triage` points agents at. Records keep their `NTIVE` or
   `CANON` label. Upstream opens a file per thread below that path. `apps/server/src/server.ts`
-  builds the store unchanged (`layerProviderEventLoggers`).
+  builds the store unchanged (`layerProviderEventLoggers`). Upstream's storage cleanup also
+  expires a deleted thread's own log; the fork drops that pass (and `providerThreadLogPath`),
+  because every thread maps to the global file and the pass would delete it once no live thread
+  remains. Rotated `events.log.N` files still expire by age.
 - `apps/server/src/provider/ProviderEventMetadata.ts` reduces each event to bounded identity fields
   (event name, id, provider, provider instance and thread, turn, item), the body's value type, and
   a character, byte, item or field count. Payload values and payload key names never reach the

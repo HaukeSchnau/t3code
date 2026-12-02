@@ -624,6 +624,7 @@ const backgroundSubagent = {
     title: "Background reviewer",
     status: "running",
   },
+  pendingBackgroundTasks: [],
   work: {
     kind: "subagent" as const,
     label: "Background reviewer",
@@ -640,7 +641,9 @@ const devServer = {
     type: "command_execution",
     input: "vp run dev",
     status: "running",
+    nativeItemRef: { driver, nativeId: "sh_dev", strength: "strong" },
   },
+  pendingBackgroundTasks: [{ taskId: "sh_dev", kind: "command", description: "vp run dev" }],
   work: { kind: "shell" as const, label: "vp run dev", id: "turn-item:dev-server" },
 };
 const unmarkedMonitor = {
@@ -650,7 +653,39 @@ const unmarkedMonitor = {
     input: "gh run watch 42",
     monitor: true,
   },
+  pendingBackgroundTasks: [],
   work: { kind: "monitor" as const, label: "gh run watch 42", id: "turn-item:ci-monitor" },
+};
+const awaitedBuild = {
+  turnItem: {
+    ...devServer.turnItem,
+    id: "turn-item:awaited-build",
+    input: "cargo build",
+    nativeItemRef: { driver, nativeId: "sh_build", strength: "strong" },
+  },
+  pendingBackgroundTasks: [
+    { taskId: "sh_build", kind: "command", description: "cargo build", awaited: true },
+  ],
+  work: {
+    kind: "shell" as const,
+    label: "cargo build",
+    id: "turn-item:awaited-build",
+    awaited: true as const,
+  },
+};
+
+// Claude rosters key a shell by its SDK task id and point at the turn item through nativeItemId.
+const awaitedTaskBuild = {
+  ...awaitedBuild,
+  pendingBackgroundTasks: [
+    {
+      taskId: "task-build",
+      nativeItemId: "sh_build",
+      kind: "command",
+      description: "cargo build",
+      awaited: true,
+    },
+  ],
 };
 
 const unacceptedFollowUp = {
@@ -668,6 +703,8 @@ it.effect.each([
   ["completed", ProjectId.make("restart-project"), devServer, false, ""],
   ["waiting", scratchProjectId, devServer, false, ""],
   ["completed", scratchProjectId, unmarkedMonitor, true, ""],
+  ["completed", ProjectId.make("restart-project"), awaitedBuild, true, ""],
+  ["completed", ProjectId.make("restart-project"), awaitedTaskBuild, true, ""],
   [
     "completed",
     ProjectId.make("restart-project"),
@@ -686,6 +723,12 @@ it.effect.each([
         runs: [
           { ...base.runs[0]!, status },
           ...(followUp === "" ? [] : [{ ...base.runs[0]!, ...unacceptedFollowUp }]),
+        ],
+        providerThreads: [
+          {
+            ...base.providerThreads[0]!,
+            pendingBackgroundTasks: background.pendingBackgroundTasks,
+          },
         ],
         providerTurns: [{ ...base.providerTurns[0]!, status: "completed" }],
         turnItems: [background.turnItem],
