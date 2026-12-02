@@ -377,7 +377,7 @@ describe("seed messages", () => {
     expect(message).toContain(
       "- [Point restic at it](t3-follow-up://env:home/fu-b) (waits on fu-a)",
     );
-    expect(message).toContain("fu-p last");
+    expect(message).toContain("close fu-p last, once none of its parts is open");
     expect(
       followUpGroupSeedMessage(
         parent,
