@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, expect, it } from "@effect/vitest";
 import {
   EventId,
@@ -170,7 +171,10 @@ const withWorker = <A, E, R>(
     ),
   );
 
-const TestLayer = ProjectionStore.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMemory));
+const TestLayer = ProjectionStore.layer.pipe(
+  Layer.provideMerge(SqlitePersistence.layerMemory),
+  Layer.provide(NodeCrypto.layerDigest),
+);
 
 it.effect.each(["on time", "after restart"] as const)(
   "retries an overloaded Codex turn without a message %s",

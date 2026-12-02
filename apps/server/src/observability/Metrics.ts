@@ -130,6 +130,7 @@ export const runtimeMetricsCollectionErrors = Metric.counter(
   "t3_runtime_metrics_collection_errors_total",
   {
     description: "Runtime metric file inspections that could not produce a measurement.",
+    incremental: true,
   },
 );
 

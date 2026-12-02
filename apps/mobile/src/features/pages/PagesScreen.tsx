@@ -1,6 +1,6 @@
 import { useNavigation } from "@react-navigation/native";
 import type { EnvironmentId, HtmlRenderPage, HtmlRenderPageFilter } from "@t3tools/contracts";
-import { msg, useGT, useMessages } from "gt-react-native";
+import { msg, useGT, useMessages, type Msg } from "gt-react-native";
 import { useState } from "react";
 import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -22,10 +22,10 @@ import { htmlRenderPageRoute } from "./threadPages";
 const PAGE_SIZE = 50;
 
 const FILTERS = [
-  { value: "asks", label: msg("Waiting for you", { $context: "tab, pages that ask for input" }) },
-  { value: "unseen", label: msg("New", { $context: "tab, pages not seen yet" }) },
-  { value: "all", label: msg("All", { $context: "tab, all pages" }) },
-] as const satisfies ReadonlyArray<{ value: HtmlRenderPageFilter; label: string }>;
+  { value: "asks", label: msg({ context: "tab, pages that ask for input" })`Waiting for you` },
+  { value: "unseen", label: msg({ context: "tab, pages not seen yet" })`New` },
+  { value: "all", label: msg({ context: "tab, all pages" })`All` },
+] as const satisfies ReadonlyArray<{ value: HtmlRenderPageFilter; label: string | Msg }>;
 
 const EMPTY = {
   asks: {
@@ -69,7 +69,7 @@ export function PagesScreen() {
   };
 
   return (
-    <SettingsScreen title={gt("Pages")}>
+    <SettingsScreen title={gt`Pages`}>
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}
@@ -87,8 +87,8 @@ export function PagesScreen() {
         {environments.length === 0 ? (
           <EmptyState
             variant="plain"
-            title={gt("No environment connected")}
-            detail={gt("Connect to an environment to see the pages its agents showed you.")}
+            title={gt`No environment connected`}
+            detail={gt`Connect to an environment to see the pages its agents showed you.`}
           />
         ) : (
           environments.map((environment) => (
@@ -136,7 +136,7 @@ function EnvironmentPages(props: {
       ) : null}
       {query.data === null ? (
         <Text className="px-2 text-base text-foreground-muted">
-          {query.error ?? gt("Loading pages…")}
+          {query.error ?? gt`Loading pages…`}
         </Text>
       ) : query.data.pages.length === 0 ? (
         <EmptyState variant="plain" title={m(empty.title)} detail={m(empty.detail)} />
@@ -182,13 +182,13 @@ function MorePages(props: {
     props.remaining > 0 ? pagesAtom(props.environmentId, props.filter, props.cursor) : null,
   );
   if (props.remaining === 0) {
-    return <LoadMoreRow label={gt("Load more")} onPress={props.onLoadMore} />;
+    return <LoadMoreRow label={gt`Load more`} onPress={props.onLoadMore} />;
   }
   if (query.data === null) {
     return query.error === null ? (
-      <LoadMoreRow label={gt("Load more")} loading onPress={props.onLoadMore} />
+      <LoadMoreRow label={gt`Load more`} loading onPress={props.onLoadMore} />
     ) : (
-      <LoadMoreRow label={gt("Could not load more pages. Try again")} onPress={query.refresh} />
+      <LoadMoreRow label={gt`Could not load more pages. Try again`} onPress={query.refresh} />
     );
   }
   return (

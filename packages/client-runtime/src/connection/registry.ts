@@ -105,12 +105,9 @@ export class EnvironmentRegistry extends Context.Service<
     readonly networkStatus: SubscriptionRef.SubscriptionRef<NetworkStatus>;
     readonly start: Effect.Effect<void>;
     /**
-     * Succeeds with `false` and changes nothing when the environment is
-     * platform-managed, since the host owns that entry. With `knownAddressOnly`, it fails like
-     * `assertKnownAddress`, checked under the environment's lease. With `savedRouteOnly`, it also
-     * succeeds with `false` unless the environment is on and still has a route at that address.
-     * A route added to a saved environment keeps the saved label unless `useRegistrationLabel`
-     * marks it as a requested edit.
+     * `false`, changing nothing, for a platform-managed environment. `knownAddressOnly` fails like
+     * `assertKnownAddress` under the lease; `savedRouteOnly` returns `false` unless the environment
+     * is on with a route at that address. Only `useRegistrationLabel` renames a saved environment.
      */
     readonly register: (
       registration: ConnectionRegistration,

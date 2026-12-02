@@ -14,12 +14,9 @@ export function ThreadPlacementChip({ placement }: { placement: ThreadPlacement 
         {placement.label} · {placement.reason}
       </PopoverTrigger>
       <PopoverPopup align="start" width="md">
-        <PopoverTitle>{gt("Placed on {machine}", { machine: placement.label })}</PopoverTitle>
+        <PopoverTitle>{gt`Placed on ${{ machine: placement.label }}`}</PopoverTitle>
         <p className="text-muted-foreground text-xs">
-          {gt("{machine} chose it: {reason}.", {
-            machine: placement.decidedBy.label,
-            reason: placement.reason,
-          })}
+          {gt`${{ machine: placement.decidedBy.label }} chose it: ${{ reason: placement.reason }}.`}
         </p>
         {placement.candidates.length > 0 ? (
           <ul className="mt-2 flex flex-col gap-1 text-xs">
@@ -32,11 +29,10 @@ export function ThreadPlacementChip({ placement }: { placement: ThreadPlacement 
                 <span className="flex shrink-0 gap-1.5 text-muted-foreground tabular-nums">
                   <MachineRoom candidate={candidate} />
                   {candidate.admissible
-                    ? gt("{count} free", {
-                        count: Math.floor(candidate.slots),
-                        $context: "free agent slots on a machine",
-                      })
-                    : gt("no room", { $context: "a machine has no free agent slots" })}
+                    ? gt({
+                        context: "free agent slots on a machine",
+                      })`${{ count: Math.floor(candidate.slots) }} free`
+                    : gt({ context: "a machine has no free agent slots" })`no room`}
                 </span>
               </li>
             ))}

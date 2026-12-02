@@ -12,7 +12,7 @@ import type {
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { AppWindowIcon } from "lucide-react";
 import { useState } from "react";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react";
 
 import { isElectron } from "~/env";
 import { newMessageId } from "~/lib/utils";
@@ -41,10 +41,10 @@ export interface PagesSearch {
 }
 
 const FILTERS = [
-  { value: "all", label: msg("All", { $context: "filter, every page" }) },
+  { value: "all", label: msg({ context: "filter, every page" })`All` },
   { value: "asks", label: msg("Waiting for you") },
-  { value: "unseen", label: msg("New", { $context: "filter, pages not seen yet" }) },
-] as const satisfies ReadonlyArray<{ value: HtmlRenderPageFilter; label: string }>;
+  { value: "unseen", label: msg({ context: "filter, pages not seen yet" })`New` },
+] as const satisfies ReadonlyArray<{ value: HtmlRenderPageFilter; label: string | Msg }>;
 
 const PAGE_SIZE = 50;
 
@@ -103,7 +103,7 @@ export function PagesPage() {
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
       <div className="flex min-h-0 flex-1 flex-col bg-background">
         <WorkspacePageHeader electron={isElectron} className="bg-background">
-          <WorkspaceBreadcrumb ariaLabel={gt("Pages breadcrumb")}>
+          <WorkspaceBreadcrumb ariaLabel={gt`Pages breadcrumb`}>
             <WorkspaceBreadcrumbItem current>
               <h1 className="truncate">
                 <T>Pages</T>
@@ -113,7 +113,7 @@ export function PagesPage() {
           <div className="min-w-0 flex-1" />
           <div className="shrink-0 [-webkit-app-region:no-drag]">
             <ToggleGroup
-              aria-label={gt("Show pages")}
+              aria-label={gt`Show pages`}
               size="segmented"
               variant="segmented"
               value={[filter]}

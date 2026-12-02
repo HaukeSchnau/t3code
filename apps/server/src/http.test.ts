@@ -979,8 +979,11 @@ describe("assetResponseHeaders", () => {
   });
 
   it("chooses the sandbox from the same type it serves", () => {
+    // Workspace previews pass their intent; without it the fork serves attachment HTML offline.
     for (const name of ["page.html", "page.HTM", "page.shtml"]) {
-      expect(assetResponseHeaders(`/workspace/${name}`)).toMatchObject({
+      expect(
+        assetResponseHeaders(`/workspace/${name}`, { renderIntent: "file-preview" }),
+      ).toMatchObject({
         "Content-Type": "text/html; charset=utf-8",
         "Content-Security-Policy": "sandbox allow-scripts allow-forms allow-popups allow-downloads",
       });

@@ -28,7 +28,7 @@ export function SidebarWorldLenses(props: {
       variant="segmented"
       size="compact"
       className="mt-1.5 w-full"
-      aria-label={gt("Worlds")}
+      aria-label={gt`Worlds`}
       value={props.selectedKey === null ? [] : [props.selectedKey]}
       onValueChange={(value) => props.onSelect(value[0] ?? null)}
     >
@@ -37,7 +37,7 @@ export function SidebarWorldLenses(props: {
           key={world.id}
           value={worldScopeKey(world.id)}
           className="min-w-0 flex-1"
-          title={gt("Show only {world}", { world: world.title })}
+          title={gt`Show only ${{ world: world.title }}`}
         >
           <span className="flex min-w-0 flex-1 items-center gap-1">
             {world.project ? (
@@ -57,8 +57,8 @@ export function SidebarWorldLenses(props: {
         <Toggle
           value={looseKey}
           className="shrink-0"
-          aria-label={gt("Show only threads outside worlds")}
-          title={gt("Show only threads outside worlds")}
+          aria-label={gt`Show only threads outside worlds`}
+          title={gt`Show only threads outside worlds`}
         >
           <MessageSquareDashedIcon className="size-3.5" />
           {props.outsideNeedsYou > 0 && props.selectedKey !== looseKey ? (
@@ -86,7 +86,7 @@ export function SidebarWorldRepoChips(props: { readonly repos: ReadonlyArray<Thr
           variant="secondary"
           size="sm"
           className="min-w-0 shrink justify-start"
-          title={repo.work ? gt("{dir}: holds work no remote has", { dir: repo.dir }) : repo.dir}
+          title={repo.work ? gt`${{ dir: repo.dir }}: holds work no remote has` : repo.dir}
         >
           {repo.work ? <span className="size-1.5 shrink-0 rounded-full bg-warning" /> : null}
           <span className="min-w-0 truncate">{worldRepoName(repo)}</span>

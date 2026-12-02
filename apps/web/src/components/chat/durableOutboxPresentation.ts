@@ -1,5 +1,5 @@
 import { canDiscardCommandOutboxEntry } from "@t3tools/client-runtime/state/command-outbox";
-import { msg } from "gt-react";
+import { msg, plural, part } from "gt-react";
 
 import type { DurableComposerEntry } from "../../durableCommandOutbox";
 import { m, type MessageResolver } from "../../i18n/messages";
@@ -20,9 +20,7 @@ function preview(entry: DurableComposerEntry, resolve: MessageResolver): string 
   const firstLine = entry.command.text.trim().split("\n", 1)[0] ?? "";
   if (firstLine.length > 0) return firstLine;
   return resolve(
-    msg("{count, plural, one {{count} attachment} other {{count} attachments}}", {
-      count: entry.command.attachments.length,
-    }),
+    msg`${plural({ count: entry.command.attachments.length }, { one: part`${{ count: entry.command.attachments.length }} attachment`, other: part`${{ count: entry.command.attachments.length }} attachments` })}`,
   );
 }
 
@@ -65,16 +63,16 @@ export function presentDurableOutboxEntries(
                     "No reply from the environment yet. It is sent again with the same id, so it arrives once.",
                   ),
                 )
-              : resolve(msg("Not sent yet: {reason}", { reason: state.failure.message })),
+              : resolve(msg`Not sent yet: ${{ reason: state.failure.message }}`),
           retryAt: connected ? state.retryAt : null,
           retryLabel: connected ? resolve(msg("Retry now")) : null,
         };
       case "Rejected":
         return {
           ...base,
-          status: resolve(msg("Not delivered: {reason}", { reason: state.failure.message })),
+          status: resolve(msg`Not delivered: ${{ reason: state.failure.message }}`),
           rejected: true,
-          retryLabel: resolve(msg("Retry", { $context: "verb" })),
+          retryLabel: resolve(msg({ context: "verb" })`Retry`),
         };
     }
   });
@@ -87,7 +85,5 @@ export function retryCountdownText(
 ): string | null {
   if (retryAt === null) return null;
   const seconds = Math.ceil((retryAt - nowMs) / 1_000);
-  return seconds > 0
-    ? resolve(msg("Retrying in {seconds}s", { seconds }))
-    : resolve(msg("Retrying"));
+  return seconds > 0 ? resolve(msg`Retrying in ${{ seconds }}s`) : resolve(msg("Retrying"));
 }

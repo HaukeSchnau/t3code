@@ -239,16 +239,16 @@ const responsesModelCapabilities = (resolve: MessageResolver): ModelCapabilities
   optionDescriptors: [
     {
       id: "reasoningEffort",
-      label: resolve(msg("Reasoning", { $context: "model option: reasoning effort" })),
+      label: resolve(msg({ context: "model option: reasoning effort" })`Reasoning`),
       type: "select",
       options: [
         {
           id: "low",
-          label: resolve(msg("Low", { $context: "reasoning effort" })),
+          label: resolve(msg({ context: "reasoning effort" })`Low`),
           isDefault: true,
         },
-        { id: "medium", label: resolve(msg("Medium", { $context: "reasoning effort" })) },
-        { id: "high", label: resolve(msg("High", { $context: "reasoning effort" })) },
+        { id: "medium", label: resolve(msg({ context: "reasoning effort" })`Medium`) },
+        { id: "high", label: resolve(msg({ context: "reasoning effort" })`High`) },
       ],
     },
     {

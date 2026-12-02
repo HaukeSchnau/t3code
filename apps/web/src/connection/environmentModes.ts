@@ -40,7 +40,7 @@ export async function applyEnvironmentMode(
     result._tag === "Success"
       ? {
           id: "environment-mode",
-          title: m(msg("Mode: {mode}", { mode: environmentModeLabel(modes, result.value, m) })),
+          title: m(msg`Mode: ${{ mode: environmentModeLabel(modes, result.value, m) }}`),
           timeout: 1500,
         }
       : {

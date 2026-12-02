@@ -393,6 +393,7 @@ describe("ManagedWorkspaces", () => {
       anchor: folder,
       repositories: [{ name: "api", path: NodePath.join(folder, "api") }],
       trackedRepositories: [NodePath.join(folder, "api")],
+      laysOutFolder: false,
     };
     const test = harness({ taskFolderPlan });
     return Effect.gen(function* () {

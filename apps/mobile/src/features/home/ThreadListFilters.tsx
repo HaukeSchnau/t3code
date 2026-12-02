@@ -43,7 +43,7 @@ export function ThreadListFilters(props: {
         <Pressable
           key={world.key}
           accessibilityRole="button"
-          accessibilityLabel={gt("Show only {world}", { world: world.label })}
+          accessibilityLabel={gt`Show only ${{ world: world.label }}`}
           accessibilityState={{ selected: world.key === props.selectedProjectKey }}
           hitSlop={6}
           onPress={() =>
@@ -61,7 +61,7 @@ export function ThreadListFilters(props: {
       {modeMenu.visible ? (
         <ListFilterMenu
           label={modeMenu.label}
-          accessibilityLabel={gt("Environment mode")}
+          accessibilityLabel={gt`Environment mode`}
           actions={modeMenu.actions}
           onSelect={modeMenu.select}
         />

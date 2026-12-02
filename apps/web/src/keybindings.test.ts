@@ -837,9 +837,10 @@ describe("resolveShortcutCommand", () => {
         );
         if (mac) {
           assert.strictEqual(
+            // The fork binds thread cycling per client (patches/browser-safe-thread-shortcuts.md).
             resolveShortcutCommand(shortcut, DEFAULT_RESOLVED_KEYBINDINGS, {
               platform,
-              context: { terminalFocus: false },
+              context: { terminalFocus: false, desktop: true },
             }),
             `thread.${direction}`,
           );

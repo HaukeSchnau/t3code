@@ -22,10 +22,7 @@ export const readUsageLimits = (input: {
   readonly probeFallback: boolean;
 }): Effect.Effect<ReadonlyArray<ServerProvider>> =>
   Effect.all(
-    [
-      input.sources.refresh,
-      input.registry.refreshUsageLimits({ probeFallback: input.probeFallback }),
-    ],
+    [input.sources.refresh, input.registry.readUsageLimits({ probeFallback: input.probeFallback })],
     { concurrency: 2 },
   ).pipe(Effect.map(([, providers]) => providers));
 

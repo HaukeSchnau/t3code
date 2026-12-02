@@ -231,10 +231,10 @@ export function NewTaskEnvironmentPickerRouteScreen() {
   const sourceLabel =
     flow.environments.find(
       (environment) => environment.environmentId === flow.selectedEnvironmentId,
-    )?.environmentLabel ?? gt("Environment");
+    )?.environmentLabel ?? gt`Environment`;
   const autoDetail = placement.staysHere
-    ? gt("This task uses something only {machine} has", { machine: sourceLabel })
-    : (placement.preview?.reason ?? gt("Least busy machine"));
+    ? gt`This task uses something only ${{ machine: sourceLabel }} has`
+    : (placement.preview?.reason ?? gt`Least busy machine`);
   return (
     <View className="flex-1 bg-sheet" collapsable={false}>
       <AppBar title={gt`Environment`} hideBottomBorder onBack={() => navigation.goBack()} />

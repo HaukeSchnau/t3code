@@ -27,6 +27,7 @@ import { WorktreeToolkit } from "../mcp/toolkits/worktree/tools.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadSearch from "../orchestration-v2/ThreadSearch.ts";
 import { runMigrations } from "../persistence/Migrations.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as HtmlRenderBridge from "./HtmlRenderBridge.ts";
 import * as HtmlRenderSources from "./HtmlRenderSources.ts";
@@ -265,6 +266,7 @@ it.effect("runs a page's call through the handlers /mcp registered, with their a
           McpHttpServer.layerThreadToolkit.pipe(
             Layer.provide(Layer.mock(ThreadSearch.ThreadSearch)({})),
             Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
+            Layer.provide(Layer.mock(ProviderRegistry.ProviderRegistry)({})),
             Layer.provide(McpHttpServer.layerInProcessMcpServer),
           ),
         ),

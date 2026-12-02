@@ -1,6 +1,6 @@
 import type { JjChangeFlag, JjStackEntry, JjStatus } from "@t3tools/contracts";
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 export interface JjStackRow {
   readonly changeId: string;
@@ -39,14 +39,14 @@ export function formatJjTurns(turns: ReadonlyArray<number>): string | null {
   return consecutive ? `turns ${sorted[0]}-${sorted.at(-1)}` : `turns ${sorted.join(", ")}`;
 }
 
-function toRow(entry: JjStackEntry, threadId: string | null, resolve: MFunctionType): JjStackRow {
+function toRow(entry: JjStackEntry, threadId: string | null, resolve: M): JjStackRow {
   return {
     changeId: entry.changeId,
     shortChangeId: entry.changeId.slice(0, 8),
     title:
       entry.description.length > 0
         ? entry.description
-        : resolve(msg("(no description)", { $context: "a jj change without a description" })),
+        : resolve(msg({ context: "a jj change without a description" })`(no description)`),
     undescribed: entry.description.length === 0,
     empty: entry.empty,
     conflict: entry.conflict,
@@ -67,7 +67,7 @@ function toRow(entry: JjStackEntry, threadId: string | null, resolve: MFunctionT
 export function buildJjStackView(
   status: JjStatus,
   threadId: string | null,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): JjStackView {
   const rows = status.stack.map((entry) => toRow(entry, threadId, resolve));
   const workingCopy = rows.find((row) => row.workingCopy) ?? null;

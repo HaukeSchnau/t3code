@@ -49,8 +49,8 @@ export function MarkdownFollowUpLink(props: {
             render={<Link to="/follow-ups" search={search} />}
             aria-label={
               status === null
-                ? gt("Follow-up, {title}", { title })
-                : gt("Follow-up, {title}, {status}", { title, status })
+                ? gt`Follow-up, ${{ title }}`
+                : gt`Follow-up, ${{ title }}, ${{ status }}`
             }
             data-markdown-copy={formatFollowUpLink(props.link, title)}
             className="no-underline"

@@ -1248,6 +1248,10 @@ describe("sidebar thread card layout", () => {
       ...(environments === 2 ? [{ environmentId: remoteId, label: remoteLabel }] : []),
     ]);
     stack.defer(() => vi.mocked(useEnvironmentIdentities).mockRestore());
+    // An earlier test leaves a primary environment mocked, and the fork hides the primary's label
+    // (patches/worlds.md); these layouts check where the label goes, so no environment is primary.
+    vi.mocked(usePrimaryEnvironmentId).mockReturnValue(null);
+    stack.defer(() => vi.mocked(usePrimaryEnvironmentId).mockRestore());
     const thread = (state: (typeof states)[number]) =>
       makeThreadFixture({
         environmentId: state === "long" ? longProject.environmentId : environmentId,

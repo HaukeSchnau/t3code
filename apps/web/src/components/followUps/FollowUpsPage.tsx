@@ -160,18 +160,13 @@ function FollowUpRow(props: {
 function storeNote(store: FollowUpStore, resolve: MessageResolver): string | null {
   if (!store.connected) {
     return resolve(
-      msg("{environment} is not connected, so its follow-ups are not shown.", {
-        environment: store.label,
-      }),
+      msg`${{ environment: store.label }} is not connected, so its follow-ups are not shown.`,
     );
   }
   return store.error === null
     ? null
     : resolve(
-        msg("Could not load follow-ups from {environment}: {error}", {
-          environment: store.label,
-          error: store.error,
-        }),
+        msg`Could not load follow-ups from ${{ environment: store.label }}: ${{ error: store.error }}`,
       );
 }
 
@@ -381,7 +376,7 @@ export function FollowUpsPage() {
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
       <div className="@container/follow-ups flex min-h-0 flex-1 flex-col bg-background">
         <WorkspacePageHeader electron={isElectron} className="bg-background">
-          <WorkspaceBreadcrumb ariaLabel={gt("Follow-ups breadcrumb")}>
+          <WorkspaceBreadcrumb ariaLabel={gt`Follow-ups breadcrumb`}>
             <WorkspaceBreadcrumbItem current={!detailOpen}>
               {detailOpen ? (
                 <Link
@@ -413,7 +408,7 @@ export function FollowUpsPage() {
           <div className="min-w-0 flex-1" />
           <div className="shrink-0 [-webkit-app-region:no-drag]">
             <ToggleGroup
-              aria-label={gt("Follow-ups view")}
+              aria-label={gt`Follow-ups view`}
               size="segmented"
               variant="segmented"
               value={[graph ? "graph" : "list"]}

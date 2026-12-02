@@ -2175,10 +2175,12 @@ describe("external usage settings", () => {
           },
         ],
       ]);
-    expect(collectLimitNotices(hub(["antigravity", "kimi-ai"]))).toEqual([
-      "Kimi hub: No Codex, Claude, or Grok accounts. Skipped antigravity, kimi-ai.",
+    expect(
+      collectLimitNotices(hub(["antigravity", "kimi-ai"]), Date.parse("2026-09-03T11:00:00.000Z")),
+    ).toEqual(["Kimi hub: No Codex, Claude, or Grok accounts. Skipped antigravity, kimi-ai."]);
+    expect(collectLimitNotices(hub(), Date.parse("2026-09-03T11:00:00.000Z"))).toEqual([
+      "Kimi hub: No accounts reported.",
     ]);
-    expect(collectLimitNotices(hub())).toEqual(["Kimi hub: No accounts reported."]);
   });
 
   it("shows the reason an account's limits are unsupported, but not a bare unsupported", () => {

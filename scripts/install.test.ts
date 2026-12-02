@@ -364,7 +364,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("install.sh t3 
         script: "install.sh",
         home: NodePath.join(root, "home"),
         binDir,
-        env: { HOME: root, PATH: `${otherBin}:${binDir}:/usr/bin:/bin` },
+        env: { HOME: root, PATH: `${otherBin}:${binDir}:${await hostToolsWithoutT3(root)}` },
       });
       expect(shadowed.code, shadowed.output).toBe(0);
       expect(shadowed.output).toContain(`so run '${binDir}/t3' to use this one.`);

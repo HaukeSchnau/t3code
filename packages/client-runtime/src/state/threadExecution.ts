@@ -924,22 +924,15 @@ function backgroundWorkSingleTitle(kind: BackgroundWorkKind, waiting: boolean, r
 }
 
 /** "check-in in 25m": when T3 next wakes a waiting thread that nothing else woke. */
-export function waitCheckInLabel(
-  checkInAt: string,
-  nowMs: number,
-  resolve: MFunctionType = mFallback,
-): string {
+export function waitCheckInLabel(checkInAt: string, nowMs: number, resolve: M = mFallback): string {
   const remainingMs = Date.parse(checkInAt) - nowMs;
   if (!(remainingMs > 0)) return resolve(msg("check-in due"));
   const minutes = Math.ceil(remainingMs / 60_000);
-  if (minutes < 60) return resolve(msg("check-in in {minutes}m", { minutes }));
+  if (minutes < 60) return resolve(msg`check-in in ${{ minutes }}m`);
   return minutes % 60 === 0
-    ? resolve(msg("check-in in {hours}h", { hours: Math.floor(minutes / 60) }))
+    ? resolve(msg`check-in in ${{ hours: Math.floor(minutes / 60) }}h`)
     : resolve(
-        msg("check-in in {hours}h {minutes}m", {
-          hours: Math.floor(minutes / 60),
-          minutes: minutes % 60,
-        }),
+        msg`check-in in ${{ hours: Math.floor(minutes / 60) }}h ${{ minutes: minutes % 60 }}m`,
       );
 }
 

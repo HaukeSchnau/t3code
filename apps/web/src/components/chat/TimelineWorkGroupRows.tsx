@@ -139,7 +139,8 @@ function useWorkGroupViewedImages(
   const gt = useGT();
   const fallbackName = gt({ context: "fallback name of an image without alt text" })`image`;
   const viewed = threadRef
-    ? workEntriesViewedImages(groupedEntries).flatMap(({ path, observedImage }) => {
+    ? workEntriesViewedImages(groupedEntries).flatMap(({ path, pending, observedImage }) => {
+        if (pending) return [];
         const asset = resolveViewedImageAsset(path, {
           threadId: threadRef.threadId,
           workspaceRoot,

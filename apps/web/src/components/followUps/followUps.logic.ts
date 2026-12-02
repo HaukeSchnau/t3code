@@ -6,7 +6,7 @@ import type {
   FollowUpThreadRef,
 } from "@t3tools/contracts";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
-import { msg } from "gt-react";
+import { msg, type Msg } from "gt-react";
 
 import { m, type MessageResolver } from "../../i18n/messages";
 import { formatRelativeTimeLabel, formatUpcomingTimestamp } from "../../timestampFormat";
@@ -28,32 +28,32 @@ export function followUpSections(
     { key: "returned", label: resolve(msg("Back now")), followUps: groups.backNow },
     {
       key: "open",
-      label: resolve(msg("Open", { $context: "follow-ups not picked up yet" })),
+      label: resolve(msg({ context: "follow-ups not picked up yet" })`Open`),
       followUps: groups.open,
     },
     { key: "picked_up", label: resolve(msg("Picked up")), followUps: groups.pickedUp },
     {
       key: "closed",
-      label: resolve(msg("Closed", { $context: "follow-ups that are done, dropped or merged" })),
+      label: resolve(msg({ context: "follow-ups that are done, dropped or merged" })`Closed`),
       followUps: showClosed ? groups.closed : [],
     },
   ];
   return sections.filter((section) => section.followUps.length > 0);
 }
 
-const STATUS_LABELS: Record<FollowUpStatus, string> = {
-  open: msg("Open", { $context: "follow-up status" }),
+const STATUS_LABELS: Record<FollowUpStatus, string | Msg> = {
+  open: msg({ context: "follow-up status" })`Open`,
   picked_up: msg("Picked up"),
-  done: msg("Done", { $context: "follow-up status" }),
-  dropped: msg("Dropped", { $context: "follow-up status" }),
-  merged: msg("Merged", { $context: "follow-up status" }),
+  done: msg({ context: "follow-up status" })`Done`,
+  dropped: msg({ context: "follow-up status" })`Dropped`,
+  merged: msg({ context: "follow-up status" })`Merged`,
 };
 
-// When a follow-up closed, as "Done 2h ago"; `{time}` is a relative time label.
-const CLOSED_AT_LABELS: Partial<Record<FollowUpStatus, string>> = {
-  done: msg("Done {time}"),
-  dropped: msg("Dropped {time}"),
-  merged: msg("Merged {time}"),
+// When a follow-up closed, as "Done 2h ago"; `time` is a relative time label.
+const CLOSED_AT_LABELS: Partial<Record<FollowUpStatus, (time: string) => string | Msg>> = {
+  done: (time) => msg`Done ${{ time }}`,
+  dropped: (time) => msg`Dropped ${{ time }}`,
+  merged: (time) => msg`Merged ${{ time }}`,
 };
 
 export function followUpStatusLabel(status: FollowUpStatus, resolve: MessageResolver = m): string {
@@ -71,19 +71,17 @@ export function followUpWhenLabel(
     const closedAt = CLOSED_AT_LABELS[followUp.status];
     return followUp.closedAt === null || closedAt === undefined
       ? resolve(STATUS_LABELS[followUp.status])
-      : resolve(closedAt, { time: formatRelativeTimeLabel(followUp.closedAt, nowMs, resolve) });
+      : resolve(closedAt(formatRelativeTimeLabel(followUp.closedAt, nowMs, resolve)));
   }
   if (followUp.status === "picked_up") return resolve(STATUS_LABELS.picked_up);
   if (followUp.returnedAt !== null) {
     return resolve(
-      msg("Back {time}", { time: formatRelativeTimeLabel(followUp.returnedAt, nowMs, resolve) }),
+      msg`Back ${{ time: formatRelativeTimeLabel(followUp.returnedAt, nowMs, resolve) }}`,
     );
   }
   if (followUp.dueAt !== null) {
     return resolve(
-      msg("Due {time}", {
-        time: formatUpcomingTimestamp(followUp.dueAt, timestampFormat, nowMs, undefined, resolve),
-      }),
+      msg`Due ${{ time: formatUpcomingTimestamp(followUp.dueAt, timestampFormat, nowMs, undefined, resolve) }}`,
     );
   }
   return followUp.condition;

@@ -230,10 +230,7 @@ export async function deliverDurableComposerCommand(
     throw new CommandOutboxDeliveryError({
       classification: "permanent",
       message: m(
-        msg(
-          "The thread started on another machine, where ''{name}'' was never uploaded. Attach it again.",
-          { name: stranded },
-        ),
+        msg`The thread started on another machine, where '${{ name: stranded }}' was never uploaded. Attach it again.`,
       ),
     });
   }
@@ -341,10 +338,10 @@ export async function deliverDurableComposerCommand(
       toastManager.add({
         type: "info",
         title: placed
-          ? m(msg("Started on {machine}", { machine: placed.label }))
+          ? m(msg`Started on ${{ machine: placed.label }}`)
           : m(msg("Started on another machine")),
         description: placed
-          ? m(msg("Reconnect to {machine} to open it.", { machine: placed.label }))
+          ? m(msg`Reconnect to ${{ machine: placed.label }} to open it.`)
           : m(msg("Add that machine in Settings → Environments to open it.")),
       });
     }

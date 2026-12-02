@@ -65,7 +65,9 @@ it.layer(services, { excludeTestServices: true })("terminal startup deadlines", 
           if (!args?.includes(configured) && !args?.includes(preferred)) {
             return real.execFile(file, args, options, callback);
           }
-          const child = real.execFile(file, ["-c", "exec /bin/sleep 60"], options, callback);
+          // NixOS has no /bin/sleep (patches/nixos-ci-portability.md); Node itself stalls as long.
+          const stall = `exec "${process.execPath}" -e "setTimeout(() => {}, 60000)"`;
+          const child = real.execFile(file, ["-c", stall], options, callback);
           stalled.push(child);
           if (stalled.length === 2) Deferred.doneUnsafe(first, Effect.void);
           if (stalled.length === 4) Deferred.doneUnsafe(second, Effect.void);

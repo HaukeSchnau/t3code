@@ -135,11 +135,11 @@ function commandBlocker(environment: {
   if (!environment.supported)
     return name === undefined
       ? m(msg("This environment runs a T3 server without spoken commands. Update it to use them."))
-      : m(msg("{name} runs a T3 server without spoken commands. Update it to use them.", { name }));
+      : m(msg`${{ name }} runs a T3 server without spoken commands. Update it to use them.`);
   if (!environment.reachable)
     return name === undefined
       ? m(msg("This environment isn't available for transcript cleanup right now."))
-      : m(msg("{name} isn't available for transcript cleanup right now.", { name }));
+      : m(msg`${{ name }} isn't available for transcript cleanup right now.`);
   return null;
 }
 

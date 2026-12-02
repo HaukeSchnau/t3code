@@ -55,19 +55,19 @@ export function PlacementWaitCard({
   return (
     <View className="mx-3 mb-2 gap-1 rounded-xl border border-border bg-screen p-3">
       <Text className="text-sm font-t3-medium text-foreground">
-        {gt("Waiting for room on {machine}", { machine: placement.label })}
+        {gt`Waiting for room on ${{ machine: placement.label }}`}
       </Text>
       <Text className="text-sm text-foreground-muted">{placement.reason}</Text>
       {/* The margins cancel the 44pt touch height so the actions sit 8pt under the text. */}
       {canOperate ? (
         <View className="-mb-3 -mt-2 flex-row flex-wrap gap-x-4">
           <WaitAction
-            label={gt("Start anyway")}
+            label={gt`Start anyway`}
             disabled={pending}
             onPress={() => void run("start")}
           />
           <WaitAction
-            label={gt("Cancel", { $context: "verb, stops a thread waiting for room" })}
+            label={gt({ context: "verb, stops a thread waiting for room" })`Cancel`}
             disabled={pending}
             onPress={() => void run("cancel")}
           />

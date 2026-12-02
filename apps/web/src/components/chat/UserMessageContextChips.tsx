@@ -345,8 +345,8 @@ const userMessageContextPresentationRegistry = createContextPresentationRegistry
           <ContextChipShell
             kind="html-render"
             icon={<MousePointerClickIcon />}
-            label={context.m(msg("From {title}", { title: record.title }))}
-            aria-label={context.m(msg("Page, From {title}", { title: record.title }))}
+            label={context.m(msg`From ${{ title: record.title }}`)}
+            aria-label={context.m(msg`Page, From ${{ title: record.title }}`)}
             data-markdown-copy={context.copyMarkdown}
             tooltip={context.m(msg("The page sent this when you clicked in it"))}
           />

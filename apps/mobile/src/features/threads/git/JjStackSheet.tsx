@@ -51,8 +51,8 @@ export function JjStackSheet(props: JjStackSheetProps) {
     () => jjStackViewFromStatus(status.data, props.route.params.threadId),
     [props.route.params.threadId, status.data],
   );
-  const title = view ? jjBreadcrumb(view) : gt("Stack", { $context: "jj stack of changes" });
-  const subtitle = view ? jjPushState(view, messages) : gt("Loading stack…");
+  const title = view ? jjBreadcrumb(view) : gt({ context: "jj stack of changes" })`Stack`;
+  const subtitle = view ? jjPushState(view, messages) : gt`Loading stack…`;
   const pushTarget = view?.pushTarget ?? null;
   const canCommit = !busy && view?.workingCopy != null && !view.workingCopy.empty;
 
@@ -113,17 +113,17 @@ export function JjStackSheet(props: JjStackSheetProps) {
         </Text>
         <TextInput
           multiline
-          accessibilityLabel={gt("Commit message")}
+          accessibilityLabel={gt`Commit message`}
           value={commitMessage}
           onChangeText={setCommitMessage}
-          placeholder={gt("Leave empty to auto-generate")}
+          placeholder={gt`Leave empty to auto-generate`}
           textAlignVertical="top"
           className="min-h-[96px] px-4 py-3.5 android:rounded-xl android:bg-sheet-solid ios:rounded-[20px]"
         />
         <View className="flex-row">
           <SheetActionButton
             icon="checkmark.circle"
-            label={gt("Commit", { $context: "verb, git action" })}
+            label={gt({ context: "verb, git action" })`Commit`}
             tone="primary"
             disabled={!canCommit}
             onPress={commit}
@@ -135,7 +135,7 @@ export function JjStackSheet(props: JjStackSheetProps) {
         <View className="ios:flex-1">
           <SheetActionButton
             icon="arrow.up.circle"
-            label={gt("Push", { $context: "verb, git action" })}
+            label={gt({ context: "verb, git action" })`Push`}
             disabled={busy || pushTarget === null}
             onPress={() => push(false)}
           />
@@ -143,7 +143,7 @@ export function JjStackSheet(props: JjStackSheetProps) {
         <View className="ios:flex-1">
           <SheetActionButton
             icon="arrow.up.right.circle"
-            label={gt("Push & create PR")}
+            label={gt`Push & create PR`}
             disabled={busy || pushTarget === null}
             onPress={() => push(true)}
           />
@@ -160,7 +160,7 @@ export function JjStackSheet(props: JjStackSheetProps) {
         hideBottomBorder
         onClose={() => navigation.goBack()}
         refresh={{
-          accessibilityLabel: gt("Refresh stack"),
+          accessibilityLabel: gt`Refresh stack`,
           disabled: busy || isPullRefreshing,
           onPress: () => void handlePullRefresh(),
         }}
@@ -204,7 +204,7 @@ function JjStackRowView(props: { readonly row: JjStackRow }) {
           ) : null}
           {row.conflict ? (
             <Text className="text-2xs font-t3-bold text-warning-foreground">
-              {gt("Conflict", { $context: "jj change has a conflict" })}
+              {gt({ context: "jj change has a conflict" })`Conflict`}
             </Text>
           ) : null}
         </View>

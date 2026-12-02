@@ -76,10 +76,10 @@ export class CheckpointStore extends Context.Service<
     /** Check whether cwd is inside a repository whose VCS driver can checkpoint it. */
     readonly isCheckpointable: (cwd: string) => Effect.Effect<boolean, CheckpointStoreError>;
 
-    /** The range from `previousCheckpointRef`, or null when there is none to compare with. */
+    /** The driver's range from `previousCheckpointRef`; see `VcsCheckpointOps.captureCheckpoint`. */
     readonly captureCheckpoint: (
       input: CaptureCheckpointInput,
-    ) => Effect.Effect<VcsCheckpointRange | null, CheckpointStoreError>;
+    ) => Effect.Effect<VcsCheckpointRange | null | undefined, CheckpointStoreError>;
 
     /**
      * HEAD's commit when the folder matches it exactly: nothing staged, modified or untracked.

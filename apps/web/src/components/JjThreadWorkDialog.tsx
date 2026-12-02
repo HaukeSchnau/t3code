@@ -95,7 +95,7 @@ export function JjThreadWorkDialogPopup(props: {
                           {change.changeId.slice(0, 8)}
                         </code>
                         <span className="min-w-0 flex-1 truncate text-sm">
-                          {change.description || gt("(no description)")}
+                          {change.description || gt`(no description)`}
                         </span>
                         {formatJjTurns(change.turns) ? (
                           <Badge variant="secondary" size="sm">

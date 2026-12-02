@@ -15,6 +15,11 @@ runs the packaged app inside `sandbox-exec`: macOS refuses setuid binaries such 
 with a thrown EPERM, which crashed the app's server at startup. `processRunner.test.ts` covers it
 with an oversized argument, which throws E2BIG on Linux and macOS.
 
+On Linux, upstream's `NonBlockingSpawner` finds the executable itself and dies with Node's
+`ENOTDIR` defect before the native spawner runs, which `policy/managedLimits.ts` reads as a missing
+CLI. Its test therefore expects that defect wherever the patched native spawner reports a spawn
+`BadResource`.
+
 Remove the fork's hunk when Effect's Node spawner turns synchronous spawn errors into failures. When
 upstream re-makes its patch for a new Effect version, re-make the combined file: `pnpm patch
 @effect/platform-node-shared@<version>` applies upstream's patch, then add the try/catch and run

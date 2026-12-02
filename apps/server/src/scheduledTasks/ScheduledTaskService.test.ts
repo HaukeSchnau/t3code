@@ -1289,7 +1289,7 @@ it.effect("a run interrupted right after it reserves the task does not block the
 );
 
 it.effect(
-  "a non-Git project's worktree task runs at the root unless it selects tracked repositories",
+  "a non-Git project's worktree task keeps its strategy, which launch gives a managed workspace",
   () =>
     Effect.gen(function* () {
       const strategies = yield* Ref.make<Array<unknown>>([]);
@@ -1331,7 +1331,12 @@ it.effect(
         const service = yield* ScheduledTaskService.ScheduledTaskService;
         yield* service.runNow({ id: ScheduledTaskId.make("task:legacy") });
         yield* service.runNow({ id: ScheduledTaskId.make("task:tracked") });
-        assert.deepEqual(yield* Ref.get(strategies), [{ type: "root" }, tracked]);
+        // Upstream runs the first at the root; the fork launches it in a managed workspace
+        // (patches/workspaces.md), so only Scratch falls back to the root.
+        assert.deepEqual(yield* Ref.get(strategies), [
+          { type: "worktree", baseRef: "main", startFromOrigin: true },
+          tracked,
+        ]);
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );

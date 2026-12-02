@@ -67,11 +67,11 @@ export function newTaskPlacementLabel(
   resolve: MessageResolver = m,
 ): string {
   if (placement.staysHere) {
-    return resolve(msg("Auto → {machine} (stays here)", { machine: sourceLabel }));
+    return resolve(msg`Auto → ${{ machine: sourceLabel }} (stays here)`);
   }
   const preview = placement.preview;
-  if (preview === null) return resolve(msg("Auto", { $context: "automatic machine choice" }));
+  if (preview === null) return resolve(msg({ context: "automatic machine choice" })`Auto`);
   return preview.wait
-    ? resolve(msg("Auto → {machine} (waits for room)", { machine: preview.label }))
-    : resolve(msg("Auto → {machine}", { machine: preview.label }));
+    ? resolve(msg`Auto → ${{ machine: preview.label }} (waits for room)`)
+    : resolve(msg`Auto → ${{ machine: preview.label }}`);
 }

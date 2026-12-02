@@ -9,7 +9,7 @@ import {
   FolderGitIcon,
   FolderIcon,
 } from "lucide-react";
-import { T, useGT } from "gt-react";
+import { T, useGT, plural, part } from "gt-react";
 import { memo, type ReactNode, useState } from "react";
 
 import { useArchivedThreadSnapshots } from "../lib/archivedThreadsState";
@@ -102,14 +102,14 @@ export const ManagedWorkspaceSelector = memo(function ManagedWorkspaceSelector(
 
   const isNew = props.effectiveEnvMode === "worktree" && props.activeWorktreePath === null;
   const label = props.forceNewWorktree
-    ? gt("New workspace per model")
+    ? gt`New workspace per model`
     : props.activeWorktreePath
       ? workspaceLabel(props.activeWorktreePath)
       : isNew
         ? isolatedChoice
-          ? gt("New isolated workspace")
-          : gt("New workspace")
-        : gt("Project checkout");
+          ? gt`New isolated workspace`
+          : gt`New workspace`
+        : gt`Project checkout`;
   const Icon = props.activeWorktreePath
     ? FolderGitIcon
     : isNew
@@ -144,7 +144,7 @@ export const ManagedWorkspaceSelector = memo(function ManagedWorkspaceSelector(
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
         render={<ComposerControl size="xs" />}
-        aria-label={gt("Workspace")}
+        aria-label={gt`Workspace`}
         className="min-w-0 shrink"
         data-composer-shortcut="composer.workspace"
         data-composer-context-control
@@ -164,23 +164,23 @@ export const ManagedWorkspaceSelector = memo(function ManagedWorkspaceSelector(
         </div>
         <Row
           icon={<FolderGit2Icon className="size-4 shrink-0" />}
-          title={gt("New workspace")}
-          detail={gt("A separate copy for this task")}
+          title={gt`New workspace`}
+          detail={gt`A separate copy for this task`}
           selected={isNew && !isolatedChoice}
           onSelect={() => choose(() => props.onEnvModeChange("worktree"))}
         />
         {props.isolated ? (
           <Row
             icon={<FlaskConicalIcon className="size-4 shrink-0" />}
-            title={gt("New isolated workspace")}
-            detail={gt("A clean room that can't see your other projects")}
+            title={gt`New isolated workspace`}
+            detail={gt`A clean room that can't see your other projects`}
             selected={isNew && isolatedChoice}
             onSelect={() => choose(() => props.onEnvModeChange("worktree"), true)}
           />
         ) : null}
         <Row
           icon={<FolderIcon className="size-4 shrink-0" />}
-          title={gt("Project checkout")}
+          title={gt`Project checkout`}
           selected={!isNew && props.activeWorktreePath === null}
           onSelect={() =>
             choose(() =>
@@ -193,8 +193,8 @@ export const ManagedWorkspaceSelector = memo(function ManagedWorkspaceSelector(
         {props.onSelectWorkspace !== undefined ? (
           <>
             <Input
-              aria-label={gt("Find workspace")}
-              placeholder={gt("Find workspace…")}
+              aria-label={gt`Find workspace`}
+              placeholder={gt`Find workspace…`}
               size="compact"
               type="search"
               className="my-1.5"
@@ -207,13 +207,11 @@ export const ManagedWorkspaceSelector = memo(function ManagedWorkspaceSelector(
                   key={workspace.key}
                   title={workspace.label}
                   detail={[
-                    gt("{count, plural, one {{count} thread} other {{count} threads}}", {
-                      count: workspace.threadCount,
-                    }),
+                    gt`${plural({ count: workspace.threadCount }, { one: part`${{ count: workspace.threadCount }} thread`, other: part`${{ count: workspace.threadCount }} threads` })}`,
                     ...(workspace.runningCount > 0
-                      ? [gt("{count} running", { count: workspace.runningCount })]
+                      ? [gt`${{ count: workspace.runningCount }} running`]
                       : workspace.settled
-                        ? [gt("Settled", { $context: "workspace whose threads are all settled" })]
+                        ? [gt({ context: "workspace whose threads are all settled" })`Settled`]
                         : []),
                   ].join(" · ")}
                   selected={props.activeWorktreePath === workspace.path}
@@ -233,7 +231,7 @@ export const ManagedWorkspaceSelector = memo(function ManagedWorkspaceSelector(
                 </p>
               ) : workspaces.length === 0 ? (
                 <p className="px-2 py-1.5 text-muted-foreground text-xs">
-                  {archive.error ?? gt("No matching workspaces.")}
+                  {archive.error ?? gt`No matching workspaces.`}
                 </p>
               ) : null}
             </div>
@@ -250,7 +248,7 @@ export const ManagedWorkspaceSelector = memo(function ManagedWorkspaceSelector(
             </summary>
             <div className="py-2">
               <RadioGroup
-                aria-label={gt("Agent setup")}
+                aria-label={gt`Agent setup`}
                 value={profile}
                 onValueChange={(value) => setProfile(value === "minimal" ? "minimal" : "familiar")}
               >
@@ -259,12 +257,12 @@ export const ManagedWorkspaceSelector = memo(function ManagedWorkspaceSelector(
                     <Radio value={value} className="mt-0.5" />
                     <span>
                       {value === "familiar"
-                        ? gt("Familiar", { $context: "clean room agent setup" })
-                        : gt("Minimal", { $context: "clean room agent setup" })}
+                        ? gt({ context: "clean room agent setup" })`Familiar`
+                        : gt({ context: "clean room agent setup" })`Minimal`}
                       <span className="block text-muted-foreground">
                         {value === "familiar"
-                          ? gt("Keeps your global instructions and skills")
-                          : gt("Starts with the project's own instructions and tools")}
+                          ? gt`Keeps your global instructions and skills`
+                          : gt`Starts with the project's own instructions and tools`}
                       </span>
                     </span>
                   </label>

@@ -271,6 +271,8 @@ export const makeVcsDriverShape = Effect.fn("makeJjVcsDriverShape")(function* ()
       const marker = yield* requireRoot(operation, input.cwd);
       const commit = yield* snapshotWorkingCopy(jj, marker.root, operation);
       yield* recordCheckpoint(operation, input.cwd, marker.root, input.checkpointRef, commit);
+      // jj leaves the range to the caller, which then reads both checkpoints by ref.
+      return undefined;
     }),
 
     // After a snapshot `@` holds the folder, which matches its parents exactly when `@` is empty.
@@ -301,6 +303,17 @@ export const makeVcsDriverShape = Effect.fn("makeJjVcsDriverShape")(function* ()
     hasCheckpointRef: Effect.fn("JjVcsDriver.checkpoints.hasCheckpointRef")(function* (input) {
       const marker = yield* requireRoot("JjVcsDriver.checkpoints.hasCheckpointRef", input.cwd);
       return (yield* resolveCheckpoint(marker.root, input.checkpointRef)) !== null;
+    }),
+
+    copyCheckpointRef: Effect.fn("JjVcsDriver.checkpoints.copyCheckpointRef")(function* (input) {
+      const operation = "JjVcsDriver.checkpoints.copyCheckpointRef";
+      const marker = yield* requireRoot(operation, input.cwd);
+      const commit = yield* resolveCheckpoint(marker.root, input.fromCheckpointRef);
+      if (commit === null) return false;
+      if ((yield* resolveCheckpoint(marker.root, input.toCheckpointRef)) === null) {
+        yield* recordCheckpoint(operation, input.cwd, marker.root, input.toCheckpointRef, commit);
+      }
+      return true;
     }),
 
     restoreCheckpoint: Effect.fn("JjVcsDriver.checkpoints.restoreCheckpoint")(function* (input) {

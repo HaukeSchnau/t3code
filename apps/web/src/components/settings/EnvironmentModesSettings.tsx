@@ -18,8 +18,8 @@ import { FoldedSettingsSection } from "./FoldedSettingsSection";
 import { useSearchableSetting } from "./settingsSearch";
 
 const SUGGESTED_NAMES = [
-  msg("Work", { $context: "default name of an environment mode" }),
-  msg("Personal", { $context: "default name of an environment mode" }),
+  msg({ context: "default name of an environment mode" })`Work`,
+  msg({ context: "default name of an environment mode" })`Personal`,
 ];
 
 export function EnvironmentModesSettings({
@@ -56,7 +56,7 @@ export function EnvironmentModesSettings({
       title={title}
       summary={
         modes.length === 0
-          ? gt("None", { $context: "no environment modes" })
+          ? gt({ context: "no environment modes" })`None`
           : modes.map((mode) => mode.name).join(", ")
       }
     >
@@ -82,7 +82,7 @@ export function EnvironmentModesSettings({
               size="sm"
               className="w-48"
               defaultValue={mode.name}
-              aria-label={gt("Mode name")}
+              aria-label={gt`Mode name`}
               onBlur={(event) => {
                 const name = event.currentTarget.value.trim();
                 if (name.length === 0) event.currentTarget.value = mode.name;
@@ -95,7 +95,7 @@ export function EnvironmentModesSettings({
             <Button
               size="icon-xs"
               variant="ghost-destructive"
-              aria-label={gt("Remove {name}", { name: mode.name })}
+              aria-label={gt`Remove ${{ name: mode.name }}`}
               onClick={() =>
                 save((current) => current.filter((candidate) => candidate.id !== mode.id))
               }
@@ -135,8 +135,7 @@ export function EnvironmentModesSettings({
               {
                 id: randomUUID(),
                 name: messages(
-                  SUGGESTED_NAMES[current.length] ??
-                    msg("Mode {number}", { number: current.length + 1 }),
+                  SUGGESTED_NAMES[current.length] ?? msg`Mode ${{ number: current.length + 1 }}`,
                 ),
                 environmentIds: [],
               },

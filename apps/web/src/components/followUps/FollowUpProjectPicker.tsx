@@ -110,8 +110,8 @@ export function FollowUpProjectPicker(props: {
       </ComboboxTrigger>
       <ComboboxPopup align="start" className="w-72 overflow-hidden">
         <ComboboxSearchInput
-          aria-label={gt("Search projects")}
-          placeholder={gt("Start it in which project?")}
+          aria-label={gt`Search projects`}
+          placeholder={gt`Start it in which project?`}
           value={query}
           onChange={(event) => setQuery(event.target.value)}
         />

@@ -21,7 +21,7 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { msg, useGT, useMessages } from "gt-react-native";
+import { msg, useGT, useMessages, plural, part, type Msg } from "gt-react-native";
 import { useState, type ReactNode } from "react";
 import { ScrollView, View } from "react-native";
 
@@ -45,11 +45,11 @@ import { failureMessage, useStartFollowUpThread } from "./useStartFollowUpThread
 
 const SNOOZE_DAYS = 30;
 
-const AGE_LABELS: Readonly<Record<FollowUpAgeBucket, string>> = {
-  week: msg("This week", { $context: "follow-ups younger than a week" }),
-  month: msg("This month", { $context: "follow-ups between a week and a month old" }),
+const AGE_LABELS: Readonly<Record<FollowUpAgeBucket, string | Msg>> = {
+  week: msg({ context: "follow-ups younger than a week" })`This week`,
+  month: msg({ context: "follow-ups between a week and a month old" })`This month`,
   quarter: msg("1 to 3 months"),
-  older: msg("Older", { $context: "follow-ups older than three months" }),
+  older: msg({ context: "follow-ups older than three months" })`Older`,
 };
 
 // Older waits read warmer.
@@ -78,7 +78,7 @@ function Card(props: { readonly children: ReactNode }) {
   );
 }
 
-function priorityLine(priority: FollowUpPriority | null, resolve: (text: string) => string) {
+function priorityLine(priority: FollowUpPriority | null, resolve: (text: string | Msg) => string) {
   return priority === "urgent" || priority === "high"
     ? resolve(FOLLOW_UP_PRIORITY_LABELS[priority])
     : null;
@@ -103,23 +103,18 @@ export function FollowUpFlowCard(props: {
     <Card>
       <View className="flex-row items-baseline justify-between gap-2">
         <Text textRole="headline" className="font-t3-bold text-foreground">
-          {gt("{count} open", { count: props.open })}
+          {gt`${{ count: props.open }} open`}
         </Text>
         {current !== undefined ? (
           <Text textRole="caption" className="text-foreground-muted">
-            {gt("This week {written} written, {closed} closed", {
-              written: current.written,
-              closed: current.done + current.dropped,
-            })}
+            {gt`This week ${{ written: current.written }} written, ${{ closed: current.done + current.dropped }} closed`}
           </Text>
         ) : null}
       </View>
       {props.flow.length > 0 ? (
         <View
           accessible
-          accessibilityLabel={gt("Written and closed per week over the last {weeks} weeks", {
-            weeks: props.flow.length,
-          })}
+          accessibilityLabel={gt`Written and closed per week over the last ${{ weeks: props.flow.length }} weeks`}
           className="h-12 flex-row items-end gap-1"
         >
           {props.flow.map((week) => (
@@ -146,17 +141,17 @@ export function FollowUpFlowCard(props: {
         </View>
       ) : null}
       <View className="flex-row flex-wrap gap-x-3 gap-y-1">
-        <Legend className="bg-foreground-muted" label={gt("Written")} />
+        <Legend className="bg-foreground-muted" label={gt`Written`} />
         <Legend
           className="bg-adaptive-emerald-600-400"
-          label={gt("Done", { $context: "follow-up status" })}
+          label={gt({ context: "follow-up status" })`Done`}
         />
-        <Legend className="bg-border" label={gt("Dropped", { $context: "follow-up status" })} />
+        <Legend className="bg-border" label={gt({ context: "follow-up status" })`Dropped`} />
       </View>
       {waited > 0 ? (
         <View className="gap-1.5">
           <Text textRole="caption" className="text-foreground-muted">
-            {gt("How long the open ones have waited")}
+            {gt`How long the open ones have waited`}
           </Text>
           <View className="h-1.5 flex-row gap-px overflow-hidden rounded-full">
             {props.ages.map((age, index) =>
@@ -213,10 +208,7 @@ export function FollowUpMapCard(props: {
         size="small"
         selected={selected}
         label={count > 0 ? `${node.label} ${count}` : node.label}
-        accessibilityLabel={gt(
-          "{count, plural, one {{node}, {count} follow-up} other {{node}, {count} follow-ups}}",
-          { node: node.label, count },
-        )}
+        accessibilityLabel={gt`${plural({ count }, { one: part`${{ node: node.label }}, ${{ count }} follow-up`, other: part`${{ node: node.label }}, ${{ count }} follow-ups` })}`}
         onPress={() => props.onSelect(selected ? null : node.id)}
       />
     );
@@ -225,7 +217,7 @@ export function FollowUpMapCard(props: {
     ...layout.columns.map((column) => ({
       key: column.host === null ? "column:elsewhere" : `host:${column.host.id}`,
       head: column.host,
-      title: column.host === null ? gt("Elsewhere") : null,
+      title: column.host === null ? gt`Elsewhere` : null,
       nodes: column.nodes,
     })),
     ...(layout.externals.length > 0
@@ -233,7 +225,7 @@ export function FollowUpMapCard(props: {
           {
             key: "column:outside",
             head: null,
-            title: gt("Outside services"),
+            title: gt`Outside services`,
             nodes: layout.externals,
           },
         ]
@@ -343,23 +335,17 @@ function Context(props: { readonly context: BoardContext; readonly followUp: Fol
   );
   const lines = [
     followUp.origin !== null
-      ? gt("From {thread}, {date}", {
-          thread: followUp.origin.threadTitle ?? gt("a thread"),
-          date: formatFollowUpDate(followUp.createdAt),
-        })
+      ? gt`From ${{ thread: followUp.origin.threadTitle ?? gt`a thread` }}, ${{ date: formatFollowUpDate(followUp.createdAt) }}`
       : null,
     followUp.sightings.length > 0
-      ? gt("Seen again {count} times, last {date}", {
-          count: followUp.sightings.length,
-          date: formatFollowUpDate(followUp.sightings.at(-1)!.at),
-        })
+      ? gt`Seen again ${{ count: followUp.sightings.length }} times, last ${{ date: formatFollowUpDate(followUp.sightings.at(-1)!.at) }}`
       : null,
-    parent.length > 0 ? gt("Part of {title}", { title: parent[0]!.title }) : null,
+    parent.length > 0 ? gt`Part of ${{ title: parent[0]!.title }}` : null,
     waitsOn.length > 0
-      ? gt("Waits on {titles}", { titles: waitsOn.map((item) => item.title).join(", ") })
+      ? gt`Waits on ${{ titles: waitsOn.map((item) => item.title).join(", ") }}`
       : null,
     unblocks.length > 0
-      ? gt("Unblocks {titles}", { titles: unblocks.map((item) => item.title).join(", ") })
+      ? gt`Unblocks ${{ titles: unblocks.map((item) => item.title).join(", ") }}`
       : null,
   ].filter((line): line is string => line !== null);
   return (
@@ -424,11 +410,11 @@ export function NeedsYouCard(props: {
   const originProject = useOriginProject(followUp);
   const answer = (project: EnvironmentProject) =>
     Dialog.prompt({
-      title: gt("Your answer"),
+      title: gt`Your answer`,
       message: followUp.next ?? followUp.title,
-      placeholder: gt("Your answer"),
+      placeholder: gt`Your answer`,
       initialValue: "",
-      confirmText: gt("Start a thread"),
+      confirmText: gt`Start a thread`,
       onConfirm: (text) => {
         if (text.trim() !== "") start(project, { answer: text });
       },
@@ -460,7 +446,7 @@ export function NeedsYouCard(props: {
       {followUp.next !== null ? (
         <View className="gap-0.5 rounded-2xl bg-subtle px-3 py-2">
           <Text textRole="caption" className="text-foreground-muted">
-            {gt("Your call")}
+            {gt`Your call`}
           </Text>
           <Text textRole="body" className="text-foreground">
             {followUp.next}
@@ -475,17 +461,17 @@ export function NeedsYouCard(props: {
           preferredEnvironmentId={followUp.origin?.environmentId ?? null}
           disabled={!canSave || saving}
           starting={starting}
-          label={gt("Answer", { $context: "button that answers a follow-up's question" })}
+          label={gt({ context: "button that answers a follow-up's question" })`Answer`}
           icon="bubble.left"
           onStart={answer}
         />
         <Button
-          label={gt("Snooze 30 days")}
+          label={gt`Snooze 30 days`}
           icon="clock"
           size="compact"
           disabled={!canSave || saving || starting}
           onPress={() =>
-            void save(gt("Could not snooze it"), {
+            void save(gt`Could not snooze it`, {
               dueAt: new Date(Date.now() + SNOOZE_DAYS * 86_400_000).toISOString(),
             })
           }
@@ -493,11 +479,8 @@ export function NeedsYouCard(props: {
         <Button
           label={
             openParts > 0
-              ? gt(
-                  "{count, plural, one {Drop with {count} open part} other {Drop with {count} open parts}}",
-                  { count: openParts },
-                )
-              : gt("Drop", { $context: "button that drops a follow-up" })
+              ? gt`${plural({ count: openParts }, { one: part`Drop with ${{ count: openParts }} open part`, other: part`Drop with ${{ count: openParts }} open parts` })}`
+              : gt({ context: "button that drops a follow-up" })`Drop`
           }
           icon="xmark"
           tone="danger"
@@ -505,12 +488,12 @@ export function NeedsYouCard(props: {
           disabled={!canSave || saving || starting}
           onPress={() =>
             Dialog.confirm({
-              title: gt("Drop this follow-up?"),
+              title: gt`Drop this follow-up?`,
               message: followUp.title,
-              confirmText: gt("Drop", { $context: "button that drops a follow-up" }),
+              confirmText: gt({ context: "button that drops a follow-up" })`Drop`,
               destructive: true,
               onConfirm: () =>
-                void save(gt("Could not drop it"), {
+                void save(gt`Could not drop it`, {
                   status: "dropped",
                   ...(openParts > 0 ? { cascade: true } : {}),
                 }),
@@ -565,18 +548,8 @@ export function GroupCard(props: {
       <View className="gap-1">
         <Text textRole="footnote" className="text-foreground-muted">
           {group.unblocks > 0
-            ? gt(
-                "{total, plural, one {{done} of {total} part done, unblocks {count} more} other {{done} of {total} parts done, unblocks {count} more}}",
-                {
-                  done: group.done,
-                  total: group.total,
-                  count: group.unblocks,
-                },
-              )
-            : gt(
-                "{total, plural, one {{done} of {total} part done} other {{done} of {total} parts done}}",
-                { done: group.done, total: group.total },
-              )}
+            ? gt`${plural({ total: group.total }, { one: part`${{ done: group.done }} of ${{ total: group.total }} part done, unblocks ${{ count: group.unblocks }} more`, other: part`${{ done: group.done }} of ${{ total: group.total }} parts done, unblocks ${{ count: group.unblocks }} more` })}`
+            : gt`${plural({ total: group.total }, { one: part`${{ done: group.done }} of ${{ total: group.total }} part done`, other: part`${{ done: group.done }} of ${{ total: group.total }} parts done` })}`}
         </Text>
         <View className="h-1.5 overflow-hidden rounded-full bg-border">
           <View
@@ -631,16 +604,10 @@ export function FollowUpRow(props: {
       detail={[
         priority,
         hasOpenParts(followUp)
-          ? gt(
-              "{total, plural, one {{done} of {total} part done} other {{done} of {total} parts done}}",
-              {
-                done: followUp.childCounts.total - followUp.childCounts.open,
-                total: followUp.childCounts.total,
-              },
-            )
+          ? gt`${plural({ total: followUp.childCounts.total }, { one: part`${{ done: followUp.childCounts.total - followUp.childCounts.open }} of ${{ total: followUp.childCounts.total }} part done`, other: part`${{ done: followUp.childCounts.total - followUp.childCounts.open }} of ${{ total: followUp.childCounts.total }} parts done` })}`
           : null,
         waitsOn.length > 0
-          ? gt("Waits on {titles}", { titles: waitsOn.map((item) => item.title).join(", ") })
+          ? gt`Waits on ${{ titles: waitsOn.map((item) => item.title).join(", ") }}`
           : null,
         followUpRowDescription(followUp, messages),
       ]

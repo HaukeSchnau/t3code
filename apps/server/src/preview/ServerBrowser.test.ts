@@ -3065,7 +3065,12 @@ it.effect("a page's file picker goes to the controller and takes its uploaded fi
 const realSelectPage = (html: string) =>
   Effect.gen(function* () {
     const chromiumBrowser = yield* Effect.acquireRelease(
-      Effect.promise(() => chromium.launch({ headless: true })),
+      Effect.promise(() =>
+        chromium.launch({
+          ...(testChromium ? { executablePath: testChromium } : {}),
+          headless: true,
+        }),
+      ),
       (launched) => Effect.promise(() => launched.close()),
     );
     const context = yield* Effect.promise(() => chromiumBrowser.newContext());

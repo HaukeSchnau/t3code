@@ -704,6 +704,7 @@ const layerDarwin = (memoryPressureLevel: Effect.Effect<number | null>) =>
         NativeTelemetryClient.layerTest({ memoryPressureLevel }),
         Layer.succeed(HostProcess.Platform, "darwin"),
         FileSystem.layerNoop({}),
+        Path.layer,
         layerConfig,
         // Under pressure a new process may never start, so sampling must not spawn one.
         Layer.succeed(

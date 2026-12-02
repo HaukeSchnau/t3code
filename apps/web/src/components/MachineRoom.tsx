@@ -8,10 +8,9 @@ export function MachineRoom({ candidate }: { candidate: PlacementCandidate | und
   if (memory === undefined) return null;
   return (
     <span className="shrink-0 text-muted-foreground tabular-nums">
-      {gt("{free} GiB free", {
-        free: (Math.max(0, memory.limitBytes - memory.usedBytes) / 1024 ** 3).toFixed(1),
-        $context: "memory a machine has left for agents",
-      })}
+      {gt({
+        context: "memory a machine has left for agents",
+      })`${{ free: (Math.max(0, memory.limitBytes - memory.usedBytes) / 1024 ** 3).toFixed(1) }} GiB free`}
     </span>
   );
 }

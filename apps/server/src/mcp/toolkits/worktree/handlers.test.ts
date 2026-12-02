@@ -41,6 +41,8 @@ import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
 import * as WorktreeMcpService from "../../WorktreeMcpService.ts";
 import * as WorktreeHandlers from "./handlers.ts";
 import { WorktreeToolkit } from "./tools.ts";
+import * as ManagedWorkspaces from "../../../workspace/ManagedWorkspaces.ts";
+import * as WorldHomeFiles from "../../../world/WorldHomeFiles.ts";
 
 const threadId = ThreadId.make("thread:handoff");
 
@@ -102,6 +104,18 @@ const handoffFrom = <A, E>(
     Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-handoff-" })),
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
+  // Upstream reads the task folder plan here; the fork routes that through ManagedWorkspaces.
+  const managedWorkspaces = Layer.unwrap(
+    Effect.gen(function* () {
+      const taskFolders = yield* TaskFolders.TaskFolders;
+      return Layer.mock(ManagedWorkspaces.ManagedWorkspaces)({
+        launchBackendFor: (input) =>
+          taskFolders
+            .plan({ projectId: input.projectId, repositories: input.repositories })
+            .pipe(Effect.map((taskPlan) => ({ backend: "git" as const, taskPlan }))),
+      });
+    }),
+  );
   const service = WorktreeMcpService.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -148,8 +162,10 @@ const handoffFrom = <A, E>(
           refreshStatus: () => Effect.die("unused"),
         }),
         ServerSettings.layerTest({}, managedPolicy),
+        Layer.mock(WorldHomeFiles.WorldHomeFiles)({}),
       ),
     ),
+    Layer.provide(managedWorkspaces),
     Layer.provideMerge(
       layerTaskFoldersWithGit(
         state,

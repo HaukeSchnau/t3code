@@ -1122,7 +1122,7 @@ describe("server browser net errors", () => {
 
 describe("server browser recording encoder", () => {
   it("keeps the chunks under the attachment limit when a recording outgrows it", async () => {
-    const browser = await chromium.launch({ headless: true });
+    const browser = await chromium.launch({ ...launchOptions, headless: true });
     try {
       const page = await browser.newPage();
       await page.evaluate(() => {

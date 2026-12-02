@@ -207,7 +207,13 @@ const web = {
 const testWeb = Vitest.files({
   ...web,
   name: "test-web",
-  tests: ["src/**/*.test.ts", "src/**/*.test.tsx"],
+  // Browser files belong to test-web-browser; naming only those leaves the config no unit project.
+  tests: [
+    "src/**/*.test.ts",
+    "src/**/*.test.tsx",
+    "!src/**/*.browser.test.ts",
+    "!src/**/*.browser.test.tsx",
+  ],
   shards: 2,
   args: ["--passWithNoTests", "--project", "unit*", ...workers],
 }).pipe(Step.timeout("20 minutes"));
@@ -269,14 +275,15 @@ const testShared = Vitest.files({
 /** Vite+ `--filter` arguments that select the packages in `dirs`. */
 const filters = (dirs: ReadonlyArray<string>) => dirs.flatMap((dir) => ["--filter", `./${dir}`]);
 
-/** One package per provider, per secret provider and per source-control host. */
+/** One package per provider, per secret provider, per source-control host and per issue tracker. */
 const integrationPackages = [
+  "packages/issue-tracker-jira",
+  "packages/issue-tracker-linear",
   "packages/provider-acp",
   "packages/provider-acp-registry",
   "packages/provider-core",
   "packages/provider-cursor",
   "packages/provider-fx",
-  "packages/provider-grok",
   "packages/provider-kiro",
   "packages/provider-muse",
   "packages/provider-opencode",
@@ -294,6 +301,7 @@ const integrationPackages = [
   "packages/source-control-gitcafe",
   "packages/source-control-github",
   "packages/source-control-gitlab",
+  "packages/source-control-tanstack-source",
   "packages/source-control-testing",
 ];
 

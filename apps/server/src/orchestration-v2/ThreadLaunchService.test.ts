@@ -1732,6 +1732,7 @@ it.effect("provisions a plain folder's task folder from the plan its routing rea
                   anchor: "/repo",
                   repositories: [{ name: "api", path: "/repo/api" }],
                   trackedRepositories: ["/repo/api"],
+                  laysOutFolder: false,
                 }
               : null,
           ),

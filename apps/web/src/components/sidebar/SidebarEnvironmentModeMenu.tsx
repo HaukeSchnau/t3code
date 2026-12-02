@@ -41,7 +41,7 @@ export function SidebarEnvironmentModeMenu() {
           render={
             <SidebarMenuButton
               size="sm"
-              aria-label={gt("Environment mode: {mode}", { mode: activeLabel })}
+              aria-label={gt`Environment mode: ${{ mode: activeLabel }}`}
             />
           }
         >

@@ -91,7 +91,7 @@ export function ThreadWorldPanel(props: {
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: gt("Could not keep {path} on the host", { path: worldHomePath(path) }),
+          title: gt`Could not keep ${{ path: worldHomePath(path) }} on the host`,
           description: thrownErrorMessage(error, m) ?? String(error),
         }),
       );
@@ -101,7 +101,7 @@ export function ThreadWorldPanel(props: {
   return (
     <ThreadDetailsSection
       headingId="thread-details-world-heading"
-      title={gt("World", { $context: "a thread's isolated set of repository checkouts" })}
+      title={gt({ context: "a thread's isolated set of repository checkouts" })`World`}
     >
       <ul className="m-0 flex list-none flex-col p-0">
         <Row
@@ -133,7 +133,7 @@ export function ThreadWorldPanel(props: {
               icon={<Icon aria-hidden className={THREAD_DETAILS_PANEL_ICON_CLASS} />}
               title={worldRepoName(repo)}
               detail={
-                work ?? (repo.checkedOut ? gt("Checked out, every remote has it") : gt("Read only"))
+                work ?? (repo.checkedOut ? gt`Checked out, every remote has it` : gt`Read only`)
               }
               warn={work !== null}
             />
@@ -143,7 +143,7 @@ export function ThreadWorldPanel(props: {
           <Row
             key={`${refusal.at}:${refusal.repo}`}
             icon={<BanIcon aria-hidden className={THREAD_DETAILS_PANEL_ICON_CLASS} />}
-            title={gt("Checkout refused")}
+            title={gt`Checkout refused`}
             detail={worldRefusalLabel(refusal, messages)}
             warn
           />
@@ -152,8 +152,8 @@ export function ThreadWorldPanel(props: {
           <>
             <Row
               icon={<HouseIcon aria-hidden className={THREAD_DETAILS_PANEL_ICON_CLASS} />}
-              title={gt("Home changes")}
-              detail={gt("Only this thread sees them until you keep them on the host")}
+              title={gt`Home changes`}
+              detail={gt`Only this thread sees them until you keep them on the host`}
             />
             {home.changes.map((change) => {
               const Icon = HOME_CHANGE_ICONS[change.kind];
@@ -172,16 +172,16 @@ export function ThreadWorldPanel(props: {
                             <ThreadDetailsControl
                               part="meta"
                               tone="primary"
-                              aria-label={gt("Keep {path} on the host", { path })}
+                              aria-label={gt`Keep ${{ path }} on the host`}
                               disabled={keepingPath !== null}
                               onClick={() => void keep(change.path)}
                             />
                           }
                         >
-                          {keepingPath === change.path ? gt("Keeping…") : gt("Keep on host")}
+                          {keepingPath === change.path ? gt`Keeping…` : gt`Keep on host`}
                         </TooltipTrigger>
                         <TooltipPopup side="left">
-                          {gt("Copy this thread's version into the host's home")}
+                          {gt`Copy this thread's version into the host's home`}
                         </TooltipPopup>
                       </Tooltip>
                     ) : null
@@ -191,7 +191,7 @@ export function ThreadWorldPanel(props: {
             })}
             {home.omitted > 0 ? (
               <li className="ps-9 pe-1 pb-1.5 text-2xs leading-4 text-muted-foreground">
-                {gt("and {count} more", { count: home.omitted })}
+                {gt`and ${{ count: home.omitted }} more`}
               </li>
             ) : null}
           </>

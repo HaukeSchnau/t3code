@@ -85,7 +85,7 @@ export function useStartFollowUpThread() {
         bootstrap: {
           createThread: {
             projectId: project.id,
-            title: followUp.title.trim() || m(msg("Follow-up", { $context: "noun" })),
+            title: followUp.title.trim() || m(msg({ context: "noun" })`Follow-up`),
             modelSelection,
             runtimeMode,
             interactionMode: DEFAULT_INTERACTION_MODE,

@@ -521,6 +521,7 @@ describe("derivePendingBackgroundWork kinds", () => {
           description: "Watching pull request #1",
           kind: "monitor",
           awaited: true,
+          startedAt: "2026-10-05T00:00:00.000Z",
         },
       ]);
       expect(backgroundWorkHoldsCompletion(tasks)).toBe(true);

@@ -416,7 +416,7 @@ export const layer: Layer.Layer<
       function* (input: CheckpointStore.CaptureCheckpointInput, baseline = false) {
         const capture = checkpointStore.captureCheckpoint(input);
         const bounded: Effect.Effect<
-          CheckpointStore.CheckpointRange | null,
+          CheckpointStore.CheckpointRange | null | undefined,
           CheckpointStoreError | Cause.TimeoutError
         > = baseline ? capture.pipe(Effect.timeout(BASELINE_CAPTURE_BUDGET)) : capture;
         return yield* bounded.pipe(
@@ -718,7 +718,7 @@ export const layer: Layer.Layer<
           // `range` is undefined when the capture did not read the previous checkpoint itself.
           type Captured = {
             readonly status: "ready" | "missing" | "error";
-            readonly range?: CheckpointStore.CheckpointRange | null;
+            readonly range?: CheckpointStore.CheckpointRange | null | undefined;
           };
           const snapshot: Effect.Effect<Captured, CheckpointStoreError | Cause.TimeoutError> =
             input.cleanHead === undefined

@@ -1955,8 +1955,9 @@ describe("Working section beta", () => {
       });
       expect(ids(layout)).toEqual(ids(before));
       expect(layout.workingCount).toBe(before.workingCount);
-      expect(layout.items[0]?.thread.id).toBe("pinned-working");
-      expect(layout.items[0]?.thread.runtime?.status).toBe("running");
+      // Needs you leads with the thread asking for approval, ahead of the pin.
+      const pinned = layout.items.find((item) => item.thread.id === "pinned-working");
+      expect(pinned?.thread.runtime?.status).toBe("running");
     }
   });
 

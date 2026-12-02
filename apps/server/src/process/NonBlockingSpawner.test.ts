@@ -132,9 +132,20 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
         }),
         ...directoryCases,
       };
+      // The fork's Effect patch fails a native spawn that Node throws (patches/effect-spawn-sync-
+      // errors.md); the wrapper keeps upstream's ENOTDIR defect, which managedLimits reads.
+      const enotdir = {
+        defect: { errno: -20, code: "ENOTDIR", syscall: "spawn", message: "spawn ENOTDIR" },
+      };
       for (const [name, command] of Object.entries(commands)) {
         const native = yield* outcome(command).pipe(Effect.provide(NodeServices.layer));
-        expect(yield* outcome(command).pipe(Effect.provide(wrapped)), name).toEqual(native);
+        const expected =
+          "reason" in native &&
+          native.reason === "BadResource" &&
+          native.message.includes("ChildProcess.spawn")
+            ? enotdir
+            : native;
+        expect(yield* outcome(command).pipe(Effect.provide(wrapped)), name).toEqual(expected);
       }
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );

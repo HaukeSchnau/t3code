@@ -120,7 +120,7 @@ export function askNowItem(
         ? ask.text
         : pageTitle === null
           ? resolve(msg("A page is waiting for you"))
-          : resolve(msg("{page} is waiting for you", { page: pageTitle })),
+          : resolve(msg`${{ page: pageTitle }} is waiting for you`),
     description: renderId === null ? undefined : ask.text,
     actions: (
       <>

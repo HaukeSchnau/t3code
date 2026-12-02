@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentMode } from "@t3tools/client-runtime/connection";
-import { msg, T, useGT, useMessages } from "gt-react-native";
+import { msg, T, useGT, useMessages, plural, part } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
 
@@ -14,8 +14,8 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsSection } from "../settings/components/SettingsSection";
 
 const SUGGESTED_NAMES = [
-  msg("Work", { $context: "suggested environment mode name" }),
-  msg("Personal", { $context: "suggested environment mode name" }),
+  msg({ context: "suggested environment mode name" })`Work`,
+  msg({ context: "suggested environment mode name" })`Personal`,
 ];
 
 export function EnvironmentModesSettings() {
@@ -31,7 +31,7 @@ export function EnvironmentModesSettings() {
     transform: (current: ReadonlyArray<EnvironmentMode>) => ReadonlyArray<EnvironmentMode>,
   ) =>
     void setModes(transform).then((result) => {
-      if (result._tag === "Failure") Dialog.alert(gt("Could not save environment modes"));
+      if (result._tag === "Failure") Dialog.alert(gt`Could not save environment modes`);
     });
   const update = (id: string, change: (mode: EnvironmentMode) => EnvironmentMode) =>
     save((current) => current.map((mode) => (mode.id === id ? change(mode) : mode)));
@@ -40,10 +40,7 @@ export function EnvironmentModesSettings() {
       id: uuidv4(),
       name: messages(
         SUGGESTED_NAMES[modes.length] ??
-          msg("Mode {number}", {
-            number: modes.length + 1,
-            $context: "default environment mode name",
-          }),
+          msg({ context: "default environment mode name" })`Mode ${{ number: modes.length + 1 }}`,
       ),
       environmentIds: [],
     };
@@ -53,14 +50,14 @@ export function EnvironmentModesSettings() {
 
   return (
     <View className="mt-5 gap-3">
-      <SettingsSection title={gt("Modes", { $context: "environment modes" })}>
+      <SettingsSection title={gt({ context: "environment modes" })`Modes`}>
         {modes.map((mode) => {
           const memberCount = mode.environmentIds.filter((id) => catalog.entries.has(id)).length;
           return (
             <View key={mode.id}>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={gt("{mode} mode", { mode: mode.name })}
+                accessibilityLabel={gt`${{ mode: mode.name }} mode`}
                 accessibilityState={{ expanded: expanded === mode.id }}
                 className="flex-row items-center gap-3 p-4"
                 onPress={() => setExpanded(expanded === mode.id ? null : mode.id)}
@@ -69,9 +66,7 @@ export function EnvironmentModesSettings() {
                   {mode.name}
                 </Text>
                 <Text className="text-sm text-foreground-muted">
-                  {gt("{count, plural, one {{count} environment} other {{count} environments}}", {
-                    count: memberCount,
-                  })}
+                  {gt`${plural({ count: memberCount }, { one: part`${{ count: memberCount }} environment`, other: part`${{ count: memberCount }} environments` })}`}
                 </Text>
                 <SymbolView
                   name={expanded === mode.id ? "chevron.up" : "chevron.down"}
@@ -105,9 +100,9 @@ export function EnvironmentModesSettings() {
                       accessibilityRole="button"
                       onPress={() =>
                         Dialog.prompt({
-                          title: gt("Rename mode"),
+                          title: gt`Rename mode`,
                           initialValue: mode.name,
-                          confirmText: gt("Save"),
+                          confirmText: gt`Save`,
                           onConfirm: (value) => {
                             const name = value.trim();
                             if (name.length > 0)
@@ -117,7 +112,7 @@ export function EnvironmentModesSettings() {
                       }
                     >
                       <Text className="text-sm font-t3-bold text-foreground">
-                        {gt("Rename", { $context: "verb, renames an environment mode" })}
+                        {gt({ context: "verb, renames an environment mode" })`Rename`}
                       </Text>
                     </Pressable>
                     <Pressable
@@ -127,7 +122,7 @@ export function EnvironmentModesSettings() {
                       }
                     >
                       <Text className="text-sm font-t3-bold text-danger-foreground">
-                        {gt("Remove", { $context: "verb, removes an environment mode" })}
+                        {gt({ context: "verb, removes an environment mode" })`Remove`}
                       </Text>
                     </Pressable>
                   </View>

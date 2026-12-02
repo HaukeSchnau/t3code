@@ -8,7 +8,7 @@ import {
 } from "@t3tools/contracts";
 import { AppWindowIcon } from "lucide-react";
 import { useState } from "react";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 
 import { useThreadShell } from "~/state/entities";
 import { htmlRenderEnvironment } from "~/state/htmlRender";
@@ -23,8 +23,8 @@ import { HtmlRenderPageDialog } from "./HtmlRenderPageDialog";
 
 const GROUPS = [
   { key: "asks", label: msg("Waiting for you") },
-  { key: "unseen", label: msg("New", { $context: "pages not seen yet" }) },
-  { key: "seen", label: msg("Seen", { $context: "pages already seen" }) },
+  { key: "unseen", label: msg({ context: "pages not seen yet" })`New` },
+  { key: "seen", label: msg({ context: "pages already seen" })`Seen` },
 ] as const;
 
 /**
@@ -47,7 +47,7 @@ export function ThreadPagesControl(props: {
   const [open, setOpen] = useState(false);
   const [dialog, setDialog] = useState<HtmlRenderPage | null>(null);
   if (count === null || count === 0) return null;
-  const label = gt("{count, plural, one {{count} page} other {{count} pages}}", { count });
+  const label = gt`${plural({ count }, { one: part`${{ count }} page`, other: part`${{ count }} pages` })}`;
   const openPage = (page: HtmlRenderPage) => {
     setOpen(false);
     if (props.onRevealPage(page.renderId)) return;
@@ -64,8 +64,8 @@ export function ThreadPagesControl(props: {
               variant="ghost-muted"
               aria-label={
                 asks > 0
-                  ? gt("{pages}, {asks} waiting for you", { pages: label, asks })
-                  : gt("{pages} in this thread", { pages: label })
+                  ? gt`${{ pages: label }}, ${{ asks }} waiting for you`
+                  : gt`${{ pages: label }} in this thread`
               }
             />
           }

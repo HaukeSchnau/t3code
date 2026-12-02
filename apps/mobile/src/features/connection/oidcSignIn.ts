@@ -92,9 +92,7 @@ export async function addLinkedEnvironment(link: PeerLinkSummary): Promise<Pairi
     return {
       ok: false,
       error: m(
-        msg("{environment} does not offer sign-in here. Pair it with a code.", {
-          environment: link.label,
-        }),
+        msg`${{ environment: link.label }} does not offer sign-in here. Pair it with a code.`,
       ),
     };
   }

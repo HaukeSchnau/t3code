@@ -240,7 +240,7 @@ export function startThreadNotifications(
                   : m(msg("Input needed"));
     const body =
       subject.source === "digest"
-        ? m(msg("Waiting longest: {title}", { title: thread.title }))
+        ? m(msg`Waiting longest: ${{ title: thread.title }}`)
         : subject.source === "reminder"
           ? `${thread.title}: ${subject.text ?? ""}`
           : thread.title;

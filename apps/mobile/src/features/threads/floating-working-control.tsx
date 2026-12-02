@@ -300,10 +300,10 @@ export function FloatingWorkingControl(props: {
           accessibilityRole="button"
           accessibilityLabel={
             pages.asking
-              ? gt("Open pages, {label}, one is waiting for you", { label: pages.label })
-              : gt("Open pages, {label}", { label: pages.label })
+              ? gt`Open pages, ${{ label: pages.label }}, one is waiting for you`
+              : gt`Open pages, ${{ label: pages.label }}`
           }
-          accessibilityHint={gt("Lists this thread's pages")}
+          accessibilityHint={gt`Lists this thread's pages`}
           onPress={pages.onPress}
           onLayout={(event) => setPagesWidth(settleWidth(event.nativeEvent.layout.width))}
           className="h-11 flex-row items-center gap-1.5 px-3 active:opacity-70"
@@ -474,8 +474,8 @@ function FloatingStatusLabel(props: {
         key="ask"
         accessibilityLabel={
           props.status.page
-            ? gt("A page is waiting for you: {label}", { label: props.status.label })
-            : gt("The agent asks: {label}", { label: props.status.label })
+            ? gt`A page is waiting for you: ${{ label: props.status.label }}`
+            : gt`The agent asks: ${{ label: props.status.label }}`
         }
         className="gap-2"
         onLayout={props.onLayout}

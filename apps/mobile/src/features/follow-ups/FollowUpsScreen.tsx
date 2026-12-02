@@ -68,11 +68,11 @@ export function FollowUpsScreen() {
 
   return (
     <SettingsScreen
-      title={gt("Follow-ups")}
+      title={gt`Follow-ups`}
       workspaceRoot
       actions={[
         {
-          accessibilityLabel: gt("New follow-up"),
+          accessibilityLabel: gt`New follow-up`,
           icon: "plus",
           disabled: connectedHomes.length === 0,
           onPress: () => navigation.navigate("FollowUpCapture"),
@@ -80,7 +80,7 @@ export function FollowUpsScreen() {
       ]}
       menus={[
         {
-          title: gt("Show follow-ups"),
+          title: gt`Show follow-ups`,
           icon:
             showClosed || view === "ideas"
               ? "line.3.horizontal.decrease.circle.fill"
@@ -88,7 +88,7 @@ export function FollowUpsScreen() {
           items: [
             {
               id: "open",
-              title: gt("Still to do"),
+              title: gt`Still to do`,
               selected: view === "board" && !showClosed,
               onPress: () => {
                 setView("board");
@@ -97,7 +97,7 @@ export function FollowUpsScreen() {
             },
             {
               id: "closed",
-              title: gt("Include closed"),
+              title: gt`Include closed`,
               selected: view === "board" && showClosed,
               onPress: () => {
                 setView("board");
@@ -106,7 +106,7 @@ export function FollowUpsScreen() {
             },
             {
               id: "ideas",
-              title: gt("Ideas"),
+              title: gt`Ideas`,
               selected: view === "ideas",
               onPress: () => setView("ideas"),
             },
@@ -124,16 +124,16 @@ export function FollowUpsScreen() {
         {/* The Android workspace bar shows no actions, and a fifth tab turns on tab customization. */}
         <SettingsSection>
           <ListRow
-            label={gt("Pages")}
-            description={gt("Pages agents showed in your threads")}
+            label={gt`Pages`}
+            description={gt`Pages agents showed in your threads`}
             onPress={() => navigation.navigate("Pages")}
           />
         </SettingsSection>
         {homes.length === 0 ? (
           <EmptyState
             variant="plain"
-            title={gt("No follow-ups here")}
-            detail={gt("None of the connected environments keeps follow-ups.")}
+            title={gt`No follow-ups here`}
+            detail={gt`None of the connected environments keeps follow-ups.`}
           />
         ) : null}
         {homes.map((home) =>
@@ -223,17 +223,17 @@ function HomeFollowUps(props: {
       ) : null}
       {snapshot === null ? (
         <Text className="px-2 text-base text-foreground-muted">
-          {query.error ?? gt("Loading follow-ups…")}
+          {query.error ?? gt`Loading follow-ups…`}
         </Text>
       ) : props.view === "ideas" ? (
         board.ideas.length === 0 ? (
           <EmptyState
             variant="plain"
-            title={gt("No ideas yet")}
-            detail={gt("Agents keep options nobody owes here.")}
+            title={gt`No ideas yet`}
+            detail={gt`Agents keep options nobody owes here.`}
           />
         ) : (
-          <RowsSection context={context} title={gt("Ideas")} followUps={board.ideas} />
+          <RowsSection context={context} title={gt`Ideas`} followUps={board.ideas} />
         )
       ) : (
         <>
@@ -254,30 +254,28 @@ function HomeFollowUps(props: {
             <Chip
               selected
               trailingIcon="xmark"
-              label={gt("Follow-ups that touch {node}", {
-                node: layout.byId.get(shownNode)!.label,
-              })}
+              label={gt`Follow-ups that touch ${{ node: layout.byId.get(shownNode)!.label }}`}
               onPress={() => setNode(null)}
             />
           ) : null}
           {nothing ? (
             <EmptyState
               variant="plain"
-              title={gt("Nothing to follow up")}
-              detail={gt("Agents add follow-ups when a thread leaves work for later.")}
+              title={gt`Nothing to follow up`}
+              detail={gt`Agents add follow-ups when a thread leaves work for later.`}
             />
           ) : null}
           {board.backNow.length > 0 ? (
             <RowsSection
               context={context}
-              title={counted(gt("Back now"), board.backNow.length)}
+              title={counted(gt`Back now`, board.backNow.length)}
               followUps={board.backNow}
             />
           ) : null}
           {board.needsYou.length > 0 ? (
             <View className="gap-2">
               <Text textRole="footnote" className="px-2 font-t3-medium text-foreground-muted">
-                {counted(gt("Needs you"), board.needsYou.length)}
+                {counted(gt`Needs you`, board.needsYou.length)}
               </Text>
               {board.needsYou.map((followUp) => (
                 <NeedsYouCard
@@ -292,7 +290,7 @@ function HomeFollowUps(props: {
           {readyCount > 0 ? (
             <View className="gap-2">
               <Text textRole="footnote" className="px-2 font-t3-medium text-foreground-muted">
-                {counted(gt("Ready to start"), readyCount)}
+                {counted(gt`Ready to start`, readyCount)}
               </Text>
               {board.readyGroups.map((group) => (
                 <GroupCard
@@ -311,7 +309,7 @@ function HomeFollowUps(props: {
             <RowsSection
               context={context}
               title={counted(
-                gt("Unsorted", { $context: "follow-ups the nightly pass hasn't sorted yet" }),
+                gt({ context: "follow-ups the nightly pass hasn't sorted yet" })`Unsorted`,
                 board.unsorted.length,
               )}
               followUps={board.unsorted}
@@ -320,25 +318,25 @@ function HomeFollowUps(props: {
           {board.pickedUp.length > 0 ? (
             <RowsSection
               context={context}
-              title={counted(gt("Picked up"), board.pickedUp.length)}
+              title={counted(gt`Picked up`, board.pickedUp.length)}
               followUps={board.pickedUp}
             />
           ) : null}
           {board.later.length > 0 ? (
             <FoldedSection
               context={context}
-              title={gt("Later", { $context: "follow-ups moved to a later date" })}
+              title={gt({ context: "follow-ups moved to a later date" })`Later`}
               followUps={board.later}
             />
           ) : null}
           {board.checks.length > 0 ? (
-            <FoldedSection context={context} title={gt("Checks")} followUps={board.checks} />
+            <FoldedSection context={context} title={gt`Checks`} followUps={board.checks} />
           ) : null}
           {closed.length > 0 ? (
             <RowsSection
               context={context}
               title={counted(
-                gt("Closed", { $context: "follow-ups that are done or dropped" }),
+                gt({ context: "follow-ups that are done or dropped" })`Closed`,
                 closed.length,
               )}
               followUps={closed}

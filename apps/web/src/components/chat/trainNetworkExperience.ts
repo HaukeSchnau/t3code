@@ -51,7 +51,7 @@ export function deriveTrainNetworkExperience(
       const detail =
         snapshot.snapshot === null
           ? snapshot.error
-          : resolve(msg("{error} Showing saved content.", { error: errorSentence }));
+          : resolve(msg`${{ error: errorSentence }} Showing saved content.`);
       return {
         kind: "degraded",
         state: "update-failed",
@@ -59,7 +59,7 @@ export function deriveTrainNetworkExperience(
         detail,
         attempt: connection.attempt,
         retryRemainingMs: null,
-        announcement: resolve(msg("Update failed. {detail}", { detail })),
+        announcement: resolve(msg`Update failed. ${{ detail }}`),
       };
     }
 
@@ -70,7 +70,7 @@ export function deriveTrainNetworkExperience(
     return {
       kind: "degraded",
       state: "loading",
-      title: resolve(msg("Loading", { $context: "connection status" })),
+      title: resolve(msg({ context: "connection status" })`Loading`),
       detail: resolve(msg("Loading this conversation.")),
       attempt: connection.attempt,
       retryRemainingMs: null,
@@ -91,7 +91,7 @@ export function deriveTrainNetworkExperience(
       detail,
       attempt: null,
       retryRemainingMs: null,
-      announcement: resolve(msg("Not connected. {detail}", { detail })),
+      announcement: resolve(msg`Not connected. ${{ detail }}`),
     };
   }
 
@@ -108,7 +108,7 @@ export function deriveTrainNetworkExperience(
       detail,
       attempt: connection.attempt > 0 ? connection.attempt : null,
       retryRemainingMs: null,
-      announcement: resolve(msg("Offline. {detail}", { detail })),
+      announcement: resolve(msg`Offline. ${{ detail }}`),
     };
   }
 
@@ -119,7 +119,7 @@ export function deriveTrainNetworkExperience(
     const detail =
       snapshot.snapshot === null
         ? failure
-        : resolve(msg("{error} Showing saved content.", { error: failureSentence }));
+        : resolve(msg`${{ error: failureSentence }} Showing saved content.`);
     return {
       kind: "degraded",
       state: "connection-failed",
@@ -127,7 +127,7 @@ export function deriveTrainNetworkExperience(
       detail,
       attempt: connection.attempt,
       retryRemainingMs: null,
-      announcement: resolve(msg("Connection failed. {detail}", { detail })),
+      announcement: resolve(msg`Connection failed. ${{ detail }}`),
     };
   }
 
@@ -147,8 +147,8 @@ export function deriveTrainNetworkExperience(
     attempt: connection.attempt,
     retryRemainingMs: retryRemainingMs(connection, nowMs),
     announcement: connecting
-      ? resolve(msg("Connecting. {detail}", { detail }))
-      : resolve(msg("Reconnecting. {detail}", { detail })),
+      ? resolve(msg`Connecting. ${{ detail }}`)
+      : resolve(msg`Reconnecting. ${{ detail }}`),
   };
 }
 
@@ -171,7 +171,5 @@ export function retryCountdownText(
   resolve: MessageResolver = m,
 ): string | null {
   if (remainingMs === null) return null;
-  return resolve(
-    msg("Retrying in {seconds}s", { seconds: Math.max(1, Math.ceil(remainingMs / 1_000)) }),
-  );
+  return resolve(msg`Retrying in ${{ seconds: Math.max(1, Math.ceil(remainingMs / 1_000)) }}s`);
 }

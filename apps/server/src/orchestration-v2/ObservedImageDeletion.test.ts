@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
   ChatAttachmentId,
@@ -119,7 +120,10 @@ it.effect("deletes observed images with the thread's other attachments", () =>
     Effect.provide(
       Layer.mergeAll(
         SqlitePersistence.layerMemory,
-        ProjectionStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
+        ProjectionStore.layer.pipe(
+          Layer.provide(SqlitePersistence.layerMemory),
+          Layer.provide(NodeCrypto.layerDigest),
+        ),
       ),
     ),
   ),

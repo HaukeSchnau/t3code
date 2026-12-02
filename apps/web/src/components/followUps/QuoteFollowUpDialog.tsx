@@ -69,8 +69,8 @@ export function QuoteFollowUpDialog(props: {
         const failure = squashAtomCommandFailure(result);
         toastManager.add({
           type: "error",
-          title: gt("Could not save the follow-up"),
-          description: failure instanceof Error ? failure.message : gt("An error occurred."),
+          title: gt`Could not save the follow-up`,
+          description: failure instanceof Error ? failure.message : gt`An error occurred.`,
         });
       }
       return;
@@ -79,10 +79,10 @@ export function QuoteFollowUpDialog(props: {
     const followUpId = result.value.id;
     const toastId = toastManager.add({
       type: "success",
-      title: gt("Follow-up saved"),
+      title: gt`Follow-up saved`,
       description: trimmed,
       actionProps: {
-        children: gt("Open", { $context: "verb, opens the follow-up" }),
+        children: gt({ context: "verb, opens the follow-up" })`Open`,
         onClick: () => {
           toastManager.close(toastId);
           void navigate({ to: "/follow-ups", search: { id: followUpId } });
@@ -128,7 +128,7 @@ export function QuoteFollowUpDialog(props: {
                   id={`${id}-title`}
                   required
                   value={title}
-                  placeholder={gt("What to come back to")}
+                  placeholder={gt`What to come back to`}
                   onChange={(event) => setTitle(event.target.value)}
                 />
               </div>
@@ -156,7 +156,7 @@ export function QuoteFollowUpDialog(props: {
               <T>Cancel</T>
             </Button>
             <Button type="submit" disabled={!canSave || saving || title.trim() === ""}>
-              {saving ? gt("Saving…") : gt("Save follow-up")}
+              {saving ? gt`Saving…` : gt`Save follow-up`}
             </Button>
           </DialogFooter>
         </form>

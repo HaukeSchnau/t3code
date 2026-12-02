@@ -104,7 +104,7 @@ export function TriagePage() {
 
   return (
     <AppRouteModal
-      label={gt("Triage", { $context: "noun, the screen that goes through threads that need you" })}
+      label={gt({ context: "noun, the screen that goes through threads that need you" })`Triage`}
       escapeCloses={(event) => triageEscapeCloses(event, triageKeyTarget(event.target))}
     >
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -124,14 +124,14 @@ export function TriagePage() {
             <>
               <DeckStepButton
                 direction="previous"
-                label={gt("Previous")}
+                label={gt`Previous`}
                 hotkey="K"
                 disabled={index === 0}
                 onClick={() => step(-1)}
               />
               <DeckStepButton
                 direction="next"
-                label={gt("Next")}
+                label={gt`Next`}
                 hotkey="J"
                 disabled={index === cards.length - 1}
                 onClick={() => step(1)}

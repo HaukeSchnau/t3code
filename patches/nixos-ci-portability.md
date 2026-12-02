@@ -46,9 +46,14 @@ that is a set of separate programs, dash as `/bin/sh`, x86-64 or Apple silicon, 
 - `scripts/notify-discord-release.test.ts`: the shells that run the release workflow's Discord steps get
   PATH. Their environment replaces the inherited one, and without PATH Node looks for `bash` only in `/bin`
   and `/usr/bin`.
-- `scripts/install.test.ts`: the `install.sh t3 command` case runs the installer with a folder of links to
+- `scripts/install.test.ts`: the `install.sh t3 command` cases run the installer with a folder of links to
   the host's programs instead of `/usr/bin:/bin`, leaving out any `t3`, since srv hosts have T3 Code on
   PATH. Its no-SHELL run sets SHELL empty, because bash as `/bin/sh` fills in an unset SHELL.
+- `apps/desktop/src/electron/ElectronUpdaterDeb.test.ts`: the fake tools use `#!/usr/bin/env bash`, and the
+  fake `pkexec` runs `bash` from PATH when electron-updater hands it `/bin/bash`, which NixOS lacks. The
+  fork ships no Linux desktop build, so only the test meets that path.
+- `apps/server/src/terminal/Manager.startup.test.ts`: the stalled shell probes run Node with a long timer
+  instead of `/bin/sleep`, which NixOS does not have.
 - `apps/server/src/cloud/serviceProtection.test.ts`: the privileged script runs with the test's own PATH
   after `/usr/bin:/bin`, which hold no `mkdir` on NixOS. Its fake `systemctl` still comes first.
 - `packages/ssh/src/launcherTestHarness.ts` and `tunnel.test.ts`: the generated SSH launch scripts run with

@@ -1,6 +1,6 @@
 import type { JjStackRow, JjStackView } from "@t3tools/client-runtime/state/vcs";
 import type { JjAction, JjChangeFlag, JjRunActionResult } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { msg, plural, part } from "gt-react";
 
 import { m, type MessageResolver } from "../i18n/messages";
 
@@ -34,18 +34,18 @@ export function jjStackActions(
   return [
     { label: resolve(msg("New change")), action: { _tag: "new" }, disabled: false },
     {
-      label: resolve(msg("Fetch", { $context: "verb, jj fetch" })),
+      label: resolve(msg({ context: "verb, jj fetch" })`Fetch`),
       action: { _tag: "fetch" },
       disabled: false,
     },
     { label: resolve(msg("Rebase onto trunk")), action: { _tag: "rebase" }, disabled: !hasTrunk },
     {
-      label: resolve(msg("Absorb", { $context: "verb, jj absorb" })),
+      label: resolve(msg({ context: "verb, jj absorb" })`Absorb`),
       action: { _tag: "absorb" },
       disabled: workingCopyEmpty,
     },
     {
-      label: resolve(msg("Push", { $context: "verb, jj git push" })),
+      label: resolve(msg({ context: "verb, jj git push" })`Push`),
       action: { _tag: "push", ...target },
       disabled: view.pushTarget === null,
     },
@@ -68,10 +68,7 @@ export function jjActionToast(
     type: "warning" as const,
     title: result.summary,
     description: resolve(
-      msg(
-        "{conflicts, plural, one {{conflicts} change now has conflicts.} other {{conflicts} changes now have conflicts.}}",
-        { conflicts },
-      ),
+      msg`${plural({ conflicts }, { one: part`${{ conflicts }} change now has conflicts.`, other: part`${{ conflicts }} changes now have conflicts.` })}`,
     ),
   };
 }

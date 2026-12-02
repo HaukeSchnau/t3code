@@ -10,38 +10,28 @@ import {
   worldRepositoryNamespace,
 } from "@t3tools/contracts";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
-import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { mFallback, msg, plural, part } from "gt-i18n";
+import type { M } from "gt-i18n";
 
 /** What a repo holds that no remote has, or null when every remote has it. */
-export function worldRepoWork(
-  repo: WorldThreadRepo,
-  resolve: MFunctionType = mFallback,
-): string | null {
+export function worldRepoWork(repo: WorldThreadRepo, resolve: M = mFallback): string | null {
   const parts = [
     repo.dirty > 0
       ? resolve(
-          msg("{count, plural, one {{count} changed file} other {{count} changed files}}", {
-            count: repo.dirty,
-          }),
+          msg`${plural({ count: repo.dirty }, { one: part`${{ count: repo.dirty }} changed file`, other: part`${{ count: repo.dirty }} changed files` })}`,
         )
       : null,
     repo.commits > 0
       ? resolve(
-          msg("{count, plural, one {{count} unpushed commit} other {{count} unpushed commits}}", {
-            count: repo.commits,
-          }),
+          msg`${plural({ count: repo.commits }, { one: part`${{ count: repo.commits }} unpushed commit`, other: part`${{ count: repo.commits }} unpushed commits` })}`,
         )
       : null,
     ...repo.branches.map((branch) =>
       resolve(
-        msg(
-          "{count, plural, one {{branch}: {count} commit unpushed} other {{branch}: {count} commits unpushed}}",
-          { branch: branch.name, count: branch.commits },
-        ),
+        msg`${plural({ count: branch.commits }, { one: part`${{ branch: branch.name }}: ${{ count: branch.commits }} commit unpushed`, other: part`${{ branch: branch.name }}: ${{ count: branch.commits }} commits unpushed` })}`,
       ),
     ),
-    repo.error === undefined ? null : resolve(msg("unreadable: {error}", { error: repo.error })),
+    repo.error === undefined ? null : resolve(msg`unreadable: ${{ error: repo.error }}`),
   ].filter((part) => part !== null);
   return parts.length === 0 ? null : parts.join(" · ");
 }
@@ -59,24 +49,14 @@ export function worldRepoName(
   return lastSegment(repo.dir) ?? lastSegment(repo.repo) ?? repo.repo;
 }
 
-export function worldRefusalLabel(
-  refusal: WorldRefusal,
-  resolve: MFunctionType = mFallback,
-): string {
+export function worldRefusalLabel(refusal: WorldRefusal, resolve: M = mFallback): string {
   return resolve(
-    msg("{tool} in {repo}: {reason}", {
-      tool: refusal.tool,
-      repo: refusal.repo.split("/").at(-1) ?? refusal.repo,
-      reason: refusal.reason,
-    }),
+    msg`${{ tool: refusal.tool }} in ${{ repo: refusal.repo.split("/").at(-1) ?? refusal.repo }}: ${{ reason: refusal.reason }}`,
   );
 }
 
 /** One line for the world: checkouts and how many of them hold work no remote has. */
-export function worldSummary(
-  status: WorldThreadStatus,
-  resolve: MFunctionType = mFallback,
-): string {
+export function worldSummary(status: WorldThreadStatus, resolve: M = mFallback): string {
   if (!status.available) {
     return status.message ?? resolve(msg("The worldfs daemon is not answering"));
   }
@@ -86,11 +66,9 @@ export function worldSummary(
     checkedOut === 0
       ? resolve(msg("Nothing checked out"))
       : resolve(
-          msg("{count, plural, one {{count} repo checked out} other {{count} repos checked out}}", {
-            count: checkedOut,
-          }),
+          msg`${plural({ count: checkedOut }, { one: part`${{ count: checkedOut }} repo checked out`, other: part`${{ count: checkedOut }} repos checked out` })}`,
         ),
-    withWork === 0 ? null : resolve(msg("{count} with unpushed work", { count: withWork })),
+    withWork === 0 ? null : resolve(msg`${{ count: withWork }} with unpushed work`),
   ]
     .filter((part) => part !== null)
     .join(" · ");
@@ -103,56 +81,46 @@ export function worldSummary(
 export function worldUsageLabels(
   usage: WorldThreadUsage,
   formatBytes: (bytes: number) => string,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): { readonly memory: string; readonly detail: string | null } {
   const memory = formatBytes(usage.memoryCurrentBytes);
   const detail = [
     usage.memoryPeakBytes === undefined
       ? null
-      : resolve(msg("peak {memory}", { memory: formatBytes(usage.memoryPeakBytes) })),
+      : resolve(msg`peak ${{ memory: formatBytes(usage.memoryPeakBytes) }}`),
     usage.cpuSeconds === undefined
       ? null
-      : resolve(
-          msg("{duration} CPU time", {
-            duration: formatDuration(usage.cpuSeconds * 1_000, resolve),
-          }),
-        ),
+      : resolve(msg`${{ duration: formatDuration(usage.cpuSeconds * 1_000, resolve) }} CPU time`),
   ].filter((part) => part !== null);
   return {
     memory:
       usage.memoryMaxBytes === undefined
-        ? resolve(msg("{memory} memory", { memory }))
-        : resolve(
-            msg("{memory} of {limit} memory", {
-              memory,
-              limit: formatBytes(usage.memoryMaxBytes),
-            }),
-          ),
+        ? resolve(msg`${{ memory }} memory`)
+        : resolve(msg`${{ memory }} of ${{ limit: formatBytes(usage.memoryMaxBytes) }} memory`),
     detail: detail.length === 0 ? null : detail.join(" · "),
   };
 }
 
 /** Where the host reaches the thread's dev servers. */
-export function worldServersLabel(address: string, resolve: MFunctionType = mFallback): string {
+export function worldServersLabel(address: string, resolve: M = mFallback): string {
   return resolve(
-    msg("Servers at {address}:port", {
-      address,
-      $context: "where the host reaches a thread's dev servers; port stands for each server's port",
-    }),
+    msg({
+      context: "where the host reaches a thread's dev servers; port stands for each server's port",
+    })`Servers at ${{ address }}:port`,
   );
 }
 
 export function worldHomeChangeKindLabel(
   kind: WorldHomeChange["kind"],
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string {
   switch (kind) {
     case "added":
-      return resolve(msg("Added", { $context: "a file only this thread has in its home" }));
+      return resolve(msg({ context: "a file only this thread has in its home" })`Added`);
     case "changed":
-      return resolve(msg("Changed", { $context: "a home file this thread changed" }));
+      return resolve(msg({ context: "a home file this thread changed" })`Changed`);
     case "deleted":
-      return resolve(msg("Deleted", { $context: "a home file this thread deleted" }));
+      return resolve(msg({ context: "a home file this thread deleted" })`Deleted`);
   }
 }
 

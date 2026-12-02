@@ -431,7 +431,7 @@ function useKeepWorldHomeFile(
           showGitActionResult({
             threadRef,
             type: "success",
-            title: m(msg("Kept {path} on the host", { path: shown })),
+            title: m(msg`Kept ${{ path: shown }} on the host`),
           });
           return;
         }
@@ -439,7 +439,7 @@ function useKeepWorldHomeFile(
         showGitActionResult({
           threadRef,
           type: "error",
-          title: m(msg("Could not keep {path} on the host", { path: shown })),
+          title: m(msg`Could not keep ${{ path: shown }} on the host`),
           description: thrownErrorMessage(error, m) ?? String(error),
         });
       },
@@ -473,7 +473,7 @@ function worldHomeItems(
                     title: resolve(msg("Keep on host")),
                     icon: "tray.and.arrow.down",
                     subtitle: resolve(
-                      msg("{kind}. Copy this thread's version into the host's home", { kind }),
+                      msg`${{ kind }}. Copy this thread's version into the host's home`,
                     ),
                     onPress: () => keep(change.path),
                   },
@@ -492,7 +492,7 @@ function worldHomeItems(
           ? [
               {
                 id: "world-home-more",
-                title: resolve(msg("and {count} more", { count: home.omitted })),
+                title: resolve(msg`and ${{ count: home.omitted }} more`),
                 disabled: true,
                 onPress: () => {},
               },

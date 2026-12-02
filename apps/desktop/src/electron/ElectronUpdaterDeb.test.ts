@@ -66,14 +66,19 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
         const installedPath = path.join(dir, "installed");
         yield* fileSystem.makeDirectory(bin);
         const tools = {
-          pkexec: '[ "$1" = --disable-internal-agent ] && shift\nexec "$@"',
+          // electron-updater hands pkexec `/bin/bash -c`, which NixOS lacks (nixos-ci-portability.md).
+          pkexec:
+            '[ "$1" = --disable-internal-agent ] && shift\n[ "$1" = /bin/bash ] && [ ! -x /bin/bash ] && { shift; exec bash "$@"; }\nexec "$@"',
           // Blocks on one read of a FIFO that only the main event loop's watcher writes to. The
           // read's bound only lets a blocked main thread (the bug) fail instead of hanging forever.
           dpkg: `mkfifo '${releasedPath}'\nexec 3<>'${releasedPath}'\ntouch '${startedPath}'\nread -t 10 _ <&3 || exit 1\necho "$@" > '${installedPath}'`,
           "apt-get": "exit 1",
         };
         for (const [name, script] of Object.entries(tools)) {
-          yield* fileSystem.writeFileString(path.join(bin, name), `#!/bin/bash\n${script}\n`);
+          yield* fileSystem.writeFileString(
+            path.join(bin, name),
+            `#!/usr/bin/env bash\n${script}\n`,
+          );
           yield* fileSystem.chmod(path.join(bin, name), 0o755);
         }
         yield* Effect.acquireRelease(

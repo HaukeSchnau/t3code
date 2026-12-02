@@ -91,10 +91,13 @@ export interface VcsDeleteCheckpointRefsInput {
 }
 
 export interface VcsCheckpointOps {
-  /** The range from `previousCheckpointRef`, or null when there is none to compare with. */
+  /**
+   * The range from `previousCheckpointRef`, or null when there is none to compare with. Undefined
+   * when the driver does not read the previous checkpoint, so the caller checks its ref.
+   */
   readonly captureCheckpoint: (
     input: VcsCaptureCheckpointInput,
-  ) => Effect.Effect<VcsCheckpointRange | null, VcsError>;
+  ) => Effect.Effect<VcsCheckpointRange | null | undefined, VcsError>;
   /**
    * HEAD's commit when the folder matches it exactly: nothing staged, modified or untracked.
    * Null otherwise. One status, where a capture stages the whole worktree.
