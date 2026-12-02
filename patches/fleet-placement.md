@@ -124,10 +124,9 @@ the project, and never waits for room.
   tower had both waited since the morning), so a drain without that limit left placement almost
   nowhere to send work. Past the hour the host takes placed threads again, and its release lands
   once it goes idle. Both limits count wall time, so a night tower spends suspended ends the drain
-  it slept through. Past the hour a placed thread can start between the idle check and the switch,
-  as messages, explicit launches and scheduled tasks always could: placement checks for room every
-  3 seconds, and a check that lands after the idle answer and before the stop starts the thread,
-  which the restart then interrupts. An updating host has no room
+  it slept through. While the release updater's lease lives (patches/release-lease.md), the host
+  is updating whatever the hour says, so no placed thread starts between the idle check and the
+  restart. An updating host has no room
   (`freeAgentSlots`, note "is updating"): placement passes it over, and a thread that has nowhere
   else to go waits there instead of starting on whichever host decided. A host that would first
   have to clone the repository is no place to wait, since the clone would start before the wait

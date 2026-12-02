@@ -1046,6 +1046,40 @@ export const ServerIdleStatus = Schema.Struct({
 });
 export type ServerIdleStatus = typeof ServerIdleStatus.Type;
 
+/**
+ * Fork: the release updater's lease (patches/release-lease.md). While it lives, the server starts
+ * no turns, places no threads and holds Claude's tool calls, so nothing starts before the restart.
+ */
+export const ServerReleaseLeaseRequest = Schema.Struct({
+  /** Renews this attempt's lease; the first call of an attempt omits it. */
+  leaseId: Schema.optional(TrimmedNonEmptyString),
+  /** When the host first put off the waiting release, from the deploy's record. */
+  waitingSince: Schema.optional(IsoDateTime),
+});
+export type ServerReleaseLeaseRequest = typeof ServerReleaseLeaseRequest.Type;
+
+export const ServerReleaseRunningTool = Schema.Struct({
+  threadId: ThreadId,
+  title: Schema.optional(TrimmedNonEmptyString),
+  tool: TrimmedNonEmptyString,
+  startedAt: Schema.optional(IsoDateTime),
+});
+export type ServerReleaseRunningTool = typeof ServerReleaseRunningTool.Type;
+
+export const ServerReleaseLease = Schema.Struct({
+  /** Restart now: the server is idle, or forced and no tool call runs. */
+  ready: Schema.Boolean,
+  /** The release waited past T3CODE_RELEASE_RESTART_AFTER_HOURS, so running turns don't hold it. */
+  forced: Schema.Boolean,
+  /** Present while the caller holds the lease; renew it until the restart. */
+  leaseId: Schema.optional(TrimmedNonEmptyString),
+  expiresAt: Schema.optional(IsoDateTime),
+  status: ServerIdleStatus,
+  /** Tool calls a forced restart still waits for. */
+  runningTools: Schema.Array(ServerReleaseRunningTool),
+});
+export type ServerReleaseLease = typeof ServerReleaseLease.Type;
+
 export const ServerProviderUpdatedPayload = Schema.Struct({
   providers: ServerProviders,
 });

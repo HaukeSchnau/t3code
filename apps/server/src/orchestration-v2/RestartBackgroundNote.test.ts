@@ -17,6 +17,7 @@ import {
   isRestartNoteContinuation,
   pendingRestartCancelledBackgroundWork,
   pendingStoppedDelegatedTasks,
+  restartCancelledBackgroundWorkNote,
   restartContinuationNote,
   stoppedDelegatedTasksNote,
   mergeRestartCancelledBackgroundWork,
@@ -328,4 +329,27 @@ it("tells the next completed turn about delegated tasks its Stop interrupted, on
   assert.deepEqual(pending([spawning, racing, run(3, claudeThread, { requestedAt: at(2) })]), []);
   // A fresh-context turn on another provider thread never carried the note.
   assert.deepEqual(pending([spawning, run(3, codexThread, { requestedAt: at(2) })]), [stopped]);
+});
+
+it("says when the restart cut the work, which the agent may read hours later", () => {
+  const sleep = {
+    kind: "shell" as const,
+    label: "sleep 600 (id b1)",
+    cancelledAt: "2026-12-02T14:03:27.120Z",
+  };
+  const ci = {
+    kind: "monitor" as const,
+    label: "gh run watch 42",
+    cancelledAt: "2026-12-02T14:03:27.120Z",
+  };
+  const once = restartCancelledBackgroundWorkNote([sleep, ci]);
+  assert.include(once, "the T3 server restarted at 2026-12-02 14:03 UTC,");
+  assert.include(once, "- shell: sleep 600 (id b1)\n- monitor: gh run watch 42");
+
+  const twice = restartCancelledBackgroundWorkNote([
+    sleep,
+    { ...ci, cancelledAt: "2026-12-02T20:15:00.000Z" },
+  ]);
+  assert.include(twice, "the T3 server restarted, and");
+  assert.include(twice, "- monitor: gh run watch 42 (cancelled at 2026-12-02 20:15 UTC)");
 });
