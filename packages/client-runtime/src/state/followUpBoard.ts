@@ -6,7 +6,7 @@ import type {
   FollowUpPriority,
 } from "@t3tools/contracts";
 
-import { isFollowUpClosed } from "./followUps.ts";
+import { isClaimablePart, isFollowUpClosed } from "./followUps.ts";
 
 /**
  * The Follow-ups tab's board (patches/follow-ups.md): what needs the user, the work an agent can
@@ -106,6 +106,20 @@ function subtreeIds(index: Index, id: FollowUpId): ReadonlySet<FollowUpId> {
   return ids;
 }
 
+/** The ids of every open part at any depth, held-out ones included. */
+function subtreeIdsAll(index: Index, id: FollowUpId): ReadonlySet<FollowUpId> {
+  const ids = new Set<FollowUpId>();
+  const stack = [id];
+  for (let current = stack.pop(); current !== undefined; current = stack.pop()) {
+    for (const child of index.children.get(current) ?? []) {
+      if (ids.has(child.id) || child.id === id) continue;
+      ids.add(child.id);
+      stack.push(child.id);
+    }
+  }
+  return ids;
+}
+
 function descendants(index: Index, id: FollowUpId): ReadonlyArray<FollowUpGroupMember> {
   const seen = new Set<FollowUpId>([id]);
   const walk = (parentId: FollowUpId, depth: number): ReadonlyArray<FollowUpGroupMember> =>
@@ -187,7 +201,7 @@ export function followUpGroup(
 function compareGroups(index: Index) {
   const order = compareWork(index);
   const blocked = (group: FollowUpGroup) => {
-    const claimable = group.members.filter((member) => member.followUp.status === "open");
+    const claimable = group.members.filter((member) => isClaimablePart(member.followUp));
     return (
       group.parent.blocked ||
       (claimable.length > 0 && claimable.every((member) => member.followUp.blocked))
@@ -235,7 +249,7 @@ export function buildFollowUpBoard(
         f.returnedAt !== null &&
         f.lane !== "you" &&
         f.lane !== "idea" &&
-        matches(f),
+        shown(f),
     )
     .sort(newestFirst((f) => f.returnedAt));
   const needsYou = active
@@ -285,12 +299,30 @@ export function hasOpenParts(followUp: FollowUp): boolean {
   return followUp.childCounts.open > 0;
 }
 
+/** Open and picked-up parts at any depth, which closing it with `cascade` closes too. */
+export function countOpenDescendants(
+  followUps: ReadonlyArray<FollowUp>,
+  followUp: FollowUp,
+): number {
+  return followUp.childCounts.open === 0
+    ? 0
+    : subtreeIdsAll(indexActive(followUps, 0), followUp.id).size;
+}
+
 /** The follow-ups a parent's or a dependency's id names, in the given order, if shown. */
+const byIdCache = new WeakMap<ReadonlyArray<FollowUp>, ReadonlyMap<FollowUpId, FollowUp>>();
+
 export function followUpsByIds(
   followUps: ReadonlyArray<FollowUp>,
   ids: ReadonlyArray<FollowUpId>,
 ): ReadonlyArray<FollowUp> {
-  const byId = new Map(followUps.map((followUp) => [followUp.id, followUp]));
+  if (ids.length === 0) return [];
+  // Every row asks the same snapshot, so its index is built once.
+  let byId = byIdCache.get(followUps);
+  if (byId === undefined) {
+    byId = new Map(followUps.map((followUp) => [followUp.id, followUp]));
+    byIdCache.set(followUps, byId);
+  }
   return ids.flatMap((id) => {
     const followUp = byId.get(id);
     return followUp === undefined ? [] : [followUp];

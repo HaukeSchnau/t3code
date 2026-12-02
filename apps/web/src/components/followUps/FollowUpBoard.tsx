@@ -3,6 +3,7 @@ import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environ
 import {
   buildFollowUpBoard,
   countFollowUpsByNode,
+  countOpenDescendants,
   followUpAges,
   followUpGroup,
   type FollowUpGroup,
@@ -424,7 +425,7 @@ function NeedsYouCard(props: { readonly context: BoardContext; readonly followUp
   const [starting, setStarting] = useState(false);
   const nowMs = useNowMs();
   const disabled = busy || starting || !canSave;
-  const openParts = followUp.childCounts.open;
+  const openParts = countOpenDescendants(context.followUps, followUp);
   const start = async (project: EnvironmentProject) => {
     setStarting(true);
     await startThread({

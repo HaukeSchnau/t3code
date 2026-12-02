@@ -282,13 +282,12 @@ function FollowUpDetail(props: {
         done: followUp.childCounts.total - followUp.childCounts.open,
         total: followUp.childCounts.total,
       }),
-      followUps: [
-        ...new Map(
-          props.known
-            .filter((candidate) => candidate.parentId === followUp.id)
-            .map((candidate) => [candidate.id, candidate]),
-        ).values(),
-      ],
+      // `known` lists the open snapshot first, which is fresher for parts in both.
+      followUps: props.known.filter(
+        (candidate, index) =>
+          candidate.parentId === followUp.id &&
+          props.known.findIndex((other) => other.id === candidate.id) === index,
+      ),
     },
     { key: "waits-on", title: gt("Waits on"), followUps: byId(followUp.dependsOn) },
     { key: "unblocks", title: gt("Unblocks"), followUps: byId(followUp.blocks) },
