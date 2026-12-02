@@ -278,10 +278,13 @@ function FollowUpDetail(props: {
     },
     {
       key: "parts",
-      title: gt("{done} of {total} parts done", {
-        done: followUp.childCounts.total - followUp.childCounts.open,
-        total: followUp.childCounts.total,
-      }),
+      title: gt(
+        "{total, plural, one {{done} of {total} part done} other {{done} of {total} parts done}}",
+        {
+          done: followUp.childCounts.total - followUp.childCounts.open,
+          total: followUp.childCounts.total,
+        },
+      ),
       // `known` lists the open snapshot first, which is fresher for parts in both.
       followUps: props.known.filter(
         (candidate, index) =>
