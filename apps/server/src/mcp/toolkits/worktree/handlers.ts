@@ -46,6 +46,16 @@ const handlers = {
       return yield* service.handoff(scope, input);
     }),
   ),
+  t3_worktree_keep_home_file: McpToolAccess.writesThreads(
+    (input) => [input.threadId],
+    (input) =>
+      Effect.gen(function* () {
+        const scope = yield* McpInvocationContext.McpInvocationContext;
+        const service = yield* WorktreeMcpService.WorktreeMcpService;
+        yield* service.keepHomeFile(scope, input);
+        return {};
+      }),
+  ),
   t3_worktree_status: McpToolAccess.readsAsCaller(() =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;

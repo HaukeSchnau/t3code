@@ -340,7 +340,11 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
               ) : null}
 
               {props.gitCwd !== null ? (
-                <ThreadWorldPanel environmentId={props.environmentId} cwd={props.gitCwd} />
+                <ThreadWorldPanel
+                  environmentId={props.environmentId}
+                  threadId={props.isServerThread ? props.threadId : null}
+                  cwd={props.gitCwd}
+                />
               ) : null}
 
               {density === "full" && !props.draftId && visible.servers ? (

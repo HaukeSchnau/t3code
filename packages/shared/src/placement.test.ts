@@ -153,6 +153,26 @@ describe("decidePlacement", () => {
     expect(decidePlacement([option("dev-hauke"), roomySlice], now)?.chosen.label).toBe("srv-2");
   });
 
+  it("sizes an agent by its thread's peak, not by what agents hold while they read", () => {
+    // tower on 26 November: seven agents at 1 GiB each while reading, with 4 GiB left.
+    const reading = (threadPeakBytes?: number) =>
+      option("tower", {
+        resources: {
+          ...idle,
+          availableMemoryBytes: 4 * GiB,
+          agents: {
+            running: 7,
+            memoryCurrentBytes: 7 * GiB,
+            memoryMaxBytes: 15 * GiB,
+            ...(threadPeakBytes === undefined ? {} : { threadPeakBytes }),
+          },
+        },
+      });
+    expect(decidePlacement([reading()], now)?.wait).toBe(false);
+    expect(decidePlacement([reading(3 * GiB)], now)?.wait).toBe(false);
+    expect(decidePlacement([reading(5 * GiB)], now)?.wait).toBe(true);
+  });
+
   it("counts room left in the budget a host sets above the agents slice", () => {
     // srv-2 on 1 Dec: an unlimited T3 slice inside a full 5 GiB user.slice, with 14 GiB available.
     const budgetFull = option("srv-2", {

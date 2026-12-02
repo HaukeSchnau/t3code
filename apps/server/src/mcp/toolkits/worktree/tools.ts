@@ -8,6 +8,7 @@ import {
   WorktreeMcpHandoffResult,
   WorktreeMcpStatusResult,
   ThreadId,
+  WorldKeepHomeFileInput,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import * as ProjectService from "../../../project/ProjectService.ts";
@@ -60,6 +61,22 @@ const WorktreeStatusTool = Tool.make("t3_worktree_status", {
   .annotate(Tool.OpenWorld, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
+const WorktreeKeepHomeFileTool = Tool.make("t3_worktree_keep_home_file", {
+  description:
+    "Keep a world thread's home file on the host when the user asks: copy that thread's version of `~/<path>` (file or folder) into the host's home. Threads in a world cannot call it.",
+  parameters: WorldKeepHomeFileInput,
+  success: Schema.Struct({}),
+  failure: WorktreeToolFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "Keep a world thread's home file on the host")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
 const WorktreeListTool = Tool.make("t3_worktree_list", {
   description:
     "List branch refs and checkout paths for a thread's workspace. Omit `threadId` for this thread. Detached worktrees with no branch are left out.",
@@ -87,5 +104,6 @@ const WorktreeListTool = Tool.make("t3_worktree_list", {
 export const WorktreeToolkit = Toolkit.make(
   WorktreeHandoffTool,
   WorktreeStatusTool,
+  WorktreeKeepHomeFileTool,
   WorktreeListTool,
 );

@@ -30,9 +30,11 @@ const AGENTS_PARENT_SLICE = "app-t3code.slice";
 // below logind's 33% per-user task limit, leaving forks for the server.
 const AGENTS_PARENT_PROPERTIES = ["CPUWeight=10", "IOWeight=10", "TasksMax=25%"];
 
+const ownerKey = (stateDir: string) =>
+  NodeCrypto.createHash("sha256").update(stateDir).digest("hex").slice(0, 12);
+
 export function ownedAgentSlice(stateDir: string): string {
-  const hash = NodeCrypto.createHash("sha256").update(stateDir).digest("hex").slice(0, 12);
-  return `app-t3code-agents-${hash}.slice`;
+  return `app-t3code-agents-${ownerKey(stateDir)}.slice`;
 }
 
 const GiB = 1024 ** 3;
@@ -159,6 +161,26 @@ export const make = Effect.gen(function* () {
       .readFileString(path.join("/sys/fs/cgroup", controlGroup, file))
       .pipe(Effect.orElseSucceed(() => ""));
 
+  // Agents in their threads' own slices are outside the server's slice, so their scopes carry the
+  // server's key, and a restarted server stops those a killed one left.
+  const owner = ownerKey(stateDir);
+  const stopLeftoverThreadAgents = Effect.fn("agentScope.stopLeftoverThreadAgents")(function* (
+    systemctl: string,
+  ) {
+    const stopped = yield* runner
+      .run({
+        command: systemctl,
+        args: ["--user", "stop", `t3code-${owner}-*.scope`],
+        timeout: "30 seconds",
+      })
+      .pipe(Effect.option);
+    if (stopped._tag === "None" || stopped.value.code !== 0) {
+      yield* Effect.logWarning("Could not stop agents left in their threads' slices", {
+        stderr: stopped._tag === "Some" ? stopped.value.stderr.trim() : undefined,
+      });
+    }
+  });
+
   // Old agents keep their scopes when the server is killed, and the restarted
   // server resumes their sessions. Stop them first, so two copies of one
   // session never work in the same worktree.
@@ -166,6 +188,7 @@ export const make = Effect.gen(function* () {
     systemctl: string,
   ) {
     if (hasOtherLiveOwner) return;
+    yield* stopLeftoverThreadAgents(systemctl);
     const shown = yield* run(systemctl, [
       "--user",
       "show",
@@ -604,13 +627,14 @@ export const make = Effect.gen(function* () {
       env,
       survivesRestart,
       shared,
+      slice,
     }) {
       const resolved = yield* resolve(command, env ?? hostEnvironment);
       if (resolved === null) return { command, args };
       const scope = yield* systemd;
       if (scope === undefined) return agentScopeCommand({ command: resolved, args });
       yield* scope.applyMemoryLimits;
-      const unit = `t3code-${name}-${NodeCrypto.randomUUID().slice(0, 8)}.scope`;
+      const unit = `t3code-${slice === undefined ? "" : `${owner}-`}${name}-${NodeCrypto.randomUUID().slice(0, 8)}.scope`;
       // A shared scope cannot attribute a tool's OOM to one thread. Clear the
       // launch thread's previous scope instead. Shared scopes serve several
       // sessions, so only the slice limits them.
@@ -628,7 +652,7 @@ export const make = Effect.gen(function* () {
       const systemdScope: AgentSystemdScope = {
         systemdRun: scope.systemdRun,
         runtimeDir: scope.runtimeDir,
-        slice: survivesRestart === true ? AGENT_SLICE : ownedSlice,
+        slice: slice ?? (survivesRestart === true ? AGENT_SLICE : ownedSlice),
         unit,
         // Without an owning thread nothing reads the result, so let systemd
         // unload the unit even when it fails. A session outlives its tools'

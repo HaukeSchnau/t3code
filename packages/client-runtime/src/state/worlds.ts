@@ -1,12 +1,15 @@
 import {
   type RepositoryIdentity,
   type ThreadWorldRepo,
+  type WorldHomeChange,
   type WorldRefusal,
   type WorldThreadRepo,
   type WorldThreadStatus,
+  type WorldThreadUsage,
   repositoryGroupingKeyOf,
   worldRepositoryNamespace,
 } from "@t3tools/contracts";
+import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { mFallback, msg } from "gt-i18n";
 import type { MFunctionType } from "gt-i18n/types";
 
@@ -92,6 +95,72 @@ export function worldSummary(
     .filter((part) => part !== null)
     .join(" · ");
 }
+
+/**
+ * The thread's slice: memory now (and its limit) for a title, its peak and CPU time for a detail.
+ * Each app passes the byte format it shows elsewhere.
+ */
+export function worldUsageLabels(
+  usage: WorldThreadUsage,
+  formatBytes: (bytes: number) => string,
+  resolve: MFunctionType = mFallback,
+): { readonly memory: string; readonly detail: string | null } {
+  const memory = formatBytes(usage.memoryCurrentBytes);
+  const detail = [
+    usage.memoryPeakBytes === undefined
+      ? null
+      : resolve(msg("peak {memory}", { memory: formatBytes(usage.memoryPeakBytes) })),
+    usage.cpuSeconds === undefined
+      ? null
+      : resolve(
+          msg("{duration} CPU time", {
+            duration: formatDuration(usage.cpuSeconds * 1_000, resolve),
+          }),
+        ),
+  ].filter((part) => part !== null);
+  return {
+    memory:
+      usage.memoryMaxBytes === undefined
+        ? resolve(msg("{memory} memory", { memory }))
+        : resolve(
+            msg("{memory} of {limit} memory", {
+              memory,
+              limit: formatBytes(usage.memoryMaxBytes),
+            }),
+          ),
+    detail: detail.length === 0 ? null : detail.join(" · "),
+  };
+}
+
+/** Where the host reaches the thread's dev servers. */
+export function worldServersLabel(address: string, resolve: MFunctionType = mFallback): string {
+  return resolve(
+    msg("Servers at {address}:port", {
+      address,
+      $context: "where the host reaches a thread's dev servers; port stands for each server's port",
+    }),
+  );
+}
+
+export function worldHomeChangeKindLabel(
+  kind: WorldHomeChange["kind"],
+  resolve: MFunctionType = mFallback,
+): string {
+  switch (kind) {
+    case "added":
+      return resolve(msg("Added", { $context: "a file only this thread has in its home" }));
+    case "changed":
+      return resolve(msg("Changed", { $context: "a home file this thread changed" }));
+    case "deleted":
+      return resolve(msg("Deleted", { $context: "a home file this thread deleted" }));
+  }
+}
+
+/** A home change's path as people write it, such as `~/.npmrc`. */
+export const worldHomePath = (path: string) => `~/${path}`;
+
+/** Only the thread's own version of a file can go to the host; a deletion has none. */
+export const worldHomeChangeKeepable = (change: WorldHomeChange) => change.kind !== "deleted";
 
 /** The repos as a thread list names them: the first two, then how many more. */
 export function threadWorldReposLabel(repos: ReadonlyArray<ThreadWorldRepo>): string {

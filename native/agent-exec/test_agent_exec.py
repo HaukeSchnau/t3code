@@ -24,9 +24,9 @@ class ProjectEnvironmentTests(unittest.TestCase):
         self.state = patch.object(runtime, "STATE", self.base / "state")
         self.state.start()
         self.addCleanup(self.state.stop)
-        publish = patch.object(runtime, "PUBLISH_ROOT", self.base / "published")
-        publish.start()
-        self.addCleanup(publish.stop)
+        share = patch.object(runtime, "SHARE", self.base / "share")
+        share.start()
+        self.addCleanup(share.stop)
         self.bridge = patch.object(runtime, "ensure_bridge")
         self.bridge.start()
         self.addCleanup(self.bridge.stop)
@@ -49,31 +49,18 @@ class ProjectEnvironmentTests(unittest.TestCase):
         runtime.update_shell_startup(startup)
         self.assertEqual(startup.read_text(), "# user-managed startup\n")
 
-    def test_hosts_without_the_file_share_still_launch(self):
+    def test_the_hosts_share_is_bound_as_it_is_where_the_host_has_one(self):
         record = runtime.create(self.base / "project")
-        with patch.object(runtime, "PUBLISH_ROOT", self.base / "missing-share" / "isolated"):
-            with patch.object(runtime.os, "execvp") as execute:
-                runtime.launch(record, record["root"], ["true"])
-        args = execute.call_args.args[1]
-        mounted = Path(args[args.index("/srv/agent-share") - 1])
-        self.assertTrue(mounted.is_relative_to(runtime.project_state(record)))
-        self.assertFalse((self.base / "missing-share").exists())
-        self.assertNotIn("AGENT_SHARE_URL", args)
-
-    def test_publishing_has_a_distinct_directory_per_project(self):
-        first = runtime.create(self.base / "first")
-        second = runtime.create(self.base / "second")
-        own = runtime.publish_directory(first)
-        other = runtime.publish_directory(second)
-        (other / "private-example.html").write_text("another project")
-        self.assertNotEqual(own, other)
         with patch.object(runtime.os, "execvp") as execute:
-            runtime.launch(first, first["root"], ["true"])
+            runtime.launch(record, record["root"], ["true"])
+        self.assertNotIn(str(self.base / "share"), execute.call_args.args[1])
+        (self.base / "share").mkdir()
+        with patch.object(runtime.os, "execvp") as execute:
+            runtime.launch(record, record["root"], ["true"])
         args = execute.call_args.args[1]
-        target = args.index("/srv/agent-share")
-        self.assertEqual(args[target - 1], str(own))
-        self.assertNotIn(str(other), args)
-        self.assertFalse((own / "private-example.html").exists())
+        share = args.index(str(self.base / "share"))
+        self.assertEqual(args[share - 1:share + 2], ["--bind", str(self.base / "share"), str(self.base / "share")])
+        self.assertNotIn("AGENT_SHARE_URL", args)
 
     def test_t3_device_cli_path_runs_the_capability_wrapper(self):
         record = runtime.create(self.base / "project")
@@ -246,6 +233,7 @@ class ProjectEnvironmentTests(unittest.TestCase):
                          return_value={"pid": os.getpid(), "runtime": "/tmp/runtime"}),
             patch.object(runtime.workspaces, "provider_config"),
             patch.object(runtime.workspaces, "run_scope", side_effect=run_scope),
+            patch.object(runtime.home_layer, "ensure", return_value=self.base / "home-view"),
         ):
             runtime.launch(record, record["root"], ["true"])
         self.assertNotIn(secret, " ".join(launched["args"]))
