@@ -48,6 +48,7 @@ function isAgentScope(entry: string): boolean {
 /** Reads the agents slice's cgroup directory, whose per-server child slices hold the scopes. */
 export const readAgentSlice = Effect.fn("HostPressure.readAgentSlice")(function* (
   directory: string,
+  cgroupRoot = "/sys/fs/cgroup",
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -67,9 +68,29 @@ export const readAgentSlice = Effect.fn("HostPressure.readAgentSlice")(function*
       running += (yield* list(path.join(directory, entry))).filter(isAgentScope).length;
     }
   }
+  // A host may budget agents above T3's slice, as fleet hosts do on user.slice.
+  let budget: { usedBytes: number; limitBytes: number } | undefined;
+  for (
+    let dir = path.dirname(directory);
+    dir.startsWith(`${cgroupRoot}/`);
+    dir = path.dirname(dir)
+  ) {
+    const read = (file: string) =>
+      fs.readFileString(path.join(dir, file)).pipe(Effect.orElseSucceed(() => ""));
+    const limit = (yield* read("memory.max")).trim();
+    const used = (yield* read("memory.current")).trim();
+    if (!/^\d+$/.test(limit) || !/^\d+$/.test(used)) continue;
+    const cache = /^inactive_file (\d+)$/m.exec(yield* read("memory.stat"))?.[1] ?? "0";
+    const usedBytes = Math.max(0, Number(used) - Number(cache));
+    const limitBytes = Number(limit);
+    if (budget === undefined || limitBytes - usedBytes < budget.limitBytes - budget.usedBytes) {
+      budget = { usedBytes, limitBytes };
+    }
+  }
   return {
     running,
     memoryCurrentBytes: Number(current),
     ...(/^\d+$/.test(max) ? { memoryMaxBytes: Number(max) } : {}),
+    ...(budget === undefined ? {} : { budget }),
   } satisfies HostResourcesSnapshot["agents"];
 });

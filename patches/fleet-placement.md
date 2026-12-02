@@ -23,6 +23,11 @@ the project, and never waits for room.
   `memory.current`, `memory.max` and running agent scopes. `HostResources.ts` reads them through
   the parsers in `apps/server/src/resourceTelemetry/HostPressure.ts`, and finds the slice's cgroup
   with `systemctl --user show`. Terminal, watch and preview-browser scopes are not agents.
+- A host may budget agents above T3's slice: fleet hosts cap `user.slice`, everything the agent
+  user runs, and leave T3's slice unlimited. `readAgentSlice` therefore also reports the enclosing
+  cgroup that leaves agents the least room (`agents.budget`, reclaimable page cache counted as
+  free), and slots count against it too. On 1 Dec srv-2 reported plenty of `MemAvailable` while its
+  5 GiB agents budget was full and swapping.
 - `freeAgentSlots` and `decidePlacement` (`packages/shared/src/placement.ts`) score
   weight × free agent slots × warmth. Slots are the smallest of idle cores, the memory left (the
   lesser of `MemAvailable` and the slice's headroom) divided by the larger of 1.4 GiB and the
@@ -54,7 +59,8 @@ the project, and never waits for room.
   below), and scratch goes anywhere. Peers are asked
   for their matching project with the report request (`match`), cached for a minute. A thread with
   attachments, composer context, an existing worktree or a local base commit stays here, and its
-  placement says why. Launches this environment sent count against their machine for 20 seconds.
+  placement says why. A peer whose link here only reads, or allows less than the runtime
+  mode a launch asks for, is passed over: it would refuse the launch. Launches this environment sent count against their machine for 20 seconds.
   A retried launch reuses its first decision for 30 minutes. That decision lives in memory, so a
   retry after a restart can pick another machine and start the thread twice.
 - **Cold hosts (decision 2).** A host without the repository is a candidate at half warmth when
@@ -96,13 +102,32 @@ the project, and never waits for room.
   the machine has a free slot (checked every 3 seconds, oldest first) or someone calls
   `placement.startNow`. Either ends the wait with `thread.metadata.update { placementWaitEnded }`.
   Stopping the run (the composer's stop, or archiving) cancels the wait.
+- **Waking.** A machine that suspends when idle (tower) does not answer its load report, so
+  placement passed it over. `T3CODE_PLACEMENT_WAKE`, host configuration rather than a setting a
+  client could write, maps a linked environment id to the argv that wakes it; fleet sets
+  `tower-wake`, which returns once tower answers SSH. When a launch (never a preview, which drafts
+  ask for every few seconds) finds no machine that can take the thread now, placement runs the wake
+  command of each machine that did not answer this decision's probe (a refusal is an answer), and
+  decides again, but only for a caller that could send its launch there. A wake runs
+  in the service's scope, one at a time per machine, so a launch that stops waiting leaves it to the
+  next. Tower suspends itself after 5 idle minutes.
 - **Release drain.** The fork's deploys install a T3 release only once its host is idle
   (patches/nix-flake-packaging.md), and placement kept sending work to a busy host: dev-hauke ran
   release 4173ce9 for two days while srv-1, srv-2 and tower moved on. While a release waits, the
   deploy retries its idle check, `t3 status idle --drain`, which first calls
   `POST /api/server/drain`. `LocalPlacement` then reports the host as `updating` for 15 minutes,
   and each retry (every 2 to 10 minutes, as infra sets the host's update timer) renews that, so a
-  withdrawn release frees the host within 15 minutes. An updating host has no room
+  withdrawn release frees the host within 15 minutes. Calls less than 15 minutes apart form one
+  drain, whichever release makes them, and it ends an hour after its first call; after a 15-minute
+  gap the next call starts a new hour, even for the same release. Hosts with long agent turns
+  rarely go idle (srv-2 deferred a release for 28 hours until 1 Dec, and that evening dev-hauke and
+  tower had both waited since the morning), so a drain without that limit left placement almost
+  nowhere to send work. Past the hour the host takes placed threads again, and its release lands
+  once it goes idle. Both limits count wall time, so a night tower spends suspended ends the drain
+  it slept through. Past the hour a placed thread can start between the idle check and the switch,
+  as messages, explicit launches and scheduled tasks always could: placement checks for room every
+  3 seconds, and a check that lands after the idle answer and before the stop starts the thread,
+  which the restart then interrupts. An updating host has no room
   (`freeAgentSlots`, note "is updating"): placement passes it over, and a thread that has nowhere
   else to go waits there instead of starting on whichever host decided. A host that would first
   have to clone the repository is no place to wait, since the clone would start before the wait
@@ -110,17 +135,24 @@ the project, and never waits for room.
   does not count it as busy, and it starts once the release has landed. Running threads and
   launches sent there explicitly still run.
 - **Launching.** Clients call `placement.launch` with the ordinary launch input and open the thread
-  it returns on its environment. `t3_thread_launch` accepts `environmentId: "auto"`
-  (`McpToolAccess.routed`, `placement/autoLaunch.ts`), and `delegate_task` accepts
-  `target.environmentId: "auto"`. Scheduled tasks with `placement: "auto"` start each new thread
-  through placement. A launch on a peer goes to its `POST /mcp/placement/launch`, which runs that
-  peer's own `t3_thread_launch` handler with the link's credential and stamps the decision through
-  `PlacementStamp`, so no tool argument can claim a placement.
+  it returns on its environment. `t3_thread_launch` places a thread when it names `"auto"`, and
+  when an agent thread here names no machine (`McpToolAccess.routed`, `placement/autoLaunch.ts`):
+  agents launched most of srv-2's threads on 1 Dec and placed none. `"here"` keeps it on this
+  machine, for work bound to it such as `just switch` for this host, and the tool's description
+  says so. A launch a link forwards, the CLI, an HTML page, or a thread a fenced link started still
+  starts here unless it asks for `"auto"`. `delegate_task` places only with `target.environmentId: "auto"`: a child usually needs its
+  parent's uncommitted edits. Scheduled tasks with `placement: "auto"` start each new thread
+  through placement. A launch on a peer goes to
+  its `POST /mcp/placement/launch`, which runs that peer's own `t3_thread_launch` handler with the
+  link's credential and stamps the decision through `PlacementStamp`, so no tool argument can
+  claim a placement, and a stamped launch is never placed again.
 - **Thread record.** `thread.placement` (`ThreadPlacement` in `packages/contracts/src/placement.ts`)
   stores who decided, where, why, every candidate's score and note, and the wait.
 
 ### Clients
 
+- Each candidate carries what agents hold against that budget (`agentMemory`). The composer's Run
+  on menu and the placement chip show it as the memory each machine has left for agents.
 - Web replaces upstream's browser-side Auto balance, including its recheck of machine load before
   a send (`refreshBeforeSend`), because the server decides at send time. An automatic draft stays
   on its machine and shows the server's `placement.preview` ("Auto → dev-hauke"). Its send calls

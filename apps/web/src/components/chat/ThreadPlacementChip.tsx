@@ -1,6 +1,7 @@
 import type { ThreadPlacement } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 
+import { MachineRoom } from "../MachineRoom";
 import { Badge } from "../ui/badge";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
 
@@ -28,7 +29,8 @@ export function ThreadPlacementChip({ placement }: { placement: ThreadPlacement 
                   {candidate.label}
                   {candidate.note ? ` · ${candidate.note}` : ""}
                 </span>
-                <span className="text-muted-foreground tabular-nums">
+                <span className="flex shrink-0 gap-1.5 text-muted-foreground tabular-nums">
+                  <MachineRoom candidate={candidate} />
                   {candidate.admissible
                     ? gt("{count} free", {
                         count: Math.floor(candidate.slots),

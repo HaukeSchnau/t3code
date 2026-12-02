@@ -4237,6 +4237,7 @@ export default function ChatView(props: ChatViewProps) {
                                   onAutoEnvironment={
                                     placementAvailable ? onAutoEnvironmentStable : undefined
                                   }
+                                  placementCandidates={placementPreview.data?.preview?.candidates}
                                   availableEnvironments={logicalProjectEnvironments}
                                   jjCwd={vcsKind === "jj" ? gitCwd : null}
                                   {...(isServerThread

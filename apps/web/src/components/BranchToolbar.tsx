@@ -14,6 +14,7 @@ import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environ
 import type {
   EnvironmentId,
   ManagedWorkspacesCapability,
+  PlacementCandidate,
   ProjectId,
   ThreadId,
 } from "@t3tools/contracts";
@@ -33,6 +34,7 @@ import { flushSync } from "react-dom";
 
 import { useComposerDraftStore, type DraftId } from "../composerDraftStore";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
+import { MachineCapacity } from "./MachineRoom";
 import { useProject, useThreadShellsForProjectRefs } from "../state/entities";
 import {
   ADD_TO_MACHINE_LABEL_CLASS,
@@ -119,6 +121,8 @@ interface BranchToolbarProps {
   onStartFromOriginChange: (startFromOrigin: boolean) => void;
   autoEnvironmentLabel?: string | undefined;
   onAutoEnvironment?: (() => void) | undefined;
+  /** How much room each machine has, as the server's placement preview saw it. */
+  placementCandidates?: readonly PlacementCandidate[] | undefined;
   envLocked: boolean;
   onCheckoutPullRequestRequest?: (reference: string) => void;
   onComposerFocusRequest?: () => void;
@@ -175,6 +179,7 @@ interface RunContextSelectorProps {
   offersWorkspaceModes: boolean;
   autoEnvironmentLabel?: string | undefined;
   onAutoEnvironment?: (() => void) | undefined;
+  placementCandidates?: readonly PlacementCandidate[] | undefined;
   envLocked: boolean;
   envModeLocked: boolean;
   environmentId: EnvironmentId;
@@ -199,6 +204,7 @@ const RunContextSelector = memo(function RunContextSelector({
   offersWorkspaceModes,
   autoEnvironmentLabel,
   onAutoEnvironment,
+  placementCandidates,
   envLocked,
   envModeLocked,
   environmentId,
@@ -409,6 +415,10 @@ const RunContextSelector = memo(function RunContextSelector({
                     <span className="flex min-w-0 items-center gap-1.5">
                       <EnvironmentMachineIcon kind={env.machine} className="size-3" />
                       <span className="min-w-0 truncate">{env.label}</span>
+                      <MachineCapacity
+                        candidates={placementCandidates}
+                        environmentId={env.environmentId}
+                      />
                     </span>
                   </MenuRadioItem>
                 ))}
@@ -672,6 +682,7 @@ export const BranchToolbar = memo(function BranchToolbar({
   onStartFromOriginChange,
   autoEnvironmentLabel,
   onAutoEnvironment,
+  placementCandidates,
   envLocked,
   onCheckoutPullRequestRequest,
   onComposerFocusRequest,
@@ -787,6 +798,7 @@ export const BranchToolbar = memo(function BranchToolbar({
             offersWorkspaceModes={showGitControls}
             autoEnvironmentLabel={autoEnvironmentLabel}
             onAutoEnvironment={onAutoEnvironment}
+            placementCandidates={placementCandidates}
             envLocked={envLocked}
             envModeLocked={envModeLocked}
             environmentId={environmentId}
@@ -838,6 +850,7 @@ export const BranchToolbar = memo(function BranchToolbar({
             offersWorkspaceModes={showGitControls}
             autoEnvironmentLabel={autoEnvironmentLabel}
             onAutoEnvironment={onAutoEnvironment}
+            placementCandidates={placementCandidates}
             envLocked={envLocked}
             envModeLocked={envModeLocked}
             environmentId={environmentId}
@@ -871,6 +884,7 @@ export const BranchToolbar = memo(function BranchToolbar({
               <BranchToolbarEnvironmentSelector
                 autoEnvironmentLabel={autoEnvironmentLabel}
                 onAutoEnvironment={onAutoEnvironment}
+                placementCandidates={placementCandidates}
                 envLocked={envLocked}
                 environmentId={environmentId}
                 availableEnvironments={availableEnvironments}

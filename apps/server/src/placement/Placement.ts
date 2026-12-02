@@ -4,6 +4,7 @@
  * a launch picks its machine at once and, when none has room, waits on the best one.
  */
 import {
+  type AuthMcpClientAccess,
   CommandId,
   type EnvironmentId,
   type PlacementCandidate,
@@ -21,8 +22,10 @@ import {
   RunId,
   ThreadId,
   ThreadPlacement,
+  TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import { decidePlacement, type PlacementOption } from "@t3tools/shared/placement";
+import { runtimeModeRank } from "../mcp/delegatedTaskModes.ts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -32,13 +35,17 @@ import * as Duration from "effect/Duration";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as Scope from "effect/Scope";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -102,6 +109,13 @@ export interface PlacementRequest {
    * caller at full access and default interaction may, as for `t3_project_clone`.
    */
   readonly mayClone: boolean;
+  /** A runtime mode the launch asks for; machines whose link allows less are left out. */
+  readonly runtimeMode?: RuntimeMode | undefined;
+  /**
+   * Whether the caller may still have placement wake a sleeping machine for this launch, asked
+   * right before a wake starts. Absent: no wake.
+   */
+  readonly mayWake?: Effect.Effect<boolean> | undefined;
 }
 
 type ModeLimits = {
@@ -223,6 +237,8 @@ interface PeerState {
   readonly askedAt: number;
   /** A clone writes a project there, which only a full-access link may ask for. */
   readonly fullAccess: boolean;
+  /** What the link lets this machine do there: a read-only one starts no thread. */
+  readonly access: AuthMcpClientAccess;
 }
 
 const encodeReportRequest = Schema.encodeUnknownSync(
@@ -308,6 +324,12 @@ export function retryRefusal(reused: PlacementChoice, request: PlacementRequest)
     : null;
 }
 
+const PlacementWakeCommands = Schema.Record(
+  Schema.String,
+  Schema.NonEmptyArray(TrimmedNonEmptyString),
+);
+const decodeWakeCommands = Schema.decodeEffect(Schema.fromJsonString(PlacementWakeCommands));
+
 const make = Effect.gen(function* () {
   const local = yield* LocalPlacement.LocalPlacement;
   const entries = yield* WorkspaceEntries.WorkspaceEntries;
@@ -343,6 +365,21 @@ const make = Effect.gen(function* () {
   const failedClones = new WeakSet<object>();
   const hydrations = new WeakMap<object, Deferred.Deferred<ProjectId, PlacementError>>();
   const random = yield* SecureRandom.SecureRandom;
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const serviceScope = yield* Effect.scope;
+  // Host configuration, not a setting a client may write: an argv this host runs to wake the
+  // linked machine with that environment id. Fleet sets tower-wake for the tower.
+  const wakeCommands = yield* HostProcess.Environment.pipe(
+    Effect.flatMap((environment) => decodeWakeCommands(environment.T3CODE_PLACEMENT_WAKE ?? "{}")),
+    Effect.tapError((cause) =>
+      Effect.logWarning("T3CODE_PLACEMENT_WAKE is not a map of argv; placement wakes nothing", {
+        cause,
+      }),
+    ),
+    Effect.orElseSucceed((): typeof PlacementWakeCommands.Type => ({})),
+  );
+  // One wake per machine at a time; launches that need it meanwhile wait for the same one.
+  const wakes = new Map<EnvironmentId, Deferred.Deferred<boolean>>();
   const cloneFailedRecently = (environmentId: EnvironmentId, repository: string, now: number) =>
     now - (cloneFailures.get(`${environmentId} ${repository}`) ?? -Infinity) < CLONE_FAILURE_TTL_MS;
 
@@ -359,8 +396,15 @@ const make = Effect.gen(function* () {
 
   // Resolved before every request: the link sends its token only to an address that still
   // answers as that peer.
+  // A sleeping machine already fails here, reading its descriptor: it did not answer.
   const resolve = (environmentId: EnvironmentId) =>
-    links.resolve(environmentId).pipe(Effect.mapError((error) => failure(error.message)));
+    links
+      .resolve(environmentId)
+      .pipe(
+        Effect.mapError((error) =>
+          error.reason === "unreachable" ? silent(error.message) : failure(error.message),
+        ),
+      );
 
   const post = Effect.fn("Placement.post")(function* (
     to: EnvironmentId | Effect.Success<ReturnType<typeof resolve>>,
@@ -475,6 +519,7 @@ const make = Effect.gen(function* () {
             receivedAt,
             askedAt,
             fullAccess: current.get(environmentId)?.fullAccess ?? false,
+            access: current.get(environmentId)?.access ?? "read-only",
           }),
     );
     const key = match === undefined ? undefined : `${environmentId} ${matchKey(match)}`;
@@ -505,6 +550,7 @@ const make = Effect.gen(function* () {
           receivedAt: known?.receivedAt ?? 0,
           askedAt: known?.askedAt ?? 0,
           fullAccess: link.access === "full-access",
+          access: link.access,
         });
       }
       return next;
@@ -589,6 +635,7 @@ const make = Effect.gen(function* () {
     instanceId: ProviderInstanceId | undefined,
     now: number,
     cloneSource: { readonly title: string; readonly root: string } | undefined,
+    runtimeMode: RuntimeMode | undefined,
   ) {
     let report = state.report;
     let receivedAt = state.receivedAt;
@@ -597,15 +644,20 @@ const make = Effect.gen(function* () {
     const matchKnown = key === undefined || (known !== undefined && now - known.at < MATCH_TTL_MS);
     let projectId: ProjectId | null = matchKnown ? (known?.projectId ?? null) : null;
     let answered = true;
+    // Whether the peer answered the probe this decision sent; one it did not send counts.
+    let reachable = true;
     if (
       !matchKnown ||
       report === null ||
       // The clock now, not `now`: the project and roster reads before this take time.
       (yield* Clock.currentTimeMillis) - receivedAt >= REPORT_REFRESH_MS
     ) {
-      const fresh = yield* probe(environmentId, state.label, matchKnown ? undefined : match).pipe(
-        Effect.option,
+      const probed = yield* probe(environmentId, state.label, matchKnown ? undefined : match).pipe(
+        Effect.result,
       );
+      const fresh = Result.isSuccess(probed) ? Option.some(probed.success) : Option.none();
+      // Only a peer that never answered may be asleep; one that refused or sent an odd report is up.
+      reachable = Result.isSuccess(probed) || !silentFailures.has(probed.failure);
       if (!matchKnown) answered = Option.isSome(fresh);
       if (Option.isSome(fresh)) {
         // Load from the newest report, which an older probe that answered late never replaced;
@@ -624,6 +676,11 @@ const make = Effect.gen(function* () {
       }
     }
     const unavailable = (reason: string) => ({ unavailable: reason });
+    // A link that cannot start this thread there; waking that machine would not help either.
+    const linkRefuses =
+      state.access === "read-only" ||
+      (runtimeMode !== undefined &&
+        runtimeModeRank(runtimeMode) > runtimeModeRank(state.access as RuntimeMode));
     // A host without the repository clones it from the remote when the thread lands there.
     const clonable =
       match.kind === "repo" &&
@@ -632,8 +689,13 @@ const make = Effect.gen(function* () {
       state.fullAccess &&
       report?.canClone === true &&
       !cloneFailedRecently(environmentId, match.repository, now);
-    const warmth =
-      report === null
+    const warmth = linkRefuses
+      ? unavailable(
+          state.access === "read-only"
+            ? "its link here only reads"
+            : `its link here allows ${state.access} at most`,
+        )
+      : report === null
         ? 1
         : !answered
           ? unavailable("did not say whether it has the project")
@@ -660,6 +722,8 @@ const make = Effect.gen(function* () {
     };
     return {
       option,
+      reachable,
+      linkRefuses,
       target:
         match.kind === "scratch"
           ? ({ scratch: true } as const)
@@ -698,6 +762,8 @@ const make = Effect.gen(function* () {
         decidedBy,
         stays: stays ?? "its project has no remote repository it can share",
         targets: new Map(),
+        asleep: [],
+        unplaceable: undefined,
       };
     }
     const selfOption: PlacementOption = {
@@ -727,6 +793,7 @@ const make = Effect.gen(function* () {
           now,
           // Without a source no peer is a cold candidate.
           request.mayClone ? cloneSource : undefined,
+          request.runtimeMode,
         ).pipe(Effect.map((found) => ({ environmentId, ...found }))),
       { concurrency: "unbounded" },
     );
@@ -740,17 +807,20 @@ const make = Effect.gen(function* () {
       [selfOption, ...peerOptions.map((entry) => entry.option)],
       yield* Clock.currentTimeMillis,
     );
-    if (decision === null && match.kind === "world" && !self.worlds.includes(match.world)) {
-      // Nobody placed it, and this host cannot run it either.
-      return yield* failure(
-        [self, ...peerOptions.map((entry) => entry.option.report)].some((report) =>
-          report?.worlds.includes(match.world),
-        )
+    // Nobody placed it, and this host cannot run it either; a launch may wake a machine first.
+    const unplaceable =
+      decision === null && match.kind === "world" && !self.worlds.includes(match.world)
+        ? [self, ...peerOptions.map((entry) => entry.option.report)].some((report) =>
+            report?.worlds.includes(match.world),
+          )
           ? `No machine that serves the ${match.world} world takes placed threads.`
-          : `No linked machine serves the ${match.world} world.`,
-      );
-    }
-    return { decision, self, decidedAt, decidedBy, stays: null, targets };
+          : `No linked machine serves the ${match.world} world.`
+        : undefined;
+    // Peers that did not answer; one may be asleep.
+    const asleep = peerOptions.flatMap((entry) =>
+      entry.reachable || entry.linkRefuses ? [] : [entry.environmentId],
+    );
+    return { decision, self, decidedAt, decidedBy, stays: null, targets, asleep, unplaceable };
   });
 
   const placementOf = (
@@ -772,14 +842,104 @@ const make = Effect.gen(function* () {
   const preview: Placement["Service"]["preview"] = Effect.fn("Placement.preview")(
     function* (request) {
       const decided = yield* decideFor(request);
-      if (decided.decision === null) return null;
+      if (decided.unplaceable !== undefined) return yield* failure(decided.unplaceable);
+      if (decided.decision === null) {
+        // No awake machine takes it, but a launch would wake one that may: Auto stays on.
+        const sleeper =
+          decided.stays === null
+            ? decided.asleep.find((environmentId) => wakeCommands[environmentId] !== undefined)
+            : undefined;
+        if (sleeper === undefined) return null;
+        const label = (yield* Ref.get(peers)).get(sleeper)?.label ?? sleeper;
+        return {
+          environmentId: sleeper,
+          label,
+          reason: `${label} is asleep; starting the thread wakes it`,
+          wait: true,
+          candidates: [],
+        };
+      }
       const { chosen, reason, wait, candidates } = decided.decision;
       return { environmentId: chosen.environmentId, label: chosen.label, reason, wait, candidates };
     },
   );
 
+  /**
+   * Runs the wake command of each peer that did not answer and has one; true when one woke. A wake runs in
+   * the service's scope, so a launch that stops waiting leaves it to finish for the next one.
+   */
+  const wake = Effect.fn("Placement.wake")(function* (asleep: ReadonlyArray<EnvironmentId>) {
+    // The links as stored now: one removed or narrowed while the probes ran wakes nothing.
+    const now = DateTime.makeUnsafe(yield* Clock.currentTimeMillis);
+    const linked = new Set(
+      (yield* links.stored.pipe(Effect.orElseSucceed(() => [])))
+        .filter(
+          (link) => DateTime.isGreaterThan(link.expiresAt, now) && link.access !== "read-only",
+        )
+        .map((link) => link.environmentId),
+    );
+    const woke = yield* Effect.forEach(
+      asleep.filter(
+        (environmentId) => wakeCommands[environmentId] !== undefined && linked.has(environmentId),
+      ),
+      (environmentId) =>
+        Effect.gen(function* () {
+          const running = yield* Effect.uninterruptible(
+            Effect.suspend(() => {
+              const known = wakes.get(environmentId);
+              if (known !== undefined) return Effect.succeed(known);
+              const done = Deferred.makeUnsafe<boolean>();
+              wakes.set(environmentId, done);
+              const [command, ...args] = wakeCommands[environmentId]!;
+              // The wake command returns once the machine answers, as tower-wake does over SSH.
+              return spawner
+                .spawn(
+                  ChildProcess.make(command, args, {
+                    stdin: "ignore",
+                    stdout: "ignore",
+                    stderr: "ignore",
+                  }),
+                )
+                .pipe(
+                  Effect.flatMap((child) => child.exitCode),
+                  Effect.scoped,
+                  Effect.timeout("3 minutes"),
+                  Effect.map((exitCode) => exitCode === 0),
+                  Effect.tap((awake) => Effect.logInfo("placement.wake", { environmentId, awake })),
+                  // However the wake ends, a defect or the server stopping included, the next
+                  // launch must not wait on it.
+                  Effect.onExit((exit) =>
+                    Effect.sync(() => wakes.delete(environmentId)).pipe(
+                      Effect.andThen(Deferred.succeed(done, Exit.isSuccess(exit) && exit.value)),
+                    ),
+                  ),
+                  Effect.forkIn(serviceScope),
+                  Effect.as(done),
+                );
+            }),
+          );
+          return yield* Deferred.await(running);
+        }),
+      { concurrency: "unbounded" },
+    );
+    return woke.includes(true);
+  });
+
   const decideNow = Effect.fn("Placement.decideNow")(function* (request: PlacementRequest) {
-    const decided = yield* decideFor(request);
+    let decided = yield* decideFor(request);
+    // When no machine can take it now, a sleeping one may. Only a launch wakes a machine:
+    // drafts ask for previews every few seconds.
+    if (
+      request.mayWake !== undefined &&
+      (decided.decision === null ? decided.stays === null : decided.decision.wait) &&
+      // Asked again now: the probes take seconds, and a wake runs a command on this host.
+      (yield* links.enabled.pipe(Effect.orElseSucceed(() => false))) &&
+      (yield* request.mayWake) &&
+      (yield* wake(decided.asleep))
+    ) {
+      decided = yield* decideFor(request);
+    }
+    if (decided.unplaceable !== undefined) return yield* failure(decided.unplaceable);
     if (decided.decision === null) {
       const self: PlacementCandidate = {
         environmentId: decided.self.environmentId,
@@ -1132,6 +1292,9 @@ const make = Effect.gen(function* () {
                 hasAttachments: (input.initialMessage?.attachments.length ?? 0) > 0,
                 hasContext: (input.initialMessage?.context?.records.length ?? 0) > 0,
                 mayClone,
+                runtimeMode: input.runtimeMode,
+                // The user's own launch, or a task they scheduled.
+                mayWake: Effect.succeed(true),
               },
               `launch:${input.commandId}`,
             );
