@@ -88,7 +88,7 @@ describe("createLinkedFollowUpAtomFamily", () => {
   });
   type Result = AsyncResult.AsyncResult<FollowUpsSnapshot, Error>;
   const listing = (...followUps: ReadonlyArray<FollowUp>): Result =>
-    AsyncResult.success({ followUps, types: [], map: null, lastGardenerRun: null });
+    AsyncResult.success({ followUps, types: [], map: null, flow: [], lastGardenerRun: null });
 
   it.each<{
     readonly when: string;

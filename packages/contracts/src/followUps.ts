@@ -201,11 +201,30 @@ export const FollowUpMap = Schema.Struct({
 });
 export type FollowUpMap = typeof FollowUpMap.Type;
 
+/**
+ * How many follow-ups were written and closed in one week, which starts on a Monday in UTC. Ideas
+ * don't count.
+ */
+export const FollowUpFlowWeek = Schema.Struct({
+  /** The Monday, as `YYYY-MM-DD`. */
+  start: Schema.String,
+  written: NonNegativeInt,
+  done: NonNegativeInt,
+  /** Dropped, expired or merged into another. */
+  dropped: NonNegativeInt,
+});
+export type FollowUpFlowWeek = typeof FollowUpFlowWeek.Type;
+
+/** Weeks the flow covers, the current one last. */
+export const FOLLOW_UP_FLOW_WEEKS = 12;
+
 export const FollowUpsSnapshot = Schema.Struct({
   followUps: Schema.Array(FollowUp),
   types: Schema.Array(FollowUpType),
   /** Null when the home has no map. */
   map: since(Schema.NullOr(FollowUpMap), null),
+  /** The last weeks, oldest first, so clients chart the flow without the closed list. */
+  flow: since(Schema.Array(FollowUpFlowWeek), []),
   /** Clients from before the gardener became a declared task require it; servers send null. */
   lastGardenerRun: Schema.optional(Schema.Unknown),
 });

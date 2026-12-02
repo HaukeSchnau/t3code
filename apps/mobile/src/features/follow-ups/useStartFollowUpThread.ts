@@ -1,4 +1,9 @@
-import { followUpSeedMessage } from "@t3tools/client-runtime/state/follow-ups";
+import type { FollowUpGroupMember } from "@t3tools/client-runtime/state/follow-up-board";
+import {
+  followUpGroupSeedMessage,
+  followUpSeedMessage,
+  isClaimablePart,
+} from "@t3tools/client-runtime/state/follow-ups";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -34,9 +39,16 @@ export function failureMessage(result: AtomCommandResult<unknown, unknown>): str
   return error instanceof Error && error.message.trim() !== "" ? error.message : String(error);
 }
 
+/** What else the first message carries: the user's answer, or a parent's open parts. */
+export interface FollowUpThreadSeed {
+  readonly answer?: string;
+  readonly parts?: ReadonlyArray<FollowUpGroupMember>;
+}
+
 /**
  * Starts a thread in `project` whose first message hands it the follow-up, with the project's
- * default model and modes in its checkout, then marks the follow-up picked up on its home.
+ * default model and modes in its checkout, then marks the follow-up picked up on its home, and
+ * the open parts it hands over too.
  */
 export function useStartFollowUpThread(input: {
   readonly homeEnvironmentId: EnvironmentId;
@@ -56,7 +68,7 @@ export function useStartFollowUpThread(input: {
   const busy = useRef(false);
   const [starting, setStarting] = useState(false);
 
-  const launch = async (project: EnvironmentProject) => {
+  const launch = async (project: EnvironmentProject, seed: FollowUpThreadSeed) => {
     const environmentId = project.environmentId;
     const config = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
     const modelSelection = scheduledTaskDefaultModel(config, project);
@@ -79,7 +91,10 @@ export function useStartFollowUpThread(input: {
         ...metadata,
         projectId: project.id,
         projectCwd: project.workspaceRoot,
-        text: followUpSeedMessage(input.followUp, input.homeEnvironmentId),
+        text:
+          seed.parts === undefined
+            ? followUpSeedMessage(input.followUp, input.homeEnvironmentId, seed.answer)
+            : followUpGroupSeedMessage(input.followUp, seed.parts, input.homeEnvironmentId),
         titleText: input.followUp.title,
         uploadedAttachments: [],
         modelSelection,
@@ -96,23 +111,29 @@ export function useStartFollowUpThread(input: {
     if (startFailure !== null) Dialog.alert(gt("Could not start a thread"), startFailure);
     if (started._tag !== "Success") return;
     const threadId = ThreadId.make(metadata.threadId);
-    const saved = await save({
-      environmentId: input.homeEnvironmentId,
-      input: {
-        id: input.followUp.id,
-        status: "picked_up",
-        pickedUpThread: { environmentId, threadId },
-      },
-    });
+    const pickUp = (id: FollowUp["id"]) =>
+      save({
+        environmentId: input.homeEnvironmentId,
+        input: { id, status: "picked_up", pickedUpThread: { environmentId, threadId } },
+      });
+    const [saved, partSaves] = await Promise.all([
+      pickUp(input.followUp.id),
+      Promise.all(
+        (seed.parts ?? []).flatMap((part) =>
+          isClaimablePart(part.followUp) ? [pickUp(part.followUp.id)] : [],
+        ),
+      ),
+    ]);
     if (saved._tag === "Success") input.onSaved(saved.value);
-    const saveFailure = failureMessage(saved);
+    const saveFailure =
+      [saved, ...partSaves].map(failureMessage).find((message) => message !== null) ?? null;
     if (saveFailure !== null) {
       Dialog.alert(gt("The thread started, but the follow-up still reads open"), saveFailure);
     }
     input.onStarted({ environmentId, threadId });
   };
 
-  const start = (project: EnvironmentProject) => {
+  const start = (project: EnvironmentProject, seed: FollowUpThreadSeed = {}) => {
     if (busy.current) return;
     if (!readEnvironmentScope(project.environmentId, AuthOrchestrationOperateScope)) {
       Dialog.alert(gt("Could not start a thread"), gt("This device may not start threads there."));
@@ -120,7 +141,7 @@ export function useStartFollowUpThread(input: {
     }
     busy.current = true;
     setStarting(true);
-    void launch(project).finally(() => {
+    void launch(project, seed).finally(() => {
       busy.current = false;
       setStarting(false);
     });

@@ -23,7 +23,7 @@ import * as UsageLimitSources from "../usage/UsageLimitSources.ts";
 import * as HtmlRenderSources from "./HtmlRenderSources.ts";
 
 const threadId = ThreadId.make("html-render-sources-thread");
-const snapshot: FollowUpsSnapshot = { followUps: [], types: [], map: null };
+const snapshot: FollowUpsSnapshot = { followUps: [], types: [], map: null, flow: [] };
 
 const setup = Effect.fn(function* (watchFollowUps: "works" | "fails" = "works") {
   const followUpChanges = yield* Queue.unbounded<FollowUpsSnapshot>();

@@ -14,6 +14,7 @@ import {
   ThreadId,
   type FollowUp,
   type FollowUpLink,
+  type FollowUpMap,
   type FollowUpSaveInput,
 } from "@t3tools/contracts";
 import { parseFollowUpLinkHref } from "@t3tools/shared/followUpLinks";
@@ -23,6 +24,7 @@ import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "rea
 import { Platform, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import type { AppSymbolName } from "../../components/ui/AppSymbol";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { ListRow } from "../../components/ui/ListRow";
@@ -48,7 +50,9 @@ import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspace
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { SettingsSection } from "../settings/components/SettingsSection";
 import {
+  FOLLOW_UP_LANE_LABELS,
   FOLLOW_UP_LATER_PRESETS,
+  FOLLOW_UP_PRIORITY_LABELS,
   FOLLOW_UP_STATUS_LABELS,
   followUpActorLabel,
   followUpFieldValue,
@@ -95,9 +99,13 @@ function FollowUpScreen(props: {
   const insets = useSafeAreaInsets();
   const open = useEnvironmentQuery(openFollowUpsAtom(home));
   const openMatch = open.data?.followUps.find((followUp) => followUp.id === props.followUpId);
-  // Closed ones only come with the closed list; ask for it once the open list lacks this one.
+  // Closed ones only come with the closed list; ask for it once the open list lacks this one, or
+  // when some of its parts closed.
   const all = useEnvironmentQuery(
-    open.data !== null && openMatch === undefined ? allFollowUpsAtom(home) : null,
+    open.data !== null &&
+      (openMatch === undefined || openMatch.childCounts.total > openMatch.childCounts.open)
+      ? allFollowUpsAtom(home)
+      : null,
   );
   const match =
     openMatch ?? all.data?.followUps.find((followUp) => followUp.id === props.followUpId);
@@ -121,6 +129,7 @@ function FollowUpScreen(props: {
             homeEnvironmentId={home}
             followUp={followUp}
             known={[...(open.data?.followUps ?? []), ...(all.data?.followUps ?? [])]}
+            map={open.data?.map ?? null}
             onSaved={setShown}
           />
         ) : (
@@ -141,6 +150,7 @@ function FollowUpDetail(props: {
   readonly followUp: FollowUp;
   /** Follow-ups loaded from the same home, to name linked ones. */
   readonly known: ReadonlyArray<FollowUp>;
+  readonly map: FollowUpMap | null;
   readonly onSaved: (followUp: FollowUp) => void;
 }) {
   const { followUp, homeEnvironmentId: home } = props;
@@ -255,6 +265,34 @@ function FollowUpDetail(props: {
     });
 
   const fieldRows = Object.entries(followUp.fields);
+  const byId = (ids: ReadonlyArray<FollowUpId>) =>
+    ids.flatMap((id) => {
+      const found = props.known.find((candidate) => candidate.id === id);
+      return found === undefined ? [] : [found];
+    });
+  const relations = [
+    {
+      key: "parent",
+      title: gt("Part of"),
+      followUps: followUp.parentId === null ? [] : byId([followUp.parentId]),
+    },
+    {
+      key: "parts",
+      title: gt("{done} of {total} parts done", {
+        done: followUp.childCounts.total - followUp.childCounts.open,
+        total: followUp.childCounts.total,
+      }),
+      // `known` lists the open snapshot first, which is fresher for parts in both.
+      followUps: props.known.filter(
+        (candidate, index) =>
+          candidate.parentId === followUp.id &&
+          props.known.findIndex((other) => other.id === candidate.id) === index,
+      ),
+    },
+    { key: "waits-on", title: gt("Waits on"), followUps: byId(followUp.dependsOn) },
+    { key: "unblocks", title: gt("Unblocks"), followUps: byId(followUp.blocks) },
+  ];
+  const mapNodes = new Map((props.map?.nodes ?? []).map((node) => [node.id, node]));
   const links: ReadonlyArray<FollowUpLink> = [
     ...(followUp.mergedInto === null
       ? []
@@ -276,6 +314,12 @@ function FollowUpDetail(props: {
         <Text textRole="footnote" className="text-foreground-muted">
           {[
             messages(FOLLOW_UP_STATUS_LABELS[followUp.status]),
+            followUp.lane === null
+              ? gt("Unsorted", { $context: "follow-ups the nightly pass hasn't sorted yet" })
+              : messages(FOLLOW_UP_LANE_LABELS[followUp.lane]),
+            followUp.priority === null
+              ? null
+              : messages(FOLLOW_UP_PRIORITY_LABELS[followUp.priority]),
             followUp.returnedAt !== null && followUp.status === "open"
               ? gt("back since {time}", { time: formatFollowUpDate(followUp.returnedAt) })
               : null,
@@ -285,6 +329,21 @@ function FollowUpDetail(props: {
             .filter((part): part is string => part !== null)
             .join(" · ")}
         </Text>
+        {followUp.summary !== null && followUp.summary.trim() !== "" ? (
+          <Text textRole="body" selectable className="text-foreground">
+            {followUp.summary}
+          </Text>
+        ) : null}
+        {followUp.next !== null && followUp.next.trim() !== "" ? (
+          <View className="gap-0.5 rounded-2xl bg-subtle px-3 py-2">
+            <Text textRole="caption" className="text-foreground-muted">
+              {followUp.lane === "you" ? gt("Your call") : gt("Next step")}
+            </Text>
+            <Text textRole="body" selectable className="text-foreground">
+              {followUp.next}
+            </Text>
+          </View>
+        ) : null}
       </View>
 
       {closed ? (
@@ -416,6 +475,56 @@ function FollowUpDetail(props: {
         ) : null}
       </SettingsSection>
 
+      {relations.map((relation) =>
+        relation.followUps.length > 0 ? (
+          <SettingsSection key={relation.key} title={relation.title}>
+            {relation.followUps.map((related, index) => (
+              <View
+                key={related.id}
+                className={index === 0 ? undefined : "border-t border-border-subtle"}
+              >
+                <ListRow
+                  icon="tray.and.arrow.down"
+                  label={related.title}
+                  description={messages(FOLLOW_UP_STATUS_LABELS[related.status])}
+                  onPress={() => openFollowUp(related.id)}
+                />
+              </View>
+            ))}
+          </SettingsSection>
+        ) : null,
+      )}
+
+      {followUp.touches.length > 0 ? (
+        <SettingsSection title={gt("Touches")}>
+          <Text textRole="body" selectable className="px-4 py-3 text-foreground">
+            {followUp.touches.map((id) => mapNodes.get(id)?.label ?? id).join(", ")}
+          </Text>
+        </SettingsSection>
+      ) : null}
+
+      {followUp.sightings.length > 0 ? (
+        <SettingsSection title={gt("Seen again")}>
+          {[...followUp.sightings].reverse().map((sighting, index) => (
+            <View
+              key={`${sighting.at}:${sighting.note}`}
+              className={
+                index === 0 ? "gap-1 px-4 py-3" : "gap-1 border-t border-border-subtle px-4 py-3"
+              }
+            >
+              <Text textRole="body" selectable className="text-foreground">
+                {sighting.note}
+              </Text>
+              <Text textRole="footnote" className="text-foreground-muted">
+                {[sighting.origin?.threadTitle ?? null, formatFollowUpDate(sighting.at)]
+                  .filter((part): part is string => part !== null)
+                  .join(" · ")}
+              </Text>
+            </View>
+          ))}
+        </SettingsSection>
+      ) : null}
+
       {followUp.pickedUpThread !== null ? (
         <SettingsSection title={gt("Picked up by")}>
           <ListRow
@@ -538,14 +647,19 @@ function FollowUpLinkRow(props: {
   );
 }
 
-function StartThreadButton(props: {
+export function StartThreadButton(props: {
   readonly originProject: EnvironmentProject | null;
   readonly preferredEnvironmentId: EnvironmentId | null;
   readonly disabled: boolean;
   readonly starting: boolean;
   readonly onStart: (project: EnvironmentProject) => void;
+  /** "Start a thread" unless given. */
+  readonly label?: string;
+  readonly icon?: AppSymbolName;
 }) {
   const gt = useGT();
+  const label = props.label ?? gt("Start a thread");
+  const icon = props.icon ?? "plus.bubble";
   const projects = useProjects();
   const connected = useAtomValue(connectedEnvironmentIdsAtom);
   const environments = useWorkspaceEnvironments();
@@ -553,8 +667,8 @@ function StartThreadButton(props: {
   if (originProject !== null) {
     return (
       <Button
-        label={gt("Start a thread")}
-        icon="plus.bubble"
+        label={label}
+        icon={icon}
         tone="primary"
         disabled={props.disabled}
         loading={props.starting}
@@ -597,8 +711,8 @@ function StartThreadButton(props: {
   if (choices.length === 0 || props.disabled || props.starting) {
     return (
       <Button
-        label={gt("Start a thread")}
-        icon="plus.bubble"
+        label={label}
+        icon={icon}
         tone="primary"
         disabled
         loading={props.starting}
@@ -617,7 +731,7 @@ function StartThreadButton(props: {
         if (project) props.onStart(project);
       }}
     >
-      <Button label={gt("Start a thread")} icon="plus.bubble" tone="primary" onPress={noop} />
+      <Button label={label} icon={icon} tone="primary" onPress={noop} />
     </Menu>
   );
 }
