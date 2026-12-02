@@ -9,6 +9,7 @@ import * as NodePath from "node:path";
 
 import * as Effect from "effect/Effect";
 
+import { isFullCommitId } from "../vcs/GitVcsDriver.ts";
 import { STABLE_OUTPUT_ARGS } from "../vcs/JjCli.ts";
 import { findRepositoryMarker, realpathOrResolve as realpath } from "../vcs/RepositoryMarker.ts";
 import {
@@ -89,9 +90,27 @@ export const resolveJjStartRevision = Effect.fn("JjWorkspaces.startRevision")(fu
   readonly startFromOrigin: boolean;
 }) {
   if (input.baseRef === undefined) return undefined;
+  const hasOrigin = Effect.map(
+    jj("JjWorkspaces.remotes", input.repository, ["git", "remote", "list"]),
+    (remotes) => remotes.split("\n").some((line) => line.split(/\s+/)[0] === "origin"),
+  );
+  // A commit another machine names, such as a delegated task's base: jj sees it only once a
+  // fetched bookmark reaches it. Never another base in its place.
+  if (isFullCommitId(input.baseRef)) {
+    const known = yield* resolveRevision(input.repository, [input.baseRef]);
+    if (known !== undefined) return known;
+    if (input.startFromOrigin && (yield* hasOrigin)) {
+      yield* jj("JjWorkspaces.fetch", input.repository, ["git", "fetch", "--remote", "origin"]);
+      const fetched = yield* resolveRevision(input.repository, [input.baseRef]);
+      if (fetched !== undefined) return fetched;
+    }
+    return yield* new ManagedWorkspaceError({
+      operation: "JjWorkspaces.startRevision",
+      detail: `Commit ${input.baseRef} is not in this repository${input.startFromOrigin ? " or on origin" : ""}.`,
+    });
+  }
   if (input.startFromOrigin) {
-    const remotes = yield* jj("JjWorkspaces.remotes", input.repository, ["git", "remote", "list"]);
-    if (remotes.split("\n").some((line) => line.split(/\s+/)[0] === "origin")) {
+    if (yield* hasOrigin) {
       yield* jj("JjWorkspaces.fetch", input.repository, [
         "git",
         "fetch",

@@ -3236,7 +3236,7 @@ describe("OrchestratorMcpService provider resolution", () => {
         NodeCrypto.layer,
         Layer.mock(ThreadManagementService.ThreadManagementService)({
           hasReceipt: () => Effect.succeed(false),
-          getThreadShell: () => Effect.succeed(null),
+          getThreadShell: () => Effect.succeed({ activeRunId: parentRunId } as never),
           getThreadRecords: (threadId) =>
             Effect.succeed(threadId === parentThreadId ? parentProjection([]) : childProjection),
           dispatch: (command) =>
@@ -3298,6 +3298,260 @@ describe("OrchestratorMcpService provider resolution", () => {
       }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))));
     }),
   );
+
+  describe("where a delegated task runs", () => {
+    const peer = EnvironmentId.make("environment:mcp-providers-roomy-peer");
+    const peerProjectId = ProjectId.make("project:mcp-providers-on-the-peer");
+    const parentCommit = "a".repeat(40);
+    const peerPlacement = {
+      decidedBy: { environmentId: scope.environmentId, label: "dev-hauke" },
+      environmentId: peer,
+      label: "srv-2",
+      reason: "most room: 3 slots, 6.1 GiB free for agents",
+      candidates: [],
+      decidedAt: "2026-12-02T22:00:00.000Z",
+      waitingSince: null,
+    };
+    const remoteTask = {
+      id: taskId,
+      threadId: parentThreadId,
+      runId: parentRunId,
+      parentNodeId,
+      origin: "app_owned",
+      createdBy: "agent",
+      driver: ProviderDriverKind.make("remote"),
+      providerInstanceId: codexInstanceId,
+      providerThreadId: null,
+      childThreadId: null,
+      remoteChild: {
+        environmentId: peer,
+        threadId: ThreadId.make("thread:mcp-providers-on-the-peer"),
+        label: "srv-2",
+        title: "MCP parent",
+      },
+      nativeTaskRef: null,
+      prompt: "Review the change.",
+      title: null,
+      model: "gpt-5.4",
+      status: "running",
+      result: null,
+      startedAt: null,
+      completedAt: null,
+    };
+
+    /** Runs one delegation and reports what placement was asked and where the task went. */
+    const delegate = (
+      input: Omit<
+        Parameters<OrchestratorMcpService.OrchestratorMcpService["Service"]["delegateTask"]>[1],
+        "task" | "mode"
+      >,
+      {
+        published = true,
+        choosesPeer = true,
+        running = true,
+        retried = false,
+      }: {
+        readonly published?: boolean;
+        readonly choosesPeer?: boolean;
+        /** Whether the parent thread has an active run, which a background subagent's may not. */
+        readonly running?: boolean;
+        /** Whether an earlier attempt already delegated it to a linked environment. */
+        readonly retried?: boolean;
+      } = {},
+    ) =>
+      Effect.gen(function* () {
+        const decided = yield* Ref.make<ReadonlyArray<Placement.PlacementRequest>>([]);
+        const delegated = yield* Ref.make<
+          ReadonlyArray<{ readonly worktreeBase?: string; readonly environmentId: string }>
+        >([]);
+        const dispatched = yield* Ref.make<ReadonlyArray<unknown>>([]);
+        const layerDependencies = Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            hasReceipt: (commandId) =>
+              Effect.succeed(retried && commandId.includes("remote-delegate")),
+            getThreadShell: () =>
+              Effect.succeed({ activeRunId: running ? parentRunId : null } as never),
+            getThreadRecords: (threadId) =>
+              Effect.succeed(
+                threadId === parentThreadId ? parentProjection([remoteTask]) : childProjection,
+              ),
+            dispatch: (command) =>
+              Ref.update(dispatched, (commands) => [...commands, command]).pipe(
+                Effect.as({ sequence: 1, storedEvents: [] } as never),
+              ),
+          }),
+          providerRegistryLayer([
+            providerSnapshot({
+              instanceId: codexInstanceId,
+              driver: ProviderDriverKind.make("codex"),
+              model: "gpt-5.4",
+            }),
+          ]),
+          adapterRegistryLayer([codexInstanceId]),
+          Layer.mock(ProjectService.ProjectService)({
+            getById: () => Effect.succeedSome({ id: projectId, workspaceRoot: "/repo" } as never),
+          }),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(RemoteDelegation.RemoteDelegation)({
+            delegate: (_scope, request) =>
+              Ref.update(delegated, (all) => [
+                ...all,
+                {
+                  environmentId: request.target.environmentId,
+                  ...(request.worktreeBase === undefined
+                    ? {}
+                    : { worktreeBase: request.worktreeBase }),
+                },
+              ]).pipe(Effect.as({ taskId })),
+            runStatus: () => Effect.succeed(null),
+          }),
+          Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+          Layer.mock(Placement.Placement)({
+            decide: (request) =>
+              Ref.update(decided, (all) => [...all, request]).pipe(
+                Effect.as(
+                  choosesPeer
+                    ? ({
+                        _tag: "Peer",
+                        environmentId: peer,
+                        target: { projectId: peerProjectId },
+                        placement: peerPlacement,
+                      } as const)
+                    : ({
+                        _tag: "Here",
+                        placement: {
+                          ...peerPlacement,
+                          environmentId: scope.environmentId,
+                          label: "dev-hauke",
+                          reason: "stays here: it branches from a local commit",
+                        },
+                      } as const),
+                ),
+              ),
+            prepareTarget: () => Effect.succeed({ projectId: peerProjectId }),
+            runIsLive: () => Effect.succeed(true),
+          }),
+          ServerSettings.layerTest(),
+        );
+        const result = yield* Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          return yield* service
+            .delegateTask(scope, { task: "Review the change.", mode: "async", ...input })
+            .pipe(Effect.option);
+        }).pipe(
+          Effect.provide(
+            OrchestratorMcpService.layer.pipe(
+              Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
+              Layer.provide(
+                Layer.mock(GitVcsDriver.GitVcsDriver)({
+                  resolveCommit: () => Effect.succeed({ commitSha: parentCommit }),
+                  primaryRemoteHasCommit: () => Effect.succeed(published),
+                }),
+              ),
+              Layer.provide(layerDependencies),
+            ),
+          ),
+        );
+        return {
+          decided: yield* Ref.get(decided),
+          delegated: yield* Ref.get(delegated),
+          startedHere: (yield* Ref.get(dispatched)).some(
+            (command) => (command as { readonly type: string }).type === "delegated_task.request",
+          ),
+          placement: Option.getOrUndefined(result)?.placement,
+        };
+      });
+
+    it.effect("a worktree task goes to the machine with room, on the commit it started from", () =>
+      Effect.gen(function* () {
+        const placed = yield* delegate({ isolation: "worktree" });
+        assert.deepEqual(
+          placed.decided.map((request) => request.workspaceStrategy),
+          [{ type: "worktree", baseRef: parentCommit, startFromOrigin: true }],
+        );
+        assert.isDefined(placed.decided[0]?.mayWake);
+        // The mode it inherits, so a link that allows less is passed over.
+        assert.equal(placed.decided[0]?.runtimeMode, "full-access");
+        assert.deepEqual(placed.delegated, [{ environmentId: peer, worktreeBase: parentCommit }]);
+        assert.isFalse(placed.startedHere);
+        assert.deepEqual(placed.placement, {
+          environmentId: peer,
+          label: "srv-2",
+          reason: "most room: 3 slots, 6.1 GiB free for agents",
+        });
+      }),
+    );
+
+    it.effect("an own-workspace task goes there in that machine's checkout", () =>
+      Effect.gen(function* () {
+        const placed = yield* delegate({ isolation: "own" });
+        assert.deepEqual(
+          placed.decided.map((request) => request.workspaceStrategy),
+          [{ type: "root" }],
+        );
+        assert.deepEqual(placed.delegated, [{ environmentId: peer }]);
+      }),
+    );
+
+    it.effect("a worktree of a commit no remote has asks to stay, and says why", () =>
+      Effect.gen(function* () {
+        const placed = yield* delegate(
+          { isolation: "worktree" },
+          { published: false, choosesPeer: false },
+        );
+        assert.deepEqual(
+          placed.decided.map((request) => request.workspaceStrategy),
+          [{ type: "worktree", baseRef: parentCommit, startFromOrigin: false }],
+        );
+        assert.deepEqual(placed.delegated, []);
+        assert.isTrue(placed.startedHere);
+      }),
+    );
+
+    it.effect.each([
+      ["a shared task", {}],
+      [
+        "a worktree task bound here",
+        { isolation: "worktree", target: { environmentId: EnvironmentId.make("here") } },
+      ],
+    ] as const)("%s stays beside its parent without asking placement", ([, input]) =>
+      Effect.gen(function* () {
+        const placed = yield* delegate(input);
+        assert.deepEqual(placed.decided, []);
+        assert.deepEqual(placed.delegated, []);
+        assert.isTrue(placed.startedHere);
+        assert.isUndefined(placed.placement);
+      }),
+    );
+
+    it.effect("a background subagent without an active run delegates beside its parent", () =>
+      Effect.gen(function* () {
+        const placed = yield* delegate({ isolation: "own" }, { running: false });
+        assert.deepEqual(placed.decided, []);
+        assert.deepEqual(placed.delegated, []);
+        assert.isTrue(placed.startedHere);
+      }),
+    );
+
+    it.effect("a worktree task sent to a named machine needs its commit on the remote", () =>
+      Effect.gen(function* () {
+        const named = { isolation: "worktree", target: { environmentId: peer } } as const;
+        const sent = yield* delegate(named);
+        assert.deepEqual(sent.decided, []);
+        assert.deepEqual(sent.delegated, [{ environmentId: peer, worktreeBase: parentCommit }]);
+        const refused = yield* delegate(named, { published: false });
+        assert.deepEqual(refused.delegated, []);
+        // A retry finds the thread its first attempt started, whatever the remote has now.
+        const retried = yield* delegate(
+          { ...named, clientRequestId: "named-worktree" },
+          { published: false, retried: true },
+        );
+        assert.deepEqual(retried.delegated, [{ environmentId: peer, worktreeBase: parentCommit }]);
+      }),
+    );
+  });
 
   it.effect(
     "retrying an accepted driver-only delegation replays even after the project disables every candidate",

@@ -53,7 +53,7 @@ import {
 
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
-import type * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { parseGitCloneProgressLine } from "../project/gitCloneProgress.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
@@ -479,6 +479,13 @@ const make = Effect.gen(function* () {
       hasBaseCommit ||
       (yield* Effect.gen(function* () {
         if (strategy.startFromOrigin === true) {
+          // A commit another machine names, such as a delegated task's base, can be fetched.
+          if (GitVcsDriver.isFullCommitId(baseRef)) {
+            return yield* git.fetchCommit({ cwd, commitSha: baseRef }).pipe(
+              Effect.as(true),
+              Effect.orElseSucceed(() => false),
+            );
+          }
           const remote = yield* git.resolveWorktreeBaseRemote({ cwd, refName: baseRef });
           // The remote may have deleted the branch; ask it rather than trusting the name.
           if (
@@ -767,6 +774,14 @@ const make = Effect.gen(function* () {
         const requestedBaseRef = input.workspaceStrategy.baseRef;
         let startRef = requestedBaseRef;
         let baseRefName = requestedBaseRef;
+        // A commit another machine named, missing here: fetched by id, as the launch checked.
+        const fetchesCommit =
+          input.workspaceStrategy.startFromOrigin === true &&
+          projectIsRepository &&
+          GitVcsDriver.isFullCommitId(requestedBaseRef) &&
+          !(yield* git
+            .hasCommit({ cwd: project.workspaceRoot, refName: requestedBaseRef })
+            .pipe(Effect.orElseSucceed(() => false)));
         const remote =
           input.workspaceStrategy.startFromOrigin === true && projectIsRepository
             ? yield* git
@@ -776,9 +791,25 @@ const make = Effect.gen(function* () {
                 })
                 .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId)))
             : null;
-        const shouldFetch = remote !== null;
+        const shouldFetch = remote !== null || fetchesCommit;
         yield* setupTracker.stageStatus(threadId, "fetch", shouldFetch ? "running" : "skipped");
         let fetchedBase = false;
+        if (fetchesCommit) {
+          yield* git.fetchCommit({ cwd: project.workspaceRoot, commitSha: requestedBaseRef }).pipe(
+            Effect.mapError(
+              (cause) =>
+                new ThreadLaunchBaseRefError({
+                  projectId: project.id,
+                  projectTitle: project.title,
+                  workspaceRoot: project.workspaceRoot,
+                  baseRef: requestedBaseRef,
+                  cause,
+                }),
+            ),
+            Effect.mapError(mapError(input, "provision-worktree", threadId)),
+          );
+          fetchedBase = true;
+        }
         if (remote !== null) {
           const remoteBase = yield* git
             .fetchWorktreeBaseCommit({

@@ -140,8 +140,13 @@ the project, and never waits for room.
   agents launched most of srv-2's threads on 1 Dec and placed none. `"here"` keeps it on this
   machine, for work bound to it such as `just switch` for this host, and the tool's description
   says so. A launch a link forwards, the CLI, an HTML page, or a thread a fenced link started still
-  starts here unless it asks for `"auto"`. `delegate_task` places only with `target.environmentId: "auto"`: a child usually needs its
-  parent's uncommitted edits. Scheduled tasks with `placement: "auto"` start each new thread
+  starts here unless it asks for `"auto"`. `delegate_task` places a child that needs no checkout
+  of its parent's: `isolation: "worktree"`, or `"own"` for a task that clones or makes its own
+  workspace. A `"shared"` child (the default) needs its parent's uncommitted edits and stays, a
+  named `target.environmentId` wins, `"here"` keeps any child here, and `"auto"` places a shared one
+  too. On 2 Dec one orchestrator's seven delegates filled dev-hauke's agents class while srv-2 had
+  room. A placed delegation may wake tower like a launch, and its result names where it started
+  and why. Scheduled tasks with `placement: "auto"` start each new thread
   through placement. A launch on a peer goes to
   its `POST /mcp/placement/launch`, which runs that peer's own `t3_thread_launch` handler with the
   link's credential and stamps the decision through `PlacementStamp`, so no tool argument can
@@ -180,8 +185,12 @@ the project, and never waits for room.
   a peer with room it starts there at once without a placement record, since remote delegation
   forwards through `/mcp`, which cannot carry the stamp.
 - A delegated task placed on a peer works in that machine's checkout, without the parent's
-  uncommitted edits, as an explicit remote delegation does. One that names a `driverKind` stays
-  here, since remote delegation runs a provider instance and does not check its driver kind.
+  uncommitted edits, as an explicit remote delegation does. A `worktree` task there gets a worktree
+  of the parent's commit, which the peer fetches by id from its primary remote (Git, or `jj git
+  fetch` for a jj repository); a commit no branch of the remote holds, as last fetched here, keeps
+  the task here. A deleted branch can still pass that check, and the launch there then fails. One
+  that names a `driverKind` stays here, since remote delegation runs a provider instance and does
+  not check its driver kind.
 - A scheduled task bound to a thread (continue or fresh session) runs where its thread is.
 - The sender copies env files found among the first 200 git-ignored entries of the project, in
   sorted order, so in a project with many ignored files a nested env file can be missed. An env
@@ -206,3 +215,7 @@ in client-runtime `projectGrouping.test.ts`, the placement case in shared `serve
 the waiting case in `ThreadLaunchService.test.ts`, the drain cases in `LocalPlacement.test.ts`, the
 `idle --drain` case in `cli/settings.test.ts`, mobile `new-task-placement.test.ts`, and the Auto
 task cases in mobile `threadOutboxDelivery.permissions.test.ts` and `threadOutboxDelivery.test.ts`.
+Delegated tasks: "where a delegated task runs" in `OrchestratorMcpService.test.ts`, the worktree
+case in `RemoteDelegation.test.ts`, the commit bases in `ThreadLaunchService.test.ts` and
+`JjWorkspaces.test.ts`, and the eval cases `tt-host-bound-delegate-names-here` and
+`tt-worktree-delegates-go-anywhere`.
