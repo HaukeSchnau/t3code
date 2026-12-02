@@ -124,8 +124,8 @@ Its cold-start readiness allowance is 300 seconds.
 Release promotion depends on the candidate release's `t3 status idle --drain`. `project.nix` runs
 it as the `wait-for-idle` pre-deploy task (`idleAction` in `flake.nix`). A failed task leaves the
 running release untouched, and `failureMode = "defer"` keeps the new release queued so the updater
-retries later. `--drain` first tells the running server that a release waits, so it takes no placed
-threads and can go idle (patches/fleet-placement.md). A running server that predates the drain
+retries later. `--drain` first tells the running server that a release waits, so for up to an hour it takes no
+placed threads and can go idle (patches/fleet-placement.md). A running server that predates the drain
 route answers 404, and the check goes on without it. The task prints each blocking thread's title
 and what it waits for, the user's questions and approvals first, and the deploy keeps that output
 as the reason the release waits (`deferred` in projects-sdk's `GET /status/<name>`). A pending
