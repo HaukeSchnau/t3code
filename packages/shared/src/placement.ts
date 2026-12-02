@@ -74,6 +74,8 @@ export function freeAgentSlots(load: AgentLoad): {
     if (agents.running > 0) {
       agentMemory = Math.max(agentMemory, agents.memoryCurrentBytes / agents.running);
     }
+    // An agent's average now hides its peaks; a thread's slice remembers them.
+    agentMemory = Math.max(agentMemory, agents.threadPeakBytes ?? 0);
   }
   const memorySlots = Math.floor(memoryRoom / agentMemory) - inFlight;
   if (memorySlots < 1) return none(`has ${(Math.max(0, memoryRoom) / GiB).toFixed(1)} GiB free`);

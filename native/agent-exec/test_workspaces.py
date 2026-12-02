@@ -11,6 +11,7 @@ from unittest.mock import patch
 import agent_exec as runtime
 import workspaces
 import project_files
+import home_layer
 
 
 class IndependentWorkspaceTests(unittest.TestCase):
@@ -21,7 +22,8 @@ class IndependentWorkspaceTests(unittest.TestCase):
         (self.base / "home").mkdir()
         for context in [
             patch.object(runtime, "STATE", self.base / "state"),
-            patch.object(runtime, "PUBLISH_ROOT", self.base / "published"),
+            patch.object(runtime, "SHARE", self.base / "share"),
+            patch.object(home_layer, "ensure", return_value=self.base / "home-view"),
             patch.object(workspaces, "pin_profile"),
             patch.dict(
                 os.environ,
@@ -163,15 +165,16 @@ class IndependentWorkspaceTests(unittest.TestCase):
             for r in records
         ]
         self.assertNotEqual(first, second)
-        published = runtime.publish_directory(records[0]) / "image.png"
-        self.assertEqual(workspaces.host_path(runtime, records[0], published), published)
-        self.assertEqual(workspaces.host_path(runtime, records[0], "/srv/agent-share/image.png"), published)
-        sibling = runtime.publish_directory(records[1]) / "image.png"
-        try:
-            mapped_sibling = workspaces.host_path(runtime, records[0], sibling)
-        except ValueError:
-            mapped_sibling = None
-        self.assertNotEqual(mapped_sibling, sibling)
+        # The host's share is the thread's.
+        shared = runtime.SHARE / "image.png"
+        self.assertEqual(workspaces.host_path(runtime, records[0], str(shared)), shared)
+        # A home file is the thread's own copy where it wrote one, and the host's otherwise.
+        layer = home_layer.upper(runtime, records[0])
+        (layer / ".config").mkdir(parents=True)
+        (layer / ".config/own").write_text("thread")
+        self.assertEqual(workspaces.host_path(runtime, records[0], "/home/agent/.config/own"), layer / ".config/own")
+        self.assertEqual(workspaces.host_path(runtime, records[0], "/home/agent/.config/other"),
+                         Path("/home/agent/.config/other"))
         self.assertEqual(first, self.base / "a/image.png")
         self.assertEqual(
             workspaces.host_path(runtime, records[0], "/tmp/a/../image.png"),

@@ -20,7 +20,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
       const [path, options] = args;
       const prefix = "/srv/agent-share/";
       const target =
-        publicationFixture.root && typeof path === "string" && path.startsWith(prefix)
+        publicationFixture.root && typeof path === "string" && `${path}/`.startsWith(prefix)
           ? `${publicationFixture.root}/${path.slice(prefix.length)}`
           : path;
       return actual.realpath(target, options);
@@ -49,31 +49,11 @@ it("resolves identical project and scratch paths by workspace, including legacy 
           workspace: { visibleRoot },
         }),
       );
-      const published = `/srv/agent-share/isolated/${id}/image.png`;
-      const actualPublished = NodePath.join(publicationFixture.root, "isolated", id, "image.png");
-      await NodeFSP.mkdir(NodePath.dirname(actualPublished), { recursive: true });
-      await NodeFSP.writeFile(actualPublished, `published-${index}`);
-      NodeAssert.equal(await projectHostPath(root, published, state), actualPublished);
-      NodeAssert.equal(
-        await projectHostPath(root, "/srv/agent-share/image.png", state),
-        actualPublished,
-      );
-      const aliasImage = NodePath.join(NodePath.dirname(actualPublished), "alias.png");
-      await NodeFSP.symlink("image.png", aliasImage);
-      NodeAssert.equal(
-        await projectHostPath(root, `/srv/agent-share/isolated/${id}/alias.png`, state),
-        actualPublished,
-      );
-      await NodeAssert.rejects(
-        projectHostPath(root, "/srv/agent-share/isolated/another-workspace/image.png", state),
-      );
-      await NodeAssert.rejects(
-        projectHostPath(
-          root,
-          `/srv/agent-share/isolated/${id}/../another-workspace/image.png`,
-          state,
-        ),
-      );
+      // The host's share is every thread's, at the same path.
+      const shared = NodePath.join(publicationFixture.root, "image.png");
+      await NodeFSP.mkdir(publicationFixture.root, { recursive: true });
+      await NodeFSP.writeFile(shared, "shared");
+      NodeAssert.equal(await projectHostPath(root, "/srv/agent-share/image.png", state), shared);
       const scratch = NodePath.join(state, "environments", id, "tmp");
       await NodeFSP.mkdir(scratch, { recursive: true });
       await NodeFSP.writeFile(NodePath.join(root, "image.png"), `project-${index}`);
@@ -100,15 +80,27 @@ it("resolves identical project and scratch paths by workspace, including legacy 
       const alias = NodePath.join(base, `alias-${index}`);
       await NodeFSP.symlink(root, alias);
       NodeAssert.equal((await projectProviderView(alias, state))?.cwd, visibleRoot);
-      const hostHomeFile = NodePath.join(state, "environments", id, "home", ".cache", "probe");
-      await NodeFSP.mkdir(NodePath.dirname(hostHomeFile), { recursive: true });
-      await NodeFSP.writeFile(hostHomeFile, `home-${index}`);
+      // A home file is the thread's own copy where it wrote one, and the host's otherwise.
+      const ownHomeFile = NodePath.join(state, "environments", id, "home", ".cache", "probe");
+      await NodeFSP.mkdir(NodePath.dirname(ownHomeFile), { recursive: true });
+      await NodeFSP.writeFile(ownHomeFile, `home-${index}`);
       NodeAssert.equal(
         await NodeFSP.readFile(
           await projectHostPath(root, NodePath.join(visibleHome, ".cache", "probe"), state),
           "utf8",
         ),
         `home-${index}`,
+      );
+      NodeAssert.equal(
+        await projectHostPath(root, NodePath.join(visibleHome, ".config", "host-only"), state),
+        NodePath.join(visibleHome, ".config", "host-only"),
+      );
+      // A file the thread deleted is gone for it, though the host still has it.
+      const whiteout = NodePath.join(state, "environments", id, "home", ".unionfs", ".config");
+      await NodeFSP.mkdir(NodePath.join(whiteout, "gone_HIDDEN~"), { recursive: true });
+      NodeAssert.equal(
+        await projectHostPath(root, NodePath.join(visibleHome, ".config", "gone"), state),
+        NodePath.join(state, "environments", id, "home", ".config", "gone"),
       );
       await NodeAssert.rejects(projectHostPath(root, "/etc/unmapped.png", state));
     }

@@ -531,6 +531,7 @@ import {
   SourceControlSignInResult,
 } from "./sourceControl.ts";
 import { VcsError } from "./vcs.ts";
+import { WorldHomeFileError, WorldKeepHomeFileInput } from "./world.ts";
 import { Project, ProjectMutation, ProjectMutationError } from "./project.ts";
 
 export const WS_METHODS = {
@@ -610,6 +611,7 @@ export const WS_METHODS = {
   vcsJjRunAction: "vcs.jj.runAction",
   vcsJjAssignPaths: "vcs.jj.assignPaths",
   vcsJjThreadWork: "vcs.jj.threadWork",
+  worldKeepHomeFile: "world.keepHomeFile",
 
   gitRunStackedAction: "git.runStackedAction",
   gitResolvePullRequest: "git.resolvePullRequest",
@@ -2099,6 +2101,11 @@ const WsVcsJjAssignPathsRpc = Rpc.make(WS_METHODS.vcsJjAssignPaths, {
   error: Schema.Union([JjActionError, EnvironmentAuthorizationError]),
 });
 
+const WsWorldKeepHomeFileRpc = Rpc.make(WS_METHODS.worldKeepHomeFile, {
+  payload: WorldKeepHomeFileInput,
+  error: Schema.Union([WorldHomeFileError, EnvironmentAuthorizationError]),
+});
+
 const WsReviewGetBranchCommitsRpc = Rpc.make(WS_METHODS.reviewGetBranchCommits, {
   payload: ReviewBranchCommitsInput,
   success: ReviewBranchCommitsResult,
@@ -2661,6 +2668,7 @@ export const ForkWsRpcGroup = RpcGroup.make(
   WsVcsJjRunActionRpc,
   WsVcsJjAssignPathsRpc,
   WsVcsJjThreadWorkRpc,
+  WsWorldKeepHomeFileRpc,
   WsHtmlRenderMarkSeenRpc,
   WsHtmlRenderListPagesRpc,
   WsHtmlRenderSubscribePageChangesRpc,

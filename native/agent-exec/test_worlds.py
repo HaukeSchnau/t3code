@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import patch
 
 import agent_exec as runtime
+import home_layer
 import project_files
 import workspaces
 import worlds
@@ -64,11 +65,13 @@ class ThreadWorldTests(unittest.TestCase):
         self.base = Path(temp.name)
         self.home = self.base / "home"
         self.home.mkdir()
+        (self.base / "home-view").mkdir()
         self.daemon = FakeDaemon(self.base / "ctl.sock")
         self.addCleanup(self.daemon.close)
         for context in [
             patch.object(runtime, "STATE", self.base / "state"),
-            patch.object(runtime, "PUBLISH_ROOT", self.base / "published"),
+            patch.object(runtime, "SHARE", self.base / "share"),
+            patch.object(home_layer, "ensure", return_value=self.base / "home-view"),
             patch.object(runtime, "ensure_bridge"),
             patch.object(workspaces, "pin_profile"),
             patch.object(workspaces, "ensure_network", return_value=[]),
@@ -140,7 +143,11 @@ class ThreadWorldTests(unittest.TestCase):
         (self.home / ".config/git").mkdir(parents=True)
         record["world"]["mounts"] = ["/mnt/store"]
         record["world"]["repo"] = "git@example.com:w.git"
-        with patch.object(workspaces, "run_scope", side_effect=run_scope):
+        (self.base / "run/systemd").mkdir(parents=True)
+        (self.base / "run/systemd/private").touch()
+        with patch.object(workspaces, "run_scope", side_effect=run_scope), \
+                patch.dict(os.environ, {"XDG_RUNTIME_DIR": str(self.base / "run"),
+                                        "CLAUDE_CODE_SHELL_PREFIX": "/t3/agent-tool-scope"}):
             runtime.launch(record, record["root"], ["claude"])
         args = launched["args"]
         start = args.index(BINDS[1]["source"]) - 4
@@ -150,8 +157,18 @@ class ThreadWorldTests(unittest.TestCase):
             "--ro-bind", "/state/mnt/views/.admin/t3-a", "/run/worldfs/admin",
             "--bind", "/state/mnt/views/w/example.com/x/a@1", "/home/agent/World/example.com/x/a",
         ])
-        git_config = args.index(str(self.home / ".config/git"))
-        self.assertEqual(args[git_config - 1], "--ro-bind")
+        # The thread sees the host's home through its own layer, and the host's /etc.
+        home = args.index(str(self.home))
+        self.assertEqual(args[home - 2:home + 1], ["--bind", str(self.base / "home-view"), str(self.home)])
+        self.assertNotIn(str(self.home / ".config/git"), args)
+        self.assertEqual(args[args.index("/etc") - 1:args.index("/etc") + 1], ["--ro-bind", "/etc"])
+        # Commands share the host's PIDs, so systemd-run reaches the user's manager and starts
+        # them in scopes of their own.
+        self.assertNotIn("--pidns", args)
+        self.assertIn("/tmp/runtime/systemd/private", args)
+        # T3's per-command scope launcher reaches Claude inside.
+        prefix = launched["environment"].index("CLAUDE_CODE_SHELL_PREFIX")
+        self.assertEqual(launched["environment"][prefix + 1], "/t3/agent-tool-scope")
         self.assertEqual(args[start + 12:start + 18], [
             "--ro-bind-try", "/mnt/store", "/mnt/store",
             # T3's git on the host must not run hooks or filters the thread wrote.
@@ -253,7 +270,8 @@ class ThreadWorldTests(unittest.TestCase):
         with patch.object(runtime, "stop_unit", side_effect=stopped.append):
             forget = lambda record: project_files.forget_private_state(runtime, record["root"])
             self.assertEqual(forget(torn_down), "removed")
-            self.assertEqual(stopped, [f"agent-exec-{identity}", f"agent-env-{identity}.slice"])
+            self.assertEqual(stopped, [f"agent-exec-{identity}", f"agent-env-{identity}.slice",
+                                   f"agent-home-{identity}.service"])
             # What a removal that failed after its rename leaves; asking again finishes it, and
             # leaves other roots' removals to theirs.
             (runtime.STATE / "environments" / f".removed-{identity}-failed/home").mkdir(parents=True)

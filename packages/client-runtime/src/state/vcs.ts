@@ -360,6 +360,11 @@ export function createVcsEnvironmentAtoms<R, E>(
       label: "environment-data:vcs:jj-thread-work",
       tag: WS_METHODS.vcsJjThreadWork,
     }),
+    // The server republishes the thread's status, whose world lists the home changes left.
+    keepWorldHomeFile: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:vcs:world-keep-home-file",
+      tag: WS_METHODS.worldKeepHomeFile,
+    }),
     jjAssignPaths: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:vcs:jj-assign-paths",
       tag: WS_METHODS.vcsJjAssignPaths,

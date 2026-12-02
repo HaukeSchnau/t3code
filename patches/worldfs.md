@@ -30,8 +30,8 @@ control socket and the rules. In short:
 agent-exec runs each thread's agent inside its world (`native/agent-exec/worlds.py`):
 
 - `agent-exec world ROOT --thread KEY --world W --path P [--repo URL] [--mount PATH]... [--layout JSON]` registers a thread
-  world. It is an isolated workspace whose files come from worldfs: same private home, network and
-  process namespace, one holder per thread. The holder's pid registers the thread with the daemon,
+  world. It is an isolated workspace whose files come from worldfs: same home layer and network
+  namespace, one user-namespace holder per thread. The holder's pid registers the thread with the daemon,
   so the holder's user namespace is the thread key.
 - Every launch registers again (a restarted holder moves the thread), applies the daemon's `binds`
   in order with bwrap's default slave propagation, and runs `agent-exec world-sync` as the first
@@ -49,9 +49,9 @@ agent-exec runs each thread's agent inside its world (`native/agent-exec/worlds.
   and keeps everything, while the daemon reports work no remote has or ROOT holds files outside
   the thread's checkouts (the daemon's `status`), or the world repo's notes have changes or
   commits its remote lacks. A key is torn down only once the daemon has
-  accepted it for this ROOT. It keeps the private home, so a thread resumed in the same ROOT
+  accepted it for this ROOT. It keeps the home layer, so a thread resumed in the same ROOT
   keeps its provider sessions.
-- `forget-state ROOT...` removes that private home once nothing will resume there: for each
+- `forget-state ROOT...` removes that home layer once nothing will resume there: for each
   ROOT without a registration it stops the root's units and removes its state the way retire
   does, under the lock registration takes, and finishes a removal that failed after its rename.
   A ROOT with a registration keeps everything. It prints each ROOT's outcome (`removed`,

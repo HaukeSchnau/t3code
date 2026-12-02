@@ -1,7 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import { NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { NonNegativeInt, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 
 /** A world's name in the machine cache, such as `buildlinx` (`/var/lib/worlds/<id>`). */
 export const WorldId = TrimmedNonEmptyString.check(Schema.isPattern(/^[a-z0-9][a-z0-9._-]*$/));
@@ -77,6 +77,25 @@ export const WorldRefusal = Schema.Struct({
 });
 export type WorldRefusal = typeof WorldRefusal.Type;
 
+/** A file the thread wrote over the host's home; only the thread sees it until it is kept. */
+export const WorldHomeChange = Schema.Struct({
+  /** Relative to the home. */
+  path: Schema.String,
+  kind: Schema.Literals(["added", "changed", "deleted"]),
+});
+export type WorldHomeChange = typeof WorldHomeChange.Type;
+
+/** What the thread's systemd slice holds: its agent, every command it runs, and its dev servers. */
+export const WorldThreadUsage = Schema.Struct({
+  memoryCurrentBytes: NonNegativeInt,
+  /** Since the slice started, which is when the thread first ran on this machine. */
+  memoryPeakBytes: Schema.optional(NonNegativeInt),
+  /** Absent when the slice has no limit of its own. */
+  memoryMaxBytes: Schema.optional(NonNegativeInt),
+  cpuSeconds: Schema.optional(Schema.Number),
+});
+export type WorldThreadUsage = typeof WorldThreadUsage.Type;
+
 export const WorldThreadStatus = Schema.Struct({
   world: Schema.String,
   /** The world's path inside the thread. */
@@ -86,5 +105,25 @@ export const WorldThreadStatus = Schema.Struct({
   /** False when the daemon could not be asked; `message` then says why. */
   available: Schema.Boolean,
   message: Schema.optional(Schema.String),
+  /** The thread's own home files, past its provider state and caches. Absent before it ran. */
+  home: Schema.optional(
+    Schema.Struct({ changes: Schema.Array(WorldHomeChange), omitted: NonNegativeInt }),
+  ),
+  /** Absent where the thread has no slice, as before its first launch or off Linux. */
+  usage: Schema.optional(WorldThreadUsage),
+  /** The host reaches a port the thread listens on at this address, such as `127.92.172.29`. */
+  address: Schema.optional(Schema.String),
 });
 export type WorldThreadStatus = typeof WorldThreadStatus.Type;
+
+export const WorldKeepHomeFileInput = Schema.Struct({
+  threadId: ThreadId,
+  /** Relative to the home, as `WorldThreadStatus.home.changes` names it. */
+  path: TrimmedNonEmptyString,
+});
+export type WorldKeepHomeFileInput = typeof WorldKeepHomeFileInput.Type;
+
+export class WorldHomeFileError extends Schema.TaggedError<WorldHomeFileError>()(
+  "WorldHomeFileError",
+  { message: Schema.String },
+) {}

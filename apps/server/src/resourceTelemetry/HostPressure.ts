@@ -40,6 +40,9 @@ export function parseDarwinMemoryPressureLevel(
 const SCOPE_UNIT = /^t3code-(.+)-[0-9a-f]{8}\.scope$/;
 const NON_AGENT_SCOPES = new Set(["terminal", "watch", "preview-browser"]);
 
+// A thread's own slice (agent-exec's `thread_slice`), which holds its agent, commands and dev servers.
+const THREAD_SLICE = /^app-t3code-agents-t[0-9a-f]{20}\.slice$/;
+
 function isAgentScope(entry: string): boolean {
   const name = SCOPE_UNIT.exec(entry)?.[1];
   return name !== undefined && !NON_AGENT_SCOPES.has(name);
@@ -62,10 +65,15 @@ export const readAgentSlice = Effect.fn("HostPressure.readAgentSlice")(function*
   if (!/^\d+$/.test(current)) return undefined;
   const max = yield* read("memory.max");
   let running = 0;
+  const threadPeaks: Array<number> = [];
   for (const entry of yield* list(directory)) {
     if (isAgentScope(entry)) running++;
     else if (entry.endsWith(".slice")) {
       running += (yield* list(path.join(directory, entry))).filter(isAgentScope).length;
+      if (THREAD_SLICE.test(entry)) {
+        const peak = yield* read(path.join(entry, "memory.peak"));
+        if (/^\d+$/.test(peak)) threadPeaks.push(Number(peak));
+      }
     }
   }
   // A host may budget agents above T3's slice, as fleet hosts do on user.slice.
@@ -87,10 +95,15 @@ export const readAgentSlice = Effect.fn("HostPressure.readAgentSlice")(function*
       budget = { usedBytes, limitBytes };
     }
   }
+  // A typical thread's worst moment: an agent is cheap while it reads and expensive while it
+  // builds or runs browser tests, which its slice's peak remembers along with its dev servers.
+  const sortedPeaks = threadPeaks.toSorted((left, right) => left - right);
+  const threadPeak = sortedPeaks[Math.ceil(sortedPeaks.length * 0.75) - 1];
   return {
     running,
     memoryCurrentBytes: Number(current),
     ...(/^\d+$/.test(max) ? { memoryMaxBytes: Number(max) } : {}),
     ...(budget === undefined ? {} : { budget }),
+    ...(threadPeak === undefined ? {} : { threadPeakBytes: threadPeak }),
   } satisfies HostResourcesSnapshot["agents"];
 });

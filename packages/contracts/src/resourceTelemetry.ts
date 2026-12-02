@@ -41,6 +41,11 @@ export const HostResourcesSnapshot = Schema.Struct({
       budget: Schema.optionalKey(
         Schema.Struct({ usedBytes: NonNegativeInt, limitBytes: NonNegativeInt }),
       ),
+      /**
+       * The 75th percentile of the threads' own slices' memory peaks: what a thread with its
+       * commands and dev servers needs at its worst. Absent while no thread has a slice.
+       */
+      threadPeakBytes: Schema.optionalKey(NonNegativeInt),
     }),
   ),
 });
