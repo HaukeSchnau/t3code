@@ -1068,11 +1068,18 @@ export function hasServerAcknowledgedLocalDispatch(input: {
   hasPendingApproval: boolean;
   hasPendingUserInput: boolean;
   threadError: string | null | undefined;
+  /** The thread moves to another host, so no run starts here and the server holds every send. */
+  threadMoving?: boolean;
 }): boolean {
   if (!input.localDispatch) {
     return false;
   }
-  if (input.hasPendingApproval || input.hasPendingUserInput || Boolean(input.threadError)) {
+  if (
+    input.hasPendingApproval ||
+    input.hasPendingUserInput ||
+    Boolean(input.threadError) ||
+    input.threadMoving === true
+  ) {
     return true;
   }
   const latestUserMessageChanged =

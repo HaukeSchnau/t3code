@@ -66,6 +66,14 @@ describe("buildThreadActionMenuItems", () => {
     },
   );
 
+  it("offers a move for world threads, to connections that can change threads", () => {
+    const move = (state: Partial<ThreadActionMenuState>) =>
+      buildThreadActionMenuItems({ ...baseState, ...state }).find((item) => item.id === "move");
+    expect(move({})).toBeUndefined();
+    expect(move({ canMove: true })?.disabled).toBeUndefined();
+    expect(move({ canMove: true, canOperate: false })?.disabled).toBe(true);
+  });
+
   it("disables archive and turning into a project while the thread is running", () => {
     const items = buildThreadActionMenuItems({
       ...baseState,

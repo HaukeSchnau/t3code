@@ -187,6 +187,7 @@ import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { canShareWithGuestAtom } from "./chat/guestShareAvailability";
 import { openGuestShareDialog } from "./chat/guestShareDialogState";
+import { openThreadMoveDialog } from "./chat/threadMoveDialogState";
 import {
   buildThreadRouteParams,
   resolveActiveThreadRouteRef,
@@ -3017,6 +3018,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   canShareWithGuestAtom(threadRef.environmentId),
                 ),
                 canTurnIntoProject: canTurnThreadIntoProject(threadRef),
+                canMove:
+                  projectByKey.get(`${thread.environmentId}:${thread.projectId}`)?.world != null,
                 canRename: !fromSearch,
                 supports: {
                   settlement: configLoaded,
@@ -3150,6 +3153,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             return;
           case "share-guest":
             openGuestShareDialog(threadRef);
+            return;
+          case "move":
+            openThreadMoveDialog(threadRef);
             return;
           case "regenerate-title": {
             if (isRegeneratingTitle) return;

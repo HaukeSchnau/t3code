@@ -25,6 +25,7 @@ export type ThreadActionMenuId =
   | "regenerate-title"
   | "mark-unread"
   | "share-guest"
+  | "move"
   | "copy"
   | "copy-path"
   | "copy-branch"
@@ -128,6 +129,8 @@ export interface ThreadActionMenuState {
   readonly canShareWithGuest?: boolean;
   /** A No project thread with its own folder, on a server that can promote it. */
   readonly canTurnIntoProject?: boolean;
+  /** A thread in a fleet world, which can move to another host between turns. */
+  readonly canMove?: boolean;
 }
 
 /** Local navigation, read markers, and copying remain available to read-only clients. */
@@ -238,6 +241,9 @@ export function buildThreadActionMenuItems(
       : []),
     ...(state.canShareWithGuest
       ? [{ id: "share-guest" as const, label: resolve(msg("Share with guest")), icon: "user-plus" }]
+      : []),
+    ...(state.canMove
+      ? [{ id: "move" as const, label: resolve(msg("Move to…")), icon: "arrow-right-left" }]
       : []),
     ...(state.projectFilter
       ? [

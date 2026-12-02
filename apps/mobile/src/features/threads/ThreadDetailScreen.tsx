@@ -17,6 +17,7 @@ import { createThreadVisitTracker } from "@t3tools/client-runtime/state/thread-v
 import { useChildThreadInputs, useThreadReportedModelSelection } from "../../state/entities";
 import { UsageLimitRecoveryCard } from "./UsageLimitRecoveryCard";
 import { PlacementWaitCard } from "./PlacementWaitCard";
+import { ThreadMoveStatus } from "./ThreadMoveStatus";
 import { CodexOverloadRetryCard } from "./CodexOverloadRetryCard";
 import { useFocusEffect, useNavigation } from "@react-navigation/native";
 import {
@@ -1873,6 +1874,7 @@ function ThreadDetailBody(
                       environmentId={props.environmentId}
                       canOperate={props.canOperateThread}
                     />
+                    <ThreadMoveStatus move={props.selectedThread.move} />
                     <UsageLimitRecoveryCard
                       key={props.selectedThread.latestRun?.runId}
                       thread={props.selectedThread}
