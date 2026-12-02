@@ -6,6 +6,7 @@ import {
   countFollowUpsByNode,
   countOpenDescendants,
   followUpAges,
+  followUpSectionRows,
   followUpTouchesNode,
   layoutFollowUpMap,
 } from "./followUpBoard.ts";
@@ -139,6 +140,36 @@ describe("buildFollowUpBoard", () => {
     const board = buildFollowUpBoard([question, followUp("part", { parentId: question.id })], NOW);
     expect(ids(board.needsYou)).toEqual(["question"]);
     expect(ids(board.ready)).toEqual(["part"]);
+  });
+
+  it("keeps the parts of a question inside the group the question is part of", () => {
+    const parent = followUp("parent", { childCounts: { open: 1, total: 1 } });
+    const question = followUp("question", {
+      parentId: parent.id,
+      lane: "you",
+      childCounts: { open: 1, total: 1 },
+    });
+    const board = buildFollowUpBoard(
+      [parent, question, followUp("part", { parentId: question.id })],
+      NOW,
+    );
+    expect(ids(board.needsYou)).toEqual(["question"]);
+    expect(board.ready).toEqual([]);
+    expect(board.readyGroups.map((group) => ids(group.members.map((m) => m.followUp)))).toEqual([
+      ["question", "part"],
+    ]);
+  });
+
+  it("nests a section's parts under the row of their nearest listed parent", () => {
+    const parent = followUp("parent", { childCounts: { open: 2, total: 2 } });
+    const child = followUp("child", { parentId: parent.id, childCounts: { open: 1, total: 1 } });
+    const other = followUp("other", { parentId: parent.id });
+    const grandchild = followUp("grandchild", { parentId: child.id });
+    expect(
+      followUpSectionRows([parent, child, other, grandchild], [parent, child], NOW).map(
+        (row) => `${row.followUp.id}@${row.depth}`,
+      ),
+    ).toEqual(["parent@0", "other@1", "child@0", "grandchild@1"]);
   });
 
   it("keeps a returned parent under a filter that matches one of its parts", () => {
@@ -351,6 +382,14 @@ describe("seed messages", () => {
         home,
       ),
     ).not.toContain("Which box?");
+    // With no part to claim, it still keeps the parent open while its question is.
+    const onlyQuestion = followUpGroupSeedMessage(
+      parent,
+      [{ followUp: followUp("fu-q", { title: "Which box?", lane: "you" }), depth: 1 }],
+      home,
+    );
+    expect(onlyQuestion).not.toContain("parts listed below");
+    expect(onlyQuestion).toContain("close fu-p last, once none of its parts is open");
     // A part under a left-out part is still listed.
     const taken = followUp("fu-t", { title: "Taken", status: "picked_up" });
     expect(

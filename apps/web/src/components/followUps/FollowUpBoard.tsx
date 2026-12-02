@@ -5,9 +5,9 @@ import {
   countFollowUpsByNode,
   countOpenDescendants,
   followUpAges,
-  followUpGroup,
   type FollowUpGroup,
   followUpPullRequestUrls,
+  followUpSectionRows,
   followUpsByIds,
   followUpTouchesNode,
   hasOpenParts,
@@ -641,19 +641,7 @@ function Rows(props: {
   readonly context: BoardContext;
   readonly followUps: ReadonlyArray<FollowUp>;
 }) {
-  // A part the section lists on its own shows there, not again under its parent.
-  const listed = new Set(props.followUps.map((followUp) => followUp.id));
-  const emitted = new Set<string>();
-  const rows = props.followUps
-    .flatMap((followUp) => [
-      { followUp, depth: 0 },
-      ...(hasOpenParts(followUp)
-        ? followUpGroup(props.context.followUps, followUp, props.context.nowMs).members.filter(
-            (member) => !listed.has(member.followUp.id),
-          )
-        : []),
-    ])
-    .filter((row) => !emitted.has(row.followUp.id) && Boolean(emitted.add(row.followUp.id)));
+  const rows = followUpSectionRows(props.context.followUps, props.followUps, props.context.nowMs);
   return (
     <div className="flex flex-col">
       {rows.map((row) => (

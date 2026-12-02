@@ -1,9 +1,9 @@
 import {
   countOpenDescendants,
-  followUpGroup,
   type FollowUpAgeBucket,
   type FollowUpGroup,
   type FollowUpMapLayout,
+  followUpSectionRows,
   followUpsByIds,
   hasOpenParts,
   litFollowUpNodes,
@@ -645,19 +645,7 @@ export function RowsSection(props: {
   readonly title: string;
   readonly followUps: ReadonlyArray<FollowUp>;
 }) {
-  // A part the section lists on its own shows there, not again under its parent.
-  const listed = new Set(props.followUps.map((followUp) => followUp.id));
-  const emitted = new Set<string>();
-  const rows = props.followUps
-    .flatMap((followUp) => [
-      { followUp, depth: 0 },
-      ...(hasOpenParts(followUp)
-        ? followUpGroup(props.context.followUps, followUp, props.context.nowMs).members.filter(
-            (member) => !listed.has(member.followUp.id),
-          )
-        : []),
-    ])
-    .filter((row) => !emitted.has(row.followUp.id) && Boolean(emitted.add(row.followUp.id)));
+  const rows = followUpSectionRows(props.context.followUps, props.followUps, props.context.nowMs);
   return (
     <SettingsSection title={props.title}>
       {rows.map((row, index) => (

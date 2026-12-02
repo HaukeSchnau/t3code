@@ -224,7 +224,9 @@ export function followUpGroupSeedMessage(
   // Parts another thread picked up stay with it, and questions stay with the user.
   const claimed = parts.filter(({ followUp }) => isClaimablePart(followUp));
   const lines = [
-    `Pick up follow-up ${linkOf(parent)} and its open parts.`,
+    claimed.length > 0
+      ? `Pick up follow-up ${linkOf(parent)} and the open parts listed below.`
+      : `Pick up follow-up ${linkOf(parent)}.`,
     ...followUpContext(parent),
   ];
   if (claimed.length > 0) {
@@ -240,9 +242,13 @@ export function followUpGroupSeedMessage(
       );
     }
   }
+  // The server closes a parent only once none of its parts is open.
   lines.push(
     "",
-    `This thread picked them up. Read each part with follow_ups before you start it, and close each one with its result when it is done, ${parent.id} last.`,
+    claimed.length > 0
+      ? "This thread picked them up. Read each part with follow_ups before you start it, and close each one with its result when it is done."
+      : "This thread picked it up.",
+    `Leave parts not listed here alone, and close ${parent.id} last, once none of its parts is open.`,
   );
   return lines.join("\n");
 }

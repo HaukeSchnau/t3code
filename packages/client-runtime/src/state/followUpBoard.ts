@@ -188,13 +188,27 @@ function groupOf(index: Index, parent: FollowUp): FollowUpGroup {
   };
 }
 
-/** A parent and its open parts, for any follow-up the board shows with parts. */
-export function followUpGroup(
+/**
+ * A section's rows: each follow-up, then its open parts under it. A part the section lists itself
+ * shows in its own row, with its own parts under it.
+ */
+export function followUpSectionRows(
   followUps: ReadonlyArray<FollowUp>,
-  parent: FollowUp,
+  section: ReadonlyArray<FollowUp>,
   nowMs: number,
-): FollowUpGroup {
-  return groupOf(indexActive(followUps, nowMs), parent);
+): ReadonlyArray<FollowUpGroupMember> {
+  const index = indexActive(followUps, nowMs);
+  const listed = new Set(section.map((followUp) => followUp.id));
+  return section.flatMap((followUp) => {
+    const rows: Array<FollowUpGroupMember> = [{ followUp, depth: 0 }];
+    let skipBelow = Infinity;
+    for (const member of descendants(index, followUp.id)) {
+      if (member.depth > skipBelow) continue;
+      skipBelow = listed.has(member.followUp.id) ? member.depth : Infinity;
+      if (skipBelow === Infinity) rows.push(member);
+    }
+    return rows;
+  });
 }
 
 /** Like work, but a group waits while the parent or every part Start would claim waits. */
@@ -227,15 +241,21 @@ export function buildFollowUpBoard(
   const index = indexActive(followUps, nowMs);
   const order = compareWork(index);
   const active = [...index.byId.values()];
-  // A question's card shows no parts, and a held-out part leaves its group, so their parts take
-  // their own place.
+  // A held-out part leaves its group, and a question's card shows no parts, so their parts take
+  // their own place. A question that is itself part of a group keeps its parts in that group.
   const isPart = (followUp: FollowUp) => {
-    const parent = followUp.parentId === null ? undefined : index.byId.get(followUp.parentId);
-    return (
-      parent !== undefined &&
-      !isHeldOut(parent, nowMs) &&
-      !(parent.status === "open" && parent.lane === "you" && !isLater(parent, nowMs))
-    );
+    const seen = new Set<FollowUpId>();
+    let current = followUp;
+    while (!seen.has(current.id)) {
+      seen.add(current.id);
+      const parent = current.parentId === null ? undefined : index.byId.get(current.parentId);
+      if (parent === undefined || isHeldOut(parent, nowMs)) return false;
+      if (!(parent.status === "open" && parent.lane === "you" && !isLater(parent, nowMs))) {
+        return true;
+      }
+      current = parent;
+    }
+    return false;
   };
   const shown = (followUp: FollowUp) =>
     matches(followUp) ||
