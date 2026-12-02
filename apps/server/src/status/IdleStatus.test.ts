@@ -336,3 +336,55 @@ it("says why a busy host restarts, and which tool calls the wait gave up on", ()
     ].join("\n"),
   );
 });
+
+// fu-13ec0516: an ultracode workflow kept running after its turn ended, and a release nearly
+// restarted T3 under it.
+it.effect("blocks restart on background work that outlives its turn", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* insertThread("command", null, "Build the world game");
+    yield* insertRun("command", 1, "completed");
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_provider_threads (
+        provider_thread_id, thread_id, provider, status, updated_at, payload_json
+      ) VALUES (
+        'command:provider', 'command', 'claudeAgent', 'idle', ${at},
+        ${JSON.stringify({
+          pendingBackgroundTasks: [
+            { taskId: "b1", kind: "command", description: "pnpm test --watch" },
+          ],
+        })}
+      )
+    `;
+    yield* insertThread("workflow");
+    yield* insertRun("workflow", 1, "completed");
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_subagents (
+        subagent_id, thread_id, parent_node_id, provider, origin, status, updated_at, payload_json
+      ) VALUES (
+        'workflow:subagent', 'workflow', 'node', 'claudeAgent', 'provider_native', 'running', ${at},
+        ${JSON.stringify({ workflow: { name: "ultracode" } })}
+      )
+    `;
+    // A delegated child runs in its own thread, which survives a restart of this one.
+    yield* insertThread("delegated");
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_subagents (
+        subagent_id, thread_id, parent_node_id, provider, origin, status, updated_at, payload_json
+      ) VALUES ('delegated:child', 'delegated', 'node', 'claudeAgent', 'app_owned', 'running', ${at}, '{}')
+    `;
+
+    const status = yield* getServerIdleStatus();
+    assert.isFalse(status.idle);
+    assert.deepEqual(
+      status.busyThreads
+        .map((thread) => `${thread.threadId}:${thread.reason}:${thread.detail}`)
+        .toSorted(),
+      ["command:background-work:pnpm test --watch", "workflow:background-work:a workflow"],
+    );
+    assert.include(
+      formatIdleStatus(status, { json: false }),
+      '"Build the world game" (command) runs background work',
+    );
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);

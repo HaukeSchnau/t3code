@@ -16,6 +16,7 @@ import {
   OrchestratorMcpFailure,
   OrchestrationV2DispatchCommandResult,
   ThreadId,
+  EnvironmentId,
   RunId,
   NonNegativeInt,
   ProjectId,
@@ -191,6 +192,20 @@ const ThreadTransferTool = Tool.make("t3_thread_transfer", {
   ]),
 }).annotate(Tool.Destructive, true);
 
+// Fork (patches/capsules.md).
+const ThreadMoveTool = Tool.make("t3_thread_move", {
+  ...commandTool,
+  description:
+    "Move a world thread to another linked machine with its files, commits, jj changes and home. `to`: an environmentId from `t3_environment_links`. Omit `threadId` for this thread: call last in your turn; it moves after the turn ends, and `continuationPrompt` starts its next turn there. Running processes, dev servers and terminals stop and stay behind.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    threadId: Schema.optional(ThreadId),
+    to: EnvironmentId,
+    continuationPrompt: Schema.optional(TrimmedNonEmptyString),
+  }),
+  success: Schema.Struct({ moveId: TrimmedNonEmptyString, afterThisTurn: Schema.Boolean }),
+}).annotate(Tool.Destructive, true);
+
 const ThreadSearchTool = Tool.make("t3_thread_search", {
   ...commandTool,
   description:
@@ -259,6 +274,7 @@ export const ThreadToolkit = Toolkit.make(
   ThreadSearchTool,
   ThreadConfigureTool,
   ThreadTransferTool,
+  ThreadMoveTool,
   ThreadOrganizeTool,
   PendingRequestTool,
   QueueTool,

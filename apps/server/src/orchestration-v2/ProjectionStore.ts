@@ -1113,6 +1113,7 @@ export function applyToProjection(
       };
     case "thread.visited":
     case "thread.marked-unread":
+    case "thread.move-updated":
       return {
         ...projection,
         thread: event.payload,
@@ -2065,6 +2066,7 @@ export function threadShellFromProjection(
     ...(projection.thread.worldRepos === undefined
       ? {}
       : { worldRepos: projection.thread.worldRepos }),
+    ...(projection.thread.move === undefined ? {} : { move: projection.thread.move }),
     ...(projection.thread.workflowRun === undefined
       ? {}
       : { workflowRun: projection.thread.workflowRun }),
@@ -2393,6 +2395,7 @@ function shellFromState(input: {
     ...(input.state.thread.worldRepos === undefined
       ? {}
       : { worldRepos: input.state.thread.worldRepos }),
+    ...(input.state.thread.move === undefined ? {} : { move: input.state.thread.move }),
     ...(input.state.thread.workflowRun === undefined
       ? {}
       : { workflowRun: input.state.thread.workflowRun }),
@@ -2654,7 +2657,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             case "thread.model-selection-updated":
             case "thread.provider-switched":
             case "thread.guest-share-updated":
-            case "thread.asks-updated": {
+            case "thread.asks-updated":
+            case "thread.move-updated": {
               const payloadJson = yield* encodeThreadPayload(event.payload);
               const payload = parseEncodedPayload(payloadJson);
               yield* sql`
@@ -3510,7 +3514,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             event.type !== "thread.model-selection-updated" &&
             event.type !== "thread.provider-switched" &&
             event.type !== "thread.guest-share-updated" &&
-            event.type !== "thread.asks-updated"
+            event.type !== "thread.asks-updated" &&
+            event.type !== "thread.move-updated"
           ) {
             const updatedAt = yield* encodeThreadUpdatedAt(event.occurredAt);
             if (batch !== undefined) batch.threadTouches.set(event.threadId, updatedAt);

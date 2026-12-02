@@ -1,0 +1,78 @@
+# Capsules: world threads move between hosts and shelve on their own
+
+## Requirement
+
+A world thread is tied to the host that started it. When that host is full, draining for a release
+or asleep, a message for the thread waits, while another host has room. And a settled thread whose
+world holds work no remote has keeps its 4 to 5 GB thread world forever (patches/worlds.md). The
+design and Hauke's decisions are in schnau/t3code#301.
+
+A thread now moves between turns to another linked Linux host that serves its world, with its
+files, commits, jj changes, home layer and provider session. A settled or archived thread whose
+world sat untouched for three days is packed into a capsule on its own host and its world removed,
+until its next turn unpacks it.
+
+## Why upstream doesn't meet it
+
+Upstream has no worlds, no overlay home layer and no notion of a thread changing environments. A
+thread belongs to one environment's store for good, and links (`t3-thread://v2/<env>/<thread>`)
+never point anywhere else.
+
+## Design
+
+- **A capsule** is one directory per move: the thread's projection rows (`record.json`), its
+  attachments, `residue.json` (what ran and didn't move), the world repo clone and each checkout's
+  work (`world/`, worldfs's `export`), and the home layer and `/tmp` (`layer/`). Rows, not events:
+  T3 prunes events after a day and can't rebuild projections from them
+  (`apps/server/src/capsules/CapsuleRecord.ts`). Trigger-kept counts are left out; the target's
+  triggers rebuild them.
+- **The source drives everything** over its peer link, because links point one way
+  (`apps/server/src/capsules/ThreadMoves.ts`, routes in `CapsuleHttp.ts`): offer, stop (provider
+  sessions released, terminals closed), pack, copy, unpack there, then one write here, the flip
+  (`move.state: "moved"`), which hands the thread over. Everything before the flip undoes: the
+  thread unfreezes and its held messages run here. After it, the source keeps asking the target to
+  activate, sending the rows it exports only now, since a moved thread takes no message and starts
+  no run, until the target confirms. `capsule_moves` (migration 149) admits one unfinished move per
+  thread and makes both sides finish or undo a move a restart cut off.
+- **The thread keeps its id**, so the worldfs key, ROOT, agent-exec's state, the slice and Claude's
+  project slug are the same on the target. Only ROOT's base path has to match, which every fleet host
+  has (`~/.t3`).
+- **Orchestration** (`Orchestrator.ts`): while `moving`, a new message queues held behind the last
+  run and travels in the rows; `moved` refuses messages; `startNextQueuedRun` starts nothing for
+  either. `thread.move.set` / `thread.move-updated` carry every step to clients.
+- **What can't move** is listed in the note the first turn on the new host reads
+  (`moveNote.ts`, read at turn start next to the restart note). A move waits while a turn,
+  approval, provider background task, workflow or subagent runs, and while either side of a
+  delegated task is unfinished (`moveGate.ts`). T3's idle check counts the same background work, so
+  a release no longer restarts under a workflow (fu-13ec0516, `IdleStatus.ts`).
+- **Triggers:** Move to… on web, desktop and phone (`thread.move`, `thread.moveTargets`), agents'
+  `t3_thread_move` (after the caller's turn, with an optional continuation that starts the next
+  turn there), and placement at turn start when this host has no room and another has
+  (`CapsuleHooks.ts`). A thread that arrived in the last ten minutes doesn't move again.
+- **Shelving** reuses the same export with the capsule kept under `~/.t3/capsules/shelved/<key>`;
+  `ThreadWorlds.ensure` unpacks it before the next turn's provider starts. Shelving holds the
+  workspace lease turn startup takes, and once the shelf is recorded it wins over whatever a failed
+  removal left of the world.
+- **worldfs** (`native/worldfs/capsule.go`) writes the bundle itself, because `git bundle create`
+  dies on a blobless mirror, and runs one `jj git import` that abandons nothing after an import, so
+  jj doesn't drop the base of the thread's work when the target's branches differ. **agent-exec**
+  (`native/agent-exec/capsules.py`) records the residue, stops the thread and packs and restores the
+  layer and the world repo clone.
+- **Clients** follow a moved thread to its new host, leave moved threads out of lists, and show the
+  move's state on the thread (`packages/client-runtime/src/state/threadMoves.ts`, web
+  `ThreadMoveDialog.tsx` and `ThreadMoveChip.tsx`, mobile `ThreadMoveSheet.tsx` and
+  `ThreadMoveStatus.tsx`). The rows arrive without their events, so a client that cached the thread
+  during an earlier stay on that host can't catch up by sequence: the arrival event makes it load
+  the thread again (`state/threads.ts`).
+
+## Not yet
+
+- Delegated tasks: neither the parent nor the child of an unfinished delegation moves, because
+  completions are delivered within one store. Following a moved thread for deliveries would lift it
+  (#301, decision 6).
+- macOS hosts (no worlds) and plain repository threads (until they run in a world).
+
+## Removal
+
+Delete this if upstream gains a way to hand a thread from one environment to another that carries
+its workspace and provider session.

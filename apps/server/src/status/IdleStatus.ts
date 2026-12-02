@@ -34,6 +34,11 @@ interface RuntimeRequestRow extends ThreadRow {
   readonly answerableAfterRestart: number;
 }
 
+/** Work inside a provider process that outlives its turn: background commands, monitors, workflows. */
+interface BackgroundRow extends ThreadRow {
+  readonly detail: string | null;
+}
+
 interface EffectRow extends ThreadRow {
   readonly effectType: string;
   readonly status: string;
@@ -45,6 +50,7 @@ interface IdleWork {
   readonly sessions: ReadonlyArray<SessionRow>;
   readonly runtimeRequests: ReadonlyArray<RuntimeRequestRow>;
   readonly effects: ReadonlyArray<EffectRow>;
+  readonly background: ReadonlyArray<BackgroundRow>;
 }
 
 // Startup recovery terminalizes active runs, stops provider sessions, closes requests that need
@@ -164,6 +170,16 @@ function summarizeServerIdleStatus(
     });
   }
 
+  // A restart ends the provider process, and its background work with it (fu-13ec0516).
+  for (const work_ of work.background) {
+    busy(work_, {
+      reason: "background-work",
+      source: "projection",
+      turnId: null,
+      ...(work_.detail ? { detail: work_.detail } : {}),
+    });
+  }
+
   for (const effect of work.effects) {
     busy(effect, {
       reason: "command-in-progress",
@@ -185,7 +201,7 @@ function summarizeServerIdleStatus(
 
 const readIdleWork = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
-  const [runs, sessions, runtimeRequests, effects] = yield* Effect.all([
+  const [runs, sessions, runtimeRequests, effects, backgroundTasks, subagents] = yield* Effect.all([
     sql<RunRow>`
       SELECT
         run.thread_id AS "threadId",
@@ -259,8 +275,43 @@ const readIdleWork = Effect.gen(function* () {
         AND effect.status IN ('pending', 'running')
         AND effect.effect_type IN ${sql.in(PROCESS_BOUND_EFFECT_TYPES)}
     `,
+    sql<BackgroundRow>`
+      SELECT
+        provider_thread.thread_id AS "threadId",
+        thread.title,
+        (SELECT group_concat(coalesce(json_extract(task.value, '$.description'),
+            json_extract(task.value, '$.kind')), ', ')
+          FROM json_each(provider_thread.payload_json, '$.pendingBackgroundTasks') AS task
+        ) AS "detail"
+      FROM orchestration_v2_projection_provider_threads AS provider_thread
+      LEFT JOIN orchestration_v2_projection_threads AS thread
+        ON thread.thread_id = provider_thread.thread_id
+      WHERE thread.deleted_at IS NULL
+        AND json_valid(provider_thread.payload_json)
+        AND json_array_length(provider_thread.payload_json, '$.pendingBackgroundTasks') > 0
+    `,
+    sql<BackgroundRow>`
+      SELECT
+        subagent.thread_id AS "threadId",
+        thread.title,
+        CASE WHEN json_valid(subagent.payload_json)
+            AND json_type(subagent.payload_json, '$.workflow') IS NOT NULL
+          THEN 'a workflow' ELSE 'a subagent' END AS "detail"
+      FROM orchestration_v2_projection_subagents AS subagent
+      LEFT JOIN orchestration_v2_projection_threads AS thread
+        ON thread.thread_id = subagent.thread_id
+      WHERE thread.deleted_at IS NULL
+        AND subagent.origin = 'provider_native'
+        AND subagent.status IN ('pending', 'running', 'waiting')
+    `,
   ]);
-  return { runs, sessions, runtimeRequests, effects } satisfies IdleWork;
+  return {
+    runs,
+    sessions,
+    runtimeRequests,
+    effects,
+    background: [...backgroundTasks, ...subagents],
+  } satisfies IdleWork;
 });
 
 export interface IdleStatusOptions {

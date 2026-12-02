@@ -463,6 +463,23 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    case "thread-move": {
+      const count = countEntities(entityIds("to"));
+      label = done
+        ? resolve(
+            msg(
+              "{count, plural, one {Moved a thread to {count} machine} other {Moved threads to {count} machines}}",
+              { count },
+            ),
+          )
+        : resolve(
+            msg(
+              "{count, plural, one {Tried to move a thread to {count} machine} other {Tried to move threads to {count} machines}}",
+              { count },
+            ),
+          );
+      break;
+    }
     case "home-file-keep": {
       const count = countEntities(entityIds("path"));
       label = done

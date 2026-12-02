@@ -108,6 +108,8 @@ export function shouldPublishAgentAwarenessEvent(
     case "provider-thread.updated":
     // Asks read as waiting for the user.
     case "thread.asks-updated":
+    // A move changes where the thread runs; clients follow it.
+    case "thread.move-updated":
       return true;
     // Unsettling must not re-alert a dismissed result.
     case "thread.unsettled":

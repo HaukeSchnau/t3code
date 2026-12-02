@@ -45,6 +45,7 @@ export type T3McpToolSummaryAction =
   | "worktree-list"
   | "worktree-status"
   | "home-file-keep"
+  | "thread-move"
   | "jj-status"
   | "jj-action"
   | "project-list"
@@ -253,6 +254,7 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
     "worktree-handoff",
   ),
   t3_worktree_status: tool(["Get", "Getting", "Got", "thread worktree status"], "worktree-status"),
+  t3_thread_move: tool(["Move", "Moving", "Moved", "a thread to another machine"], "thread-move"),
   t3_worktree_keep_home_file: tool(
     ["Keep", "Keeping", "Kept", "a home file on the host"],
     "home-file-keep",
