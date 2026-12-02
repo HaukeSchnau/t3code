@@ -1,4 +1,5 @@
 import {
+  countOpenDescendants,
   followUpGroup,
   type FollowUpAgeBucket,
   type FollowUpGroup,
@@ -222,13 +223,20 @@ export function FollowUpMapCard(props: {
   };
   const columns = [
     ...layout.columns.map((column) => ({
-      key: column.host?.id ?? "elsewhere",
+      key: column.host === null ? "column:elsewhere" : `host:${column.host.id}`,
       head: column.host,
       title: column.host === null ? gt("Elsewhere") : null,
       nodes: column.nodes,
     })),
     ...(layout.externals.length > 0
-      ? [{ key: "outside", head: null, title: gt("Outside services"), nodes: layout.externals }]
+      ? [
+          {
+            key: "column:outside",
+            head: null,
+            title: gt("Outside services"),
+            nodes: layout.externals,
+          },
+        ]
       : []),
   ];
   return (
@@ -425,7 +433,7 @@ export function NeedsYouCard(props: {
         if (text.trim() !== "") start(project, { answer: text });
       },
     });
-  const openParts = followUp.childCounts.open;
+  const openParts = countOpenDescendants(context.followUps, followUp);
   const priority = priorityLine(followUp.priority, messages);
   return (
     <Card>
@@ -639,14 +647,17 @@ export function RowsSection(props: {
 }) {
   // A part the section lists on its own shows there, not again under its parent.
   const listed = new Set(props.followUps.map((followUp) => followUp.id));
-  const rows = props.followUps.flatMap((followUp) => [
-    { followUp, depth: 0 },
-    ...(hasOpenParts(followUp)
-      ? followUpGroup(props.context.followUps, followUp, props.context.nowMs).members.filter(
-          (member) => !listed.has(member.followUp.id),
-        )
-      : []),
-  ]);
+  const emitted = new Set<string>();
+  const rows = props.followUps
+    .flatMap((followUp) => [
+      { followUp, depth: 0 },
+      ...(hasOpenParts(followUp)
+        ? followUpGroup(props.context.followUps, followUp, props.context.nowMs).members.filter(
+            (member) => !listed.has(member.followUp.id),
+          )
+        : []),
+    ])
+    .filter((row) => !emitted.has(row.followUp.id) && Boolean(emitted.add(row.followUp.id)));
   return (
     <SettingsSection title={props.title}>
       {rows.map((row, index) => (

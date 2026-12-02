@@ -118,6 +118,14 @@ export function isFollowUpClosed(followUp: Pick<FollowUp, "status">): boolean {
   return CLOSED_STATUSES.has(followUp.status);
 }
 
+/**
+ * Whether a parent's thread takes this part on: it is open, and it is no question for the user,
+ * whose card stays so they can answer it.
+ */
+export function isClaimablePart(followUp: Pick<FollowUp, "status" | "lane">): boolean {
+  return followUp.status === "open" && followUp.lane !== "you";
+}
+
 /** Dated ones by date, soonest first, then undated ones newest first. */
 function compareOpen(left: FollowUp, right: FollowUp): number {
   if (left.dueAt !== null && right.dueAt !== null) return left.dueAt.localeCompare(right.dueAt);
@@ -213,8 +221,8 @@ export function followUpGroupSeedMessage(
       { environmentId: homeEnvironmentId, followUpId: followUp.id },
       followUp.title,
     );
-  // Parts another thread already picked up stay with that thread.
-  const claimed = parts.filter(({ followUp }) => followUp.status === "open");
+  // Parts another thread picked up stay with it, and questions stay with the user.
+  const claimed = parts.filter(({ followUp }) => isClaimablePart(followUp));
   const lines = [
     `Pick up follow-up ${linkOf(parent)} and its open parts.`,
     ...followUpContext(parent),
