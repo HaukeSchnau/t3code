@@ -486,3 +486,19 @@ export function followUpAges(
   }
   return AGE_LIMITS_DAYS.map(([bucket]) => ({ bucket, count: counts.get(bucket) ?? 0 }));
 }
+
+const PULL_REQUEST_URL = /https?:\/\/[^\s)<>\]]+\/pulls?\/\d+/g;
+
+/** Pull request addresses a follow-up's own text names. */
+export function followUpPullRequestUrls(
+  followUp: Pick<FollowUp, "summary" | "next" | "body">,
+): ReadonlyArray<string> {
+  const text = [followUp.summary, followUp.next, followUp.body].join("\n");
+  return [...new Set(text.match(PULL_REQUEST_URL) ?? [])];
+}
+
+/** `owner/repo#12` for a pull request address, or the address when it has no number. */
+export function pullRequestLabel(url: string): string {
+  const match = /\/([^/]+)\/([^/]+)\/pulls?\/(\d+)/.exec(url);
+  return match === null ? url : `${match[2]}#${match[3]}`;
+}

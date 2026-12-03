@@ -1,5 +1,9 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { followUpSeedMessage } from "@t3tools/client-runtime/state/follow-ups";
+import type { FollowUpGroupMember } from "@t3tools/client-runtime/state/follow-up-board";
+import {
+  followUpGroupSeedMessage,
+  followUpSeedMessage,
+} from "@t3tools/client-runtime/state/follow-ups";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -31,6 +35,8 @@ function failureMessage(failure: unknown, fallback: string): string {
 /**
  * Starts a thread on a follow-up in `project` with the project's default model and modes, marks
  * the follow-up picked up on its home, and opens the thread. Resolves whether the thread started.
+ * An `answer` leads the first message; `parts` hands the thread a parent's open parts too, and
+ * marks them picked up with it.
  */
 export function useStartFollowUpThread() {
   const navigate = useNavigate();
@@ -40,6 +46,8 @@ export function useStartFollowUpThread() {
     readonly homeEnvironmentId: EnvironmentId;
     readonly followUp: FollowUp;
     readonly project: EnvironmentProject;
+    readonly answer?: string;
+    readonly parts?: ReadonlyArray<FollowUpGroupMember>;
   }): Promise<boolean> => {
     const { followUp, project } = input;
     const config = appAtomRegistry.get(environmentServerConfigsAtom).get(project.environmentId);
@@ -76,7 +84,10 @@ export function useStartFollowUpThread() {
         message: {
           messageId: newMessageId(),
           role: "user",
-          text: followUpSeedMessage(followUp, input.homeEnvironmentId),
+          text:
+            input.parts === undefined
+              ? followUpSeedMessage(followUp, input.homeEnvironmentId, input.answer)
+              : followUpGroupSeedMessage(followUp, input.parts, input.homeEnvironmentId),
           attachments: [],
         },
         modelSelection,
@@ -110,14 +121,27 @@ export function useStartFollowUpThread() {
       }
       return false;
     }
-    const pickedUp = await save({
-      environmentId: input.homeEnvironmentId,
-      input: {
-        id: followUp.id,
-        status: "picked_up",
-        pickedUpThread: { environmentId: project.environmentId, threadId },
-      },
-    });
+    const members = [
+      followUp,
+      ...(input.parts ?? []).flatMap((part) =>
+        part.followUp.status === "open" ? [part.followUp] : [],
+      ),
+    ];
+    const saves = await Promise.all(
+      members.map((member) =>
+        save({
+          environmentId: input.homeEnvironmentId,
+          input: {
+            id: member.id,
+            status: "picked_up",
+            pickedUpThread: { environmentId: project.environmentId, threadId },
+          },
+        }),
+      ),
+    );
+    const pickedUp =
+      saves.find((result) => result._tag === "Failure" && !isAtomCommandInterrupted(result)) ??
+      saves[0]!;
     if (pickedUp._tag === "Failure" && !isAtomCommandInterrupted(pickedUp)) {
       toastManager.add({
         type: "warning",
