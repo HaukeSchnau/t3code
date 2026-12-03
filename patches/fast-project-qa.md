@@ -9,13 +9,14 @@ plus the fork lockfile checks.
 ## Implementation
 
 - Calder runs `.calder/ci.ts` on pull requests and on pushes to the branch its `defaultBranch`
-  names, now `redesign` (`redesign-integration.md` on that bookmark). Each step reports a
+  names, `main` while the `redesign` bookmark waits for its refresh onto the 2 Dec upstream sync, then
+  `redesign` again (`redesign-integration.md` on that bookmark). Each step reports a
   `calder/<step>` commit status, and branch protection on `main` requires them. The three
   fixed-output pnpm store builds (`deps-web`, `deps-server`, `deps-runtime`) are checks of their
   own, so a stale hash fails before the release gate. On that branch, the release deploys to the
   fleet once every check passed, and then the desktop and mobile steps ship the apps from the Apple
   builder (`desktop-distribution.md`, `mobile-distribution.md`). Inspect runs at
-  https://calder.schnau.dev and preview the pipeline with `calder plan --event push:redesign` or
+  https://calder.schnau.dev and preview the pipeline with `calder plan --event push:main` or
   `calder plan --event pr:1`.
 - After a push, `just ci-watch <revision>` fetches `origin/main`, checks that each new head
   descends from the revision, and follows the head's `calder` commit status. When a later push
