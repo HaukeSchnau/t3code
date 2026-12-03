@@ -358,7 +358,7 @@ func (n *treeNode) trigger(ctx context.Context, why string, waitJJ bool) syscall
 			m.waitJJ(t, n.r.name)
 		}
 		return syscall.ESTALE
-	case errors.As(err, &ae) && ae.Code == "cap":
+	case errors.As(err, &ae) && (ae.Code == "cap" || ae.Code == "held"):
 		return syscall.EROFS
 	default:
 		log.Printf("checkout %s in %s for %s: %v", n.r.name, t.ID, who, err)

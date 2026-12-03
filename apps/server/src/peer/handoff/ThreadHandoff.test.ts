@@ -309,6 +309,8 @@ const makeLaptop = (
       Layer.provideMerge(NodeServices.layer),
       Layer.build,
     );
+    const path = yield* Path.Path;
+    const baseDir = Context.get(core, ServerConfig.ServerConfig).baseDir;
     const forwarding =
       lostImportReplies === undefined
         ? PeerForwarding.layer
@@ -364,9 +366,11 @@ const makeLaptop = (
       Layer.provideMerge(forwarding),
       Layer.provide(handoffGit),
       Layer.provide(
-        layerProjects([projectAt("project:laptop", laptopRepo)]).pipe(
-          Layer.provideMerge(RepositoryIdentityResolver.layer),
-        ),
+        layerProjects([
+          projectAt("project:laptop", laptopRepo),
+          // Fork (patches/capsules.md): a world's project, whose threads the handoff refuses.
+          projectAt("project:world", path.join(baseDir, "worlds", "schnau")),
+        ]).pipe(Layer.provideMerge(RepositoryIdentityResolver.layer)),
       ),
       Layer.provide(
         Layer.succeed(ServerEnvironment.ServerEnvironment, {
@@ -385,6 +389,7 @@ const makeLaptop = (
     );
     const here = yield* Layer.build(layerHere);
     return {
+      baseDir,
       links: Context.get(linking, PeerLinks.PeerLinks),
       orchestrator: Context.get(core, Orchestrator.OrchestratorV2),
       threads: Context.get(core, ThreadManagement.ThreadManagementService),
@@ -750,6 +755,46 @@ it.live("a thread still held to a limited link cannot be moved on until it is ad
       expect(moved.state).toBe("departed");
     }),
   ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live.each(["in its world", "before its world exists"] as const)(
+  "a thread %s is left to capsules",
+  (where) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const { root, laptopRepo, boxRepo } = yield* makeRepos;
+        const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+        const a = yield* makeLaptop(laptopRepo, turns);
+        yield* linkTo(a.links, b, "full-access");
+        yield* a.orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("command:create:world"),
+          threadId,
+          projectId: ProjectId.make(where === "in its world" ? "project:laptop" : "project:world"),
+          title: "Runs in a world",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          // Before its first turn prepares the world, the thread runs at the world's project root.
+          worktreePath:
+            where === "in its world" ? path.join(a.baseDir, "worlds", "schnau", "t3-abc") : null,
+        });
+
+        const refused = yield* a.handoff
+          .start({ threadId, environmentId: box.environmentId })
+          .pipe(Effect.flip);
+        expect(refused).toMatchObject({ reason: "refused" });
+        expect(refused.message).toContain("moves as a capsule");
+        expect(
+          (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff,
+        ).toBeUndefined();
+      }),
+    ).pipe(Effect.provide(layerTestHost)),
 );
 
 it.live.each(["branch diverged", "worktree unavailable"] as const)(

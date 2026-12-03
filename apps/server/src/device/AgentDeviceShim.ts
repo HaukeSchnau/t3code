@@ -157,16 +157,22 @@ const VALUE_FLAGS: ReadonlyArray<string> = [
   "--wait",
 ];
 
-// Help gets no bound flags (agent-device reads --config even for help); only args before `--` are flags.
-// agent-device 0.21.31 refuses some bound flags per command; connect/disconnect/auth/daemon would
-// replace T3's connection; device status reads this machine's claims. It reports a sandboxed shell and a
-// dropped tunnel alike, so check first, at --daemon-base-url if given, as agent-device prefers it.
-const launcherSource = (node: string, entryPath: string, boundArgs: ReadonlyArray<string>) =>
+// Help gets no bound flags (agent-device reads --config even for help). agent-device 0.21.31 refuses some
+// bound flags per command; connect/disconnect/auth/daemon would replace T3's connection. It reports a
+// sandboxed shell and a dropped tunnel alike, so check the daemon first. A shell with its own network
+// reaches a loopback daemon at `loopbackAlias`, read on every run because a reconnect moves the port.
+const launcherSource = (
+  node: string,
+  entryPath: string,
+  boundArgs: ReadonlyArray<string>,
+  loopbackAlias: string | undefined,
+) =>
   `import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { connect } from "node:net";
 const entry = ${JSON.stringify(entryPath)};
 const bound = ${JSON.stringify(boundArgs)};
+const loopbackAlias = ${JSON.stringify(loopbackAlias ?? null)};
 const refused = new Map([["cdp", ["--platform", "--udid", "--config", "--session"]], ["connection", ["--platform", "--udid"]]]);
 const managed = ["connect", "disconnect", "auth", "daemon"];
 const args = process.argv.slice(2);
@@ -191,7 +197,6 @@ if (!informational && name === "device") {
 }
 const skip = refused.get(name) ?? [];
 if (!informational) for (let index = 0; index + 1 < bound.length; index += 2) if (!skip.includes(bound[index]) && !options.some(arg => arg === bound[index] || arg.startsWith(bound[index] + "="))) options.push(bound[index], bound[index + 1]);
-const command = end < 0 ? options : [...options, ...args.slice(end)];
 const hasValue = flag => { const index = options.indexOf(flag); return options.some(arg => arg.startsWith(flag + "=") && arg.length > flag.length + 1) || (index >= 0 && !!options[index + 1] && !options[index + 1].startsWith("--")); };
 if (!informational && !skip.includes("--session") && !(hasValue("--config") && hasValue("--session"))) {
   console.error("Call device_open first and run the agent-device command it returns.");
@@ -204,6 +209,13 @@ if (!existsSync(entry)) {
 const valueOf = flag => { const inline = options.find(arg => arg.startsWith(flag + "=")); if (inline) return inline.slice(flag.length + 1); const index = options.indexOf(flag); return index >= 0 ? options[index + 1] : undefined; };
 const endpoint = () => { try { const url = new URL(valueOf("--daemon-base-url") ?? JSON.parse(readFileSync(valueOf("--config"), "utf8")).daemonBaseUrl); return ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) && url.port ? url : undefined; } catch { return undefined; } };
 const local = informational || refused.has(name) ? undefined : endpoint();
+if (local && loopbackAlias) {
+  local.hostname = loopbackAlias;
+  const isBaseUrl = arg => arg === "--daemon-base-url" || arg.startsWith("--daemon-base-url=");
+  for (let index = options.findIndex(isBaseUrl); index >= 0; index = options.findIndex(isBaseUrl)) options.splice(index, options[index].includes("=") ? 1 : 2);
+  options.push("--daemon-base-url", local.href);
+}
+const command = end < 0 ? options : [...options, ...args.slice(end)];
 if (local) {
   const failure = await new Promise(resolve => {
     const socket = connect({ host: local.hostname.replace(/^\\[|\\]$/g, ""), port: Number(local.port) });
@@ -234,6 +246,7 @@ const writeLauncher = Effect.fn("AgentDeviceShim.writeLauncher")(function* (inpu
   readonly dir: string;
   readonly entryPath: string;
   readonly boundArgs: ReadonlyArray<string>;
+  readonly loopbackAlias?: string | undefined;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -241,7 +254,10 @@ const writeLauncher = Effect.fn("AgentDeviceShim.writeLauncher")(function* (inpu
   const node = yield* resolveNodeExecutable("Device automation");
   yield* fs.makeDirectory(input.dir, { recursive: true });
   const launcherPath = path.join(input.dir, "agent-device-launcher.mjs");
-  yield* fs.writeFileString(launcherPath, launcherSource(node, input.entryPath, input.boundArgs));
+  yield* fs.writeFileString(
+    launcherPath,
+    launcherSource(node, input.entryPath, input.boundArgs, input.loopbackAlias),
+  );
   if (platform === "win32") {
     const script = `@echo off\r\nsetlocal EnableExtensions DisableDelayedExpansion\r\nif not exist "${node}" (echo ${STALE_RUNTIME} 1>&2 & exit /b 1)\r\nset "ELECTRON_RUN_AS_NODE=1"\r\n"${node}" "${launcherPath}" %*\r\n`;
     const scriptPath = path.join(input.dir, "agent-device.cmd");
@@ -275,12 +291,15 @@ export const bindAgentDeviceLauncher = Effect.fn("AgentDeviceShim.bind")(functio
   readonly stateDir: string;
   readonly session: string;
   readonly targetArgs: ReadonlyArray<string>;
+  /** The host's loopback as the agent's shell reaches it, when that shell has its own network. */
+  readonly loopbackAlias?: string | undefined;
 }) {
   const path = yield* Path.Path;
   return yield* writeLauncher({
     dir: path.join(input.stateDir, TARGETS_DIR, input.session),
     entryPath: input.entryPath,
     boundArgs: input.targetArgs,
+    loopbackAlias: input.loopbackAlias,
   });
 });
 

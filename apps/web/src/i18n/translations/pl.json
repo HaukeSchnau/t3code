@@ -953,6 +953,30 @@
       }
     ]
   ],
+  "34f53aad85f106f2": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Przeniesiono wątki na ", ["count"], " maszyny"],
+        "many": ["Przeniesiono wątki na ", ["count"], " maszyn"],
+        "one": ["Przeniesiono wątek na ", ["count"], " maszynę"],
+        "other": ["Przeniesiono wątki na ", ["count"], " maszyny"]
+      }
+    ]
+  ],
+  "05c75124fdb7c442": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Próbowano przenieść wątki na ", ["count"], " maszyny"],
+        "many": ["Próbowano przenieść wątki na ", ["count"], " maszyn"],
+        "one": ["Próbowano przenieść wątek na ", ["count"], " maszynę"],
+        "other": ["Próbowano przenieść wątki na ", ["count"], " maszyny"]
+      }
+    ]
+  ],
   "98f97807164af43d": [
     [
       "count",
@@ -4294,6 +4318,18 @@
   "cf1deab87ce46a07": "Subagent czeka",
   "d7384fe73b0435f6": "Guest message",
   "e9c5dc4467fed930": "Page",
+  "39e8ab1c82d4e399": "Zatrzymywanie jego procesów",
+  "847f4a0291aae2a2": "Pakowanie",
+  "05efc0c769b2e1c8": "Kopiowanie",
+  "00ff059798b15095": ["Kopiowanie ", ["size"]],
+  "ddffe66d651e0524": "Rozpakowywanie",
+  "e454a163872509c0": "Przekazywanie",
+  "0c26b99af6c201b2": ["Przenoszenie na ", ["label"], "…"],
+  "b710e152952deb60": ["Przeniesiono na ", ["label"]],
+  "9defac5ec52fb613": ["Przeniesienie na ", ["label"], " nie powiodło się: ", ["error"]],
+  "efbae7687f2f01e1": ["Przeniesienie na ", ["label"], " nie powiodło się"],
+  "c05b99b779ef7d12": ["Przeniesiono tutaj z ", ["label"]],
+  "0d360515a08015a4": "Odłożony. Rozpakuje się, gdy wyślesz wiadomość.",
   "0311ad49db915a1c": "Repozytoria",
   "ffb70d35dc17a8fa": "Wybierz repozytoria",
   "3b547051bce84063": "Brak repozytoriów",
@@ -7389,6 +7425,7 @@
   "a9d175e987c826db": "Powiąż pull request z wątkiem",
   "521642b9445bb6f1": "Pokaż powiązane elementy",
   "ee6c5844f9bfa854": "Udostępnij gościowi",
+  "73b1134b02efda15": "Kontynuuj na innym komputerze…",
   "2d3d7b18b952105e": "Uruchom ponownie sesję agenta",
   "9f8126ae246984b2": "Sesja agenta zostanie uruchomiona ponownie",
   "d9bbb9ad8b910a4f": "Twoja następna wiadomość zrestartuje agenta. Ta rozmowa zostanie zachowana.",
@@ -9623,7 +9660,6 @@
   "3c857a9759c68dc6": "Ponowne generowanie…",
   "a63790d180d14271": "Wygeneruj ponownie tytuł",
   "9d28d58651b90271": "Oznacz jako nieprzeczytane",
-  "73b1134b02efda15": "Kontynuuj na innym komputerze…",
   "c3f232dde5df8094": "Pokaż wszystkie projekty",
   "67e4f470a455ad23": ["Filtruj według ", ["project"]],
   "be9c6f9e4e9bd781": "Przekształć w projekt",
@@ -12026,6 +12062,17 @@
   "70821a606b7a7b4f": "Zatrzymaj cały przepływ pracy",
   "14172f88d51d8511": "Niepowodzenie",
   "2a61b633ec5035a5": "Nie ma jeszcze agentów",
+  "5ba1a795e4ccbb92": "Nie udało się przenieść wątku.",
+  "934244daef3085bf": "Przenieś na inny host",
+  "920511d08af933bd": ["Przenieś „", ["title"], "” na inny host"],
+  "a40648ae870efeb6": "Nie można go teraz przenieść",
+  "bbed709cf01f1b7a": "Odpytywanie połączonych hostów…",
+  "6602212c07151dea": "Ten host nie ma połączenia z pełnym dostępem do innego hosta.",
+  "f7841f6f7125a013": "Host",
+  "77aed8232c9c5cbd": "Rozpoczynanie przenoszenia…",
+  "f111b651ee4fd627": "Przenieś",
+  "79cfa4be82c74c74": ["Przenieś na ", ["label"]],
+  "03c4ea74d8dd38f8": "Jego pliki, commity, zmiany jj i zmiany w katalogu domowym są przenoszone; uruchomione procesy, serwery deweloperskie i otwarte terminale zostają zatrzymane, a node_modules zostaje na miejscu.",
   "a069b8e067b76254": "Waiting for you",
   "6ef59bb44d349044": "New",
   "d61254b4dd60be01": "Seen",

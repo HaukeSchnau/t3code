@@ -956,6 +956,30 @@
       }
     ]
   ],
+  "34f53aad85f106f2": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Przeniesiono wątki na ", ["count"], " maszyny"],
+        "many": ["Przeniesiono wątki na ", ["count"], " maszyn"],
+        "one": ["Przeniesiono wątek na ", ["count"], " maszynę"],
+        "other": ["Przeniesiono wątki na ", ["count"], " maszyny"]
+      }
+    ]
+  ],
+  "05c75124fdb7c442": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Próbowano przenieść wątki na ", ["count"], " maszyny"],
+        "many": ["Próbowano przenieść wątki na ", ["count"], " maszyn"],
+        "one": ["Próbowano przenieść wątek na ", ["count"], " maszynę"],
+        "other": ["Próbowano przenieść wątki na ", ["count"], " maszyny"]
+      }
+    ]
+  ],
   "98f97807164af43d": [
     [
       "count",
@@ -4242,6 +4266,18 @@
   "cf1deab87ce46a07": "Subagent waiting",
   "d7384fe73b0435f6": "Guest message",
   "e9c5dc4467fed930": "Page",
+  "39e8ab1c82d4e399": "Zatrzymywanie jego procesów",
+  "847f4a0291aae2a2": "Pakowanie",
+  "05efc0c769b2e1c8": "Kopiowanie",
+  "00ff059798b15095": ["Kopiowanie ", ["size"]],
+  "ddffe66d651e0524": "Rozpakowywanie",
+  "e454a163872509c0": "Przekazywanie",
+  "0c26b99af6c201b2": ["Przenoszenie na ", ["label"], "…"],
+  "b710e152952deb60": ["Przeniesiono na ", ["label"]],
+  "9defac5ec52fb613": ["Przeniesienie na ", ["label"], " nie powiodło się: ", ["error"]],
+  "efbae7687f2f01e1": ["Przeniesienie na ", ["label"], " nie powiodło się"],
+  "c05b99b779ef7d12": ["Przeniesiono tutaj z ", ["label"]],
+  "0d360515a08015a4": "Odłożony. Rozpakuje się, gdy wyślesz wiadomość.",
   "0311ad49db915a1c": "Repozytoria",
   "ffb70d35dc17a8fa": "Wybierz repozytoria",
   "3b547051bce84063": "Brak repozytoriów",
@@ -12744,6 +12780,7 @@
   "a2483d0e976c9588": [["kind"], ". Copy this thread's version into the host's home"],
   "9bfb06fb47f757bb": ["and ", ["count"], " more"],
   "f23b280dea4f4130": "World",
+  "03f87597b7c94633": "Przenieś na…",
   "4d34f483f0ff8309": "Checked out, every remote has it",
   "adc4d1864766abf7": "Checkout refused",
   "8731715f1dd2fde8": "Detached HEAD",
@@ -12858,6 +12895,15 @@
   "b3aaece85b792759": "Obraz Markdown",
   "9fe86c1eda93d28b": ["Obraz niedostępny. ", ["detail"]],
   "280c97ea2a4db41e": "Ładowanie obrazu…",
+  "934244daef3085bf": "Przenieś na inny host",
+  "370fe2ec570cf7c3": ["Nie można go teraz przenieść: ", ["reason"]],
+  "bbed709cf01f1b7a": "Odpytywanie połączonych hostów…",
+  "6602212c07151dea": "Ten host nie ma połączenia z pełnym dostępem do innego hosta.",
+  "f7841f6f7125a013": "Host",
+  "77aed8232c9c5cbd": "Rozpoczynanie przenoszenia…",
+  "f111b651ee4fd627": "Przenieś",
+  "79cfa4be82c74c74": ["Przenieś na ", ["label"]],
+  "03c4ea74d8dd38f8": "Jego pliki, commity, zmiany jj i zmiany w katalogu domowym są przenoszone; uruchomione procesy, serwery deweloperskie i otwarte terminale zostają zatrzymane, a node_modules zostaje na miejscu.",
   "ed052a9db03205a9": [["appName"], ", Wątki"],
   "5576fbfe6ee82d77": "Ładowanie wątków…",
   "234faf7d865dd9e7": "Nie udało się przeszukać wiadomości wątku",

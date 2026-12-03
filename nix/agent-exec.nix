@@ -64,7 +64,7 @@ pkgs.stdenvNoCC.mkDerivation {
   checkPhase = "python3 -B -m unittest discover -p 'test_*.py'";
   installPhase = ''
     mkdir -p $out/lib $out/bin $out/libexec/agent-exec
-    cp agent_exec.py capabilities.py home_layer.py workspaces.py worlds.py project_files.py projects.py tool_environments.py devenv_environment.py $out/lib/
+    cp agent_exec.py capabilities.py capsules.py home_layer.py workspaces.py worlds.py project_files.py projects.py tool_environments.py devenv_environment.py $out/lib/
     launcher=(
       --set AGENT_EXEC_LAUNCHER $out/bin/agent-exec
       --set AGENT_EXEC_SHELLS $out/libexec/agent-exec

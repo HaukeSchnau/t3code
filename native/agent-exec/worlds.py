@@ -176,14 +176,19 @@ def clone_world_repo(repo, staging):
         git(staging, "clone", "--quiet", repo, ".")
         # Hosts sign commits with a key only an interactive session holds.
         git(staging, "config", "commit.gpgsign", "false")
-        git(staging, "config", "user.name", f"T3 on {os.uname().nodename}")
-        git(staging, "config", "user.email", f"t3@{os.uname().nodename}")
+        set_author(staging)
         if git(staging, "rev-parse", "--verify", "--quiet", "@{upstream}", check=False).returncode:
             raise ValueError("the world repo has no commits yet; push a first commit to it")
         return parse_layout(json.dumps(world_config(staging).get("layout", [])))
     except Exception as error:
         shutil.rmtree(staging, ignore_errors=True)
         raise ValueError(f"Could not set up the world repo {repo}: {error}") from error
+
+
+def set_author(root):
+    """The world repo's commits name the host that made them."""
+    git(root, "config", "user.name", f"T3 on {os.uname().nodename}")
+    git(root, "config", "user.email", f"t3@{os.uname().nodename}")
 
 
 def install_clone(runtime, root):
@@ -468,20 +473,22 @@ def loose_files(root, checkouts, views=frozenset(), tracked=frozenset(), repo=Fa
     return sorted(loose)
 
 
-def teardown(runtime, record):
+def teardown(runtime, record, moved=False):
     """Removes the thread world only when nothing in it would be lost; otherwise keeps all of it.
 
     The private home stays, so a thread resumed in the same ROOT keeps its provider sessions.
+    `moved`: a capsule carried all of it to another host or a shelf, so all of it goes.
     """
     if not record["world"].get("repo"):
-        return remove_world(runtime, record)
+        return remove_world(runtime, record, moved)
     # A notes push from T3 runs outside the thread's processes, so retire's stop misses it.
     with notes_lock(runtime, record["root"]):
-        return remove_world(runtime, record)
+        return remove_world(runtime, record, moved)
 
 
-def remove_world(runtime, record):
-    world, root = record["world"], Path(record["root"])
+def repo_dirs(world):
+    """The directories, relative to the root, of the repos the daemon checked out for the thread
+    and of those it binds a view of."""
     checkouts, views = set(), set()
     if world.get("registered"):
         try:
@@ -496,6 +503,42 @@ def remove_world(runtime, record):
                 checkouts.add(directory)
             elif repo["state"] == "view":
                 views.add(directory)
+    return checkouts, views
+
+
+def daemon_teardown(runtime, record, moved=False):
+    """Has the daemon tear down the thread, if it accepted this root."""
+    world = record["world"]
+    if not world.get("registered"):
+        return
+    # Unconfirmed before the daemon frees the key, so no retry can tear down another root that
+    # takes it next. Only work and live come before the daemon releases the key; the next launch
+    # confirms the record after any other failure.
+    set_registered(runtime, record, False)
+    try:
+        call({"method": "teardown", "thread": world["thread"], **({"moved": True} if moved else {})})
+    except Refused as error:
+        if error.code in ("work", "live"):
+            set_registered(runtime, record, True)
+        if error.code != "unknown-thread":
+            raise
+
+
+def remove_tree(runtime, path):
+    # Checkouts and layers can hold read-only trees, such as Go's module cache.
+    runtime.run(["chmod", "-R", "u+rwX", str(path)], capture_output=True)
+    shutil.rmtree(path)
+
+
+def remove_world(runtime, record, moved=False):
+    world, root = record["world"], Path(record["root"])
+    if moved:
+        daemon_teardown(runtime, record, moved=True)
+        if root.exists():
+            remove_tree(runtime, root)
+        runtime.record_path(root).unlink(missing_ok=True)
+        return
+    checkouts, views = repo_dirs(world)
     tracked, repo = frozenset(), world.get("repo") and (root / ".git").is_dir()
     if repo:
         # What origin has now, not when this clone last fetched: a branch origin deleted since
@@ -510,18 +553,7 @@ def remove_world(runtime, record):
     if loose:
         shown = ", ".join(loose[:10]) + (f" and {len(loose) - 10} more" if len(loose) > 10 else "")
         raise Refused("work", f"{world['path']} holds files outside its checkouts: {shown}")
-    if world.get("registered"):
-        # Unconfirmed before the daemon frees the key, so no retry can tear down another root
-        # that takes it next. Only work and live come before the daemon releases the key; the
-        # next launch confirms the record after any other failure.
-        set_registered(runtime, record, False)
-        try:
-            call({"method": "teardown", "thread": world["thread"]})
-        except Refused as error:
-            if error.code in ("work", "live"):
-                set_registered(runtime, record, True)
-            if error.code != "unknown-thread":
-                raise
+    daemon_teardown(runtime, record)
     # Clean and pushed, checked above with the thread's processes already stopped.
     for name in tracked:
         with contextlib.suppress(FileNotFoundError):

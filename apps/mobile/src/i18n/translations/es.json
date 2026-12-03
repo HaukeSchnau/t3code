@@ -858,6 +858,26 @@
       }
     ]
   ],
+  "34f53aad85f106f2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Se movió un hilo a ", ["count"], " máquina"],
+        "other": ["Se movieron hilos a ", ["count"], " máquinas"]
+      }
+    ]
+  ],
+  "05c75124fdb7c442": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Se intentó mover un hilo a ", ["count"], " máquina"],
+        "other": ["Se intentó mover hilos a ", ["count"], " máquinas"]
+      }
+    ]
+  ],
   "98f97807164af43d": [
     [
       "count",
@@ -3628,6 +3648,18 @@
   "cf1deab87ce46a07": "Subagent waiting",
   "d7384fe73b0435f6": "Guest message",
   "e9c5dc4467fed930": "Page",
+  "39e8ab1c82d4e399": "Deteniendo sus procesos",
+  "847f4a0291aae2a2": "Empaquetando",
+  "05efc0c769b2e1c8": "Copiando",
+  "00ff059798b15095": ["Copiando ", ["size"]],
+  "ddffe66d651e0524": "Desempaquetando",
+  "e454a163872509c0": "Traspasando",
+  "0c26b99af6c201b2": ["Moviendo a ", ["label"], "…"],
+  "b710e152952deb60": ["Movido a ", ["label"]],
+  "9defac5ec52fb613": ["No se pudo mover a ", ["label"], ": ", ["error"]],
+  "efbae7687f2f01e1": ["No se pudo mover a ", ["label"]],
+  "c05b99b779ef7d12": ["Movido aquí desde ", ["label"]],
+  "0d360515a08015a4": "Guardado. Se desempaqueta cuando envías un mensaje.",
   "0311ad49db915a1c": "Repositorios",
   "ffb70d35dc17a8fa": "Elegir repositorios",
   "3b547051bce84063": "Sin repositorios",
@@ -11731,6 +11763,7 @@
   "a2483d0e976c9588": [["kind"], ". Copy this thread's version into the host's home"],
   "9bfb06fb47f757bb": ["and ", ["count"], " more"],
   "f23b280dea4f4130": "World",
+  "03f87597b7c94633": "Mover a…",
   "4d34f483f0ff8309": "Checked out, every remote has it",
   "adc4d1864766abf7": "Checkout refused",
   "8731715f1dd2fde8": "HEAD desacoplado",
@@ -11845,6 +11878,15 @@
   "b3aaece85b792759": "Imagen de Markdown",
   "9fe86c1eda93d28b": ["Imagen no disponible. ", ["detail"]],
   "280c97ea2a4db41e": "Cargando la imagen…",
+  "934244daef3085bf": "Mover a otro host",
+  "370fe2ec570cf7c3": ["No se puede mover ahora: ", ["reason"]],
+  "bbed709cf01f1b7a": "Consultando a los hosts vinculados…",
+  "6602212c07151dea": "Este host no tiene un vínculo con acceso completo a otro host.",
+  "f7841f6f7125a013": "Host",
+  "77aed8232c9c5cbd": "Iniciando el traslado…",
+  "f111b651ee4fd627": "Mover",
+  "79cfa4be82c74c74": ["Mover a ", ["label"]],
+  "03c4ea74d8dd38f8": "Sus archivos, commits, cambios de jj y cambios en el directorio personal se mueven con él; los procesos en ejecución, los servidores de desarrollo y las terminales abiertas se detienen, y node_modules se queda atrás.",
   "ed052a9db03205a9": [["appName"], ", Hilos"],
   "5576fbfe6ee82d77": "Cargando hilos…",
   "234faf7d865dd9e7": "No se pudo buscar en los mensajes de los hilos",
