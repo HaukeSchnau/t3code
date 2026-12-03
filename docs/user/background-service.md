@@ -130,3 +130,4 @@ t3 doctor --fix    # Non-interactive recommended repairs
 
 - Needs free disk space of ~2× active data size (in `TMPDIR`/`/var/tmp` and beside the database). Large databases can take over an hour.
 - `t3 doctor` optionally offers to remove the legacy pre-0.1.0 `state.sqlite` backup only when all active projects and threads exist in the current database (`--fix` never deletes it automatically).
+- A server nobody restarts from Settings can run the repair as it starts: set `storageCleanup.reclaimDatabaseOnStart` to `true` with `t3 settings patch`. Each start then repairs a database with at least 1 GiB reclaimable, when the disk has room, before it serves. After a failed or cut-off repair, later starts skip it and log why until you run `t3 doctor` or delete the `reclaim-failed` file next to the database.
