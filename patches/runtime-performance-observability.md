@@ -50,9 +50,13 @@ running after a tool's OOM kill.
 
 A cap alone lets a session that keeps growing swap at its ceiling: Claude sessions on srv-2 grew to
 8 GiB over hours of back-to-back turns, and their swap slowed the whole host. So when a turn opens
-a live session whose scope holds more than half its memory cap (`AgentScope.memory`: anonymous
-memory and swap, page cache left out), `ProviderSessionManager` releases it first, as it does when
-Linked environments changed, and the turn resumes the thread natively in a fresh process. Releasing
+a live session whose scope holds more than half its memory cap or 1.5 GiB, whichever is lower
+(`AgentScope.memory`: anonymous memory and swap, page cache left out), `ProviderSessionManager`
+releases it first, as it does when Linked environments changed, and the turn resumes the thread
+natively in a fresh process. The fixed size exists because half a large cap is never reached: on
+2 Dec dev-hauke's 8 GiB cap put half at 4 GiB, and its agents ran out of memory with a dozen
+sessions of 1 to 2.4 GB. `T3CODE_AGENT_SESSION_RECYCLE_AT` sets a host's own size, such as `1G`
+or `1536M`, or `infinity` for half the cap only. Releasing
 under the open lock means no turn holds the old process yet. A process several threads share (Codex)
 may be about to serve another thread's turn, so it stays until its idle release. Drop this once
 upstream bounds how much a provider process may grow.
