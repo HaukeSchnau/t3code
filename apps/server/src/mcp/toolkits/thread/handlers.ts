@@ -8,9 +8,11 @@ import {
   type OrchestrationV2Command,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import { modelSelectionCommandType } from "@t3tools/shared/model";
 import { topOfPinnedRunOrderKey } from "@t3tools/shared/pinOrderKey";
 
+import * as ThreadMoves from "../../../capsules/ThreadMoves.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import {
@@ -144,6 +146,38 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         nextRunAt: task.nextRunAt,
       };
     }),
+  ),
+  t3_thread_move: McpToolAccess.writesThreads(
+    (input) => [input.threadId],
+    (input) =>
+      Effect.gen(function* () {
+        const { projection, scope } = yield* readThread(input.threadId);
+        // Optional, so the toolkit's other consumers need no capsule service.
+        const moves = Option.getOrUndefined(yield* Effect.serviceOption(ThreadMoves.ThreadMoves));
+        if (moves === undefined) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "This environment can't move threads.",
+          });
+        }
+        // An agent moving its own thread is mid-turn; the move waits for the turn to end.
+        const own = scope.thread?.threadId === projection.thread.id;
+        const request = {
+          threadId: projection.thread.id,
+          environmentId: input.to,
+          reason: own ? "the agent moved it" : "another agent moved it",
+          ...(input.continuationPrompt === undefined
+            ? {}
+            : { continuation: input.continuationPrompt }),
+        };
+        const { moveId } = yield* (own ? moves.scheduleMove(request) : moves.move(request)).pipe(
+          Effect.mapError(
+            (error) =>
+              new OrchestratorMcpFailure({ code: "invalid_request", message: error.message }),
+          ),
+        );
+        return { moveId, afterThisTurn: own };
+      }),
   ),
   t3_thread_search: McpToolAccess.reads((input) =>
     Effect.gen(function* () {

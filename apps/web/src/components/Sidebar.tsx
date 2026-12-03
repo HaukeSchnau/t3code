@@ -170,8 +170,8 @@ import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { canShareWithGuestAtom } from "./chat/guestShareAvailability";
 import { openGuestShareDialog } from "./chat/guestShareDialogState";
-import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
-import { openThreadHandoffDialog, readCanMoveThreads } from "../state/threadHandoff";
+import { continueElsewhereDialog } from "../state/continueElsewhere";
+import { readCanMoveThreads } from "../state/threadHandoff";
 import {
   buildThreadRouteParams,
   resolveActiveThreadRouteRef,
@@ -2817,6 +2817,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           thread.worktreePath ??
           projectByKey.get(`${thread.environmentId}:${thread.projectId}`)?.workspaceRoot ??
           null;
+        const openContinueElsewhere = continueElsewhereDialog({
+          inWorld: projectByKey.get(`${thread.environmentId}:${thread.projectId}`)?.world != null,
+          handoff: thread.handoff,
+          canMoveThreads: readCanMoveThreads(thread.environmentId),
+        });
         const configLoaded = serverConfigs.has(thread.environmentId);
         const supportsAutoSettleOptOut =
           serverConfigs.get(thread.environmentId)?.environment.capabilities
@@ -2867,9 +2872,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               canShareWithGuest: appAtomRegistry.get(
                 canShareWithGuestAtom(threadRef.environmentId),
               ),
-              canContinueElsewhere:
-                threadCanStartHandoff(thread.handoff) &&
-                readCanMoveThreads(threadRef.environmentId),
+              canContinueElsewhere: openContinueElsewhere !== null,
               canTurnIntoProject: canTurnThreadIntoProject(threadRef),
               canRename: !fromSearch,
               supports: {
@@ -3006,7 +3009,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             openGuestShareDialog(threadRef);
             return;
           case "continue-elsewhere":
-            openThreadHandoffDialog(threadRef);
+            openContinueElsewhere?.(threadRef);
             return;
           case "regenerate-title": {
             if (isRegeneratingTitle) return;

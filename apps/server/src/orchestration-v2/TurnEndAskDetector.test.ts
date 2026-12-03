@@ -585,6 +585,16 @@ describe("TurnEndAskDetector", () => {
         thread: { ...base.thread, archivedAt: at(11) },
       }),
     ],
+    [
+      "a thread that moved to another host",
+      (base: OrchestrationV2ThreadProjection) => ({
+        ...base,
+        thread: {
+          ...base.thread,
+          move: { state: "moved" as const, moveId: "move-1", at: DateTime.formatIso(at(11)) },
+        },
+      }),
+    ],
     ["a pending question", withPendingRequest(9)],
     // The shell sums up one request, a later run's approval here, over the run's card.
     [

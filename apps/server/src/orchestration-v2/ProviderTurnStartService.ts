@@ -86,6 +86,7 @@ import {
   knownProviderFailureMessage,
   makeProviderFailure,
 } from "@t3tools/provider-core/server/failure";
+import { pendingMoveNote } from "../capsules/moveNote.ts";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
@@ -1426,6 +1427,7 @@ export const layer: Layer.Layer<
               )).subagents,
             });
       const restartNote = [
+        pendingMoveNote(projection, run),
         restartCancelledWork.length === 0
           ? ""
           : restartCancelledBackgroundWorkNote(restartCancelledWork),

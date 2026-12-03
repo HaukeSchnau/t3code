@@ -34,11 +34,12 @@ class FakeDaemon:
                 request = json.loads(self.rfile.readline())
                 daemon.requests.append(request)
                 refusal = daemon.refusals.get(request["method"])
+                result = daemon.results.get(request["method"], {})
                 if refusal:
                     response = {"ok": False, "error": {"code": refusal[0], "message": refusal[1]}}
                 else:
                     response = {"ok": True, "binds": BINDS, "socket": str(path),
-                                **daemon.results.get(request["method"], {})}
+                                **(result(request) if callable(result) else result)}
                 self.wfile.write(json.dumps(response).encode() + b"\n")
 
         self.server = socketserver.ThreadingUnixStreamServer(str(path), Handler)
@@ -58,7 +59,7 @@ def git(cwd, *args):
                           check=True, text=True, capture_output=True, env=worlds.git_environment()).stdout
 
 
-class ThreadWorldTests(unittest.TestCase):
+class WorldTestCase(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -96,6 +97,28 @@ class ThreadWorldTests(unittest.TestCase):
                    "project_id": "project:one", **overrides}
         return worlds.create(runtime, self.base / root, **options)
 
+    def world_repo(self):
+        """A remote world repo, and a second clone that stands for another thread."""
+        seed = self.base / "seed"
+        (seed / "agent-notes").mkdir(parents=True)
+        (seed / "world.json").write_text(json.dumps({
+            "layout": [{"prefix": "example.com/", "dir": "Repos/"}],
+            "neverCommit": ["**/evidence/**"],
+        }))
+        (seed / ".gitignore").write_text("/*\n!/.gitignore\n!/.gitattributes\n!/world.json\n!/agent-notes/\n")
+        (seed / ".gitattributes").write_text("agent-notes/** merge=union\n")
+        (seed / "agent-notes/shared.md").write_text("first\n")
+        git(seed, "init", "-q", "-b", "main")
+        git(seed, "add", "-A")
+        git(seed, "commit", "-qm", "seed")
+        remote = self.base / "remote.git"
+        subprocess.run(["git", "clone", "-q", "--bare", str(seed), str(remote)], check=True)
+        other = self.base / "other"
+        subprocess.run(["git", "clone", "-q", str(remote), str(other)], check=True)
+        return remote, other
+
+
+class ThreadWorldTests(WorldTestCase):
     def test_create_registers_the_holder_and_repeats_only_with_the_same_arguments(self):
         record = self.create()
         self.assertEqual(record["workspace"]["visibleRoot"], str(self.home / "World"))
@@ -283,26 +306,6 @@ class ThreadWorldTests(unittest.TestCase):
                              ["removed", "absent", "registered"])
         self.assertEqual(sorted(path.name for path in (runtime.STATE / "environments").iterdir()),
                          [".removed-other-failed", runtime.identity(live["root"])])
-
-    def world_repo(self):
-        """A remote world repo, and a second clone that stands for another thread."""
-        seed = self.base / "seed"
-        (seed / "agent-notes").mkdir(parents=True)
-        (seed / "world.json").write_text(json.dumps({
-            "layout": [{"prefix": "example.com/", "dir": "Repos/"}],
-            "neverCommit": ["**/evidence/**"],
-        }))
-        (seed / ".gitignore").write_text("/*\n!/.gitignore\n!/.gitattributes\n!/world.json\n!/agent-notes/\n")
-        (seed / ".gitattributes").write_text("agent-notes/** merge=union\n")
-        (seed / "agent-notes/shared.md").write_text("first\n")
-        git(seed, "init", "-q", "-b", "main")
-        git(seed, "add", "-A")
-        git(seed, "commit", "-qm", "seed")
-        remote = self.base / "remote.git"
-        subprocess.run(["git", "clone", "-q", "--bare", str(seed), str(remote)], check=True)
-        other = self.base / "other"
-        subprocess.run(["git", "clone", "-q", str(remote), str(other)], check=True)
-        return remote, other
 
     def test_a_world_repo_is_the_root_and_its_notes_reach_the_remote_merged(self):
         remote, other = self.world_repo()

@@ -75,11 +75,29 @@ other threads pushed, and pushes. A file `world.json` lists in `neverCommit`, a 
 and a private key stay out of the commit, and the world's state shows them as changes with the
 reason. A commit made in the thread that holds one stops the push until the file is taken out of that commit; deleting it in a later commit isn't enough.
 
+## Move a thread to another host
+
+A world thread can move to another of your hosts between turns, for example when its host is full.
+Choose **Continue on another machine…** in the thread's menu or the command palette, or **Move to…**
+in the World menu of the thread's header on the phone, and pick a host. The list shows the hosts this one links
+to with full access, with a note on each that can't take the thread now.
+
+The thread keeps its files, commits, jj changes and home changes at the same paths. Running
+processes, dev servers and open terminals stop, and `node_modules` and build output stay behind,
+so the agent reinstalls before it builds. Its next turn starts with a note that lists what stopped.
+A thread can't move while a turn, a workflow or background work runs. The thread's header shows
+each step, messages you send meanwhile go along, and an open thread follows the move to its new
+host. A host with no room may also move a thread itself when its next turn starts, and the header
+says why. A thread outside a world uses the same menu entry, but it continues there as a new thread
+with its conversation and git work.
+
 ## When a thread is done
 
 A settled, archived or deleted thread's world is removed after six quiet hours, but never while
 it holds changed files or commits no remote has, notes not yet pushed, or files outside its
 repositories and the world repo. Push or drop
-that work, and the world goes on the next pass. Local branches of the world's repositories live in the machine's shared cache and outlast the world;
+that work, and the world goes on the next pass. After three quiet days a settled or archived
+thread's world that still holds such work is shelved: packed away with that work on the same host.
+Sending the thread a message unpacks it. Local branches of the world's repositories live in the machine's shared cache and outlast the world;
 branches in the world repo itself go with it, so push those you want to keep. Sending a message to a thread whose world was removed gives it a
 fresh one at the same path.

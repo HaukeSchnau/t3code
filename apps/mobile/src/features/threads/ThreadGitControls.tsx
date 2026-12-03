@@ -32,6 +32,7 @@ import { m, type MessageResolver } from "../../i18n/messages";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { showGitActionResult } from "../../state/use-vcs-action-state";
+import { threadMoves } from "../../state/threadMoves";
 import { vcsEnvironment } from "../../state/vcs";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import {
@@ -511,6 +512,7 @@ function worldMenu(
   world: WorldThreadStatus,
   resolve: MessageResolver,
   keep: ((path: string) => void) | null,
+  move: { readonly allowed: boolean; readonly open: () => void } | null,
 ): AppBarMenu {
   const usage =
     world.usage === undefined ? null : worldUsageLabels(world.usage, formatBytes, resolve);
@@ -527,6 +529,18 @@ function worldMenu(
         subtitle: worldSummary(world, resolve),
         onPress: () => {},
       },
+      // Fork (patches/capsules.md): the thread moves to another host between turns.
+      ...(move === null
+        ? []
+        : [
+            {
+              id: "world-move",
+              title: resolve(msg("Move to…")),
+              icon: "arrow.left.arrow.right",
+              disabled: !move.allowed,
+              onPress: move.open,
+            },
+          ]),
       ...(usage === null
         ? []
         : [
@@ -581,11 +595,24 @@ export function useThreadGitMenuDefinition(props: ThreadGitMenuProps): AppBarMen
   const gt = useGT();
   const messages = useMessages();
   const keepWorldHomeFile = useKeepWorldHomeFile(props.environmentId, props.threadId);
+  const navigation = useNavigation();
+  const environmentId = EnvironmentId.make(String(props.environmentId));
+  const canMove = useAtomValue(threadMoves.move.permissionAtom(environmentId));
   if (props.gitStatus?.world !== undefined) {
     return worldMenu(
       props.gitStatus.world,
       messages,
       props.hasThread === false ? null : keepWorldHomeFile,
+      props.hasThread === false
+        ? null
+        : {
+            allowed: canMove,
+            open: () =>
+              navigation.navigate("ThreadMove", {
+                environmentId,
+                threadId: ThreadId.make(String(props.threadId)),
+              }),
+          },
     );
   }
   // A plain folder that tracks repositories has no branch of its own; its turns still have diffs.

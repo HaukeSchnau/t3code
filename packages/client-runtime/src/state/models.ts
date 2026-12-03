@@ -212,6 +212,8 @@ export interface EnvironmentThreadShell {
   readonly placement: OrchestrationV2ThreadShell["placement"] | null;
   /** The repos the thread checked out in its world (patches/worlds.md); empty outside worlds. */
   readonly worldRepos: NonNullable<OrchestrationV2ThreadShell["worldRepos"]>;
+  /** A move to another host or a shelve (patches/capsules.md), while under way or after. */
+  readonly move: OrchestrationV2ThreadShell["move"] | null;
   readonly activeProviderThreadId: OrchestrationV2ThreadShell["activeProviderThreadId"];
   readonly latestRun: ThreadRunSummary | null;
   /** False when a wake, another agent or a schedule started the latest run, not the user. */
@@ -386,6 +388,7 @@ export function presentThreadShell(
     workflowRun: thread.workflowRun ?? null,
     placement: thread.placement ?? null,
     worldRepos: thread.worldRepos ?? [],
+    move: thread.move ?? null,
     activeProviderThreadId: thread.activeProviderThreadId,
     latestRun,
     ...(thread.latestRunStartedByUser === undefined
