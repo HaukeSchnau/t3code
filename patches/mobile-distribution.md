@@ -30,6 +30,10 @@ fork-only behavior such as accountless connections and native agent awareness.
   team's API key through `APP_STORE_CONNECT_API_KEY_*`, the key file as the project's secret
   `app-store-connect`. Xcode manages signing through that key.
 - Force a new binary by running `scripts/mobile-testflight.ts --force` on m1.
+- `patches/expo-dev-launcher@58.0.21.patch` turns off the dev launcher toolbar's iOS 27.1 branch.
+  Expo guards `axisBehavior` with `compiler(>=6.4)`, which m1's Xcode 27.0 also meets, but its iOS 27.0
+  SDK lacks the API, so both the TestFlight build and the dev client failed to compile. The branch
+  only sets the launcher toolbar's axis. Drop the patch once m1 runs Xcode 27.1 or Expo guards on the SDK.
 
 ## Maintenance
 

@@ -1425,16 +1425,17 @@ export const layerWithOptions = (
                 : [{ providerThreadId, work }];
             }),
           ];
+          const now = yield* DateTime.now;
+          const cancelledAt = DateTime.formatIso(now);
           const workByRun = new Map<RunId, { run: OrchestrationV2Run; work: Array<Work> }>();
           for (const { providerThreadId, work } of lost) {
             const run = latestStartedRun(runs, providerThreadId);
             if (run === undefined) continue;
             const entry = workByRun.get(run.id) ?? { run, work: [] };
-            entry.work.push(work);
+            entry.work.push({ ...work, cancelledAt });
             workByRun.set(run.id, entry);
           }
           if (workByRun.size === 0) return;
-          const now = yield* DateTime.now;
           const events: Array<OrchestrationV2DomainEvent> = [];
           const effects: Array<EffectOutbox.PendingOrchestrationEffectV2> = [];
           for (const { run, work } of workByRun.values()) {
@@ -2563,7 +2564,8 @@ export const layerWithOptions = (
             );
 
       // Claude sessions have grown to 8 GiB over hours of back-to-back turns, swapping at their
-      // cap. One that outgrew half its budget starts its next turn in a fresh process.
+      // cap. One that outgrew half its budget, or the host's recycle size, starts its next turn in
+      // a fresh process.
       const outgrewMemoryBudget = (entry: LiveSessionEntry, threadId: ThreadId) =>
         entry.runtime.providerSession.capabilities.turns.supportsNativeResume === true
           ? agentScope
@@ -2634,7 +2636,7 @@ export const layerWithOptions = (
           reason: "idle_timeout",
           detail: relinked
             ? "Linked environments changed; reopening the provider session."
-            : "The agent's process outgrew half its memory budget; reopening the provider session.",
+            : "The agent's process grew past the size where a session starts over; reopening the provider session.",
           onlyIfIdleGeneration: generation,
           keepIf: hasUnfinishedRecords,
         }).pipe(logReleaseFailure(providerSessionId));

@@ -11,6 +11,7 @@ import { beforeEach, vi } from "vite-plus/test";
 import type {
   ElicitationRequest,
   ElicitationResult,
+  HookCallback,
   Query as ClaudeQuery,
   SDKMessage,
   SDKResultMessage,
@@ -376,6 +377,23 @@ describe("ClaudeAdapterV2 native resume history", () => {
 });
 
 describe("ClaudeAdapterV2 runtime query policy", () => {
+  it("holds every tool call at the release lease, beside a world's Bash checkout", () => {
+    const world: HookCallback = () => Promise.resolve({});
+    const lease: HookCallback = () => Promise.resolve({});
+    const options = ClaudeAdapterV2.makeClaudeQueryOptions({
+      modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+      nativeThreadId: "release-lease",
+      resume: false,
+      cwd: "/workspace",
+      worldPreToolUse: world,
+      releaseLeasePreToolUse: lease,
+    });
+    assert.deepEqual(options.hooks?.PreToolUse, [
+      { matcher: "Bash", hooks: [world], timeout: 180 },
+      { hooks: [lease], timeout: 3600 },
+    ]);
+  });
+
   it.each([
     "-- --thinking-display omitted",
     "--thinking-display summarized -- --thinking-display omitted",
