@@ -27,6 +27,7 @@ import {
   DialogTitle,
 } from "../ui/dialog";
 import { Radio, RadioGroup } from "../ui/radio-group";
+import { Text } from "../ui/text";
 import { threadMoveDialogThreadAtom } from "./threadMoveDialogState";
 
 export function ThreadMoveDialogHost() {
@@ -128,23 +129,18 @@ function ThreadMoveDialog({
               </Alert>
             ) : null}
             {query.data === null ? (
-              <p
-                className={cn(
-                  "text-sm",
-                  query.error === null ? "text-muted-foreground" : "text-destructive",
-                )}
-              >
+              <Text tone={query.error === null ? "muted" : "destructive"} render={<p />}>
                 {query.error ?? gt`Asking the linked hosts…`}
-              </p>
+              </Text>
             ) : targets.length === 0 ? (
-              <p className="text-muted-foreground text-sm">
+              <Text tone="muted" render={<p />}>
                 {gt`This host has no full-access link to another host.`}
-              </p>
+              </Text>
             ) : (
               <div className="flex flex-col gap-2">
-                <span id={listId} className="text-muted-foreground text-xs">
+                <Text id={listId} variant="caption" tone="muted">
                   {gt({ context: "label for a list of machines a thread can move to" })`Host`}
-                </span>
+                </Text>
                 <RadioGroup
                   aria-labelledby={listId}
                   value={selected?.environmentId ?? null}
@@ -155,8 +151,8 @@ function ThreadMoveDialog({
                     <label
                       key={target.environmentId}
                       className={cn(
-                        "flex items-center gap-2.5 text-sm",
-                        target.admissible ? "cursor-pointer" : "text-muted-foreground",
+                        "flex items-center gap-2.5 rounded-row px-2 py-1.5",
+                        target.admissible && "cursor-pointer hover:surface-ghost-hover",
                       )}
                     >
                       <Radio
@@ -164,11 +160,15 @@ function ThreadMoveDialog({
                         disabled={!target.admissible}
                         aria-label={target.label}
                       />
-                      <span className="min-w-0 flex-1 truncate font-medium">{target.label}</span>
+                      <span className="min-w-0 flex-1 truncate">
+                        <Text variant="label" tone={target.admissible ? "default" : "muted"}>
+                          {target.label}
+                        </Text>
+                      </span>
                       {target.note === null ? null : (
-                        <span className="truncate text-muted-foreground text-xs">
+                        <Text variant="caption" tone="muted" truncate>
                           {target.note}
-                        </span>
+                        </Text>
                       )}
                     </label>
                   ))}
@@ -176,9 +176,9 @@ function ThreadMoveDialog({
               </div>
             )}
             {state.status === "failed" ? (
-              <p role="alert" className="text-destructive text-sm">
+              <Text tone="destructive" variant="meta" role="alert" render={<p />}>
                 {state.message}
-              </p>
+              </Text>
             ) : null}
           </div>
         </DialogPanel>
