@@ -14006,14 +14006,111 @@
   "5b1c5de444b1e917": "Datei konnte nicht heruntergeladen werden",
   "941bbe6b2e4838fa": [["page"], " erlauben, ", ["tool"], " auszuführen?"],
   "52dc1b476d799321": "Diese Seite immer zulassen",
+  "beca1bdfe109403d": "Could not update the follow-up",
+  "e9d6c66984c031f2": "Part of",
+  "29cf64e4631925db": "Waits on",
+  "23a0de9928af60c5": "Unblocks",
+  "f5416717675d12c3": "Linked",
+  "f9c26ab7f31b864b": "Thread",
+  "2809aeaf6482b9b8": "Your answer",
+  "50e4f11f8ea6500d": "Your answer. It starts a thread on this follow-up.",
+  "95040f7cab0de05f": "Start a thread with this answer",
+  "33c663f044b3cc80": [["done"], " of ", ["total"], " parts done"],
+  "263ab8779a823d5a": "Start a thread",
+  "016a481c2175139c": "Ideas",
+  "32ea63c6fab57296": "Back now",
+  "ab8be6c842f2c9f7": "Ready to start",
+  "9ec4882292654075": "Unsorted",
+  "ec55257c3899dc55": "Picked up",
+  "3c8ad6e6275d8758": "Later",
+  "400332c710cab6ac": "Checks",
+  "69c3c6fa49fa1f34": "Geschlossen",
+  "4e25957ab303d24b": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " of",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " parts done"
+  ],
+  "ec0cf0721b00c6e4": [
+    "Waits on ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "e0417e1a9d160300": "Done",
+  "7a67e61edaf6c666": "From",
+  "5261c8fef3ab8e55": [
+    "Seen again ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " times, last",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
+  "0b61124b4d855fea": "Your call",
+  "4569586474026f2e": "Answer",
+  "98a70956ed70b724": "Snooze 30 days",
+  "f8183f51f7ec7bea": [
+    "Drop with ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " open parts"
+  ],
+  "5c7a3da5c661d326": "Drop",
+  "7ea516bec85bbca3": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " of ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " done"
+  ],
+  "2cc1149bc4560fd0": [
+    "Unblocks ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " more"
+  ],
+  "360d85b158391c0e": "No ideas yet. Agents keep options nobody owes here.",
+  "824a88bc68d2e0be": [
+    "Follow-ups that touch ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "6bc7d41e095831d3": "Alle anzeigen",
+  "1cc4e8a7c5b84e5a": "Nothing to follow up on. Agents add follow-ups here as they work.",
   "4c17cb3aaa6c5908": "Move follow-up",
   "9920c86cf447ba23": "Choose when this follow-up comes back.",
   "ba6e5c7ed4257a9d": "Back in",
   "72bd8d0ac9da1f11": "Move",
-  "f9c26ab7f31b864b": "Thread",
-  "beca1bdfe109403d": "Could not update the follow-up",
-  "32ea63c6fab57296": "Back now",
+  "a79b71eacd25abe1": "Check",
+  "29b30bc91fe8ae36": "Idea",
   "f1a8daf59916a59d": "Came from",
+  "afb76e0b8e183f1b": "Touches",
+  "580b23f28dbd99af": "Seen again",
   "65acb2ad23d2a8eb": "Datum",
   "d33afba87a27b3ac": "When",
   "1e20e090f20c77e3": "Picked up in",
@@ -14022,6 +14119,7 @@
   "bd1b7dcaebc94718": "Links",
   "b2c498a3ad9d00ac": "Written by",
   "e2f5a3551c85ac34": "Du",
+  "74a21c42cd469e17": "Expiry",
   "b472ee9fef44ca70": "The nightly pass",
   "29c8ac20b6f0a823": "An agent",
   "02799a4039040377": [
@@ -14054,31 +14152,92 @@
   "d196bbded33998b4": "Mark done",
   "182049c015041be2": "Reopen",
   "105682e782028eaf": "Start a thread",
-  "5c7a3da5c661d326": "Drop",
+  "39bbd757e4977de7": "Next step",
+  "8fc154e497d43ec1": "This week",
+  "65247a747fe1a664": "This month",
+  "1bafc5ca07c012de": "1 to 3 months",
+  "c0e0850d5a579bd8": "Older",
+  "51f9a3f5a1c7cb26": "Flow",
+  "7f1a9ce9f738ddda": ["Written and closed per week over the last ", ["weeks"], " weeks"],
+  "cf5742939464ce61": "Written",
+  "5ad7602ca6a1f57f": "Fertig",
+  "5db6c2d03bfbd5e5": "Dropped",
+  "4ee642b724e9c184": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " open"
+  ],
+  "835eecbd350aa98f": [
+    "This week ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " written,",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " closed"
+  ],
+  "5d45e5fba53e6880": [
+    "Week of ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ": ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " written,",
+    " ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    " done, ",
+    {
+      "i": 4,
+      "v": "v"
+    },
+    " dropped"
+  ],
+  "bd76c39820208bf5": "How long the open ones have waited",
   "851defccfe77de01": "came from",
   "1e5b0973bca0ca94": "picked up in",
   "712101890067a729": "merged into",
+  "db40eb39bb010f3d": "part of",
+  "8b3373cf56c863a5": "waits on",
   "e3d79b8c47cef8d7": "Follow-up graph",
   "a063a1ff008cbb28": "Drag or scroll to pan. Pinch or Ctrl+scroll to zoom. Plus, minus and 0 zoom from the keyboard.",
   "e6b60e7fe5e26aed": "untitled",
   "1698eae8ff705027": "Öffnen",
-  "ec55257c3899dc55": "Picked up",
-  "5ad7602ca6a1f57f": "Fertig",
-  "5db6c2d03bfbd5e5": "Dropped",
   "355888dd870327db": "Fit to view",
+  "7de6cc7b1fe0d9e6": "Threads",
+  "d4a7c935ba49c3c8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["node"], ", ", ["count"], " follow-up"],
+        "other": [["node"], ", ", ["count"], " follow-ups"]
+      }
+    ]
+  ],
+  "e231286011f769f3": "Map of your setup",
+  "66bdba1238b88c1b": "Elsewhere",
+  "647f79799e4a28f1": "Outside services",
+  "c45c09f5dd718b59": "Touches",
   "929d5a858c58b458": "Start it in which project?",
   "e61842f86527f78c": [["environment"], " is not connected, so its follow-ups are not shown."],
   "2854312ae98785dc": ["Could not load follow-ups from ", ["environment"], ": ", ["error"]],
   "ab44447be9982ed6": "Follow-ups breadcrumb",
   "88b0db9cefd2ff81": "Follow-ups view",
-  "061700d49569a5a5": [
-    "from ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "1cc4e8a7c5b84e5a": "Nothing to follow up on. Agents add follow-ups here as they work.",
   "bdb786ccba846db2": "No follow-up store connected",
   "b8a1e8f3dd68694c": "None of the environments connected in this mode keeps follow-ups.",
   "f1fcba29e2355326": "Follow-up not found",
@@ -14086,6 +14245,7 @@
   "c782eee4b6136b32": "Follow-ups",
   "258f86b97c45298b": "List",
   "107ba73439cd9413": "Graph",
+  "64290644ddfe539a": "Ideas",
   "094ba013f5468378": "Show closed",
   "ad5177ef57608671": "Save selection as a follow-up",
   "e4864d962469f995": "Follow-up",
@@ -14098,8 +14258,10 @@
   "7343da3ad7324683": "It keeps this passage and links back to the message.",
   "3ac8ed47fe50bd34": "Title",
   "a607fcc7fb9f6cec": "Note (optional)",
-  "3077559b62e2506c": "Öffnen",
-  "69c3c6fa49fa1f34": "Geschlossen",
+  "5c165872f8bc8449": "Urgent",
+  "c3f2f16d5656e2f5": "High",
+  "5036ac8a48370101": "Medium",
+  "9a5800c8c9e2ed9e": "Low",
   "7bcdbf7c4f784eee": "Merged",
   "5525775069143368": ["Done ", ["time"]],
   "d8b5b2fa18910784": ["Dropped ", ["time"]],
@@ -14468,7 +14630,6 @@
   "b00997b1293e9d0f": ["waiting ", ["duration"]],
   "cd510d9826cff631": "Question",
   "ed2667474af1fa4a": "Last message",
-  "2809aeaf6482b9b8": "Your answer",
   "a5047fd31a20ea5e": "Reply",
   "972e99b3d30c3bc0": "Or type your answer",
   "5c4c41badc21dadc": "Reply to the agent",
@@ -15909,7 +16070,6 @@
   "a3ed15609083a2ba": "Erstelle einen PR im Git-Menü eines Threads, dann landet er hier.",
   "ae08b7478f19b1ab": "Geschlossen und gemergt",
   "f56a2442bcd9f4ba": "Alle Pull Requests, nicht nur offene.",
-  "6bc7d41e095831d3": "Alle anzeigen",
   "904ba7dd648e09c0": "Alle",
   "497c9e51db9e4bce": "Nur Entwürfe",
   "2d1a5f9429b12bf0": "Entwürfe ausblenden",
