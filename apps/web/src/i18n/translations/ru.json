@@ -14882,6 +14882,16 @@
   "5b1c5de444b1e917": "Не удалось скачать файл",
   "941bbe6b2e4838fa": ["Разрешить ", ["page"], " запускать ", ["tool"], "?"],
   "52dc1b476d799321": "Всегда разрешать этой странице",
+  "bce1fe95e764fe69": [
+    [
+      "total",
+      "plural",
+      {
+        "one": [["done"], " of ", ["total"], " part done"],
+        "other": [["done"], " of ", ["total"], " parts done"]
+      }
+    ]
+  ],
   "beca1bdfe109403d": "Could not update the follow-up",
   "e9d6c66984c031f2": "Part of",
   "29cf64e4631925db": "Waits on",
@@ -14891,7 +14901,16 @@
   "2809aeaf6482b9b8": "Your answer",
   "50e4f11f8ea6500d": "Your answer. It starts a thread on this follow-up.",
   "95040f7cab0de05f": "Start a thread with this answer",
-  "33c663f044b3cc80": [["done"], " of ", ["total"], " parts done"],
+  "19768d4a205063fb": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Drop with ", ["count"], " open part"],
+        "other": ["Drop with ", ["count"], " open parts"]
+      }
+    ]
+  ],
   "263ab8779a823d5a": "Start a thread",
   "016a481c2175139c": "Ideas",
   "32ea63c6fab57296": "Back now",
@@ -14901,19 +14920,6 @@
   "3c8ad6e6275d8758": "Later",
   "400332c710cab6ac": "Checks",
   "69c3c6fa49fa1f34": "Закрыт",
-  "4e25957ab303d24b": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " of",
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    " parts done"
-  ],
   "ec0cf0721b00c6e4": [
     "Waits on ",
     {
@@ -14939,14 +14945,6 @@
   "0b61124b4d855fea": "Your call",
   "4569586474026f2e": "Answer",
   "98a70956ed70b724": "Snooze 30 days",
-  "f8183f51f7ec7bea": [
-    "Drop with ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " open parts"
-  ],
   "5c7a3da5c661d326": "Drop",
   "7ea516bec85bbca3": [
     {

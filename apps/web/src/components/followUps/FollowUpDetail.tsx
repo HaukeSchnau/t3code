@@ -32,7 +32,7 @@ import {
   MessageSquarePlusIcon,
 } from "lucide-react";
 import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { msg, T, useGT, useMessages, Var, part, plural, type Msg } from "gt-react";
 
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { useClientSettings } from "~/hooks/useSettings";
@@ -379,7 +379,7 @@ function FollowUpActions(props: {
   );
 }
 
-const LANE_LABELS: Readonly<Record<FollowUpLane, string>> = {
+const LANE_LABELS: Readonly<Record<FollowUpLane, string | Msg>> = {
   you: msg`Needs you`,
   ready: msg`Ready to start`,
   check: msg({ context: "a follow-up a date or an event settles" })`Check`,
@@ -517,7 +517,13 @@ export function FollowUpDetail(props: {
         ) : null}
         {parts.length > 0 || followUp.childCounts.total > 0 ? (
           <Fact
-            label={gt`${{ done: followUp.childCounts.total - followUp.childCounts.open }} of ${{ total: followUp.childCounts.total }} parts done`}
+            label={gt`${plural(
+              { total: followUp.childCounts.total },
+              {
+                one: part`${{ done: followUp.childCounts.total - followUp.childCounts.open }} of ${{ total: followUp.childCounts.total }} part done`,
+                other: part`${{ done: followUp.childCounts.total - followUp.childCounts.open }} of ${{ total: followUp.childCounts.total }} parts done`,
+              },
+            )}`}
           >
             <FollowUpList followUps={parts} onOpen={props.onOpenFollowUp} />
           </Fact>
