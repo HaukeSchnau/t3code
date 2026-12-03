@@ -103,10 +103,14 @@ export function FollowUpMapView(props: {
       className="flex flex-wrap gap-x-3 gap-y-4 rounded-card surface-card p-3"
     >
       {layout.columns.map((entry) =>
-        column(entry.host?.id ?? "elsewhere", entry.host ?? gt`Elsewhere`, entry.nodes),
+        column(
+          entry.host === null ? "column:elsewhere" : `host:${entry.host.id}`,
+          entry.host ?? gt`Elsewhere`,
+          entry.nodes,
+        ),
       )}
       {layout.externals.length > 0
-        ? column("outside", gt`Outside services`, layout.externals, true)
+        ? column("column:outside", gt`Outside services`, layout.externals, true)
         : null}
     </section>
   );

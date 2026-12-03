@@ -3,6 +3,7 @@ import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environ
 import {
   buildFollowUpBoard,
   countFollowUpsByNode,
+  countOpenDescendants,
   followUpAges,
   followUpGroup,
   type FollowUpGroup,
@@ -424,7 +425,7 @@ function NeedsYouCard(props: { readonly context: BoardContext; readonly followUp
   const [starting, setStarting] = useState(false);
   const nowMs = useNowMs();
   const disabled = busy || starting || !canSave;
-  const openParts = followUp.childCounts.open;
+  const openParts = countOpenDescendants(context.followUps, followUp);
   const start = async (project: EnvironmentProject) => {
     setStarting(true);
     await startThread({
@@ -639,24 +640,26 @@ function Rows(props: {
 }) {
   // A part the section lists on its own shows there, not again under its parent.
   const listed = new Set(props.followUps.map((followUp) => followUp.id));
+  const emitted = new Set<string>();
+  const rows = props.followUps
+    .flatMap((followUp) => [
+      { followUp, depth: 0 },
+      ...(hasOpenParts(followUp)
+        ? followUpGroup(props.context.followUps, followUp, props.context.nowMs).members.filter(
+            (member) => !listed.has(member.followUp.id),
+          )
+        : []),
+    ])
+    .filter((row) => !emitted.has(row.followUp.id) && Boolean(emitted.add(row.followUp.id)));
   return (
     <div className="flex flex-col">
-      {props.followUps.map((followUp) => (
-        <div key={followUp.id} className="flex flex-col">
-          <FollowUpRow context={props.context} followUp={followUp} />
-          {hasOpenParts(followUp)
-            ? followUpGroup(props.context.followUps, followUp, props.context.nowMs)
-                .members.filter((member) => !listed.has(member.followUp.id))
-                .map((member) => (
-                  <FollowUpRow
-                    key={member.followUp.id}
-                    context={props.context}
-                    followUp={member.followUp}
-                    depth={member.depth}
-                  />
-                ))
-            : null}
-        </div>
+      {rows.map((row) => (
+        <FollowUpRow
+          key={row.followUp.id}
+          context={props.context}
+          followUp={row.followUp}
+          depth={row.depth}
+        />
       ))}
     </div>
   );
@@ -680,8 +683,9 @@ export function FollowUpBoardView(props: {
   const nowMs = useNowMs();
   const layout = store.map === null ? null : layoutFollowUpMap(store.map);
   const node = props.node !== null && layout?.byId.has(props.node) ? props.node : null;
+  // The map and its filter show on the board only, so Ideas lists every idea.
   const matches =
-    layout === null || node === null
+    props.view === "ideas" || layout === null || node === null
       ? undefined
       : (followUp: FollowUp) => followUpTouchesNode(layout, followUp, node);
   const board = buildFollowUpBoard(store.followUps, nowMs, matches);
