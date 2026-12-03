@@ -197,6 +197,7 @@ import * as PortScanner from "../../preview/PortScanner.ts";
 import * as ProcessRunner from "../../processRunner.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { WorldThreadHooks } from "../../world/WorldThreadHooks.ts";
+import * as ReleaseLease from "../../status/ReleaseLease.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { spawnAndCollect } from "@t3tools/provider-core/server/snapshotProbe";
 import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
@@ -2658,6 +2659,8 @@ export function makeClaudeQueryOptions(input: {
   readonly toolSearchOverride?: "true";
   /** Checks out the world repos a Bash command runs in (patches/worlds.md). */
   readonly worldPreToolUse?: HookCallback;
+  /** Fork: holds every tool call while the release updater's lease lives (patches/release-lease.md). */
+  readonly releaseLeasePreToolUse?: HookCallback;
 }): ClaudeAgentSdkQueryOptions {
   const compiledSelection = compileClaudeModelSelection(input.modelSelection, input.modelCatalog);
   const {
@@ -2818,18 +2821,30 @@ export function makeClaudeQueryOptions(input: {
         ...launchAppendSystemPrompt,
       ].join("\n\n"),
     },
-    ...(deviceInstructions || input.onStop !== undefined || input.worldPreToolUse !== undefined
+    ...(deviceInstructions ||
+    input.onStop !== undefined ||
+    input.worldPreToolUse !== undefined ||
+    input.releaseLeasePreToolUse !== undefined
       ? {
           hooks: {
             ...(deviceInstructions
               ? { SubagentStart: [{ hooks: [subagentDeviceInstructions] }] }
               : {}),
             ...(input.onStop === undefined ? {} : { Stop: [{ hooks: [input.onStop] }] }),
-            ...(input.worldPreToolUse === undefined
+            ...(input.worldPreToolUse === undefined && input.releaseLeasePreToolUse === undefined
               ? {}
               : {
-                  // A checkout can wait for the cap's throttle.
-                  PreToolUse: [{ matcher: "Bash", hooks: [input.worldPreToolUse], timeout: 180 }],
+                  PreToolUse: [
+                    // A checkout can wait for the cap's throttle.
+                    ...(input.worldPreToolUse === undefined
+                      ? []
+                      : [{ matcher: "Bash", hooks: [input.worldPreToolUse], timeout: 180 }]),
+                    // A lease lives until the restart, which ends the held call, or until it
+                    // expires; the forced wait plus the lease's lifetime stays below this.
+                    ...(input.releaseLeasePreToolUse === undefined
+                      ? []
+                      : [{ hooks: [input.releaseLeasePreToolUse], timeout: 3600 }]),
+                  ],
                 }),
           },
         }
@@ -13857,6 +13872,20 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           const worldPreToolUse = yield* (yield* WorldThreadHooks).claudePreToolUse(
             turnInput.runtimePolicy.cwd,
           );
+          const releaseLease = yield* Effect.serviceOption(ReleaseLease.ReleaseLease);
+          const releaseLeasePreToolUse: HookCallback | undefined = Option.isNone(releaseLease)
+            ? undefined
+            : (input, toolUseId, options) => {
+                const id =
+                  input.hook_event_name === "PreToolUse"
+                    ? (input.tool_use_id ?? toolUseId)
+                    : undefined;
+                return id === undefined
+                  ? Promise.resolve({})
+                  : runPromise(releaseLease.value.holdTool(id).pipe(Effect.as({})), {
+                      signal: options.signal,
+                    });
+              };
           const queryOptions = makeClaudeQueryOptions({
             agentFeedback: turnInput.agentFeedback ?? "off",
             modelSelection: turnInput.modelSelection,
@@ -13907,6 +13936,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ...(appendSystemPromptFileText === undefined ? {} : { appendSystemPromptFileText }),
             ...(toolSearchOverride === undefined ? {} : { toolSearchOverride }),
             ...(worldPreToolUse === undefined ? {} : { worldPreToolUse }),
+            ...(releaseLeasePreToolUse === undefined ? {} : { releaseLeasePreToolUse }),
           });
           const resolvedTurnCwd = yield* fileSystem
             .realPath(turnInput.runtimePolicy.cwd ?? ".")

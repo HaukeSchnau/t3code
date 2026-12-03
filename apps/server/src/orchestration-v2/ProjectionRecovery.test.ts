@@ -38,6 +38,15 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
 import { restartContinuationRun } from "./RestartContinuation.ts";
 
+/** Recovery stamps when it found each task cut; the assertions compare the rest. */
+const stampedWork = (
+  work: ReadonlyArray<{ readonly cancelledAt?: string | undefined }> | undefined,
+): ReadonlyArray<object> | undefined =>
+  work?.map(({ cancelledAt, ...rest }) => {
+    assert.isString(cancelledAt);
+    return rest;
+  });
+
 const layerTest = Layer.mergeAll(ProjectionStore.layer, EffectOutbox.layer).pipe(
   Layer.provideMerge(SqlitePersistence.layerMemory),
 );
@@ -1351,7 +1360,7 @@ it.effect.each([
     `;
     assert.deepEqual(effects, [{ effect_id: `effect:restart-continuation:${settledRun}` }]);
     const projection = yield* projections.getThreadProjection(threadId);
-    assert.deepEqual(projection.runs[0]?.restartCancelledBackgroundWork, [
+    assert.deepEqual(stampedWork(projection.runs[0]?.restartCancelledBackgroundWork), [
       { kind: "subagent", label: "sleep 150 (subagent agent)", id: "agent" },
     ]);
   }).pipe(Effect.provide(layerRecoveryTest)),
@@ -1442,7 +1451,7 @@ it.effect(
     `;
       assert.deepEqual(effects, [{ effect_id: `effect:restart-continuation:${settledRun}` }]);
       const child = yield* projections.getThreadProjection(childId);
-      assert.deepEqual(child.runs[0]?.restartCancelledBackgroundWork, [
+      assert.deepEqual(stampedWork(child.runs[0]?.restartCancelledBackgroundWork), [
         { kind: "shell", label: "until ci ends (id ci)", id: "ci", awaited: true },
       ]);
     }).pipe(Effect.provide(layerRecoveryTest)),
@@ -1575,7 +1584,7 @@ it.effect("wakes a settled run whose native subagent ran on its own provider thr
     `;
     assert.deepEqual(effects, [{ effect_id: `effect:restart-continuation:${settledRun}` }]);
     const projection = yield* projections.getThreadProjection(threadId);
-    assert.deepEqual(projection.runs[0]?.restartCancelledBackgroundWork, [
+    assert.deepEqual(stampedWork(projection.runs[0]?.restartCancelledBackgroundWork), [
       {
         kind: "subagent",
         label: "audit (id agent-thread)",
@@ -1687,7 +1696,7 @@ it.effect("leaves a finished delegated child's background roster to the child", 
     `;
     assert.deepEqual(effects, [{ effect_id: `effect:restart-continuation:${childRun}` }]);
     const projection = yield* projections.getThreadProjection(child);
-    assert.deepEqual(projection.runs[0]?.restartCancelledBackgroundWork, [
+    assert.deepEqual(stampedWork(projection.runs[0]?.restartCancelledBackgroundWork), [
       { kind: "shell", label: "sleep 600 (id wait)", id: "wait", awaited: true },
     ]);
   }).pipe(Effect.provide(layerRecoveryTest)),

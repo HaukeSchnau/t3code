@@ -33,9 +33,11 @@ that stopped making progress, and wakes after a restart only for work the agent 
   behind the run. A provider that has not ended the turn two minutes after that Stop is
   force-stopped, because a hung CLI ignores Stop and would hold the queue.
 - A `t3_watch` deadline wakes the agent ("passed its deadline") instead of closing silently.
-- A restart that stops a monitor wakes the thread like awaited work, through the existing restart
-  continuation. A monitor the agent left watching a dev server costs a turn on each server update
-  too; that is the price of never losing a monitor that waited on CI.
+- A restart that stops any background task, a shell or a monitor the agent did not mark as well,
+  wakes the thread through the existing restart continuation, with a note that names each task and
+  the time the restart stopped it. A Claude agent wakes when its background shell ends anyway, and
+  on 17 Nov a delegate waited five hours on a shell a restart had killed. A dev server the agent
+  left running costs a turn on each server update; that is the price of never losing a wait.
 - Web shows each wait's times in the sidebar hover card, the background line above the composer,
   and its Details dialog. Mobile shows the next check-in in the floating status and the times in the
   background work sheet.
@@ -50,8 +52,10 @@ that stopped making progress, and wakes after a restart only for work the agent 
   `getShellSnapshot({ unsettledOnly: true })`, so it sees exactly the waits clients show, and reads
   run activity from the turn item projection. Command ids derive from the thread and the quiet time,
   or from the stalled run, so a repeated sweep or a restart hits the orchestrator's receipts.
-- Restart wakes use `wakesAfterRestart` in `RestartBackgroundNote.ts`; `isAwaitedWork` keeps
-  upstream's meaning for run outcomes.
+- Restart wakes: `isRestartContinuationSource` in `RestartBackgroundNote.ts` and
+  `hasOpenBackgroundWork` in `RestartContinuation.ts` wake for every cut task; `isAwaitedWork` keeps
+  upstream's meaning for run outcomes. Recovery and the provider-exit path stamp each task's
+  `cancelledAt`, which the note prints.
 
 ## Upstream hooks
 
@@ -59,9 +63,10 @@ that stopped making progress, and wakes after a restart only for work the agent 
 - `apps/server/src/orchestration-v2/ProjectionStore.ts`: `pendingBackgroundDataByThreadId` reads open
   `agent_watches` rows and every shell, settlement and awareness read passes them on;
   `may_be_live` counts an open watch.
-- `apps/server/src/orchestration-v2/RestartContinuation.ts`: uses `wakesAfterRestart`. The
-  `runtimeLayer.test.ts` restart table expects a lost unmarked monitor to continue, where upstream
-  (#24610) expects it not to.
+- `apps/server/src/orchestration-v2/RestartContinuation.ts`: wakes for every cut task. The
+  restart tables in `runtimeLayer.test.ts` and `RestartContinuation.test.ts` expect a lost unmarked
+  monitor or shell to continue, where upstream (#24610) expects it not to.
+- `packages/contracts/src/orchestrationV2.ts`: `cancelledAt` on restart-cancelled work.
 - `apps/server/src/server.ts`: provides `WaitWatchdog.layer`.
 - Client presentation in `packages/client-runtime/src/state/models.ts` (`waitCheckInAt`) and
   `threadExecution.ts`, and the web and mobile components named above. The web chat view takes
@@ -70,5 +75,6 @@ that stopped making progress, and wakes after a restart only for work the agent 
 ## Removal
 
 Drop the check-in and stall rules when upstream wakes quiet waiting threads and recovers runs that
-stop making progress. Drop the restart rule when upstream wakes threads for stopped monitors. Keep
+stop making progress. Drop the restart rule when upstream wakes threads for every background task a
+restart stopped. Keep
 the timing fields if upstream shows when a wait began.

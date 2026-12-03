@@ -234,6 +234,9 @@ export interface GitRenameBranchResult {
   branch: string;
 }
 
+/** A whole SHA-1 or SHA-256 commit id, which names one commit on every machine. */
+export const isFullCommitId = (ref: string) => /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(ref);
+
 export interface GitFetchRefInput {
   cwd: string;
   /** A ref on the primary remote, such as a host's change request head ref. */
@@ -441,6 +444,11 @@ export class GitVcsDriver extends Context.Service<
     readonly fetchRefCommit: (
       input: GitFetchRefInput,
     ) => Effect.Effect<GitResolveCommitResult, GitCommandError>;
+    /** Whether a branch of the primary remote, as last fetched here, holds `commitSha`. */
+    readonly primaryRemoteHasCommit: (input: {
+      readonly cwd: string;
+      readonly commitSha: string;
+    }) => Effect.Effect<boolean, GitCommandError>;
     readonly resolveCommit: (
       input: GitResolveCommitInput,
     ) => Effect.Effect<GitResolveCommitResult, GitCommandError>;

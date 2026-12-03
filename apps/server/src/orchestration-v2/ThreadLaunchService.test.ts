@@ -2106,6 +2106,88 @@ it.effect("names the missing base branch when a worktree cannot be created from 
   ),
 );
 
+it.effect("fetches a base commit another machine names, and refuses one no remote has", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const git = yield* GitVcsDriver.GitVcsDriver;
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "launch-commit-base-" });
+    const elsewhere = `${directory}/elsewhere`;
+    const remote = `${directory}/remote.git`;
+    const cwd = `${directory}/repo`;
+    const command = (at: string, args: string[]) =>
+      git.execute({ operation: "launch-test", cwd: at, args });
+    const head = (at: string, revision = "HEAD") =>
+      command(at, ["rev-parse", revision]).pipe(Effect.map((result) => result.stdout.trim()));
+    yield* fs.makeDirectory(elsewhere);
+    yield* command(elsewhere, ["init", "-b", "main"]);
+    yield* command(elsewhere, ["config", "user.name", "Test"]);
+    yield* command(elsewhere, ["config", "user.email", "test@example.test"]);
+    yield* command(elsewhere, ["commit", "--allow-empty", "-m", "initial"]);
+    yield* command(directory, ["init", "--bare", remote]);
+    yield* command(elsewhere, ["remote", "add", "origin", remote]);
+    yield* command(elsewhere, ["push", "-u", "origin", "main"]);
+    yield* command(directory, ["clone", remote, cwd]);
+    // The other machine pushes the parent's commit, and one more, after this clone.
+    yield* command(elsewhere, ["commit", "--allow-empty", "-m", "the parent's commit"]);
+    yield* command(elsewhere, ["commit", "--allow-empty", "-m", "later"]);
+    yield* command(elsewhere, ["push", "origin", "main"]);
+    const base = yield* head(elsewhere, "HEAD~1");
+    // Only the other machine has this one.
+    yield* command(elsewhere, ["commit", "--allow-empty", "-m", "unpushed"]);
+    const unpushed = yield* head(elsewhere);
+
+    const harness = makeHarness({
+      git: {
+        resolveWorktreeBaseRemote: (input) => git.resolveWorktreeBaseRemote({ ...input, cwd }),
+        hasCommit: (input) =>
+          git
+            .execute({
+              operation: "launch-test",
+              cwd,
+              args: ["rev-parse", "--verify", "--quiet", `${input.refName}^{commit}`],
+              allowNonZeroExit: true,
+            })
+            .pipe(Effect.map((result) => result.exitCode === 0)),
+        fetchCommit: (input) =>
+          git.fetchRefCommit({ cwd, ref: input.commitSha }).pipe(Effect.asVoid),
+      },
+      createWorktree: (input, options) =>
+        git.createWorktree({ ...input, cwd, path: `${directory}/worktree` }, options),
+    });
+    yield* Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const refused = yield* launches
+        .checkWorktreeBase({
+          projectId,
+          workspaceStrategy: { type: "worktree", baseRef: unpushed, startFromOrigin: true },
+        })
+        .pipe(Effect.result);
+      assert.isTrue(Result.isFailure(refused));
+      if (Result.isFailure(refused)) {
+        assert.instanceOf(refused.failure, ThreadLaunch.ThreadLaunchBaseRefError);
+      }
+
+      const launched = yield* launches.launch(
+        launchInput({
+          command: "command:launch:commit-base",
+          thread: "thread:launch:commit-base",
+          message: "Review it",
+          workspace: { type: "worktree", baseRef: base, startFromOrigin: true },
+        }),
+      );
+      yield* preparationSettled(launched.threadId);
+      assert.equal(yield* head(`${directory}/worktree`), base);
+    }).pipe(Effect.provide(harness.layer));
+  }).pipe(
+    Effect.provide(
+      GitVcsDriver.layer.pipe(
+        Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "launch-commit-base-git-" })),
+        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      ),
+    ),
+  ),
+);
+
 it.effect("rejects a preparation retry after the project disables its provider", () => {
   let fetchAttempts = 0;
   const harness = makeHarness({
