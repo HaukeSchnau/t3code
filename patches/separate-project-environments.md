@@ -24,6 +24,9 @@ continuing those threads must keep working. Upstream has no project execution ba
   (`withSeparateProjectLaunch` in `ClaudeAdapterV2.ts`).
 - Codex and Claude show the agent its visible cwd in thread and turn parameters. Local MCP URLs use
   the environment's host gateway, because v2 reaches its orchestration and preview tools over MCP.
+  `device_open` binds the same gateway into the thread's agent-device launcher, which moves a
+  loopback daemon URL there on every run, since the port T3 forwards to a device host changes on
+  reconnect.
 - Codex metadata probes (`withCodexAppServerClient` in `provider/CodexProvider.ts`) set
   `AGENT_EXEC_ENVIRONMENT=baseline`. Listing a project's skills needs its files and the provider
   credentials, not a devenv or flake setup that can take minutes.
