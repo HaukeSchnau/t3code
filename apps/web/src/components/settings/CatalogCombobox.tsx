@@ -59,7 +59,7 @@ export function CatalogCombobox<Entry extends CatalogEntry>({
               <span className="flex min-w-0 flex-col">
                 <span className="truncate">{nameOf(entryId)}</span>
                 {showIds && entryId && entryId !== nameOf(entryId) && (
-                  <span className="truncate text-xs text-muted-foreground">{entryId}</span>
+                  <span className="truncate text-meta text-muted-foreground">{entryId}</span>
                 )}
               </span>
             </ComboboxItem>

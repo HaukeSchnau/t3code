@@ -16,7 +16,7 @@ import { threadHandoffDialog, threadHandoffEnvironment } from "~/state/threadHan
 import { useAtomCommand } from "~/state/use-atom-command";
 import { DialogWindow } from "../DialogWindow";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
-import { Button } from "../ui/button";
+import { Button, InlineButton } from "../ui/button";
 import {
   Dialog,
   DialogDescription,
@@ -116,27 +116,26 @@ function ThreadHandoffDialog({
         </DialogHeader>
         <DialogPanel>
           {targets.data === null && targets.error === null ? (
-            <p className="flex items-center gap-2 text-muted-foreground text-sm">
+            <p className="flex items-center gap-2 text-body text-muted-foreground">
               <Spinner size="sm" />
               <T>Asking linked machines…</T>
             </p>
           ) : targets.data === null ? (
-            <p role="alert" className="text-destructive text-sm">
+            <p role="alert" className="text-body text-destructive-foreground">
               {targets.error}
             </p>
           ) : options.length === 0 ? (
-            <p className="text-muted-foreground text-sm">
+            <p className="text-body text-muted-foreground">
               {gt`This machine has no linked machines.`}{" "}
-              <Link
-                to="/settings/connections"
-                className="underline"
+              <InlineButton
+                render={<Link to="/settings/connections" />}
                 onClick={() => {
                   if (view !== window) void window.desktopBridge?.revealWindow();
                   onClose();
                 }}
               >
                 {gt`Link one in Settings`}
-              </Link>
+              </InlineButton>
             </p>
           ) : (
             <RadioGroup
@@ -147,25 +146,22 @@ function ThreadHandoffDialog({
               {options.map((option) => (
                 <label
                   key={option.environmentId}
-                  className="flex items-start gap-2.5 text-sm has-data-disabled:text-muted-foreground"
+                  className="flex cursor-pointer items-start gap-3 rounded-control surface-well px-3 py-3 has-data-disabled:cursor-not-allowed has-data-disabled:opacity-64"
                 >
                   <Radio
-                    className="mt-0.5"
                     value={option.environmentId}
                     disabled={option.reason !== null && !option.projectSelectionRequired}
                   />
-                  <span className="flex min-w-0 flex-col gap-0.5">
-                    <span className="flex min-w-0 items-center gap-1.5 font-medium">
-                      <EnvironmentMachineIcon
-                        kind={machines.get(option.environmentId) ?? "server"}
-                        className="size-3.5 shrink-0"
-                      />
-                      <span className="truncate">
-                        <Var>{option.label}</Var>
-                      </span>
+                  <EnvironmentMachineIcon
+                    kind={machines.get(option.environmentId) ?? "server"}
+                    className="size-4 shrink-0 text-muted-foreground"
+                  />
+                  <span className="min-w-0">
+                    <span className="block truncate text-label text-foreground">
+                      <Var>{option.label}</Var>
                     </span>
                     {option.reason === null ? null : (
-                      <span className="text-muted-foreground text-xs">{option.reason}</span>
+                      <span className="block text-meta text-muted-foreground">{option.reason}</span>
                     )}
                   </span>
                 </label>
@@ -175,11 +171,10 @@ function ThreadHandoffDialog({
           {project.picker}
         </DialogPanel>
         <DialogFooter>
-          <Button variant="outline" size="sm" onClick={onClose}>
+          <Button variant="secondary" onClick={onClose}>
             <T>Cancel</T>
           </Button>
           <Button
-            size="sm"
             onClick={() => {
               if (project.clone) project.clone(move);
               else move(project.projectId);

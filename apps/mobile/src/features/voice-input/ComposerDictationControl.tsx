@@ -2,138 +2,103 @@ import type { VoiceInputErrorCode, VoiceInputState } from "@t3tools/client-runti
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
 import { useGT } from "gt-react-native";
-import { memo, use, useEffect, useRef, useState } from "react";
+import { memo, use, useEffect, useRef } from "react";
 import {
   AccessibilityInfo,
   Linking,
   Platform,
   Pressable,
   View,
-  type LayoutChangeEvent,
+  type GestureResponderEvent,
 } from "react-native";
 import Animated, {
   Easing,
   ReduceMotion,
   useAnimatedStyle,
   withTiming,
+  withSpring,
   type SharedValue,
 } from "react-native-reanimated";
 
 import { ComposerSurface } from "../../components/ComposerSurface";
-import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
+import { ComposerSendPillSlot } from "../../components/ComposerToolbar";
 import { AppText as Text } from "../../components/ui/AppText";
-import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
-import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { cn } from "../../lib/cn";
 import { InspectorSheetContext } from "../layout/workspace-inspector-sheet";
 import { VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
 import { voiceInputAtom } from "./VoiceInputProvider";
 
-const WAVEFORM_BAR_HEIGHT = 32;
-const WAVEFORM_MIN_BAR_HEIGHT = 2;
-const WAVEFORM_BAR_SPACING = 5;
-const WAVEFORM_TIMING = {
-  duration: 100,
-  easing: Easing.out(Easing.quad),
+const DICTATION_TIMING = {
+  duration: 220,
+  easing: Easing.out(Easing.cubic),
+  reduceMotion: ReduceMotion.System,
+} as const;
+const WAVEFORM_SPRING = {
+  stiffness: 340,
+  damping: 30,
   reduceMotion: ReduceMotion.System,
 } as const;
 
 const WaveformBar = memo(function WaveformBar(props: {
   readonly audioLevels: SharedValue<ReadonlyArray<number>>;
-  readonly sampleIndex: number;
-  readonly height?: number;
+  readonly distance: number;
+  readonly height: number;
 }) {
-  const { audioLevels, sampleIndex } = props;
-  const height = props.height ?? WAVEFORM_BAR_HEIGHT;
+  const { audioLevels, distance, height } = props;
   const animatedStyle = useAnimatedStyle(() => {
-    const level = audioLevels.value[sampleIndex] ?? 0;
+    const level = audioLevels.value[VOICE_WAVEFORM_SAMPLE_COUNT - 1 - distance] ?? 0;
+    const amplitude = level * (1 - distance * 0.1);
     return {
-      opacity: withTiming(0.22 + level * 0.78, WAVEFORM_TIMING),
-      transform: [
-        {
-          scaleY: withTiming(
-            (WAVEFORM_MIN_BAR_HEIGHT + level * (height - WAVEFORM_MIN_BAR_HEIGHT)) / height,
-            WAVEFORM_TIMING,
-          ),
-        },
-      ],
+      opacity: withTiming(0.28 + amplitude * 0.72, DICTATION_TIMING),
+      transform: [{ scaleY: withSpring((2 + amplitude * (height - 2)) / height, WAVEFORM_SPRING) }],
     };
   });
 
   return (
     <Animated.View
-      className="w-0.5 rounded-full bg-foreground"
+      className="w-[3px] rounded-full bg-foreground"
       style={[{ height }, animatedStyle]}
     />
   );
 });
 
-const COMPACT_WAVEFORM_BAR_COUNT = 8;
-const COMPACT_WAVEFORM_BAR_HEIGHT = 14;
-
 export const CompactVoiceWaveform = memo(function CompactVoiceWaveform(props: {
   readonly audioLevels: SharedValue<ReadonlyArray<number>>;
+  readonly compact?: boolean;
+  readonly height?: number | undefined;
 }) {
+  const radius = props.compact === false ? VOICE_WAVEFORM_SAMPLE_COUNT - 1 : 3;
+  const height = props.compact === false ? Math.min(24, props.height ?? 24) : 14;
   return (
     <View
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
-      className="flex-row items-center gap-0.5"
-      style={{ height: COMPACT_WAVEFORM_BAR_HEIGHT }}
-    >
-      {Array.from({ length: COMPACT_WAVEFORM_BAR_COUNT }, (_, index) => (
-        <WaveformBar
-          key={index}
-          audioLevels={props.audioLevels}
-          height={COMPACT_WAVEFORM_BAR_HEIGHT}
-          sampleIndex={VOICE_WAVEFORM_SAMPLE_COUNT - COMPACT_WAVEFORM_BAR_COUNT + index}
-        />
-      ))}
-    </View>
-  );
-});
-
-export const VoiceWaveform = memo(function VoiceWaveform(props: {
-  readonly audioLevels: SharedValue<ReadonlyArray<number>>;
-  readonly height?: number;
-}) {
-  const height = Math.max(
-    WAVEFORM_MIN_BAR_HEIGHT,
-    Math.min(WAVEFORM_BAR_HEIGHT, props.height ?? WAVEFORM_BAR_HEIGHT),
-  );
-  const [barCount, setBarCount] = useState(0);
-  const handleLayout = (event: LayoutChangeEvent) => {
-    setBarCount(
-      Math.max(
-        1,
-        Math.min(
-          VOICE_WAVEFORM_SAMPLE_COUNT,
-          Math.floor(event.nativeEvent.layout.width / WAVEFORM_BAR_SPACING),
-        ),
-      ),
-    );
-  };
-
-  return (
-    <View
-      accessibilityElementsHidden
-      importantForAccessibility="no-hide-descendants"
-      className="min-w-0 flex-1 flex-row items-center justify-between overflow-hidden"
+      className="shrink flex-row items-center justify-center gap-[3px] overflow-hidden"
       style={{ height }}
-      onLayout={handleLayout}
     >
-      {Array.from({ length: barCount }, (_, index) => (
+      {Array.from({ length: radius * 2 + 1 }, (_, index) => (
         <WaveformBar
           key={index}
           audioLevels={props.audioLevels}
           height={height}
-          sampleIndex={VOICE_WAVEFORM_SAMPLE_COUNT - barCount + index}
+          distance={Math.abs(index - radius)}
         />
       ))}
     </View>
   );
 });
 
+export function VoiceWaveform(props: {
+  readonly audioLevels: SharedValue<ReadonlyArray<number>>;
+  readonly height?: number;
+}) {
+  return (
+    <View className="flex-1 items-center justify-center">
+      <CompactVoiceWaveform audioLevels={props.audioLevels} compact={false} height={props.height} />
+    </View>
+  );
+}
 const LEVEL_PILL_WIDTH = 160;
 const LEVEL_PILL_BAR_HEIGHT = 20;
 
@@ -160,63 +125,6 @@ export function ComposerDictationLevelPill(props: {
   );
 }
 
-function VoiceActionButton(props: {
-  readonly size?: "regular" | "large";
-  readonly accessibilityLabel: string;
-  readonly disabled?: boolean;
-  readonly icon: AppSymbolName;
-  readonly loading?: boolean;
-  readonly onPress: () => void;
-  readonly onCancel?: (() => void) | undefined;
-}) {
-  const { scale } = useAndroidControlSizing();
-  const gt = useGT();
-  const loading = props.loading === true;
-  const touchIcon = useRef<AppSymbolName | null>(null);
-  const iconSize = Math.round((props.size === "large" ? 24 : 20) * scale);
-
-  return (
-    <Pressable
-      accessibilityLabel={props.accessibilityLabel}
-      accessibilityRole="button"
-      accessibilityState={{ busy: props.loading, disabled: props.disabled && !loading }}
-      className={cn(
-        "size-[44px] shrink-0 items-center justify-center",
-        !props.disabled && "active:opacity-70",
-      )}
-      accessibilityActions={
-        props.onCancel ? [{ name: "cancel", label: gt`Cancel dictation` }] : undefined
-      }
-      onAccessibilityAction={(event) => {
-        if (event.nativeEvent.actionName === "cancel") props.onCancel?.();
-      }}
-      onLongPress={props.onCancel}
-      disabled={props.disabled && !loading}
-      onTouchStart={() => {
-        touchIcon.current = props.disabled ? null : props.icon;
-      }}
-      onPress={(event) => {
-        // Keep the native button focused, but never let a cancelled Stop gesture start the mic.
-        if (typeof event.nativeEvent.identifier === "number" && touchIcon.current !== props.icon)
-          return;
-        if (!props.disabled) props.onPress();
-      }}
-      style={{ opacity: props.disabled && !props.loading ? 0.4 : 1 }}
-    >
-      {props.loading ? (
-        <AppActivityIndicator size="small" colorClassName="accent-icon-muted" />
-      ) : (
-        <SymbolView
-          name={props.icon}
-          size={iconSize}
-          tintColorClassName="accent-icon"
-          type="monochrome"
-        />
-      )}
-    </Pressable>
-  );
-}
-
 /**
  * What a failed dictation has to say. Silence is not a failure: it is a quiet note that clears
  * itself. `floating` gives the row its own surface for use above the composer, so it adds no height.
@@ -229,6 +137,7 @@ export function ComposerDictationError(props: {
 }) {
   const gt = useGT();
   const heardNothing = props.error !== null && props.code === "no-speech";
+  const settings = props.code === "microphone-blocked" || props.code === "microphone-missing";
   const { session } = useAtomValue(voiceInputAtom);
   const note = heardNothing ? props.error : null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- notify the session and VoiceOver when the note first becomes visible
@@ -250,11 +159,24 @@ export function ComposerDictationError(props: {
         accessibilityRole={heardNothing ? undefined : "alert"}
         className={cn(
           "min-w-0 flex-1 text-sm",
-          heardNothing ? "text-foreground-muted" : "text-danger-foreground",
+          heardNothing || settings ? "text-foreground-muted" : "text-danger-foreground",
         )}
       >
         {props.error}
       </Text>
+      {settings ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={gt`Open microphone settings`}
+          className="min-h-11 justify-center px-2 active:opacity-70"
+          onPress={() => {
+            props.onDismiss();
+            void Linking.openSettings().catch(() => {});
+          }}
+        >
+          <Text className="text-sm text-foreground">{gt`Settings`}</Text>
+        </Pressable>
+      ) : null}
       {heardNothing ? null : (
         <Pressable
           accessibilityLabel={gt`Dismiss voice input error`}
@@ -292,13 +214,15 @@ export function ComposerDictationButton(props: {
 }) {
   const gt = useGT();
   const navigation = useNavigation();
+  const touchIcon = useRef<string | null>(null);
   const phase = props.state.phase;
   if (!props.isAvailable) {
     if (phase !== "error" || props.state.errorCode === "no-speech") return null;
     const closeInspectorSheet = use(InspectorSheetContext);
     const openVoice = () => navigation.navigate("SettingsVoice");
     return (
-      <VoiceActionButton
+      <ComposerSendPillSlot
+        kind="mic"
         size={props.size}
         accessibilityLabel={gt`Voice`}
         icon="gearshape"
@@ -310,9 +234,20 @@ export function ComposerDictationButton(props: {
   const openSettings = phase === "error" && props.state.errorAction === "settings";
   const busy = phase === "preparing" || phase === "transcribing" || phase === "post-processing";
   const recording = phase === "recording";
+  const icon = recording ? "stop.fill" : "mic";
+  const disabled = busy || (!recording && props.disabled === true);
+  const press = recording
+    ? props.onStop
+    : openSettings
+      ? () => {
+          props.onCancel();
+          void Linking.openSettings().catch(() => {});
+        }
+      : props.onStart;
 
   return (
-    <VoiceActionButton
+    <ComposerSendPillSlot
+      kind="mic"
       size={props.size}
       accessibilityLabel={
         busy
@@ -325,20 +260,19 @@ export function ComposerDictationButton(props: {
                 ? gt`Raw audio`
                 : gt`Start dictation`
       }
-      disabled={busy || (!recording && props.disabled)}
-      icon={recording ? "stop.fill" : "mic"}
-      loading={busy}
-      onCancel={busy || recording ? props.onCancel : undefined}
-      onPress={
-        recording
-          ? props.onStop
-          : openSettings
-            ? () => {
-                props.onCancel();
-                void Linking.openSettings();
-              }
-            : props.onStart
-      }
+      // A busy slot stays enabled so a long press can cancel it; its presses still no-op.
+      disabled={disabled && !busy}
+      busy={busy}
+      icon={icon}
+      onLongPress={busy || recording ? props.onCancel : undefined}
+      onTouchStart={() => {
+        touchIcon.current = disabled ? null : icon;
+      }}
+      onPress={(event?: GestureResponderEvent) => {
+        // Keep the native button focused, but never let a cancelled Stop gesture start the mic.
+        if (typeof event?.nativeEvent.identifier === "number" && touchIcon.current !== icon) return;
+        if (!disabled) press();
+      }}
     />
   );
 }

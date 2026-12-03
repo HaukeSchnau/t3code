@@ -46,12 +46,17 @@ export function createEnvironmentTranscriber(input: {
           check(transcribeSignal);
           const decoded = await input.decode(path);
           check(transcribeSignal);
-          if (!decoded.length || decoded.length % 2) {
+          if (decoded.length % 2) {
             throw new VoiceTranscriptionError({
               code: "transcription-failed",
               message: m(msg("This recording couldn’t be read. Try recording again.")),
             });
           }
+          const samples =
+            decoded.byteOffset % 2 === 0
+              ? new Int16Array(decoded.buffer, decoded.byteOffset, decoded.byteLength / 2)
+              : new Int16Array(Uint8Array.from(decoded).buffer);
+          if (!samples.some((sample) => sample !== 0)) return "";
           const text = await input.upload({ s16le: decoded }, transcribeSignal);
           check(transcribeSignal);
           return text;

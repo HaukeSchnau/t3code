@@ -13,14 +13,16 @@ import {
   formatResetsIn,
 } from "@t3tools/shared/usageLimitsCopy";
 import { T, useGT, useMessages } from "gt-react";
-import { AlertTriangleIcon, ExternalLinkIcon } from "lucide-react";
+import { AlertTriangleIcon, ExternalLinkIcon, GaugeIcon } from "lucide-react";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { environmentPresentations } from "../../state/presentation";
 import { ensureLocalApi } from "../../localApi";
 import { useClientSettings } from "../../hooks/useSettings";
 import { Button } from "../ui/button";
 import { OpenAI } from "../Icons";
+import { InlineCodeText } from "../InlineCodeText";
 import { Alert, AlertTitle } from "../ui/alert";
+import { Empty, EmptyHeader, EmptyTitle } from "../ui/empty";
 import { UsageAccessQuestion, type UsageAccessPrompt } from "./UsageAccessDialog";
 import { UsageLimitLedger } from "./UsageLimitLedger";
 
@@ -85,25 +87,30 @@ export function UsageLimitsSection({
         />
       ))}
       {quotaSources.map((source) => (
-        <section key={source.key} className="space-y-2">
-          <h2 className="text-base font-semibold">{source.label}</h2>
+        <section
+          key={source.key}
+          className="space-y-3 rounded-card border border-transparent surface-card-settings p-4"
+        >
+          <h2 className="text-label text-foreground">{source.label}</h2>
           {source.quotaAccounts?.map((account) => (
-            <div key={account.id} className="space-y-1 border-t border-border/70 py-3">
-              <h3 className="text-sm font-medium">{account.label}</h3>
+            <div key={account.id} className="space-y-1">
+              <h3 className="text-label text-foreground">{account.label}</h3>
               {account.windows.map((window) => {
                 const remaining = remainingPercent(window);
                 const reset = formatResetsIn(window, now, m);
                 return (
                   <div
                     key={window.id}
-                    className="flex justify-between gap-3 text-sm text-muted-foreground"
+                    className="flex justify-between gap-3 text-body text-muted-foreground"
                   >
                     <span>{window.label}</span>
-                    <span>
-                      {showUsed
-                        ? gt`${{ used: usageLimitDisplayPercent(remaining, true) }}% used`
-                        : gt`${{ remaining }}% left`}
-                      {reset ? ` · ${reset}` : ""}
+                    <span className="inline-flex items-baseline gap-2">
+                      <span>
+                        {showUsed
+                          ? gt`${{ used: usageLimitDisplayPercent(remaining, true) }}% used`
+                          : gt`${{ remaining }}% left`}
+                      </span>
+                      {reset ? <span>{reset}</span> : null}
                     </span>
                   </div>
                 );
@@ -115,18 +122,18 @@ export function UsageLimitsSection({
       {externalLinks.map((link) => (
         <section
           key={`${link.driver}:${link.url}`}
-          className="flex flex-wrap items-center justify-between gap-3"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-transparent surface-card-settings p-4"
         >
           <div className="flex min-w-0 flex-1 items-center gap-3">
             {link.url === CHATGPT_USAGE_URL ? (
               <OpenAI className="size-5 shrink-0" aria-hidden="true" />
             ) : null}
             <div className="min-w-0 space-y-1">
-              <h2 className="text-base font-semibold">{link.label}</h2>
-              <p className="text-xs break-words text-muted-foreground">
+              <h2 className="text-label">{link.label}</h2>
+              <p className="text-caption break-words text-muted-foreground">
                 {link.accounts.join(", ")}
               </p>
-              <p className="max-w-xl text-xs text-muted-foreground empty:hidden">
+              <p className="max-w-xl text-meta text-muted-foreground empty:hidden">
                 <ExternalUsageMessage link={link} />
               </p>
             </div>
@@ -137,7 +144,12 @@ export function UsageLimitsSection({
       {prompts.length > 0 ? (
         <UsageAccessQuestion prompts={prompts} />
       ) : !hasBalances && externalLinks.length === 0 && notices.length === 0 ? (
-        <p className="text-sm text-muted-foreground">{gt`No limits reported.`}</p>
+        <Empty size="compact">
+          <GaugeIcon aria-hidden className="size-5.5 text-dim-foreground" />
+          <EmptyHeader>
+            <EmptyTitle>{gt`No limits reported.`}</EmptyTitle>
+          </EmptyHeader>
+        </Empty>
       ) : null}
       <LimitNotices notices={notices} />
     </div>
@@ -151,7 +163,7 @@ function LimitNotices({ notices }: { readonly notices: readonly string[] }) {
       <AlertTriangleIcon />
       {notices.map((notice) => (
         <AlertTitle key={notice} className="break-words">
-          {notice}
+          <InlineCodeText text={notice} />
         </AlertTitle>
       ))}
     </Alert>

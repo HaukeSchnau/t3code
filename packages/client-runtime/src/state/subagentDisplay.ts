@@ -10,7 +10,7 @@ import { fileDisplayName } from "@t3tools/shared/path";
 import { graphemeCutIndex, trimCutPrefix } from "@t3tools/shared/String";
 import { resolveModelShortName } from "../providerClients.ts";
 import { isTerminalSubagentStatus } from "./subagentRuntime.ts";
-import { mFallback, msg, plural, part } from "gt-i18n";
+import { mFallback, msg, part, plural } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 export function subagentGroupSummary(
@@ -52,7 +52,6 @@ const SUBAGENT_STATUS_COUNTS = {
   stopped: ({ count }: { count: number }) => msg`${{ count }} stopped`,
   idle: ({ count }: { count: number }) => msg`${{ count }} idle`,
 };
-
 export function summarizeSubagentStatuses(
   statuses: ReadonlyArray<OrchestrationV2TurnItemStatus>,
   resolve: M = mFallback,

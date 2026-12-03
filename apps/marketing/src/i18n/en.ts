@@ -33,7 +33,8 @@ export const en = {
     downloadForAndroid: "Download for Android",
     sourceLink: "Steal our code (legally)",
     alsoOnPhone: "Also on your phone:",
-    screenshotAlt: "T3 Code running Claude, Codex, Muse, and Gemini subagents in one thread",
+    screenshotAlt:
+      "T3 Code with the thread list beside an open Claude thread, whose docked details card shows its branch, changes, linked pull request with passing checks, usage limits, context, an automation and a fork",
     endorsementsTitle: "Tolerated by over {users} devs",
     endorsementsSub: "Some of them even tweeted about it.",
     endorsementsLabel: "Developer endorsements",
@@ -86,10 +87,13 @@ export const en = {
     channelLabel: "Release channel",
     stable: "Stable",
     nightly: "Nightly",
+    stableTagline: "Every release is a build that already ran on Nightly.",
+    nightlyTagline: "New changes as they land, before they reach Stable. Expect rough edges.",
     intelNote: "On an Intel Mac? {link}.",
     intelLink: "Download the x64 build",
     linuxNote:
       "For in-app updates, install the .deb or run the AppImage directly. Extracted copies cannot update themselves.",
+    exeArmNote: "On ARM? Download the arm64 {exe}.",
     mobile: "Mobile",
     iphoneIpad: "iPhone & iPad",
     terminal: "Terminal",

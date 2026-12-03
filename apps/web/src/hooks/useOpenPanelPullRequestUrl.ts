@@ -1,6 +1,7 @@
 import { pullRequestReferenceHostTarget } from "@t3tools/client-runtime/change-request-links";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ProjectId, type ScopedThreadRef } from "@t3tools/contracts";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { AsyncResult, type AtomRegistry } from "effect/reactivity";
 
 import {
@@ -9,11 +10,12 @@ import {
 } from "../components/pullRequest/pullRequestDetail.logic";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { selectActiveRightPanelSurface, useRightPanelStore } from "../rightPanelStore";
-import { useProject } from "../state/entities";
+import { useProject, useQuietThreadShell } from "../state/entities";
 import { environmentProjects } from "../state/projects";
 import { pullRequestEnvironment } from "../state/pullRequests";
 import { useEnvironmentQuery } from "../state/query";
 import { environmentServerConfigsAtom } from "../state/server";
+import { environmentThreadShells } from "../state/threads";
 import { useSupportsMultiplePullRequests } from "./useSupportsMultiplePullRequests";
 
 type PanelPullRequestSurface = Extract<
@@ -41,6 +43,26 @@ function panelPullRequestReference(
         repositoryIdentity,
       )
     : input;
+}
+
+function threadMatchedPullRequestUrl(
+  requestedReference: PanelPullRequestSurface | null,
+  threadShell: EnvironmentThreadShell | null,
+): string | null {
+  if (!requestedReference || !threadShell) return null;
+  const repoLower = requestedReference.repository.toLowerCase();
+  const matches = (
+    entry: { readonly repository: string; readonly number: number } | null | undefined,
+  ) =>
+    entry != null &&
+    entry.number === requestedReference.number &&
+    entry.repository.toLowerCase() === repoLower;
+  return (
+    threadShell.pullRequests?.find(matches)?.url ??
+    (matches(threadShell.linkedPullRequest) ? threadShell.linkedPullRequest?.url : null) ??
+    (matches(threadShell.branchPullRequest) ? threadShell.branchPullRequest?.url : null) ??
+    null
+  );
 }
 
 export function useOpenPanelPullRequestUrl(threadRef: ScopedThreadRef | null) {
@@ -71,9 +93,12 @@ export function useOpenPanelPullRequestUrl(threadRef: ScopedThreadRef | null) {
           reference,
         )
       : null;
+  const threadShell = useQuietThreadShell(requestedReference ? threadRef : null);
+  const threadMatchedUrl = threadMatchedPullRequestUrl(requestedReference, threadShell);
   const fallbackUrl = reference
     ? (requestedReference?.url ??
-      pullRequestReferenceHostTarget(reference, project?.repositoryIdentity).url)
+      pullRequestReferenceHostTarget(reference, project?.repositoryIdentity).url ??
+      threadMatchedUrl)
     : undefined;
   const detail = useEnvironmentQuery(
     reference && environmentId
@@ -118,9 +143,14 @@ export function readOpenPanelPullRequestUrl(
     environmentId,
     reference,
   );
+  const threadShell =
+    threadRef === null
+      ? null
+      : registry.get(environmentThreadShells.quietThreadShellAtom(threadRef));
   const fallbackUrl =
     requestedReference.url ??
-    pullRequestReferenceHostTarget(reference, project?.repositoryIdentity).url;
+    pullRequestReferenceHostTarget(reference, project?.repositoryIdentity).url ??
+    threadMatchedPullRequestUrl(requestedReference, threadShell);
   const detail = AsyncResult.getOrElse(
     registry.get(
       pullRequestEnvironment.detail({

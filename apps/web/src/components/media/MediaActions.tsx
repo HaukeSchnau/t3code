@@ -136,6 +136,43 @@ export function useMediaActions(source: MediaActionSource) {
   return { save, copyImage, readAttachmentFile, canReadMedia, assertCanReadMedia };
 }
 
+export type MediaByteAction = "save" | "copy-image";
+
+/** Saves or copies media with the same progress and failure toasts as the media menu. */
+export function useMediaByteAction(source: MediaActionSource) {
+  const { save, copyImage } = useMediaActions(source);
+  return async (action: MediaByteAction) => {
+    const isImage = source.kind === "image";
+    const progressToast = toastManager.add({
+      type: "loading",
+      title:
+        action === "save"
+          ? isImage
+            ? m(msg("Preparing image download…"))
+            : m(msg("Preparing video download…"))
+          : m(msg("Copying image…")),
+    });
+    try {
+      await (action === "save" ? save() : copyImage());
+      toastManager.close(progressToast);
+    } catch (error) {
+      toastManager.update(
+        progressToast,
+        stackedThreadToast({
+          type: "error",
+          title:
+            action === "save"
+              ? isImage
+                ? m(msg("Could not save image"))
+                : m(msg("Could not save video"))
+              : m(msg("Could not copy image")),
+          description: thrownErrorMessage(error, m) ?? m(msg("The media action failed.")),
+        }),
+      );
+    }
+  };
+}
+
 export function MediaActions({
   source,
   children,
@@ -167,27 +204,34 @@ export function MediaActions({
         typeof ClipboardItem !== "undefined";
       const items: ContextMenuItem<MediaActionId>[] = [];
       if (reference?.kind === "file") {
-        items.push({ id: "copy-full-path", label: m(msg("Copy full path")) });
+        items.push({ id: "copy-full-path", label: m(msg("Copy full path")), icon: "copy" });
         if (reference.relativePath)
-          items.push({ id: "copy-relative-path", label: m(msg("Copy relative path")) });
+          items.push({
+            id: "copy-relative-path",
+            label: m(msg("Copy relative path")),
+            icon: "copy",
+          });
       } else if (reference?.kind === "url") {
-        items.push({ id: "copy-url", label: m(msg("Copy URL")) });
+        items.push({ id: "copy-url", label: m(msg("Copy URL")), icon: "link" });
       }
       if (source.onOpenFile)
         items.push({
           id: "open-file",
           label: m(msg("Open in file viewer")),
+          icon: "eye",
           disabled: !canReadMedia,
         });
       items.push({
         id: "save",
         label: isImage ? m(msg("Save image")) : m(msg("Save video")),
+        icon: "download",
         disabled: unavailable,
       });
       if (source.kind === "image") {
         items.push({
           id: "copy-image",
           label: m(msg("Copy image")),
+          icon: "image",
           disabled: unavailable || !canCopyImage,
         });
       }

@@ -24,22 +24,29 @@ import {
   PullRequestActorAvatar,
   PullRequestActorLabel,
 } from "../pullRequest/pullRequestPresentation";
+import { ThreadPullRequestMiniListItem } from "../ThreadStatusIndicators";
 import { ThreadDetailsControl, ThreadDetailsMoreButton } from "./ThreadDetailsControl";
 import { preloadIssueDetailPanel } from "./rightPanelSurfacePreload";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
+/**
+ * How a linked issue row is drawn: thread details' two-line row, the linked items panel's
+ * pull request row, or the sidebar hover list's one line.
+ */
+export type LinkedIssueRowVariant = "compact" | "panel" | "mini";
+
 function LinkedIssueRow({
   link,
   threadRef,
-  compact,
+  variant,
   mountScope,
-  onOpen,
+  openWith,
 }: {
   link: ThreadIssueLink;
   threadRef: ScopedThreadRef;
-  compact: boolean;
+  variant: LinkedIssueRowVariant;
   mountScope: "thread-details" | "linked-items" | "sidebar-tooltip";
-  onOpen: (() => void) | undefined;
+  openWith: ((open: () => void) => void) | undefined;
 }) {
   const gt = useGT();
   const locale = useLocale();
@@ -61,8 +68,9 @@ function LinkedIssueRow({
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       if (configs.get(threadRef.environmentId)?.environment.capabilities.issues !== true) return;
       event.preventDefault();
-      useRightPanelStore.getState().openIssue(threadRef, link);
-      onOpen?.();
+      const open = () => useRightPanelStore.getState().openIssue(threadRef, link);
+      if (openWith) openWith(open);
+      else open();
     },
   };
   const glyph = (
@@ -133,94 +141,105 @@ function LinkedIssueRow({
       className="size-3 shrink-0"
     />
   );
+  const rowLines = (
+    <PullRequestRowLines
+      number={<span className={PULL_REQUEST_ROW_NUMBER_CLASS}>{link.displayKey}</span>}
+      title={title}
+      status={status}
+      meta={
+        <>
+          {detail?.author ? <PullRequestActorLabel actor={detail.author} tooltip={false} /> : null}
+          {trackerIcon}
+          <span className="truncate">{link.scope}</span>
+        </>
+      }
+      updatedAt={detail?.updatedAt ?? link.linkedAt}
+    />
+  );
   const lines = (
     <>
       {glyph}
-      <PullRequestRowLines
-        number={<span className={PULL_REQUEST_ROW_NUMBER_CLASS}>{link.displayKey}</span>}
-        title={title}
-        status={status}
-        meta={
-          <>
-            {detail?.author ? (
-              <PullRequestActorLabel actor={detail.author} tooltip={false} />
-            ) : null}
-            {trackerIcon}
-            <span className="truncate">{link.scope}</span>
-          </>
-        }
-        updatedAt={detail?.updatedAt ?? link.linkedAt}
-      />
+      {rowLines}
     </>
   );
-  return compact ? (
-    <div className="pb-1.5">
-      <SharedTooltipTrigger
-        render={<ThreadDetailsControl part="title" render={<a {...anchorProps} />} />}
-        label={
-          <>
-            <div className="flex min-w-0 items-center gap-2">{lines}</div>
-          </>
-        }
-        align="start"
-        variant="glass"
-        className="w-80 max-w-[calc(100vw-2rem)]"
-      >
-        {glyph}
-        <span
-          className="min-w-0 flex-1 line-clamp-2 whitespace-normal text-start leading-4.5"
-          dir={textDirection(title)}
+  if (variant === "mini") {
+    return (
+      <ThreadPullRequestMiniListItem
+        keyLabel={link.displayKey}
+        url={link.url}
+        title={title}
+        presentation={state ?? { Icon: IssueGlyph.issue, toneClassName: "" }}
+        ariaLabel={anchorProps["aria-label"]}
+        onOpenPullRequest={(event) => anchorProps.onClick(event)}
+      />
+    );
+  }
+  return variant === "compact" ? (
+    <div className="flex min-h-9 min-w-0 items-center gap-2.5 ps-2.5 pe-1">
+      {glyph}
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <SharedTooltipTrigger
+          render={<ThreadDetailsControl part="heading" render={<a {...anchorProps} />} />}
+          label={<div className="flex min-w-0 items-center gap-2">{lines}</div>}
+          align="start"
+          variant="popover"
+          className="w-80 max-w-[calc(100vw-2rem)] text-left whitespace-normal"
         >
-          {title}
-        </span>
-      </SharedTooltipTrigger>
-      <div className="flex h-5 min-w-0 items-center gap-1.5 ps-9 pe-2.5 text-xs text-muted-foreground">
-        <span aria-hidden className="shrink-0 tabular-nums">
-          {link.displayKey}
-        </span>
-        {trackerIcon}
-        {status}
+          <span dir={textDirection(title)} className="truncate text-meta text-foreground">
+            {title}
+          </span>
+        </SharedTooltipTrigger>
+        <div className="flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground">
+          <span aria-hidden className="shrink-0 tabular-nums">
+            {link.displayKey}
+          </span>
+          {trackerIcon}
+          {status}
+        </div>
       </div>
     </div>
   ) : (
-    <a
-      {...anchorProps}
-      className={cn(
-        PULL_REQUEST_ROW_CLASS,
-        "px-2 hover:bg-accent/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
-      )}
-    >
-      {lines}
-    </a>
+    // The linked items panel's pull request row: content on the panel's 16px lines.
+    <div className={cn(PULL_REQUEST_ROW_CLASS, "relative ps-2.5 pr-2.5 hover:surface-ghost-hover")}>
+      <a {...anchorProps} className="flex min-w-0 flex-1">
+        <span className="flex min-w-0 flex-1 items-center gap-2">
+          {glyph}
+          {rowLines}
+        </span>
+      </a>
+    </div>
   );
 }
 
 export function ThreadDetailsIssueRows({
   links,
   threadRef,
-  compact = true,
+  variant = "compact",
   mountScope = "thread-details",
-  onOpen,
+  openWith,
 }: {
   links: ReadonlyArray<ThreadIssueLink>;
   threadRef: ScopedThreadRef;
-  compact?: boolean;
+  variant?: LinkedIssueRowVariant;
   mountScope?: "thread-details" | "linked-items" | "sidebar-tooltip";
-  onOpen?: () => void;
+  /** Runs the open itself, for a caller that must show the thread first. */
+  openWith?: (open: () => void) => void;
 }) {
-  const expanded = useThreadDetailsExpanded(compact ? threadRef : null, "issues");
+  const expanded = useThreadDetailsExpanded(variant === "compact" ? threadRef : null, "issues");
   const row = (link: ThreadIssueLink) => (
     <LinkedIssueRow
       key={threadIssueKeyOf(link)}
       link={link}
       threadRef={threadRef}
-      compact={compact}
+      variant={variant}
       mountScope={mountScope}
-      onOpen={onOpen}
+      openWith={openWith}
     />
   );
+  if (variant === "mini") return <ul className="flex flex-col gap-1">{links.map(row)}</ul>;
   const [first, ...rest] = links;
-  if (first === undefined || !compact || rest.length === 0) return <>{links.map(row)}</>;
+  if (first === undefined || variant !== "compact" || rest.length === 0)
+    return <>{links.map(row)}</>;
   return (
     <>
       {row(first)}

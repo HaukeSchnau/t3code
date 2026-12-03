@@ -257,7 +257,7 @@ export function SidebarProjectScopeMenu({
               <span
                 key={project.projectKey}
                 className={
-                  index === 0 ? "flex" : "-ml-1 flex rounded-[25%] bg-sidebar ring-2 ring-sidebar"
+                  index === 0 ? "flex" : "-ml-1 flex rounded-kbd bg-(--sidebar) ring-2 ring-sidebar"
                 }
               >
                 <ProjectFavicon
@@ -280,7 +280,7 @@ export function SidebarProjectScopeMenu({
             />
           </span>
         ) : (
-          <FolderIcon className="size-4" />
+          <FolderIcon className="size-3.5" />
         )}
       </ComboboxTrigger>
       {/* Refocusing the trigger after a pointer close shows its focus ring and opens its tooltip. */}
@@ -354,7 +354,7 @@ export function SidebarProjectScopeMenu({
                   value={key}
                 >
                   <FolderPlusIcon className="size-4 shrink-0" />
-                  <span className="min-w-0 truncate text-sm">{label}</span>
+                  <span className="min-w-0 truncate text-body">{label}</span>
                   {/* Keeps "Add project" as tall as the project rows. */}
                   <span className="ml-auto size-7 shrink-0 sm:size-6" />
                 </ComboboxItem>
@@ -392,7 +392,7 @@ export function SidebarProjectScopeMenu({
                   )}
                 </ProjectScopeRowIcon>
                 <span
-                  className="min-w-0 truncate text-sm"
+                  className="min-w-0 truncate text-body"
                   dir={project ? textDirection(label) : undefined}
                 >
                   {label}

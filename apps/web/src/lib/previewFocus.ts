@@ -13,6 +13,14 @@ export function isPreviewFocused(doc: Document = document): boolean {
   );
 }
 
+/** Focus is in a browser, not in another tab the side panel shell hosts (diff, files, pull requests). */
+export function isBrowserFocused(doc: Document = document): boolean {
+  if (!isPreviewFocused(doc)) return false;
+  const kind = doc.activeElement?.closest<HTMLElement>("[data-right-panel-surface-kind]")?.dataset
+    .rightPanelSurfaceKind;
+  return kind === undefined || kind === "preview";
+}
+
 /** Narrower than isPreviewFocused, whose panel also hosts PR, diff, files and other surfaces. */
 export function isBrowserSurfaceFocused(): boolean {
   const activeElement = document.activeElement;

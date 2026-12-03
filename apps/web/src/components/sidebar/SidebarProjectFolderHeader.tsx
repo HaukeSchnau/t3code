@@ -4,7 +4,7 @@ import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-groupi
 import type { ContextMenuSource } from "@t3tools/contracts";
 import { ChevronDownIcon, PinIcon, PlusIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { memo, useState } from "react";
+import { useState } from "react";
 
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
@@ -14,6 +14,7 @@ import { useUiStateStore } from "../../uiStateStore";
 import { resolveSidebarFolderDot, resolveThreadLastVisitedAt } from "../Sidebar.logic";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { Button } from "../ui/button";
+import { SidebarMenuButton } from "../ui/sidebar";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 const PROJECT_DRAG_TYPE = "application/x-t3-project-folder";
@@ -46,7 +47,7 @@ export function sidebarFolderRowId(projectKey: string) {
  * count and chevron, with the count only while closed and a status dot whenever hidden
  * threads need you.
  */
-export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHeader(props: {
+export function SidebarProjectFolderHeader(props: {
   group: SidebarProjectSnapshot;
   collapsed: boolean;
   hiddenThreads: readonly EnvironmentThreadShell[];
@@ -93,7 +94,8 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
       data-testid="sidebar-project-folder"
       className="group/project-folder relative mt-2 list-none first:mt-0"
     >
-      <button
+      <SidebarMenuButton
+        size="project"
         type="button"
         data-sidebar-row={rowId}
         data-project-folder={group.projectKey}
@@ -135,7 +137,6 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
             contextMenuSourceOf(event),
           );
         }}
-        className="flex h-8 w-full cursor-pointer [&[draggable=true]]:cursor-grab items-center gap-2.5 rounded-(--control-radius) px-(--sidebar-row-content-inset) text-left outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-thread-move-over:bg-sidebar-row-hover data-thread-move-over:ring-1 data-thread-move-over:ring-inset data-thread-move-over:ring-primary/70"
       >
         <ProjectFavicon
           project={group}
@@ -143,7 +144,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
           className="pointer-events-none size-4 shrink-0"
         />
         <span
-          className="min-w-0 flex-1 truncate text-sm font-medium text-sidebar-foreground/90"
+          className="min-w-0 flex-1 truncate text-label text-sidebar-foreground/90"
           dir={textDirection(group.displayName)}
         >
           {group.displayName}
@@ -152,7 +153,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
           <PinIcon
             aria-label={gt`Pinned`}
             role="img"
-            className="size-3 shrink-0 text-sidebar-muted-foreground"
+            className="size-3 shrink-0 text-dim-foreground"
           />
         ) : null}
         {dot ? (
@@ -169,7 +170,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
           )}
         >
           {hasCount ? (
-            <span className="text-xs tabular-nums text-sidebar-muted-foreground group-hover/project-folder:invisible group-has-[[data-sidebar-action-for]:focus]/project-folder:invisible pointer-coarse:invisible">
+            <span className="text-meta tabular-nums text-dim-foreground group-hover/project-folder:invisible group-has-[[data-sidebar-action-for]:focus]/project-folder:invisible pointer-coarse:invisible">
               {hiddenThreads.length}
             </span>
           ) : null}
@@ -177,11 +178,11 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
         <ChevronDownIcon
           aria-hidden
           className={cn(
-            "size-3 shrink-0 text-sidebar-muted-foreground transition-transform",
+            "size-3 shrink-0 text-dim-foreground transition-transform",
             collapsed && "-rotate-90",
           )}
         />
-      </button>
+      </SidebarMenuButton>
       {/* Sits over the count, which hides on hover or focus, and left of the chevron. */}
       <span className="absolute inset-y-0 right-6 flex items-center opacity-0 focus-within:opacity-100 group-hover/project-folder:opacity-100 pointer-coarse:opacity-100">
         <SharedTooltipTrigger
@@ -207,4 +208,4 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
       </span>
     </li>
   );
-});
+}

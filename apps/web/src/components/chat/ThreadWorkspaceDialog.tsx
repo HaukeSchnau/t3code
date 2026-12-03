@@ -4,12 +4,18 @@ import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { ProjectId, ScopedThreadRef } from "@t3tools/contracts";
 import { foldSearchText } from "@t3tools/shared/path";
-import { T, useGT } from "gt-react";
-import { FolderXIcon, SearchIcon } from "lucide-react";
+import { msg, T, useGT } from "gt-react";
+import {
+  EllipsisIcon,
+  FolderMinusIcon,
+  FolderOpenIcon,
+  FolderXIcon,
+  SearchIcon,
+} from "lucide-react";
 import { useRef, useState } from "react";
 import { textDirection } from "~/textDirection";
 
-import { m } from "../../i18n/messages";
+import { m, type MessageResolver } from "../../i18n/messages";
 import { useProject, useProjects, useThreadShell } from "../../state/entities";
 import { projectEnvironment } from "../../state/projects";
 import {
@@ -31,66 +37,118 @@ import {
   DialogTitle,
 } from "../ui/dialog";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
+import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuTrigger } from "../ui/menu";
+import { MiddleTruncate } from "../ui/middle-truncate";
 import { Radio, RadioGroup } from "../ui/radio-group";
 import { toastManager } from "../ui/toast";
-import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 
-export function MissingWorkspaceWarning({
-  thread,
-  path,
-  changeProject,
-  canMove,
-  checking,
-  onCheck,
-}: {
-  readonly thread: ScopedThreadRef;
-  readonly path: string;
-  readonly changeProject: boolean;
-  readonly canMove: boolean;
-  readonly checking: boolean;
-  readonly onCheck: () => void;
-}) {
-  const gt = useGT();
-  return (
-    <div className="chat-content-lane py-3">
-      <Alert variant="warning" size="compact" controlAlignment="first-line">
-        <FolderXIcon />
-        <AlertTitle>
-          <T>Workspace folder missing</T>
-        </AlertTitle>
-        <AlertDescription>
-          <code className="break-all">{path}</code>
-          <div className="flex flex-wrap gap-1.5">
-            {canMove ? (
-              <>
-                <Button
-                  size="xs"
-                  onClick={() =>
-                    openThreadWorkspaceDialog(
-                      thread,
-                      changeProject ? "project-directory" : "directory",
-                    )
-                  }
-                >
-                  {changeProject ? <T>Change project folder</T> : <T>Choose folder</T>}
-                </Button>
-                <Button
-                  size="xs"
-                  variant="outline"
-                  onClick={() => openThreadWorkspaceDialog(thread, "scratch")}
-                >
-                  <T>Continue without project</T>
-                </Button>
-              </>
-            ) : null}
-            <Button size="xs" variant="ghost" disabled={checking} onClick={onCheck}>
-              {checking ? gt`Checking…` : gt`Check again`}
-            </Button>
-          </div>
-        </AlertDescription>
-      </Alert>
-    </div>
+/** The thread's workspace folder is gone: what it was, and the ways back. */
+export function missingWorkspaceBannerItem(
+  input: {
+    readonly thread: ScopedThreadRef;
+    readonly path: string;
+    readonly changeProject: boolean;
+    readonly canMove: boolean;
+    readonly checking: boolean;
+    readonly onCheck: () => void;
+  },
+  resolve: MessageResolver = m,
+): ComposerBannerStackItem {
+  const chooseFolder = () =>
+    openThreadWorkspaceDialog(
+      input.thread,
+      input.changeProject ? "project-directory" : "directory",
+    );
+  const continueWithoutProject = () => openThreadWorkspaceDialog(input.thread, "scratch");
+  const chooseFolderLabel = input.changeProject ? (
+    <T>Change project folder</T>
+  ) : (
+    <T>Choose folder</T>
   );
+  const moreLabel = resolve(msg("More actions"));
+  return {
+    id: `missing-workspace:${input.thread.threadId}`,
+    variant: "warning",
+    icon: <FolderXIcon />,
+    title: <T>Workspace folder missing</T>,
+    // The path's end names the missing folder, so the start gives way. Too narrow for that end
+    // to fit, the path moves into the details popover.
+    description: (
+      <SharedTooltipTrigger
+        render={<span className="flex min-w-0 font-mono @max-[30rem]:sr-only" />}
+        label={input.path}
+        side="top"
+      >
+        <MiddleTruncate value={input.path} showTitle={false} />
+      </SharedTooltipTrigger>
+    ),
+    // Below the width where three actions fit beside the path's end, the two moves fold into a menu.
+    actions: (
+      <>
+        {input.canMove ? (
+          <>
+            <Button
+              size="xs"
+              variant="ghost-muted"
+              className="@max-3xl:hidden"
+              onClick={chooseFolder}
+            >
+              {chooseFolderLabel}
+            </Button>
+            <Button
+              size="xs"
+              variant="ghost-muted"
+              className="@max-3xl:hidden"
+              onClick={continueWithoutProject}
+            >
+              <T>Continue without project</T>
+            </Button>
+          </>
+        ) : null}
+        <Button size="xs" variant="ghost-muted" disabled={input.checking} onClick={input.onCheck}>
+          {input.checking ? resolve(msg("Checking…")) : resolve(msg("Check again"))}
+        </Button>
+        {input.canMove ? (
+          <Menu>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <MenuTrigger
+                    render={
+                      <Button
+                        size="icon-xs"
+                        variant="ghost-muted"
+                        aria-label={moreLabel}
+                        className="@3xl:hidden"
+                      />
+                    }
+                  />
+                }
+              >
+                <EllipsisIcon />
+              </TooltipTrigger>
+              <TooltipPopup>{moreLabel}</TooltipPopup>
+            </Tooltip>
+            <MenuPopup side="top" align="end">
+              <MenuItem onClick={chooseFolder}>
+                <FolderOpenIcon />
+                <MenuItemLabel>{chooseFolderLabel}</MenuItemLabel>
+              </MenuItem>
+              <MenuItem onClick={continueWithoutProject}>
+                <FolderMinusIcon />
+                <MenuItemLabel>
+                  <T>Continue without project</T>
+                </MenuItemLabel>
+              </MenuItem>
+            </MenuPopup>
+          </Menu>
+        ) : null}
+      </>
+    ),
+  };
 }
 
 export function ThreadWorkspaceDialogHost() {
@@ -226,11 +284,17 @@ function ThreadWorkspaceDialog({ request }: { readonly request: ThreadWorkspaceD
             className="space-y-4"
           >
             {mode === "project" && source ? (
-              <div className="space-y-1 text-sm">
-                <div className="font-medium">
+              <div className="space-y-1">
+                <div className="text-label">
                   <T>Current folder</T>
                 </div>
-                <code className="block break-all text-xs text-muted-foreground">{source}</code>
+                <SharedTooltipTrigger
+                  render={<code className="flex min-w-0 text-meta text-muted-foreground" />}
+                  label={source}
+                  variant="code"
+                >
+                  <MiddleTruncate value={source} showTitle={false} />
+                </SharedTooltipTrigger>
               </div>
             ) : null}
             {mode === "project" && (projects.length > 0 || showScratch) ? (
@@ -243,26 +307,29 @@ function ThreadWorkspaceDialog({ request }: { readonly request: ThreadWorkspaceD
                 {projects.map((project) => (
                   <label
                     key={project.id}
-                    className="flex cursor-pointer items-center gap-3 rounded-lg border border-border p-3"
+                    className="flex cursor-pointer items-start gap-3 rounded-control surface-well px-3 py-3"
                   >
                     <Radio value={project.id} />
                     <span className="min-w-0">
-                      <span
-                        className="block text-sm font-medium"
-                        dir={textDirection(project.title)}
-                      >
+                      <span className="block text-label" dir={textDirection(project.title)}>
                         {project.title}
                       </span>
-                      <span className="block break-all font-mono text-xs text-muted-foreground">
-                        {project.workspaceRoot}
-                      </span>
+                      <SharedTooltipTrigger
+                        render={
+                          <span className="flex min-w-0 font-mono text-meta text-muted-foreground" />
+                        }
+                        label={project.workspaceRoot}
+                        variant="code"
+                      >
+                        <MiddleTruncate value={project.workspaceRoot} showTitle={false} />
+                      </SharedTooltipTrigger>
                     </span>
                   </label>
                 ))}
                 {showScratch ? (
-                  <label className="flex cursor-pointer items-center gap-3 rounded-lg border border-border p-3">
+                  <label className="flex cursor-pointer items-start gap-3 rounded-control surface-well px-3 py-3">
                     <Radio value="scratch" />
-                    <span className="text-sm font-medium">
+                    <span className="text-label">
                       <T>No project</T>
                     </span>
                   </label>
@@ -270,19 +337,19 @@ function ThreadWorkspaceDialog({ request }: { readonly request: ThreadWorkspaceD
               </RadioGroup>
             ) : null}
             {mode === "project" && projects.length === 0 && !showScratch ? (
-              <p role="status" className="text-sm text-muted-foreground">
+              <p role="status" className="text-body text-muted-foreground">
                 <T>No matching projects.</T>
               </p>
             ) : null}
             {error ? (
-              <p role="alert" className="text-sm text-destructive">
+              <p role="alert" className="text-body text-destructive-foreground">
                 {error}
               </p>
             ) : null}
           </form>
         </DialogPanel>
         <DialogFooter className="shrink-0">
-          <Button variant="outline" onClick={close} disabled={pending}>
+          <Button variant="secondary" onClick={close} disabled={pending}>
             <T>Cancel</T>
           </Button>
           <Button type="submit" form="thread-workspace-form" disabled={pending || target === null}>

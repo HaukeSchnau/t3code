@@ -33,7 +33,8 @@ export const zh: Messages = {
     downloadForAndroid: "下载 Android 版",
     sourceLink: "来偷我们的代码（合法地）",
     alsoOnPhone: "手机上也能用：",
-    screenshotAlt: "T3 Code 在同一个线程中运行 Claude、Codex、Muse 和 Gemini 子智能体",
+    screenshotAlt:
+      "T3 Code 的线程列表旁打开着一个 Claude 线程，停靠的详情卡片显示了分支、改动、检查已通过的关联拉取请求、用量限制、上下文、一个自动化任务和一个分叉",
     endorsementsTitle: "超过 {users} 名开发者觉得还行",
     endorsementsSub: "有些人甚至发推夸了它。",
     endorsementsLabel: "开发者评价",
@@ -84,10 +85,13 @@ export const zh: Messages = {
     channelLabel: "发布通道",
     stable: "稳定版",
     nightly: "Nightly 版",
+    stableTagline: "每个稳定版都是先在 Nightly 版中跑过的构建。",
+    nightlyTagline: "第一时间用上最新改动，早于稳定版。可能还有些粗糙。",
     intelNote: "使用 Intel 芯片的 Mac？{link}。",
     intelLink: "下载 x64 版本",
     linuxNote:
       "如需在应用内更新，请安装 .deb 软件包或直接运行 AppImage。解压后的副本无法自行更新。",
+    exeArmNote: "ARM 架构？下载 arm64 版 {exe}。",
     mobile: "移动端",
     iphoneIpad: "iPhone 和 iPad",
     terminal: "终端",

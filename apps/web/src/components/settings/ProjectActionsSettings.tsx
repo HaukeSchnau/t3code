@@ -9,7 +9,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
-import { ChevronDownIcon, PlusIcon } from "lucide-react";
+import { FileDownIcon, PlusIcon } from "lucide-react";
 import { T, useGT } from "gt-react";
 import { useState } from "react";
 import { useT3ProjectFileState } from "../../hooks/useT3ProjectFileScripts";
@@ -136,21 +136,21 @@ export function ProjectActionsSettings() {
             <Button
               id="import-scripts"
               size="xs"
-              variant="ghost"
+              variant="secondary"
               disabled={saving || !canWriteSettings}
               type="button"
             />
           }
         >
-          <T>Import scripts</T>
-          <ChevronDownIcon className="size-3.5" />
+          <FileDownIcon />
+          <T>Import from t3.json</T>
         </MenuTrigger>
         <MenuPopup align="end">
           <MenuGroup>
             <MenuGroupLabel>
               <T>Import from t3.json</T>
             </MenuGroupLabel>
-            <p className="px-2 pb-2 text-pretty text-sm text-muted-foreground">
+            <p className="px-2 pb-2 text-pretty text-body text-muted-foreground">
               <T>Add actions declared by this checkout without editing them first.</T>
             </p>
           </MenuGroup>
@@ -195,14 +195,22 @@ export function ProjectActionsSettings() {
     >
       {mixed ? (
         <SettingsRow
-          title={gt`Different actions across checkouts`}
-          description={gt`Narrow the selection above to one checkout to edit its list. Adding an action here adds it to every selected checkout.`}
+          title={
+            isEnvironmentScope
+              ? gt`Different default actions across environments`
+              : gt`Different actions across checkouts`
+          }
+          description={
+            isEnvironmentScope
+              ? gt`Narrow the selection above to one environment to edit its list. Adding an action here adds it to every selected environment.`
+              : gt`Narrow the selection above to one checkout to edit its list. Adding an action here adds it to every selected checkout.`
+          }
         />
       ) : (
         <ProjectActionsList
           scripts={scripts}
           keybindings={keybindings}
-          disabled={saving || !canWriteSettings}
+          disabled={saving || !canWriteSettings || !actionsLock.writable}
           onEdit={(script) => setRequest(editorRequestForScript(script, keybindings))}
         />
       )}
@@ -210,12 +218,8 @@ export function ProjectActionsSettings() {
         serverScoped
         settingKeys={ACTION_SETTING_KEYS}
         mixed={mixed}
-        title={
-          <span className="inline-flex items-center gap-2">
-            <PlusIcon className="size-3.5 text-muted-foreground" />
-            {gt`Add action`}
-          </span>
-        }
+        leading={<PlusIcon />}
+        title={gt`Add action`}
         description={
           isEnvironmentScope
             ? gt`Runs in each project's checkout or worktree, with an optional shortcut.`
@@ -225,11 +229,11 @@ export function ProjectActionsSettings() {
         control={
           <Button
             size="sm"
-            variant="outline"
+            variant="secondary"
             disabled={saving || !canWriteSettings || targets.length === 0}
             onClick={() => setRequest({ scriptId: null, initial: EMPTY_PROJECT_SCRIPT_INPUT })}
           >
-            <PlusIcon className="size-3.5" />
+            <PlusIcon />
             {gt({ context: "verb, adds a project action" })`Add`}
           </Button>
         }

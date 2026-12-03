@@ -77,7 +77,7 @@ export function LinkPairingWait({
             <Button
               type="button"
               size="xs"
-              variant="outline"
+              variant="secondary"
               disabled={disabled}
               onClick={() => void reconnect()}
             >
@@ -144,7 +144,7 @@ export function LinkMachineSelect({
   const labelId = useId();
   return (
     <div className="space-y-1.5">
-      <span id={labelId} className="block text-xs font-medium text-foreground">
+      <span id={labelId} className="block text-caption text-foreground">
         <T>Machine</T>
       </span>
       <Select
@@ -169,14 +169,14 @@ export function LinkMachineSelect({
         </SelectTrigger>
         <SelectPopup alignItemWithTrigger={false}>
           {machines.map((machine) => (
-            <SelectItem key={machine.environmentId} value={machine.environmentId} hideIndicator>
+            <SelectItem key={machine.environmentId} value={machine.environmentId}>
               <span className="flex min-w-0 items-center justify-between gap-3">
                 <MachineName machine={machine} />
                 <LinkMachineBadge machine={machine} />
               </span>
             </SelectItem>
           ))}
-          <SelectItem value={ANOTHER_ADDRESS} hideIndicator>
+          <SelectItem value={ANOTHER_ADDRESS}>
             <T>Another address…</T>
           </SelectItem>
         </SelectPopup>

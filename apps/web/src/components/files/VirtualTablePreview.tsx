@@ -1,7 +1,10 @@
 /* oxlint-disable react/no-array-index-key -- Positions identify source rows and columns. */
 import { useContext, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import type { DelimitedColumnKind } from "@t3tools/shared/delimitedPreview";
 import { useClientSettings } from "~/hooks/useSettings";
 import { observeResize } from "~/lib/observeResize";
+import { cn } from "~/lib/utils";
+import { PanelFrame } from "~/components/ui/panel-frame";
 import { PREVIEW_PAGE_ROWS } from "./largeTextProtocol";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { selectRenderedContentOnSelectAll } from "./fileSurfaceChrome";
@@ -12,6 +15,10 @@ const savedRowPositions = createPositionMemory<{
   revealKey: string | null;
 }>();
 
+function columnClass(kind: DelimitedColumnKind | undefined) {
+  return kind === "number" ? "text-right font-mono" : kind === "date" ? "font-mono" : "text-left";
+}
+
 export default function VirtualTablePreview(props: {
   readonly name: string;
   readonly count: number;
@@ -21,6 +28,7 @@ export default function VirtualTablePreview(props: {
   readonly indexing?: boolean;
   readonly onCopyAll?: (clipboard: DataTransfer) => void;
   readonly header?: readonly string[] | undefined;
+  readonly columnKinds?: readonly DelimitedColumnKind[] | undefined;
   readonly rowIndexes?: readonly number[] | undefined;
   readonly columnIndexes?: readonly number[] | undefined;
   readonly source?: boolean;
@@ -32,8 +40,10 @@ export default function VirtualTablePreview(props: {
   const [left, setLeft] = useState(0);
   const [size, setSize] = useState({ width: 0, height: 600 });
   const { width } = size;
-  // px-2 padding plus ~8px per text-xs digit; 56px holds five digits.
-  const rowHeader = Math.max(56, 16 + 8 * String(props.count).length);
+  // Source rows: px-2 plus ~8px per digit, so 56px holds five digits.
+  // Table rows: pe-1 plus ~7px per text-micro digit.
+  const digits = String(props.count).length;
+  const rowHeader = props.source ? Math.max(56, 16 + 8 * digits) : Math.max(28, 4 + 7 * digits);
   const available = width - rowHeader;
   const measureRef = useRef<HTMLTableElement>(null);
   const [measurement, setMeasurement] = useState<{
@@ -42,6 +52,8 @@ export default function VirtualTablePreview(props: {
   } | null>(null);
   const measured = measurement?.widths ?? null;
   const remeasure = measurement?.available !== available;
+  const sampleRows = props.getRows(0)?.slice(0, 20);
+  const measuredRows = useRef(sampleRows);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Measure the viewport before paint and observe container resizes.
   useLayoutEffect(() => {
     const node = ref.current;
@@ -56,12 +68,25 @@ export default function VirtualTablePreview(props: {
   }, []);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Read the browser's laid-out table column widths before displaying the virtual table.
   useLayoutEffect(() => {
+    const previous = measuredRows.current;
+    if (
+      previous?.length !== sampleRows?.length ||
+      sampleRows?.some(
+        (row, index) =>
+          row.length !== previous?.[index]?.length ||
+          row.some((cell, column) => cell !== previous?.[index]?.[column]),
+      )
+    ) {
+      measuredRows.current = sampleRows;
+      setMeasurement(null);
+      return;
+    }
     if (!width || !props.header || !measureRef.current || !remeasure) return;
     const widths = [...measureRef.current.querySelectorAll("thead th")].map(
       (cell) => cell.getBoundingClientRect().width,
     );
     if (widths.length) setMeasurement({ available, widths });
-  }, [remeasure, available, width, props.header]);
+  }, [remeasure, available, width, props.header, sampleRows]);
   const columnWidth = props.source
     ? 0
     : Math.max(128, Math.min(320, available / Math.min(props.columns, 6)));
@@ -90,7 +115,10 @@ export default function VirtualTablePreview(props: {
   return (
     <div
       ref={ref}
-      className="relative min-h-0 flex-1 overflow-x-auto contain-strict"
+      className={cn(
+        "relative min-h-0 flex-1 overflow-x-auto contain-strict",
+        !props.source && "mx-4 mt-2",
+      )}
       onScroll={(event) => {
         event.currentTarget.style.setProperty(
           "--preview-scroll-left",
@@ -103,15 +131,17 @@ export default function VirtualTablePreview(props: {
         <table
           ref={measureRef}
           aria-hidden="true"
-          className="invisible absolute top-0 border-separate border-spacing-0 text-xs"
-          style={{ width: Math.max(available, props.columns * 128) }}
+          className="invisible absolute top-0 w-max border-separate border-spacing-0 text-meta/4"
         >
           <thead>
             <tr>
               {props.header.map((cell, i) => (
                 <th
                   key={i}
-                  className="min-w-32 max-w-80 border-b px-3 py-1.5 text-left font-medium whitespace-nowrap"
+                  className={cn(
+                    "min-w-14 max-w-80 border-b px-2 py-1.5 text-meta/4 whitespace-nowrap",
+                    columnClass(props.columnKinds?.[i]),
+                  )}
                 >
                   {cell}
                 </th>
@@ -119,21 +149,21 @@ export default function VirtualTablePreview(props: {
             </tr>
           </thead>
           <tbody>
-            {props
-              .getRows(0)
-              ?.slice(1, 20)
-              .map((row, i) => (
-                <tr key={i}>
-                  {row.map((cell, j) => (
-                    <td
-                      key={j}
-                      className="max-w-80 border-b px-3 py-1.5 whitespace-pre-wrap break-words tabular-nums"
-                    >
-                      {cell}
-                    </td>
-                  ))}
-                </tr>
-              ))}
+            {sampleRows?.slice(1, 20).map((row, i) => (
+              <tr key={i}>
+                {row.map((cell, j) => (
+                  <td
+                    key={j}
+                    className={cn(
+                      "max-w-80 border-b px-2 py-1.5 whitespace-pre tabular-nums",
+                      columnClass(props.columnKinds?.[j]),
+                    )}
+                  >
+                    {cell}
+                  </td>
+                ))}
+              </tr>
+            ))}
           </tbody>
         </table>
       ) : null}
@@ -143,7 +173,7 @@ export default function VirtualTablePreview(props: {
           aria-label={props.name}
           aria-rowcount={props.count}
           aria-colcount={props.source ? undefined : props.columns}
-          className="flex h-full min-h-0 flex-col text-xs"
+          className="flex h-full min-h-0 flex-col text-meta/4"
           style={{ width: tableWidth }}
           onKeyDown={selectRenderedContentOnSelectAll}
           onCopy={
@@ -167,12 +197,14 @@ export default function VirtualTablePreview(props: {
           }
         >
           {!props.source ? (
-            <div
+            <PanelFrame.Toolbar
               role="row"
-              className="relative z-10 flex min-h-[29px] shrink-0 border-b border-border bg-muted/60 font-medium backdrop-blur"
+              flush
+              rounded="top"
+              className="relative z-10 min-h-[29px]"
             >
               <div
-                className="sticky left-0 z-10 shrink-0 border-r border-border bg-background"
+                className="sticky left-0 z-10 shrink-0 rounded-tl-row surface-card-fill"
                 style={{ width: rowHeader }}
               />
               <div style={{ width: offset(firstColumn), flexShrink: 0 }} />
@@ -183,7 +215,10 @@ export default function VirtualTablePreview(props: {
                     <div
                       role="columnheader"
                       aria-colindex={column + 1}
-                      className="shrink-0 overflow-hidden border-r border-border/40 px-3 py-1.5 text-ellipsis whitespace-pre"
+                      className={cn(
+                        "shrink-0 overflow-hidden px-2 py-1.5 text-ellipsis whitespace-pre last:rounded-tr-row",
+                        columnClass(props.columnKinds?.[column]),
+                      )}
                       style={{ width: sizes[column] }}
                     >
                       {props.header?.[column] ??
@@ -195,7 +230,7 @@ export default function VirtualTablePreview(props: {
                   }
                 />
               ))}
-            </div>
+            </PanelFrame.Toolbar>
           ) : null}
           <ScaledRows
             {...props}
@@ -249,7 +284,7 @@ function RowPage(
             className={
               props.source
                 ? `flex min-h-[29px] font-mono ${props.revealLine != null && Math.min(props.count, Math.max(1, props.revealLine)) === index + 1 ? "bg-primary/10" : ""}`
-                : `flex min-h-[29px] border-b border-border/60 ${(index - (props.header ? 1 : 0)) % 2 ? "bg-muted/30" : ""}`
+                : "flex min-h-[29px] border-b border-divider"
             }
             style={rowMinHeight ? { minHeight: rowMinHeight } : undefined}
             data-preview-reveal={
@@ -261,7 +296,12 @@ function RowPage(
           >
             <div
               role={props.source ? undefined : "rowheader"}
-              className={`${props.source ? "sticky left-0" : "relative"} z-1 shrink-0 border-r border-border bg-background px-2 py-1.5 text-right font-normal text-muted-foreground tabular-nums select-none`}
+              className={cn(
+                "z-1 shrink-0 bg-background py-1.5 text-right font-mono tabular-nums select-none",
+                props.source
+                  ? "sticky left-0 border-r border-border px-2 text-meta/4 text-muted-foreground"
+                  : "relative pe-1 text-micro text-dim-foreground",
+              )}
               style={{
                 width: props.rowHeader,
                 transform: props.source ? undefined : "translateX(var(--preview-scroll-left, 0px))",
@@ -287,7 +327,10 @@ function RowPage(
                 className={
                   props.source
                     ? `min-w-0 flex-1 px-3 py-1 ${props.wrap ? "whitespace-pre-wrap break-words" : "whitespace-pre"}`
-                    : "shrink-0 border-r border-border/40 px-3 py-1.5 whitespace-pre-wrap break-words tabular-nums"
+                    : cn(
+                        "shrink-0 truncate px-2 py-1.5 text-foreground tabular-nums",
+                        columnClass(props.columnKinds?.[column]),
+                      )
                 }
                 style={props.source ? undefined : { width: props.sizes[column] }}
               >
@@ -368,7 +411,15 @@ function ScaledRows(
     (settings) => `${settings.fontFamilySans}:${settings.fontSizeInterface}`,
   );
   const [layout, setLayout] = useState({ offset: 0, height: 0, rowHeight: 29 });
-  const [top, setTop] = useState(0);
+  const [{ top, remainder }, setPosition] = useState({ top: 0, remainder: 0 });
+  const setTop = (value: number) =>
+    setPosition((old) => {
+      const nextTop = value === 0 ? 0 : value + old.remainder;
+      const nextRemainder = value === 0 ? 0 : old.remainder;
+      return old.top === nextTop && old.remainder === nextRemainder
+        ? old
+        : { top: nextTop, remainder: nextRemainder };
+    });
   const pendingReveal = useRef<PendingReveal | null>(null);
   const pendingEnd = useRef<number | null>(null);
   const positionKey = useContext(PreviewPositionKey);
@@ -400,7 +451,7 @@ function ScaledRows(
     pendingReveal.current = pendingRevealAt(node, pendingReveal.current);
     pendingEnd.current = pendingEndAt(node, pendingEnd.current);
     // Native-tail pixels cross rows of different heights before returning to the scaled track.
-    const logicalTop = logicalScrollTop(node.scrollTop, previous);
+    const logicalTop = logicalScrollTop(node.scrollTop + remainder, previous);
     let nativeOffset = 0;
     let remaining = Math.max(0, logicalTop / 29 - maxFirst);
     for (const height of heights) {
@@ -408,11 +459,13 @@ function ScaledRows(
       remaining = Math.max(0, remaining - 1);
       if (!remaining) break;
     }
-    node.scrollTop = Math.min(maxFirst * 29, logicalTop) * scale + nativeOffset;
+    const nextTop = Math.min(maxFirst * 29, logicalTop) * scale + nativeOffset;
+    node.scrollTop = nextTop;
     if (pendingEnd.current !== null) pendingEnd.current = node.scrollTop;
     const reveal = pendingReveal.current;
     if (reveal?.expectedTop !== undefined) reveal.expectedTop = node.scrollTop;
-    setTop(node.scrollTop);
+    // Keep the subpixel anchor that the browser rounds out of scrollTop.
+    setPosition({ top: nextTop, remainder: nextTop - node.scrollTop });
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Scroll the DOM viewport to a requested line after its virtual track has committed.
   useLayoutEffect(() => {
@@ -427,7 +480,7 @@ function ScaledRows(
     pendingRestore.current = undefined;
     const row = Math.min(props.count, Math.max(1, props.revealLine)) - 1;
     node.scrollTop = Math.max(0, (row - headerRows) * 29) * scale;
-    setTop(node.scrollTop);
+    setPosition({ top: node.scrollTop, remainder: 0 });
     pendingEnd.current = null;
     pendingReveal.current = { row, attempts: 0 };
     handledReveal.current = key;
@@ -441,7 +494,7 @@ function ScaledRows(
     pendingRestore.current = undefined;
     node.scrollTop =
       saved === "end" ? node.scrollHeight : Math.max(0, (saved - headerRows) * 29) * scale;
-    setTop(node.scrollTop);
+    setPosition({ top: node.scrollTop, remainder: 0 });
     if (saved === "end") pendingEnd.current = node.scrollTop;
     else
       pendingReveal.current = {
@@ -704,7 +757,7 @@ function ScaledRows(
           pendingReveal.current = null;
           node.scrollTop = event.key === "Home" ? 0 : node.scrollHeight;
           pendingEnd.current = event.key === "End" ? node.scrollTop : null;
-          setTop(node.scrollTop);
+          setPosition({ top: node.scrollTop, remainder: 0 });
         }
       }}
       onScroll={(event) => {
@@ -741,14 +794,15 @@ function ScaledRows(
           className="absolute inset-x-0"
           style={{
             top:
-              maxFirst === 0
+              (maxFirst === 0
                 ? 0
                 : nativeTail
                   ? maxFirst * scale * 29 - layout.offset
                   : position.top +
                     (atStart
                       ? 0
-                      : -layout.offset - ((position.top / scale / 29) % 1) * layout.rowHeight),
+                      : -layout.offset - ((position.top / scale / 29) % 1) * layout.rowHeight)) -
+              remainder,
           }}
         >
           {Array.from({ length: pageCount }, (_, offset) => (

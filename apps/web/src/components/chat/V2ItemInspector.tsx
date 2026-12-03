@@ -46,6 +46,7 @@ import {
   fileReadNotFoundText,
   fileSearchInspectorShowsPattern,
   labelNamesFile,
+  inspectorHasDetail,
 } from "./V2ItemInspector.logic";
 
 interface V2ItemInspectorProps {
@@ -131,6 +132,11 @@ function StructuredValue({
       )}
     </Tag>
   );
+}
+
+/** Whether the inspector can show the item, including output fetched on demand. */
+export function v2ItemInspectorHasContent(item: OrchestrationV2ProjectedTurnItem["item"]): boolean {
+  return inspectorHasDetail(item);
 }
 
 function useFetchedTurnItem(
@@ -219,7 +225,7 @@ export function TurnItemDetailStatus(props: {
   }
   if (props.error) {
     return (
-      <div className="text-destructive text-xs">
+      <div className="text-destructive text-meta">
         <T>
           Couldn&apos;t load output: <Var>{props.error}</Var>
         </T>
@@ -237,7 +243,7 @@ function ToolOutput(props: ToolOutputState) {
       <T>Loading output…</T>
     </div>
   ) : props.error ? (
-    <div className="text-destructive">
+    <div className="text-error-foreground">
       <T>
         Couldn&apos;t load output: <Var>{props.error}</Var>
       </T>
@@ -258,6 +264,7 @@ export function FetchedToolOutput(props: {
   readonly fallbackBody: ReactNode;
   readonly onImageExpand?: ((preview: ExpandedImagePreview) => void) | undefined;
   readonly source?: TurnItemSource | undefined;
+  readonly showImages?: boolean;
   readonly showsViewedImage?: boolean;
 }) {
   const { item, output } = useFetchedTurnItem(
@@ -273,7 +280,9 @@ export function FetchedToolOutput(props: {
 
   const missingFile = props.fileRead ? fileReadNotFoundText(item, output.output, props.cwd) : null;
   if (missingFile && output.images.length === 0) {
-    return <p className={cn(monoClassName, "wrap-anywhere text-destructive")}>{missingFile}</p>;
+    return (
+      <p className={cn(monoClassName, "wrap-anywhere text-error-foreground")}>{missingFile}</p>
+    );
   }
 
   const showFallback = !(props.fileRead && item.status === "failed" && output.pending);
@@ -281,7 +290,9 @@ export function FetchedToolOutput(props: {
     <>
       {showFallback ? props.fallbackBody : null}
       <div className={cn("mt-1.5 space-y-1.5", monoClassName)}>
-        <ToolOutputImages {...output} onImageExpand={props.onImageExpand} />
+        {props.showImages !== false ? (
+          <ToolOutputImages {...output} onImageExpand={props.onImageExpand} />
+        ) : null}
         <ToolOutput
           {...output}
           empty={output.empty && !props.showsViewedImage}
@@ -305,7 +316,7 @@ function WebSearchResultLink(props: {
       href={props.href}
       target="_blank"
       rel="noreferrer"
-      className="inline-flex items-center gap-1 font-medium text-foreground hover:underline"
+      className="inline-flex items-center gap-1 text-label text-foreground hover:underline"
       onClick={(event) => {
         if (
           resolveLinkTarget({
@@ -400,11 +411,11 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
   const fileSearchFailure = item.type === "file_search" ? fileSearchFailureText(item) : null;
   const outputState = fetched.output;
   return (
-    <div className="space-y-2 text-xs" data-v2-item-inspector={item.type}>
+    <div className="space-y-2 text-meta" data-v2-item-inspector={item.type}>
       {item.type === "reasoning" && (item.text || outputState.pending || outputState.error) ? (
         <div className="space-y-1.5">
           {item.text ? (
-            <div className="rounded-md border border-border/45 bg-muted/15 p-2 italic text-muted-foreground">
+            <div className="rounded-control border border-transparent surface-timeline-inspector p-2 italic text-muted-foreground">
               <ChatMarkdown
                 text={item.text}
                 cwd={props.cwd}
@@ -464,10 +475,10 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
                   role="group"
                   aria-label={gt`${{ additions: item.additions ?? 0 }} additions, ${{ deletions: item.deletions ?? 0 }} deletions`}
                 >
-                  <span aria-hidden="true" className="text-diff-addition">
+                  <span aria-hidden="true" className="text-diff-addition-foreground">
                     +{formatDiffCount(item.additions ?? 0)}
                   </span>{" "}
-                  <span aria-hidden="true" className="text-diff-deletion">
+                  <span aria-hidden="true" className="text-diff-deletion-foreground">
                     -{formatDiffCount(item.deletions ?? 0)}
                   </span>
                 </span>
@@ -475,7 +486,7 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
               {props.onOpenToolDiff ? (
                 <Button
                   size="xs"
-                  variant="outline"
+                  variant="secondary"
                   onClick={() =>
                     props.onOpenToolDiff?.({
                       threadId: props.projectedItem.sourceThreadId,
@@ -532,7 +543,7 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
                     {result.title ?? result.url}
                   </WebSearchResultLink>
                 ) : (
-                  <p className="font-medium text-foreground">
+                  <p className="text-label text-foreground">
                     {result.title ?? result.url ?? gt`Search result`}
                   </p>
                 )}

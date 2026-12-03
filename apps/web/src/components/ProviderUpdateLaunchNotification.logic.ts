@@ -237,12 +237,12 @@ export function getProviderUpdateRunOutcome(
   resolve: MessageResolver = m,
 ): ProviderUpdateRunOutcome {
   if (isAtomCommandInterrupted(run.result)) return { status: "interrupted" };
-  const label = `${run.machineLabel} · ${PROVIDER_DISPLAY_NAMES[run.driver] ?? run.driver}`;
+  const label = PROVIDER_DISPLAY_NAMES[run.driver] ?? run.driver;
   if (run.result._tag === "Failure") {
     const error = squashAtomCommandFailure(run.result);
     return {
       status: "failed",
-      line: `${label}: ${thrownErrorMessage(error, resolve) ?? resolve(msg("Provider update failed."))}`,
+      line: `${label}: ${thrownErrorMessage(error, resolve) ?? resolve(msg("Provider update failed."))}\n${run.machineLabel}`,
     };
   }
   const provider = run.result.value.providers.find(
@@ -254,11 +254,11 @@ export function getProviderUpdateRunOutcome(
     ? {
         status: "updated",
         driver: run.driver,
-        message: restartNotice ? `${label}: ${restartNotice}` : null,
+        message: restartNotice ? `${label}: ${restartNotice}\n${run.machineLabel}` : null,
       }
     : {
         status: "failed",
-        line: `${label}: ${updateState?.message ?? resolve(msg("Provider update did not finish."))}`,
+        line: `${label}: ${updateState?.message ?? resolve(msg("Provider update did not finish."))}\n${run.machineLabel}`,
       };
 }
 

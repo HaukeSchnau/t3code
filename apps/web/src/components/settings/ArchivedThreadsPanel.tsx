@@ -3,8 +3,7 @@ import type { ContextMenuSource } from "@t3tools/contracts";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import { m as resolveMessage } from "~/i18n/messages";
 import { settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
-import { Spinner } from "~/components/ui/spinner";
-import { ArchiveIcon, ArchiveX, CheckCheckIcon, SearchIcon, Trash2Icon, XIcon } from "lucide-react";
+import { ArchiveIcon, ArchiveRestoreIcon, CheckCheckIcon, Trash2Icon } from "lucide-react";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { presentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { threadSearchSubject } from "@t3tools/client-runtime/state/thread-search";
@@ -25,19 +24,24 @@ import { readLocalApi } from "../../localApi";
 import { useArchivedThreadSnapshots } from "../../lib/archivedThreadsState";
 import { RelativeTime } from "../RelativeTime";
 import { Button } from "../ui/button";
-import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import {
   SettingsPageContainer,
   SettingsRow,
-  SettingsSearchTarget,
   SettingsSection,
+  SettingsToolbar,
+  SettingsSearchField,
+  SettingsNoMatches,
+  SettingsLoadingRows,
+  SettingsEmptyState,
+  SettingsEmptyTiles,
+  SettingsEmptyTile,
 } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
-import { PageEmptyState, PageEmptyTile, PageEmptyTiles } from "../PageEmptyState";
 import { ProjectFavicon } from "../ProjectFavicon";
 
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { type ReactNode, useRef, useState } from "react";
 import { observeIntersection } from "~/lib/observeIntersection";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -49,7 +53,7 @@ const ARCHIVE_ACTIONS = [
     label: msg("Unarchive"),
     threadLabel: ({ title }: { title: string }) => msg`Unarchive ${{ title }}`,
     failureTitle: msg("Failed to unarchive thread"),
-    Icon: ArchiveX,
+    Icon: ArchiveRestoreIcon,
   },
   {
     action: "delete",
@@ -90,7 +94,7 @@ function ArchivedThreadChunk(props: {
           { root: node.closest("[data-settings-page-scroll]"), rootMargin: "1200px 0px" },
         );
       }}
-      className="*:not-first:border-t *:not-first:border-border/50"
+      className="*:not-first:border-t *:not-first:border-divider"
       style={view.near ? undefined : { height: view.rowHeight * rowCount }}
     >
       {view.near ? props.renderRows() : null}
@@ -105,8 +109,6 @@ export function ArchivedThreadsPanel() {
   const { scope, groups: projectGroups, environments } = useSettingsScope();
   const { unarchiveThread, confirmAndDeleteThread } = useThreadActions();
   const pendingActionsRef = useRef(new Set<string>());
-  const searchInputRef = useRef<HTMLInputElement>(null);
-  const [searchQuery, setSearchQuery] = useState("");
   const [pendingKeys, setPendingKeys] = useState<ReadonlySet<string>>(() => new Set());
   const {
     snapshots: archivedSnapshots,
@@ -114,8 +116,9 @@ export function ArchivedThreadsPanel() {
     isLoading: isLoadingArchive,
     refresh: refreshArchivedThreads,
   } = useArchivedThreadSnapshots(scope.environmentIds);
+  const [archiveQuery, setArchiveQuery] = useState("");
 
-  const { groups: archivedGroups, hasMultipleEnvironments } = (() => {
+  const { groups: allArchivedGroups, hasMultipleEnvironments } = (() => {
     const selectedProjectKeys =
       scope.kind === "project" || scope.kind === "checkout"
         ? new Set(scope.members.map((member) => `${member.environmentId}:${member.id}`))
@@ -212,14 +215,14 @@ export function ArchivedThreadsPanel() {
     }
     return { groups: sortedGroups, hasMultipleEnvironments };
   })();
-
-  const filteredGroups = (() => {
-    const query = searchQuery.trim().toLocaleLowerCase();
-    const foldedQuery = foldSearchQuery(searchQuery);
+  // Filters the loaded snapshots on the client.
+  const archivedGroups = (() => {
+    const query = archiveQuery.trim().toLocaleLowerCase();
+    const foldedQuery = foldSearchQuery(archiveQuery);
     const matches = (text: string) => text.toLocaleLowerCase().includes(query);
     const filtered = [];
     let firstRow = 0;
-    for (const group of archivedGroups) {
+    for (const group of allArchivedGroups) {
       let threads = group.threads;
       if (query && !matches(group.title)) {
         // As in rankSearchItems, only try typos without a strong match. Keep archive order.
@@ -261,11 +264,6 @@ export function ArchivedThreadsPanel() {
   })();
 
   type ArchivedThread = (typeof archivedGroups)[number]["threads"][number];
-
-  const clearSearch = () => {
-    setSearchQuery("");
-    searchInputRef.current?.focus();
-  };
 
   const reportFailure = (result: AtomCommandResult<unknown, unknown> | null, title: string) => {
     if (result?._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
@@ -318,6 +316,7 @@ export function ArchivedThreadsPanel() {
         ARCHIVE_ACTIONS.map(({ action, label }) => ({
           id: action,
           label: m(label),
+          icon: action === "unarchive" ? "archive-restore" : "trash",
           destructive: action === "delete",
         })),
         position,
@@ -345,18 +344,39 @@ export function ArchivedThreadsPanel() {
         }}
         title={<span dir={textDirection(thread.title)}>{thread.title}</span>}
         description={
-          <span className={hasMultipleEnvironments ? "block truncate" : undefined}>
-            {hasMultipleEnvironments ? `${thread.environmentLabel} · ` : null}
-            <T>
-              Archived{" "}
-              <Var>
-                <RelativeTime timestamp={thread.archivedAt ?? thread.createdAt} />
-              </Var>
-              {" \u00b7 Created "}
-              <Var>
-                <RelativeTime timestamp={thread.createdAt} />
-              </Var>
-            </T>
+          <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            {hasMultipleEnvironments ? (
+              <span className="w-full truncate">{thread.environmentLabel}</span>
+            ) : null}
+            <Tooltip>
+              <TooltipTrigger render={<span tabIndex={0} />}>
+                <T>
+                  Archived{" "}
+                  <Var>
+                    <RelativeTime timestamp={thread.archivedAt ?? thread.createdAt} />
+                  </Var>
+                </T>
+              </TooltipTrigger>
+              <TooltipPopup side="top">
+                <T>
+                  Created{" "}
+                  <Var>
+                    <RelativeTime timestamp={thread.createdAt} />
+                  </Var>
+                </T>
+              </TooltipPopup>
+            </Tooltip>
+            {thread.messageCount === undefined ? null : (
+              <span>
+                {gt`${plural(
+                  { count: thread.messageCount },
+                  {
+                    one: part`${{ count: thread.messageCount }} message`,
+                    other: part`${{ count: thread.messageCount }} messages`,
+                  },
+                )}`}
+              </span>
+            )}
           </span>
         }
         control={
@@ -367,7 +387,7 @@ export function ArchivedThreadsPanel() {
                 render={
                   <Button
                     type="button"
-                    variant={action === "delete" ? "destructive-outline" : "outline"}
+                    variant={action === "delete" ? "destructive-outline" : "secondary"}
                     size="icon-sm"
                     aria-label={m(threadLabel({ title: thread.title }))}
                     disabled={pendingKeys.has(threadKey)}
@@ -385,137 +405,92 @@ export function ArchivedThreadsPanel() {
     );
   };
 
-  const empty = archivedGroups.length === 0 && !isLoadingArchive && !archiveError;
   return (
-    <SettingsPageContainer className={empty ? "min-h-full" : ""}>
-      {empty ? (
+    <SettingsPageContainer
+      centered={allArchivedGroups.length === 0 && !isLoadingArchive && !archiveError}
+    >
+      {allArchivedGroups.length > 0 ? (
+        <SettingsToolbar>
+          <SettingsSearchField
+            value={archiveQuery}
+            onChange={setArchiveQuery}
+            placeholder={gt`Search archived threads`}
+          />
+        </SettingsToolbar>
+      ) : null}
+      {allArchivedGroups.length > 0 && archivedGroups.length === 0 ? (
+        <SettingsNoMatches onClear={() => setArchiveQuery("")}>
+          <T>
+            No archived threads match “<Var>{archiveQuery.trim()}</Var>”.
+          </T>
+        </SettingsNoMatches>
+      ) : null}
+      {allArchivedGroups.length === 0 && (isLoadingArchive || archiveError) ? (
         <SettingsSection
-          id={searchableSetting("archive").id}
+          id={isLoadingArchive ? undefined : searchableSetting("archive").id}
           title={searchableSetting("archive").title}
           hideTitle
-          variant="plain"
-          className="flex flex-1 flex-col justify-center pt-20"
         >
-          <PageEmptyState
+          {isLoadingArchive ? (
+            <SettingsLoadingRows label={gt`Loading archived threads`} />
+          ) : (
+            <SettingsRow
+              title={
+                <span className="inline-flex items-center gap-2">
+                  <ArchiveIcon className="size-3.5 text-muted-foreground" />
+                  {gt`Could not load archived threads`}
+                </span>
+              }
+              description={archiveError}
+            />
+          )}
+        </SettingsSection>
+      ) : allArchivedGroups.length === 0 ? (
+        <section id={searchableSetting("archive").id} tabIndex={-1} className="pt-19">
+          <SettingsEmptyState
             icon={<ArchiveIcon />}
             title={gt`No archived threads`}
-            description={gt`Threads you archive stay here and can be restored at any time.`}
+            description={gt`Threads you archive stay searchable here and can be restored at any time.`}
           >
-            <PageEmptyTiles>
-              <PageEmptyTile
+            <SettingsEmptyTiles narrow>
+              <SettingsEmptyTile
                 icon={<ArchiveIcon />}
                 title={gt`Archive a thread`}
                 description={gt`From its menu in the sidebar.`}
               />
-              <PageEmptyTile
+              <SettingsEmptyTile
                 icon={<CheckCheckIcon />}
                 title={gt`Settled threads`}
                 description={gt`Cleared from Settled.`}
               />
-            </PageEmptyTiles>
-          </PageEmptyState>
-        </SettingsSection>
-      ) : archivedGroups.length === 0 ? (
-        <SettingsSection
-          id={isLoadingArchive ? undefined : searchableSetting("archive").id}
-          title={searchableSetting("archive").title}
-        >
-          <SettingsRow
-            title={
-              <span className="inline-flex items-center gap-2">
-                {isLoadingArchive ? (
-                  <Spinner size="sm" tone="muted" />
-                ) : (
-                  <ArchiveIcon className="size-3.5 text-muted-foreground" />
-                )}
-                {isLoadingArchive
-                  ? gt`Loading archived threads`
-                  : gt`Could not load archived threads`}
-              </span>
-            }
-            description={isLoadingArchive ? gt`Checking connected environments.` : archiveError}
-          />
-        </SettingsSection>
+            </SettingsEmptyTiles>
+          </SettingsEmptyState>
+        </section>
       ) : (
-        <>
-          <SettingsSearchTarget {...searchableSetting("archive")}>
-            <InputGroup
-              onKeyDown={(event) => {
-                if (event.key !== "Escape" || event.defaultPrevented) return;
-                if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-                const composing = event.nativeEvent.isComposing || event.keyCode === 229;
-                if (composing) {
-                  event.stopPropagation();
-                  return;
-                }
-                if (searchQuery.length === 0 && !event.repeat) return;
-                event.preventDefault();
-                event.stopPropagation();
-                clearSearch();
-              }}
-            >
-              <InputGroupAddon>
-                <SearchIcon aria-hidden />
-              </InputGroupAddon>
-              {/* Native search inputs clear on Escape even during IME composition. */}
-              <InputGroupInput
-                ref={searchInputRef}
-                type="text"
-                role="searchbox"
-                enterKeyHint="search"
-                spellCheck={false}
-                autoComplete="off"
-                aria-label={gt`Search archived threads`}
-                placeholder={gt`Search archived threads`}
-                value={searchQuery}
-                onChange={(event) => setSearchQuery(event.currentTarget.value)}
-              />
-              {searchQuery.length > 0 ? (
-                <InputGroupAddon align="inline-end">
-                  <Button
-                    type="button"
-                    size="icon-micro"
-                    variant="ghost-muted"
-                    aria-label={gt`Clear search`}
-                    onClick={clearSearch}
-                  >
-                    <XIcon className="size-3" />
-                  </Button>
-                </InputGroupAddon>
-              ) : null}
-            </InputGroup>
-          </SettingsSearchTarget>
-          {filteredGroups.length === 0 ? (
-            <div role="status">
-              <PageEmptyState
-                icon={<SearchIcon />}
-                title={gt`No matching archived threads`}
-                description={gt`Try another title, project, or environment.`}
-                className="py-12"
-              />
-            </div>
-          ) : (
-            filteredGroups.map(({ key, project, title, firstRow, threads: projectThreads }) => (
-              <SettingsSection key={key} title={title} icon={<ProjectFavicon project={project} />}>
-                {Array.from(
-                  { length: Math.ceil(projectThreads.length / ARCHIVED_ROW_CHUNK_SIZE) },
-                  (_, chunkIndex) => {
-                    const start = chunkIndex * ARCHIVED_ROW_CHUNK_SIZE;
-                    const rows = projectThreads.slice(start, start + ARCHIVED_ROW_CHUNK_SIZE);
-                    return (
-                      <ArchivedThreadChunk
-                        key={chunkIndex}
-                        rowCount={rows.length}
-                        initiallyMounted={firstRow + start < ARCHIVED_ROW_CHUNK_SIZE}
-                        renderRows={() => rows.map(renderRow)}
-                      />
-                    );
-                  },
-                )}
-              </SettingsSection>
-            ))
-          )}
-        </>
+        archivedGroups.map(({ key, project, title, firstRow, threads: projectThreads }, index) => (
+          <SettingsSection
+            key={key}
+            id={index === 0 ? searchableSetting("archive").id : undefined}
+            title={title}
+            icon={<ProjectFavicon project={project} />}
+          >
+            {Array.from(
+              { length: Math.ceil(projectThreads.length / ARCHIVED_ROW_CHUNK_SIZE) },
+              (_, chunkIndex) => {
+                const start = chunkIndex * ARCHIVED_ROW_CHUNK_SIZE;
+                const rows = projectThreads.slice(start, start + ARCHIVED_ROW_CHUNK_SIZE);
+                return (
+                  <ArchivedThreadChunk
+                    key={chunkIndex}
+                    rowCount={rows.length}
+                    initiallyMounted={firstRow + start < ARCHIVED_ROW_CHUNK_SIZE}
+                    renderRows={() => rows.map(renderRow)}
+                  />
+                );
+              },
+            )}
+          </SettingsSection>
+        ))
       )}
     </SettingsPageContainer>
   );

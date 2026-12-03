@@ -51,6 +51,8 @@ import { ListChoiceRow as SettingsChoiceRow } from "../../components/ui/ListChoi
 import { SettingsSection } from "../settings/components/SettingsSection";
 import { Button } from "../../components/ui/Button";
 import { Sheet } from "../../components/ui/Sheet";
+import { SurfaceFrame } from "../../components/ui/SurfaceFrame";
+import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { RUNTIME_MODE_CHOICES } from "./thread-settings-options";
 
 /** The same five levels as web's access picker: read-only, then the runtime modes. */
@@ -118,6 +120,7 @@ function PendingLinkRequest(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
+  const { surfaceTokens } = useAppearancePreferences();
   const { item } = props;
   const [open, setOpen] = useState(false);
   const [declining, setDeclining] = useState(false);
@@ -144,7 +147,12 @@ function PendingLinkRequest(props: {
   };
 
   return (
-    <View className="mb-3 gap-3 rounded-[20px] border border-border bg-card-alt p-4">
+    <SurfaceFrame
+      tokens={surfaceTokens.panel}
+      borderRadius={20}
+      className="mb-3"
+      contentClassName="gap-3 p-4"
+    >
       <View className="gap-1">
         <Text className="font-t3-bold text-base text-foreground">
           {item.url === undefined
@@ -200,7 +208,7 @@ function PendingLinkRequest(props: {
           onClose={() => setOpen(false)}
         />
       ) : null}
-    </View>
+    </SurfaceFrame>
   );
 }
 

@@ -1,13 +1,13 @@
 import { useGT } from "gt-react";
 import { ChevronDownIcon, ChevronUpIcon } from "lucide-react";
-import { WorkLogBlock } from "./WorkLog";
-import { use } from "react";
-import { V2LifecycleRow } from "./V2LifecycleRow";
+import { type TimelineRow, TimelineRowCtx } from "./timelineRowContext";
+import { WorkLogBlock, WorkLogButton, WorkLogVerb } from "./WorkLog";
+import { memo, use } from "react";
 import { FeedbackRequestCard } from "./FeedbackRequestCard";
+import { V2LifecycleRow } from "./V2LifecycleRow";
 import { HandoffRequestCard } from "./HandoffRequestCard";
 import { LinkRequestCard } from "./LinkRequestCard";
 import { SecretRequestCard } from "./SecretRequestCard";
-import { TimelineRowCtx, type TimelineRow } from "./timelineRowContext";
 
 export function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "event" }> }) {
   const ctx = use(TimelineRowCtx);
@@ -24,27 +24,20 @@ export function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
     const disclosure = row.agentDisclosure;
     const Chevron = disclosure?.expanded ? ChevronUpIcon : ChevronDownIcon;
     return (
-      <WorkLogBlock continues={row.continuesWorkLog}>
-        {(row.subagents ?? [row.projectedItem]).map(({ item: child }) => (
-          <V2LifecycleRow
-            key={child.id}
-            environmentId={ctx.activeThreadEnvironmentId}
-            item={child}
-            runs={ctx.runs}
-            onOpenThread={ctx.onOpenThread}
-          />
-        ))}
+      <WorkLogBlock continues={row.continuesWorkLog} precedesPrompt={row.precedesPrompt}>
+        <V2SubagentGroup key={`${ctx.routeThreadKey}:${row.id}`} row={row} />
         {disclosure ? (
-          <button
-            type="button"
+          <WorkLogButton
             aria-expanded={disclosure.expanded}
             data-scroll-anchor-ignore
             onClick={() => ctx.onToggleWorkGroup(disclosure.groupId, row.id)}
-            className="ms-7 flex min-h-6 cursor-pointer select-none items-center gap-1 rounded-md px-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
-          >
-            {disclosure.expanded ? gt`Show less` : gt`Show ${{ count: disclosure.count }} more`}
-            <Chevron aria-hidden className="size-3.5 shrink-0" />
-          </button>
+            icon={<Chevron aria-hidden className="size-3.5 shrink-0 text-dim-foreground" />}
+            label={
+              <WorkLogVerb tone="muted">
+                {disclosure.expanded ? gt`Show less` : gt`Show ${{ count: disclosure.count }} more`}
+              </WorkLogVerb>
+            }
+          />
         ) : null}
       </WorkLogBlock>
     );
@@ -90,7 +83,6 @@ export function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
       environmentId={ctx.activeThreadEnvironmentId}
       item={item}
       resourceSummary={row.resourceSummary}
-      runs={ctx.runs}
       onOpenThread={ctx.onOpenThread}
       onRetryWorkspacePreparation={
         retryRunId === null ? undefined : () => ctx.onRetryWorkspacePreparation?.(retryRunId)
@@ -98,8 +90,33 @@ export function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
     />
   );
   return item.type === "run_interrupt_result" ? (
-    <WorkLogBlock continues={row.continuesWorkLog}>{lifecycleRow}</WorkLogBlock>
+    <WorkLogBlock continues={row.continuesWorkLog} precedesPrompt={row.precedesPrompt}>
+      {lifecycleRow}
+    </WorkLogBlock>
   ) : (
     lifecycleRow
   );
 }
+
+/** Subagents in a turn: one row each on the tool rows' rhythm, in the order they were started. */
+export const V2SubagentGroup = memo(function V2SubagentGroup({
+  row,
+}: {
+  row: Extract<TimelineRow, { kind: "event" }>;
+}) {
+  const ctx = use(TimelineRowCtx);
+  return (
+    <>
+      {(row.subagents ?? [row.projectedItem]).map(({ item }) =>
+        item.type === "subagent" ? (
+          <V2LifecycleRow
+            environmentId={ctx.activeThreadEnvironmentId}
+            key={item.id}
+            item={item}
+            onOpenThread={ctx.onOpenThread}
+          />
+        ) : null,
+      )}
+    </>
+  );
+});

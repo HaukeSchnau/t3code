@@ -34,7 +34,8 @@ export const pl: Messages = {
     downloadForAndroid: "Pobierz na Androida",
     sourceLink: "Ukradnij nasz kod (legalnie)",
     alsoOnPhone: "Dostępne też na telefonie:",
-    screenshotAlt: "T3 Code uruchamiający subagenty Claude, Codex, Muse i Gemini w jednym wątku",
+    screenshotAlt:
+      "T3 Code z listą wątków obok otwartego wątku Claude, którego zadokowana karta szczegółów pokazuje gałąź, zmiany, powiązany pull request z zaliczonymi kontrolami, limity użycia, kontekst, automatyzację i rozwidlenie",
     endorsementsTitle: "Tolerowany przez ponad {users} programistów",
     endorsementsSub: "Niektórzy nawet tweetowali o tym.",
     endorsementsLabel: "Opinie programistów",
@@ -90,10 +91,13 @@ export const pl: Messages = {
     channelLabel: "Kanał wydań",
     stable: "Stabilna",
     nightly: "Nightly",
+    stableTagline: "Każde wydanie to build, który wcześniej działał już jako Nightly.",
+    nightlyTagline: "Nowe zmiany od razu, zanim trafią do Stable. Spodziewaj się niedoróbek.",
     intelNote: "Masz Maca z Intelem? {link}.",
     intelLink: "Pobierz wersję x64",
     linuxNote:
       "Aby korzystać z aktualizacji w aplikacji, zainstaluj pakiet .deb lub uruchom plik AppImage bezpośrednio. Rozpakowane kopie nie mogą się same aktualizować.",
+    exeArmNote: "Masz ARM? Pobierz arm64: {exe}.",
     mobile: "Mobile",
     iphoneIpad: "iPhone i iPad",
     terminal: "Terminal",

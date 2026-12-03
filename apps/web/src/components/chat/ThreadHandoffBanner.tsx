@@ -112,7 +112,7 @@ export function useThreadHandoffBannerItem(
             actions: (
               <Button
                 size="xs"
-                variant="ghost"
+                variant="ghost-muted"
                 disabled={adopting}
                 onClick={() => {
                   setAdopting(true);
@@ -155,7 +155,7 @@ export function useThreadHandoffBannerItem(
         actions: (
           <Button
             size="xs"
-            variant="ghost"
+            variant="ghost-muted"
             disabled={cancelling || !canMove}
             onClick={() => {
               setCancelling(true);
@@ -193,7 +193,7 @@ export function useThreadHandoffBannerItem(
         actions: (
           <Button
             size="xs"
-            variant="ghost"
+            variant="ghost-muted"
             onClick={() =>
               // Without a connection to that machine, this one reads the thread over its link.
               void (connected.includes(handoff.environmentId)
@@ -229,7 +229,7 @@ export function useThreadHandoffBannerItem(
               actions: (
                 <Button
                   size="xs"
-                  variant="ghost"
+                  variant="ghost-muted"
                   onClick={() =>
                     openThreadHandoffDialog(scopeThreadRef(shell.environmentId, shell.id))
                   }

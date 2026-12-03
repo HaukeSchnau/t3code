@@ -21,7 +21,7 @@ import {
   useClientSettingsHydrationStatus,
 } from "~/hooks/useSettings";
 import { useT3ConnectAuthPrompt } from "../clerk/useT3ConnectAuthPrompt";
-import { Button } from "../ui/button";
+import { Button, InlineButton } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { NumberField, NumberFieldGroup, NumberFieldInput } from "../ui/number-field";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -79,18 +79,21 @@ function LabsWarning({ targetHash }: { readonly targetHash: string }) {
     if (targetHash !== "") void navigate({ to: ".", hash: targetHash, replace: true });
   };
   return (
-    <div className="absolute inset-0 flex items-center-safe justify-center overflow-y-auto scrollbar-gutter-both bg-background/40 px-4 py-10">
+    <div className="absolute inset-0 flex items-center-safe justify-center overflow-y-auto scrollbar-gutter-both dialog-backdrop px-4 py-10">
       <section
         role="dialog"
         aria-labelledby="labs-warning-title"
         aria-describedby="labs-warning-description"
-        className="dialog-glass w-full max-w-md rounded-2xl border p-6"
+        className="surface-dialog w-full max-w-md rounded-pane p-6"
       >
         <FlaskConicalIcon className="size-6 text-muted-foreground" aria-hidden />
-        <h2 id="labs-warning-title" className="mt-4 text-lg leading-tight font-semibold">
+        <h2 id="labs-warning-title" className="mt-4 text-title">
           <T>Labs features are not stable</T>
         </h2>
-        <div id="labs-warning-description" className="mt-2 space-y-2 text-sm text-muted-foreground">
+        <div
+          id="labs-warning-description"
+          className="mt-2 space-y-2 text-body text-muted-foreground"
+        >
           <p>
             <T>
               Everything in Labs is still being built. Features here can change, break, or go away
@@ -102,7 +105,7 @@ function LabsWarning({ targetHash }: { readonly targetHash: string }) {
           </p>
         </div>
         <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-          <Button variant="outline" onClick={() => void navigate({ to: "/settings/general" })}>
+          <Button variant="secondary" onClick={() => void navigate({ to: "/settings/general" })}>
             <T>Go back</T>
           </Button>
           <Button autoFocus onClick={() => void accept()}>
@@ -132,7 +135,56 @@ function LabsSettings() {
         <FastWorktreeCheckoutRow />
         <AgentFeedbackRow />
       </SettingsSection>
+      <SettingsSection
+        id="redesign"
+        title={gt({ context: "settings section, labs features of the redesign" })`Redesign`}
+      >
+        <ScrollingWorkspacesRow />
+        <TurnWorkFoldRow />
+      </SettingsSection>
     </SettingsPageContainer>
+  );
+}
+
+function ScrollingWorkspacesRow() {
+  const searchableSetting = useSearchableSetting();
+  const gt = useGT();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  return (
+    <SettingsRow
+      {...searchableSetting("scrolling-workspaces")}
+      description={gt`Panes scroll sideways instead of shrinking, and you can keep several workspaces with an overview, swipes and a layout tour. Splits, tabs and layout templates work either way.`}
+      control={
+        <Switch
+          checked={settings.scrollingWorkspacesEnabled}
+          onCheckedChange={(checked) =>
+            updateSettings({ scrollingWorkspacesEnabled: Boolean(checked) })
+          }
+          aria-label={gt`Scrolling workspaces`}
+        />
+      }
+    />
+  );
+}
+
+function TurnWorkFoldRow() {
+  const searchableSetting = useSearchableSetting();
+  const gt = useGT();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  return (
+    <SettingsRow
+      {...searchableSetting("turn-work-fold")}
+      description={gt`Gather a running turn's tool calls and notes under one Working line that folds into its Worked for row when the turn ends, with the tool calls inside shown open.`}
+      control={
+        <Switch
+          checked={settings.turnWorkFoldEnabled}
+          onCheckedChange={(checked) => updateSettings({ turnWorkFoldEnabled: Boolean(checked) })}
+          aria-label={gt`Fold each turn's work`}
+        />
+      }
+    />
   );
 }
 
@@ -246,7 +298,7 @@ function GuestLinksRowWithSignIn() {
       {...searchableSetting("guest-links")}
       description={gt`Share a thread with a guest who watches it live in a browser and sends messages you approve. Sign in to T3 Connect to use guest links.`}
       control={
-        <Button size="sm" variant="outline" onClick={openAuthPrompt}>
+        <Button size="sm" variant="secondary" onClick={openAuthPrompt}>
           <T>Sign in</T>
         </Button>
       }
@@ -280,10 +332,8 @@ function GuestLinksRow() {
         <T>
           Share a thread with a guest who watches it live in a browser and sends messages you
           approve. Needs T3 Connect: sign in and link this machine in{" "}
-          <Link to="/settings/access" className="underline underline-offset-2">
-            Sharing & access
-          </Link>
-          . Turning it off stops every guest link.
+          <InlineButton render={<Link to="/settings/access" />}>Sharing & access</InlineButton>.
+          Turning it off stops every guest link.
         </T>
       }
       control={
@@ -436,19 +486,16 @@ function SimlockHostsRow() {
       description={
         <T>
           Let the Device panel lease simulators and emulators from your own{" "}
-          <a
-            href="https://incubator.callstack.com/simlock/"
-            target="_blank"
-            rel="noreferrer"
-            className="underline underline-offset-2"
+          <InlineButton
+            render={
+              <a href="https://incubator.callstack.com/simlock/" target="_blank" rel="noreferrer" />
+            }
           >
             Simlock
-          </a>{" "}
+          </InlineButton>{" "}
           pool, added in{" "}
-          <Link to="/settings/devices" className="underline underline-offset-2">
-            Devices
-          </Link>
-          . An alpha that may change or break. T3 Code never installs Simlock.
+          <InlineButton render={<Link to="/settings/devices" />}>Devices</InlineButton>. An alpha
+          that may change or break. T3 Code never installs Simlock.
         </T>
       }
       control={
@@ -560,7 +607,7 @@ function AgentFeedbackRow() {
           </SelectTrigger>
           <SelectPopup align="end" alignItemWithTrigger={false}>
             {AGENT_FEEDBACK_MODES.map((mode) => (
-              <SelectItem key={mode} hideIndicator value={mode}>
+              <SelectItem key={mode} value={mode}>
                 {m(AGENT_FEEDBACK_MODE_LABELS[mode])}
               </SelectItem>
             ))}

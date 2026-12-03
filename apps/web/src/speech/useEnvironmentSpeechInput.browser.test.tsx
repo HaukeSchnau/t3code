@@ -65,6 +65,10 @@ const mocks = vi.hoisted(() => ({
 vi.mock("../components/sidebar/mainAppLocation", () => ({
   useCloseAppModal: () => () => Promise.resolve(),
 }));
+// The redesign's modal reads the theme editor, whose palette module needs the real session state.
+vi.mock("../components/settings/themeEditorStore", () => ({
+  useThemeEditorStore: (select: (store: { session: null }) => unknown) => select({ session: null }),
+}));
 vi.mock("../state/session", () => ({
   useEnvironmentScope: (id: string) => mocks.canDictate.has(id),
   usePreparedConnection: (environmentId: string | null) => {
@@ -438,20 +442,20 @@ it.each([["a stored thread draft keeps recording into it", true, false]])(
     await act(() => mocks.voice.start());
     expect(mocks.voice.state.phase).toBe("recording");
     // The indicator stays away while the recording's own editor is on screen.
-    expect(page.getByRole("button", { name: "Stop voice input" }).query()).toBeNull();
+    expect(page.getByRole("button", { name: "Finish voice input" }).query()).toBeNull();
 
     await screen.rerender(view("thread-b"));
     // One microphone: thread-b cannot start its own recording while thread-a's runs.
     expect(mocks.voice.available).toBe(!persistent);
     if (!persistent) {
       await expect
-        .element(page.getByRole("button", { name: "Stop voice input" }))
+        .element(page.getByRole("button", { name: "Finish voice input" }))
         .not.toBeInTheDocument();
       expect(mocks.transcribeCalls).toEqual([]);
       expect(mocks.storedDraft).toBe("Earlier text");
       return;
     }
-    await page.getByRole("button", { name: "Stop voice input" }).click();
+    await page.getByRole("button", { name: "Finish voice input" }).click();
 
     await vi.waitFor(() => expect(mocks.storedDraft).toBe("Earlier text dictated"));
     expect(mocks.transcribeCalls).toEqual([onDevice ? "apple-speech" : "env-a"]);

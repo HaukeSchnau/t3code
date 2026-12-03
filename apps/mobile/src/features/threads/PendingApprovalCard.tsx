@@ -17,7 +17,9 @@ import { type ComponentRef, useRef, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { SurfaceFrame } from "../../components/ui/SurfaceFrame";
 import type { PendingApproval } from "@t3tools/client-runtime/work-log/thread-feed";
+import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 
 export interface PendingApprovalCardProps {
   readonly canOperateThread: boolean;
@@ -32,6 +34,7 @@ export interface PendingApprovalCardProps {
 export function PendingApprovalCard(props: PendingApprovalCardProps) {
   const gt = useGT();
   const m = useMessages();
+  const { surfaceTokens } = useAppearancePreferences();
   const options: ReadonlyArray<ProviderApprovalOption> = props.approval.options ?? [
     { decision: "accept", label: gt`Allow once` },
     { decision: "acceptForSession", label: gt`Allow session` },
@@ -49,11 +52,11 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
   const detail =
     !pushHooks && props.approval.detail ? approvalTextParts(props.approval.detail) : null;
   return (
-    <View className="gap-2.5 rounded-[20px] border border-border bg-card-alt p-4">
-      <Text className="font-t3-bold text-2xs uppercase tracking-[1.1px] text-foreground-secondary">
+    <SurfaceFrame tokens={surfaceTokens.panel} borderRadius={20} contentClassName="gap-2.5 p-4">
+      <Text className="font-t3-semibold text-base text-foreground">
         <T>Approval needed</T>
       </Text>
-      <Text className="font-t3-bold text-lg text-foreground">
+      <Text className="font-t3-medium text-sm text-foreground-secondary">
         {pushHooks
           ? m(PUSH_HOOKS_APPROVAL_QUESTION)
           : (props.approval.appName ?? props.approval.requestKind)}
@@ -68,6 +71,25 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
                 {row.name ? `${row.name}  ` : null}
                 <Text className="font-mono text-sm text-foreground">{row.code}</Text>
               </Text>
+            </View>
+          ))}
+        </View>
+      ) : props.approval.files && props.approval.files.length > 0 ? (
+        <View className="gap-1">
+          {props.approval.files.map((file) => (
+            <View key={`${file.operation ?? ""}:${file.path}`} className="flex-row gap-2">
+              <Text
+                className="flex-1 font-sans text-sm text-foreground-secondary"
+                numberOfLines={1}
+                ellipsizeMode="middle"
+              >
+                {file.path}
+              </Text>
+              {file.additions !== undefined || file.deletions !== undefined ? (
+                <Text className="font-mono text-xs text-foreground-secondary">
+                  +{file.additions ?? 0} −{file.deletions ?? 0}
+                </Text>
+              ) : null}
             </View>
           ))}
         </View>
@@ -145,7 +167,7 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
           <T>This connection cannot respond to approvals.</T>
         </Text>
       ) : null}
-    </View>
+    </SurfaceFrame>
   );
 }
 

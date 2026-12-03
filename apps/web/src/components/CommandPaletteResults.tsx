@@ -4,7 +4,7 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 import { type ResolvedKeybindingsConfig } from "@t3tools/contracts";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { ChevronRightIcon } from "lucide-react";
-import { Fragment, memo, type RefObject, useState } from "react";
+import { memo, type ReactNode, type RefObject, useState } from "react";
 import { T } from "gt-react";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
@@ -26,9 +26,12 @@ import {
   CommandShortcut,
 } from "./ui/command";
 import { getVirtualizedScrollFadeClassName } from "./ui/scroll-area";
+import { MENU_ROW_TEXT_CLASS } from "./ui/menu-row-text";
 import { ProjectPinButton } from "./ProjectPinButton";
 import { SearchMatchHintLine, ThreadSearchMatchExcerpt } from "./ThreadSearchMatch";
-import { PickerRowContent } from "./ui/picker-row-content";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
+
+type CommandPaletteResultItem = CommandPaletteActionItem | CommandPaletteSubmenuItem;
 
 interface CommandPaletteResultsProps {
   emptyStateMessage?: string;
@@ -36,7 +39,7 @@ interface CommandPaletteResultsProps {
   highlightedItemValue?: string | null;
   isActionsOnly: boolean;
   keybindings: ResolvedKeybindingsConfig;
-  onExecuteItem: (item: CommandPaletteActionItem | CommandPaletteSubmenuItem) => void;
+  onExecuteItem: (item: CommandPaletteResultItem) => void;
 }
 
 function CommandPaletteEmptyState(props: { emptyStateMessage?: string; isActionsOnly: boolean }) {
@@ -172,20 +175,47 @@ export function CommandPaletteVirtualizedResults(props: CommandPaletteVirtualize
             />
           )
         }
-        estimatedItemSize={40}
+        estimatedItemSize={34}
         drawDistance={400}
         onLayout={updateScrollFade}
         onScroll={updateScrollFade}
         onReady={updateScrollFade}
         // Legend counts style padding (not class padding) in its size, end state and row positions.
         style={{ paddingTop: 8, paddingBottom: 8 }}
-        contentContainerClassName="px-2"
+        contentContainerClassName="px-1.5"
         className={cn(
           "min-h-0 scroll-py-6 overflow-x-hidden overscroll-y-contain [&::-webkit-scrollbar-track]:my-2",
           getVirtualizedScrollFadeClassName(scrollFade),
         )}
       />
     </CommandListVirtualized>
+  );
+}
+
+/** `firstLine` pins the icon to the title line of a two-line row instead of centering it on both. */
+export function CommandPaletteTitleIcon(props: { children: ReactNode; firstLine?: boolean }) {
+  return (
+    <span
+      className={cn(
+        "flex h-5 shrink-0 items-center [&_svg]:size-3.5",
+        props.firstLine && "self-start",
+      )}
+    >
+      {props.children}
+    </span>
+  );
+}
+
+function CommandPaletteTitle({
+  item,
+}: {
+  item: Pick<CommandPaletteActionItem | CommandPaletteSubmenuItem, "title">;
+}) {
+  const { title } = item;
+  return (
+    <span className="truncate" dir={typeof title === "string" ? textDirection(title) : undefined}>
+      {title}
+    </span>
   );
 }
 
@@ -200,94 +230,123 @@ function ThreadRowContext({
 }) {
   if (!item.threadSearch || !(item.threadContentMatch || item.matchHint)) return null;
   // A "Project: …" hint already names the project.
-  const parts = [
-    { key: "project", label: item.threadSearch.projectTitle },
-    { key: "environment", label: item.threadSearch.environmentLabel },
-  ].flatMap(({ key, label }) => (label && label !== item.matchHint?.text ? [{ key, label }] : []));
-  return parts.length > 0 ? (
-    <span className="max-w-[45%] shrink-0 truncate text-muted-foreground/70 text-xs">
-      {parts.map(({ key, label }, index) => (
-        <Fragment key={key}>
-          {index > 0 ? " · " : null}
-          <bdi dir={textDirection(label)}>{label}</bdi>
-        </Fragment>
-      ))}
-    </span>
+  const context = [item.threadSearch.projectTitle, item.threadSearch.environmentLabel].flatMap(
+    (part) => (part && part !== item.matchHint?.text ? [part] : []),
+  );
+  const [primary] = context;
+  return primary ? (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <span
+            tabIndex={0}
+            className="max-w-[45%] shrink-0 truncate text-dim-foreground text-caption outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          />
+        }
+      >
+        <bdi dir={textDirection(primary)}>{primary}</bdi>
+      </TooltipTrigger>
+      <TooltipPopup>
+        {context.map((part) => (
+          <span className="block" dir={textDirection(part)} key={part}>
+            {part}
+          </span>
+        ))}
+      </TooltipPopup>
+    </Tooltip>
   ) : null;
 }
 
-function CommandPaletteResultContent({
-  item,
-  descriptionBelow,
-}: {
-  item: CommandPaletteActionItem | CommandPaletteSubmenuItem;
-  descriptionBelow?: boolean;
-}) {
-  const { title } = item;
-  const inlineDescription =
-    item.description &&
-    !item.threadContentMatch &&
-    !item.matchHint &&
-    !(descriptionBelow ?? item.descriptionBelow)
-      ? item.description
-      : null;
-  const description = inlineDescription ? null : item.threadContentMatch ? (
-    <ThreadSearchMatchExcerpt match={item.threadContentMatch} />
-  ) : item.description ? (
-    item.matchHint ? (
-      <SearchMatchHintLine hint={item.matchHint} />
-    ) : (
-      <span className="min-w-0 text-muted-foreground/70 text-xs">{item.description}</span>
-    )
-  ) : null;
-
+function DisabledCommandPaletteResultRow(props: { item: CommandPaletteResultItem }) {
   return (
-    <PickerRowContent
-      variant="palette"
-      icon={item.icon}
-      title={
-        <>
-          {item.titleLeadingContent}
-          <span
-            className="truncate"
-            dir={typeof title === "string" ? textDirection(title) : undefined}
-          >
-            {title}
-          </span>
-          {inlineDescription ? (
-            <span className="min-w-0 max-w-[45%] shrink-0 truncate text-muted-foreground/70 text-xs">
-              {inlineDescription}
-            </span>
-          ) : null}
-          {description ? <ThreadRowContext item={item} /> : null}
-        </>
-      }
-      description={description}
-    />
+    <div className="flex min-h-8 select-none items-center gap-2 rounded-control px-2 py-1.5 text-base opacity-64 sm:min-h-7 sm:text-sm">
+      {/* A disabled row's description says why; keep all of it. */}
+      <CommandPaletteRowContent item={props.item} descriptionBelow />
+    </div>
   );
 }
 
-function DisabledCommandPaletteResultRow(props: {
-  item: CommandPaletteActionItem | CommandPaletteSubmenuItem;
+/** Icon, title (with optional description or thread match below it) and trailing title content. */
+function CommandPaletteRowContent({
+  item,
+  descriptionBelow,
+}: {
+  item: CommandPaletteResultItem;
+  descriptionBelow?: boolean;
 }) {
+  const title = (
+    <>
+      {item.titleLeadingContent}
+      <CommandPaletteTitle item={item} />
+    </>
+  );
+  const stacked =
+    item.threadContentMatch || item.matchHint || (descriptionBelow ?? item.descriptionBelow);
   return (
-    <div className="flex min-h-8 select-none items-center gap-2 rounded-sm px-2 py-1.5 text-base opacity-64 sm:min-h-7 sm:text-sm">
-      {/* A disabled row's description says why; keep all of it. */}
-      <CommandPaletteResultContent item={props.item} descriptionBelow />
-      {props.item.titleTrailingContent}
-    </div>
+    <>
+      <CommandPaletteTitleIcon
+        firstLine={Boolean(
+          item.threadContentMatch || item.matchHint || (stacked && item.description),
+        )}
+      >
+        {item.icon}
+      </CommandPaletteTitleIcon>
+      {item.description || item.threadContentMatch || item.matchHint ? (
+        <span className={cn("flex min-w-0 flex-1", stacked ? "flex-col" : "items-center gap-2")}>
+          <span
+            className={cn(
+              "flex min-w-0 items-center gap-1.5",
+              MENU_ROW_TEXT_CLASS,
+              "text-foreground in-data-[active=true]:text-strong-foreground",
+            )}
+          >
+            {title}
+            <ThreadRowContext item={item} />
+          </span>
+          {item.threadContentMatch ? (
+            <ThreadSearchMatchExcerpt match={item.threadContentMatch} />
+          ) : item.matchHint ? (
+            <SearchMatchHintLine hint={item.matchHint} />
+          ) : item.description ? (
+            <span
+              className={cn(
+                "min-w-0 text-dim-foreground text-meta font-normal",
+                !stacked && "max-w-[45%] shrink-0 truncate",
+              )}
+            >
+              {item.description}
+            </span>
+          ) : null}
+        </span>
+      ) : (
+        <span
+          className={cn(
+            "flex min-w-0 flex-1 items-center gap-1.5",
+            MENU_ROW_TEXT_CLASS,
+            "text-foreground in-data-[active=true]:text-strong-foreground",
+          )}
+        >
+          {title}
+        </span>
+      )}
+      {item.titleTrailingContent}
+    </>
   );
 }
 
 const CommandPaletteResultRow = memo(function CommandPaletteResultRow(props: {
   index?: number;
-  item: CommandPaletteActionItem | CommandPaletteSubmenuItem;
+  item: CommandPaletteResultItem;
   isActive: boolean;
   keybindings: ResolvedKeybindingsConfig;
-  onExecuteItem: (item: CommandPaletteActionItem | CommandPaletteSubmenuItem) => void;
+  onExecuteItem: (item: CommandPaletteResultItem) => void;
 }) {
+  // Terminal-only keys (splits) have no binding outside a terminal; show the terminal's.
   const shortcutLabel = props.item.shortcutCommand
-    ? shortcutLabelForCommand(props.keybindings, props.item.shortcutCommand)
+    ? (shortcutLabelForCommand(props.keybindings, props.item.shortcutCommand) ??
+      shortcutLabelForCommand(props.keybindings, props.item.shortcutCommand, {
+        context: { terminalFocus: true },
+      }))
     : null;
 
   return (
@@ -315,8 +374,7 @@ const CommandPaletteResultRow = memo(function CommandPaletteResultRow(props: {
         props.onExecuteItem(props.item);
       }}
     >
-      <CommandPaletteResultContent item={props.item} />
-      {props.item.titleTrailingContent}
+      <CommandPaletteRowContent item={props.item} />
       {props.item.kind === "action" && props.item.pin ? (
         <ProjectPinButton
           name={props.item.pin.name}
@@ -327,13 +385,13 @@ const CommandPaletteResultRow = memo(function CommandPaletteResultRow(props: {
         />
       ) : null}
       {props.item.timestamp ? (
-        <span className="min-w-12 shrink-0 text-right text-xs tabular-nums text-muted-foreground/70">
+        <span className="min-w-12 shrink-0 text-right text-xs tabular-nums text-dim-foreground">
           {props.item.timestamp}
         </span>
       ) : null}
       {shortcutLabel ? <CommandShortcut>{shortcutLabel}</CommandShortcut> : null}
       {props.item.kind === "submenu" ? (
-        <ChevronRightIcon className="-me-0.5 ms-auto size-4 shrink-0 text-muted-foreground/70" />
+        <ChevronRightIcon className="-me-0.5 ms-auto size-3.5 shrink-0 text-dim-foreground" />
       ) : null}
     </CommandItem>
   );

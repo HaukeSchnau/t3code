@@ -65,7 +65,7 @@ export function resolveVoiceComposerPresentation(
         trailingAction: "confirm",
         showsSend: false,
         statusKind: "active",
-        statusLabel: resolve(msg({ context: "voice input status" })`Transcribing`),
+        statusLabel: resolve(msg({ context: "voice input status" })`Transcribing…`),
         confirmationEnabled: false,
       };
   }
