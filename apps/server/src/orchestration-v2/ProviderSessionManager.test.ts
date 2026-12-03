@@ -4104,10 +4104,14 @@ it.effect.each(["stream failure", "detach"] as const)(
           });
         }
         const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"]);
-        assert.deepStrictEqual(
-          runs.find((run) => run.id === runId)?.restartCancelledBackgroundWork,
-          release === "detach" ? undefined : expectedWork,
-        );
+        // The exit stamps when it cut each task, which the wake's note names.
+        const cutWork: ReadonlyArray<object> | undefined = runs
+          .find((run) => run.id === runId)
+          ?.restartCancelledBackgroundWork?.map(({ cancelledAt, ...work }) => {
+            assert.isString(cancelledAt);
+            return work;
+          });
+        assert.deepStrictEqual(cutWork, release === "detach" ? undefined : expectedWork);
       });
 
       yield* effect.pipe(

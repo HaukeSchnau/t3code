@@ -124,15 +124,20 @@ Its cold-start readiness allowance is 300 seconds.
 Release promotion depends on the candidate release's `t3 status idle --drain`. `project.nix` runs
 it as the `wait-for-idle` pre-deploy task (`idleAction` in `flake.nix`). A failed task leaves the
 running release untouched, and `failureMode = "defer"` keeps the new release queued so the updater
-retries later. `--drain` first tells the running server that a release waits, so for up to an hour it takes no
-placed threads and can go idle (patches/fleet-placement.md). A running server that predates the drain
-route answers 404, and the check goes on without it. The task prints each blocking thread's title
-and what it waits for, the user's questions and approvals first, and the deploy keeps that output
-as the reason the release waits (`deferred` in projects-sdk's `GET /status/<name>`). A pending
-question that needs the live provider blocks the release until someone answers or dismisses it.
-The task's `deferDeadlineSec` caps that wait at a day: once a release has waited that long, the
-deploy activates it although T3 is busy, and the restart cuts off whatever is running. Upstream has
-no idle check. `t3 status idle` (`cli/status.ts`),
+retries later. `--drain` takes the release lease (patches/release-lease.md): the running server
+starts nothing new until the restart, and for up to an hour it takes no placed threads and can go
+idle (patches/fleet-placement.md). A running server that predates the lease route gets the drain
+route and the idle check instead, and one that predates both answers 404 and gets only the check.
+The task prints each blocking thread's title and what it waits for, the user's questions and
+approvals first, and the deploy keeps that output as the reason the release waits (`deferred` in
+projects-sdk's `GET /status/<name>`). For the lease, a turn that waits only on its user's answer
+does not block: the restart keeps the question answerable by message. A release that waited past the host's
+`T3CODE_RELEASE_RESTART_AFTER_HOURS` (6 by default) restarts T3 once no tool call runs, after at
+most 10 minutes; projects-sdk passes the time the host first put it off as
+`PROJECT_RELEASE_DEFERRED_SINCE`, and the task's 15-minute timeout leaves room for the wait. The
+task's `deferDeadlineSec` stays as the last resort, for a server that can't answer: once a release
+has waited a day, the deploy activates it although T3 is busy, and the restart cuts off whatever
+is running. Upstream has no idle check. `t3 status idle` (`cli/status.ts`),
 `GET /api/server/idle` (`status/http.ts`) and the `ServerIdleStatus` contract are fork additions.
 `idle` is a subcommand of upstream's own `t3 status`, so the command line stays the same.
 `apps/server/src/feedback/FeedbackReport.ts` lists it among the `t3` commands a feedback report may name.
@@ -144,7 +149,9 @@ v2 tables. Startup recovery would end the following work, so each item blocks a 
 - runs that are preparing, starting, running or waiting, except a placed thread's run that waits
   for room, which waits again after the restart
 - provider sessions that are starting, running or waiting
-- pending runtime requests that need the live provider process
+- pending runtime requests that need the live provider process. The lease's check passes over a
+  question restart recovery keeps answerable by message, and its thread's turn and session; plain
+  `t3 status idle` keeps them busy, because tower's sleep check reads it
 - pending or running process-bound outbox effects
 
 Queued runs and requests that a later message answers survive a restart. The check counts them

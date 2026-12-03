@@ -88,7 +88,7 @@ import {
   OrchestrationV2ThreadTranscript,
 } from "./orchestrationV2.ts";
 import { Project, ProjectMutation, ProjectSnapshot } from "./project.ts";
-import { ServerIdleStatus } from "./server.ts";
+import { ServerIdleStatus, ServerReleaseLease, ServerReleaseLeaseRequest } from "./server.ts";
 import { ServerSettingsPatch } from "./settings.ts";
 import {
   ServerSettingsApplyInput,
@@ -904,6 +904,15 @@ class EnvironmentServerHttpApi extends HttpApiGroup.make("server")
       headers: OptionalBearerHeaders,
       success: HttpApiSchema.NoContent,
       error: [EnvironmentScopeRequiredError],
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    // Fork: the release updater's lease. See patches/release-lease.md.
+    HttpApiEndpoint.post("releaseLease", "/api/server/release-lease", {
+      headers: OptionalBearerHeaders,
+      payload: ServerReleaseLeaseRequest,
+      success: ServerReleaseLease,
+      error: [EnvironmentScopeRequiredError, EnvironmentInternalError],
     }).middleware(EnvironmentAuthenticatedAuth),
   )
   .add(

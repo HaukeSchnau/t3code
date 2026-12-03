@@ -5,12 +5,15 @@ import {
   type ServerIdleBusyReason,
   type ServerIdleBusyThread,
   type ServerIdleStatus,
+  type ServerReleaseLease,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as References from "effect/References";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { Command, Flag, GlobalFlag } from "effect/cli";
 import { FetchHttpClient, HttpClientError } from "effect/http";
@@ -57,6 +60,18 @@ const drainFlag = Flag.Boolean("drain").pipe(
   ),
   Flag.withDefault(false),
 );
+
+const waitingSinceFlag = Flag.String("waiting-since").pipe(
+  Flag.withDescription(
+    "With --drain: when the host first put off the waiting release. Past the server's restart time, T3 restarts once no tool call runs.",
+  ),
+  Flag.withDefault(""),
+);
+
+// A forced restart waits this long for running tool calls, then restarts anyway. The deploy's task
+// timeout (project.nix) leaves room for it.
+const FORCED_TOOL_WAIT_MS = 10 * 60 * 1000;
+const FORCED_TOOL_POLL = "2 seconds";
 
 const makeLiveServerClient = (origin: string) =>
   HttpApiClient.make(EnvironmentHttpApi, {
@@ -174,9 +189,24 @@ const queryOfflineIdleStatus = Effect.fn("status.queryOfflineIdleStatus")(
   ),
 );
 
+const isMissingRoute = (error: unknown) =>
+  HttpClientError.isHttpClientError(error) &&
+  error.reason._tag === "DecodeError" &&
+  error.reason.response.status === 404;
+
+const formatRunningTools = (tools: ServerReleaseLease["runningTools"]) =>
+  tools.map((tool) => {
+    const title = tool.title === undefined ? "" : `"${tool.title.replace(/\s+/g, " ")}" `;
+    return `${title}(${tool.threadId}) runs ${tool.tool}`;
+  });
+
+type LiveIdleAnswer =
+  | { readonly _tag: "status"; readonly status: ServerIdleStatus }
+  | { readonly _tag: "forced"; readonly lease: ServerReleaseLease; readonly waitedMs: number };
+
 const queryLiveIdleStatus = Effect.fn("status.queryLiveIdleStatus")(function* (
   flags: CliAuthLocationFlags,
-  options: { readonly drain: boolean; readonly quiet: boolean },
+  options: { readonly drain: boolean; readonly quiet: boolean; readonly waitingSince: string },
 ) {
   const { drain } = options;
   const logLevel = yield* GlobalFlag.LogLevel;
@@ -195,16 +225,48 @@ const queryLiveIdleStatus = Effect.fn("status.queryLiveIdleStatus")(function* (
         const client = yield* makeLiveServerClient(runtimeState.value.origin);
         const headers = { authorization: `Bearer ${token}` };
         if (drain) {
+          // The release lease (patches/release-lease.md). An older running server lacks the
+          // route and gets the drain and idle check below.
+          const payload = options.waitingSince === "" ? {} : { waitingSince: options.waitingSince };
+          const first = yield* client.server.releaseLease({ headers, payload }).pipe(
+            Effect.asSome,
+            Effect.catchIf(isMissingRoute, () => Effect.succeedNone),
+          );
+          if (Option.isSome(first)) {
+            if (!first.value.forced) {
+              return { _tag: "status", status: first.value.status } satisfies LiveIdleAnswer;
+            }
+            const startedAt = yield* Clock.currentTimeMillis;
+            let lease = first.value;
+            // Two clear reads 2 s apart: a call that passed the hook just before the lease shows up
+            // in the projection a moment later.
+            let clearReads = lease.ready ? 1 : 0;
+            while (clearReads < 2) {
+              const waitedMs = (yield* Clock.currentTimeMillis) - startedAt;
+              if (waitedMs >= FORCED_TOOL_WAIT_MS) break;
+              yield* Effect.sleep(FORCED_TOOL_POLL);
+              lease = yield* client.server.releaseLease({
+                headers,
+                payload: {
+                  ...payload,
+                  ...(lease.leaseId === undefined ? {} : { leaseId: lease.leaseId }),
+                },
+              });
+              clearReads = lease.ready ? clearReads + 1 : 0;
+            }
+            return {
+              _tag: "forced",
+              lease,
+              waitedMs: (yield* Clock.currentTimeMillis) - startedAt,
+            } satisfies LiveIdleAnswer;
+          }
           // The check runs from the waiting release against the running one, which may predate
           // the drain route; it still answers whether it is idle.
           yield* client.server
             .drain({ headers })
             .pipe(
               Effect.catch((error) =>
-                options.quiet ||
-                (HttpClientError.isHttpClientError(error) &&
-                  error.reason._tag === "DecodeError" &&
-                  error.reason.response.status === 404)
+                options.quiet || isMissingRoute(error)
                   ? Effect.void
                   : Console.error(
                       `Could not ask the running server to drain: ${failureMessage(error)}`,
@@ -212,7 +274,10 @@ const queryLiveIdleStatus = Effect.fn("status.queryLiveIdleStatus")(function* (
               ),
             );
         }
-        return yield* client.server.idleStatus({ headers });
+        return {
+          _tag: "status",
+          status: yield* client.server.idleStatus({ headers }),
+        } satisfies LiveIdleAnswer;
       }),
     );
   }).pipe(
@@ -226,21 +291,50 @@ const queryLiveIdleStatus = Effect.fn("status.queryLiveIdleStatus")(function* (
   );
 });
 
+export function formatForcedRestart(
+  answer: { readonly lease: ServerReleaseLease; readonly waitedMs: number },
+  waitingSince: string,
+  options: { readonly json: boolean } = { json: false },
+): string {
+  if (options.json) return JSON.stringify(answer.lease);
+  const head = `A release has waited since ${waitingSince}, so T3 Code restarts although it is busy`;
+  if (answer.lease.ready) return `${head}: no tool call runs.`;
+  const minutes = Math.round(answer.waitedMs / 60_000);
+  return [
+    `${head}, after waiting ${minutes} min for ${answer.lease.runningTools.length === 1 ? "this tool call" : "these tool calls"}:`,
+    ...formatRunningTools(answer.lease.runningTools),
+  ].join("\n");
+}
+
 export const idleStatusCommand = Command.make("idle", {
   ...authLocationFlags,
   json: jsonFlag,
   quiet: quietFlag,
   drain: drainFlag,
+  waitingSince: waitingSinceFlag,
 }).pipe(
   Command.withDescription("Report whether the running T3 Code server is safe to restart."),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
       const attemptedLive = yield* Effect.result(
-        queryLiveIdleStatus(flags, { drain: flags.drain, quiet: flags.quiet }),
+        queryLiveIdleStatus(flags, {
+          drain: flags.drain,
+          quiet: flags.quiet,
+          waitingSince: flags.waitingSince.trim(),
+        }),
       );
+      const live = attemptedLive._tag === "Success" ? attemptedLive.success : undefined;
+      if (live?._tag === "forced") {
+        if (!flags.quiet) {
+          yield* Console.log(
+            formatForcedRestart(live, flags.waitingSince.trim(), { json: flags.json }),
+          );
+        }
+        return;
+      }
       const attempted =
-        attemptedLive._tag === "Success"
-          ? attemptedLive
+        live !== undefined
+          ? Result.succeed(live.status)
           : yield* Effect.result(queryOfflineIdleStatus(flags));
       if (attempted._tag === "Failure") {
         yield* setExitCode(2);

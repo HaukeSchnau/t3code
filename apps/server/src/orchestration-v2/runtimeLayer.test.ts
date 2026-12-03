@@ -8012,10 +8012,10 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
 
   it.effect.each([
     ["failed", "shell", false],
-    ["completed", "shell", false],
-    ["waiting", "shell", false],
-    ["cancelled", "shell", false],
-    // Fork: a stopped monitor wakes its thread (patches/thread-waits.md).
+    // Fork: every stopped background task wakes its thread (patches/thread-waits.md).
+    ["completed", "shell", true],
+    ["waiting", "shell", true],
+    ["cancelled", "shell", true],
     ["completed", "watchdog-monitor", true],
     ["failed", "awaited-monitor", false],
     ["completed", "awaited-monitor", true],
