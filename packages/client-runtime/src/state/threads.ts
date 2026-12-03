@@ -780,6 +780,19 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         }
         yield* applyEventsLocked(events, live);
         yield* remember;
+        // A thread arriving from another host brings its rows without their events, so what this
+        // client kept from an earlier stay here is stale: load it again.
+        if (
+          items.some(
+            (item) =>
+              item.kind === "event" &&
+              item.event.type === "thread.move-updated" &&
+              item.event.payload.move?.state === "arrived",
+          )
+        ) {
+          yield* Ref.set(forceSnapshot, true);
+          yield* Queue.offer(resubscribes, undefined);
+        }
       }),
     );
   });

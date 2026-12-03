@@ -973,6 +973,35 @@ describe("EnvironmentThreads", () => {
     }),
   );
 
+  it.effect("loads a thread again when it arrives from another host", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({ cached: BASE_PROJECTION });
+      const occurredAt = DateTime.makeUnsafe("2026-06-20T01:00:00.000Z");
+      // Its rows came over from the other host without events, so the cache can't catch up.
+      yield* Queue.offer(harness.inputs, {
+        kind: "event",
+        sequence: CACHED_SNAPSHOT_SEQUENCE + 1,
+        event: {
+          id: EventId.make("event-arrived"),
+          type: "thread.move-updated",
+          threadId: THREAD_ID,
+          occurredAt,
+          payload: {
+            ...v2Projection.thread,
+            updatedAt: occurredAt,
+            move: { state: "arrived", moveId: "move-1", at: DateTime.formatIso(occurredAt) },
+          },
+        },
+      });
+
+      yield* SubscriptionRef.changes(harness.subscriptionCount).pipe(
+        Stream.filter((count) => count === 2),
+        Stream.runHead,
+      );
+      expect(yield* Ref.get(harness.lastSubscribeAfterSequence)).toBeUndefined();
+    }),
+  );
+
   describe("cached work (#18188)", () => {
     const at = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
     const parentThreadId = ThreadId.make("thread:parent");

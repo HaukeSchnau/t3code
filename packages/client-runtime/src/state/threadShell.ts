@@ -18,6 +18,7 @@ import { Atom } from "effect/reactivity";
 
 import type { EnvironmentThreadShell, PendingSubagentRequest } from "./models.ts";
 import { presentThreadShell, threadRuntimeIsActive } from "./models.ts";
+import { threadMovedAway } from "./threadMoves.ts";
 import { hiddenThreadKeys, NO_HIDDEN_THREADS } from "./threadTagFilter.ts";
 import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connections.ts";
 import {
@@ -33,6 +34,7 @@ const EMPTY_THREADS: ReadonlyArray<OrchestrationV2ThreadShell> = Object.freeze([
 const EMPTY_SCOPED_THREAD_REFS: ReadonlyArray<ScopedThreadRef> = Object.freeze([]);
 const EMPTY_THREAD_INDEX: ReadonlyMap<ThreadId, OrchestrationV2ThreadShell> = new Map();
 const EMPTY_SUBAGENT_REQUESTS: ReadonlyMap<ThreadId, never> = new Map<ThreadId, never>();
+const NO_MOVED_THREADS: ReadonlySet<ThreadId> = new Set();
 const EMPTY_SIDE_CHATS_BY_PARENT: ReadonlyMap<
   ThreadId,
   ReadonlyArray<OrchestrationV2ThreadShell>
@@ -673,6 +675,23 @@ export function createEnvironmentThreadShellAtoms(input: {
     return previousThreadShells;
   }).pipe(Atom.withLabel("environment-thread-shell-list"));
 
+  // A thread that moved to another host is listed there, so lists here leave it out.
+  const movedThreadIdsAtom = Atom.family((environmentId: EnvironmentId) => {
+    let previous = NO_MOVED_THREADS;
+    return Atom.make((get) => {
+      let next: Set<ThreadId> | undefined;
+      for (const thread of get(environmentThreadsAtom(environmentId))) {
+        if (threadMovedAway(thread)) (next ??= new Set()).add(thread.id);
+      }
+      if (next === undefined) {
+        previous = NO_MOVED_THREADS;
+      } else if (next.size !== previous.size || [...next].some((id) => !previous.has(id))) {
+        previous = next;
+      }
+      return previous;
+    }).pipe(Atom.withLabel(`environment-moved-thread-ids:${environmentId}`));
+  });
+
   // Point reads and threadShellsAtom stay complete, so code that asks whether a thread
   // exists (outboxes, drafts, removals) never mistakes a hidden thread for a missing one.
   let previousHiddenThreadKeys: ReadonlySet<string> = NO_HIDDEN_THREADS;
@@ -684,17 +703,27 @@ export function createEnvironmentThreadShellAtoms(input: {
         hiddenTags: get(input.hiddenThreadTagsAtom(environmentId)),
       }),
     );
-    // Read shells only while some environment hides tags, so streaming ticks cost nothing otherwise.
-    if (!environments.some((environment) => environment.hiddenTags !== null)) {
+    const moved = new Set<string>();
+    for (const { environmentId } of environments) {
+      for (const threadId of get(movedThreadIdsAtom(environmentId))) {
+        moved.add(threadKey({ environmentId, threadId }));
+      }
+    }
+    // Read shells only while some environment hides tags; the moved sets keep their identity
+    // through streaming ticks, so those cost nothing here otherwise.
+    const next = !environments.some((environment) => environment.hiddenTags !== null)
+      ? moved
+      : hiddenThreadKeys(
+          environments.map((environment) => ({
+            ...environment,
+            threads: get(environmentThreadsAtom(environment.environmentId)),
+          })),
+          moved,
+        );
+    if (next.size === 0) {
       previousHiddenThreadKeys = NO_HIDDEN_THREADS;
       return NO_HIDDEN_THREADS;
     }
-    const next = hiddenThreadKeys(
-      environments.map((environment) => ({
-        ...environment,
-        threads: get(environmentThreadsAtom(environment.environmentId)),
-      })),
-    );
     if (
       next.size === previousHiddenThreadKeys.size &&
       [...next].every((key) => previousHiddenThreadKeys.has(key))
@@ -711,7 +740,7 @@ export function createEnvironmentThreadShellAtoms(input: {
     ),
   ).pipe(Atom.withLabel("environment-any-hiding-thread-tags"));
 
-  /** threadShellsAtom without the threads the tag filter hides, for pickers and palettes. */
+  /** threadShellsAtom without hidden threads (tag filter, moved away), for pickers and palettes. */
   let previousVisibleThreadShells: ReadonlyArray<EnvironmentThreadShell> = [];
   const visibleThreadShellsAtom = Atom.make((get) => {
     const threads = get(threadShellsAtom);

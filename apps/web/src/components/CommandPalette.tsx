@@ -63,6 +63,7 @@ import { environmentModeLabel } from "@t3tools/client-runtime/connection";
 import { applyEnvironmentMode, useEnvironmentModes } from "~/connection/environmentModes";
 import {
   ArrowLeftIcon,
+  ArrowRightLeftIcon,
   BriefcaseIcon,
   BugIcon,
   ChartNoAxesColumnIcon,
@@ -286,6 +287,7 @@ import { ProjectFilePicker } from "./files/ProjectFilePicker";
 import { openLinkPullRequestDialog } from "./pullRequest/LinkPullRequestDialog";
 import { canShareWithGuestAtom } from "./chat/guestShareAvailability";
 import { openGuestShareDialog } from "./chat/guestShareDialogState";
+import { openThreadMoveDialog } from "./chat/threadMoveDialogState";
 import { openUseInAnotherApp } from "./mcp/UseInAnotherAppDialog";
 import { ProjectContentSearchDialog } from "./search/ProjectContentSearchDialog";
 import { settingsForThisPlatform, SETTINGS_SECTION_LABELS } from "./settings/settingsSearch";
@@ -1669,6 +1671,23 @@ function OpenCommandPaletteDialog(props: {
       icon: <UserPlusIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
         openGuestShareDialog(threadRef);
+      },
+    });
+  }
+
+  if (
+    activeThread &&
+    projectByKey.get(`${activeThread.environmentId}:${activeThread.projectId}`)?.world != null
+  ) {
+    const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
+    actionItems.push({
+      kind: "action",
+      value: "action:move-thread",
+      searchTerms: ["move", "host", "machine", "transfer", "migrate", "world"],
+      title: gt("Move to…"),
+      icon: <ArrowRightLeftIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        openThreadMoveDialog(threadRef);
       },
     });
   }

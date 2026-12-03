@@ -71,14 +71,42 @@ caller inside a thread (any mount namespace but the daemon's) may only use `chec
 | `register` | `thread`, `world`, `root`, `path`, `pid` (a process in the thread's user namespace, such as agent-exec's holder), optional `layout: [{"prefix", "dir"}]` | `binds`. Idempotent; a new `pid` moves the thread to a new holder.                                                                                                                         |
 | `binds`    | `thread`                                                                                                                                                 | The ordered binds for a new launch: the world, the views mount's parent, the admin links, the cache, the socket's directory, and one view per repo not checked out.                        |
 | `checkout` | `path` (inside the thread or under `root`) or `repo`; `thread` (default: the caller's, by SO_PEERCRED); `force`                                          | `repo`, `dir`, `ms`. Codes: `cap`, `outside`, `not-in-thread`, `unknown-repo`, `missing-objects`, `failed`.                                                                                |
-| `status`   | `thread`                                                                                                                                                 | Each touched repo with `state`, `version`, `following`, `dirty`, `commits`, `jjCommits`, unpushed `branches` and `lostOnTeardown`; totals; recent refusals with the process.               |
+| `status`   | `thread`                                                                                                                                                 | Each touched repo with `state`, `version`, `following`, `dirty`, `commits`, `jjCommits`, unpushed `branches` and `lostOnTeardown`; totals; `held`; recent refusals with the process.       |
 | `close`    | `thread`, `repo`                                                                                                                                         | Codes: `work`, `busy`, `not-checked-out`.                                                                                                                                                  |
-| `teardown` | `thread`                                                                                                                                                 | Codes: `live`, `work`. Branches in `refs/heads` survive; they live in the mirror.                                                                                                          |
+| `teardown` | `thread`, `moved`                                                                                                                                        | Codes: `live`, and `work` unless `moved`. Deletes `refs/worldfs-capsule/<thread>/*`. Branches in `refs/heads` survive; they live in the mirror.                                            |
+| `hold`     | `thread`, `held`                                                                                                                                         | Persisted. A held thread's catalog moves and idle closes wait, and `checkout` refuses with `held`. Releasing it catches up with the catalog.                                               |
+| `export`   | `thread`, `dir`                                                                                                                                          | `repos` with `repo`, `dir`, `phase`, `version`, `bundleBytes`, `filesBytes`; writes a capsule's `dir` (see Capsules). Codes: `not-held`, `live`, `too-big`.                                |
+| `import`   | `thread`, `dir`                                                                                                                                          | `repos`. Recreates an export's repos in a registered thread that holds none of them. Codes: `unknown-repo`, `branch-clash`, `missing-objects`, `invalid`.                                  |
 | `sync`     | `thread`                                                                                                                                                 | Applies checkouts and catalog moves to every live namespace of the thread. A launch calls it from its new namespace before it starts the command, so nothing that raced `binds` is missed. |
 | `stats`    |                                                                                                                                                          | `revision`, a pending `upgrade` (`revision`, `since`, `waitingFor`), repos, threads, RSS, OS threads, fds.                                                                                 |
 
 A repo lands at `<path>/<dir><rest>` for the longest matching `layout` prefix, else at
 `<path>/<forge path>`.
+
+## Capsules
+
+A capsule carries a thread to another host between turns, or shelves it on this one
+([#301](https://git.schnau.dev/schnau/t3code/issues/301)). agent-exec stops the thread and calls
+`hold` and `export`; the target registers the thread and calls `import`; the source then calls
+`teardown` with `moved`.
+
+- **What travels.** Each checked-out repo, and each view whose HEAD or reflog holds work.
+  `<n>.bundle` holds what no remote or tag has of jj's visible heads and `@` at its last 50
+  operations (so `jj undo` works on the target), HEAD, the commits only HEAD's reflog keeps, and a
+  `git stash create` commit for a checkout without jj; `index.json` names the mirror's branches
+  among those commits. `<n>.tar` holds `.jj` and the untracked and ignored files, without
+  `node_modules`, `.turbo`, `.direnv`, `.devenv`, `.gradle`, `target`, `__pycache__`, `.venv`
+  and `.cache` at any depth, up to 1 GiB per repo.
+- **Blobless mirrors.** jj's old heads reach commits whose blobs the mirror never fetched, such as
+  a deleted pull request branch's, and `git bundle create` dies on them. The daemon writes the
+  bundle itself without them, with a `blob:none` filter so the target takes its pack as a
+  promisor pack. The target fetches origin once when it lacks the bundle's prerequisites, and the
+  checkout's missing blobs in one request.
+- **On the target.** A branch that exists at another commit refuses the import before anything
+  is written. The heads stay in `refs/worldfs-capsule/<thread>/*` until teardown, so gc keeps
+  jj's hidden commits. A checkout is a new locked worktree, whose admin dir may get another name,
+  with the working copy's files, HEAD's tree as the index plus jj's intent-to-add files (or the
+  stash's index), and the tar. It is recorded checked out and pinned, so no view covers it.
 
 ## Crash recovery
 
@@ -121,9 +149,10 @@ report the same revision.
 ## Tests
 
 `go test ./...` covers the cap and throttle, idle close, unpushed-work status, catalog refresh,
-recovery, teardown and when an upgrade runs, with real git and jj. `TestIntegration` runs the daemon against real FUSE
-and bwrap namespaces built like agent-exec's, up to an upgrade to another build; it needs `/dev/fuse`, user namespaces, `bwrap`,
-`unshare` and `nsenter`, so CI skips it:
+recovery, teardown, capsules and when an upgrade runs, with real git and jj. `TestIntegration` runs the daemon against real FUSE
+and bwrap namespaces built like agent-exec's, up to an upgrade to another build, and
+`TestIntegrationCapsule` moves a thread between two daemons over two caches. Both need `/dev/fuse`, user namespaces, `bwrap`,
+`unshare` and `nsenter`, so CI skips them:
 
 ```sh
 WORLDFS_INTEGRATION=1 go test -run Integration -v .

@@ -104,6 +104,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.workflowsDeleteDefinition]: AuthTerminalOperateScope,
   // A kept file lands in the host's home, which every shell and service there reads.
   [WS_METHODS.worldKeepHomeFile]: AuthTerminalOperateScope,
+  [WS_METHODS.threadMove]: AuthOrchestrationOperateScope,
   // Force stop kills agent processes, as Stop on a terminal does.
   [ORCHESTRATION_V2_WS_METHODS.forceStopThread]: AuthOrchestrationOperateScope,
   // A guest link hands thread access to someone outside, like a pairing link.

@@ -156,6 +156,7 @@ import Migration0145 from "./Migrations/110_Workflows.ts";
 import Migration0146 from "./Migrations/111_SupersededRunAttemptIndex.ts";
 import Migration0147 from "./Migrations/147_FollowUpTasks.ts";
 import Migration0148 from "./Migrations/148_HtmlRenderGrants.ts";
+import Migration0149 from "./Migrations/149_CapsuleMoves.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -313,6 +314,7 @@ const migrationEntries = [
   [146, "SupersededRunAttemptIndex", Migration0146],
   [147, "FollowUpTasks", Migration0147],
   [148, "HtmlRenderGrants", Migration0148],
+  [149, "CapsuleMoves", Migration0149],
 ] as const;
 
 export const ORCHESTRATION_V2_MIGRATION_ID = 78;

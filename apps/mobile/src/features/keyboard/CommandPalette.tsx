@@ -456,6 +456,15 @@ export function CommandPalette(props: {
           run: () => navigation.navigate("ThreadGuestShare", activeThreadRef),
         });
       }
+      if (activeProject?.world != null) {
+        actions.push({
+          key: "moveThread",
+          kind: "action",
+          title: gt("Move to…"),
+          searchTerms: ["move", "host", "machine", "transfer", "migrate", "world"],
+          run: () => navigation.navigate("ThreadMove", activeThreadRef),
+        });
+      }
     }
     const openProjects = projects.filter((project) => project.archivedAt == null);
     const projectItems: CommandPaletteItem[] = [

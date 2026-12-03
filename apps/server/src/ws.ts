@@ -238,6 +238,7 @@ import * as TaskFolders from "./workspace/TaskFolders.ts";
 import * as KnownWorkspaces from "./workspace/KnownWorkspaces.ts";
 import * as WorkspaceFileSystem from "./workspace/WorkspaceFileSystem.ts";
 import { readWorldNamespaces } from "./world/worldCatalog.ts";
+import * as ThreadMoves from "./capsules/ThreadMoves.ts";
 import * as WorldHomeFiles from "./world/WorldHomeFiles.ts";
 import { readWorkflowScript } from "./orchestration-v2/workflowScriptQuery.ts";
 import * as WorkspacePaths from "./workspace/WorkspacePaths.ts";
@@ -768,6 +769,8 @@ const ServerUpstreamWsRpcGroup = ServerWsRpcGroup.omit(
   WS_METHODS.vcsJjAssignPaths,
   WS_METHODS.vcsJjThreadWork,
   WS_METHODS.worldKeepHomeFile,
+  WS_METHODS.threadMove,
+  WS_METHODS.threadMoveTargets,
   WS_METHODS.htmlRenderMarkSeen,
   WS_METHODS.htmlRenderListPages,
   WS_METHODS.htmlRenderSubscribePageChanges,
@@ -786,6 +789,7 @@ const layerForkWsRpc = (currentSessionId: AuthSessionId) =>
       const htmlRenderBridge = yield* HtmlRenderBridge.HtmlRenderBridge;
       const needsYou = yield* NeedsYouNotifications.NeedsYouNotifications;
       const worldHomeFiles = yield* WorldHomeFiles.WorldHomeFiles;
+      const threadMoves = yield* ThreadMoves.ThreadMoves;
       return ServerForkWsRpcGroup.of({
         [WS_METHODS.agentAwarenessRegisterDevice]: (input) =>
           localAgentAwareness.registerDevice(input),
@@ -807,6 +811,13 @@ const layerForkWsRpc = (currentSessionId: AuthSessionId) =>
         [WS_METHODS.vcsJjAssignPaths]: (input) =>
           jjTurns.assignPaths(input).pipe(Effect.map((assigned) => ({ assigned }))),
         [WS_METHODS.worldKeepHomeFile]: (input) => worldHomeFiles.keep(input),
+        [WS_METHODS.threadMove]: (input) =>
+          threadMoves.move({
+            threadId: input.threadId,
+            environmentId: input.environmentId,
+            reason: "moved by you",
+          }),
+        [WS_METHODS.threadMoveTargets]: (input) => threadMoves.targets(input.threadId),
         [WS_METHODS.htmlRenderMarkSeen]: (input) => htmlRenderPages.markSeen(input),
         [WS_METHODS.htmlRenderListPages]: (input) => htmlRenderPages.list(input),
         [WS_METHODS.htmlRenderSubscribePageChanges]: (input) =>

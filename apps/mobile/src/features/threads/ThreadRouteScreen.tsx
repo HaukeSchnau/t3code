@@ -62,6 +62,9 @@ import { useDelayedStatus } from "../../lib/useDelayedStatus";
 import { connectionRetryLabel } from "./floating-working-status";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { useThreadShell } from "../../state/entities";
+import { useMovedThreadFollow } from "../../state/threadMoves";
+import type { MovedThreadFollow } from "@t3tools/client-runtime/state/thread-moves";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { NATIVE_LIQUID_GLASS_SUPPORTED } from "../../native/native-glass";
 import { connectionTone } from "../connection/connectionTone";
 import { runtimeConnectionErrorText } from "../connection/environmentStatusText";
@@ -249,28 +252,28 @@ function UnavailableThreadDraftRedirect(props: { readonly environmentId: Environ
   return <OpeningThreadLoadingScreen />;
 }
 
-/** A task placement started on another machine opens there (patches/fleet-placement.md). */
-function PlacedThreadRedirect(props: {
-  readonly placed: PlacedThreadCreation;
-  readonly sent: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
+/**
+ * Opens the route's thread where it now lives, once: on a machine this app is connected to, or
+ * read over the link of the machine it was opened on.
+ */
+function ThreadElsewhereRedirect(props: {
+  readonly to: MovedThreadFollow;
   readonly title: string | null;
+  readonly onFollowed?: () => void;
 }) {
   const navigation = useNavigation();
   const routeKey = useRoute().key;
-  const connected = useSavedRemoteConnection(props.placed.environmentId) !== null;
   const follow = useEffectEvent(() => {
+    const { to } = props;
     navigation.dispatch(
-      connected
-        ? CommonActions.setParams(
-            submittedThreadParams(props.placed.environmentId, props.placed.threadId),
-          )
-        : // This app has no connection to that machine; the one it sent to reads it over the link.
-          {
+      to.kind === "direct"
+        ? CommonActions.setParams(submittedThreadParams(to.environmentId, to.threadId))
+        : {
             ...StackActions.replace(
               "LinkedThread",
               linkedThreadRouteParams(
-                props.placed,
-                { viaEnvironmentId: props.sent.environmentId, label: props.placed.label },
+                to,
+                { viaEnvironmentId: to.viaEnvironmentId, label: to.label },
                 props.title,
               ),
             ),
@@ -279,15 +282,58 @@ function PlacedThreadRedirect(props: {
             target: navigation.getState()?.key,
           },
     );
-    clearPendingThreadCreationOutcome(
-      scopedThreadKey(props.sent.environmentId, props.sent.threadId),
-    );
+    props.onFollowed?.();
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the outbox reports where placement started the task, and the route follows it there
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the thread now lives on another machine, and the route follows it there
   useEffect(() => {
     follow();
   }, []);
   return null;
+}
+
+/** A task placement started on another machine opens there (patches/fleet-placement.md). */
+function PlacedThreadRedirect(props: {
+  readonly placed: PlacedThreadCreation;
+  readonly sent: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
+  readonly title: string | null;
+}) {
+  const connected = useSavedRemoteConnection(props.placed.environmentId) !== null;
+  const { environmentId, threadId, label } = props.placed;
+  return (
+    <ThreadElsewhereRedirect
+      to={
+        connected
+          ? { kind: "direct", environmentId, threadId }
+          : // This app has no connection to that machine; the one it sent to reads it over the link.
+            {
+              kind: "linked",
+              viaEnvironmentId: props.sent.environmentId,
+              environmentId,
+              threadId,
+              label,
+            }
+      }
+      title={props.title}
+      onFollowed={() =>
+        clearPendingThreadCreationOutcome(
+          scopedThreadKey(props.sent.environmentId, props.sent.threadId),
+        )
+      }
+    />
+  );
+}
+
+/** A thread that moved to another host opens there once it can (patches/capsules.md). */
+function MovedThreadRedirect(props: { readonly thread: EnvironmentThreadShell }) {
+  const follow = useMovedThreadFollow(props.thread);
+  if (follow === null) return null;
+  return (
+    <ThreadElsewhereRedirect
+      key={`${follow.kind}:${follow.environmentId}`}
+      to={follow}
+      title={props.thread.title}
+    />
+  );
 }
 
 export function ThreadRouteScreen(props: ThreadRouteScreenProps) {
@@ -371,6 +417,9 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
             sent={{ environmentId: selectedThread.environmentId, threadId: selectedThread.id }}
             title={selectedThread.title}
           />
+        )}
+        {props.inspectorPresentation || selectedThread.move?.state !== "moved" ? null : (
+          <MovedThreadRedirect thread={selectedThread} />
         )}
         <ThreadRouteContent {...props} selectedThreadDetailState={selectedThreadDetailState} />
       </InspectorHeaderShownContext>

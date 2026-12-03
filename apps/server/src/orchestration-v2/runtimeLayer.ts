@@ -59,6 +59,7 @@ import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as RuntimeRequestService from "./RuntimeRequestService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as LocalPlacement from "../placement/LocalPlacement.ts";
+import * as ThreadMoves from "../capsules/ThreadMoves.ts";
 import * as Placement from "../placement/Placement.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
@@ -349,6 +350,17 @@ const layerPlacementProvided = Placement.layer.pipe(
     ).pipe(Layer.provideMerge(layerProjectService)),
   ),
 );
+// Fork (patches/capsules.md): moving threads between hosts and shelving them here.
+const layerThreadMovesProvided = ThreadMoves.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      layerLocalPlacementProvided,
+      layerThreadManagementProvided,
+      layerProviderSessionManagerProvided,
+      PeerLinks.layer,
+    ).pipe(Layer.provideMerge(layerProjectService)),
+  ),
+);
 const layerSecretRequestsProvided = SecretRequests.layer.pipe(
   Layer.provide(layerThreadManagementProvided),
 );
@@ -463,6 +475,7 @@ export const layerProduction = Layer.mergeAll(
   layerThreadLaunchProvided,
   layerLocalPlacementProvided,
   layerPlacementProvided,
+  layerThreadMovesProvided,
   layerScheduledTaskProvided,
   layerWorkflowsProvided,
   layerScratchThreadPromotionProvided,

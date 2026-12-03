@@ -99,6 +99,7 @@ import {
 import { ContextBreakdown, ThreadTokenUsageSnapshot } from "./providerRuntime.ts";
 import { ManagedWorkspaceLaunchStrategy } from "./workspace.ts";
 import { ThreadPlacement } from "./placement.ts";
+import { ThreadMove } from "./capsules.ts";
 import { ThreadWorldRepo } from "./world.ts";
 
 export const OrchestrationV2Actor = Schema.Literals(["user", "agent", "system"]);
@@ -527,6 +528,8 @@ export const OrchestrationV2AppThread = Schema.Struct({
   placement: Schema.optional(ThreadPlacement),
   // Fork (patches/worlds.md): the repos the thread checked out in its world.
   worldRepos: Schema.optional(Schema.Array(ThreadWorldRepo)),
+  // Fork (patches/capsules.md): a move to another host or a shelve, while one is under way or after.
+  move: Schema.optional(ThreadMove),
   workflowRun: Schema.optional(OrchestrationV2WorkflowOrigin),
   lineage: OrchestrationV2AppThreadLineage,
   forkedFrom: Schema.NullOr(
@@ -2244,6 +2247,7 @@ export const OrchestrationV2DomainEvent = Schema.Union([
       "thread.provider-switched",
       "thread.guest-share-updated",
       "thread.asks-updated",
+      "thread.move-updated",
     ]),
     payload: OrchestrationV2AppThread,
   }),
@@ -2461,6 +2465,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   placement: Schema.optional(ThreadPlacement),
   // Fork (patches/worlds.md): the repos the thread checked out in its world.
   worldRepos: Schema.optional(Schema.Array(ThreadWorldRepo)),
+  // Fork (patches/capsules.md): a move to another host or a shelve.
+  move: Schema.optional(ThreadMove),
   workflowRun: Schema.optional(OrchestrationV2WorkflowOrigin),
   latestRunId: Schema.NullOr(RunId),
   latestRunRequestedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
@@ -3236,6 +3242,7 @@ export const OrchestrationV2DomainEventJson = Schema.Union([
       "thread.provider-switched",
       "thread.guest-share-updated",
       "thread.asks-updated",
+      "thread.move-updated",
     ]),
     payload: OrchestrationV2AppThreadJson,
   }),
@@ -3920,6 +3927,13 @@ export type OrchestrationV2Command = typeof OrchestrationV2Command.Type;
 
 // Excluded from dispatchCommand so only the server can send these.
 const OrchestrationV2InternalCommand = Schema.Union([
+  // Fork (patches/capsules.md): ThreadMoves records each step of a move or shelve on the thread.
+  Schema.Struct({
+    type: Schema.Literal("thread.move.set"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    move: Schema.NullOr(ThreadMove),
+  }),
   // The server issues this after checking the value against the run's declared schema.
   Schema.Struct({
     type: Schema.Literal("run.output.submit"),

@@ -4,6 +4,7 @@ import {
   type OrchestrationMessageContext,
   type ScopedThreadRef,
   type ThreadId,
+  type ThreadMove,
   type ThreadPlacement,
 } from "@t3tools/contracts";
 import { contextMenuSourceOf } from "~/contextMenuSource";
@@ -54,6 +55,7 @@ import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { GuestShareIndicator } from "./GuestShareControls";
 import { ThreadPagesControl } from "./ThreadPagesControl";
+import { ThreadMoveChip } from "./ThreadMoveChip";
 import { ThreadPlacementChip } from "./ThreadPlacementChip";
 import { useLayoutPane } from "../../layout/layoutPaneContext";
 import {
@@ -83,6 +85,8 @@ interface ChatHeaderProps {
   activeThreadTitle: string;
   activeThreadLinkOrigin?: string | null | undefined;
   activeThreadPlacement?: ThreadPlacement | null | undefined;
+  /** A move to another host or a shelve (patches/capsules.md). */
+  activeThreadMove?: ThreadMove | null | undefined;
   isServerThread: boolean;
   activeProject: EnvironmentProject | null;
   parentThreadLink: { threadId: ThreadId; title: string } | null;
@@ -127,6 +131,7 @@ export const ChatHeader = memo(function ChatHeader({
   activeThreadTitle,
   activeThreadLinkOrigin,
   activeThreadPlacement,
+  activeThreadMove,
   isServerThread,
   activeProject,
   parentThreadLink,
@@ -500,6 +505,9 @@ export const ChatHeader = memo(function ChatHeader({
         {layoutTabId !== null ? <LayoutNewTabButton tabId={layoutTabId} /> : null}
         {renamingTitle === null && activeThreadPlacement ? (
           <ThreadPlacementChip placement={activeThreadPlacement} />
+        ) : null}
+        {renamingTitle === null && activeThreadMove ? (
+          <ThreadMoveChip move={activeThreadMove} />
         ) : null}
         {renamingTitle === null && activeThreadLinkOrigin ? (
           <Tooltip>

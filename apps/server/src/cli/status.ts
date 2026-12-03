@@ -105,6 +105,7 @@ const BUSY_REASON_TEXT: Record<ServerIdleBusyReason, string> = {
   "queued-message": "has a queued message",
   "undelivered-transcript-events": "has undelivered events",
   "command-in-progress": "has a command in progress",
+  "background-work": "runs background work",
 };
 // What only the user can end comes first: a deploy prints this as the reason it waits.
 const waitsOnUser = (reason: ServerIdleBusyReason) =>
