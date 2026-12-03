@@ -9,6 +9,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-subagents";
 import type { SubagentWorkflowGroup } from "@t3tools/client-runtime/state/subagentRuntime";
 import {
+  AuthOrchestrationOperateScope,
   isOrchestrationV2WorkActive,
   type EnvironmentId,
   type OrchestrationV2Subagent,
@@ -23,14 +24,18 @@ import * as DateTime from "effect/DateTime";
 import { Atom } from "effect/reactivity";
 import * as Haptics from "expo-haptics";
 import { part, plural, T, useGT, useMessages, Var } from "gt-react-native";
-import { use } from "react";
-import { ScrollView, StyleSheet, View } from "react-native";
+import { use, useMemo } from "react";
+import { Keyboard, ScrollView, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppBar } from "../../components/ui/AppBar";
 import { ListSection } from "../../components/ui/ListSection";
 import { SheetHeader } from "../../components/ui/SheetHeader";
+import type { AppBarAction } from "../../components/ui/AppBar.types";
+import { Button } from "../../components/ui/Button";
 import { SheetPane } from "../../components/ui/SheetPane";
+import { BrowserPreviewButton } from "../browser/browser-preview-button";
+import { DevicePreviewButton } from "../devices/device-preview-button";
 import { AppText as Text } from "../../components/ui/AppText";
 import { TreeBranch, TreeRow } from "../../components/ui/TreeRow";
 import type { TreeRowProps } from "../../components/ui/TreeRow.types";
@@ -40,6 +45,11 @@ import {
   environmentThreadShells,
   threadFamilies,
 } from "../../state/threads";
+import { useThreadDevicePreviewCount } from "../../state/device";
+import { useChildThreadInputs, useSideChats } from "../../state/entities";
+import { useThreadServerBrowserTabCount } from "../../state/preview";
+import { serverEnvironment } from "../../state/server";
+import { useEnvironmentScope } from "../../state/session";
 import { InspectorSheetContext } from "../layout/workspace-inspector-sheet";
 import { SubagentMetadataSegments } from "./SubagentRow";
 import { SUBAGENT_TONE_TEXT_CLASS, SubagentStatusDot } from "./SubagentStatusDot";
@@ -52,6 +62,8 @@ import { useLinkedThreadReach } from "../../state/linkedThread";
 
 import { useOpenThreadInspector } from "./thread-inspector-navigation";
 import { useOpenLinkedThreadRead } from "./useOpenLinkedThread";
+import { ThreadGuestShareBar, useThreadGuestShare } from "./ThreadGuestShareBar";
+import { ThreadSideChatsSection } from "./ThreadSideChatsRow";
 
 type AgentNode = {
   readonly row: ThreadSubagentOverviewRow;
@@ -108,6 +120,96 @@ function useMountThreadFamily(target: AgentsTarget | null, scope: "badge" | "she
   );
 }
 
+function useThreadActivity(target: AgentsTarget) {
+  const { environmentId, threadId } = target;
+  const ref = useMemo(() => ({ environmentId, threadId }), [environmentId, threadId]);
+  const config = useAtomValue(serverEnvironment.configValueAtom(target.environmentId));
+  const deviceCount = useThreadDevicePreviewCount({
+    ...target,
+    enabled: config?.settings.enableDeviceSupport === true,
+  });
+  const browserCount = useThreadServerBrowserTabCount({
+    ...target,
+    enabled: config?.environment.capabilities.serverBrowser === true,
+  });
+  return {
+    turn: useAtomValue(environmentThreadDetails.turnSubagentsAtom(target)),
+    sideChats: useSideChats(target),
+    childRequests: useChildThreadInputs(target),
+    guestShare: useThreadGuestShare(ref),
+    deviceCount,
+    browserCount,
+  };
+}
+
+export function useThreadActivityAction(target: AgentsTarget): AppBarAction | null {
+  const gt = useGT();
+  const navigation = useNavigation();
+  const activity = useThreadActivity(target);
+  const needsAttention = activity.childRequests.length > 0;
+  const subagentCount = activity.turn?.subagents.length ?? 0;
+  const liveCount = activity.turn?.liveCount ?? 0;
+  const sideChatCount = activity.sideChats.length;
+  const previewCount = activity.deviceCount + activity.browserCount;
+  if (
+    !needsAttention &&
+    subagentCount === 0 &&
+    sideChatCount === 0 &&
+    !activity.guestShare &&
+    previewCount === 0
+  ) {
+    return null;
+  }
+  const summaryParts: string[] = [];
+  if (needsAttention) {
+    summaryParts.push(gt`Needs attention`);
+  } else if (liveCount > 0) {
+    summaryParts.push(gt`${{ count: liveCount }} working`);
+  } else if (subagentCount > 0) {
+    summaryParts.push(
+      gt`${plural(
+        { count: subagentCount },
+        {
+          one: part`${{ count: subagentCount }} subagent`,
+          other: part`${{ count: subagentCount }} subagents`,
+        },
+      )}`,
+    );
+  }
+  if (sideChatCount > 0 && summaryParts.length < 2) {
+    summaryParts.push(
+      gt`${plural(
+        { count: sideChatCount },
+        {
+          one: part`${{ count: sideChatCount }} side chat`,
+          other: part`${{ count: sideChatCount }} side chats`,
+        },
+      )}`,
+    );
+  }
+  if (previewCount > 0 && summaryParts.length < 2) {
+    summaryParts.push(
+      gt`${plural(
+        { count: previewCount },
+        {
+          one: part`${{ count: previewCount }} preview`,
+          other: part`${{ count: previewCount }} previews`,
+        },
+      )}`,
+    );
+  }
+  return {
+    accessibilityLabel: needsAttention ? gt`Thread activity, needs attention` : gt`Thread activity`,
+    icon: needsAttention ? "bell.badge" : "person.2",
+    subtitle: summaryParts.length > 0 ? summaryParts.join(" · ") : undefined,
+    separateBackground: false,
+    onPress: () => {
+      Keyboard.dismiss();
+      navigation.navigate("ThreadAgents", target);
+    },
+  };
+}
+
 export function useThreadHasSubagents(target: AgentsTarget | null): boolean {
   useMountThreadFamily(target, "badge");
   const subagentsSource = useAtomValue(
@@ -145,9 +247,12 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
   const insets = useSafeAreaInsets();
   const gt = useGT();
   const messages = useMessages();
-
   useMountThreadFamily(target, "sheet");
 
+  const { sideChats, childRequests, guestShare, deviceCount, browserCount } =
+    useThreadActivity(target);
+  const canOperate = useEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope);
+  const hasPreviews = deviceCount > 0 || browserCount > 0;
   const subagentsSource = useAtomValue(environmentThreadDetails.subagentsSourceAtom(target));
   const descendantShells = useAtomValue(environmentThreadShells.descendantSubagentsAtom(target));
   const overview = deriveThreadSubagentsOverview({
@@ -164,6 +269,18 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
   ];
   const reach = useLinkedThreadReach(target.environmentId, reachSubagents);
   const hasLiveAgent = overview.liveCount > 0;
+  const unlistedRequests = childRequests.filter(
+    (child) =>
+      !sideChats.some(
+        (chat) => chat.environmentId === child.environmentId && chat.id === child.id,
+      ) &&
+      !overview.rows.some(
+        (row) =>
+          (target.environmentId === child.environmentId && row.childThreadId === child.id) ||
+          (row.subagent?.remoteChild?.environmentId === child.environmentId &&
+            row.subagent.remoteChild.threadId === child.id),
+      ),
+  );
 
   const openChildThread = (child: SubagentThreadTarget, title: string | null = null) => {
     void Haptics.selectionAsync();
@@ -254,7 +371,16 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
       contentContainerClassName="gap-4 px-5 pt-2 pb-6"
       contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 16) + 8 }}
     >
-      {sections.length === 0 ? (
+      {sections.length > 0 ? (
+        <Text accessibilityRole="header" className="pt-4 text-xs text-foreground-muted">
+          {gt`Agents`}
+        </Text>
+      ) : null}
+      {sections.length === 0 &&
+      sideChats.length === 0 &&
+      childRequests.length === 0 &&
+      !hasPreviews &&
+      !guestShare ? (
         <Text className="pt-6 text-center text-sm text-foreground-muted">
           <T>No agents yet</T>
         </Text>
@@ -292,6 +418,52 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
           );
         })
       )}
+      {unlistedRequests.map((child) => (
+        <Button
+          key={`${child.environmentId}:${child.id}`}
+          label={
+            child.hasPendingApprovals
+              ? gt`Open approval from ${{ title: child.title }}`
+              : gt`Open question from ${{ title: child.title }}`
+          }
+          tone="text"
+          onPress={() =>
+            openChildThread({ environmentId: child.environmentId, threadId: child.id })
+          }
+        />
+      ))}
+      <ThreadSideChatsSection
+        sideChats={sideChats}
+        onOpen={(threadId, title) =>
+          openChildThread({ environmentId: target.environmentId, threadId }, title)
+        }
+      />
+      {hasPreviews ? (
+        <View className="items-start pt-4">
+          <Text accessibilityRole="header" className="text-xs text-foreground-muted">
+            {gt`Previews`}
+          </Text>
+          {browserCount > 0 ? (
+            <BrowserPreviewButton
+              count={browserCount}
+              compact={false}
+              onPress={() => navigation.navigate("ThreadBrowserPreview", target)}
+            />
+          ) : null}
+          {deviceCount > 0 ? (
+            <DevicePreviewButton
+              count={deviceCount}
+              compact={false}
+              onPress={() => {
+                if (!openInspector(target, { ...target, type: "device" })) {
+                  navigation.navigate("ThreadDevicePreview", target);
+                }
+              }}
+            />
+          ) : null}
+        </View>
+      ) : null}
+      <ThreadGuestShareBar threadRef={target} canOperateThread={canOperate} />
     </ScrollView>
   );
 
@@ -311,7 +483,11 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
 
   return (
     <View collapsable={false} className="flex-1 bg-sheet">
-      <SheetHeader title={gt`Agents`} subtitle={subtitle} onClose={() => navigation.goBack()} />
+      <SheetHeader
+        title={gt`Thread activity`}
+        subtitle={subtitle}
+        onClose={() => navigation.goBack()}
+      />
       <ScreenContent>{content}</ScreenContent>
     </View>
   );

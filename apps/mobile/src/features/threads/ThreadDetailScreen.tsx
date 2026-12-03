@@ -1,6 +1,5 @@
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { useOpenThreadInspector } from "./thread-inspector-navigation";
 import { useSidebarWorkspaceTabs } from "../layout/workspace/useSystemWorkspaceTabBar";
 import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
 import {
@@ -40,7 +39,6 @@ import type { WorktreeSetupCardProps } from "./worktree-setup-card";
 import type { ComposerTextPaste } from "../../native/T3ComposerEditor.types";
 import { type EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import type { HandoffEndpoints } from "@t3tools/client-runtime/handoff";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
 import {
   childThreadInputsTitle,
@@ -167,9 +165,8 @@ import {
 } from "../../lib/layout";
 import { editPendingThreadMessage } from "../../state/edit-pending-thread-message";
 import { environmentCatalog } from "../../connection/catalog";
-import { useThreadDevicePreviewCount } from "../../state/device";
 import { ThreadBrowserFloat } from "../browser/ThreadBrowserFloat";
-import { previewEnvironment, useThreadServerBrowserTabCount } from "../../state/preview";
+import { previewEnvironment } from "../../state/preview";
 import { useHtmlRenderTheme } from "./HtmlRenderWebView";
 import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
 import { scopedThreadKey } from "../../lib/scopedEntities";
@@ -240,8 +237,6 @@ import { threadPagesLabel } from "../pages/threadPages";
 import { htmlRenderEnvironment } from "../../state/htmlRender";
 import { ComposerQueuedEditBanner } from "./ComposerQueuedEdit";
 import { useThreadQueuedCount } from "./ThreadQueueControl";
-import { ThreadGuestShareBar } from "./ThreadGuestShareBar";
-import { ThreadSideChatsRow } from "./ThreadSideChatsRow";
 import { ReadAloudBar } from "../read-aloud/ReadAloudBar";
 import type { ThreadContentPresentation } from "./threadContentPresentation";
 import { resolveThreadFeedSubmissionAnchor } from "./thread-feed-scroll-position";
@@ -271,8 +266,6 @@ export interface ThreadDetailScreenProps {
   readonly selectedThread: EnvironmentThreadShell;
   /** Use this for detail reads; it stays null until queued creation reaches the server. */
   readonly selectedThreadDetailRef: ScopedThreadRef | null;
-  readonly sideChats?: ReadonlyArray<EnvironmentThreadShell>;
-  readonly onCloseSideChats?: (() => void) | undefined;
   readonly onCloseBackground?: (() => void) | undefined;
   readonly onOpenAgentsInspector?: () => void;
   readonly contentPresentation: ThreadContentPresentation;
@@ -284,7 +277,6 @@ export interface ThreadDetailScreenProps {
   readonly feedbackSubmissions: ReadonlyArray<CodexFeedbackSubmission>;
   readonly onDismissFeedback: (id: MessageId) => void;
   readonly selectedThreadFeed: ReadonlyArray<ThreadFeedEntry>;
-  readonly pendingHandoff?: HandoffEndpoints | null;
   readonly activityRun: ThreadFeedLatestRun | null;
   readonly activeWorkStartedAt: string | null;
   readonly runlessWorkActive?: boolean;
@@ -500,37 +492,10 @@ function ThreadDetailBody(
   if (sidebarSearchActive && composerOwnsKeyboard) setComposerOwnsKeyboard(false);
   const navigation = useNavigation();
   const openLinkedThread = useOpenLinkedThread();
-  const openInspector = useOpenThreadInspector();
   const { session: voiceInputSession, pendingSendOwnerKey } = useGlobalVoiceInput();
   const reportedModelSelection = useThreadReportedModelSelection(props.selectedThreadDetailRef);
-  const deviceSupportEnabled =
-    !props.draftMode && props.serverConfig?.settings.enableDeviceSupport === true;
-  const devicePreviewCount = useThreadDevicePreviewCount({
-    environmentId: props.environmentId,
-    threadId: props.selectedThread.id,
-    enabled: deviceSupportEnabled,
-  });
-  const openDevicePreview = () => {
-    Keyboard.dismiss();
-    if (
-      openInspector(
-        { environmentId: props.environmentId, threadId: props.selectedThread.id },
-        { type: "device", environmentId: props.environmentId, threadId: props.selectedThread.id },
-      )
-    )
-      return;
-    navigation.navigate("ThreadDevicePreview", {
-      environmentId: props.environmentId,
-      threadId: props.selectedThread.id,
-    });
-  };
   const serverBrowserEnabled =
     !props.draftMode && props.serverConfig?.environment.capabilities.serverBrowser === true;
-  const browserTabCount = useThreadServerBrowserTabCount({
-    environmentId: props.environmentId,
-    threadId: props.selectedThread.id,
-    enabled: serverBrowserEnabled,
-  });
   const openBrowserPreview = (tabId?: string) => {
     Keyboard.dismiss();
     navigation.navigate("ThreadBrowserPreview", {
@@ -857,10 +822,20 @@ function ThreadDetailBody(
     showStop: boolean,
   ): ThreadStatusLineModel | null => {
     if (work === null || contentPresentationKind !== "ready") return null;
+    const singleItem = key === "background" && work.items.length === 1 ? work.items[0] : undefined;
+    const hasNamedSingleItem =
+      singleItem !== undefined &&
+      work.title.includes(" · ") &&
+      work.title.endsWith(singleItem.label);
     return {
       key,
       icon: key === "user-action" ? "user.exclamation" : work.waiting ? "person.2" : "terminal",
-      label: work.title,
+      label: hasNamedSingleItem
+        ? work.waiting
+          ? gt({ context: "thread status" })`Waiting`
+          : gt({ context: "thread status" })`Running`
+        : work.title,
+      detail: hasNamedSingleItem ? singleItem.label : undefined,
       // The user's title already names its tasks.
       accessibilityLabel:
         key === "user-action"
@@ -1119,12 +1094,7 @@ function ThreadDetailBody(
     return null;
   })();
   const showWorkingControl = floatingStatus !== null;
-  const showFloatingStatus =
-    showWorkingControl ||
-    queuedCount > 0 ||
-    pagesSegment !== null ||
-    devicePreviewCount > 0 ||
-    browserTabCount > 0;
+  const showFloatingStatus = showWorkingControl || queuedCount > 0 || pagesSegment !== null;
   const selectedThreadFeed = props.selectedThreadFeed;
   // A palette message result opens the thread at that message: earlier
   // history loads until the message is in the feed, which then scrolls to it.
@@ -1840,7 +1810,6 @@ function ThreadDetailBody(
                           }
                         : undefined
                     }
-                    pendingHandoff={props.pendingHandoff}
                     statusLines={statusLines}
                     footer={
                       props.missingWorkspace ? (
@@ -1999,16 +1968,6 @@ function ThreadDetailBody(
                         : null
                     }
                     lift={floatingControlLift}
-                    devicePreview={
-                      devicePreviewCount > 0
-                        ? { count: devicePreviewCount, onPress: openDevicePreview }
-                        : null
-                    }
-                    browserPreview={
-                      browserTabCount > 0
-                        ? { count: browserTabCount, onPress: () => openBrowserPreview() }
-                        : null
-                    }
                     showScrollToEnd={showScrollToEndButton}
                     onScrollToEnd={handleScrollToEnd}
                     pages={pagesSegment}
@@ -2068,16 +2027,6 @@ function ThreadDetailBody(
                       threadRef={props.selectedThreadDetailRef}
                       maxHeight={pendingUserInputMaxHeight}
                     />
-                    <ThreadGuestShareBar
-                      threadRef={props.selectedThreadDetailRef}
-                      canOperateThread={props.canOperateThread}
-                    />
-                    {props.sideChats?.length ? (
-                      <ThreadSideChatsRow
-                        sideChats={props.sideChats}
-                        onClose={props.onCloseSideChats}
-                      />
-                    ) : null}
                     {props.onCloseBackground && backgroundLine ? (
                       <ThreadStatusLine
                         line={backgroundLine}

@@ -124,6 +124,8 @@ type HookInput = {
   readonly allowDraftEdits?: boolean;
   /** True for editors that draw the microphone level from this hook; each level re-renders them. */
   readonly readsLevel?: boolean | undefined;
+  /** A child like ComposerVoicePreview can read live text directly from the session. */
+  readonly partialText?: boolean | undefined;
   /** False keeps the transcript off the cleanup provider even when cleanup is on; the model test uses it. */
   readonly cleanup?: boolean | undefined;
   readonly waitForDraft?: VoiceInputTarget["waitForDraft"];
@@ -234,6 +236,50 @@ function reportCommandFailure(message: string, m: M) {
 
 const selectPreview = (activity: VoiceInputSessionActivity) => activity.preview;
 const selectLevel = (activity: VoiceInputSessionActivity) => activity.level;
+
+/**
+ * Why the composer mic cannot start yet, or null when it can or should not show at all
+ * (a browser that cannot capture audio has nothing to turn on).
+ */
+export function useSpeechUnavailableReason(speech: {
+  readonly available: boolean;
+  readonly busyElsewhere: boolean;
+  readonly status: EnvironmentSpeechStatus | null;
+}) {
+  const gt = useGT();
+  const hydrated = useClientSettingsHydrated();
+  const choice = useAudioChoice();
+  const grant = choice === "off" ? null : choice;
+  const destination = useVoiceTranscriptionDestination();
+  const environment = useEnvironment(destination.environmentId);
+  const connection = Option.getOrNull(usePreparedConnection(destination.environmentId));
+  const canCapture =
+    typeof navigator !== "undefined" &&
+    Boolean(navigator.mediaDevices?.getUserMedia) &&
+    typeof AudioWorkletNode !== "undefined";
+  if (!canCapture || speech.available) return null;
+  if (speech.busyElsewhere) return gt`Another voice recording is already active.`;
+  if (destination.device && !destination.onDevice) return gt`Apple Speech (unavailable)`;
+  const where = destination.label;
+  if (destination.prepared) {
+    return speech.status?.supported === false ? speech.status.reason : gt`Checking voice input.`;
+  }
+  if (!hydrated) return gt`Loading voice settings.`;
+  if (!grant) return gt`Voice input is off. Turn it on in Settings > Voice.`;
+  if (!connection || !environment?.serverConfig) {
+    return where
+      ? gt`${{ destination: where }} is not connected. Check Settings > Voice.`
+      : gt`The voice destination is not connected. Check Settings > Voice.`;
+  }
+  if (environment.serverConfig.environment.capabilities.voiceTranscription !== true) {
+    return where
+      ? gt`${{ destination: where }} can't transcribe voice. Pick another destination in Settings > Voice.`
+      : gt`The voice destination can't transcribe voice. Pick another destination in Settings > Voice.`;
+  }
+  return where
+    ? gt`Voice input is not ready on ${{ destination: where }}. Check Settings > Voice.`
+    : gt`Voice input is not ready on the voice destination. Check Settings > Voice.`;
+}
 
 export function useEnvironmentSpeechInput(input: HookInput) {
   const m = useStableCallback(useMessages());
@@ -442,7 +488,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
         clientSettings: current.clientSettings,
         cleanup: current.input.cleanup !== false,
         cleanupPrepared: current.cleanupPrepared,
-        partialText: current.input.readsActivity !== false,
+        partialText: current.input.partialText ?? current.input.readsActivity !== false,
       };
     };
     // Once this editor shows another draft, its environment and cleanup must not see this one.

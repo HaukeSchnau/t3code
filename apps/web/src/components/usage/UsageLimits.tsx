@@ -40,6 +40,7 @@ import {
   AlertDialogTitle,
 } from "../ui/alert-dialog";
 import { Button } from "../ui/button";
+import { Text } from "../ui/text";
 import { UsageLimitsPooled } from "./UsageLimitsPooled";
 import { formatResetsIn, resetCreditChoices } from "@t3tools/shared/usageLimitsCopy";
 import { PROVIDER_PRESENTATION } from "./usageProviders";
@@ -136,6 +137,7 @@ function WindowBar({
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
   const remaining = remainingPercent(window);
   const displayed = usageLimitDisplayPercent(remaining, showUsed);
+  const pace = paceOf(window, now);
   const timeLeft = paceRemainingPercent(window, now);
   const [barRef, paceMark] = usePaceMark(
     timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed),
@@ -173,31 +175,22 @@ function WindowBar({
         />
       }
       label={
-        <>
-          <div className="flex flex-col gap-0.5">
-            <span className="text-foreground">
-              {showUsed
-                ? timeLeft !== null
-                  ? gt`${{ used: displayed }}% used · ${{ timeLeft }}% of the window left`
-                  : gt`${{ used: displayed }}% used`
-                : timeLeft !== null
-                  ? gt`${{ remaining }}% left · ${{ timeLeft }}% of the window left`
-                  : gt`${{ remaining }}% left`}
+        <div className="flex flex-col gap-0.5">
+          <span className="text-foreground">
+            {showUsed ? gt`${{ used: displayed }}% used` : gt`${{ remaining }}% left`}
+          </span>
+          {timeLeft !== null ? <span>{gt`${{ timeLeft }}% of the window left`}</span> : null}
+          {timeLeft !== null ? (
+            <span className="text-muted-foreground">
+              <T>The line is where even spending would be.</T>
             </span>
-            {timeLeft !== null ? (
-              <span className="text-muted-foreground">
-                <T>The line is where even spending would be.</T>
-              </span>
-            ) : null}
-            {resetsAt ? (
-              <span className="text-muted-foreground">
-                {resetsIn
-                  ? gt`Resets ${{ resetsAt }} · ${{ resetsIn }}`
-                  : gt`Resets ${{ resetsAt }}`}
-              </span>
-            ) : null}
-          </div>
-        </>
+          ) : null}
+          {pace ? <Text variant="meta">{m(PACE[pace].label)}</Text> : null}
+          {resetsAt ? (
+            <span className="text-muted-foreground">{gt`Resets ${{ resetsAt }}`}</span>
+          ) : null}
+          {resetsIn ? <span className="text-muted-foreground">{resetsIn}</span> : null}
+        </div>
       }
     >
       {/* Clip both layers so the gap exposes even a translucent composer surface. */}
@@ -237,33 +230,34 @@ export function LimitWindows({
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
   const color = normalizeProviderAccentColor(accentColor) ?? barColor(driver);
   const gt = useGT();
-  const m = useMessages();
   return (
     <div
       className={
         compact
-          ? "grid grid-cols-[minmax(0,9rem)_minmax(3rem,1fr)_auto] gap-x-3 gap-y-0.5"
-          : "grid grid-cols-[11rem_minmax(0,1fr)_7rem] gap-x-4 gap-y-1"
+          ? "grid grid-cols-[minmax(0,1fr)_minmax(3rem,1fr)_auto] items-center gap-x-3 gap-y-0.5"
+          : "grid grid-cols-[minmax(0,11rem)_minmax(3rem,1fr)_auto] items-center gap-x-4 gap-y-1"
       }
     >
       {windows.map((window) => {
-        const pace = paceOf(window, now);
-        const resetsIn = formatResetsIn(window, now, m);
+        const [period, ...model] = window.label.split(/\s*\u00b7\s*/);
         return (
           <Fragment key={window.id}>
-            <span className="flex min-w-0 items-center gap-2 text-xs">
-              <span className="truncate text-muted-foreground">{window.label}</span>
-              <span className="ms-auto shrink-0 font-medium text-foreground tabular-nums">
-                {showUsed
-                  ? gt`${{ used: usageLimitDisplayPercent(remainingPercent(window), true) }}% used`
-                  : gt`${{ remaining: remainingPercent(window) }}% left`}
-              </span>
+            <span className="flex min-w-0 flex-wrap items-center gap-x-2 wrap-anywhere">
+              <Text variant="meta" tone="muted">
+                {period}
+              </Text>
+              {model.map((name) => (
+                <Text key={name} variant="meta">
+                  {name}
+                </Text>
+              ))}
             </span>
             <WindowBar color={color} window={window} now={now} />
-            <span className="flex items-center gap-2 text-xs whitespace-nowrap text-muted-foreground tabular-nums">
-              {pace ? <PaceIcon pace={pace} /> : null}
-              <span className="ms-auto shrink-0">{resetsIn ?? ""}</span>
-            </span>
+            <Text variant="meta" numeric>
+              {showUsed
+                ? gt`${{ used: usageLimitDisplayPercent(remainingPercent(window), true) }}% used`
+                : gt`${{ remaining: remainingPercent(window) }}% left`}
+            </Text>
           </Fragment>
         );
       })}
@@ -336,7 +330,7 @@ export function ResetCreditDialog({
           <AlertDialogDescription>{choice?.confirmDescription}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogClose render={<Button variant="outline" />}>
+          <AlertDialogClose render={<Button variant="secondary" />}>
             <T>Cancel</T>
           </AlertDialogClose>
           <Button disabled={disabled} onClick={onConfirm}>
@@ -365,14 +359,14 @@ export function ResetCredits({
   const m = useMessages();
   if (credits.availableCount === 0 && status === null) return null;
   return (
-    <div className="flex flex-col gap-1 text-xs text-muted-foreground">
+    <div className="flex flex-col gap-1 text-meta text-muted-foreground">
       {resetCreditChoices(credits, input, now, false, m).map((choice) => (
         <div key={choice.key} className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <span className="tabular-nums">{choice.summary}</span>
           {choice.availableCount > 0 ? (
             <Button
               size="xs"
-              variant="outline"
+              variant="secondary"
               disabled={busy || !canManageProviders}
               onClick={() => confirm(choice)}
             >

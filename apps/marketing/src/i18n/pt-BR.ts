@@ -34,7 +34,7 @@ export const ptBR: Messages = {
     sourceLink: "Roube nosso código (legalmente)",
     alsoOnPhone: "Também no seu celular:",
     screenshotAlt:
-      "T3 Code executando subagentes do Claude, Codex, Muse e Gemini em uma mesma thread",
+      "T3 Code com a lista de threads ao lado de uma thread do Claude aberta, cujo cartão de detalhes encaixado mostra a branch, as alterações, o pull request vinculado com os checks aprovados, os limites de uso, o contexto, uma automação e um fork",
     endorsementsTitle: "Tolerado por mais de {users} devs",
     endorsementsSub: "Alguns até tuitaram sobre isso.",
     endorsementsLabel: "Depoimentos de desenvolvedores",
@@ -90,10 +90,13 @@ export const ptBR: Messages = {
     channelLabel: "Canal de versões",
     stable: "Estável",
     nightly: "Nightly",
+    stableTagline: "Cada versão já rodou antes no Nightly.",
+    nightlyTagline: "As novidades assim que chegam, antes do Estável. Pode ter arestas a aparar.",
     intelNote: "Tem um Mac com Intel? {link}.",
     intelLink: "Baixe a versão x64",
     linuxNote:
       "Para atualizar pelo aplicativo, instale o pacote .deb ou execute o AppImage diretamente. Cópias extraídas não podem se atualizar sozinhas.",
+    exeArmNote: "Usa ARM? Baixe o {exe} para arm64.",
     mobile: "Mobile",
     iphoneIpad: "iPhone e iPad",
     terminal: "Terminal",

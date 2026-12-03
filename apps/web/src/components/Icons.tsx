@@ -1,9 +1,17 @@
-import React, { type ReactNode, type SVGProps, useId } from "react";
+import React, { type SVGProps, useId } from "react";
 import { cn } from "~/lib/utils";
 export type Icon = React.FC<SVGProps<SVGSVGElement>>;
 
 export const UltrafastIcon: Icon = (props) => (
-  <svg viewBox="0 0 24 24" fill="currentColor" {...props}>
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    {...props}
+  >
     <path d="m17 2-10 12h7l-1 8 10-12h-7l1-8Z" opacity="0.4" />
     <path d="m11 2-10 12h7l-1 8 10-12h-7l1-8Z" />
   </svg>
@@ -141,11 +149,7 @@ export const JiraIcon: Icon = (props) => (
 );
 
 export const CursorIcon: Icon = ({ className, ...props }) => (
-  <svg
-    {...props}
-    viewBox="0 0 466.73 532.09"
-    className={cn("fill-[#26251E] dark:fill-[#EDECEC]", className)}
-  >
+  <svg {...props} viewBox="0 0 466.73 532.09" className={cn("fill-foreground", className)}>
     <path d="M457.43,125.94L244.42,2.96c-6.84-3.95-15.28-3.95-22.12,0L9.3,125.94c-5.75,3.32-9.3,9.46-9.3,16.11v247.99c0,6.65,3.55,12.79,9.3,16.11l213.01,122.98c6.84,3.95,15.28,3.95,22.12,0l213.01-122.98c5.75-3.32,9.3-9.46,9.3-16.11v-247.99c0-6.65-3.55-12.79-9.3-16.11h-.01ZM444.05,151.99l-205.63,356.16c-1.39,2.4-5.06,1.42-5.06-1.36v-233.21c0-4.66-2.49-8.97-6.53-11.31L24.87,145.67c-2.4-1.39-1.42-5.06,1.36-5.06h411.26c5.84,0,9.49,6.33,6.57,11.39h-.01Z" />
   </svg>
 );
@@ -431,7 +435,7 @@ export const OpenAI: Icon = ({ className, ...props }) => (
     {...props}
     preserveAspectRatio="xMidYMid"
     viewBox="100 100 411 411"
-    className={cn("fill-current", className)}
+    className={cn("fill-provider-mark", className)}
   >
     <path
       fillRule="evenodd"
@@ -481,12 +485,7 @@ export const AntigravityIcon: Icon = (props) => (
 );
 
 export const ACPRegistryIcon: Icon = ({ className, ...props }) => (
-  <svg
-    {...props}
-    viewBox="0 0 576 220"
-    fill="none"
-    className={cn("fill-black dark:fill-white", className)}
-  >
+  <svg {...props} viewBox="0 0 576 220" fill="none" className={cn("fill-foreground", className)}>
     <path d="M568.003 115.821L517.278 27.9661C507.183 10.4816 489.084 0.0227367 468.894 0.0227367C448.727 0.0227367 430.674 10.4361 420.556 27.8752L343.251 161.749H242.755C236.23 161.749 230.386 158.384 227.135 152.745C223.861 147.106 223.861 140.376 227.135 134.715L277.861 46.8603C281.112 41.2216 286.955 37.8338 293.481 37.8338C300.006 37.8338 305.827 41.1988 309.101 46.8603L312.125 52.0897C313.353 54.2042 315.604 55.5002 318.036 55.5002C320.469 55.5002 322.743 54.1815 323.948 52.067L337.385 28.5118C338.795 26.0335 338.522 22.9413 336.703 20.7586C325.699 7.57131 309.874 0 293.322 0C292.662 0 292.003 0 291.321 0.0454733C272.04 0.75031 254.76 11.1864 245.074 27.9434L200.215 105.657L155.81 29.1484C145.465 11.2092 126.594 0.0227367 106.608 0.0227367C105.949 0.0227367 105.289 0.0227367 104.607 0.06821C85.3265 0.773047 68.0467 11.2092 58.3608 27.9661L7.65806 115.821C-6.25678 139.899 -0.868187 168.82 21.05 187.759C29.8945 195.422 41.6039 199.628 54.0181 199.628H148.648C151.081 199.628 153.332 198.332 154.56 196.217L168.52 172.026C169.748 169.911 169.748 167.319 168.52 165.205C167.292 163.09 165.041 161.794 162.608 161.794H56.0417C49.5163 161.794 43.6729 158.429 40.4216 152.79C37.1475 147.152 37.1475 140.422 40.4216 134.76L91.1471 46.9057C94.3985 41.2671 100.242 37.8793 106.767 37.8793C113.293 37.8793 119.113 41.2443 122.387 46.9057L194.826 172.526C195.031 172.89 195.258 173.208 195.531 173.526C198.76 178.665 202.83 183.485 207.786 187.782C216.631 195.444 228.34 199.651 240.754 199.651H321.424L315.581 209.769C314.353 211.883 314.353 214.475 315.581 216.59C316.809 218.704 319.059 220 321.492 220H349.436C351.868 220 354.119 218.704 355.347 216.59L364.396 200.901L367.17 196.468C367.17 196.468 367.261 196.331 367.284 196.263L453.274 46.9285C456.525 41.2898 462.369 37.902 468.894 37.902C475.42 37.902 481.263 41.2671 484.514 46.9285L535.24 134.783C538.491 140.422 538.514 147.174 535.24 152.813C531.988 158.452 526.145 161.84 519.62 161.84H418.669C416.236 161.84 413.985 163.136 412.757 165.25L398.774 189.442C397.546 191.556 397.546 194.148 398.774 196.263C400.002 198.377 402.253 199.673 404.686 199.673H518.21C539.81 199.673 559.295 188.237 569.026 169.843C578.053 152.79 577.666 132.623 567.981 115.843L568.003 115.821Z" />
   </svg>
 );
@@ -583,104 +582,4 @@ export const GoogleIcon: Icon = (props) => (
       d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
     />
   </svg>
-);
-
-/** A filled Lucide silhouette with `glyph` cut out of it and `accent` strokes drawn on top. */
-function FilledGlyphIcon({
-  shape,
-  glyph,
-  accent,
-  ...props
-}: SVGProps<SVGSVGElement> & { shape: ReactNode; glyph?: string; accent?: string }) {
-  const maskId = useId();
-  return (
-    <svg viewBox="0 0 24 24" fill="currentColor" {...props}>
-      <mask id={maskId}>
-        <rect width="24" height="24" fill="white" />
-        {glyph ? (
-          <path
-            d={glyph}
-            fill="none"
-            stroke="black"
-            strokeWidth="2.5"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        ) : null}
-      </mask>
-      {/* A filled shape reads heavier than an outline, so it draws a notch smaller. */}
-      <g
-        transform="translate(1.5 1.5) scale(0.875)"
-        stroke="currentColor"
-        strokeWidth="2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      >
-        <g mask={`url(#${maskId})`}>{shape}</g>
-        {accent ? <path d={accent} fill="none" /> : null}
-      </g>
-    </svg>
-  );
-}
-
-const DISC = <circle cx="12" cy="12" r="10" />;
-
-export const CircleCheckFilledIcon: Icon = (props) => (
-  <FilledGlyphIcon shape={DISC} glyph="m7.5 12 3 3 6-6" {...props} />
-);
-
-export const CircleAlertFilledIcon: Icon = (props) => (
-  <FilledGlyphIcon shape={DISC} glyph="M12 7v5.5M12 16.5h.01" {...props} />
-);
-
-export const CircleHelpFilledIcon: Icon = (props) => (
-  <FilledGlyphIcon
-    shape={DISC}
-    glyph="M9.1 9a3 3 0 0 1 5.82 1c0 2-2.91 3-2.91 3M12 17h.01"
-    {...props}
-  />
-);
-
-export const ShieldAlertFilledIcon: Icon = (props) => (
-  <FilledGlyphIcon
-    shape={
-      <path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" />
-    }
-    glyph="M12 8v4M12 16h.01"
-    {...props}
-  />
-);
-
-export const UserAlertFilledIcon: Icon = (props) => (
-  <FilledGlyphIcon
-    shape={
-      <>
-        <circle cx="10" cy="8" r="4" />
-        <path d="M2 21a8 8 0 0 1 12-6.9V21z" />
-      </>
-    }
-    accent="M20 13v4.5M20 21h.01"
-    {...props}
-  />
-);
-
-export const UserFilledIcon: Icon = (props) => (
-  <FilledGlyphIcon
-    shape={
-      <>
-        <circle cx="12" cy="8" r="4" />
-        <path d="M4 21a8 8 0 0 1 16 0z" />
-      </>
-    }
-    {...props}
-  />
-);
-
-export const AlarmClockFilledIcon: Icon = (props) => (
-  <FilledGlyphIcon
-    shape={<circle cx="12" cy="13" r="8" />}
-    glyph="M12 9.5V13l2.25 2"
-    accent="M5 3 2 6m20 0-3-3"
-    {...props}
-  />
 );

@@ -33,7 +33,8 @@ export const ru: Messages = {
     downloadForAndroid: "Скачать для Android",
     sourceLink: "Украдите наш код (легально)",
     alsoOnPhone: "Есть и для телефона:",
-    screenshotAlt: "T3 Code запускает субагентов Claude, Codex, Muse и Gemini в одном треде",
+    screenshotAlt:
+      "T3 Code со списком тредов рядом с открытым тредом Claude, в закреплённой карточке деталей которого видны ветка, изменения, связанный пул-реквест с пройденными проверками, лимиты использования, контекст, автоматизация и форк",
     endorsementsTitle: "Более {users} разработчиков не против",
     endorsementsSub: "Некоторые даже написали об этом в X.",
     endorsementsLabel: "Отзывы разработчиков",
@@ -86,10 +87,13 @@ export const ru: Messages = {
     channelLabel: "Канал релизов",
     stable: "Стабильный",
     nightly: "Nightly",
+    stableTagline: "Каждый релиз сначала проходит через Nightly.",
+    nightlyTagline: "Новые изменения сразу, раньше стабильной версии. Возможны шероховатости.",
     intelNote: "Mac на Intel? {link}.",
     intelLink: "Скачайте сборку x64",
     linuxNote:
       "Для обновления из приложения установите пакет .deb или запускайте файл AppImage напрямую. Распакованные копии не могут обновляться самостоятельно.",
+    exeArmNote: "На ARM? Скачайте {exe} для arm64.",
     mobile: "Мобильные приложения",
     iphoneIpad: "iPhone и iPad",
     terminal: "Терминал",

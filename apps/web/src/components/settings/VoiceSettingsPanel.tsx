@@ -98,7 +98,7 @@ import {
   APPLE_SPEECH_LABEL,
   useVoiceTranscriptionDestination,
 } from "../../speech/useEnvironmentSpeechInput";
-import { ComposerSpeechControls } from "../chat/ComposerSpeechButton";
+import { ComposerSpeechButton } from "../chat/ComposerSpeechButton";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { SpeechProviderIcon as CloudSpeechLogo } from "./SpeechProviderIcon";
 import { TraitsPicker } from "../chat/TraitsPicker";
@@ -107,6 +107,7 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Skeleton } from "../ui/skeleton";
 import { Input } from "../ui/input";
+import { Meter } from "../ui/meter";
 import {
   Select,
   SelectGroup,
@@ -195,7 +196,7 @@ type ModelCardProps = {
 
 function ModelBadge(props: { icon: ReactNode; label: string; tooltip: string }) {
   return (
-    <SharedTooltipTrigger render={<Badge variant="outline" />} label={props.tooltip}>
+    <SharedTooltipTrigger render={<Badge variant="secondary" />} label={props.tooltip}>
       {props.icon}
       {props.label}
     </SharedTooltipTrigger>
@@ -222,10 +223,10 @@ function ModelCard(props: ModelCardProps) {
       >
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-sm font-medium leading-5">{model.name}</span>
+            <span className="text-label">{model.name}</span>
             {props.recommendation ? (
               <ModelBadge
-                icon={<StarIcon className="mr-1 size-3" />}
+                icon={<StarIcon />}
                 label={
                   props.recommendation === "recommended"
                     ? gt`Recommended`
@@ -244,26 +245,24 @@ function ModelCard(props: ModelCardProps) {
             ) : null}
             {model.supportsStreaming ? (
               <ModelBadge
-                icon={<AudioLinesIcon className="mr-1 size-3" />}
+                icon={<AudioLinesIcon />}
                 label={gt({ context: "speech model capability" })`Streaming`}
                 tooltip={gt`This model can transcribe speech while you record.`}
               />
             ) : null}
             {model.supportsTranslation ? (
               <ModelBadge
-                icon={<LanguagesIcon className="mr-1 size-3" />}
+                icon={<LanguagesIcon />}
                 label={gt`Translate`}
                 tooltip={gt`Can write English text from speech in another language. Turn on Translate to English to use it.`}
               />
             ) : null}
           </div>
           {model.description ? (
-            <p className="mt-0.5 text-xs leading-normal text-muted-foreground">
-              {model.description}
-            </p>
+            <p className="mt-0.5 text-meta text-muted-foreground">{model.description}</p>
           ) : null}
           {model.linkedFrom ? (
-            <p className="mt-0.5 break-all text-2xs text-muted-foreground">
+            <p className="mt-0.5 break-all text-caption text-muted-foreground">
               <T>
                 Using your file at <Var>{model.linkedFrom}</Var>
               </T>
@@ -292,20 +291,13 @@ function ModelCard(props: ModelCardProps) {
           />
           {downloading ? (
             <div className="mt-2">
-              <div
+              <Meter
                 role="progressbar"
                 aria-label={gt`${{ name: model.name }} download progress`}
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-valuenow={percent}
-                className="h-1 overflow-hidden rounded-full bg-muted forced-colors:border"
-              >
-                <div
-                  className="h-full bg-primary transition-[width] duration-200 forced-colors:bg-[Highlight]"
-                  style={{ width: `${percent}%` }}
-                />
-              </div>
-              <p className="mt-1 text-2xs text-muted-foreground">
+                value={percent}
+                max={100}
+              />
+              <p className="mt-1 text-caption text-muted-foreground">
                 {model.state === "verifying"
                   ? gt`Verifying download…`
                   : gt`${{ percent }}% downloaded`}
@@ -318,15 +310,15 @@ function ModelCard(props: ModelCardProps) {
           {downloading ? (
             <Button
               size="icon-sm"
-              variant="outline"
+              variant="secondary"
               aria-label={gt`Cancel ${{ name: model.name }} download`}
               disabled={!props.canCancel}
               onClick={props.onCancel}
             >
-              <XIcon className="size-3.5" />
+              <XIcon />
             </Button>
           ) : model.state === "downloadable" ? (
-            <Button size="sm" variant="outline" disabled={props.busy} onClick={props.onDownload}>
+            <Button size="sm" variant="secondary" disabled={props.busy} onClick={props.onDownload}>
               <DownloadIcon />
               <T>Download</T>
             </Button>
@@ -336,7 +328,7 @@ function ModelCard(props: ModelCardProps) {
               <T>Selected</T>
             </Button>
           ) : (
-            <Button size="sm" variant="outline" disabled={props.busy} onClick={props.onSelect}>
+            <Button size="sm" variant="secondary" disabled={props.busy} onClick={props.onSelect}>
               <T>Use model</T>
             </Button>
           )}
@@ -345,7 +337,7 @@ function ModelCard(props: ModelCardProps) {
               render={
                 <Button
                   size="icon-sm"
-                  variant="outline"
+                  variant="secondary"
                   disabled={props.busy}
                   aria-label={removeLabel}
                   onClick={props.onDelete}
@@ -413,6 +405,7 @@ function DictionaryEditor(props: {
         {/* One line while empty, so a wrapped placeholder never makes the field taller than Add. */}
         <div className="min-w-0 flex-1 [&_textarea]:placeholder-shown:whitespace-nowrap">
           <Textarea
+            size="sm"
             dir="auto"
             value={termDraft}
             rows={1}
@@ -429,7 +422,13 @@ function DictionaryEditor(props: {
             }}
           />
         </div>
-        <Button type="button" variant="outline" disabled={!canAddTerm} onClick={addTerm}>
+        <Button
+          size="standard"
+          type="button"
+          variant="secondary"
+          disabled={!canAddTerm}
+          onClick={addTerm}
+        >
           <PlusIcon />
           <T>Add</T>
         </Button>
@@ -442,9 +441,9 @@ function DictionaryEditor(props: {
           {words.map(({ term, aliases }) => (
             <li
               key={term}
-              className="flex items-center gap-1 rounded-md border border-border/60 bg-muted/30 py-0.5 pl-2 pr-0.5 text-xs"
+              className="flex items-center gap-1 rounded-md border border-border/60 bg-muted/30 py-0.5 pl-2 pr-0.5 text-meta"
             >
-              <bdi dir={textDirection(term)} className="font-medium">
+              <bdi dir={textDirection(term)} className="text-meta text-strong-foreground">
                 {term}
               </bdi>
               {aliases.length > 0 ? (
@@ -460,6 +459,7 @@ function DictionaryEditor(props: {
               ) : null}
               {aliasDraft?.term === term ? (
                 <Input
+                  size="settings"
                   autoFocus
                   dir="auto"
                   value={aliasDraft.value}
@@ -612,13 +612,13 @@ function CleanupModelRow() {
       description={gt`Model for transcript cleanup, such as a cheaper or faster one. When disabled, use the text generation model configured for this environment.`}
       control={
         connectedEnvironments.length === 0 ? (
-          <span className="text-sm text-muted-foreground">
+          <span className="text-body text-muted-foreground">
             <T>Connect an environment first.</T>
           </span>
         ) : (
           <div className="flex min-w-0 flex-wrap items-center gap-2 @min-[32rem]/settings-row:justify-end">
             {dedicated && (!hasProvider || !instanceEntry) ? (
-              <span className="text-sm text-muted-foreground">
+              <span className="text-body text-muted-foreground">
                 <T>No text generation providers available.</T>
               </span>
             ) : null}
@@ -838,7 +838,7 @@ function SpeechModelMemoryRow({
       description={<span aria-live="polite">{description}</span>}
       control={
         <Button
-          variant="outline"
+          variant="secondary"
           size="sm"
           disabled={controlsDisabled || loadState !== "loaded"}
           onClick={() => {
@@ -906,7 +906,12 @@ function SpeechEngineRows({
                 );
             }}
           >
-            <SelectTrigger size="sm" aria-label={gt`Transcription hardware`} className="max-w-72">
+            <SelectTrigger
+              variant="well"
+              size="compact"
+              aria-label={gt`Transcription hardware`}
+              className="max-w-72"
+            >
               <SelectValue>
                 {supported.acceleration === "auto"
                   ? gt`Auto`
@@ -952,7 +957,12 @@ function SpeechEngineRows({
                 );
             }}
           >
-            <SelectTrigger size="sm" aria-label={gt`Unload model`} className="max-w-72">
+            <SelectTrigger
+              variant="well"
+              size="compact"
+              aria-label={gt`Unload model`}
+              className="max-w-72"
+            >
               <SelectValue>{messages(UNLOAD_LABELS[supported.modelUnloadTimeout])}</SelectValue>
             </SelectTrigger>
             <SelectPopup align="end" alignItemWithTrigger={false}>
@@ -1034,21 +1044,17 @@ function SpeechModelSummaryRow({
     <SettingsRow
       title={title}
       description={
-        <span aria-live="polite">
-          {model.name} · {formatSize(model.size)}
-          {stateLabel ? (
-            <>
-              {" · "}
-              <span>{stateLabel}</span>
-            </>
-          ) : null}
+        <span aria-live="polite" className="flex flex-wrap gap-x-2">
+          <span>{model.name}</span>
+          <span>{formatSize(model.size)}</span>
+          {stateLabel ? <span>{stateLabel}</span> : null}
         </span>
       }
       control={
         model.state === "downloadable" ? (
           <Button
             size="sm"
-            variant="outline"
+            variant="secondary"
             disabled={controlsDisabled}
             onClick={() =>
               void run(
@@ -1064,7 +1070,7 @@ function SpeechModelSummaryRow({
         ) : needsSelection ? (
           <Button
             size="sm"
-            variant="outline"
+            variant="secondary"
             disabled={controlsDisabled}
             onClick={() =>
               void run(gt`Could not select the model`, () =>
@@ -1084,9 +1090,7 @@ function SpeechModelSummaryRow({
 function AdvancedGroup(props: { title: string; id?: string; children: ReactNode }) {
   return (
     <SettingsSearchTarget id={props.id} role="group" aria-label={props.title}>
-      <h3 className="px-3 pt-4 pb-1 text-xs font-semibold text-muted-foreground sm:px-4">
-        {props.title}
-      </h3>
+      <h3 className="px-3 pt-4 pb-1 text-meta text-muted-foreground sm:px-4">{props.title}</h3>
       <div className="*:not-first:border-t *:not-first:border-border/50">{props.children}</div>
     </SettingsSearchTarget>
   );
@@ -1185,7 +1189,7 @@ function SpeechModelBrowser(props: {
         tabIndex={0}
       >
         {sortedModels.length === 0 && (
-          <p className="px-3 py-3 text-sm text-muted-foreground">
+          <p className="px-3 py-3 text-body text-muted-foreground">
             <T>No models match.</T>
           </p>
         )}
@@ -1246,7 +1250,7 @@ function SpeechModelBrowser(props: {
         >
           <div className="w-full min-w-0 flex-1">
             <Input
-              size="compact"
+              size="settings"
               aria-label={gt`Path to a model file or folder already on this environment`}
               placeholder={gt`Already downloaded elsewhere? Paste the model file or folder path`}
               value={existingPath}
@@ -1256,7 +1260,7 @@ function SpeechModelBrowser(props: {
           <Button
             type="submit"
             size="sm"
-            variant="outline"
+            variant="secondary"
             disabled={controlsDisabled || !existingPath.trim()}
           >
             <T>Use existing</T>
@@ -1303,20 +1307,22 @@ function TranscriptionTest(props: {
         stacked={showTranscript}
         testControls={
           <div className="order-last flex min-w-0 max-w-full basis-full items-center gap-1 @min-[28rem]/model:order-none @min-[28rem]/model:basis-auto">
-            {speech.state.phase === "idle" ? null : (
-              <ComposerSpeechControls
-                state={speech.state}
-                onStart={() => void speech.start()}
-                onStop={() => void speech.stop()}
-                onCancel={() => speech.cancel()}
-                onSkipPostProcessing={() => speech.skipPostProcessing()}
-              />
-            )}
             {speech.available ? (
-              speech.state.phase === "idle" ? (
+              speech.state.phase !== "idle" ? (
+                <ComposerSpeechButton
+                  state={speech.state}
+                  onStart={() => void speech.start()}
+                  dictation={{
+                    level: speech.level,
+                    onStop: () => void speech.stop(),
+                    onCancel: () => speech.cancel(),
+                    onSkipPostProcessing: () => speech.skipPostProcessing(),
+                  }}
+                />
+              ) : (
                 <Button
                   size="sm"
-                  variant="outline"
+                  variant="secondary"
                   onPointerEnter={speech.prewarm}
                   onFocus={speech.prewarm}
                   onClick={() => {
@@ -1327,9 +1333,9 @@ function TranscriptionTest(props: {
                   <MicIcon />
                   <T>Test model</T>
                 </Button>
-              ) : null
+              )
             ) : (
-              <span className="text-xs text-muted-foreground">
+              <span className="text-meta text-muted-foreground">
                 {speech.status?.supported === false
                   ? speech.status.reason
                   : gt`Waiting for the environment to connect`}
@@ -1339,10 +1345,10 @@ function TranscriptionTest(props: {
         }
       >
         {showTranscript ? (
-          <div className="mt-3 flex items-start gap-3 rounded-lg border border-border/60 bg-muted/30 py-1 ps-3 pe-1">
+          <div className="mt-3 flex items-start gap-3 rounded-control surface-well py-1 ps-3 pe-1">
             <div className="min-w-0 flex-1 py-1.5">
               {speech.preview || transcript !== null ? null : (
-                <p className="text-xs text-muted-foreground">
+                <p className="text-meta text-muted-foreground">
                   <T>
                     Say a sentence. Cleanup is skipped, so you see exactly what the model heard.
                   </T>
@@ -1352,7 +1358,7 @@ function TranscriptionTest(props: {
                 <p
                   role="status"
                   aria-label={gt`Test transcript`}
-                  className="select-text whitespace-pre-wrap break-words text-sm leading-relaxed"
+                  className="select-text whitespace-pre-wrap break-words text-body leading-relaxed"
                 >
                   {speech.preview ? (
                     <>
@@ -1591,7 +1597,8 @@ export function VoiceSettingsPanel() {
                 }}
               >
                 <SelectTrigger
-                  size="sm"
+                  variant="well"
+                  size="compact"
                   aria-label={gt`Transcribe with`}
                   className="min-w-0 @min-[32rem]/settings-row:w-auto @min-[32rem]/settings-row:max-w-72"
                 >
@@ -1844,7 +1851,7 @@ export function VoiceSettingsPanel() {
                   render={
                     <Button
                       type="button"
-                      variant="outline"
+                      variant="secondary"
                       size="icon-sm"
                       aria-label={gt`Refresh microphones`}
                       onClick={() => void refreshMicrophones()}
@@ -1881,7 +1888,11 @@ export function VoiceSettingsPanel() {
                       void updateClientSettings({ voiceShortcutMode: value as VoiceShortcutMode });
                   }}
                 >
-                  <SelectTrigger size="sm" aria-label={gt`Dictation shortcut mode`}>
+                  <SelectTrigger
+                    variant="well"
+                    size="compact"
+                    aria-label={gt`Dictation shortcut mode`}
+                  >
                     <SelectValue>
                       {messages(SHORTCUT_MODES[settings.voiceShortcutMode].label)}
                     </SelectValue>
@@ -1891,7 +1902,7 @@ export function VoiceSettingsPanel() {
                       <SelectItem key={mode} value={mode}>
                         <span className="flex flex-col">
                           {messages(SHORTCUT_MODES[mode].label)}
-                          <span className="text-xs text-muted-foreground">
+                          <span className="text-meta text-muted-foreground">
                             {messages(SHORTCUT_MODES[mode].hint)}
                           </span>
                         </span>
@@ -2006,7 +2017,11 @@ export function VoiceSettingsPanel() {
                         });
                     }}
                   >
-                    <SelectTrigger size="sm" aria-label={gt`Cleanup instructions`}>
+                    <SelectTrigger
+                      variant="well"
+                      size="compact"
+                      aria-label={gt`Cleanup instructions`}
+                    >
                       <SelectValue>
                         {settings.speechPostProcessingPrompt.mode === "custom"
                           ? gt`Custom`
@@ -2050,6 +2065,7 @@ export function VoiceSettingsPanel() {
                 description={gt`The phrase you say to fix a mistake, like “scratch that”.`}
                 control={
                   <Input
+                    size="settings"
                     key={settings.speechCorrectionWord}
                     defaultValue={settings.speechCorrectionWord}
                     maxLength={50}

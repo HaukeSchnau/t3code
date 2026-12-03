@@ -19,7 +19,15 @@ import type {
 import { codexAuthHandoffUrl } from "@t3tools/shared/codexAuthHandoff";
 import { providerAuthReturnUrl } from "@t3tools/shared/providerAuthReturnUrl";
 import { ChevronRightIcon, ExternalLinkIcon } from "lucide-react";
-import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useId,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from "react";
 import { T, useGT, useMessages } from "gt-react";
 
 import { ensureLocalApi } from "../../localApi";
@@ -28,7 +36,7 @@ import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { waitForQuerySettled } from "../../state/waitForQuerySettled";
-import { Button } from "../ui/button";
+import { Button, InlineButton } from "../ui/button";
 import { ChatGptConnectionButton } from "./ChatGptConnectionButton";
 import { ChatGptUsageButton } from "./ChatGptUsageButton";
 import { ChatGptAccountPicker } from "./ChatGptAccountPicker";
@@ -48,6 +56,10 @@ import {
 } from "./CodexSetupSection.logic";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 
+function renderSettingsRow(props: ComponentProps<typeof SettingsRow>) {
+  return <SettingsRow {...props} />;
+}
+
 const noop = () => undefined;
 
 interface CodexSetupSectionProps {
@@ -57,12 +69,14 @@ interface CodexSetupSectionProps {
   readonly mode: "managed" | "existing";
   readonly enabled: boolean;
   readonly readOnly?: boolean;
+  readonly renderRow?: (props: ComponentProps<typeof SettingsRow>) => ReactNode;
   readonly onModeChange: (mode: "managed" | "existing") => void;
   readonly autoStart?: boolean;
   readonly onAutoStartConsumed?: () => void;
   readonly onSignInCancelled?: (() => void) | undefined;
 }
 
+/** Provider settings run the environment-owned Codex setup flow. */
 export function CodexSetupSection(props: CodexSetupSectionProps) {
   const gt = useGT();
   const content =
@@ -127,6 +141,7 @@ function ManagedCodexSetup({
   onAutoStartConsumed,
   allowExistingCli = true,
   onSignInCancelled,
+  renderRow = renderSettingsRow,
 }: CodexSetupSectionProps & {
   readonly autoStart: boolean;
   readonly onAutoStartConsumed: () => void;
@@ -481,23 +496,28 @@ function ManagedCodexSetup({
   }, [clientCallback, url]);
 
   const runtimeDescription =
-    installation?.phase === "downloading"
-      ? installation.totalBytes === null
-        ? gt`Downloading ${{ downloaded: megabytes.format(installation.downloadedBytes / 1_000_000) }} MB.`
-        : gt`Downloading ${{ downloaded: megabytes.format(installation.downloadedBytes / 1_000_000) }} of ${{ total: megabytes.format(installation.totalBytes / 1_000_000) }} MB.`
-      : installation?.phase === "extracting"
-        ? gt`Installing Codex.`
-        : installation?.phase === "verifying"
-          ? gt`Checking Codex.`
-          : installed
-            ? installation?.installedVersion
-              ? installation?.source === "local"
-                ? gt`Using your installed Codex · v${{ version: installation.installedVersion }}.`
-                : gt`Managed by T3 Code · v${{ version: installation.installedVersion }}.`
-              : installation?.source === "local"
-                ? gt`Using your installed Codex.`
-                : gt`Managed by T3 Code.`
-            : (installation?.message ?? gt`T3 Code downloads and manages Codex for you.`);
+    installation?.phase === "downloading" ? (
+      installation.totalBytes === null ? (
+        gt`Downloading ${{ downloaded: megabytes.format(installation.downloadedBytes / 1_000_000) }} MB.`
+      ) : (
+        gt`Downloading ${{ downloaded: megabytes.format(installation.downloadedBytes / 1_000_000) }} of ${{ total: megabytes.format(installation.totalBytes / 1_000_000) }} MB.`
+      )
+    ) : installation?.phase === "extracting" ? (
+      gt`Installing Codex.`
+    ) : installation?.phase === "verifying" ? (
+      gt`Checking Codex.`
+    ) : installed ? (
+      <span className="flex flex-col gap-0.5">
+        <span>
+          {installation?.source === "local"
+            ? gt`Using your installed Codex.`
+            : gt`Managed by T3 Code.`}
+        </span>
+        {installation?.installedVersion ? <span>v{installation.installedVersion}</span> : null}
+      </span>
+    ) : (
+      (installation?.message ?? gt`T3 Code downloads and manages Codex for you.`)
+    );
   const accountDescription = finishingSignIn ? (
     gt`Finishing sign-in...`
   ) : installActive ? (
@@ -545,7 +565,7 @@ function ManagedCodexSetup({
   const waitingControl = (
     <Button
       size="sm"
-      variant={remoteWeb ? "default" : "outline"}
+      variant={remoteWeb ? "default" : "secondary"}
       disabled={
         handoffQuery.data?.phase === "finished"
           ? pending || !transferFailed
@@ -572,7 +592,7 @@ function ManagedCodexSetup({
   );
   const callbackCompletion =
     !handoff && auth?.phase === "waiting" && url ? (
-      <div className="flex w-full flex-col gap-3 text-xs leading-relaxed text-muted-foreground">
+      <div className="flex w-full flex-col gap-3 text-meta leading-relaxed text-muted-foreground">
         <p>
           <T>If sign-in doesn't return to T3 Code, paste the URL from the final localhost page.</T>
         </p>
@@ -608,7 +628,7 @@ function ManagedCodexSetup({
             />
           </div>
           <Button
-            variant="outline"
+            variant="secondary"
             type="submit"
             disabled={pending || readOnly || !callbackUrl.trim()}
           >
@@ -632,7 +652,7 @@ function ManagedCodexSetup({
             <summary className="cursor-pointer">
               <T>Other ways to connect</T>
             </summary>
-            <Button className="mt-2" size="sm" variant="outline" render={<a href={handoffUrl} />}>
+            <Button className="mt-2" size="sm" variant="secondary" render={<a href={handoffUrl} />}>
               <T>Use T3 desktop for automatic return</T>
             </Button>
           </details>
@@ -648,7 +668,7 @@ function ManagedCodexSetup({
   const callbackFallback = needsManualCallback ? (
     callbackCompletion
   ) : callbackCompletion ? (
-    <div className="space-y-3 text-xs leading-relaxed text-muted-foreground">
+    <div className="space-y-3 text-meta leading-relaxed text-muted-foreground">
       <CodexSignInDescription
         label={gt`Having trouble signing in?`}
         expanded={callbackHelpOpen}
@@ -687,10 +707,10 @@ function ManagedCodexSetup({
   return (
     <section aria-label={gt`Codex setup`} className="divide-y divide-border/50">
       {accountPicker}
-      <SettingsRow
-        title={gt`ChatGPT account`}
-        description={accountDescription}
-        control={
+      {renderRow({
+        title: gt`ChatGPT account`,
+        description: accountDescription,
+        control: (
           <div className="flex max-w-88 flex-wrap items-center justify-end gap-2">
             {authActive ? (
               <>
@@ -734,7 +754,7 @@ function ManagedCodexSetup({
                 {updateAvailable ? (
                   <Button
                     size="sm"
-                    variant="outline"
+                    variant="secondary"
                     disabled={unavailable || busy}
                     onClick={() =>
                       void run(() => startInstall({ environmentId, input: { instanceId } }))
@@ -745,7 +765,7 @@ function ManagedCodexSetup({
                 ) : null}
                 <Button
                   size="sm"
-                  variant="outline"
+                  variant="secondary"
                   disabled={unavailable || busy}
                   onClick={() => setAccountPickerOpen(true)}
                 >
@@ -803,21 +823,21 @@ function ManagedCodexSetup({
               </>
             )}
           </div>
-        }
-      />
+        ),
+      })}
       {authenticated ? (
         <div className="flex justify-end px-3 py-1 sm:px-4">
           <ChatGptUsageButton />
         </div>
       ) : null}
       {logoutWarning ? (
-        <p role="alert" className="px-3 py-2 text-xs text-muted-foreground sm:px-4">
+        <p role="alert" className="px-3 py-2 text-meta text-muted-foreground sm:px-4">
           {logoutWarning}
         </p>
       ) : null}
       {callbackFallback ? <div className="px-3 py-3 sm:px-4">{callbackFallback}</div> : null}
       {error || authQuery.error || installQuery.error || installation?.phase === "failed" ? (
-        <p role="alert" className="px-3 py-2 text-xs text-destructive sm:px-4">
+        <p role="alert" className="px-3 py-2 text-meta text-destructive sm:px-4">
           {error ??
             (installation?.phase === "failed"
               ? installation.message
@@ -854,6 +874,7 @@ export function CodexManagedRuntimeFields({
         control={
           <div className="w-full sm:w-80">
             <Input
+              size="settings"
               aria-label={gt`Codex binary path`}
               value={executablePath}
               title={executablePath}
@@ -869,6 +890,7 @@ export function CodexManagedRuntimeFields({
         control={
           <div className="w-full sm:w-80">
             <Input
+              size="settings"
               aria-label={gt`Codex home path`}
               value={provider?.runtimePaths?.homePath ?? ""}
               title={provider?.runtimePaths?.homePath}
@@ -888,6 +910,7 @@ export function CodexManagedRuntimeFields({
         control={
           <div className="w-full sm:w-80">
             <Input
+              size="settings"
               aria-label={gt`Codex shadow home path`}
               value={provider?.runtimePaths?.shadowHomePath ?? ""}
               title={provider?.runtimePaths?.shadowHomePath ?? undefined}
@@ -920,9 +943,8 @@ function CodexSignInDescription({
   const label = labelOverride ?? gt`Complete sign-in in your browser.`;
   if (!onToggle) return <div className="leading-relaxed">{label}</div>;
   return (
-    <button
+    <InlineButton
       type="button"
-      className="inline-flex items-center gap-1.5 rounded-sm text-left leading-relaxed outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       aria-label={gt`Having trouble signing in?`}
       aria-expanded={expanded}
       aria-controls={controls}
@@ -930,6 +952,6 @@ function CodexSignInDescription({
     >
       {label}
       <ChevronRightIcon aria-hidden className={`size-3 shrink-0 ${expanded ? "rotate-90" : ""}`} />
-    </button>
+    </InlineButton>
   );
 }

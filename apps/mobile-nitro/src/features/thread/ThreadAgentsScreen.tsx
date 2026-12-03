@@ -1,11 +1,7 @@
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import {
-  deriveWorkflowGroups,
-  projectedSubagentsToRuntime,
-  type SubagentWorkflowGroup,
-} from "@t3tools/client-runtime/state/subagentRuntime";
+import type { SubagentWorkflowGroup } from "@t3tools/client-runtime/state/subagentRuntime";
 import {
   deriveThreadSubagentsOverview,
   hasAnyThreadSubagents,
@@ -13,6 +9,7 @@ import {
   subagentThreadTarget,
   type ThreadSubagentOverviewRow,
 } from "@t3tools/client-runtime/state/thread-subagents";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import type {
   EnvironmentId,
   OrchestrationV2Subagent,
@@ -23,7 +20,7 @@ import type {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { msg, part, plural } from "gt-i18n";
+import { msg } from "gt-i18n";
 import { useMemo, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
@@ -32,12 +29,16 @@ import { useMessages } from "../../i18n/messages.ts";
 import { useInspectorPane } from "../../navigation/splitView.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { environmentPresentations } from "../../state/environments.ts";
+import { useDeviceSupportEnabled, useThreadDevicePreviewCount } from "../../state/device.ts";
+import { useServerBrowserEnabled, useThreadServerBrowserTabCount } from "../../state/preview.ts";
+import { useEnvironmentScope } from "../../state/server.ts";
 import { peerLinkEnvironment } from "../../state/peerLinks.ts";
 import {
   environmentThreadDetails,
   environmentThreadShells,
   threadFamilies,
 } from "../../state/threads.ts";
+import { Button } from "../../ui/Button.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -51,7 +52,10 @@ import {
   toneColor,
 } from "./SubagentMeta.tsx";
 import { resolveSubagentRowPresentation } from "./threadAgentsPresentation.ts";
+import { BackgroundWorkLines } from "./ThreadBackgroundWorkScreen.tsx";
+import { ThreadGuestShareBar, useThreadGuestShare } from "./ThreadGuestShareBar.tsx";
 import { useThreadInspectorPreviewOpener } from "./threadInspectorContext.ts";
+import { ThreadSideChatsSection } from "./ThreadSideChatsRow.tsx";
 import { ThreadWorkflowGroup } from "./ThreadWorkflowGroup.tsx";
 import { useSubagentStop } from "./useSubagentStop.ts";
 
@@ -331,7 +335,7 @@ function AgentRow(props: {
         presentation.detail ? (
           <Text
             fontSize={13}
-            color={presentation.tone === "failed" ? theme.closed : theme.muted}
+            color={presentation.tone === "failed" ? theme.danger : theme.muted}
             numberOfLines={3}
           >
             {presentation.detail}
@@ -348,6 +352,8 @@ function AgentRow(props: {
 export interface ThreadAgentsInspectorProps {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
+  readonly onOpenBrowser: () => void;
+  readonly onOpenDevice: () => void;
 }
 
 export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsInspectorProps }) {
@@ -364,11 +370,23 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
     environmentId,
     threadId,
   }));
-
   useMountThreadFamily(threadRef, "sheet");
 
   const subagentsSource = useAtomValue(environmentThreadDetails.subagentsSourceAtom(threadRef));
   const descendantShells = useAtomValue(environmentThreadShells.descendantSubagentsAtom(threadRef));
+  const sideChats = useAtomValue(environmentThreadShells.sideChatsAtom(threadRef));
+  const childRequests = useAtomValue(environmentThreadShells.childThreadInputsAtom(threadRef));
+  const hasBackgroundWork = useAtomValue(
+    environmentThreadShells.threadShellAtom(threadRef),
+    (shell) => (shell?.pendingBackgroundTasks?.length ?? 0) > 0,
+  );
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const guestShare = useThreadGuestShare(threadRef);
+  const browserEnabled = useServerBrowserEnabled(environmentId);
+  const browserCount = useThreadServerBrowserTabCount({ ...threadRef, enabled: browserEnabled });
+  const deviceEnabled = useDeviceSupportEnabled(environmentId);
+  const deviceCount = useThreadDevicePreviewCount({ ...threadRef, enabled: deviceEnabled });
+  const hasPreviews = browserCount > 0 || deviceCount > 0;
   const overview = useMemo(
     () =>
       deriveThreadSubagentsOverview({
@@ -378,6 +396,18 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
         resolve: m,
       }),
     [descendantShells, m, subagentsSource, threadRef.threadId],
+  );
+  const unlistedRequests = childRequests.filter(
+    (child) =>
+      !sideChats.some(
+        (chat) => chat.environmentId === child.environmentId && chat.id === child.id,
+      ) &&
+      !overview.rows.some(
+        (row) =>
+          (environmentId === child.environmentId && row.childThreadId === child.id) ||
+          (row.subagent?.remoteChild?.environmentId === child.environmentId &&
+            row.subagent.remoteChild.threadId === child.id),
+      ),
   );
   const sections = useMemo(() => agentSections(overview.rows), [overview.rows]);
   const reachSubagents = useMemo(
@@ -448,24 +478,22 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
   };
 
   const tree: AgentTreeContext = { environmentId: threadRef.environmentId, reach, onOpen: open };
-  const running = overview.liveCount;
 
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
-      <NavigationBar
-        title={{
-          text: m(msg("Agents")),
-          ...(running > 0
-            ? {
-                subtitle: m(
-                  msg`${plural({ count: running }, { one: part`${{ count: running }} running`, other: part`${{ count: running }} running` })}`,
-                ),
-              }
-            : {}),
-        }}
-      />
-      <ScrollPage gap={16} paddingHorizontal={20} paddingTop={8} paddingBottom={24}>
-        {sections.length === 0 ? (
+      <NavigationBar title={{ text: m(msg("Thread activity")) }} />
+      <ScrollPage paddingHorizontal={20} paddingBottom={24}>
+        {overview.rows.length > 0 ? (
+          <Text fontSize={12} color={theme.muted} layout={{ paddingTop: 16 }}>
+            {m(msg("Agents"))}
+          </Text>
+        ) : null}
+        {overview.rows.length === 0 &&
+        sideChats.length === 0 &&
+        childRequests.length === 0 &&
+        !hasPreviews &&
+        !guestShare &&
+        !hasBackgroundWork ? (
           <Text
             key="empty"
             fontSize={14}
@@ -505,59 +533,61 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
             ),
           )
         )}
-      </ScrollPage>
-    </View>
-  );
-}
-
-/** Inline workflow cards rendered in the thread above the composer when workflows are active in the turn. */
-export function ThreadInlineWorkflowCards(props: { readonly threadRef: ScopedThreadRef }) {
-  const m = useMessages();
-  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  const openInspectorPreview = useThreadInspectorPreviewOpener();
-  const turn = useAtomValue(environmentThreadDetails.turnSubagentsAtom(props.threadRef));
-  const subagents = turn?.subagents ?? [];
-  const workflowEntries = useMemo(() => {
-    const groups = new Map(
-      deriveWorkflowGroups(projectedSubagentsToRuntime(subagents), m).map((group) => [
-        group.workflow.id,
-        group,
-      ]),
-    );
-    return subagents.flatMap((subagent) => {
-      const group = groups.get(subagent.id);
-      return group === undefined ? [] : [{ subagent, group }];
-    });
-  }, [m, subagents]);
-
-  if (workflowEntries.length === 0) return null;
-  return (
-    <View layout={{ paddingLeft: 12, paddingRight: 12 }}>
-      {workflowEntries.map(({ subagent, group }) => (
-        <ThreadWorkflowGroup
-          key={subagent.id}
-          environmentId={props.threadRef.environmentId}
-          subagent={subagent}
-          group={group}
-          onOpen={(childThreadId: ThreadId, title: string) => {
-            if (openInspectorPreview !== null) {
-              openInspectorPreview({
-                type: "thread",
-                environmentId: props.threadRef.environmentId,
-                threadId: childThreadId,
-                title,
-              });
-              return;
+        {unlistedRequests.map((child) => (
+          <Button
+            key={`${child.environmentId}:${child.id}`}
+            label={
+              child.hasPendingApprovals
+                ? m(msg`Open approval from ${{ title: child.title }}`)
+                : m(msg`Open question from ${{ title: child.title }}`)
             }
-            navigation.push("Thread", {
-              environmentId: props.threadRef.environmentId,
-              threadId: childThreadId,
-              title,
-              subtitle: "",
-            });
-          }}
+            tone="text"
+            onPress={() =>
+              open({ environmentId: child.environmentId, threadId: child.id }, child.title)
+            }
+          />
+        ))}
+        <ThreadSideChatsSection
+          sideChats={sideChats}
+          onOpen={(threadId, title) => open({ environmentId, threadId }, title)}
         />
-      ))}
+        {hasPreviews ? (
+          <View layout={{ alignItems: "flex-start", paddingTop: 16 }}>
+            <Text fontSize={12} color={theme.muted}>
+              {m(msg("Previews"))}
+            </Text>
+            {browserCount > 0 ? (
+              <Button
+                label={m(msg("View browser"))}
+                icon="globe"
+                tone="text"
+                onPress={
+                  inspector?.onOpenBrowser ??
+                  (() => navigation.push("ThreadBrowserPreview", threadRef))
+                }
+              />
+            ) : null}
+            {deviceCount > 0 ? (
+              <Button
+                label={m(msg("View device"))}
+                icon="iphone"
+                tone="text"
+                onPress={
+                  inspector?.onOpenDevice ??
+                  (() => navigation.push("ThreadDevicePreview", threadRef))
+                }
+              />
+            ) : null}
+          </View>
+        ) : null}
+        <ThreadGuestShareBar threadRef={threadRef} canOperateThread={canOperate} />
+        <BackgroundWorkLines
+          threadRef={threadRef}
+          canOperate={canOperate}
+          showBackground
+          onClose={null}
+        />
+      </ScrollPage>
     </View>
   );
 }

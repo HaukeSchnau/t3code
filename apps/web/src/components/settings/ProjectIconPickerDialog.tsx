@@ -16,7 +16,7 @@ import {
 } from "../../projectIconOptions";
 import { cn } from "~/lib/utils";
 import { lucideIconByName } from "../../lib/lucideIconByName";
-import { ProjectIconGlyph } from "../ProjectFavicon";
+import { ProjectMonogram } from "../ProjectMonogram";
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -34,9 +34,7 @@ import { Toggle, ToggleGroup } from "../ui/toggle-group";
 
 const DEFAULT_ICON = "folder-code";
 const OPTION_CLASS_NAME =
-  "flex size-9 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring forced-colors:aria-pressed:outline-2 forced-colors:aria-pressed:outline-solid forced-colors:aria-pressed:-outline-offset-2 forced-colors:focus-visible:outline-2 forced-colors:focus-visible:outline-dashed forced-colors:focus-visible:-outline-offset-2 forced-colors:aria-pressed:focus-visible:outline-4 forced-colors:aria-pressed:focus-visible:outline-double forced-colors:aria-pressed:focus-visible:-outline-offset-4";
-const SELECTED_OPTION_CLASS_NAME = "bg-accent ring-1 ring-inset ring-border";
-const GRID_CLASS_NAME = "grid grid-cols-[repeat(auto-fill,minmax(2.25rem,1fr))] gap-0.5";
+  "flex aspect-square items-center justify-center border border-transparent outline-none hover:surface-ghost-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring forced-colors:aria-pressed:outline-2 forced-colors:aria-pressed:outline-solid forced-colors:aria-pressed:-outline-offset-2 forced-colors:focus-visible:outline-2 forced-colors:focus-visible:outline-dashed forced-colors:focus-visible:-outline-offset-2 forced-colors:aria-pressed:focus-visible:outline-4 forced-colors:aria-pressed:focus-visible:outline-double forced-colors:aria-pressed:focus-visible:-outline-offset-4";
 
 export interface ProjectIconDraft {
   readonly mode: ProjectIconOverride["kind"];
@@ -71,9 +69,9 @@ export function projectIconFromDraft(draft: ProjectIconDraft): ProjectIconOverri
   return isValidProjectMonogram(text) ? { kind: "monogram", text, color: draft.color } : null;
 }
 
-function PickerIcon({ name }: { name: string }) {
+function PickerIcon({ name, className = "size-4.5" }: { name: string; className?: string }) {
   const icon = lucideIconByName(name);
-  return icon ? createElement(icon, { className: "size-4.5" }) : null;
+  return icon ? createElement(icon, { className }) : null;
 }
 
 function iconLabel(name: string): string {
@@ -84,7 +82,7 @@ function iconLabel(name: string): string {
 }
 
 function PickerSectionLabel({ children }: { children: ReactNode }) {
-  return <div className="mb-1.5 text-xs font-medium text-muted-foreground">{children}</div>;
+  return <div className="mb-2 text-meta text-muted-foreground">{children}</div>;
 }
 
 function IconGrid({
@@ -99,7 +97,7 @@ function IconGrid({
   readonly onSelect: (name: string) => void;
 }) {
   return (
-    <div className={GRID_CLASS_NAME}>
+    <div className="grid grid-cols-8 gap-1.5">
       {names.map((name) => (
         <button
           key={name}
@@ -108,7 +106,13 @@ function IconGrid({
           aria-pressed={selected === name}
           className={cn(
             OPTION_CLASS_NAME,
-            selected === name && [SELECTED_OPTION_CLASS_NAME, colorClassName],
+            "rounded-project-icon",
+            selected === name
+              ? [
+                  "surface-raised [--surface-rim:linear-gradient(180deg,color-mix(in_srgb,currentColor_60%,transparent),color-mix(in_srgb,currentColor_20%,transparent))]",
+                  colorClassName,
+                ]
+              : "bg-settings-icon-fill text-muted-foreground",
           )}
           onClick={() => onSelect(name)}
         >
@@ -177,7 +181,7 @@ function LucideIconPane({
                   onSelect={select}
                 />
               ) : (
-                <p className="py-10 text-center text-sm text-muted-foreground">
+                <p className="py-8 text-center text-body text-muted-foreground">
                   <T>No icons found.</T>
                 </p>
               )
@@ -242,7 +246,7 @@ function EmojiPane({
             {PROJECT_EMOJI_CATEGORIES.map((category) => (
               <section key={category.emojis[0]?.emoji} aria-label={m(category.label)}>
                 <PickerSectionLabel>{m(category.label)}</PickerSectionLabel>
-                <div className={GRID_CLASS_NAME}>
+                <div className="grid grid-cols-8 gap-1 sm:grid-cols-10">
                   {category.emojis.map((option) => (
                     <button
                       key={option.emoji}
@@ -251,8 +255,8 @@ function EmojiPane({
                       aria-pressed={draft.emoji === option.emoji}
                       className={cn(
                         OPTION_CLASS_NAME,
-                        "text-xl",
-                        draft.emoji === option.emoji && SELECTED_OPTION_CLASS_NAME,
+                                    "rounded-item text-xl",
+                        draft.emoji === option.emoji && "border-border surface-selected-soft",
                       )}
                       onClick={() => {
                         setCustomEmoji("");
@@ -270,9 +274,9 @@ function EmojiPane({
         </ScrollArea>
       </div>
       <div>
-        <PickerSectionLabel>
+        <div className="mb-2 text-meta text-dim-foreground">
           <T>Or paste any emoji</T>
-        </PickerSectionLabel>
+        </div>
         <Input
           value={customEmoji}
           aria-label={gt`Custom emoji`}
@@ -335,7 +339,7 @@ export function ProjectIconPicker({
     onEnter();
   };
   return (
-    <div className="space-y-4">
+    <div className="flex min-h-0 flex-col gap-4">
       {preview}
       <ToggleGroup
         aria-label={gt`Icon type`}
@@ -360,35 +364,6 @@ export function ProjectIconPicker({
         </Toggle>
       </ToggleGroup>
 
-      {draft.mode !== "emoji" ? (
-        <div>
-          <PickerSectionLabel>
-            <T>Color</T>
-          </PickerSectionLabel>
-          <div className="flex flex-wrap" role="group" aria-label={gt`Icon color`}>
-            {PROJECT_ICON_COLORS.map((option) => (
-              <button
-                key={option.value}
-                type="button"
-                aria-label={m(option.label)}
-                aria-pressed={draft.color === option.value}
-                className="flex size-6 items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                onClick={() => onDraftChange({ ...draft, color: option.value })}
-              >
-                <span
-                  className={cn(
-                    "size-3.5 rounded-full",
-                    option.swatchClassName,
-                    draft.color === option.value &&
-                      "ring-2 ring-foreground/80 ring-offset-2 ring-offset-popover",
-                  )}
-                />
-              </button>
-            ))}
-          </div>
-        </div>
-      ) : null}
-
       {draft.mode === "lucide" ? (
         <LucideIconPane draft={draft} savedIcon={savedIcon} onDraftChange={onDraftChange} />
       ) : draft.mode === "emoji" ? (
@@ -400,11 +375,8 @@ export function ProjectIconPicker({
           onKeyDown={enterKeyDown}
         />
       ) : (
-        <div className="space-y-1.5">
-          <label
-            htmlFor="project-monogram"
-            className="block text-xs font-medium text-muted-foreground"
-          >
+        <div className="space-y-2">
+          <label htmlFor="project-monogram" className="block text-label">
             <T>Letters</T>
           </label>
           <Input
@@ -420,7 +392,7 @@ export function ProjectIconPicker({
           <p
             id="project-monogram-hint"
             className={cn(
-              "text-xs",
+              "text-meta",
               validMonogram ? "text-muted-foreground" : "text-destructive-foreground",
             )}
           >
@@ -428,6 +400,35 @@ export function ProjectIconPicker({
           </p>
         </div>
       )}
+
+      {draft.mode !== "emoji" ? (
+        <div>
+          <PickerSectionLabel>
+            <T>Color</T>
+          </PickerSectionLabel>
+          <div
+            className="grid auto-cols-fr grid-flow-col justify-items-center"
+            role="group"
+            aria-label={gt`Icon color`}
+          >
+            {PROJECT_ICON_COLORS.map((option) => (
+              <button
+                key={option.value}
+                type="button"
+                aria-label={m(option.label)}
+                aria-pressed={draft.color === option.value}
+                className={cn(
+                  "flex size-5.5 items-center justify-center rounded-full border border-transparent outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                  draft.color === option.value && "shadow-project-icon-selected",
+                )}
+                onClick={() => onDraftChange({ ...draft, color: option.value })}
+              >
+                <span className={cn("size-3.5 rounded-full", option.swatchClassName)} />
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -447,7 +448,7 @@ export function ProjectIconPickerDialog({
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogPopup className="w-full sm:w-[32rem]">
+      <DialogPopup className="w-full sm:w-[32rem]" showCloseButton={false}>
         {/* The popup mounts per open, so the draft below starts from `current` each time. */}
         <ProjectIconPickerBody
           current={current}
@@ -471,7 +472,6 @@ function ProjectIconPickerBody({
   readonly onClose: () => void;
   readonly onSelect: (icon: ProjectIconOverride) => void;
 }) {
-  const gt = useGT();
   const [draft, setDraft] = useState(() => initialProjectIconDraft(current, projectName));
   const icon = projectIconFromDraft(draft);
   const shown = icon ?? {
@@ -495,43 +495,44 @@ function ProjectIconPickerBody({
           <T>Choose an icon, emoji, or monogram.</T>
         </DialogDescription>
       </DialogHeader>
-      <DialogPanel>
+      <DialogPanel className="flex min-h-0 flex-col">
         <ProjectIconPicker
           draft={draft}
           savedIcon={current?.kind === "lucide" ? current.name : null}
           onDraftChange={setDraft}
           onEnter={save}
-          preview={
-            <div className="flex items-center gap-3 rounded-xl border bg-muted/40 p-3">
-              <span className="flex size-11 shrink-0 items-center justify-center rounded-lg border bg-background">
-                <ProjectIconGlyph
-                  icon={shown}
-                  className={shown.kind === "monogram" ? "size-8" : "size-6"}
-                />
-              </span>
-              <div className="min-w-0">
-                <div className="truncate text-sm font-medium" dir={textDirection(projectName)}>
-                  {projectName}
-                </div>
-                <div className="truncate text-xs text-muted-foreground">
-                  {shown.kind === "lucide"
-                    ? iconLabel(shown.name)
-                    : shown.kind === "emoji"
-                      ? gt`Emoji`
-                      : gt`Monogram`}
-                </div>
-              </div>
-            </div>
-          }
+          preview={null}
         />
       </DialogPanel>
-      <DialogFooter>
-        <Button variant="outline" onClick={onClose}>
-          <T>Cancel</T>
-        </Button>
-        <Button onClick={save} disabled={!icon}>
-          <T>Save icon</T>
-        </Button>
+      <DialogFooter className="sm:justify-between">
+        <span className="flex min-w-0 items-center gap-2 text-body text-muted-foreground">
+          <span
+            aria-hidden
+            className={cn(
+              "flex size-7 shrink-0 items-center justify-center rounded-project-icon bg-settings-icon-fill",
+              shown.kind === "lucide" && projectIconColorClassName(shown.color),
+            )}
+          >
+            {shown.kind === "lucide" ? (
+              <PickerIcon name={shown.name} className="size-4" />
+            ) : shown.kind === "emoji" ? (
+              <span className="text-prompt leading-none">{shown.emoji}</span>
+            ) : (
+              <ProjectMonogram text={shown.text} color={shown.color} className="size-7" />
+            )}
+          </span>
+          <span className="truncate" dir={textDirection(projectName)}>
+            {projectName}
+          </span>
+        </span>
+        <span className="flex gap-2">
+          <Button variant="secondary" onClick={onClose}>
+            <T>Cancel</T>
+          </Button>
+          <Button onClick={save} disabled={!icon}>
+            <T>Save</T>
+          </Button>
+        </span>
       </DialogFooter>
     </>
   );

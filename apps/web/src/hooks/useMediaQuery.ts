@@ -56,6 +56,58 @@ function getServerSnapshot(): boolean {
   return false;
 }
 
+interface SharedMediaQueryEntry {
+  readonly mql: MediaQueryList;
+  readonly listeners: Set<() => void>;
+  readonly onChange: () => void;
+}
+
+const sharedMediaQueries = new WeakMap<
+  typeof window.matchMedia,
+  Map<string, SharedMediaQueryEntry>
+>();
+
+function subscribeMediaQuery(
+  view: Window | null,
+  mediaQuery: string,
+  callback: () => void,
+): () => void {
+  if (!view) return () => {};
+  const matchMedia = view.matchMedia;
+  let byQuery = sharedMediaQueries.get(matchMedia);
+  if (!byQuery) {
+    byQuery = new Map();
+    sharedMediaQueries.set(matchMedia, byQuery);
+  }
+  let entry = byQuery.get(mediaQuery);
+  if (!entry) {
+    const mql = matchMedia.call(view, mediaQuery);
+    const listeners = new Set<() => void>();
+    const onChange = () => {
+      for (const listener of Array.from(listeners)) listener();
+    };
+    mql.addEventListener("change", onChange);
+    entry = { mql, listeners, onChange };
+    byQuery.set(mediaQuery, entry);
+  }
+  entry.listeners.add(callback);
+  return () => {
+    entry.listeners.delete(callback);
+    if (entry.listeners.size === 0) {
+      entry.mql.removeEventListener("change", entry.onChange);
+      if (byQuery.get(mediaQuery) === entry) byQuery.delete(mediaQuery);
+    }
+  };
+}
+
+function getMediaQuerySnapshot(view: Window | null, mediaQuery: string): boolean {
+  if (!view) return false;
+  const matchMedia = view.matchMedia;
+  const existing = sharedMediaQueries.get(matchMedia)?.get(mediaQuery);
+  if (existing) return existing.mql.matches;
+  return matchMedia.call(view, mediaQuery).matches;
+}
+
 export type MediaQueryInput = {
   min?: Breakpoint | number;
   max?: Breakpoint | number;
@@ -66,15 +118,8 @@ export type MediaQueryInput = {
 export function useMediaQuery(query: BreakpointQuery | MediaQueryInput | (string & {})): boolean {
   const mediaQuery = parseQuery(query);
   const view = use(OwnerWindowContext) ?? (typeof window === "undefined" ? null : window);
-
-  const subscribe = (callback: () => void) => {
-    if (view === null) return () => {};
-    const mql = view.matchMedia(mediaQuery);
-    mql.addEventListener("change", callback);
-    return () => mql.removeEventListener("change", callback);
-  };
-
-  const getSnapshot = () => view?.matchMedia(mediaQuery).matches ?? false;
+  const subscribe = (callback: () => void) => subscribeMediaQuery(view, mediaQuery, callback);
+  const getSnapshot = () => getMediaQuerySnapshot(view, mediaQuery);
 
   return useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
 }

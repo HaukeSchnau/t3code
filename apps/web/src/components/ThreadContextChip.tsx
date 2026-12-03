@@ -1,9 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import type { ThreadContextRecord, ProjectId } from "@t3tools/contracts";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { MessagesSquareIcon } from "lucide-react";
+import type { MouseEventHandler } from "react";
 import { useGT } from "gt-react";
 
 import { useOwnerWindow } from "~/lib/ownerWindow";
@@ -13,6 +14,7 @@ import { buildThreadRouteParams } from "~/threadRoutes";
 import { readThreadShell, useProject } from "~/state/entities";
 import { orchestrationEnvironment } from "~/state/orchestration";
 import { useEnvironmentQuery } from "~/state/query";
+import { beginLayoutContentDrag } from "~/layout/layoutDrag";
 import { environmentThreadShells } from "~/state/threads";
 import { ContextChip, ContextChipLabel } from "./ContextChip";
 import { ProjectFavicon } from "./ProjectFavicon";
@@ -30,6 +32,8 @@ export function ThreadContextChip(props: {
   projectId?: ProjectId | null;
   copyMarkdown?: string;
   unreadable?: boolean;
+  onClick?: MouseEventHandler<HTMLAnchorElement>;
+  inPromptEditor?: boolean;
 }) {
   const gt = useGT();
   const { environmentId, threadId } = props.record;
@@ -49,6 +53,11 @@ export function ThreadContextChip(props: {
   const projectId = shellProjectId ?? props.projectId ?? metadata?.projectId;
   const project = useProject(projectId ? scopeProjectRef(environmentId, projectId) : null);
   const title = shellTitle || metadata?.title.trim() || props.record.title;
+  const icon = project ? (
+    <ProjectFavicon project={project} className="size-[1em] self-center" />
+  ) : (
+    <MessagesSquareIcon />
+  );
   const navigate = useNavigate();
   const view = useOwnerWindow();
   return (
@@ -63,6 +72,8 @@ export function ThreadContextChip(props: {
                 to="/$environmentId/$threadId"
                 params={{ environmentId, threadId }}
                 onClick={(event) => {
+                  props.onClick?.(event);
+                  if (event.defaultPrevented) return;
                   const shell = readThreadShell(threadRef);
                   if (shell?.lineage.sideChat !== true || event.button !== 0) return;
                   if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -79,14 +90,17 @@ export function ThreadContextChip(props: {
               />
             }
             aria-label={gt`Thread, ${{ title }}`}
+            onPointerDown={(event) => {
+              if (props.inPromptEditor) return;
+              beginLayoutContentDrag(event, {
+                kind: "thread",
+                threadRef: scopeThreadRef(environmentId, threadId),
+              });
+            }}
             data-markdown-copy={props.copyMarkdown}
             className="no-underline"
           >
-            {project ? (
-              <ProjectFavicon project={project} className="size-[1em] self-center" />
-            ) : (
-              <MessagesSquareIcon />
-            )}
+            {icon}
             <ContextChipLabel dir={textDirection(title)}>{title}</ContextChipLabel>
           </ContextChip>
         }

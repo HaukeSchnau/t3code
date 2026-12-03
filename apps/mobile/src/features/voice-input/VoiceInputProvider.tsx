@@ -30,6 +30,7 @@ import { VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
 import { VoiceInputSession } from "./voiceInputSession";
 import { createVoiceRecordingPermission } from "./voiceRecordingPermission";
 import {
+  availableServerVoiceOptionsAtom,
   cloudVoiceKeysAtom,
   voiceGrantAtom,
   voiceRouteAtom,
@@ -173,33 +174,33 @@ export const voiceInputAtom = Atom.make((get) => {
     configureRecording: async () => {
       const token = acquireAudioSession("recording");
       audioToken = token;
-      try {
-        const current = registry.get(mobilePreferencesAtom);
-        const preferences = AsyncResult.isSuccess(current)
-          ? current.value
-          : await Effect.runPromise(
-              AtomRegistry.getResult(registry, mobilePreferencesAtom).pipe(
-                Effect.orElseSucceed(() => null),
-              ),
-            );
-        recordingMicrophoneOrder = preferences
-          ? deviceMicrophoneOrder(preferences.microphones)
-          : null;
-        const builtInMicFirst =
-          Platform.OS === "ios" && recordingMicrophoneOrder?.[0]?.kind === "builtIn";
-        // iOS doNotMix adds ~800 ms to AVAudioSession.setActive(true) even when idle.
-        await activateAudioSession(token, {
-          allowBluetoothRecording: !builtInMicFirst,
-          mixWithOthers: Platform.OS === "ios",
-        });
-      } catch (error) {
-        await releaseAudioSession(token).catch(() => {});
-        throw error;
-      }
+      const current = registry.get(mobilePreferencesAtom);
+      const preferences = AsyncResult.isSuccess(current)
+        ? current.value
+        : await Effect.runPromise(
+            AtomRegistry.getResult(registry, mobilePreferencesAtom).pipe(
+              Effect.orElseSucceed(() => null),
+            ),
+          );
+      recordingMicrophoneOrder = preferences
+        ? deviceMicrophoneOrder(preferences.microphones)
+        : null;
+      const builtInMicFirst =
+        Platform.OS === "ios" && recordingMicrophoneOrder?.[0]?.kind === "builtIn";
+      // iOS doNotMix adds ~800 ms to AVAudioSession.setActive(true) even when idle.
+      await activateAudioSession(token, {
+        allowBluetoothRecording: !builtInMicFirst,
+        mixWithOthers: Platform.OS === "ios",
+      });
     },
     releaseRecording: async () => {
-      if (audioToken) await releaseAudioSession(audioToken);
-      audioToken = null;
+      try {
+        if (audioToken) await releaseAudioSession(audioToken);
+      } finally {
+        audioToken = null;
+        recordingMicrophoneOrder = null;
+        recorder.release();
+      }
     },
     deleteRecording: (uri) => new File(uri).delete(),
     sampleRecording: () => {
@@ -240,13 +241,17 @@ export const voiceInputAtom = Atom.make((get) => {
 export function useGlobalVoiceInput() {
   const { session, audioLevels } = useAtomValue(voiceInputAtom);
   const isTranscriberAvailable = useAtomValue(voiceInputAvailableAtom);
+  const serverVoiceOptions = useAtomValue(availableServerVoiceOptionsAtom);
+  const dictationEnabled = useAtomValue(dictationEnabledAtom);
   const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const m = useMessages();
   return {
     ...snapshot,
     state: resolveVoiceInputState(snapshot.state, m),
     ownerFocused: snapshot.ownerKey !== null && snapshot.focusedOwners.has(snapshot.ownerKey),
-    isAvailable: isTranscriberAvailable,
+    isTranscriberAvailable,
+    serverVoiceOptions,
+    isAvailable: isTranscriberAvailable || (dictationEnabled && serverVoiceOptions.length > 0),
     canRetry: !snapshot.rawAudio && isTranscriberAvailable,
     audioLevels,
     isBusy: voiceInputBlocksSubmission(snapshot.state),

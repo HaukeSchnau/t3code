@@ -126,6 +126,7 @@ interface ThreadExpectSpec {
   readonly minSequence?: number;
   readonly title?: string;
   readonly sameProjectionAs?: string;
+  readonly sameHistoryAs?: string;
   readonly history?: Partial<EnvironmentThreadState["history"]>;
   readonly visibleItems?: ReadonlyArray<string>;
   readonly visibleItemsPrefix?: ReadonlyArray<string>;
@@ -178,6 +179,7 @@ const makeBoxContext = Effect.fn("ThreadStory.makeBoxContext")(function* () {
       { readonly started: Deferred.Deferred<void>; readonly released: Deferred.Deferred<void> }
     >(),
     savedProjections: new Map<string, OrchestrationV2ThreadProjection>(),
+    savedHistories: new Map<string, EnvironmentThreadState["history"]>(),
     tasks: new Map<string, Fiber.Fiber<LoadEarlierResult | void, never>>(),
     warmAtoms: undefined as
       | {
@@ -336,6 +338,14 @@ const assertThreadExpect = (
   if (spec.sequence !== undefined) expect(cur.sequence).toBe(spec.sequence);
   if (spec.minSequence !== undefined) expect(cur.sequence).toBeGreaterThanOrEqual(spec.minSequence);
   if (spec.history !== undefined) expect(cur.history).toMatchObject(spec.history);
+  if (spec.sameHistoryAs !== undefined) {
+    expect(cur.history).toBe(
+      requireEntry(
+        ctx.savedHistories.get(spec.sameHistoryAs),
+        `No remembered history '${spec.sameHistoryAs}'`,
+      ),
+    );
+  }
 
   const data = () => Option.getOrThrow(cur.data);
   if (spec.title !== undefined) expect(data().thread.title).toBe(spec.title);
@@ -1065,7 +1075,9 @@ export const Thread = {
     doStep(`remember thread projection '${key}' on ${threadId}`, (state) =>
       Effect.gen(function* () {
         const current = yield* readThreadState(state, box, threadId);
-        boxStore.require(state, box).savedProjections.set(key, Option.getOrThrow(current.data));
+        const ctx = boxStore.require(state, box);
+        ctx.savedProjections.set(key, Option.getOrThrow(current.data));
+        ctx.savedHistories.set(key, current.history);
       }),
     ),
 

@@ -22,7 +22,7 @@ import { observeResize } from "../../lib/observeResize";
 import { useChildThreadInputs, useQuietThreadShell } from "../../state/entities";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
-import { InlineButton } from "../ui/button";
+import { Button, InlineButton } from "../ui/button";
 import { Dialog, DialogPopup, DialogTitle, DialogTrigger } from "../ui/dialog";
 import { ScrollArea } from "../ui/scroll-area";
 import { TooltipScrollDismissArea } from "../ui/tooltip";
@@ -47,7 +47,7 @@ function PendingSubagentStatus({
     childThreadId ? scopeThreadRef(environmentId, childThreadId) : null,
   )?.source;
   return (
-    <span className="shrink-0 text-xs font-normal text-muted-foreground">
+    <span className="shrink-0 text-meta text-muted-foreground">
       {threadRelationshipStatusLabel(child?.activityRunStatus ?? child?.status ?? null, m)}
     </span>
   );
@@ -208,7 +208,9 @@ export function BackgroundWorkDetails(props: {
       <DialogTrigger
         // Opening a dialog that only repeats the line is noise, unless the line is cut off.
         render={
-          <InlineButton
+          <Button
+            size="xs"
+            variant="ghost-muted"
             className={repeatsLine ? "hidden in-data-text-cut-off:inline-flex" : undefined}
           />
         }
@@ -229,7 +231,7 @@ export function BackgroundWorkDetails(props: {
           <div className="divide-y divide-border/70 px-4 pb-4 [&>section:not(:first-child)]:pt-2 [&>section:not(:last-child)]:pb-2">
             {agents.length > 0 ? (
               <section aria-labelledby={subagentsId}>
-                <h3 id={subagentsId} className="flex min-h-7 items-center px-2 text-sm font-bold">
+                <h3 id={subagentsId} className="flex min-h-7 items-center px-2 text-label">
                   {gt`Subagents`}
                 </h3>
                 {agents.map(({ task, agent, title, childThreadId, action }) => {
@@ -300,18 +302,18 @@ export function BackgroundWorkDetails(props: {
                     />
                   );
                   return (
-                    <div key={task.taskId} className="space-y-1.5 px-2 py-1.5 text-sm">
+                    <div key={task.taskId} className="space-y-1.5 px-2 py-1.5 text-body">
                       {!commandAsTitle ? (
                         <div className="flex items-baseline gap-2">
-                          <span className="font-medium wrap-anywhere">{title}</span>
+                          <span className="text-label wrap-anywhere">{title}</span>
                           {status}
                         </div>
                       ) : null}
                       <BackgroundTaskTimes task={task} />
                       {command || outputItemId ? (
-                        <div className="overflow-hidden rounded-lg border border-border bg-code text-xs">
+                        <div className="overflow-hidden rounded-lg border border-border bg-code text-meta">
                           {command ? (
-                            <div className="flex items-baseline gap-2 bg-foreground/5 px-3 py-1.5">
+                            <div className="flex items-baseline gap-2 surface-tint px-3 py-1.5">
                               <span
                                 aria-hidden
                                 className="font-mono text-muted-foreground select-none"
@@ -326,7 +328,7 @@ export function BackgroundWorkDetails(props: {
                             <div
                               role="region"
                               aria-label={m(msg("Output"))}
-                              className="border-t border-border px-3 py-1.5 font-mono whitespace-pre-wrap wrap-anywhere first:border-t-0 empty:hidden"
+                              className="border-t border-divider px-3 py-1.5 font-mono whitespace-pre-wrap wrap-anywhere first:border-t-0 empty:hidden"
                             >
                               <CommandOutputPanel
                                 environmentId={props.environmentId}

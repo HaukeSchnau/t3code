@@ -63,6 +63,13 @@ describe("Spec: Command Permissions and Scope Enforcement", () => {
         // Fork (patches/needs-you.md): marking a page seen takes the same grant.
         Commands.expectAllowed(target, WS_METHODS.htmlRenderMarkSeen, { memoized: true }),
         Commands.expectDenied(other, WS_METHODS.htmlRenderMarkSeen),
+        // Agent session imports, with or without progress, take the destination's operate grant.
+        ...[WS_METHODS.agentSessionsImport, WS_METHODS.agentSessionsImportWithProgress].flatMap(
+          (method) => [
+            Commands.expectAllowed(target, method),
+            Commands.expectDenied(other, method),
+          ],
+        ),
 
         // Representative static single-scope commands.
         ...staticCases.flatMap(({ method, scope }) => [

@@ -52,7 +52,6 @@ const SUBAGENT_STATUS_COUNTS = {
   stopped: ({ count }: { count: number }) => msg`${{ count }} stopped`,
   idle: ({ count }: { count: number }) => msg`${{ count }} idle`,
 };
-
 export function summarizeSubagentStatuses(
   statuses: ReadonlyArray<OrchestrationV2TurnItemStatus>,
   resolve: M = mSource,

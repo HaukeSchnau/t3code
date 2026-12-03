@@ -219,7 +219,7 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
                         <span className="min-w-0 break-all">{name}</span>
                       </span>
                       {projectId ? (
-                        <span className="min-w-0 break-all text-xs text-muted-foreground">
+                        <span className="min-w-0 break-all text-meta text-muted-foreground">
                           {checkout?.label ?? projectId}
                         </span>
                       ) : null}
@@ -321,7 +321,7 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
         headerAction={
           canManage ? (
             <EditControl lockedReason={addLockedReason} disabledReason={editDisabledReason}>
-              <Button size="sm" variant="outline" disabled={!canEdit} onClick={servers.add}>
+              <Button size="sm" variant="secondary" disabled={!canEdit} onClick={servers.add}>
                 <PlusIcon aria-hidden />
                 <T>Add server</T>
               </Button>
@@ -458,7 +458,7 @@ function McpServerRows({
   );
   const notice =
     editDisabledReason === undefined ? null : (
-      <p className="px-4 py-2 text-xs text-muted-foreground first:rounded-t-xl">
+      <p className="px-4 py-2 text-meta text-muted-foreground first:rounded-t-card">
         {editDisabledReason}
       </p>
     );
@@ -483,7 +483,7 @@ function McpServerRows({
             title={<T>Couldn't check your MCP servers</T>}
             description={<span role="alert">{query.error}</span>}
             control={
-              <Button variant="outline" size="sm" onClick={() => query.refresh()}>
+              <Button variant="secondary" size="sm" onClick={() => query.refresh()}>
                 <T>Try again</T>
               </Button>
             }
@@ -526,8 +526,8 @@ function McpServerRows({
           <div
             aria-hidden
             className={cn(
-              "hidden border-b border-border/50 px-4 py-2 text-xs font-normal text-muted-foreground/75 @min-[42rem]/tools-table:grid @min-[42rem]/tools-table:items-center",
-              !hasTopBanner && "rounded-t-xl",
+              "hidden border-b border-divider px-4 py-2 text-meta text-muted-foreground/75 @min-[42rem]/tools-table:grid @min-[42rem]/tools-table:items-center",
+              !hasTopBanner && "rounded-t-card",
               SUBGRID_ROW,
             )}
           >
@@ -546,8 +546,8 @@ function McpServerRows({
                   <h3
                     key={`group:${group}`}
                     className={cn(
-                      "px-4 pt-2.5 pb-1 text-xs font-medium text-muted-foreground @min-[42rem]/tools-table:col-span-full",
-                      groupIndex > 0 && "border-t border-border/50",
+                      "px-4 pt-2.5 pb-1 text-meta text-muted-foreground @min-[42rem]/tools-table:col-span-full",
+                      groupIndex > 0 && "border-t border-divider",
                     )}
                   >
                     <ServerGroupLabel group={group} />
@@ -591,8 +591,8 @@ function McpGatewayOffRow({
   readonly impact: "sign-in-and-use" | "sign-in" | "use";
 }) {
   return (
-    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-2.5 first:rounded-t-xl">
-      <p className="min-w-0 text-xs text-muted-foreground">
+    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-2.5 first:rounded-t-card">
+      <p className="min-w-0 text-meta text-muted-foreground">
         {impact === "sign-in" ? (
           <T>The MCP gateway is off, so you can't sign in here.</T>
         ) : impact === "use" ? (
@@ -602,7 +602,7 @@ function McpGatewayOffRow({
         )}
       </p>
       <Button
-        variant="outline"
+        variant="secondary"
         size="sm"
         render={
           <Link to="/settings/labs" search={{ machine: environmentId }} hash="mcp-gateway-beta" />
@@ -686,7 +686,7 @@ function RemoveMcpServer({
   return (
     <>
       <Button
-        variant={compact ? "ghost" : "outline"}
+        variant={compact ? "ghost" : "secondary"}
         size={compact ? "icon-sm" : "sm"}
         disabled={disabled}
         aria-label={gt`Remove ${{ server: name }} from T3 Code`}
@@ -723,7 +723,7 @@ function RemoveMcpServer({
           <AlertDialogFooter>
             <AlertDialogClose
               disabled={removing === "busy"}
-              render={<Button variant="outline" disabled={removing === "busy"} />}
+              render={<Button variant="secondary" disabled={removing === "busy"} />}
             >
               <T>Cancel</T>
             </AlertDialogClose>
@@ -834,7 +834,7 @@ function McpGatewayServerRow({
   const signInControl =
     server.signIn === "signed-in" ? (
       <Button
-        variant="outline"
+        variant="secondary"
         size="sm"
         disabled={signingOut}
         aria-busy={signingOut}
@@ -845,7 +845,7 @@ function McpGatewayServerRow({
       </Button>
     ) : group === "needs-sign-in" ? (
       <Button
-        variant={offersSignIn ? "default" : "outline"}
+        variant={offersSignIn ? "default" : "secondary"}
         size="sm"
         disabled={!offersSignIn}
         aria-label={gt`Sign in to ${{ server: server.name }}`}
@@ -855,7 +855,7 @@ function McpGatewayServerRow({
       </Button>
     ) : note?.kind === "unreachable" ? (
       <Button
-        variant="outline"
+        variant="secondary"
         size="sm"
         disabled={isRefreshing}
         aria-busy={isRefreshing}
@@ -905,11 +905,11 @@ function McpGatewayServerRow({
     <>
       <div
         className={cn(
-          "grid min-h-10.5 items-center gap-y-0.5 px-4 py-2 transition-colors last:rounded-b-xl hover:bg-muted/25 @min-[42rem]/tools-table:py-1.5",
+          "grid min-h-10.5 items-center gap-y-0.5 px-4 py-2 transition-colors last:rounded-b-card hover:surface-ghost-hover @min-[42rem]/tools-table:py-1.5",
           canManage ? "grid-cols-[minmax(0,1fr)_auto] gap-x-3" : "grid-cols-1",
           SUBGRID_ROW,
-          divided && "border-t border-border/50",
-          topRoundedOnNarrow && "@max-[42rem]/tools-table:rounded-t-xl",
+          divided && "border-t border-divider",
+          topRoundedOnNarrow && "@max-[42rem]/tools-table:rounded-t-card",
         )}
       >
         <div className="flex min-w-0 items-center gap-2">
@@ -926,7 +926,7 @@ function McpGatewayServerRow({
                   tabIndex={0}
                   role="img"
                   aria-label={lockedReason}
-                  className="inline-flex shrink-0 cursor-default items-center rounded-xs text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                  className="inline-flex shrink-0 cursor-default items-center rounded-control text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                 />
               }
               label={lockedReason}
@@ -987,7 +987,7 @@ function McpServerNoteBadge({
       render={
         <span
           tabIndex={0}
-          className="inline-flex max-w-full cursor-default items-center gap-1.5 rounded-xs text-xs leading-5 text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          className="inline-flex max-w-full cursor-default items-center gap-1.5 rounded-control text-meta leading-5 text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         />
       }
       label={detail}
@@ -1065,7 +1065,9 @@ function mcpServerNoteCopy(
 function ServerAddressText({ summary }: { readonly summary: string }) {
   return (
     <SharedTooltipTrigger
-      render={<span className="block truncate font-mono text-xs leading-5 text-muted-foreground" />}
+      render={
+        <span className="block truncate font-mono text-meta leading-5 text-muted-foreground" />
+      }
       label={summary}
       align="start"
       variant="code"
@@ -1097,7 +1099,7 @@ function EditControl({
           role="group"
           aria-disabled="true"
           aria-label={disabledReason}
-          className="inline-flex rounded-md outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          className="inline-flex rounded-control outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         />
       }
       label={disabledReason}
@@ -1156,7 +1158,7 @@ function AgentMcpServerRows({
     <EditControl lockedReason={undefined} disabledReason={editDisabledReason}>
       <Button
         size="sm"
-        variant="outline"
+        variant="secondary"
         aria-label={gt`Turn ${{ server: name }} back on for agents in T3 Code`}
         disabled={!canSwitch}
         onClick={() => {
@@ -1214,7 +1216,7 @@ function AgentMcpServerRows({
           title={<T>Couldn't read your agents' configs</T>}
           description={<span role="alert">{query.error}</span>}
           control={
-            <Button variant="outline" size="sm" onClick={() => query.refresh()}>
+            <Button variant="secondary" size="sm" onClick={() => query.refresh()}>
               <T>Try again</T>
             </Button>
           }
@@ -1288,7 +1290,7 @@ function AgentMcpServerRows({
         <div
           aria-hidden
           className={cn(
-            "hidden border-b border-border/50 px-4 py-2 text-xs font-normal text-muted-foreground/75 first:rounded-t-xl @min-[42rem]/tools-table:grid @min-[42rem]/tools-table:items-center",
+            "hidden border-b border-divider px-4 py-2 text-meta text-muted-foreground/75 first:rounded-t-card @min-[42rem]/tools-table:grid @min-[42rem]/tools-table:items-center",
             SUBGRID_ROW,
           )}
         >
@@ -1318,9 +1320,9 @@ function AgentMcpServerRows({
             <div
               key={`${server.name}\n${server.sources.map((source) => `${source.file}:${source.project ?? ""}`).join("\n")}`}
               className={cn(
-                "grid min-h-10.5 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 px-4 py-2 transition-colors last:rounded-b-xl hover:bg-muted/25 @min-[42rem]/tools-table:py-1.5",
+                "grid min-h-10.5 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 px-4 py-2 transition-colors last:rounded-b-card hover:surface-ghost-hover @min-[42rem]/tools-table:py-1.5",
                 SUBGRID_ROW,
-                index > 0 ? "border-t border-border/50" : "@max-[42rem]/tools-table:rounded-t-xl",
+                index > 0 ? "border-t border-divider" : "@max-[42rem]/tools-table:rounded-t-card",
               )}
             >
               <div className="min-w-0">
@@ -1336,7 +1338,7 @@ function AgentMcpServerRows({
                 {summary !== undefined ? (
                   <ServerAddressText summary={summary} />
                 ) : server.unsupported === "sse" ? (
-                  <span className="block truncate text-xs leading-5 text-muted-foreground">
+                  <span className="block truncate text-meta leading-5 text-muted-foreground">
                     <T>SSE transport</T>
                   </span>
                 ) : null}
@@ -1347,7 +1349,7 @@ function AgentMcpServerRows({
                   render={
                     <span
                       tabIndex={0}
-                      className="inline-flex max-w-full cursor-default items-center gap-1.5 rounded-xs text-xs leading-5 text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                      className="inline-flex max-w-full cursor-default items-center gap-1.5 rounded-control text-meta leading-5 text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                     />
                   }
                   label={detailSources}
@@ -1364,7 +1366,7 @@ function AgentMcpServerRows({
                 ) : added ? (
                   <SharedTooltipTrigger
                     render={
-                      <span className="inline-flex cursor-default items-center gap-1 text-xs leading-5 text-muted-foreground" />
+                      <span className="inline-flex cursor-default items-center gap-1 text-meta leading-5 text-muted-foreground" />
                     }
                     label={gt`Already in T3 Code.`}
                   >
@@ -1376,7 +1378,7 @@ function AgentMcpServerRows({
                     render={
                       <span
                         tabIndex={0}
-                        className="inline-flex cursor-default items-center gap-1.5 rounded-xs text-xs leading-5 text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                        className="inline-flex cursor-default items-center gap-1.5 rounded-control text-meta leading-5 text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                       />
                     }
                     label={gt`Uses SSE, which T3 Code doesn't support.`}
@@ -1388,7 +1390,7 @@ function AgentMcpServerRows({
                   <EditControl lockedReason={addLockedReason} disabledReason={editDisabledReason}>
                     <Button
                       size="sm"
-                      variant="outline"
+                      variant="secondary"
                       aria-label={gt`Add ${{ server: server.name }} to T3 Code`}
                       disabled={!canAdd}
                       onClick={() => onImport(server, suggestMcpServerName(server.name, names))}
@@ -1405,11 +1407,11 @@ function AgentMcpServerRows({
           <div
             key={`off:${name}`}
             className={cn(
-              "grid min-h-10.5 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 px-4 py-2 last:rounded-b-xl @min-[42rem]/tools-table:py-1.5",
+              "grid min-h-10.5 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 px-4 py-2 transition-colors last:rounded-b-card hover:surface-ghost-hover @min-[42rem]/tools-table:py-1.5",
               SUBGRID_ROW,
               servers.length + index > 0
-                ? "border-t border-border/50"
-                : "@max-[42rem]/tools-table:rounded-t-xl",
+                ? "border-t border-divider"
+                : "@max-[42rem]/tools-table:rounded-t-card",
             )}
           >
             <div className="min-w-0">
@@ -1449,7 +1451,7 @@ function McpServerTitle({
         render={
           <span
             className={cn(
-              "min-w-0 truncate text-sm leading-5 font-medium",
+              "min-w-0 truncate text-label leading-5",
               dimmed ? "text-muted-foreground" : "text-foreground",
             )}
           />

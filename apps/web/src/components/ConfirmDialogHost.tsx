@@ -1,8 +1,10 @@
 import { msg, T, useMessages } from "gt-react";
-import { useSyncExternalStore } from "react";
+import { Trash2Icon } from "lucide-react";
+import { useRef, useState, useSyncExternalStore } from "react";
 
 import { confirmDialogsFor } from "../confirmDialog";
 import { useOwnerWindow } from "../lib/ownerWindow";
+import { returnKeyboardToFocusedPane } from "../layout/layoutPaneContext";
 import {
   AlertDialog,
   AlertDialogClose,
@@ -15,6 +17,7 @@ import {
 } from "./ui/alert-dialog";
 import { Button } from "./ui/button";
 import type { MessageResolver } from "../i18n/messages";
+import { useDialogActionInitialFocus } from "./ui/dialog";
 
 type ConfirmationCopy = {
   readonly title: string;
@@ -53,13 +56,37 @@ function resolveConfirmDialogCopy(message: string, resolve: MessageResolver): Co
 }
 
 export function ConfirmDialogHost() {
-  const m = useMessages();
   const queue = confirmDialogsFor(useOwnerWindow());
   const state = useSyncExternalStore(queue.subscribe, queue.read, queue.read);
+  const [everOpened, setEverOpened] = useState(state.status !== "idle");
+  if (state.status !== "idle" && !everOpened) setEverOpened(true);
+  if (!everOpened) return null;
+  return <ConfirmDialogContent state={state} queue={queue} />;
+}
 
-  const copy = resolveConfirmDialogCopy(state.status === "idle" ? "" : state.message, m);
+function ConfirmDialogContent({
+  state,
+  queue,
+}: {
+  readonly queue: ReturnType<typeof confirmDialogsFor>;
+  readonly state: ReturnType<typeof queue.read>;
+}) {
+  const m = useMessages();
+  const view = useOwnerWindow();
+
+  const openerRef = useRef<Element | null>(null);
+  const { popupRef, initialFocus } = useDialogActionInitialFocus();
+
+  const copy =
+    state.status !== "idle" && state.title
+      ? { title: state.title, description: state.message.trim() || null }
+      : resolveConfirmDialogCopy(state.status === "idle" ? "" : state.message, m);
   const confirmVariant = state.status === "idle" ? "default" : state.variant;
   const focusConfirm = state.status !== "idle" && state.initialFocus === "confirm";
+  const confirmLabel =
+    (state.status === "idle" ? undefined : state.confirmLabel) ?? m(msg("Confirm"));
+  const showDeleteIcon =
+    state.status !== "idle" && confirmVariant === "destructive" && state.deleteIcon === true;
   const onCancel = () => queue.respond(state, false);
   const onConfirm = () => queue.respond(state, true);
   const rememberLabel = state.status === "idle" ? undefined : state.rememberLabel;
@@ -74,7 +101,26 @@ export function ConfirmDialogHost() {
         if (!open) queue.completeClose(state);
       }}
     >
-      <AlertDialogPopup>
+      <AlertDialogPopup
+        ref={popupRef}
+        className="sm:max-w-105"
+        initialFocus={(openType) => {
+          openerRef.current = view.document.activeElement;
+          return initialFocus(openType);
+        }}
+        finalFocus={() => {
+          const opener = openerRef.current;
+          if (opener?.isConnected && !opener.closest("[data-layout-strip]")) return true;
+          if (view !== window) return true;
+          if (returnKeyboardToFocusedPane()) return false;
+          // A chat pane takes it in its composer.
+          return (
+            document.querySelector<HTMLElement>(
+              "[data-layout-pane-focused] [contenteditable='true']",
+            ) ?? true
+          );
+        }}
+      >
         <AlertDialogHeader>
           <AlertDialogTitle>{copy.title}</AlertDialogTitle>
           {copy.description ? (
@@ -83,8 +129,8 @@ export function ConfirmDialogHost() {
             </AlertDialogDescription>
           ) : null}
         </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogClose render={<Button variant="outline" />}>
+        <AlertDialogFooter variant="bare">
+          <AlertDialogClose render={<Button size="standard" variant="secondary" />}>
             <T>Cancel</T>
           </AlertDialogClose>
           {rememberLabel === undefined ? null : (
@@ -93,12 +139,13 @@ export function ConfirmDialogHost() {
             </Button>
           )}
           {focusConfirm && confirmVariant === "default" ? (
-            <AlertDialogAction onClick={onConfirm}>
-              <T>Confirm</T>
+            <AlertDialogAction size="standard" onClick={onConfirm}>
+              {confirmLabel}
             </AlertDialogAction>
           ) : (
-            <Button variant={confirmVariant} onClick={onConfirm}>
-              <T>Confirm</T>
+            <Button size="standard" variant={confirmVariant} onClick={onConfirm}>
+              {showDeleteIcon ? <Trash2Icon aria-hidden /> : null}
+              {confirmLabel}
             </Button>
           )}
         </AlertDialogFooter>

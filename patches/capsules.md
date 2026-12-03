@@ -34,8 +34,8 @@ with a card the user accepts, while capsules let an agent move its own world thr
   (`move.state: "moved"`), which hands the thread over. Everything before the flip undoes: the
   thread unfreezes and its held messages run here. After it, the source keeps asking the target to
   activate, sending the rows it exports only now, since a moved thread takes no message and starts
-  no run, until the target confirms. `capsule_moves` (migration 163 on `main`, 149 on `redesign`
-  until its refresh onto the 2 Dec sync renumbers it) admits one unfinished move per thread and makes both sides finish or undo a move a restart cut off.
+  no run, until the target confirms. `capsule_moves` (migration 163; `reconcileCapsuleMovesId` drops
+  the 149 row that earlier `redesign` builds wrote) admits one unfinished move per thread and makes both sides finish or undo a move a restart cut off.
 - **The thread keeps its id**, so the worldfs key, ROOT, agent-exec's state, the slice and Claude's
   project slug are the same on the target. Only ROOT's base path has to match, which every fleet host
   has (`~/.t3`).

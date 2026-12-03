@@ -325,11 +325,28 @@ export function hasSpecificPierreIconForFileName(fileName: string): boolean {
   return resolvePierreIconForEntry(fileName, "file")?.token !== "default";
 }
 
-/** Puts the icon sprite in `target` once. An icon finds its symbol only in its own document. */
-export function ensurePierreIconSprite(
-  target = typeof document === "undefined" ? undefined : document,
-): void {
-  if (!target?.body || target.getElementById(PIERRE_ICON_SPRITE_ID)) return;
+const SYMBOL_PATTERN = /<symbol\b[^>]*\bid="([^"]+)"[^>]*>[\s\S]*?<\/symbol>/g;
+let pierreSymbolMarkupById: ReadonlyMap<string, string> | null = null;
+const injectedPierreSymbols = new WeakMap<SVGSVGElement, Set<string>>();
+
+function getPierreSymbolMarkupById(): ReadonlyMap<string, string> {
+  if (pierreSymbolMarkupById !== null) return pierreSymbolMarkupById;
+  const map = new Map<string, string>();
+  const combined = `${getBuiltInSpriteSheet("complete")}${T3_FILE_ICON_SPRITE}`;
+  for (const match of combined.matchAll(SYMBOL_PATTERN)) {
+    const id = match[1];
+    if (id && !map.has(id)) {
+      map.set(id, match[0]);
+    }
+  }
+  pierreSymbolMarkupById = map;
+  return map;
+}
+
+function getOrCreatePierreSpriteSvg(target: Document): SVGSVGElement | null {
+  if (!target.body) return null;
+  const existing = target.getElementById(PIERRE_ICON_SPRITE_ID)?.querySelector("svg");
+  if (existing) return existing;
   const container = target.createElement("div");
   container.id = PIERRE_ICON_SPRITE_ID;
   container.setAttribute("aria-hidden", "true");
@@ -338,6 +355,31 @@ export function ensurePierreIconSprite(
   container.style.height = "0";
   container.style.overflow = "hidden";
   container.style.pointerEvents = "none";
-  container.innerHTML = `${getBuiltInSpriteSheet("complete")}${T3_FILE_ICON_SPRITE}`;
+  const svg = target.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("data-icon-sprite", "");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("width", "0");
+  svg.setAttribute("height", "0");
+  container.append(svg);
   target.body.append(container);
+  return svg;
+}
+
+export function ensurePierreIconSpriteHost(target?: Document): void {
+  if (target || typeof document !== "undefined") getOrCreatePierreSpriteSvg(target ?? document);
+}
+
+export function ensurePierreIconSymbol(iconName: string, target: Document): void {
+  const svg = getOrCreatePierreSpriteSvg(target);
+  if (!svg) return;
+  let injected = injectedPierreSymbols.get(svg);
+  if (!injected) {
+    injected = new Set<string>();
+    injectedPierreSymbols.set(svg, injected);
+  }
+  if (injected.has(iconName)) return;
+  const markup = getPierreSymbolMarkupById().get(iconName);
+  if (!markup) return;
+  svg.insertAdjacentHTML("beforeend", markup);
+  injected.add(iconName);
 }

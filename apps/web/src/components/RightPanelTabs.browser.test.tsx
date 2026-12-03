@@ -52,14 +52,6 @@ function panel(
   const props: RightPanelTabsProps = {
     mode: "inline",
     keybindings: [],
-    getShortcutContext: () => ({
-      terminalFocus: false,
-      terminalOpen: false,
-      previewFocus: false,
-      previewOpen: true,
-      isWeb: true,
-      isDesktop: false,
-    }),
     surfaces,
     environmentId: EnvironmentId.make("environment-local"),
     activeSurfaceId: activeSurface.id,
@@ -172,24 +164,14 @@ describe("add surface launcher", () => {
       </RightPanelTabs>,
     );
 
-    expect(await pressModT()).toBe(true);
-    const menu = page.getByRole("menu");
-    await expect.element(menu).toBeVisible();
-    await vi.waitFor(() => {
-      expect(menu.element().contains(document.activeElement)).toBe(true);
-    });
-
-    expect(await pressModT()).toBe(true);
-    await expect.element(menu).toBeVisible();
-    await vi.waitFor(() => {
-      expect(menu.element().contains(document.activeElement)).toBe(true);
-    });
-
+    // Layer 6 has no Add menu behind Mod+T: the empty panel is the launcher, and its keys keep
+    // working however often Mod+T is pressed.
+    expect(await pressModT()).toBe(false);
+    expect(await pressModT()).toBe(false);
     await userEvent.keyboard("f");
     await vi.waitFor(() => {
       expect(onAddFiles).toHaveBeenCalledTimes(1);
     });
-    await expect.element(menu).not.toBeInTheDocument();
   });
 });
 

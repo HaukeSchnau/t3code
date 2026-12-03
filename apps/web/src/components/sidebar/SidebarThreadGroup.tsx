@@ -4,7 +4,7 @@ import {
   threadGroupPullRequestCount,
   threadGroups,
 } from "@t3tools/client-runtime/state/thread-groups";
-import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
+import { canSnooze, snoozeWakeLabel } from "@t3tools/client-runtime/state/thread-settled";
 import {
   hasUnseenCompletion,
   resolveThreadListRowStatus,
@@ -18,12 +18,7 @@ import { useLayoutEffect, useState } from "react";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { observeResize } from "~/lib/observeResize";
 import { useUiStateStore } from "../../uiStateStore";
-import {
-  pickSnoozePreset,
-  resolveSnoozePresets,
-  snoozeWakeLabel,
-  type SnoozePreset,
-} from "../Sidebar.snooze";
+import { pickSnoozePreset, resolveSnoozePresets, type SnoozePreset } from "../Sidebar.snooze";
 import { requestCustomSnooze } from "../customSnoozeDialogStore";
 import type { ProjectIconColor, ScopedProjectRef, ThreadGroup } from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
@@ -46,6 +41,7 @@ import { ThreadGroupIcon } from "../ProjectFavicon";
 import { projectIconTintClassName } from "../../projectIconColors";
 import {
   animateSidebarLayoutChanges,
+  resolveSidebarV2TopStatus,
   resolveThreadLastVisitedAt,
   type SidebarSection,
   type ThreadGroupDestination,
@@ -54,11 +50,11 @@ import {
   SIDEBAR_GROUP_DRAG_OFFSET,
   SIDEBAR_SORTABLE_DRAG_DISABLED,
   SIDEBAR_SORTABLE_DRAG_ENABLED,
-  TopStatusIcon,
-  resolveThreadStatusPresentation,
+  SidebarStatusIcon,
 } from "./SidebarThreadRow";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { SidebarMenuButton } from "../ui/sidebar";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import {
   Menu,
@@ -289,8 +285,12 @@ export function SidebarThreadGroup(props: {
   const headingStatus = localLastVisitedAtById
     ? resolveHeadingStatus(members, localLastVisitedAtById)
     : null;
-  const status = headingStatus
-    ? resolveThreadStatusPresentation(gt, { ...headingStatus, woke: false })
+  const headingKind = headingStatus
+    ? resolveSidebarV2TopStatus({
+        status: headingStatus.status,
+        isUnread: headingStatus.unread,
+        isWoke: false,
+      })
     : null;
   const pullRequestCount = threadGroupPullRequestCount(members);
   const pullRequestLabel = `${pullRequestCount}${props.outline.partial ? "+" : ""}`;
@@ -324,11 +324,11 @@ export function SidebarThreadGroup(props: {
         "group/thread-group relative flex h-9 shrink-0 list-none items-center pt-1",
         props.tint &&
           cn(
-            "isolate before:absolute before:inset-x-0 before:top-1 before:bottom-0 before:-z-10 before:rounded-t-md",
-            collapsed && "before:rounded-b-md",
+            "isolate before:absolute before:inset-x-0 before:top-1 before:bottom-0 before:-z-10 before:rounded-t-control",
+            collapsed && "before:rounded-b-control",
             projectIconTintClassName(props.tint),
           ),
-        dragging && "z-20 rounded-md bg-sidebar shadow-lg",
+        dragging && "z-20 rounded-control bg-(--sidebar) shadow-dialog",
       )}
       style={{
         transform: props.contextDrag ? undefined : CSS.Translate.toString(transform),
@@ -353,7 +353,8 @@ export function SidebarThreadGroup(props: {
         setMenuOpen(true);
       }}
     >
-      <button
+      <SidebarMenuButton
+        size="project"
         type="button"
         data-sidebar-row={id}
         data-sidebar-parent={
@@ -361,16 +362,13 @@ export function SidebarThreadGroup(props: {
         }
         aria-expanded={!collapsed}
         onClick={props.onToggle}
-        className={cn(
-          // The count ends where the rows' status icons end. A touch screen shows the menu button beside it.
-          "flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md ps-1.5 pe-2.5 any-pointer-coarse:pe-9 text-left text-sm font-medium outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-          active
-            ? "text-sidebar-foreground"
-            : "text-sidebar-foreground/75 hover:text-sidebar-foreground",
-        )}
+        className="min-w-0 flex-1"
       >
         <ChevronDownIcon
-          className={cn("size-3 shrink-0 text-icon-muted", collapsed && "-rotate-90")}
+          className={cn(
+            "size-3 shrink-0 text-icon-muted transition-transform",
+            collapsed && "-rotate-90",
+          )}
         />
         {group.icon ? <ThreadGroupIcon icon={group.icon} className="size-4 shrink-0" /> : null}
         <SharedTooltipTrigger
@@ -382,8 +380,13 @@ export function SidebarThreadGroup(props: {
                   setCutOffName(name.scrollWidth > name.clientWidth ? group.name : null),
                 );
               }}
-              className="min-w-0 flex-1 truncate"
               dir={textDirection(group.name)}
+              className={cn(
+                "min-w-0 flex-1 truncate text-label",
+                active
+                  ? "text-sidebar-foreground"
+                  : "text-sidebar-foreground/75 group-hover/thread-group:text-sidebar-foreground",
+              )}
             />
           }
           label={group.name}
@@ -393,13 +396,13 @@ export function SidebarThreadGroup(props: {
           {group.name}
         </SharedTooltipTrigger>
         {sharedWake ? (
-          <span className="flex shrink-0 items-center gap-1 text-xs font-normal text-info-foreground">
+          <span className="flex shrink-0 items-center gap-1 text-meta text-info-foreground">
             <ClockIcon className="size-3" />
             {sharedWake}
           </span>
         ) : null}
         {pullRequestCount > 0 ? (
-          <span className="flex shrink-0 items-center gap-0.5 text-xs font-normal text-secondary-label tabular-nums">
+          <span className="flex shrink-0 items-center gap-0.5 text-meta text-secondary-label tabular-nums">
             <PullRequestGlyph.pullRequest aria-hidden className="size-3" />
             <span aria-hidden>{pullRequestLabel}</span>
             <span className="sr-only">{gt`Pull requests: ${{ count: pullRequestLabel }}`}</span>
@@ -407,21 +410,20 @@ export function SidebarThreadGroup(props: {
         ) : null}
         <span
           className={cn(
-            "flex min-w-3 justify-center text-xs font-normal text-secondary-label tabular-nums not-any-pointer-coarse:group-has-[[data-sidebar-action-for]:focus-visible]/thread-group:opacity-0 not-any-pointer-coarse:group-any-hover/thread-group:opacity-0",
+            "flex min-w-3 justify-center any-pointer-coarse:me-6.5 text-meta text-secondary-label tabular-nums not-any-pointer-coarse:group-has-[[data-sidebar-action-for]:focus-visible]/thread-group:opacity-0 not-any-pointer-coarse:group-any-hover/thread-group:opacity-0",
             menuOpen && "not-any-pointer-coarse:opacity-0",
           )}
         >
-          {status ? (
-            <>
-              <TopStatusIcon
-                icon={status.icon}
-                className={cn(
-                  "size-3",
-                  status.icon === "waiting" ? "text-info-foreground" : status.className,
-                )}
-              />
-              <span className="sr-only">{status.label}</span>
-            </>
+          {headingKind ? (
+            <SidebarStatusIcon
+              kind={headingKind}
+              label={
+                headingKind === "working" && headingStatus?.goal
+                  ? gt({ context: "thread status: working on a goal" })`Goal`
+                  : null
+              }
+              className={cn("size-3", headingKind === "waiting" && "text-info-foreground")}
+            />
           ) : (
             <>
               {members.length}
@@ -429,7 +431,7 @@ export function SidebarThreadGroup(props: {
             </>
           )}
         </span>
-      </button>
+      </SidebarMenuButton>
       <Menu
         open={menuOpen}
         onOpenChange={(open) => {

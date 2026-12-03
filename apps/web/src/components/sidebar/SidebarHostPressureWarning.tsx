@@ -24,8 +24,8 @@ import { memo, useId } from "react";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { formatBytes } from "../../lib/formatBytes";
-import { useQuietThreadShell, useServerConfigs } from "../../state/entities";
-import { environmentHostPressureAtom, environmentPresentations } from "../../state/presentation";
+import { useHostPressures, useQuietThreadShell, useServerConfigs } from "../../state/entities";
+import { environmentPresentations } from "../../state/presentation";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { useForceStopThread } from "../chat/useForceStopThread";
 import { Button, InlineButton } from "../ui/button";
@@ -48,13 +48,13 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
   const gt = useGT();
   const dismissLabelId = useId();
   const configs = useServerConfigs();
-  const pressures = useAtomValue(environmentHostPressureAtom);
+  const hostPressures = useHostPressures();
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
   const [dismissals, setDismissals] = useLocalStorage(DISMISSALS_KEY, [], HostPressureDismissals);
   // A timed hide ends on the minute it is due.
   const now = Date.parse(`${useNowMinute()}:00Z`);
   const strained = [...configs].flatMap(([environmentId, config]): ReadonlyArray<Strained> => {
-    const pressure = pressures.get(environmentId);
+    const pressure = hostPressures.get(environmentId);
     // A disconnected machine's last sample is stale, not a current warning.
     const connected = presentations.get(environmentId)?.connection.phase === "connected";
     if (!connected || pressure === undefined) return [];
@@ -73,7 +73,7 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
     setDismissals((current) => hideHostPressure(current, strained, choice, Date.now()));
   const canHideUntilClear = canHideHostPressureUntilClear(strained);
   return (
-    <SidebarMenuItem className="ms-auto shrink-0 [[data-sidebar-update]+&]:ms-0 @max-[14.5rem]:[[data-sidebar-update]+&]:-ms-0.5">
+    <SidebarMenuItem data-sidebar-footer-trailing="" className="ml-auto shrink-0">
       <Popover>
         <SharedTooltipTrigger
           render={
@@ -110,31 +110,41 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
           <div
             role="group"
             aria-labelledby={dismissLabelId}
-            className="mt-3 border-t border-border/60 pt-2"
+            className="mt-3 border-t border-divider pt-2"
           >
-            <p id={dismissLabelId} className="text-xs text-muted-foreground">
+            <p id={dismissLabelId} className="text-meta text-muted-foreground">
               <T>Dismiss notice</T>
             </p>
+            {/* Menu-like ghost rows whose hover fill reaches into the popover's padding. */}
             <div className="-mx-2 mt-1 flex flex-col">
               {canHideUntilClear ? (
-                <Button variant="ghost" size="compact" onClick={() => hide("untilClear")}>
+                <Button
+                  variant="ghost"
+                  size="compact"
+                  className="w-full justify-start"
+                  onClick={() => hide("untilClear")}
+                >
                   <CircleCheckIcon />
-                  <span className="me-auto">
-                    <T>Until it clears</T>
-                  </span>
+                  <T>Until it clears</T>
                 </Button>
               ) : null}
-              <Button variant="ghost" size="compact" onClick={() => hide("hour")}>
+              <Button
+                variant="ghost"
+                size="compact"
+                className="w-full justify-start"
+                onClick={() => hide("hour")}
+              >
                 <ClockIcon />
-                <span className="me-auto">
-                  <T>For 1 hour</T>
-                </span>
+                <T>For 1 hour</T>
               </Button>
-              <Button variant="ghost" size="compact" onClick={() => hide("tomorrow")}>
+              <Button
+                variant="ghost"
+                size="compact"
+                className="w-full justify-start"
+                onClick={() => hide("tomorrow")}
+              >
                 <CalendarClockIcon />
-                <span className="me-auto">
-                  <T>Until tomorrow</T>
-                </span>
+                <T>Until tomorrow</T>
               </Button>
             </div>
           </div>
@@ -207,7 +217,7 @@ function KindExplanations(props: {
           <span className="wrap-anywhere">{kindTitle(gt, kind, props.machineName)}</span>
         </PopoverTitle>
       ) : null}
-      <p className="mt-1 max-w-64 text-2xs text-muted-foreground">
+      <p className="mt-1 max-w-64 text-caption text-muted-foreground">
         {kind === "memory" && props.pressure?.macOSMemory
           ? m(macOSMemoryMessage(props.pressure.macOSMemory, formatBytes))
           : kindExplanation(gt, kind, props.pressure)}
@@ -227,15 +237,17 @@ function MachinesDetails(props: { readonly strained: ReadonlyArray<Strained> }) 
     <>
       <KindExplanations kinds={kinds} pressure={null} machineName={null} />
       {props.strained.map((entry) => (
-        <section key={entry.environmentId} className="mt-3 border-t border-border/60 pt-2">
-          <p className="truncate text-xs font-medium">{entry.label}</p>
+        <section key={entry.environmentId} className="mt-3 border-t border-divider pt-2">
+          <p className="truncate text-meta">{entry.label}</p>
           {kinds.length > 1 ? (
-            <p className="mt-0.5 text-2xs text-muted-foreground">
-              {[...new Set(entry.kinds.map((kind) => kindTitle(gt, kind, null)))].join(" · ")}
-            </p>
+            <ul className="mt-0.5 text-caption text-muted-foreground">
+              {[...new Set(entry.kinds.map((kind) => kindTitle(gt, kind, null)))].map((title) => (
+                <li key={title}>{title}</li>
+              ))}
+            </ul>
           ) : null}
           {entry.kinds.includes("memory") && entry.pressure.macOSMemory ? (
-            <p className="mt-1 text-2xs text-muted-foreground">
+            <p className="mt-1 text-caption text-muted-foreground">
               {m(macOSMemoryMessage(entry.pressure.macOSMemory, formatBytes))}
             </p>
           ) : null}
@@ -298,12 +310,13 @@ function HostPressureAgentRow(props: {
     thread?.title ??
     (threadId === null ? gt`${{ agent: props.agent.agent }} (shared)` : props.agent.agent);
   return (
-    <li className="flex min-w-0 items-center gap-2 text-xs">
+    <li className="flex min-w-0 items-center gap-2 text-meta">
       {threadRef === null ? (
         <span className="min-w-0 flex-1 truncate">{name}</span>
       ) : (
-        <span className="min-w-0 flex-1 truncate *:max-w-full">
+        <span className="min-w-0 flex-1 truncate">
           <InlineButton
+            className="max-w-full"
             onClick={() =>
               void navigate({
                 to: "/$environmentId/$threadId",

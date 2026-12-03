@@ -1,4 +1,6 @@
 import { msg, plural, part } from "gt-react";
+import { HistoryIcon } from "lucide-react";
+import { createElement } from "react";
 
 import type { MessageResolver } from "../i18n/messages";
 import { getFormattingLocale } from "../i18n/runtime";
@@ -24,12 +26,18 @@ export function startLegacyThreadMigrationToast(m: MessageResolver): () => void 
             msg`${plural(
               { count: migration.totalThreadCount },
               {
-                one: part`Migrating ${{ total: migration.totalThreadCount.toLocaleString(getFormattingLocale()) }} thread from the previous version. You can keep working while this finishes.`,
-                other: part`Migrating ${{ total: migration.totalThreadCount.toLocaleString(getFormattingLocale()) }} threads from the previous version. You can keep working while this finishes.`,
+                one: part`Moving ${{ total: migration.totalThreadCount.toLocaleString(getFormattingLocale()) }} thread from the old store. You can keep working.`,
+                other: part`Moving ${{ total: migration.totalThreadCount.toLocaleString(getFormattingLocale()) }} threads from the old store. You can keep working.`,
               },
             )}`,
           ),
           timeout: 0,
+          data: {
+            leadingIcon: createElement(HistoryIcon, {
+              "aria-hidden": true,
+              className: "size-[15px] text-info-foreground",
+            }),
+          },
         });
         return;
       }

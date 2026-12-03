@@ -89,10 +89,13 @@ export const sv: Messages = {
     channelLabel: "Releasekanal",
     stable: "Stable",
     nightly: "Nightly",
+    stableTagline: "Varje release är ett bygge som redan har körts som Nightly.",
+    nightlyTagline: "Nya ändringar så fort de landar, innan de når Stable. Räkna med ojämnheter.",
     intelNote: "Har du en Mac med Intel? {link}.",
     intelLink: "Ladda ned x64-bygget",
     linuxNote:
       "Installera .deb-paketet eller kör AppImage-filen direkt för att få uppdateringar i appen. Uppackade kopior kan inte uppdatera sig själva.",
+    exeArmNote: "Kör du ARM? Ladda ned {exe} för arm64.",
     mobile: "Mobil",
     iphoneIpad: "iPhone & iPad",
     terminal: "Terminal",

@@ -40,7 +40,7 @@ import type {
   UnreadableAgentEvent,
   UnsequencedProjectEvent,
 } from "../persistence/OrchestrationEventStore.ts";
-import { projectStoredEventForWire } from "./WireProjection.ts";
+import { projectStoredEventForWire } from "@t3tools/shared/wireProjection";
 import { makeRunOutcomeRecorder, type RunOutcome } from "./RunMetrics.ts";
 
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
@@ -599,6 +599,13 @@ const layerBase: Layer.Layer<
               yield* keepRecordedAnswer(input),
               keepStoredContextUsage,
             );
+            if (event.type === "provider-turn.updated" && event.driver === "claudeAgent") {
+              const payload = yield* projectionStore.carryProviderTurnContextUsage(
+                event.threadId,
+                event.payload,
+              );
+              return { ...event, payload };
+            }
             if (event.type !== "turn-item.updated") return event;
             const payload = yield* turnItemPositions.normalize(
               event.payload,

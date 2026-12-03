@@ -1,12 +1,13 @@
 import type { DesktopBridge, DesktopUpdateState } from "@t3tools/contracts";
-import { type M, getMessages, msg, T } from "gt-react";
-import { ArrowRightIcon } from "lucide-react";
+import { type M, getMessages, msg, T, Var } from "gt-react";
+import { ArrowRightIcon, DownloadIcon } from "lucide-react";
 
 import {
   getDesktopUpdateDownloadedVersion,
   getDesktopUpdateReleaseUrl,
 } from "./desktopUpdate.logic";
 import { toastManager } from "./ui/toast";
+import { stackedThreadToast } from "./ui/toastHelpers";
 
 type DesktopUpdateShell = Pick<DesktopBridge, "openExternal">;
 
@@ -38,7 +39,7 @@ function ReleaseNotesLink({
       }}
       type="button"
     >
-      <T>Read more</T>
+      <T>Release notes</T>
       <ArrowRightIcon
         aria-hidden
         className="ml-1 inline size-3 -rotate-45 align-[-0.125em]"
@@ -52,16 +53,40 @@ export function showDesktopUpdateDownloadedToast(
   shell: DesktopUpdateShell,
   state: DesktopUpdateState,
   m: M,
+  restart?: () => void,
 ): void {
-  const releaseUrl = getDesktopUpdateReleaseUrl(getDesktopUpdateDownloadedVersion(state));
-  toastManager.add({
-    type: "success",
-    title: m(msg("Update downloaded")),
-    description: (
-      <>
-        <T>Restart the app from the update button to install it.</T>
-        {releaseUrl ? <ReleaseNotesLink releaseUrl={releaseUrl} shell={shell} /> : null}
-      </>
-    ),
-  });
+  const version = getDesktopUpdateDownloadedVersion(state);
+  const releaseUrl = getDesktopUpdateReleaseUrl(version);
+  toastManager.add(
+    stackedThreadToast({
+      type: "success",
+      title: m(msg("Update downloaded")),
+      description: (
+        <>
+          {version ? (
+            <T>
+              T3 Code <Var>{version}</Var> is ready. Restart to finish updating.
+            </T>
+          ) : (
+            <T>The update is ready. Restart to finish updating.</T>
+          )}
+          {releaseUrl ? <ReleaseNotesLink releaseUrl={releaseUrl} shell={shell} /> : null}
+        </>
+      ),
+      ...(restart
+        ? {
+            actionProps: {
+              children: m(msg("Restart now")),
+              onClick: restart,
+            },
+            actionVariant: "secondary" as const,
+          }
+        : {}),
+      data: {
+        leadingIcon: (
+          <DownloadIcon aria-hidden="true" className="size-[15px] text-success-foreground" />
+        ),
+      },
+    }),
+  );
 }

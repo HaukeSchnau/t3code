@@ -34,7 +34,7 @@ export const ja: Messages = {
     sourceLink: "コードを盗もう（合法的に）",
     alsoOnPhone: "スマホでも使えます：",
     screenshotAlt:
-      "ひとつのスレッドで Claude、Codex、Muse、Gemini のサブエージェントを動かす T3 Code",
+      "スレッド一覧の横で Claude のスレッドを開いた T3 Code。ドッキングされた詳細カードに、ブランチ、変更、チェックを通過したリンク済みのプルリクエスト、使用量の上限、コンテキスト、オートメーション、フォークが表示されています",
     endorsementsTitle: "{users}人以上の開発者たちが「悪くない」と言っています",
     endorsementsSub: "温かいツイートまでいただいています。",
     endorsementsLabel: "開発者の声",
@@ -90,10 +90,13 @@ export const ja: Messages = {
     channelLabel: "リリースチャンネル",
     stable: "安定版",
     nightly: "Nightly",
+    stableTagline: "どのリリースも、先に Nightly で使われたビルドです。",
+    nightlyTagline: "新しい変更を、安定版より先にいち早く。荒削りな部分もあります。",
     intelNote: "Intel Mac をお使いですか？　{link}。",
     intelLink: "x64 版をダウンロード",
     linuxNote:
       "アプリ内で更新するには、.deb をインストールするか、AppImage を直接実行してください。展開したコピーはアプリ内で更新できません。",
+    exeArmNote: "ARM をお使いですか？　arm64 版の {exe} をダウンロード。",
     mobile: "モバイル",
     iphoneIpad: "iPhone と iPad",
     terminal: "ターミナル",

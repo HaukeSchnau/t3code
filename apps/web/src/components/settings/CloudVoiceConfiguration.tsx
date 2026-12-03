@@ -110,14 +110,14 @@ function ModelPicker({
         empty={<T>No transcription model matches.</T>}
       />
       {delisted ? (
-        <p className="text-sm text-destructive" role="alert">
+        <p className="text-body text-destructive" role="alert">
           <T>
             OpenRouter no longer lists <Var>{current}</Var>. Dictation stays off until you choose
             another model.
           </T>
         </p>
       ) : selected ? (
-        <p className="truncate text-xs text-muted-foreground">{selected.id}</p>
+        <p className="truncate text-meta text-muted-foreground">{selected.id}</p>
       ) : null}
     </div>
   );
@@ -154,11 +154,11 @@ export function OpenRouterDictationModel({
       />
     );
   return AsyncResult.isFailure(models) ? (
-    <Button size="sm" variant="outline" type="button" onClick={reload}>
+    <Button size="sm" variant="secondary" type="button" onClick={reload}>
       <T>Retry loading models</T>
     </Button>
   ) : (
-    <p role="status" className="text-sm text-muted-foreground">
+    <p role="status" className="text-body text-muted-foreground">
       <T>Loading transcription models…</T>
     </p>
   );
@@ -314,15 +314,15 @@ export function CloudVoiceConfiguration({
         </div>
       </div>
       {draft.trim() && !credential ? (
-        <p className="text-sm text-muted-foreground">
+        <p className="text-body text-muted-foreground">
           {source?.invalidReferenceMessage ?? gt`Enter an API key, not a URL or secret reference.`}
         </p>
       ) : active && !routed ? (
-        <p className="text-sm text-muted-foreground">
+        <p className="text-body text-muted-foreground">
           {gt`Updating the key keeps dictation enabled.`}
         </p>
       ) : routed && saved ? (
-        <p className="text-sm text-muted-foreground">{gt`Leave blank to keep the saved key.`}</p>
+        <p className="text-body text-muted-foreground">{gt`Leave blank to keep the saved key.`}</p>
       ) : null}
     </>
   );
@@ -360,7 +360,7 @@ export function CloudVoiceConfiguration({
                 </T>
               </p>
             ) : AsyncResult.isFailure(presence) && saved === undefined ? (
-              <Button size="sm" variant="outline" onClick={refresh}>
+              <Button size="sm" variant="secondary" onClick={refresh}>
                 <T>Retry loading API key</T>
               </Button>
             ) : routed &&
@@ -407,7 +407,7 @@ export function CloudVoiceConfiguration({
                       </T>
                     </p>
                   ) : (
-                    <p className="text-sm text-muted-foreground">
+                    <p className="text-body text-muted-foreground">
                       <T>
                         Uses the API key saved on <Var>{environment.label}</Var>. This choice
                         applies only to this device.
@@ -434,14 +434,14 @@ export function CloudVoiceConfiguration({
                 </T>
               </p>
             ) : (
-              <p className="text-sm text-muted-foreground">
+              <p className="text-body text-muted-foreground">
                 <T>This choice applies only to this device. Choose Off to stop sharing.</T>
               </p>
             )}
           </DialogPanel>
         )}
         {error && (
-          <p className="px-6 text-sm text-destructive" role="alert">
+          <p className="px-6 text-body text-destructive" role="alert">
             {error}
           </p>
         )}
@@ -459,7 +459,7 @@ export function CloudVoiceConfiguration({
               </Button>
             </div>
           )}
-          <Button type="button" size="sm" variant="outline" disabled={busy} onClick={close}>
+          <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={close}>
             <T>Cancel</T>
           </Button>
           {connected &&

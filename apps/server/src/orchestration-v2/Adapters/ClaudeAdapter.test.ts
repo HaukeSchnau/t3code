@@ -1572,6 +1572,12 @@ describe("ClaudeAdapter MCP sign-in", () => {
                   mcpServerStatus: Effect.succeed([
                     { name: "projector", status: "needs-auth" } as ClaudeSdk.McpServerStatus,
                   ]),
+                  getContextUsage: Effect.fail(
+                    new ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError({
+                      method: "getContextUsage",
+                      cause: new Error("Unsupported control request subtype"),
+                    }),
+                  ),
                   readMcpResource: () => Effect.die("unexpected MCP resource read"),
                   callMcpTool: () => Effect.die("unexpected MCP tool call"),
                   mcpAuthenticate: (server) =>

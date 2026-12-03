@@ -182,13 +182,20 @@ import { PopoverCreateHandle } from "../ui/popover";
 import { ChatCanvasContext } from "./ChatCanvasContext";
 import { resolveChatCanvasLayout } from "./chatCanvasLayout";
 import { ThreadDetailsPanel } from "./ThreadDetailsPanel";
+import { THREAD_DETAILS_CARD_GAP } from "./threadDetailsCardLayout";
 
 const threadRef: ScopedThreadRef = {
   environmentId: EnvironmentId.make("environment"),
   threadId: ThreadId.make("thread"),
 };
 const container = { width: 1200, height: 800 };
-const placement = { x: 908, y: 0, right: 12, width: 280, height: 400 } as const;
+const placement = {
+  x: 928 - THREAD_DETAILS_CARD_GAP,
+  y: 0,
+  right: THREAD_DETAILS_CARD_GAP,
+  width: 272,
+  height: 400,
+} as const;
 
 function setup(input: {
   workspaceRoot: string;
@@ -338,7 +345,13 @@ function Panel({
         onAddProjectScript={scriptResult}
         onUpdateProjectScript={scriptResult}
         onDeleteProjectScript={scriptResult}
-        usage={{} as never}
+        usage={{
+          providerInstanceId: null,
+          model: null,
+          providers: [],
+          sources: [],
+          contextWindow: null,
+        }}
         taskList={null}
       />
     </ChatCanvasContext>

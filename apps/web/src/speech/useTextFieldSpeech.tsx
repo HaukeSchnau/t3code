@@ -5,7 +5,7 @@ import { useEffect, useRef, type ReactNode, type RefObject } from "react";
 import {
   ComposerDictationLevel,
   ComposerDictationLevelPill,
-  ComposerSpeechControls,
+  ComposerSpeechButton,
 } from "~/components/chat/ComposerSpeechButton";
 import { VoiceInputSetup } from "~/components/chat/VoiceInputSetup";
 import { cn } from "~/lib/utils";
@@ -13,6 +13,7 @@ import { primaryServerKeybindingsAtom } from "~/state/server";
 import { useDictationShortcut } from "./useDictationShortcut";
 import {
   useEnvironmentSpeechInput,
+  useSpeechUnavailableReason,
   type VoiceInputPersistentDraft,
 } from "./useEnvironmentSpeechInput";
 
@@ -69,7 +70,8 @@ export function useTextFieldSpeech(input: {
     modelPickerOpen: false,
     targetRef: input.textareaRef,
   });
-  return { ...speech, ownerKey: input.ownerKey, shortcutLabel };
+  const unavailableReason = useSpeechUnavailableReason(speech);
+  return { ...speech, ownerKey: input.ownerKey, shortcutLabel, unavailableReason };
 }
 
 export type TextFieldSpeech = ReturnType<typeof useTextFieldSpeech>;
@@ -81,19 +83,25 @@ export function TextFieldSpeechControls({
   speech: TextFieldSpeech;
   disabled?: boolean;
 }) {
+  const showsMic =
+    speech.available || speech.state.phase !== "idle" || speech.unavailableReason !== null;
   return (
     <>
-      {speech.available || speech.state.phase !== "idle" ? (
-        <ComposerSpeechControls
-          size="compact"
+      {showsMic ? (
+        <ComposerSpeechButton
           state={speech.state}
+          size="compact"
           shortcutLabel={speech.shortcutLabel}
           disabled={disabled}
+          unavailableReason={speech.unavailableReason}
+          dictation={{
+            ownerKey: speech.ownerKey,
+            onStop: () => void speech.stop(),
+            onCancel: speech.cancel,
+            onSkipPostProcessing: speech.skipPostProcessing,
+          }}
           onStart={() => void speech.start()}
           onPrewarm={speech.prewarm}
-          onStop={() => void speech.stop()}
-          onCancel={speech.cancel}
-          onSkipPostProcessing={speech.skipPostProcessing}
         />
       ) : null}
       <VoiceInputSetup

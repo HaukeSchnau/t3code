@@ -141,7 +141,7 @@ function ProviderCustomColorPicker(props: {
                 </span>
                 <span
                   aria-hidden
-                  className="absolute inset-1 hidden rounded-sm forced-color-adjust-none forced-colors:block"
+                  className="hidden size-4 rounded-control forced-color-adjust-none forced-colors:block"
                   style={{ backgroundColor: normalized }}
                 />
               </>
