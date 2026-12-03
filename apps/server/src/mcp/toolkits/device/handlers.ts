@@ -12,7 +12,10 @@ import {
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as DeviceService from "../../../device/DeviceService.ts";
-import { threadWorkspaceRoot } from "../../../project/threadWorkspaceRoot.ts";
+import {
+  threadWorkspaceRoot,
+  workspaceLoopbackAlias,
+} from "../../../project/threadWorkspaceRoot.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { DeviceScreenshotToolkit, DeviceStandardToolkit, DeviceToolkit } from "./tools.ts";
@@ -262,6 +265,7 @@ const handlers = {
             "Agent device access requires enabled device support, agent access, and an available simulator platform on this host.",
         });
       }
+      const workspaceRoot = yield* threadWorkspaceRoot(scope.thread.threadId);
       const session = yield* devices.open(
         {
           threadId: scope.thread.threadId,
@@ -269,7 +273,7 @@ const handlers = {
           deviceId: target.id,
           platform: target.platform,
         },
-        { workspaceRoot: yield* threadWorkspaceRoot(scope.thread.threadId) },
+        { workspaceRoot },
       );
       const after = yield* devices.state;
       const device =
@@ -291,7 +295,11 @@ const handlers = {
           : agentDeviceTargetArgs({ ...device, id: agent.agentDeviceId })),
         ...agent.args,
       ];
-      const launcher = yield* devices.agentLauncher({ ...opened, targetArgs });
+      const launcher = yield* devices.agentLauncher({
+        ...opened,
+        targetArgs,
+        loopbackAlias: yield* workspaceLoopbackAlias(workspaceRoot),
+      });
       if (Option.isNone(launcher)) {
         return yield* new DeviceToolUnavailableError({
           reason:

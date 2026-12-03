@@ -345,6 +345,67 @@ exec '${process.execPath.replaceAll("'", "'\"'\"'")}' "$@"
     ),
   );
 
+  it.live("reaches a loopback daemon at the alias of a shell with its own network", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-device-alias-" });
+      const entryPath = path.join(dir, "cli.mjs");
+      yield* fs.writeFileString(entryPath, "console.log(JSON.stringify(process.argv.slice(2)));");
+      // The daemon answers only at the alias, here IPv6 loopback, as T3's forward does at
+      // 10.0.2.2 for a thread world; 127.0.0.1 refuses the same port.
+      const server = yield* Effect.acquireRelease(
+        Effect.promise(
+          () =>
+            new Promise<NodeNet.Server>((resolve) => {
+              const listener = NodeNet.createServer((socket) => socket.destroy());
+              listener.listen(0, "::1", () => resolve(listener));
+            }),
+        ),
+        (listener) =>
+          Effect.promise(() => new Promise<void>((done) => listener.close(() => done()))),
+      );
+      const port = (server.address() as NodeNet.AddressInfo).port;
+      const configPath = path.join(dir, "host.json");
+      yield* writeAgentDeviceConfig(configPath, {
+        baseUrl: `http://127.0.0.1:${port}`,
+        token: "secret",
+      });
+      const command = yield* bindAgentDeviceLauncher({
+        entryPath,
+        stateDir: dir,
+        session: "t3-a",
+        targetArgs: ["--config", configPath, "--session", "t3-a"],
+        loopbackAlias: "[::1]",
+      });
+      const launch = (args: ReadonlyArray<string>) =>
+        exec(process.execPath, [
+          path.join(path.dirname(command), "agent-device-launcher.mjs"),
+          ...args,
+        ]).then((result) => JSON.parse(result.stdout));
+      const aliased = ["--daemon-base-url", `http://[::1]:${port}/`];
+      expect(yield* Effect.promise(() => launch(["snapshot"]))).toEqual([
+        "snapshot",
+        "--config",
+        configPath,
+        "--session",
+        "t3-a",
+        ...aliased,
+      ]);
+      // A loopback URL the agent passes moves to the alias too.
+      expect(
+        yield* Effect.promise(() =>
+          launch(["snapshot", `--daemon-base-url=http://localhost:${port}`]),
+        ),
+      ).toEqual(["snapshot", "--config", configPath, "--session", "t3-a", ...aliased]);
+    }).pipe(
+      Effect.scoped,
+      Effect.provideService(HostProcess.IsExecutable, false),
+      Effect.provideService(HostProcess.ExecutablePath, process.execPath),
+      Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+    ),
+  );
+
   it.effect("prunes the launchers of ended sessions and keeps the shared one", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
