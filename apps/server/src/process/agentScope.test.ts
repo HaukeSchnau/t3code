@@ -26,6 +26,7 @@ import {
   make,
   ownedAgentSlice,
   type ScopeState,
+  sessionRecycleAt,
 } from "./agentScope.ts";
 
 const GiB = 1024 ** 3;
@@ -81,6 +82,29 @@ describe("agentMemoryLimits", () => {
   });
 });
 
+describe("sessionRecycleAt", () => {
+  it("reads a size in systemd's notation, and defaults to 1.5 GiB", () => {
+    const at = (value: string | undefined) =>
+      sessionRecycleAt({ T3CODE_AGENT_SESSION_RECYCLE_AT: value });
+    expect([at(undefined), at(""), at("1.5G"), at("1536M"), at("1073741824"), at(" 2G ")]).toEqual([
+      1.5 * GiB,
+      1.5 * GiB,
+      1.5 * GiB,
+      1.5 * GiB,
+      GiB,
+      2 * GiB,
+    ]);
+    expect(at("infinity")).toBe(Number.POSITIVE_INFINITY);
+    // Not sizes: the server warns and keeps the default.
+    expect([at("1.5GB"), at("-1G"), at("0"), at("half")]).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    ]);
+  });
+});
+
 interface FakeUnit {
   activeState: string;
   result: string;
@@ -104,12 +128,14 @@ const withFakeSystemd = <A, E>(
     stopFails = false,
     leftovers = false,
     liveOwner = false,
+    env = {},
   }: {
     readonly oomPolicy?: boolean;
     readonly expandEnvironment?: boolean;
     readonly stopFails?: boolean;
     readonly leftovers?: boolean;
     readonly liveOwner?: boolean;
+    readonly env?: NodeJS.ProcessEnv;
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -179,7 +205,11 @@ const withFakeSystemd = <A, E>(
       Effect.provideService(ProviderProcesses.ProviderProcesses, { hasOtherLiveOwner: liveOwner }),
       Effect.provideService(ProcessRunner.ProcessRunner, runner),
       Effect.provideService(HostProcess.Platform, "linux"),
-      Effect.provideService(HostProcess.Environment, { PATH: bin, XDG_RUNTIME_DIR: "/run/user/1" }),
+      Effect.provideService(HostProcess.Environment, {
+        ...env,
+        PATH: bin,
+        XDG_RUNTIME_DIR: "/run/user/1",
+      }),
       Effect.provideService(FileSystem.FileSystem, {
         ...fileSystem,
         readFileString: (path, encoding) =>
@@ -652,13 +682,68 @@ describe("AgentScope service", () => {
     withFakeSystemd(({ scope, units, cgroupRoot }) =>
       Effect.gen(function* () {
         const claude = yield* scope.wrap({ command: "agent", args: [], name: "c", threadId: "a" });
-        scopeHolds(units, cgroupRoot, unitOf(claude), { cap: 4 * GiB, anon: 2 * GiB, swap: GiB });
-        expect(yield* scope.memory("a")).toEqual({ held: 3 * GiB, recycleAt: 2 * GiB });
+        scopeHolds(units, cgroupRoot, unitOf(claude), { cap: 2 * GiB, anon: GiB, swap: GiB });
+        expect(yield* scope.memory("a")).toEqual({ held: 2 * GiB, recycleAt: GiB });
 
         yield* scope.clear("a");
         expect(yield* scope.memory("a")).toBeUndefined();
       }),
     ),
+  );
+
+  it.effect("recycles at the host's size when it comes before half the cap", () =>
+    withFakeSystemd(({ scope, units, cgroupRoot }) =>
+      Effect.gen(function* () {
+        // dev-hauke on 2 Dec: an 8 GiB cap, and sessions of 1 to 2.4 GB that never reached half.
+        const big = yield* scope.wrap({ command: "agent", args: [], name: "c", threadId: "a" });
+        scopeHolds(units, cgroupRoot, unitOf(big), { cap: 8 * GiB, anon: 2 * GiB, swap: 0 });
+        expect(yield* scope.memory("a")).toEqual({ held: 2 * GiB, recycleAt: 1.5 * GiB });
+
+        // A scope without a cap recycles at the host's size.
+        const uncapped = yield* scope.wrap({
+          command: "agent",
+          args: [],
+          name: "c",
+          threadId: "b",
+        });
+        scopeHolds(units, cgroupRoot, unitOf(uncapped), { cap: 0, anon: GiB, swap: 0 });
+        NodeFS.writeFileSync(NodePath.join(cgroupRoot, unitOf(uncapped), "memory.max"), "max\n");
+        expect(yield* scope.memory("b")).toEqual({ held: GiB, recycleAt: 1.5 * GiB });
+      }),
+    ),
+  );
+
+  it.effect("takes the host's recycle size, and `infinity` leaves half the cap", () =>
+    Effect.gen(function* () {
+      yield* withFakeSystemd(
+        ({ scope, units, cgroupRoot }) =>
+          Effect.gen(function* () {
+            const claude = yield* scope.wrap({
+              command: "agent",
+              args: [],
+              name: "c",
+              threadId: "a",
+            });
+            scopeHolds(units, cgroupRoot, unitOf(claude), { cap: 8 * GiB, anon: GiB, swap: 0 });
+            expect(yield* scope.memory("a")).toEqual({ held: GiB, recycleAt: 512 * 1024 ** 2 });
+          }),
+        { env: { T3CODE_AGENT_SESSION_RECYCLE_AT: "512M" } },
+      );
+      yield* withFakeSystemd(
+        ({ scope, units, cgroupRoot }) =>
+          Effect.gen(function* () {
+            const claude = yield* scope.wrap({
+              command: "agent",
+              args: [],
+              name: "c",
+              threadId: "a",
+            });
+            scopeHolds(units, cgroupRoot, unitOf(claude), { cap: 8 * GiB, anon: GiB, swap: 0 });
+            expect(yield* scope.memory("a")).toEqual({ held: GiB, recycleAt: 4 * GiB });
+          }),
+        { env: { T3CODE_AGENT_SESSION_RECYCLE_AT: "infinity" } },
+      );
+    }),
   );
 
   it.effect("reports nothing for an app-server several threads share", () =>

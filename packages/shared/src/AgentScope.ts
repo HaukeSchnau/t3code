@@ -41,7 +41,7 @@ export interface AgentScopeShape {
   readonly clear: (threadId: string) => Effect.Effect<void>;
   /**
    * What the scope of the thread's own provider process holds. Undefined where scopes are off,
-   * the thread has no scope of its own, or the scope has no memory cap.
+   * the thread has no scope of its own, or neither a cap nor the host's recycle size applies.
    */
   readonly memory: (threadId: string) => Effect.Effect<AgentMemory | undefined>;
 }
@@ -49,7 +49,10 @@ export interface AgentScopeShape {
 export interface AgentMemory {
   /** Anonymous memory in RAM and swap; page cache is left out, since the kernel reclaims it. */
   readonly held: number;
-  /** Half the scope's memory cap: past it, a session starts over in a fresh process. */
+  /**
+   * Past it, a session starts over in a fresh process: half the scope's memory cap, or the
+   * host's recycle size when that is lower.
+   */
   readonly recycleAt: number;
 }
 
