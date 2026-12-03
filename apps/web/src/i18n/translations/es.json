@@ -26881,5 +26881,173 @@
     ]
   ],
   "58f04cd10c2f65f4": "Not saved",
-  "28262f82d9fb00e6": "the run waits for you"
+  "28262f82d9fb00e6": "the run waits for you",
+  "e9d6c66984c031f2": "Part of",
+  "29cf64e4631925db": "Waits on",
+  "23a0de9928af60c5": "Unblocks",
+  "f5416717675d12c3": "Linked",
+  "50e4f11f8ea6500d": "Your answer. It starts a thread on this follow-up.",
+  "95040f7cab0de05f": "Start a thread with this answer",
+  "33c663f044b3cc80": [["done"], " of ", ["total"], " parts done"],
+  "263ab8779a823d5a": "Start a thread",
+  "016a481c2175139c": "Ideas",
+  "ab8be6c842f2c9f7": "Ready to start",
+  "9ec4882292654075": "Unsorted",
+  "3c8ad6e6275d8758": "Later",
+  "400332c710cab6ac": "Checks",
+  "4e25957ab303d24b": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " of",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " parts done"
+  ],
+  "ec0cf0721b00c6e4": [
+    "Waits on ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "e0417e1a9d160300": "Done",
+  "7a67e61edaf6c666": "From",
+  "5261c8fef3ab8e55": [
+    "Seen again ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " times, last",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
+  "0b61124b4d855fea": "Your call",
+  "4569586474026f2e": "Answer",
+  "98a70956ed70b724": "Snooze 30 days",
+  "f8183f51f7ec7bea": [
+    "Drop with ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " open parts"
+  ],
+  "7ea516bec85bbca3": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " of ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " done"
+  ],
+  "2cc1149bc4560fd0": [
+    "Unblocks ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " more"
+  ],
+  "360d85b158391c0e": "No ideas yet. Agents keep options nobody owes here.",
+  "824a88bc68d2e0be": [
+    "Follow-ups that touch ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "a79b71eacd25abe1": "Check",
+  "29b30bc91fe8ae36": "Idea",
+  "afb76e0b8e183f1b": "Touches",
+  "580b23f28dbd99af": "Seen again",
+  "74a21c42cd469e17": "Expiry",
+  "39bbd757e4977de7": "Next step",
+  "8fc154e497d43ec1": "This week",
+  "65247a747fe1a664": "This month",
+  "1bafc5ca07c012de": "1 to 3 months",
+  "c0e0850d5a579bd8": "Older",
+  "51f9a3f5a1c7cb26": "Flow",
+  "7f1a9ce9f738ddda": ["Written and closed per week over the last ", ["weeks"], " weeks"],
+  "cf5742939464ce61": "Written",
+  "4ee642b724e9c184": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " open"
+  ],
+  "835eecbd350aa98f": [
+    "This week ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " written,",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " closed"
+  ],
+  "5d45e5fba53e6880": [
+    "Week of ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ": ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " written,",
+    " ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    " done, ",
+    {
+      "i": 4,
+      "v": "v"
+    },
+    " dropped"
+  ],
+  "bd76c39820208bf5": "How long the open ones have waited",
+  "db40eb39bb010f3d": "part of",
+  "8b3373cf56c863a5": "waits on",
+  "7de6cc7b1fe0d9e6": "Threads",
+  "d4a7c935ba49c3c8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["node"], ", ", ["count"], " follow-up"],
+        "other": [["node"], ", ", ["count"], " follow-ups"]
+      }
+    ]
+  ],
+  "e231286011f769f3": "Map of your setup",
+  "66bdba1238b88c1b": "Elsewhere",
+  "647f79799e4a28f1": "Outside services",
+  "c45c09f5dd718b59": "Touches",
+  "64290644ddfe539a": "Ideas",
+  "5c165872f8bc8449": "Urgent",
+  "c3f2f16d5656e2f5": "High",
+  "5036ac8a48370101": "Medium",
+  "9a5800c8c9e2ed9e": "Low"
 }
