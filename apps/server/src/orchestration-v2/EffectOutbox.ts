@@ -258,9 +258,12 @@ export interface EffectOutboxV2Shape {
     readonly workerId: string;
     readonly excludeRestartContinuations?: boolean;
     readonly maxRunningTitleGenerations?: number;
+    /** Fork: a release lease lives, so turn starts wait (patches/release-lease.md). */
+    readonly excludeTurnStarts?: boolean;
   }) => Effect.Effect<Option.Option<OrchestrationEffectV2>, EffectOutboxError>;
   readonly nextClaimableAt: (input?: {
     readonly maxRunningTitleGenerations?: number;
+    readonly excludeTurnStarts?: boolean;
   }) => Effect.Effect<Option.Option<DateTime.Utc>, EffectOutboxError>;
   readonly succeed: (input: {
     readonly effectId: string;
@@ -351,6 +354,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
       availableBefore?: string,
       excludeRestartContinuations = false,
       maxRunningTitleGenerations?: number,
+      excludeTurnStarts = false,
     ) =>
       sql`
         ${
@@ -399,6 +403,11 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
                     AND running_title.effect_type = 'thread-title.generate'
                 ) < ${maxRunningTitleGenerations}
               )`
+        }
+        AND ${
+          // A restart replaces a running turn, which the restart continuation carries on, so it
+          // goes on under the lease; holding it would lose the user's new prompt.
+          excludeTurnStarts ? sql`candidate.effect_type != 'provider-turn.start'` : sql`1 = 1`
         }
       `;
 
@@ -588,7 +597,12 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
       ),
       // The worker polls for the next effect even when there is no work to claim.
       claimNext: Effect.fnUntraced(
-        function* ({ workerId, excludeRestartContinuations = false, maxRunningTitleGenerations }) {
+        function* ({
+          workerId,
+          excludeRestartContinuations = false,
+          maxRunningTitleGenerations,
+          excludeTurnStarts = false,
+        }) {
           const now = yield* DateTime.now;
           const nowIso = DateTime.formatIso(now);
           // Idle claims return empty; tracing their full SQL on every poll overwhelms useful traces.
@@ -607,6 +621,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
                 nowIso,
                 excludeRestartContinuations,
                 maxRunningTitleGenerations,
+                excludeTurnStarts,
               )}
                 AND ${excludeRestartContinuations ? sql`candidate.effect_type != 'provider-runtime.continue'` : sql`1 = 1`}
               ORDER BY candidate.available_at ASC, candidate.created_at ASC, candidate.effect_id ASC
@@ -643,11 +658,20 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
       nextClaimableAt: Effect.fnUntraced(
         function* ({
           maxRunningTitleGenerations,
-        }: { readonly maxRunningTitleGenerations?: number } = {}) {
+          excludeTurnStarts = false,
+        }: {
+          readonly maxRunningTitleGenerations?: number;
+          readonly excludeTurnStarts?: boolean;
+        } = {}) {
           const rows = yield* sql<{ readonly available_at: string | null }>`
             SELECT MIN(candidate.available_at) AS available_at
             FROM orchestration_v2_effect_outbox AS candidate
-            WHERE ${claimableCandidatePredicate(undefined, false, maxRunningTitleGenerations)}
+            WHERE ${claimableCandidatePredicate(
+              undefined,
+              false,
+              maxRunningTitleGenerations,
+              excludeTurnStarts,
+            )}
           `.pipe(NodeSqliteClient.readOnly, Effect.withTracerEnabled(false));
           const availableAt = rows[0]?.available_at;
           if (availableAt === undefined || availableAt === null) return Option.none();

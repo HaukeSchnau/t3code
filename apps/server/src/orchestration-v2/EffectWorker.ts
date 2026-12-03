@@ -32,6 +32,7 @@ import * as RuntimeRequestService from "./RuntimeRequestService.ts";
 import * as ThreadTitleRegenerationService from "./ThreadTitleRegenerationService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as ReleaseLease from "../status/ReleaseLease.ts";
 import { continueRestartedRun } from "./RestartContinuation.ts";
 
 const isProviderTurnControlError = Schema.is(ProviderTurnControlService.ProviderTurnControlError);
@@ -849,6 +850,18 @@ export const layerWithOptions = (
       const outbox = yield* EffectOutbox.EffectOutboxV2;
       const executor = yield* OrchestrationEffectExecutorV2;
       const workerId = options.workerId ?? `orchestration-v2:${process.pid}`;
+      const releaseLease = yield* Effect.serviceOption(ReleaseLease.ReleaseLease);
+      // While the release updater's lease lives, turn starts wait in the outbox for the restart
+      // (patches/release-lease.md). Other work, such as a running turn's interrupt or restart,
+      // goes on.
+      const excludeTurnStarts = Option.isSome(releaseLease)
+        ? releaseLease.value.held
+        : Effect.succeed(false);
+      const admitTurnStarts: <A, E, R>(
+        claim: (excluded: boolean) => Effect.Effect<A, E, R>,
+      ) => Effect.Effect<A, E, R> = Option.isSome(releaseLease)
+        ? releaseLease.value.admitTurnStarts
+        : (claim) => claim(false);
       const maxAttempts = Math.max(1, options.maxAttempts ?? 5);
       const wasCancelled = (effectId: string) =>
         outbox.get(effectId).pipe(
@@ -945,7 +958,11 @@ export const layerWithOptions = (
       // The worker probes for work repeatedly, including when the outbox is empty.
       const runOnce = Effect.fnUntraced(
         function* (filter: ClaimFilter = {}) {
-          const claimExit = yield* Effect.exit(outbox.claimNext({ workerId, ...filter }));
+          const claimExit = yield* Effect.exit(
+            admitTurnStarts((excluded) =>
+              outbox.claimNext({ workerId, ...filter, excludeTurnStarts: excluded }),
+            ),
+          );
           yield* increment(orchestrationEffectClaimsTotal, {
             result: Exit.isFailure(claimExit)
               ? "error"
@@ -1062,7 +1079,10 @@ export const layerWithOptions = (
         // Idle workers poll this; a span per poll would bury useful traces.
         nextClaimableAt: Effect.fnUntraced(
           function* (input) {
-            return yield* outbox.nextClaimableAt(input);
+            return yield* outbox.nextClaimableAt({
+              ...input,
+              excludeTurnStarts: yield* excludeTurnStarts,
+            });
           },
           Effect.mapError(
             (cause) =>

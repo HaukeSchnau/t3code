@@ -1,10 +1,11 @@
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
+import { ThreadId } from "@t3tools/contracts";
 
-import { formatIdleStatus } from "../cli/status.ts";
+import { formatForcedRestart, formatIdleStatus } from "../cli/status.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import { getServerIdleStatus } from "./IdleStatus.ts";
+import { getRunningToolCalls, getServerIdleStatus } from "./IdleStatus.ts";
 
 const at = "2026-10-01T00:00:00.000Z";
 
@@ -62,6 +63,39 @@ const insertRequest = (threadId: string, kind: string, responseType: string) =>
         ${`${threadId}:${kind}:${responseType}`}, ${threadId}, 'node', ${kind}, 'pending', ${at},
         ${`{"responseCapability":{"type":"${responseType}"}}`}
       )
+    `;
+  });
+
+const insertItem = (
+  threadId: string,
+  id: string,
+  type: string,
+  status: string,
+  payload: Record<string, unknown>,
+  owner: { readonly runId: string | null; readonly providerTurnId?: string } = {
+    runId: `${threadId}:run:1`,
+  },
+) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_turn_items (
+        turn_item_id, thread_id, run_id, node_id, provider_turn_id, ordinal, type, status,
+        updated_at, payload_json
+      ) VALUES (
+        ${id}, ${threadId}, ${owner.runId}, 'node', ${owner.providerTurnId ?? null}, 1, ${type},
+        ${status}, ${at}, ${JSON.stringify({ id, type, status, ...payload })}
+      )
+    `;
+  });
+
+const insertProviderTurn = (threadId: string, providerTurnId: string, status: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_provider_turns (
+        provider_turn_id, thread_id, provider_thread_id, node_id, ordinal, status, payload_json
+      ) VALUES (${providerTurnId}, ${threadId}, ${`${threadId}:provider`}, 'node', 1, ${status}, '{}')
     `;
   });
 
@@ -152,3 +186,153 @@ it.effect("names what keeps a release waiting, the user's questions first", () =
     );
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
+
+it.effect(
+  "lets a release restart a turn that waits only on its user's answer, unless a provider asked",
+  () =>
+    Effect.gen(function* () {
+      const question = (threadId: string) =>
+        insertItem(threadId, `${threadId}:ask`, "user_input_request", "running", {
+          requestId: `${threadId}:user_input:live`,
+          questions: [{ id: "q", header: "Restart", question: "May T3 restart?", options: [] }],
+        });
+      yield* insertThread("asking", null, "Asks its user");
+      yield* insertRun("asking", 1, "running");
+      yield* insertSession("asking", "running");
+      yield* insertRequest("asking", "user_input", "live");
+      yield* question("asking");
+
+      // Tower's sleep check still sees the question: a sleeping tower can't take the answer.
+      assert.isFalse((yield* getServerIdleStatus()).idle);
+      const asking = yield* getServerIdleStatus({ askingIsIdle: true });
+      assert.isTrue(asking.idle);
+      assert.equal(asking.pendingUserInputCount, 1);
+
+      // The turn also waits on an approval, which the restart would close.
+      yield* insertThread("approving", null, "Asks and waits for approval");
+      yield* insertRun("approving", 1, "running");
+      yield* insertRequest("approving", "user_input", "live");
+      yield* question("approving");
+      yield* insertRequest("approving", "command", "live");
+      assert.deepEqual(
+        (yield* getServerIdleStatus({ askingIsIdle: true })).busyThreads
+          .map((thread) => `${thread.threadId}:${thread.reason}`)
+          .toSorted(),
+        ["approving:pending-approval", "approving:projected-latest-turn-running"],
+      );
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`DELETE FROM orchestration_v2_projection_runtime_requests WHERE thread_id = 'approving'`;
+      yield* sql`DELETE FROM orchestration_v2_projection_runs WHERE thread_id = 'approving'`;
+
+      // A provider's own subagent thread can't take the answer by message after a restart.
+      yield* insertThread("native", null, "Native subagent", {
+        lineage: { relationshipToParent: "subagent" },
+        creationSource: "provider",
+      });
+      yield* insertRun("native", 1, "running");
+      yield* insertRequest("native", "user_input", "live");
+      yield* question("native");
+      const native = yield* getServerIdleStatus({ askingIsIdle: true });
+      assert.deepEqual(
+        native.busyThreads.map((thread) => `${thread.threadId}:${thread.reason}`).toSorted(),
+        ["native:pending-user-input", "native:projected-latest-turn-running"],
+      );
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("lists running tool calls a forced restart waits for", () =>
+  Effect.gen(function* () {
+    yield* insertThread("busy", null, "Builds the flake");
+    yield* insertRun("busy", 1, "running");
+    yield* insertItem("busy", "build", "command_execution", "running", {
+      input: "nix build .#checks",
+      startedAt: at,
+    });
+    yield* insertItem("busy", "held", "command_execution", "pending", {
+      input: "rm -rf result",
+      nativeItemRef: { nativeId: "toolu_held" },
+    });
+    yield* insertItem("busy", "wait", "dynamic_tool", "running", {
+      toolName: "mcp__t3-code__t3_thread_wait",
+    });
+    yield* insertItem("busy", "done", "command_execution", "completed", { input: "ls" });
+    yield* insertThread("ended", null, "Ended");
+    yield* insertRun("ended", 1, "completed");
+    yield* insertItem("ended", "stale", "command_execution", "running", { input: "sleep 999" });
+    // A Claude native subagent's calls belong to its own provider turn, not to a run.
+    yield* insertThread("subagent", null, "Native subagent");
+    yield* insertProviderTurn("subagent", "subagent:turn", "running");
+    yield* insertItem(
+      "subagent",
+      "grep",
+      "command_execution",
+      "running",
+      { input: "rg lease" },
+      { runId: null, providerTurnId: "subagent:turn" },
+    );
+
+    // A steer's restart that hasn't reached the provider yet would lose the new prompt.
+    yield* insertEffect("busy", "provider-turn.restart", "pending");
+    const tools = (forced: boolean) =>
+      getRunningToolCalls(new Set(["toolu_held"]), { forced }).pipe(
+        Effect.map((calls) => calls.map((call) => call.tool).toSorted()),
+      );
+    assert.deepEqual(yield* tools(true), [
+      "a turn restarting with a new prompt",
+      "nix build .#checks",
+      "rg lease",
+    ]);
+    // The normal check passes over only the question; a wait still runs beside it.
+    assert.deepEqual(yield* tools(false), [
+      "a turn restarting with a new prompt",
+      "mcp__t3-code__t3_thread_wait",
+      "nix build .#checks",
+      "rg lease",
+    ]);
+    assert.deepEqual(
+      (yield* getRunningToolCalls(new Set(), { forced: true })).find(
+        (call) => call.tool === "nix build .#checks",
+      ),
+      {
+        threadId: ThreadId.make("busy"),
+        title: "Builds the flake",
+        tool: "nix build .#checks",
+        startedAt: at,
+      },
+    );
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it("says why a busy host restarts, and which tool calls the wait gave up on", () => {
+  const lease = {
+    forced: true,
+    leaseId: "lease",
+    status: { idle: false } as never,
+  };
+  assert.equal(
+    formatForcedRestart(
+      { lease: { ...lease, ready: true, runningTools: [] }, waitedMs: 4_000 },
+      "2026-12-02T06:00:00Z",
+    ),
+    "A release has waited since 2026-12-02T06:00:00Z, so T3 Code restarts although it is busy: no tool call runs.",
+  );
+  assert.equal(
+    formatForcedRestart(
+      {
+        lease: {
+          ...lease,
+          ready: false,
+          runningTools: [
+            { threadId: ThreadId.make("build"), title: "Builds\nthe flake", tool: "nix build" },
+          ],
+        },
+        waitedMs: 600_000,
+      },
+      "2026-12-02T06:00:00Z",
+    ),
+    [
+      "A release has waited since 2026-12-02T06:00:00Z, so T3 Code restarts although it is busy, after waiting 10 min for this tool call:",
+      '"Builds the flake" (build) runs nix build',
+    ].join("\n"),
+  );
+});

@@ -138,15 +138,34 @@ const MAX_NOTE_ENTRIES = 10;
 /** Why background work stopped: a T3 server restart, or the provider process exiting under a live server. */
 export type BackgroundWorkLossCause = "server_restart" | "provider_exit";
 
+/** "2026-12-02 14:03 UTC": the agent may read the note hours after the restart. */
+function formatCancelledAt(iso: string): string | undefined {
+  const time = DateTime.make(iso);
+  return time._tag === "None"
+    ? undefined
+    : `${DateTime.formatIso(time.value).slice(0, 16).replace("T", " ")} UTC`;
+}
+
 /** Bounds entries and labels to protect the context budget. */
 export function restartCancelledBackgroundWorkNote(
   work: ReadonlyArray<Work>,
   cause: BackgroundWorkLossCause = "server_restart",
 ): string {
   const omitted = work.length - MAX_NOTE_ENTRIES;
+  const shown = work.slice(0, MAX_NOTE_ENTRIES);
+  const times = new Set(
+    shown.map((entry) => entry.cancelledAt && formatCancelledAt(entry.cancelledAt)),
+  );
+  // One restart names its time once; work merged from several restarts names each entry's.
+  const sharedTime = times.size === 1 ? [...times][0] : undefined;
+  const event =
+    cause === "provider_exit" ? "the agent runtime process exited" : "the T3 server restarted";
   return [
-    `Note: ${cause === "provider_exit" ? "the agent runtime process exited" : "the T3 server restarted"}, and this background work was cancelled before it finished. It will not report back on its own, so resume or restart what you still need and wait for its result:`,
-    ...work.slice(0, MAX_NOTE_ENTRIES).map((entry) => `- ${entry.kind}: ${entry.label}`),
+    `Note: ${event}${sharedTime === undefined ? "" : ` at ${sharedTime}`}, and this background work was cancelled before it finished. It will not report back on its own, so check its real state, then resume or restart what you still need and wait for its result:`,
+    ...shown.map((entry) => {
+      const time = entry.cancelledAt && formatCancelledAt(entry.cancelledAt);
+      return `- ${entry.kind}: ${entry.label}${times.size > 1 && time !== undefined ? ` (cancelled at ${time})` : ""}`;
+    }),
     ...(omitted > 0 ? [`- and ${omitted} more`] : []),
   ].join("\n");
 }
@@ -263,11 +282,6 @@ function isNoteSource(
  */
 export function isAwaitedWork(work: Pick<Work, "kind" | "awaited">): boolean {
   return work.awaited === true || (work.kind !== "shell" && work.kind !== "monitor");
-}
-
-/** Fork: a monitor exists to wake its agent, so a restart that stops one wakes the thread too. */
-export function wakesAfterRestart(work: Pick<Work, "kind" | "awaited">): boolean {
-  return isAwaitedWork(work) || work.kind === "monitor";
 }
 
 export function runOutcome(
@@ -449,13 +463,15 @@ export function latestRestartContinuation(
   return current;
 }
 
+/**
+ * Fork: every cut background task wakes its thread, as its own end would have woken a Claude
+ * agent (patches/thread-waits.md).
+ */
 export function isRestartContinuationSource(
   source: Pick<OrchestrationV2Run, "status" | "activeAttemptId" | "restartCancelledBackgroundWork">,
   providerTurns: ReadonlyArray<Pick<ProviderTurnState, "runAttemptId" | "status">>,
 ): boolean {
-  return isRestartNoteSource(source, providerTurns)
-    ? (source.restartCancelledBackgroundWork ?? []).some(wakesAfterRestart)
-    : source.status === "cancelled";
+  return isRestartNoteSource(source, providerTurns) || source.status === "cancelled";
 }
 
 /** Built once per call so long threads are read a bounded number of times, not once per run. */

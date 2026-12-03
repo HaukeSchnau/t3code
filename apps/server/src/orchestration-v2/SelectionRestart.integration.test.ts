@@ -32,6 +32,7 @@ import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+import * as ReleaseLease from "../status/ReleaseLease.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
@@ -284,6 +285,119 @@ function makeRestartAdapter(
       }),
   };
 }
+
+it.live("queues a restart's or steer's message behind the turn while the release lease lives", () =>
+  Effect.gen(function* () {
+    const cwd = yield* checkpointWorkspace("selection-restart-lease");
+    const threadId = ThreadId.make("thread:selection-restart-lease");
+    const state = yield* Ref.make<RestartAdapterState>({
+      activeTurn: null,
+      opened: [],
+      started: [],
+      closedSessionCount: 0,
+      failedReplacementOpen: true,
+    });
+    const leased = yield* Ref.make(false);
+    const layerLease = Layer.mock(ReleaseLease.ReleaseLease)({
+      held: Ref.get(leased),
+      admitTurnStarts: (claim) => Effect.flatMap(Ref.get(leased), claim),
+      admitDispatch: (dispatch) => dispatch,
+    });
+
+    const projection = yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:selection-restart-lease:create"),
+        threadId,
+        projectId: ProjectId.make("project:selection-restart-lease"),
+        title: "Restart under the lease",
+        modelSelection: initialSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: cwd,
+      });
+      const running = yield* eventSink
+        .stream({ threadId, afterSequence: yield* eventSink.latestSequence({ threadId }) })
+        .pipe(
+          Stream.map((stored) => stored.event),
+          Stream.filter(
+            (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+          Effect.forkScoped,
+        );
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:selection-restart-lease:first"),
+        threadId,
+        messageId: MessageId.make("message:selection-restart-lease:first"),
+        text: "first",
+        attachments: [],
+        modelSelection: initialSelection,
+        dispatchMode: { type: "start_immediately" },
+      });
+      yield* Fiber.join(running);
+      yield* worker.drain();
+      const activeRunId = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!.id;
+
+      yield* Ref.set(leased, true);
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:selection-restart-lease:second"),
+        threadId,
+        messageId: MessageId.make("message:selection-restart-lease:second"),
+        text: "second",
+        attachments: [],
+        modelSelection: initialSelection,
+        dispatchMode: { type: "restart_active", targetRunId: activeRunId },
+      });
+      // A steer can restart the turn too, on a provider that can't take it natively.
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:selection-restart-lease:third"),
+        threadId,
+        messageId: MessageId.make("message:selection-restart-lease:third"),
+        text: "third",
+        attachments: [],
+        modelSelection: replacementSelection,
+        dispatchMode: { type: "steer_active", targetRunId: activeRunId },
+      });
+      yield* worker.drain();
+      return yield* orchestrator.getThreadProjection(threadId);
+    }).pipe(
+      Effect.provide(
+        ProviderReplayHarness.layerWithRegistry(
+          { name: "selection-restart-lease" },
+          ProviderAdapterRegistry.layerSingle(makeRestartAdapter(state)),
+        ).pipe(Layer.provide(layerLease)),
+      ),
+    );
+
+    // The turn runs on, and the message waits behind it instead of a new attempt the restart
+    // could cut before the provider took its prompt.
+    assert.deepEqual(
+      projection.runs.map((run) => run.status),
+      ["running", "queued", "queued"],
+    );
+    assert.lengthOf(
+      projection.attempts.filter((attempt) => attempt.reason === "steering_restart"),
+      0,
+    );
+  }).pipe(Effect.scoped),
+);
 
 it.live("retries a failed selection restart session open before completing", () =>
   Effect.gen(function* () {

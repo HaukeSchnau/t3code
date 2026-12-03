@@ -37,6 +37,7 @@ import {
 } from "../serverRuntimeState.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ServerStatusHttp from "../status/http.ts";
+import * as ReleaseLease from "../status/ReleaseLease.ts";
 
 const layerCliRuntime = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer);
 const ORIGIN = "http://127.0.0.1:3773";
@@ -103,6 +104,7 @@ const serveRoutes = Effect.fn("SettingsCliTest.serveRoutes")(function* (
       EnvironmentAuth.layer,
       ServerSettings.layer,
       Layer.mock(LocalPlacement.LocalPlacement)({ drain }),
+      ReleaseLease.layer,
     ).pipe(
       // The real identity: tokens the CLI mints name the environment id stored in `baseDir`.
       Layer.provide([ManagedPolicy.layerTest(), ServerEnvironment.layer]),
@@ -170,7 +172,7 @@ it.live("reads and patches through the real routes, then revokes the CLI's sessi
   }).pipe(Effect.provide(layerTest), Effect.scoped),
 );
 
-it.live("idle --drain asks the server to drain, and still answers one without the route", () =>
+it.live("idle --drain takes the release lease, and still answers servers without its routes", () =>
   Effect.gen(function* () {
     const home = yield* makeHome();
     const drains = yield* Ref.make(0);
@@ -211,7 +213,7 @@ it.live("idle --drain asks the server to drain, and still answers one without th
     };
     const older: typeof globalThis.fetch = (input, init) => {
       const { pathname } = new URL(new Request(input, init).url);
-      if (pathname === "/api/server/drain") {
+      if (pathname === "/api/server/drain" || pathname === "/api/server/release-lease") {
         return Promise.resolve(new Response("Not Found", { status: 404 }));
       }
       return pathname === "/api/server/idle"
@@ -226,6 +228,29 @@ it.live("idle --drain asks the server to drain, and still answers one without th
     );
     assert.equal(answered.stderr, "");
     assert.equal(yield* Ref.get(drains), 1);
+  }).pipe(Effect.provide(layerTest), Effect.scoped),
+);
+
+it.live("idle --drain restarts a busy server once the release has waited its hours", () =>
+  Effect.gen(function* () {
+    const home = yield* makeHome();
+    const server = yield* serveRoutes(home.baseDir);
+    // Years before the run, so the six hours have passed whatever the clock says.
+    const since = "2020-01-01T00:00:00.000Z";
+    const forced = yield* runCli([
+      "status",
+      "idle",
+      "--drain",
+      "--waiting-since",
+      since,
+      "--base-dir",
+      home.baseDir,
+    ]).pipe(Effect.provideService(FetchHttpClient.Fetch, server.fetch));
+    assert.equal(forced.exitCode, undefined);
+    assert.equal(
+      forced.stdout,
+      `A release has waited since ${since}, so T3 Code restarts although it is busy: no tool call runs.`,
+    );
   }).pipe(Effect.provide(layerTest), Effect.scoped),
 );
 

@@ -31,6 +31,7 @@ import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
+import * as ReleaseLease from "../status/ReleaseLease.ts";
 
 const threadId = ThreadId.make("thread:restart");
 const runId = RunId.make("run:restart");
@@ -460,9 +461,21 @@ it.effect.each(["running", "waiting"])(
         {
           runId,
           restartCancelledBackgroundWork: [
-            { kind: "subagent", label: "Sleeper (id agent-1)", id: "item:native" },
+            {
+              kind: "subagent",
+              label: "Sleeper (id agent-1)",
+              id: "item:native",
+              cancelledAt: "1970-01-01T00:00:00.000Z",
+            },
             ...(status === "waiting"
-              ? [{ kind: "shell" as const, label: "ls", id: "item:shell" }]
+              ? [
+                  {
+                    kind: "shell" as const,
+                    label: "ls",
+                    id: "item:shell",
+                    cancelledAt: "1970-01-01T00:00:00.000Z",
+                  },
+                ]
               : []),
           ],
         },
@@ -700,8 +713,8 @@ const unacceptedFollowUp = {
 it.effect.each([
   ["completed", scratchProjectId, backgroundSubagent, true, ""],
   ["waiting", ProjectId.make("restart-project"), backgroundSubagent, true, ""],
-  ["completed", ProjectId.make("restart-project"), devServer, false, ""],
-  ["waiting", scratchProjectId, devServer, false, ""],
+  ["completed", ProjectId.make("restart-project"), devServer, true, ""],
+  ["waiting", scratchProjectId, devServer, true, ""],
   ["completed", scratchProjectId, unmarkedMonitor, true, ""],
   ["completed", ProjectId.make("restart-project"), awaitedBuild, true, ""],
   ["completed", ProjectId.make("restart-project"), awaitedTaskBuild, true, ""],
@@ -713,7 +726,7 @@ it.effect.each([
     ", past a later prompt the provider never accepted",
   ],
 ] as const)(
-  "cleans up background work of a $0 run in project $1 and wakes it only for awaited work$4",
+  "cleans up background work of a $0 run in project $1 and wakes it for every cut task$4",
   ([status, projectId, background, wakes, followUp]) =>
     Effect.gen(function* () {
       const base = makeProjection();
@@ -814,7 +827,9 @@ it.effect.each([
         );
         const note = events.find((event) => event.type === "run.background-work-cancelled");
         assert.equal(note?.runId, runId);
-        assert.deepEqual(note?.payload.restartCancelledBackgroundWork, [background.work]);
+        assert.deepEqual(note?.payload.restartCancelledBackgroundWork, [
+          { ...background.work, cancelledAt: "1970-01-01T00:00:00.000Z" },
+        ]);
         if (status === "completed")
           assert.isFalse(
             events.some((event) => event.type === "run.updated" && event.runId === runId),
@@ -876,7 +891,8 @@ it.effect("wakes a run whose subagent's own shell the restart cut, past a wake i
         providerTurns: [{ ...base.providerTurns[0]!, status: "completed" }],
       }) as unknown as OrchestrationV2ThreadProjection;
     assert.equal(restartContinuationRun(withShell("agent:1"), now)?.id, runId);
-    assert.isUndefined(restartContinuationRun(withShell(), now));
+    // Its own end would have woken the agent, so its cut does too (patches/thread-waits.md).
+    assert.equal(restartContinuationRun(withShell(), now)?.id, runId);
 
     const texts = yield* continuationTexts({
       ...base,
@@ -1568,3 +1584,93 @@ it("does not continue a settled run whose only open subagent is a remote delegat
     assert.isUndefined(restartContinuationRun(projection, now), status);
   }
 });
+
+it.effect.each([
+  ["holds", false],
+  ["sends again", true],
+] as const)(
+  "%s a user's message a restart cut before the provider accepted it, as the release lease planned the restart or not",
+  ([, leased]) =>
+    Effect.gen(function* () {
+      const base = makeProjection();
+      const projection = {
+        ...base,
+        runs: [
+          { ...base.runs[0]!, status: "completed" },
+          { ...base.runs[0]!, ...unacceptedFollowUp },
+        ],
+        providerTurns: [{ ...base.providerTurns[0]!, status: "completed" }],
+      } as unknown as OrchestrationV2ThreadProjection;
+      for (const trigger of ["shutdown", "startup"] as const) {
+        const commits: Parameters<EventSink.EventSinkV2["Service"]["commitCommand"]>[0][] = [];
+        const writes: Parameters<EventSink.EventSinkV2["Service"]["writeWithEffects"]>[0][] = [];
+        const recovery = yield* ProviderRuntimeRecovery.make.pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              ServerSettings.layerTest({ continueThreadsAfterServerUpdate: true }),
+              Layer.mock(ProjectionStore.ProjectionStoreV2)({
+                getRecoveryThreadIds: () => Effect.succeed([threadId]),
+                getRuntimeRecoveryProjection: () => Effect.succeed(projection),
+                getThreadRecords: () => Effect.succeed(projection),
+                getMessagesById: () =>
+                  Effect.succeed(
+                    new Map([
+                      [
+                        unacceptedFollowUp.userMessageId,
+                        {
+                          id: unacceptedFollowUp.userMessageId,
+                          createdBy: "user",
+                          creationSource: "web",
+                        } as never,
+                      ],
+                    ]),
+                  ),
+              }),
+              Layer.mock(EventSink.EventSinkV2)({
+                writeWithEffects: (input) =>
+                  Effect.sync(() => {
+                    writes.push(input);
+                    return [];
+                  }),
+                commitCommand: (input) =>
+                  Effect.sync(() => {
+                    commits.push(input);
+                    return { committed: true, cancelledEffectCount: 0 } as never;
+                  }),
+              }),
+              IdAllocator.layer,
+              Layer.mock(EffectWorker.OrchestrationEffectWorkerV2)({
+                runRecoveryOnce: Effect.succeed(false),
+              }),
+              Layer.mock(EffectOutbox.EffectOutboxV2)({
+                listByCommandId: () => Effect.succeed([]),
+                reconcileAfterProcessLoss: Effect.succeed({ requeued: 0, cancelled: 0 }),
+              }),
+              Layer.mock(ReleaseLease.ReleaseLease)({
+                restartMarked: Effect.succeed(leased),
+                clearRestart: Effect.void,
+              }),
+            ),
+          ),
+        );
+        yield* recovery.reconcile(trigger);
+        const resent = writes
+          .flatMap((write) => write.effects)
+          .filter((effect) => effect.request.type === "provider-turn.start")
+          .map((effect) => effect.request);
+        const held = commits
+          .flatMap((commit) => commit.events)
+          .filter(
+            (event) =>
+              event.type === "run.updated" &&
+              event.runId === unacceptedFollowUp.id &&
+              event.payload.queueHeld === true,
+          );
+        assert.deepEqual(
+          resent,
+          leased ? [{ type: "provider-turn.start", runId: unacceptedFollowUp.id }] : [],
+        );
+        assert.lengthOf(held, leased ? 0 : 1);
+      }
+    }),
+);
