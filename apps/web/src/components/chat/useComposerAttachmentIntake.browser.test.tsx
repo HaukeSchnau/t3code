@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import {
   EnvironmentId,
   ProjectId,
@@ -9,10 +9,18 @@ import {
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { makeThreadRequestsResolvedAnnouncer } from "@t3tools/client-runtime/state/thread-requests";
 import { expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
 import { AsyncResult } from "effect/reactivity";
 
+import { resetConfirmDialogForTests } from "~/confirmDialog";
+import { imageContextReference } from "~/lib/composerContextRecords";
+import {
+  type ComposerContextReference,
+  formatInlineContextReference,
+} from "~/lib/composerContextReferences";
 import { act, render } from "../../../test/render";
 import {
+  type ComposerFileAttachment,
   type ComposerImageAttachment,
   DraftId,
   composerTargetKey,
@@ -22,6 +30,8 @@ import {
 import { showThreadUndoNotice } from "../../hooks/showThreadUndoNotice";
 import { discardComposerDraft } from "../../lib/discardComposerDraft";
 import { questionAttachmentDraftId } from "../../questionAttachments";
+import { type ComposerPromptEditorHandle } from "../ComposerPromptEditorTiptap";
+import { ConfirmDialogHost } from "../ConfirmDialogHost";
 import { readComposerImageBytes } from "./composerAttachmentFiles";
 import {
   getPreparingComposerImages,
@@ -398,3 +408,165 @@ it.each(["thread", "session"] as const)(
     expect(restored?.images).toEqual([]);
   },
 );
+
+function PasteHarness(props: {
+  readonly prompt: string;
+  readonly insertAttachmentReferences: (
+    references: ReadonlyArray<ComposerContextReference>,
+  ) => boolean;
+  readonly onIntake: (intake: Intake) => void;
+}) {
+  const intake = useComposerAttachmentIntake({
+    activeThreadId: ThreadId.make("thread-paste"),
+    activePendingProgress: null,
+    activePendingIsResponding: false,
+    pendingUserInputs: [],
+    supportsQuestionAttachments: false,
+    isLiteralPendingAnswer: false,
+    projectSelectionRequired: false,
+    questionAttachmentTarget: null,
+    attachmentTargetKey: "thread-paste",
+    fileStagingLimit: 1_000_000,
+    promptRef: { current: props.prompt },
+    composerImagesRef: { current: [] },
+    composerFilesRef: { current: [] },
+    composerEditorRef: { current: null },
+    isRevertingCheckpointRef: { current: false },
+    setThreadError: () => {},
+    countReservedAttachments: () => 0,
+    addComposerImage: (image: ComposerImageAttachment) => [image.id],
+    addComposerImagesToDraft: (images: ComposerImageAttachment[]) => images.map(({ id }) => id),
+    addComposerFilesToDraft: (files: ComposerFileAttachment[]) => {
+      const ids = files.map(({ id }) => id);
+      return { addedIds: ids, committedIds: ids };
+    },
+    removeComposerImageFromDraft: () => {},
+    insertAttachmentReferences: props.insertAttachmentReferences,
+  });
+  props.onIntake(intake);
+  return null;
+}
+
+const PNG = Uint8Array.from(
+  atob(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==",
+  ),
+  (char) => char.charCodeAt(0),
+);
+
+it("pasting an image and a file after text inserts a chip for each", async () => {
+  const actual = await vi.importActual<typeof import("../../lib/imageCompression")>(
+    "../../lib/imageCompression",
+  );
+  compression.prepare.mockReset().mockImplementation(actual.prepareImageForAttachment);
+  const insertAttachmentReferences = vi.fn(
+    (_references: ReadonlyArray<ComposerContextReference>) => true,
+  );
+  const intakes: Intake[] = [];
+  // The hook reads no route.
+  await using _screen = await render(
+    <PasteHarness
+      prompt="Look at this "
+      insertAttachmentReferences={insertAttachmentReferences}
+      onIntake={(intake) => intakes.push(intake)}
+    />,
+    { router: false },
+  );
+
+  await intakes
+    .at(-1)
+    ?.addComposerAttachments([
+      new File([PNG], "shot.png", { type: "image/png" }),
+      new File(["notes"], "notes.txt", { type: "text/plain" }),
+    ]);
+
+  expect(
+    insertAttachmentReferences.mock.calls.map(([references]) =>
+      references.map(({ kind, label }) => `${kind}:${label}`),
+    ),
+  ).toEqual([["file:notes.txt"], ["image:shot.png"]]);
+});
+
+it("returns focus to the composer editor after confirming removal of a referenced image", async () => {
+  resetConfirmDialogForTests();
+  const target = DraftId.make("intake-confirmed-remove-focus");
+  const file = pastedImage();
+  const initialImage: ComposerImageAttachment = {
+    type: "image",
+    id: "img-1",
+    name: "pic1.png",
+    mimeType: "image/png",
+    sizeBytes: file.size,
+    previewUrl: "blob:pic1",
+    file,
+  };
+  const promptRef = {
+    current: `Compare ${formatInlineContextReference(imageContextReference(initialImage))}`,
+  };
+  const composerImagesRef = { current: [initialImage] as ComposerImageAttachment[] };
+  const composerEditorRef: { current: ComposerPromptEditorHandle | null } = { current: null };
+
+  function RemovalHarness() {
+    const [images, setImages] = useState<ComposerImageAttachment[]>([initialImage]);
+    const intake = useComposerAttachmentIntake({
+      activeThreadId: ThreadId.make("thread"),
+      activePendingProgress: null,
+      activePendingIsResponding: false,
+      pendingUserInputs: [],
+      supportsQuestionAttachments: false,
+      isLiteralPendingAnswer: false,
+      projectSelectionRequired: false,
+      questionAttachmentTarget: null,
+      attachmentTargetKey: target,
+      fileStagingLimit: null,
+      promptRef,
+      composerImagesRef,
+      composerFilesRef: { current: [] },
+      composerEditorRef,
+      isRevertingCheckpointRef: { current: false },
+      setThreadError: () => {},
+      countReservedAttachments: () => images.length,
+      addComposerImage: () => [],
+      addComposerImagesToDraft: () => [],
+      addComposerFilesToDraft: () => ({ addedIds: [], committedIds: [] }),
+      removeComposerImageFromDraft: (id) => {
+        composerImagesRef.current = composerImagesRef.current.filter((image) => image.id !== id);
+        setImages(composerImagesRef.current);
+      },
+      insertAttachmentReferences: () => false,
+    });
+    return (
+      <>
+        {images.map((image) => (
+          <button key={image.id} type="button" onClick={() => intake.removeComposerImage(image.id)}>
+            Remove {image.name}
+          </button>
+        ))}
+        <div
+          role="textbox"
+          aria-label="Composer"
+          tabIndex={0}
+          ref={(element) => {
+            composerEditorRef.current = element
+              ? ({ focus: () => element.focus() } as unknown as ComposerPromptEditorHandle)
+              : null;
+          }}
+        />
+      </>
+    );
+  }
+
+  await using screen = await render(
+    <>
+      <RemovalHarness />
+      <ConfirmDialogHost />
+    </>,
+  );
+
+  await act(() => screen.getByRole("button", { name: "Remove pic1.png" }).element().focus());
+  await userEvent.keyboard("{Enter}");
+  await expect.element(page.getByRole("button", { name: "Cancel", exact: true })).toHaveFocus();
+  await userEvent.keyboard("{Tab}{Enter}");
+  await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("textbox", { name: "Composer" })).toHaveFocus();
+});

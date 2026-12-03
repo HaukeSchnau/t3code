@@ -37,7 +37,6 @@ import {
 import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
 import * as SecureRandom from "effect/crypto/SecureRandom";
-import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Context from "effect/Context";
 import * as Exit from "effect/Exit";
@@ -50,7 +49,7 @@ import {
   currentSession,
   EnvironmentRpcUnavailableError,
   getInitialServerConfig,
-  isRpcClientError,
+  isLostTransportCause,
   request,
   requestInSession,
 } from "../rpc/client.ts";
@@ -205,6 +204,7 @@ interface StartThreadBootstrap {
 
 export interface StartThreadTurnInput extends ThreadCommandInput {
   readonly manualContinuationOfRunId?: RunId;
+  readonly retryOfRunId?: RunId;
   readonly message: {
     readonly messageId: MessageId;
     readonly role: "user";
@@ -287,6 +287,11 @@ export interface PromoteQueuedRunInput extends ThreadCommandInput {
   readonly targetRunId: RunId;
 }
 
+export interface ReorderQueuedRunInput extends ThreadCommandInput {
+  readonly runId: RunId;
+  readonly beforeRunId: RunId | null;
+}
+
 export interface CancelQueuedRunInput extends ThreadCommandInput {
   readonly runId: RunId;
 }
@@ -367,11 +372,8 @@ const resendAfterSocketLoss = Effect.fn("EnvironmentCommands.resendAfterSocketLo
     const attemptSession = yield* SubscriptionRef.get(supervisor.session);
     const exit = yield* Effect.exit(attempt);
     if (Exit.isSuccess(exit)) return exit.value;
-    // Closing the session interrupts the request, which can beat the protocol error.
-    const lostTransport =
-      Cause.hasInterruptsOnly(exit.cause) ||
-      exit.cause.reasons.some((reason) => reason._tag === "Fail" && isRpcClientError(reason.error));
-    if (!lostTransport || resends >= MAX_LOST_TRANSPORT_RESENDS) return yield* exit;
+    if (!isLostTransportCause(exit.cause) || resends >= MAX_LOST_TRANSPORT_RESENDS)
+      return yield* exit;
     const replacement = yield* Effect.raceFirst(
       SubscriptionRef.changes(supervisor.session).pipe(
         Stream.filter(
@@ -390,6 +392,7 @@ const resendAfterSocketLoss = Effect.fn("EnvironmentCommands.resendAfterSocketLo
     if (Option.isNone(replacement)) return yield* exit;
   }
 });
+export { resendAfterSocketLoss };
 
 const dispatchMessage = Effect.fn("EnvironmentCommands.dispatchMessage")(function* (
   command: Extract<OrchestrationV2Command, { type: "message.dispatch" }>,
@@ -946,6 +949,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
         ...(input.message.idleCompaction === undefined
           ? {}
           : { idleCompaction: input.message.idleCompaction }),
+        ...(input.retryOfRunId === undefined ? {} : { retryOfRunId: input.retryOfRunId }),
         attachments,
         ...(input.titleSeed === undefined ? {} : { titleSeed: input.titleSeed }),
         ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
@@ -976,6 +980,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
       ...(input.message.idleCompaction === undefined
         ? {}
         : { idleCompaction: input.message.idleCompaction }),
+      ...(input.retryOfRunId === undefined ? {} : { retryOfRunId: input.retryOfRunId }),
       attachments,
       ...(input.titleSeed === undefined ? {} : { titleSeed: input.titleSeed }),
       ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
@@ -1209,21 +1214,26 @@ export const forkThreadFromRun = Effect.fn("EnvironmentCommands.forkThreadFromRu
   });
 });
 
-/** Forks the thread's latest stable point into a hidden side chat; works while it runs. */
+/**
+ * Forks the thread's latest stable point into a hidden side chat; works while it runs. A fork
+ * lost to the socket is resent, so a retry cannot leave the first, empty side chat behind.
+ */
 export const forkSideChat = Effect.fn("EnvironmentCommands.forkSideChat")(function* (
   input: ForkSideChatInput,
 ) {
-  return yield* dispatch({
-    type: "thread.fork",
-    commandId: yield* allocateCommandId(input),
-    createdBy: "user",
-    creationSource: input.creationSource ?? "web",
-    sourceThreadId: input.sourceThreadId,
-    targetThreadId: input.targetThreadId,
-    sourcePoint: { type: "latest_stable" },
-    sideChat: true,
-    ...(input.title === undefined ? {} : { title: input.title }),
-  });
+  return yield* resendAfterSocketLoss(
+    dispatch({
+      type: "thread.fork",
+      commandId: yield* allocateCommandId(input),
+      createdBy: "user",
+      creationSource: input.creationSource ?? "web",
+      sourceThreadId: input.sourceThreadId,
+      targetThreadId: input.targetThreadId,
+      sourcePoint: { type: "latest_stable" },
+      sideChat: true,
+      ...(input.title === undefined ? {} : { title: input.title }),
+    }),
+  );
 });
 
 export const mergeThreadBack = Effect.fn("EnvironmentCommands.mergeThreadBack")(function* (
@@ -1266,6 +1276,18 @@ export const promoteQueuedRun = Effect.fn("EnvironmentCommands.promoteQueuedRun"
       targetRunId: input.targetRunId,
     }),
   );
+});
+
+export const reorderQueuedRun = Effect.fn("EnvironmentCommands.reorderQueuedRun")(function* (
+  input: ReorderQueuedRunInput,
+) {
+  return yield* dispatch({
+    type: "queued-run.reorder",
+    commandId: yield* allocateCommandId(input),
+    threadId: input.threadId,
+    runId: input.runId,
+    beforeRunId: input.beforeRunId,
+  });
 });
 
 export const cancelQueuedRun = Effect.fn("EnvironmentCommands.cancelQueuedRun")(function* (

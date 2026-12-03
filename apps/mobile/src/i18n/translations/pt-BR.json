@@ -2639,8 +2639,8 @@
   ],
   "5887433c45d03e78": "Thread copiada",
   "f8dd92a3549f906f": "Falha ao copiar a thread",
-  "86dc00963b0c0848": "Link do PR copiado",
-  "b081c01918943e5b": "Falha ao copiar o link do PR",
+  "81f9f7be71072e3d": ["Link de ", ["shortLabel"], " copiado"],
+  "709c90f2c68e6d78": ["Falha ao copiar o link de ", ["shortLabel"]],
   "54c7a415088f5c81": "Título da conversa",
   "cfa883244b228f98": "Ícone do projeto",
   "146f0153eea600a0": "Nome do projeto",
@@ -3487,26 +3487,6 @@
   ],
   "bea831d808c58a30": "Falha ao atualizar o servidor:",
   "7d58eea9b7b3617b": "Não foi possível sincronizar os dados do ambiente.",
-  "1f18ce565b54190e": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " subagente iniciado"],
-        "other": [["count"], " subagentes iniciados"]
-      }
-    ]
-  ],
-  "8dcc303435fdb484": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " subagente executado"],
-        "other": [["count"], " subagentes executados"]
-      }
-    ]
-  ],
   "a70213a92747bc79": [["count"], " trabalhando"],
   "5cd31e4a180d5252": [["count"], " concluídos"],
   "b68af0dcf56ec1c2": [["count"], " com falha"],
@@ -4069,6 +4049,7 @@
       }
     ]
   ],
+  "d05a0fd1d59cacea": ["há ", ["duration"]],
   "e8f8c6d9d4065968": [
     [
       "status",
@@ -5987,6 +5968,8 @@
   "39adbae8d6cc5a6e": ["em ", ["duration"]],
   "ef8e07afd76da1f0": ["↻ ", ["duration"]],
   "cae675e4fe1f0bae": ["renova em ", ["duration"]],
+  "32f558587244cfc1": "acaba agora",
+  "43132c012590f9e0": ["acaba em cerca de ", ["duration"]],
   "5c9546c1890c92e4": "Configurações",
   "5fc39e81d8249875": "Ambientes",
   "3d57efc5e941cd4b": "Threads",
@@ -10994,11 +10977,12 @@
   "9291d0f6e8eeb956": "Biblioteca de Fotos",
   "bff221736dc3a885": "Escolher arquivos",
   "cfa7bb72203c70a8": "Adicionar anexo",
+  "c3f26cc5aa08f000": "Pull requests e threads",
   "a1959ad320a84f28": "Comandos",
   "3625049ca3119da9": "Skills",
   "f7ac5250636f5042": "Menções",
   "51b91978b22fe2c8": "Pesquisando arquivos…",
-  "0da821c9ea7d44c7": "Nenhum pull request correspondente.",
+  "d1bec9285da72cb4": "Nenhum pull request ou thread correspondente.",
   "4be158f9c86c2b99": "Nenhuma menção correspondente.",
   "9202658afc17a39b": "Nenhuma skill encontrada.",
   "4381c94345c4140e": "Nenhum comando correspondente.",
@@ -12176,10 +12160,14 @@
   "eaea9892f463184a": "Aprovação",
   "6e1d559a3856612e": "Resposta",
   "9c1bd163f5d267d7": "Pedido",
+  "a64bf8a49e0b84ca": "Trabalhando",
+  "9f51827352b625c7": "Monitorando",
   "f2c2d92538d121a6": "Falhou",
   "9a8534c8e2ca9b28": "Limitada",
+  "0f70597e6d37f416": "Mesclada",
   "52faf41995975ee3": "Pronta",
   "ceaaa8a697aee9fd": "Meta",
+  "9842880493c5d4b3": "Aguardando",
   "768276567a03861e": "Concluir",
   "52bae2226f9ab016": "Excluir",
   "b4ed06cfd051c3f4": "Despertar thread",
@@ -12233,8 +12221,6 @@
   "6ca37631ec036fbf": "Abre o rascunho no editor de nova tarefa. Deslize para a esquerda para descartar.",
   "2e185af8a72e4ed3": "Envia quando o ambiente se reconectar. Abre a tarefa para edição. Deslize para a esquerda para excluir.",
   "9391c14f43d2300f": "Aguardando sincronização",
-  "9842880493c5d4b3": "Aguardando",
-  "a64bf8a49e0b84ca": "Trabalhando",
   "9b51a3499fc09585": "Personalizado…",
   "44cce1ae2a0c6181": "Organizar threads…",
   "08a29ac62ed7b44d": "Desafixar",
@@ -12627,6 +12613,7 @@
   "3511278d5dd9baa7": "acima do ritmo",
   "0917c826a5fdee5a": "no ritmo",
   "6cd96f5df77bdddd": "abaixo do ritmo",
+  "1cd09074fa10583c": "Uso indisponível para esta conexão de API",
   "00820760aab71c06": "Redefinição aplicada. Suas janelas foram zeradas.",
   "4a026afae5f2ff86": "Nada para redefinir no momento.",
   "31f9b9adac633168": "Nenhum crédito de redefinição restante.",
@@ -13411,5 +13398,22 @@
   "729aee320c60dae6": "Ocultar todas",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Chamadas de ferramentas no chat",
-  "8d545d54c0a9e950": "Oculta os comandos, edições e pesquisas que os agentes executam. \"Ocultar bem-sucedidas\" mantém as falhas. Zen mostra só as respostas finais. Aprovações, perguntas e erros sempre aparecem."
+  "8d545d54c0a9e950": "Oculta os comandos, edições e pesquisas que os agentes executam. \"Ocultar bem-sucedidas\" mantém as falhas. Zen mostra só as respostas finais. Aprovações, perguntas e erros sempre aparecem.",
+  "37217296b2d03faf": "Mover para projeto…",
+  "3b89afbe41e33667": "Caminho da pasta",
+  "a2b6a9bf7a33afb7": "Alterar pasta do projeto",
+  "e7bd97e7e42f893c": "Escolher uma pasta de trabalho",
+  "39db243430e8a76e": "Usar pasta",
+  "4cf9f622f256004d": "Pasta de trabalho ausente",
+  "16b4c53c12aac779": "Escolher pasta",
+  "73ec94623d406aa9": "Continuar sem projeto",
+  "82bae19370780d87": "Verificar novamente",
+  "498701a5b08b60f0": "Mover conversa para projeto",
+  "fcd156036dc2d6e9": "Não foi possível alterar o espaço de trabalho.",
+  "6984eaf8ef935d1e": "Mover conversa",
+  "0ee67c40e79362f8": "Pasta de trabalho ausente",
+  "2df76011417604dd": "Esta conversa continuará em uma pasta vazia. O histórico permanece aqui.",
+  "9ed416604a3e6a5f": "O histórico da conversa é mantido. Os arquivos ficam na pasta atual.",
+  "6837963e9a802a65": "Pasta atual",
+  "730db67b8fa5c1ac": [["label"], " · indisponível"]
 }

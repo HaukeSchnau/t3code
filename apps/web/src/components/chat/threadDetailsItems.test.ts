@@ -1,9 +1,12 @@
+import { mFallback, type Msg } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  legacyThreadDetailsOrder,
   moveThreadDetailsBlock,
   resolveThreadDetailsOrder,
   resolveThreadDetailsVisibility,
+  shouldShowComposerWorkspace,
   setThreadDetailsItem,
   THREAD_DETAILS_ITEMS,
 } from "./threadDetailsItems";
@@ -13,11 +16,16 @@ const servers = THREAD_DETAILS_ITEMS.find((item) => item.id === "servers")!;
 
 describe("thread details items", () => {
   it.each([
-    { legacy: false, items: {}, usage: false, context: false },
+    { legacy: false, items: {}, usage: true, context: true },
     { legacy: true, items: {}, usage: true, context: true },
     { legacy: true, items: { usage: false }, usage: false, context: true },
-    { legacy: false, items: { usage: true, retired: false }, usage: true, context: false },
-  ])("resolves Usage and Context from overrides and the retired Labs flag: %o", (row) => {
+    {
+      legacy: false,
+      items: { usage: true, context: false, retired: false },
+      usage: true,
+      context: false,
+    },
+  ])("shows Usage and Context by default and preserves explicit choices: %o", (row) => {
     const visibility = resolveThreadDetailsVisibility({
       threadDetailsItems: row.items,
       threadDetailsUsageEnabled: row.legacy,
@@ -44,15 +52,15 @@ describe("thread details items", () => {
     ).toEqual([
       "relationships",
       "tasks",
-      "usage",
-      "context",
-      "machineLoad",
       "environment",
       "openIn",
-      "scripts",
       "branch",
       "git",
       "repositories",
+      "scripts",
+      "usage",
+      "context",
+      "machineLoad",
       "servers",
       "automations",
     ]);
@@ -66,7 +74,7 @@ describe("thread details items", () => {
       moveThreadDetailsBlock(
         resolveThreadDetailsOrder({ threadDetailsOrder: moved }),
         "usage",
-        "tasks",
+        "scripts",
       ),
     ).toEqual([]);
     expect(moveThreadDetailsBlock(order, "environment", "openIn").slice(0, 2)).toEqual([
@@ -74,4 +82,41 @@ describe("thread details items", () => {
       "environment",
     ]);
   });
+
+  it("carries the card order saved under the old local key into the block order", () => {
+    const english = (message: string | Msg) => mFallback(message);
+    expect(
+      legacyThreadDetailsOrder(["Lineage", "Servers", "Automations", "Side chats"], english)?.slice(
+        -4,
+      ),
+    ).toEqual(["relationships", "servers", "automations", "tasks"]);
+    const german = (message: string | Msg) =>
+      mFallback(message) === "Automations" ? "Automationen" : mFallback(message);
+    expect(legacyThreadDetailsOrder(["Automationen", "Servers"], german)?.slice(-4)).toEqual([
+      "automations",
+      "servers",
+      "relationships",
+      "tasks",
+    ]);
+    expect(
+      legacyThreadDetailsOrder(["Servers", "Automations", "Lineage", "Side chats"], english),
+    ).toEqual([]);
+    expect(legacyThreadDetailsOrder(["Retired", 3], english)).toBeNull();
+    expect(legacyThreadDetailsOrder({ Servers: 1 }, english)).toBeNull();
+  });
+});
+
+it.each([
+  { started: false, embedded: false, items: {}, show: true },
+  { started: true, embedded: false, items: {}, show: false },
+  { started: true, embedded: true, items: {}, show: true },
+  { started: true, embedded: false, items: { branch: false }, show: true },
+  { started: true, embedded: false, items: { environment: false }, show: true },
+  { started: true, embedded: false, items: { branch: false, environment: false }, show: true },
+])("keeps workspace actions reachable: %o", ({ started, embedded, items, show }) => {
+  const visibility = resolveThreadDetailsVisibility({
+    threadDetailsItems: items,
+    threadDetailsUsageEnabled: false,
+  });
+  expect(shouldShowComposerWorkspace({ isServerThread: started, embedded, visibility })).toBe(show);
 });

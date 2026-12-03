@@ -4,6 +4,7 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { Chip } from "../../components/ui/Chip";
 import { ListFilterMenu } from "../layout/workspace/ListFilterMenu";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
+import { THREAD_LIST_V2_SIDEBAR_ROW_STYLE } from "../threads/thread-list-v2-row-appearance";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useEnvironmentModeMenu } from "../connection/environmentModes";
 import type {
@@ -37,7 +38,16 @@ export function ThreadListFilters(props: {
       horizontal
       showsHorizontalScrollIndicator={false}
       style={{ marginHorizontal: -props.gutter, overflow: "visible" }}
-      contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 2, paddingBottom: 10, gap: 8 }}
+      // Same inset as the rows below: phone rows use `px-5`, sidebar rows the card padding.
+      contentContainerClassName={props.gutter ? undefined : "px-5"}
+      contentContainerStyle={{
+        ...(props.gutter
+          ? { paddingHorizontal: props.gutter + THREAD_LIST_V2_SIDEBAR_ROW_STYLE.paddingHorizontal }
+          : {}),
+        paddingTop: 16,
+        paddingBottom: 10,
+        gap: 8,
+      }}
     >
       {props.worlds?.map((world) => (
         <Pressable

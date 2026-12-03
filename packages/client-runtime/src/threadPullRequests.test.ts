@@ -540,21 +540,34 @@ describe("threadSearchPullRequests", () => {
     }
   });
 
-  it("finds a pasted PR link while a comment link to that PR stays linked", () => {
-    const pullRequests = threadSearchPullRequests({
-      branchPullRequest,
-      pullRequests: [
-        link(42, { url: "https://github.com/pingdotgg/t3code/pull/42#issuecomment-42" }),
-      ],
-    });
-    expect(
-      scoreThreadSearch(
-        foldSearchQuery("https://github.com/pingdotgg/t3code/pull/42/files"),
-        { title: "Unrelated", activityAt: null, pullRequests },
-        0,
-      ),
-    ).not.toBeNull();
-  });
+  it.each(["#issuecomment-42", "/files#r123"])(
+    "keeps the branch PR search title and references when linked through %s",
+    (suffix) => {
+      const url = `${branchPullRequest.url}${suffix}`;
+      const pullRequests = threadSearchPullRequests({
+        branchPullRequest,
+        pullRequests: [link(42, { url, snapshot: snapshot({ title: "Fix auth" }) })],
+      });
+      const subject = { title: "Unrelated", activityAt: null, pullRequests };
+      expect(scoreThreadSearch(foldSearchQuery("#42"), subject, 0)?.explain?.()?.text).toBe(
+        "#42 Fix auth",
+      );
+      expect(pullRequests).toEqual([
+        {
+          number: 42,
+          title: "Fix auth",
+          references: ["pingdotgg/t3code#42", url, branchPullRequest.url],
+        },
+      ]);
+      expect(
+        scoreThreadSearch(
+          foldSearchQuery(`${branchPullRequest.url}/files`),
+          subject,
+          0,
+        )?.explain?.()?.field,
+      ).toBe("reference");
+    },
+  );
 });
 
 describe("threadPullRequestSearchTerms", () => {
@@ -586,6 +599,26 @@ it("searches the legacy projection when old environments decode to an empty link
   expect(
     threadPullRequestSearchTerms({ pullRequests: [link(34)], linkedPullRequest }),
   ).not.toContain("#12");
+});
+
+it("limits preview rows without changing chain order, depth, or stack counts", () => {
+  const layers = Array.from({ length: 1125 }, (_, index) =>
+    link(index + 1, { linkedAt: "2026-01-01T00:00:00Z" }),
+  );
+  const chains = [
+    { kind: "derived" as const, layers, depths: layers.map((_, index) => index) },
+    {
+      kind: "derived" as const,
+      layers: [link(2000, { linkedAt: "2026-01-02T00:00:00Z" })],
+      depths: [0],
+    },
+  ];
+  const full = pullRequestListLines(chains);
+  expect(full).toHaveLength(1126);
+  expect(full[0]!.link.number).toBe(2000);
+  expect(pullRequestListLines(chains, 5)).toEqual(full.slice(0, 5));
+  expect(pullRequestListLines(chains, 5)[1]!.stack?.size).toBe(1125);
+  expect(pullRequestListLines(chains, 0)).toEqual([]);
 });
 
 describe("pullRequestListLines and derived caching", () => {

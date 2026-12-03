@@ -1,11 +1,13 @@
 import { useState } from "react";
 import type { SnapShotSource } from "@t3tools/contracts";
+import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render } from "../../../test/render";
 import { ExpandedImageDialog } from "./ExpandedImageDialog";
+import { useChatShortcuts } from "./useChatShortcuts";
 
 const PIXEL =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
@@ -20,8 +22,32 @@ const snapShotSource: SnapShotSource = {
 const D2_SVG =
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1174 920"><rect width="1174" height="920"/></svg>';
 
-function ImagePreviewOpener() {
+const escapeStopsThread = compileResolvedKeybindingsConfig([
+  { key: "escape", command: "thread.stop" },
+]);
+
+function ImagePreviewOpener({ onStop }: { onStop?: () => void }) {
   const [open, setOpen] = useState(false);
+  useChatShortcuts({
+    enabled: onStop !== undefined,
+    keybindings: escapeStopsThread,
+    scriptKeybindings: [],
+    getShortcutContext: () => ({
+      terminalFocus: false,
+      terminalOpen: false,
+      previewFocus: false,
+      previewOpen: false,
+      isWeb: true,
+      isDesktop: false,
+      modelPickerOpen: false,
+    }),
+    threadFindActive: false,
+    composerRef: { current: null },
+    branchToolbarRef: { current: null },
+    closeThreadFind: () => {},
+    commands: { "thread.stop": () => onStop?.() },
+    fallback: () => undefined,
+  });
   return (
     <>
       <button type="button" onClick={() => setOpen(true)}>
@@ -38,6 +64,22 @@ function ImagePreviewOpener() {
 }
 
 describe("ExpandedImageDialog", () => {
+  it("closes the preview before Escape can stop the thread", async () => {
+    const onStop = vi.fn();
+    await using screen = await render(<ImagePreviewOpener onStop={onStop} />, { router: false });
+    const opener = screen.getByRole("button", { name: "Open preview" });
+
+    await userEvent.click(opener);
+    await expect.element(page.getByRole("button", { name: "Close image preview" })).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+
+    expect(onStop).not.toHaveBeenCalled();
+    await expect.element(opener).toHaveFocus();
+
+    await userEvent.keyboard("{Escape}");
+    expect(onStop).toHaveBeenCalledOnce();
+  });
+
   it.each([
     { opener: "mouse", focusVisible: false },
     { opener: "keyboard", focusVisible: true },
@@ -135,6 +177,12 @@ describe("ExpandedImageDialog", () => {
     const viewport = viewportLocator.element() as HTMLElement;
     const image = screen.getByRole("img", { name: "large.png" }).element() as HTMLElement;
     await vi.waitFor(() => expect(image.style.width).not.toBe(""));
+    await vi.waitFor(() => {
+      const dialog = image.closest('[role="dialog"]')!;
+      expect(dialog.getAnimations().some((animation) => animation.playState === "running")).toBe(
+        false,
+      );
+    });
     const fitWidth = image.getBoundingClientRect().width;
     const wheels: { ctrlKey: boolean; canceled: boolean }[] = [];
     const recordWheel = (event: WheelEvent) =>
@@ -216,15 +264,21 @@ describe("ExpandedImageDialog", () => {
     await expect.element(image).toBeVisible();
     const rects = () =>
       [image, caption].map((locator) => locator.element().getBoundingClientRect().toJSON());
+    // The redesign's dialog scales in; measure once it has settled.
+    await Promise.all(document.getAnimations().map((animation) => animation.finished));
     const before = rects();
 
     await userEvent.click(screen.getByRole("button", { name: "Draw on image" }));
     await expect.element(screen.getByRole("button", { name: "Done" })).toHaveFocus();
-    expect(rects()).toEqual(before);
+    expect(image.element().getBoundingClientRect().toJSON()).toEqual(before[0]);
+    // The drawing tools take the toolbar's place: one toolbar, Back stays.
+    await expect.element(caption).not.toBeInTheDocument();
     await expect
       .element(screen.getByRole("button", { name: "Draw on image" }))
-      .toHaveAttribute("aria-pressed", "true");
-    await expect.element(screen.getByRole("button", { name: "Next media" })).toBeEnabled();
+      .not.toBeInTheDocument();
+    expect(document.querySelectorAll("[role=toolbar]")).toHaveLength(1);
+    // The redesign moves between media with its thumbnail strip.
+    await expect.element(screen.getByRole("option", { name: "other.png (2/2)" })).toBeEnabled();
 
     // The close button cancels the drawing and keeps the preview open.
     await userEvent.click(screen.getByRole("button", { name: "Cancel drawing" }));
@@ -289,6 +343,7 @@ describe("ExpandedImageDialog", () => {
     await userEvent.keyboard("{Enter}");
     await vi.waitFor(() => expect(save).toHaveBeenCalledOnce());
     await expect.element(done).not.toBeInTheDocument();
+    await expect.element(page.getByRole("button", { name: "Draw on image" })).toHaveFocus();
   });
 
   it.each([
@@ -333,7 +388,8 @@ describe("ExpandedImageDialog", () => {
         buttons: type === "mouseReleased" ? 0 : 1,
         clickCount: 1,
       });
-    const next = screen.getByRole("button", { name: "Next media" });
+    // The redesign moves between media with its thumbnail strip.
+    const next = screen.getByRole("option", { name: "other.png (2/2)" });
     let pointerId = -1;
     svg.addEventListener(
       "gotpointercapture",

@@ -39,6 +39,9 @@ export function parseDelimitedPreview(
   let quoted = false;
   let truncated = false;
   let rowStart = stripBom && text.charCodeAt(0) === 0xfeff ? 1 : 0;
+  // At the start of a file, skip blank lines so the first nonempty record is the header.
+  // Worker pages pass stripBom: false and can start on an interior blank record.
+  while (stripBom && (text[rowStart] === "\r" || text[rowStart] === "\n")) rowStart++;
   const endCell = () => {
     if (cell.length > maxCellLength) {
       let end = maxCellLength;
@@ -97,6 +100,7 @@ export function createCsvPreviewDetector({ stripBom = true } = {}) {
   let dataRecords = 0;
   let hasContent = false;
   let quote: "plain" | "quoted" | "closed" = "plain";
+  let quotedRecordStart = false;
   let fieldStart = true;
   let afterCr = false;
   let first = true;
@@ -142,6 +146,11 @@ export function createCsvPreviewDetector({ stripBom = true } = {}) {
             continue;
           }
           quote = "plain";
+          // A record's first field is quoted under either delimiter, so what follows its close decides.
+          if (quotedRecordStart) {
+            quotedRecordStart = false;
+            if (char === "," || char === ";") return char;
+          }
         }
         if (char === "\n" || char === "\r") {
           const delimiter = endRecord();
@@ -150,9 +159,12 @@ export function createCsvPreviewDetector({ stripBom = true } = {}) {
           fieldStart = true;
           continue;
         }
+        const recordStart = !hasContent;
         hasContent = true;
-        if (char === '"' && fieldStart) quote = "quoted";
-        else if (char === ",") commas++;
+        if (char === '"' && fieldStart) {
+          quote = "quoted";
+          quotedRecordStart = recordStart;
+        } else if (char === ",") commas++;
         else if (char === ";") semicolons++;
         fieldStart = char === "," || char === ";";
       }
@@ -168,4 +180,37 @@ export function createCsvPreviewDetector({ stripBom = true } = {}) {
       return headerCommas === 0 && semicolons <= headerSemicolons ? ";" : ",";
     },
   };
+}
+
+export type DelimitedColumnKind = "number" | "date" | "text";
+
+const NUMERIC_CELL = /^[-+]?[$€£¥]?(?:\d{1,3}(?:,\d{3})+|\d+)?(?:\.\d+)?%?$/;
+const DATE_CELL =
+  /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
+
+function delimitedCellKind(cell: string): DelimitedColumnKind {
+  if (/\d/.test(cell) && NUMERIC_CELL.test(cell)) return "number";
+  return DATE_CELL.test(cell) ? "date" : "text";
+}
+
+/**
+ * Classifies each column from its body cells (the header row excluded) so the
+ * table can set numbers and dates in mono and right-align numbers. Blank cells
+ * do not count, and a column with no filled cells stays text.
+ */
+export function delimitedColumnKinds(
+  bodyRows: ReadonlyArray<ReadonlyArray<string>>,
+  columnCount: number,
+): DelimitedColumnKind[] {
+  return Array.from({ length: columnCount }, (_, columnIndex) => {
+    let kind: DelimitedColumnKind | null = null;
+    for (const row of bodyRows) {
+      const cell = row[columnIndex]?.trim() ?? "";
+      if (cell === "") continue;
+      const cellKind = delimitedCellKind(cell);
+      if (cellKind === "text" || (kind !== null && kind !== cellKind)) return "text";
+      kind = cellKind;
+    }
+    return kind ?? "text";
+  });
 }

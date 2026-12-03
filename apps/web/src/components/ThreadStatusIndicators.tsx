@@ -28,17 +28,19 @@ import { useProject } from "../state/entities";
 import {
   isThreadPullRequestDismissed,
   pullRequestListLines,
+  type PullRequestListLine,
   resolveThreadCurrentPullRequestLink,
   resolveThreadPullRequestChains,
   type ThreadPullRequestBadge,
 } from "@t3tools/client-runtime/thread-pull-requests";
 import { useRender } from "@base-ui/react/use-render";
 import {
-  type ComponentType,
-  type ReactNode,
   type AnimationEvent,
+  type ComponentType,
   type MouseEvent,
+  type PointerEvent,
   type ReactElement,
+  type ReactNode,
 } from "react";
 import { cn } from "../lib/utils";
 import { Button } from "./ui/button";
@@ -227,7 +229,11 @@ export interface ThreadPullRequestBadgePresentation {
   readonly toneClassName: string;
   readonly label: string;
   readonly text: string | number;
+  /** Links folded into the badge beyond the one it names: stack layers or unrelated links. */
+  readonly more: number;
 }
+
+export type ThreadPullRequestBadgeAppearance = "glyph" | "number";
 
 type PullRequestBadgeState = ThreadPullRequestBadge["state"];
 
@@ -460,6 +466,7 @@ function resolveThreadPullRequestBadgePresentation(
         resolve,
       ),
       text: badge.layers,
+      more: badge.layers - 1,
     };
   }
   if (number === undefined || url === undefined) return null;
@@ -483,6 +490,7 @@ function resolveThreadPullRequestBadgePresentation(
       toneClassName: aggregate.toneClassName,
       label: moreLinkedBadgeLabel(badge.state, tooltip, badge.others, resolve),
       text: `+${badge.others + 1}`,
+      more: badge.others,
     };
   }
   return {
@@ -490,6 +498,7 @@ function resolveThreadPullRequestBadgePresentation(
     toneClassName: status?.colorClass ?? "text-muted-foreground",
     label: tooltip,
     text: number,
+    more: 0,
   };
 }
 
@@ -504,6 +513,9 @@ export function ThreadPullRequestBadgeControl({
   status,
   onOpenList,
   onOpenPullRequest,
+  onPress,
+  onPressPullRequest,
+  appearance = "glyph",
   side,
 }: {
   render: ReactElement<{ render?: useRender.RenderProp }>;
@@ -516,6 +528,9 @@ export function ThreadPullRequestBadgeControl({
   status: PrStatusIndicator | null;
   onOpenList: () => void;
   onOpenPullRequest: (event: MouseEvent<HTMLElement>, url?: string) => void;
+  onPress: (event: PointerEvent<HTMLElement>, opensList: boolean) => void;
+  onPressPullRequest: (event: PointerEvent<HTMLElement>, url: string) => void;
+  appearance?: ThreadPullRequestBadgeAppearance;
   side?: ThreadLinkBadgeSide | undefined;
 }) {
   const m = useMessages();
@@ -524,6 +539,7 @@ export function ThreadPullRequestBadgeControl({
   return (
     <PullRequestBadge
       render={render}
+      appearance={appearance}
       presentation={presentation}
       opensList={badge !== null && (badge.kind === "stack" || badge.others > 0)}
       url={url}
@@ -534,6 +550,8 @@ export function ThreadPullRequestBadgeControl({
       pullRequests={pullRequests}
       onOpenList={onOpenList}
       onOpenPullRequest={onOpenPullRequest}
+      onPress={onPress}
+      onPressPullRequest={onPressPullRequest}
       side={side}
     />
   );
@@ -541,6 +559,7 @@ export function ThreadPullRequestBadgeControl({
 
 function PullRequestBadge({
   render,
+  appearance,
   presentation,
   opensList,
   url,
@@ -551,9 +570,12 @@ function PullRequestBadge({
   pullRequests,
   onOpenList,
   onOpenPullRequest,
+  onPress,
+  onPressPullRequest,
   side,
 }: {
   render: ReactElement<{ render?: useRender.RenderProp }>;
+  appearance: ThreadPullRequestBadgeAppearance;
   presentation: NonNullable<ReturnType<typeof resolveThreadPullRequestBadgePresentation>>;
   opensList: boolean;
   url: string | undefined;
@@ -564,6 +586,8 @@ function PullRequestBadge({
   pullRequests: ReadonlyArray<ThreadPullRequestLink>;
   onOpenList: () => void;
   onOpenPullRequest: (event: MouseEvent<HTMLElement>, url?: string) => void;
+  onPress: (event: PointerEvent<HTMLElement>, opensList: boolean) => void;
+  onPressPullRequest: (event: PointerEvent<HTMLElement>, url: string) => void;
   side: ThreadLinkBadgeSide | undefined;
 }) {
   const onClick = opensList
@@ -576,14 +600,17 @@ function PullRequestBadge({
   const element = opensList ? (
     <button type="button" />
   ) : (
-    <a href={url} target="_blank" rel="noopener noreferrer" />
+    <a href={url} target="_blank" rel="noopener noreferrer" draggable={false} />
   );
   const control = useRender({
     render,
     props: {
       render: element,
       "aria-label": presentation.label,
-      onPointerDown: (event: MouseEvent<HTMLElement>) => event.stopPropagation(),
+      onPointerDown: (event: PointerEvent<HTMLElement>) => {
+        event.stopPropagation();
+        onPress(event, opensList);
+      },
       onClick,
     },
   });
@@ -594,6 +621,14 @@ function PullRequestBadge({
       Icon={presentation.Icon}
       toneClassName={presentation.toneClassName}
       text={presentation.text}
+      appearance={appearance}
+      // The draft tone is dimmer here than main's draft gray, so a draft number keeps the label color.
+      textClassName={
+        appearance === "number" &&
+        presentation.toneClassName === PULL_REQUEST_STATE_PRESENTATION.draft.toneClassName
+          ? "text-secondary-label"
+          : undefined
+      }
       side={side}
     >
       {pullRequests.some((link) => link.source !== "stack-dismissed") ? (
@@ -602,6 +637,7 @@ function PullRequestBadge({
           projectId={projectId}
           pullRequests={pullRequests}
           onOpenPullRequest={onOpenPullRequest}
+          onPressPullRequest={onPressPullRequest}
           onShowAll={onOpenList}
         />
       ) : number !== undefined && url !== undefined ? (
@@ -612,6 +648,7 @@ function PullRequestBadge({
             title={status?.tooltipTitle ?? presentation.label}
             presentation={presentation}
             onOpenPullRequest={onOpenPullRequest}
+            onPressPullRequest={onPressPullRequest}
           />
         </ul>
       ) : null}
@@ -626,6 +663,8 @@ export function ThreadLinkBadge({
   Icon,
   toneClassName,
   text,
+  appearance = "glyph",
+  textClassName,
   side = "top",
   children,
 }: {
@@ -633,6 +672,8 @@ export function ThreadLinkBadge({
   Icon: ComponentType<{ className?: string; "aria-hidden"?: boolean }>;
   toneClassName: string;
   text: string | number;
+  appearance?: ThreadPullRequestBadgeAppearance | undefined;
+  textClassName?: string | undefined;
   side?: ThreadLinkBadgeSide | undefined;
   children: ReactNode;
 }) {
@@ -643,7 +684,7 @@ export function ThreadLinkBadge({
       side={side}
       {...(side === "right" ? { align: "start" as const } : {})}
       sideOffset={0}
-      variant="glass"
+      variant="popover"
       className="w-80 max-w-[calc(100vw-2rem)] text-left whitespace-normal"
       label={
         <div className="-mx-1 max-h-[calc(var(--available-height)-0.5rem-2px)] overflow-y-auto overscroll-contain">
@@ -651,9 +692,15 @@ export function ThreadLinkBadge({
         </div>
       }
     >
-      <span className={cn("contents font-normal text-xs tabular-nums", toneClassName)}>
+      <span
+        className={cn(
+          "contents tabular-nums",
+          appearance === "number" ? "text-meta" : "font-normal text-xs",
+          toneClassName,
+        )}
+      >
         <Icon aria-hidden className="size-3 shrink-0" />
-        <span className="max-w-16 truncate">{text}</span>
+        <span className={cn("max-w-16 truncate", textClassName)}>{text}</span>
       </span>
     </SharedTooltipTrigger>
   );
@@ -704,47 +751,132 @@ export function ThreadPullRequestsMiniList({
   projectId,
   pullRequests,
   onOpenPullRequest,
+  onPressPullRequest,
   onShowAll,
 }: {
   environmentId: EnvironmentId;
   projectId: ProjectId | null;
   pullRequests: ReadonlyArray<ThreadPullRequestLink>;
   onOpenPullRequest?: (event: MouseEvent<HTMLAnchorElement>, url: string) => void;
+  onPressPullRequest?: (event: PointerEvent<HTMLElement>, url: string) => void;
   onShowAll?: (() => void) | undefined;
 }) {
-  const lines = pullRequestListLines(resolveThreadPullRequestChains(pullRequests));
-  if (lines.length === 0) return null;
+  const gt = useGT();
+  const { shown, hiddenCount } = previewChains(
+    pullRequestListLines(resolveThreadPullRequestChains(pullRequests)),
+  );
+  if (shown.length === 0) return null;
+  const firstUrl = shown[0]!.lines[0]!.link.url;
+  const term = changeRequestTermKind(
+    sourceControlClients.findByChangeRequestUrl(firstUrl)?.changeRequest ??
+      sourceControlClients.get(undefined).changeRequest,
+  );
+  // Interactive rows carry their own hover padding; the header and the note line up with them.
+  const inset = onOpenPullRequest ? "px-1" : undefined;
+  const row = (line: PullRequestListLine) => (
+    <LinkedPullRequestMiniListItem
+      key={`${line.link.host}/${line.link.repository}#${line.link.number}`}
+      environmentId={environmentId}
+      projectId={projectId}
+      line={line}
+      onOpenPullRequest={onOpenPullRequest}
+      onPressPullRequest={onPressPullRequest}
+    />
+  );
   return (
     <>
-      <ul className="flex flex-col gap-1">
-        {lines.slice(0, LINKED_ITEMS_PREVIEW_LIMIT).map((line) => (
-          <LinkedPullRequestMiniListItem
-            key={`${line.link.host}/${line.link.repository}#${line.link.number}`}
-            environmentId={environmentId}
-            projectId={projectId}
-            line={line}
-            onOpenPullRequest={onOpenPullRequest}
-          />
-        ))}
+      <ul className={cn("flex flex-col", onOpenPullRequest ? "gap-1" : "gap-1.5")}>
+        {shown.map(({ group, lines }) =>
+          group.length < 2 ? (
+            lines.map(row)
+          ) : (
+            // The pull requests page's opened-stack frame; padding cancels the margin, keeping one edge.
+            <li
+              key={group[0]!.chainKey}
+              className={cn(
+                "rounded-md bg-foreground/[0.015] outline outline-border/60",
+                onOpenPullRequest ? "py-0.5" : "-mx-1.5 px-1.5 py-1",
+              )}
+            >
+              <div className={cn("flex min-w-0 items-center gap-2 text-muted-foreground", inset)}>
+                <PullRequestGlyph.stack aria-hidden className="size-3 shrink-0" />
+                <span className="shrink-0 text-foreground">
+                  <T context="noun, a stack of pull requests">Stack</T>
+                </span>
+                <span className="min-w-0 truncate">
+                  {gt`${plural(
+                    { count: group.length },
+                    {
+                      one: part`${{ count: group.length }} ${select(
+                        { term },
+                        {
+                          mr: "merge request",
+                          cr: "change request",
+                          other: "pull request",
+                        },
+                      )}`,
+                      other: part`${{ count: group.length }} ${select(
+                        { term },
+                        {
+                          mr: "merge requests",
+                          cr: "change requests",
+                          other: "pull requests",
+                        },
+                      )}`,
+                    },
+                  )}`}
+                </span>
+              </div>
+              <ul
+                className={cn("flex flex-col", onOpenPullRequest ? "mt-1 gap-1" : "mt-1.5 gap-1.5")}
+              >
+                {lines.map(row)}
+              </ul>
+            </li>
+          ),
+        )}
       </ul>
-      <LinkedItemsOverflow
-        hidden={lines.length - LINKED_ITEMS_PREVIEW_LIMIT}
-        onShowAll={onShowAll}
-      />
+      <LinkedItemsOverflow hidden={hiddenCount} onShowAll={onShowAll} />
     </>
   );
 }
 
+/** The first lines of the chains, any chain with an open layer first, each kept in order. */
+function previewChains(lines: ReadonlyArray<PullRequestListLine>) {
+  const groups: Array<Array<PullRequestListLine>> = [];
+  for (const line of lines) {
+    const last = groups.at(-1);
+    if (last !== undefined && last[0]!.chainKey === line.chainKey) last.push(line);
+    else groups.push([line]);
+  }
+  const isOpen = (line: PullRequestListLine) =>
+    line.link.snapshot === null || line.link.snapshot.state === "open";
+  const shown: Array<{ group: Array<PullRequestListLine>; lines: Array<PullRequestListLine> }> = [];
+  let budget = LINKED_ITEMS_PREVIEW_LIMIT;
+  for (const group of groups.toSorted(
+    (left, right) => Number(right.some(isOpen)) - Number(left.some(isOpen)),
+  )) {
+    if (budget <= 0) break;
+    shown.push({ group, lines: group.slice(0, budget) });
+    budget -= group.length;
+  }
+  return { shown, hiddenCount: lines.length - LINKED_ITEMS_PREVIEW_LIMIT };
+}
+
+/** One line of a thread's hover list: a pull request, or an issue with its own key. */
+/** A linked row reads the pull request's live status, so a merge shows before the link resyncs. */
 function LinkedPullRequestMiniListItem({
   environmentId,
   projectId,
   line,
   onOpenPullRequest,
+  onPressPullRequest,
 }: {
   environmentId: EnvironmentId;
   projectId: ProjectId | null;
-  line: ReturnType<typeof pullRequestListLines>[number];
+  line: PullRequestListLine;
   onOpenPullRequest: ((event: MouseEvent<HTMLAnchorElement>, url: string) => void) | undefined;
+  onPressPullRequest: ((event: PointerEvent<HTMLElement>, url: string) => void) | undefined;
 }) {
   const pr = useLinkedPullRequestStatus(environmentId, projectId, line.link)?.pr ?? null;
   return (
@@ -757,39 +889,31 @@ function LinkedPullRequestMiniListItem({
           ? null
           : resolvePullRequestState({ state: pr.state, isDraft: pr.isDraft ?? false })
       }
-      depth={line.depth}
       onOpenPullRequest={onOpenPullRequest}
-    >
-      {line.stack ? (
-        <span className="ml-auto shrink-0 pl-1 text-3xs">
-          {line.stack.kind === "native" ? (
-            <T context="a native stack of pull requests">stack</T>
-          ) : (
-            <T context="a chain of pull requests based on each other">chain</T>
-          )}{" "}
-          · {line.stack.size}
-        </span>
-      ) : null}
-    </ThreadPullRequestMiniListItem>
+      onPressPullRequest={onPressPullRequest}
+    />
   );
 }
 
-function ThreadPullRequestMiniListItem({
+export function ThreadPullRequestMiniListItem({
   number,
+  keyLabel,
+  ariaLabel,
   url,
   title,
   presentation,
-  depth = 0,
   onOpenPullRequest,
-  children,
+  onPressPullRequest,
 }: {
-  number: number;
+  number?: number;
+  /** In place of `#number`, for an issue whose tracker names it its own way. */
+  keyLabel?: string;
+  ariaLabel?: string;
   url: string;
   title: string;
   presentation: Pick<ThreadPullRequestBadgePresentation, "Icon" | "toneClassName"> | null;
-  depth?: number;
   onOpenPullRequest?: ((event: MouseEvent<HTMLAnchorElement>, url: string) => void) | undefined;
-  children?: ReactNode;
+  onPressPullRequest?: ((event: PointerEvent<HTMLElement>, url: string) => void) | undefined;
 }) {
   const Icon = presentation?.Icon ?? PullRequestGlyph.pullRequest;
   const content = (
@@ -798,20 +922,26 @@ function ThreadPullRequestMiniListItem({
         aria-hidden
         className={cn("size-3 shrink-0", presentation?.toneClassName ?? "stroke-muted-foreground")}
       />
-      <span className="shrink-0 font-mono tabular-nums">#{number}</span>
-      <span className="min-w-0 truncate text-foreground/75">{title}</span>
-      {children}
+      <span className="shrink-0 font-mono tabular-nums text-foreground">
+        {keyLabel ?? `#${number}`}
+      </span>
+      <span className="min-w-0 truncate text-muted-foreground">{title}</span>
     </>
   );
   return (
-    <li style={{ paddingLeft: `${Math.min(depth, 3) * 0.75}rem` }}>
+    <li>
       {onOpenPullRequest ? (
         <a
           href={url}
           target="_blank"
           rel="noopener noreferrer"
-          className="flex min-w-0 items-center gap-2 rounded-sm px-1 py-1 hover:bg-accent focus-visible:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
-          onPointerDown={(event) => event.stopPropagation()}
+          draggable={onPressPullRequest ? false : undefined}
+          aria-label={ariaLabel}
+          className="flex min-w-0 items-center gap-2 rounded-sm px-1 py-1 hover:surface-ghost-hover focus-visible:surface-ghost-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+          onPointerDown={(event) => {
+            event.stopPropagation();
+            onPressPullRequest?.(event, url);
+          }}
           onClick={(event) => onOpenPullRequest(event, url)}
         >
           {content}
@@ -920,7 +1050,7 @@ export function terminalStatusFromRunningIds(
   }
   return {
     label: resolve(msg("Terminal process running")),
-    colorClass: "text-teal-600 dark:text-teal-300/90",
+    colorClass: "text-success-foreground",
     pulse: true,
   };
 }
@@ -959,14 +1089,11 @@ export function ThreadTerminalStatusButton({
   return (
     <SharedTooltipTrigger
       render={
-        <button
-          type="button"
+        <Button
+          variant="ghost"
+          size="icon-micro"
           aria-label={label}
           data-testid={`sidebar-terminal-status-${threadRef.threadId}`}
-          className={cn(
-            "inline-flex shrink-0 cursor-pointer items-center justify-center rounded-sm outline-none hover:opacity-80 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-            status?.colorClass,
-          )}
           onPointerDown={(event) => event.stopPropagation()}
           onKeyDown={(event) => event.stopPropagation()}
           onClick={(event) => {
@@ -980,7 +1107,7 @@ export function ThreadTerminalStatusButton({
       label={label}
     >
       <TerminalIcon
-        className="size-3.5 motion-safe:animate-status-pulse"
+        className={cn("size-3.5 motion-safe:animate-status-pulse", status?.colorClass)}
         onAnimationStart={synchronizeTerminalPulse}
       />
     </SharedTooltipTrigger>
@@ -1057,7 +1184,7 @@ function ThreadStatusLabel({
         <span
           role="img"
           aria-label={label}
-          className={`inline-flex items-center gap-1 text-3xs ${status.colorClass}`}
+          className={`inline-flex items-center gap-1 text-micro ${status.colorClass}`}
         />
       }
       label={label}
@@ -1229,10 +1356,7 @@ export function ThreadRowTrailingStatus({ thread }: { thread: SidebarThreadSumma
           }
           label={threadEnvironmentLabel}
         >
-          <EnvironmentMachineIcon
-            kind={remoteMachine}
-            className="size-3 text-muted-foreground/60"
-          />
+          <EnvironmentMachineIcon kind={remoteMachine} className="size-3 text-dim-foreground" />
         </SharedTooltipTrigger>
       ) : null}
     </span>
@@ -1242,13 +1366,13 @@ export function ThreadRowTrailingStatus({ thread }: { thread: SidebarThreadSumma
 function settledPrHoverColorClass(state: ThreadPullRequestBadge["state"]): string {
   switch (state) {
     case "draft":
-      return "group-hover/sidebar-row:text-zinc-500 dark:group-hover/sidebar-row:text-zinc-400/80";
+      return "group-hover/sidebar-row:text-dim-foreground";
     case "open":
-      return "group-hover/sidebar-row:text-emerald-600 dark:group-hover/sidebar-row:text-emerald-300/90";
+      return "group-hover/sidebar-row:text-success-foreground";
     case "merged":
-      return "group-hover/sidebar-row:text-violet-600 dark:group-hover/sidebar-row:text-violet-300/90";
+      return "group-hover/sidebar-row:text-merged-foreground";
     case "closed":
-      return "group-hover/sidebar-row:text-red-600 dark:group-hover/sidebar-row:text-red-300/90";
+      return "group-hover/sidebar-row:text-error-foreground";
   }
 }
 
@@ -1314,15 +1438,23 @@ export function ThreadSearchPullRequestNumber({
     <span
       aria-label={presentation.label}
       className={cn(
-        "inline-flex shrink-0 items-center gap-0.5 text-xs tabular-nums",
+        "inline-flex shrink-0 items-center gap-0.5 text-meta tabular-nums",
         settled
           ? cn("text-secondary-label transition-colors", state && settledPrHoverColorClass(state))
           : presentation.toneClassName,
       )}
     >
-      {/* text-current opts out of the command palette's muted icon color. */}
-      <presentation.Icon aria-hidden className="size-3 shrink-0 text-current" />
-      <span>{presentation.text}</span>
+      {pr?.number !== undefined || stored?.number !== undefined ? (
+        <>
+          <span className="font-mono">#{pr?.number ?? stored?.number}</span>
+          {presentation.more > 0 ? <span className="opacity-60">+{presentation.more}</span> : null}
+        </>
+      ) : (
+        <>
+          <presentation.Icon aria-hidden className="size-3 shrink-0 text-current" />
+          <span>{presentation.text}</span>
+        </>
+      )}
     </span>
   );
 }

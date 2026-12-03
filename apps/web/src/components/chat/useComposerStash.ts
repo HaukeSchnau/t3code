@@ -1,5 +1,6 @@
 import { msg, plural, part } from "gt-react";
 import { m } from "~/i18n/messages";
+import { useLayoutPaneFocusedRef } from "../../layout/layoutPaneContext";
 import type { ChatComposerProps } from "./ChatComposer";
 import {
   type ComposerContextRecord,
@@ -77,7 +78,7 @@ import {
 import { BackgroundThreadContext, HiddenThreadContext } from "./backgroundThread";
 import { isInsideRestingComposerControlScope } from "./composerEventScope";
 import { isEditableFocused } from "../../lib/editableFocus";
-import { isSideChatShortcutTarget } from "./useChatShortcuts";
+import { isSideChatCommandTarget, isSideChatShortcutTarget } from "./useChatShortcuts";
 import { useStableCallback } from "../../hooks/useStableCallback";
 
 const OPEN_MODAL_DIALOG_SELECTOR =
@@ -184,6 +185,7 @@ export function useComposerStash(input: {
   const [isStashMenuOpen, setIsStashMenuOpen] = useState(false);
   // Each stash bumps the key; the badge replays its one-shot pulse animation per key.
   const [stashPulseKey, setStashPulseKey] = useState(0);
+  const paneFocusedRef = useLayoutPaneFocusedRef();
   const stashInFlightRef = useRef<Set<string>>(new Set());
 
   const stashQueue = usePromptStashStore((state) => state.entries);
@@ -227,6 +229,17 @@ export function useComposerStash(input: {
       return;
     }
     if (refuseRestoreDuringQuestion(menuEntry)) return;
+    // Taking the entry now would leave its images nowhere to land once they finish saving.
+    const savingImages = usePromptStashStore
+      .getState()
+      .entries.find((candidate) => candidate.id === menuEntry.id)?.pendingImageCount;
+    if (savingImages) {
+      toastManager.add({
+        type: "info",
+        title: m(msg("Restore this prompt once its images are saved.")),
+      });
+      return;
+    }
     setIsStashMenuOpen(false);
 
     // An expired upload restores as a needs-reattach row instead of a reference
@@ -448,9 +461,9 @@ export function useComposerStash(input: {
       // and no longer counted as preparing, and files restored above are already in it too.
       const attachmentDraft = getComposerDraft(composerDraftTarget) ?? { images: [], files: [] };
       const existingIds = new Set(attachmentDraft.images.map((image) => image.id));
-      // Filter on the draft store's dedupe key here. Counting a duplicate
-      // against capacity would burn a slot the store then refuses to fill,
-      // pushing a genuinely unique image into the overflow list for nothing.
+      // Filter on the draft store's dedupe key, against the draft and earlier stashed images
+      // alike. Counting a duplicate against capacity would burn a slot the store then refuses
+      // to fill, pushing a genuinely unique image into the overflow list for nothing.
       const existingDedupKeys = new Set(attachmentDraft.images.map(composerImageDedupKey));
       const capacity = remainingComposerAttachmentSlots(
         attachmentDraft.images.length +
@@ -458,10 +471,12 @@ export function useComposerStash(input: {
           countPreparingComposerImages(attachmentTargetKey),
         pendingThreadImportsRef.current.get(composerTargetKey(composerDraftTarget)) ?? 0,
       );
-      const pending = hydrateImagesFromPersisted(entry.attachments).filter(
-        (image) =>
-          !existingIds.has(image.id) && !existingDedupKeys.has(composerImageDedupKey(image)),
-      );
+      const pending = hydrateImagesFromPersisted(entry.attachments).filter((image) => {
+        const key = composerImageDedupKey(image);
+        if (existingIds.has(image.id) || existingDedupKeys.has(key)) return false;
+        existingDedupKeys.add(key);
+        return true;
+      });
       const skippedImages = pending.slice(capacity);
       const restoredImages = pending.slice(0, capacity);
       if (restoredImages.length > 0) {
@@ -858,9 +873,12 @@ export function useComposerStash(input: {
   }
 
   const embedded = use(BackgroundThreadContext);
+  const hiddenThread = use(HiddenThreadContext);
   // Read at event time, so the scope registers once per mounted composer instead of
   // re-registering (and reshuffling capture-scope priority) whenever a guard flips.
   const handleStashShortcut = useStableCallback((event: KeyboardEvent) => {
+    // An embedded side chat reads as a background thread; it takes keys pressed in its own pane.
+    if (!paneFocusedRef.current && !embedded) return false;
     // Always claim the shortcut so the browser save dialog never opens,
     // even when the composer is in a state that can't stash.
     event.preventDefault();
@@ -869,6 +887,7 @@ export function useComposerStash(input: {
     if (isCommandPaletteOpen() || isRevertingCheckpoint()) return;
     if (isContextMenuOpen() || document.querySelector(OPEN_MODAL_DIALOG_SELECTOR) !== null) return;
     if (!embedded && document.querySelector(OPEN_SHEET_SELECTOR) !== null) return;
+    if (embedded && !isSideChatCommandTarget(event.target)) return;
     if (
       event.target instanceof Element &&
       isEditableFocused(event.target) &&
@@ -887,7 +906,6 @@ export function useComposerStash(input: {
   });
   // Capture phase while the composer is mounted, so Mod+S never reaches the browser's save
   // dialog even when a focused widget (the model picker search) stops the key.
-  const hiddenThread = use(HiddenThreadContext);
   const readShortcutContext = useStableCallback(() => ({
     terminalOpen: Boolean(
       selectThreadTerminalUiState(
@@ -904,7 +922,7 @@ export function useComposerStash(input: {
       {
         capture: true,
         context: readShortcutContext,
-        // A side chat's composer takes the keys pressed in its pane or its popups; the main one takes the rest.
+        // A side chat's composer claims the keys pressed in its pane or its popups; the main one takes the rest.
         when: (event) => isSideChatShortcutTarget(event.target) === embedded,
       },
     );
@@ -915,6 +933,7 @@ export function useComposerStash(input: {
     isStashMenuOpen,
     setIsStashMenuOpen,
     stashPulseKey,
+    stashCurrentPromptStable,
     restoreStashEntryStable,
     deleteStashEntryStable,
     toggleStashMenuStable,

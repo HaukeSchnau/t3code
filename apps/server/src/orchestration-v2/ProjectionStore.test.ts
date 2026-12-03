@@ -7,6 +7,7 @@ import {
   CommandId,
   CheckpointId,
   ContextTransferId,
+  type ContextBreakdown,
   CheckpointRef,
   CheckpointScopeId,
   ContextHandoffId,
@@ -1439,10 +1440,63 @@ it.effect("command reads narrow records and prompts without compaction", () =>
       both,
     );
 
+    // Keep runs that still affect the queued ordinal, execution order, fresh context, or a named prompt.
+    const storedRuns = (yield* store.getThreadRecords(threadId, ["runs"])).runs;
+    const readPlanning = () =>
+      store.getThreadRecords(threadId, ["runs", "turnItems"], {
+        recentCommandRuns: {
+          keepRunIds: [],
+          keepMessageId: messageId(6),
+          omitOlderCompletedRuns: true,
+        },
+      });
+    assert.lengthOf((yield* readPlanning()).runs, 15);
+
+    const movedQueue = { ...storedRuns.find((run) => run.id === runId(2))!, ordinal: 16 };
+    const endedRun = {
+      ...storedRuns.find((run) => run.id === runId(15))!,
+      status: "interrupted" as const,
+      completedAt: at(15.5),
+    };
+    const changed = [
+      movedQueue,
+      endedRun,
+      { ...storedRuns.find((run) => run.id === runId(4))!, completedAt: at(17) },
+      { ...storedRuns.find((run) => run.id === runId(5))!, status: "failed" as const },
+      {
+        ...storedRuns.find((run) => run.id === runId(8))!,
+        startedAt: at(14.1),
+        completedAt: at(14.2),
+      },
+    ];
+    const updatePlanningFixtures = (runs: typeof storedRuns, suffix: string) =>
+      Effect.forEach(
+        runs,
+        (run) =>
+          store.apply({
+            id: EventId.make(`event:compacted:planning:${run.id}:${suffix}`),
+            type: "run.updated",
+            threadId,
+            occurredAt: created,
+            payload: run,
+          }),
+        { discard: true },
+      );
+    yield* updatePlanningFixtures([endedRun], "idle");
+    assert.lengthOf((yield* readPlanning()).runs, 15);
+    yield* updatePlanningFixtures(changed, "narrow");
+    assert.deepEqual(
+      (yield* readPlanning()).runs.map((run) => run.ordinal),
+      [1, 3, 4, 5, 6, 8, 13, 14, 15, 16],
+    );
+    yield* updatePlanningFixtures(
+      storedRuns.filter((run) => changed.some((entry) => entry.id === run.id)),
+      "restore",
+    );
+
     // A prompt that clients do not show cannot anchor a model switch. With the recent ones, and
     // run 4's, folded into async answers, the switch is measured from run 10, so its prompt is
     // read, with run 9's from the same batch.
-    const storedRuns = (yield* store.getThreadRecords(threadId, ["runs"])).runs;
     for (const ordinal of [4, 11, 12, 14, 15]) {
       yield* store.apply({
         id: EventId.make(`event:compacted:async-run-${ordinal}`),
@@ -1479,6 +1533,8 @@ it.effect("command reads narrow records and prompts without compaction", () =>
       (yield* read()).turnItems,
       expected([2, 15], [2, 3, 4, 9, 10, 11, 12, 14, 15]).turnItems,
     );
+    yield* updatePlanningFixtures([movedQueue, endedRun], "hidden-prompt");
+    assert.lengthOf((yield* readPlanning()).runs, 15);
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -2437,6 +2493,51 @@ const threadWorktreePathsIncludeArchivedOnRequest = Effect.gen(function* () {
     occurredAt: now,
     payload: { ...deleted, deletedAt: now },
   });
+  const archivedDeleted = yield* create("thread:archived-deleted", {
+    worktreePath: null,
+    archived: true,
+  });
+  const addMessage = (
+    threadId: ThreadId,
+    id: string,
+    role: "user" | "assistant" | "system",
+    streaming = false,
+  ) =>
+    store.apply({
+      id: EventId.make(`event:${id}`),
+      type: "message.updated",
+      threadId,
+      occurredAt: now,
+      payload: {
+        id: MessageId.make(id),
+        threadId,
+        runId: null,
+        nodeId: null,
+        role,
+        text: id,
+        attachments: [],
+        streaming,
+        createdBy: "user",
+        creationSource: "web",
+        createdAt: now,
+        updatedAt: now,
+      },
+    });
+  const archivedId = ThreadId.make("thread:archived");
+  yield* addMessage(archivedId, "message:archived:user", "user");
+  yield* addMessage(archivedId, "message:archived:assistant", "assistant");
+  yield* addMessage(archivedId, "message:archived:system", "system");
+  yield* addMessage(archivedId, "message:archived:streaming", "assistant", true);
+  yield* addMessage(ThreadId.make("thread:active"), "message:active:user", "user");
+  yield* addMessage(archivedDeleted.id, "message:archived-deleted:user", "user");
+  yield* store.apply({
+    id: EventId.make("event:thread:archived-deleted:deleted"),
+    type: "thread.deleted",
+    threadId: archivedDeleted.id,
+    occurredAt: now,
+    payload: { ...archivedDeleted, deletedAt: now },
+  });
+  assert.deepEqual(yield* store.countArchivedThreadMessages(), new Map([[archivedId, 2]]));
 
   assert.deepEqual(yield* store.getThreadWorktreePaths(), [
     { threadId: ThreadId.make("thread:active"), worktreePath: "/worktrees/active" },
@@ -4412,7 +4513,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
     () => snapshotsReadDeletedThreadAsMissing,
   );
   it.effect(
-    "worktree path and title lookups skip deleted threads, and can include archived ones",
+    "worktree path, title, and archived message count lookups skip deleted threads",
     () => threadWorktreePathsIncludeArchivedOnRequest,
   );
 
@@ -4587,6 +4688,78 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
 
       const replaced = yield* projectionStore.getThreadProjection(threadId);
       assert.deepEqual(replaced.providerTurns[0]?.tokenUsage, replacementUsage);
+
+      const categories = [
+        { kind: "system_prompt", tokens: 3_000 },
+        { kind: "system_tools", tokens: 4_000 },
+        { kind: "messages", tokens: 11_000 },
+      ] as const;
+      const fresh = [
+        { kind: "system_prompt", tokens: 2_000 },
+        { kind: "messages", tokens: 21_000 },
+      ] as const;
+      const phases = [
+        { usedTokens: 18_000, breakdown: categories, expected: categories },
+        {
+          usedTokens: 20_000,
+          expected: [...categories.slice(0, 2), { kind: "messages", tokens: 13_000 }],
+        },
+        {
+          usedTokens: 19_000,
+          expected: [...categories.slice(0, 2), { kind: "messages", tokens: 12_000 }],
+        },
+        {
+          usedTokens: 24_000,
+          breakdown: fresh,
+          expected: [fresh[0], { kind: "messages", tokens: 22_000 }],
+        },
+        { usedTokens: 25_000, expected: [fresh[0], { kind: "messages", tokens: 23_000 }] },
+        { usedTokens: 4_000, breakdown: [], expected: [] },
+        { usedTokens: 6_000, expected: undefined },
+        {
+          usedTokens: 24_000,
+          breakdown: fresh,
+          expected: [fresh[0], { kind: "messages", tokens: 22_000 }],
+        },
+        { usedTokens: 1_000, expected: [] },
+      ] satisfies ReadonlyArray<{
+        usedTokens: number;
+        breakdown?: ContextBreakdown;
+        expected: ContextBreakdown | undefined;
+      }>;
+      for (const [index, phase] of phases.entries()) {
+        const turn = yield* projectionStore.carryProviderTurnContextUsage(threadId, {
+          ...providerTurn,
+          tokenUsage: {
+            usedTokens: phase.usedTokens,
+            ...("breakdown" in phase ? { breakdown: phase.breakdown } : {}),
+            updatedAt: `2026-08-29T12:01:0${index}.000Z`,
+          },
+        });
+        assert.deepEqual(turn.tokenUsage?.breakdown, phase.expected);
+        yield* projectionStore.apply({
+          id: EventId.make(`event:provider-usage-reload:phase-${index}`),
+          type: "provider-turn.updated",
+          threadId,
+          nodeId,
+          driver,
+          occurredAt: now,
+          payload: turn,
+        });
+        const reloaded = yield* projectionStore.getThreadRecords(threadId, ["providerTurns"], {
+          latestProviderTurnUsageOnly: true,
+        });
+        assert.deepEqual(reloaded.providerTurns[0]?.tokenUsage?.breakdown, phase.expected);
+      }
+      const unrelated = {
+        ...providerTurn,
+        providerThreadId: ProviderThreadId.make("other-context"),
+        tokenUsage: replacementUsage,
+      };
+      assert.deepEqual(
+        yield* projectionStore.carryProviderTurnContextUsage(threadId, unrelated),
+        unrelated,
+      );
     }),
   );
 
@@ -10418,6 +10591,71 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           terminal ? [undefined, undefined] : [true, true],
         );
       }
+    }),
+  );
+
+  it.effect("batches shell snapshot reads of inactive fork sources", () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const rootId = ThreadId.make("thread:fork-shell-batch:root");
+      const create = (
+        threadId: ThreadId,
+        options: {
+          readonly sourceId?: ThreadId;
+          readonly archived?: boolean;
+          readonly deleted?: boolean;
+        } = {},
+      ) => {
+        const { sourceId, archived = false, deleted = false } = options;
+        const event = recordsThreadCreated(threadId) as Extract<
+          Parameters<typeof store.apply>[0],
+          { type: "thread.created" }
+        >;
+        return store.apply({
+          ...event,
+          payload: {
+            ...event.payload,
+            archivedAt: archived ? recordsAt(1) : null,
+            deletedAt: deleted ? recordsAt(1) : null,
+            ...(sourceId === undefined
+              ? {}
+              : {
+                  lineage: {
+                    parentThreadId: sourceId,
+                    relationshipToParent: "fork",
+                    rootThreadId: rootId,
+                  },
+                  forkedFrom: {
+                    type: "run",
+                    threadId: sourceId,
+                    runId: RunId.make(`run:${sourceId}`),
+                  },
+                }),
+          },
+        });
+      };
+
+      yield* create(rootId, { deleted: true });
+      const targetIds = [];
+      for (let index = 0; index < 32; index++) {
+        const sourceId = ThreadId.make(`thread:fork-shell-batch:source:${index}`);
+        const targetId = ThreadId.make(`thread:fork-shell-batch:target:${index}`);
+        yield* create(sourceId, { sourceId: rootId, archived: true });
+        yield* create(targetId, { sourceId });
+        targetIds.push(targetId);
+      }
+
+      const { tracer, statements } = traceSqlStatements();
+      const snapshot = yield* store
+        .getShellSnapshot({ threadIds: targetIds, location: "active" })
+        .pipe(Effect.withTracer(tracer));
+      assert.deepEqual(snapshot.threads.map((thread) => thread.id).sort(), targetIds.toSorted());
+      assert.isEmpty(snapshot.archivedThreads);
+      for (const thread of snapshot.threads) assert.equal(thread.visibleItemCount, 2);
+      const shellRowReads = statements.filter((statement) =>
+        statement.includes("AS forked_from_run_source_thread_id"),
+      ).length;
+      assert.equal(shellRowReads, 3, "shell row queries");
     }),
   );
 

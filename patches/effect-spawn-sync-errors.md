@@ -24,3 +24,7 @@ Remove the fork's hunk when Effect's Node spawner turns synchronous spawn errors
 upstream re-makes its patch for a new Effect version, re-make the combined file: `pnpm patch
 @effect/platform-node-shared@<version>` applies upstream's patch, then add the try/catch and run
 `pnpm patch-commit`.
+
+On `redesign`, Maria's stack already runs Effect 4.2.0, whose Node spawner catches the throw and
+fails the spawn itself. That bookmark carries upstream's `@effect__platform-node-shared@4.2.0.patch`
+unchanged and no fork hunk; the next upstream sync to `main` removes the hunk and this document.

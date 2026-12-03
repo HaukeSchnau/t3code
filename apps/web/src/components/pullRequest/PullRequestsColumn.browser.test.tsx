@@ -74,32 +74,28 @@ import { registerCommands } from "../../shortcuts/dispatcher";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { PullRequestChecksPopover } from "./PullRequestChecksPopover";
 import { PullRequestFiltersMenu, PullRequestSearchInput } from "./PullRequestListFilters";
-import { PullRequestsColumn } from "./PullRequestsColumn";
 import { PullRequestsPage } from "./PullRequestsPage";
+import { WorkItemListColumn } from "../workItem/WorkItemListColumn";
 
 import "~/index.css";
 
 function createColumn(maximizedAway: boolean, scrollRef: RefObject<HTMLDivElement | null>) {
   return (
-    <PullRequestsColumn
+    <WorkItemListColumn
+      area="pull-requests"
+      title="Pull requests"
+      icon={null}
+      refreshLabel="Refresh pull requests"
       refreshing={false}
       onRefresh={() => {}}
-      searchValue=""
-      involvement="all"
-      state="open"
-      host={undefined}
-      hostMenuOptions={[]}
-      onInvolvement={() => {}}
-      onState={() => {}}
-      onHost={() => {}}
+      providerMenu={null}
       searchInput={<input aria-label="Search pull requests" />}
       sortMenu={null}
       filtersMenu={null}
       savedViewsMenu={null}
-      rightPanelControl={null}
-      titlebarControls={null}
       rightPanelOpen={maximizedAway}
       maximizedAway={maximizedAway}
+      split={false}
       listBody={null}
       scrollRef={scrollRef}
     />
@@ -117,7 +113,7 @@ function dispatchFindShortcut(target: EventTarget = window) {
   return event;
 }
 
-describe("PullRequestsColumn find shortcut", () => {
+describe("WorkItemListColumn find shortcut", () => {
   it("leaves Cmd/Ctrl+F to the browser while the detail panel is maximized", async () => {
     const scrollRef = createRef<HTMLDivElement>();
     await using screen = await render(createColumn(false, scrollRef));
@@ -183,17 +179,14 @@ function CondensedSearchColumn({
   const [query, setQuery] = useState("label:bug");
   return (
     <div style={{ display: "flex", height: 400 }}>
-      <PullRequestsColumn
+      <WorkItemListColumn
+        area="pull-requests"
+        title="Pull requests"
+        icon={null}
+        refreshLabel="Refresh pull requests"
         refreshing={false}
         onRefresh={() => {}}
-        searchValue={query}
-        involvement="all"
-        state="open"
-        host={undefined}
-        hostMenuOptions={[]}
-        onInvolvement={() => {}}
-        onState={() => {}}
-        onHost={() => {}}
+        providerMenu={null}
         searchInput={
           <PullRequestSearchInput
             value={query}
@@ -206,20 +199,18 @@ function CondensedSearchColumn({
         sortMenu={null}
         filtersMenu={null}
         savedViewsMenu={null}
-        rightPanelControl={null}
-        titlebarControls={null}
         rightPanelOpen={false}
         maximizedAway={false}
+        split={false}
         listBody={<div style={{ height: 2000 }} />}
         scrollRef={scrollRef}
       />
-      <button type="button">Elsewhere</button>
     </div>
   );
 }
 
-describe("PullRequestsColumn condensed search", () => {
-  it("Escape clears the topbar search before the page's Escape leaves", async () => {
+describe("WorkItemListColumn search", () => {
+  it("Escape clears the search before the page's Escape leaves", async () => {
     const onSubmit = vi.fn();
     const scrollRef = createRef<HTMLDivElement>();
     await using _screen = await render(
@@ -238,11 +229,7 @@ describe("PullRequestsColumn condensed search", () => {
         },
       ),
     );
-    scrollRef.current?.scrollTo({ top: 1000 });
-    const searches = page.getByRole("searchbox", { name: "Search pull requests" });
-    // The topbar copy comes first and mounts once the header condenses.
-    await expect.element(searches.nth(1)).toBeInTheDocument();
-    const search = searches.nth(0);
+    const search = page.getByRole("searchbox", { name: "Search pull requests" });
     // Safari ends the composition just before the confirming keydown, reporting only keyCode 229.
     const pressDuringComposition = (key: string) =>
       act(() => {
@@ -268,11 +255,6 @@ describe("PullRequestsColumn condensed search", () => {
 
     await userEvent.keyboard("{Escape}");
     expect(leave).toHaveBeenCalledOnce();
-
-    await userEvent.click(page.getByRole("button", { name: "Elsewhere" }));
-    await expect
-      .element(page.getByRole("button", { name: "Search pull requests" }))
-      .toBeInTheDocument();
   });
 });
 
@@ -327,7 +309,12 @@ describe("PullRequestsPage shortcuts", () => {
       );
     await vi.waitFor(() => expect(panelState().isOpen).toBe(true));
 
-    await userEvent.click(screen.getByRole("button", { name: /^Sort pull requests:/ }));
+    // Layer 6 shows the open pull request maximized at this width, over the list header.
+    await act(() =>
+      (
+        screen.getByRole("button", { name: /^Sort pull requests/ }).element() as HTMLElement
+      ).click(),
+    );
     const menu = page.getByRole("menu");
     await expect.element(menu).toBeVisible();
 
@@ -374,9 +361,6 @@ describe("PullRequestFiltersMenu keyboard focus", () => {
           { name: "docs", color: "0075ca", count: 1 },
         ]}
         optionScope={[]}
-        host={undefined}
-        hostOptions={[]}
-        onHost={() => {}}
         server={undefined}
         serverOptions={[]}
         onServer={() => {}}

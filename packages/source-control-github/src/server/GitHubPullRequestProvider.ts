@@ -16,6 +16,7 @@ import type {
 
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as GitHubPullRequestApi from "./GitHubPullRequestApi.ts";
+import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
 import {
   PullRequestProviderError,
   type PullRequestProviderFailure,
@@ -143,12 +144,7 @@ function gitHubProviderFailure(
       return { reason: "rate-limited", retryAt: error.retryAt };
     case "GitHubApiResponseError":
       return {
-        reason:
-          error.status === 403 ||
-          (error.githubErrorTypes?.includes("FORBIDDEN") &&
-            error.githubErrorTypes.every((type) => type === "FORBIDDEN" || type === "NOT_FOUND"))
-            ? "forbidden"
-            : "failed",
+        reason: GitHubRequestPolicy.isForbiddenResponse(error) ? "forbidden" : "failed",
       };
     case "GitHubApiNotFoundError":
       return error.credential === undefined || error.credential === "app"
@@ -583,6 +579,7 @@ export const make = Effect.gen(function* () {
               botLogins: new Set<string>(),
               commits: [],
               viewer: { canUpdate: true, didAuthor: false },
+              reviewRequests: undefined,
             }),
         ),
       );
@@ -609,6 +606,26 @@ export const make = Effect.gen(function* () {
             ),
             reviewers: reviewThreads.reviewers,
             reactions: reviewThreads.reactions,
+            ...(reviewThreads.reviewRequests === undefined
+              ? {}
+              : {
+                  reviewRequests: reviewThreads.reviewRequests.map((event) => ({
+                    ...event,
+                    actor: withAvatar(
+                      event.actor,
+                      reviewThreads.avatarsByLogin,
+                      input.host,
+                      reviewThreads.botLogins,
+                    ),
+                    reviewer:
+                      withAvatar(
+                        event.reviewer,
+                        reviewThreads.avatarsByLogin,
+                        input.host,
+                        reviewThreads.botLogins,
+                      ) ?? event.reviewer,
+                  })),
+                }),
             commits: (reviewThreads.commits.length > 0
               ? reviewThreads.commits
               : pullRequest.commits

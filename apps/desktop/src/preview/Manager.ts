@@ -8,6 +8,7 @@ import {
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
 } from "@t3tools/contracts";
 import type {
+  DesktopForwardedShortcut,
   DesktopPreviewAnnotationTheme,
   DesktopPreviewAnnotationVoiceConfig,
   DesktopPreviewAnnotationVoiceState,
@@ -70,6 +71,7 @@ import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts"
 import {
   MENU_ACTION_CHANNEL,
   PREVIEW_ANNOTATION_VOICE_EVENT_CHANNEL,
+  PREVIEW_FORWARDED_KEY_CHORD_CHANNEL,
   PREVIEW_PICTURE_IN_PICTURE_FRAME_CHANNEL,
 } from "../ipc/channels.ts";
 import * as DesktopBrowserHost from "./DesktopBrowserHost.ts";
@@ -510,6 +512,28 @@ export const previewWindowOpenAction = (details: {
     : "navigate";
 };
 
+const isForwardedShortcut = (
+  input: Electron.Input,
+  shortcuts: ReadonlyArray<DesktopForwardedShortcut>,
+  platform: NodeJS.Platform,
+): boolean => {
+  if (input.type !== "keyDown" || shortcuts.length === 0) return false;
+  return shortcuts.some((shortcut) =>
+    matchesKeybindingShortcut(
+      {
+        key: input.key,
+        code: input.code,
+        metaKey: input.meta,
+        ctrlKey: input.control,
+        altKey: input.alt,
+        shiftKey: input.shift,
+      },
+      { ...shortcut, modKey: false },
+      platform === "darwin" ? "MacIntel" : platform,
+    ),
+  );
+};
+
 const isPreviewRefreshShortcut = (input: Electron.Input, platform: NodeJS.Platform): boolean =>
   input.type === "keyDown" &&
   input.key.toLowerCase() === "r" &&
@@ -629,6 +653,9 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     new Set(),
   );
   const pickSessionsRef = yield* Ref.make<ReadonlyMap<string, PickSession>>(new Map());
+  // Read synchronously in before-input-event, which must decide on the spot
+  // whether the page sees a key, so a plain variable rather than a Ref.
+  let forwardedKeyChords: ReadonlyArray<DesktopForwardedShortcut> = [];
   const controlSessionsRef = yield* SynchronizedRef.make<
     ReadonlyMap<number, BrowserControlSession>
   >(new Map());
@@ -1604,7 +1631,10 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         syncMenuShortcuts(window.webContents, input);
       });
     };
-    const findForwardedShortcut = (keys: Parameters<typeof matchesKeybindingShortcut>[0]) =>
+    const matchForwardedShortcut = (
+      keys: Parameters<typeof matchesKeybindingShortcut>[0],
+      allowDottedIFallback: boolean,
+    ) =>
       !(
         hostPlatform !== "darwin" &&
         keys.ctrlKey &&
@@ -1616,8 +1646,13 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           keys,
           shortcut,
           hostPlatform === "darwin" ? "MacIntel" : hostPlatform,
+          undefined,
+          allowDottedIFallback,
         ),
       );
+    const findForwardedShortcut = (keys: Parameters<typeof matchesKeybindingShortcut>[0]) =>
+      matchForwardedShortcut(keys, false) ??
+      (keys.key.toLowerCase() === "i\u0307" ? matchForwardedShortcut(keys, true) : undefined);
     const beforeInput = (event: Electron.Event, input: Electron.Input): void => {
       syncMenuShortcuts(wc, input);
       const host = wc.hostWebContents;
@@ -1651,6 +1686,27 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           }
           host.send(MENU_ACTION_CHANNEL, forwarded.command);
         }
+        return;
+      }
+      // App chords (the layout map) go to the app window, not the page.
+      if (isForwardedShortcut(input, forwardedKeyChords, hostPlatform)) {
+        event.preventDefault();
+        const forwardedKey = {
+          key: input.key,
+          code: input.code,
+          metaKey: input.meta,
+          ctrlKey: input.control,
+          altKey: input.alt,
+          shiftKey: input.shift,
+        };
+        runFork(
+          Ref.get(mainWindowRef).pipe(
+            Effect.map((window) => {
+              if (Option.isNone(window) || window.value.isDestroyed()) return;
+              window.value.webContents.send(PREVIEW_FORWARDED_KEY_CHORD_CHANNEL, forwardedKey);
+            }),
+          ),
+        );
         return;
       }
       if (isPreviewRefreshShortcut(input, hostPlatform)) {
@@ -3882,6 +3938,10 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     setShown,
     setCaptureDrawn,
     setColorScheme,
+    setForwardedKeyChords: (shortcuts: ReadonlyArray<DesktopForwardedShortcut>) =>
+      Effect.sync(() => {
+        forwardedKeyChords = shortcuts;
+      }),
     setMainWindow,
     setForwardedShortcuts: (shortcuts: ReadonlyArray<PreviewForwardedShortcut>) =>
       Effect.sync(() => {
@@ -4137,6 +4197,10 @@ export class PreviewManager extends Context.Service<
       tabId: string,
       enabled: boolean,
     ) => Effect.Effect<void, PreviewManagerError>;
+    /** Chords a focused preview webview hands back to the app window. */
+    readonly setForwardedKeyChords: (
+      shortcuts: ReadonlyArray<DesktopForwardedShortcut>,
+    ) => Effect.Effect<void>;
     readonly pickElement: (
       tabId: string,
       voice?: DesktopPreviewAnnotationVoiceConfig,
@@ -4191,7 +4255,6 @@ export const make = Effect.gen(function* PreviewManagerMake() {
   const downloadSessions = new WeakSet<Electron.Session>();
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const runForkDownload = Effect.runForkWith(yield* Effect.context<never>());
   const copyToDownloads = Effect.fn("PreviewManager.copyToDownloads")(function* (
     source: string,
     fileName: string,
@@ -4225,19 +4288,18 @@ export const make = Effect.gen(function* PreviewManagerMake() {
     if (downloadSessions.has(session)) return;
     downloadSessions.add(session);
     session.on("will-download", (_event, item, source) => {
-      // Decided before the server's path is set: placing it consumes the guid.
-      const human = browserHost.humanStartedDownload(source);
-      if (!browserHost.placeDownload(source, item) || !human) return;
-      item.once("done", (_doneEvent, state) => {
-        if (state !== "completed") return;
-        runForkDownload(
-          copyToDownloads(item.getSavePath(), item.getFilename()).pipe(
-            Effect.catch((error) =>
-              Effect.logWarning("preview download copy failed", { cause: error }),
-            ),
-          ),
-        );
-      });
+      browserHost.placeDownload(
+        source,
+        item,
+        browserHost.humanStartedDownload(source)
+          ? (savePath, fileName) =>
+              copyToDownloads(savePath, fileName).pipe(
+                Effect.catch((error) =>
+                  Effect.logWarning("preview download copy failed", { cause: error }),
+                ),
+              )
+          : undefined,
+      );
     });
   };
 
@@ -4314,6 +4376,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
       },
     ),
     setAnnotationTheme: operations.setAnnotationTheme,
+    setForwardedKeyChords: operations.setForwardedKeyChords,
     setAnnotationSendEnabled: operations.setAnnotationSendEnabled,
     pickElement: operations.pickElement,
     updateAnnotationVoice: operations.updateAnnotationVoice,

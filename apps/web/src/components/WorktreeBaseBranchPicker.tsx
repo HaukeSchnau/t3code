@@ -1,14 +1,17 @@
 import { trimAsciiWhitespace, type EnvironmentId } from "@t3tools/contracts";
+import type { AsyncResult } from "effect/reactivity";
 import { useGT, useMessages, plural, part } from "gt-react";
 import { ChevronDownIcon, GitBranchIcon } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 
 import { usePaginatedBranches } from "../state/queries";
-import { useEnvironmentQuery } from "../state/query";
+import { useEnvironmentQuery, useEnvironmentQuerySelector } from "../state/query";
 import { useAtomCommand } from "../state/use-atom-command";
 import { vcsEnvironment } from "../state/vcs";
 import { BranchPicker, BranchPickerRefItem } from "./BranchPicker";
 import {
+  groupLabelsForPickerItems,
+  orderRefNamesByGroup,
   resolveBranchTriggerLabel,
   sanitizeNewRefName,
   shouldIncludeBranchPickerItem,
@@ -16,6 +19,9 @@ import {
 import { MiddleTruncate } from "./ui/middle-truncate";
 import { Button } from "./ui/button";
 import { ComboboxTrigger } from "./ui/combobox";
+
+const hasStatusSnapshot = (result: AsyncResult.AsyncResult<unknown, unknown>) =>
+  result._tag !== "Initial";
 
 export function WorktreeBaseBranchPicker({
   environmentId,
@@ -40,9 +46,25 @@ export function WorktreeBaseBranchPicker({
   const messages = useMessages();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
+  if (disabled && open) {
+    setOpen(false);
+    setQuery("");
+  }
   const refreshLocalStatusForPicker = useAtomCommand(vcsEnvironment.refreshLocalStatusForPicker, {
     reportFailure: false,
   });
+  // Status events carry the refs revision, so a fetch while the menu is open reloads its refs.
+  const statusReady = useEnvironmentQuerySelector(
+    open && cwd !== null ? vcsEnvironment.status({ environmentId, input: { cwd } }) : null,
+    hasStatusSnapshot,
+  );
+  const reconcileRefs = useEffectEvent(() => {
+    if (cwd !== null) void refreshLocalStatusForPicker({ environmentId, input: { cwd } });
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a fetch before the status stream's first snapshot becomes its baseline, so reconcile refs once that snapshot exists
+  useEffect(() => {
+    if (statusReady) reconcileRefs();
+  }, [statusReady]);
   const branches = usePaginatedBranches(
     {
       environmentId,
@@ -73,7 +95,7 @@ export function WorktreeBaseBranchPicker({
     messages,
   );
   const branchByName = new Map(branches.refs.map((branch) => [branch.name, branch]));
-  const items = [...branchByName.keys()];
+  const items = orderRefNamesByGroup(branches.refs);
   const normalizedQuery = trimAsciiWhitespace(query).toLowerCase();
   const filteredItems = items.filter((itemValue) =>
     shouldIncludeBranchPickerItem({
@@ -82,6 +104,9 @@ export function WorktreeBaseBranchPicker({
       createBranchItemValue: null,
       checkoutPullRequestItemValue: null,
     }),
+  );
+  const groupLabels = groupLabelsForPickerItems(filteredItems, (name) =>
+    branchByName.get(name)?.isRemote ? "Remote" : "Local",
   );
   const hasNextPage = branches.data?.nextCursor != null;
   const shown = branches.refs.length;
@@ -103,9 +128,6 @@ export function WorktreeBaseBranchPicker({
           : null);
   const handleOpenChange = (next: boolean) => {
     setOpen(next);
-    if (next && !open && cwd !== null) {
-      void refreshLocalStatusForPicker({ environmentId, input: { cwd } });
-    }
     if (!next) setQuery("");
   };
   return (
@@ -115,7 +137,7 @@ export function WorktreeBaseBranchPicker({
       value={value || null}
       query={query}
       onQueryChange={setQuery}
-      open={open && !disabled}
+      open={open}
       onOpenChange={handleOpenChange}
       onSelectItem={(name) => {
         onValueChange(name);
@@ -127,7 +149,8 @@ export function WorktreeBaseBranchPicker({
       statusText={statusText}
       isLoadingRefs={branches.isLoadingFirstPage}
       originControl={{ checked: startFromOrigin, onCheckedChange: onStartFromOriginChange }}
-      popupProps={{ align: "start", side: "bottom", className: "flex w-80 flex-col" }}
+      popupProps={{ align: "start", side: "bottom", className: "flex w-90 flex-col" }}
+      getItemType={(name) => (groupLabels.has(name) ? "ref-with-label" : "ref")}
       renderItem={(name, index) => {
         const branch = branchByName.get(name);
         return branch ? (
@@ -135,6 +158,8 @@ export function WorktreeBaseBranchPicker({
             branch={branch}
             projectCwd={cwd}
             index={index}
+            selected={branch.name === value}
+            groupLabel={groupLabels.get(name) ?? null}
             onClick={() => {
               onValueChange(branch.name);
               handleOpenChange(false);
@@ -146,7 +171,7 @@ export function WorktreeBaseBranchPicker({
       <ComboboxTrigger
         id={id}
         disabled={disabled || !cwd}
-        render={<Button variant="outline" size="sm" />}
+        render={<Button variant="secondary" size="sm" />}
         className="w-full justify-between "
       >
         <GitBranchIcon className="size-3.5 shrink-0 text-muted-foreground" />

@@ -346,9 +346,27 @@ describe("bounded binary previews", () => {
       });
       await member.click();
       await act(openMember);
+      // Layer 3's error notice titles the message.
       await expect
-        .element(screen.getByRole("alert"))
-        .toHaveTextContent("Entry previews are limited to 10 MB.");
+        .element(screen.getByRole("alert").getByText("Entry previews are limited to 10 MB."))
+        .toBeVisible();
+    } finally {
+      URL.revokeObjectURL(src);
+    }
+  });
+
+  it("keeps keyboard focus inside an archive preview when opening a folder", async () => {
+    const bytes = await new JSZip()
+      .file("docs/notes.txt", "hello")
+      .generateAsync({ type: "arraybuffer" });
+    const src = URL.createObjectURL(new Blob([bytes]));
+    try {
+      await using screen = await render(<BinaryViewer src={src} name="focus.zip" kind="archive" />);
+      const docs = screen.getByRole("button", { name: "docs" });
+      await expect.element(docs).toBeVisible();
+      (docs.element() as HTMLElement).focus();
+      await userEvent.keyboard("{Enter}");
+      await expect.element(screen.getByRole("button", { name: "Parent folder" })).toHaveFocus();
     } finally {
       URL.revokeObjectURL(src);
     }
@@ -826,8 +844,15 @@ describe("bounded binary previews", () => {
         await vi.waitFor(() => {
           expect(screen.container.textContent).toContain("items (1.050 Zeilen)");
           expect(screen.container.textContent).toContain("1–50 von 1.050");
-          expect(screen.container.textContent).toContain("1.050 Zeilen · 1 Spalte");
+          expect(screen.container.querySelector('[role="status"]')?.textContent ?? "").toContain(
+            "1.050 Zeilen",
+          );
         }, 10_000);
+        // The column count is in the row count's tooltip.
+        await userEvent.hover(
+          screen.container.querySelector<HTMLElement>('[role="status"] [tabindex="0"]')!,
+        );
+        await expect.element(page.getByText("1 Spalte", { exact: true })).toBeVisible();
       }
     } finally {
       URL.revokeObjectURL(archiveSrc);
@@ -899,7 +924,7 @@ describe("large text preview recovery", () => {
       // A cold worker can take longer than waitFor allows to load and index on CI.
       await indexed[0];
       await vi.waitFor(() => expect(screen.container.textContent).toContain("1,000 lines"));
-      const viewport = screen.container.querySelector<HTMLElement>('[tabindex="0"]')!;
+      const viewport = screen.container.querySelector<HTMLElement>('div[tabindex="0"]')!;
       await act(() =>
         viewport.dispatchEvent(
           new WheelEvent("wheel", { deltaY: 250, bubbles: true, cancelable: true }),
@@ -909,7 +934,7 @@ describe("large text preview recovery", () => {
       const scrollTop = viewport.scrollTop;
       state(`${original}#renewed`, "one");
       await screen.rerender(preview("unrelated-command"));
-      expect(screen.container.querySelector('[tabindex="0"]')).toBe(viewport);
+      expect(screen.container.querySelector('div[tabindex="0"]')).toBe(viewport);
       expect(viewport.scrollTop).toBe(scrollTop);
       expect(workers).toHaveLength(1);
       state(`${changed}#updated`, "two");
@@ -1097,6 +1122,55 @@ describe("large text preview recovery", () => {
       );
       await vi.waitFor(() => expect(screen.container.textContent).toContain("current-40"), 10_000);
       expect(screen.container.textContent).not.toContain("old-");
+    } finally {
+      URL.revokeObjectURL(src);
+    }
+  });
+
+  it("indexes the file when its first-screen response body stalls", async () => {
+    const src = URL.createObjectURL(
+      new Blob(["Event,Details\n" + `Build finished,${"x".repeat(220)}\n`.repeat(5_000)]),
+    );
+    const originalFetch = window.fetch;
+    const stalledSignals: AbortSignal[] = [];
+    using _fetch = stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const signal = init?.signal;
+        if (
+          input !== src ||
+          new Headers(init?.headers).get("Range") !== "bytes=0-16383" ||
+          !signal
+        ) {
+          return originalFetch(input, init);
+        }
+        stalledSignals.push(signal);
+        return new Response(
+          new ReadableStream({
+            start(controller) {
+              signal.addEventListener("abort", () => controller.error(signal.reason));
+            },
+          }),
+          {
+            status: 206,
+            headers: { "content-length": "16384", "content-range": "bytes 0-16383/1130014" },
+          },
+        );
+      }),
+    );
+    try {
+      using _timers = fakeTimers();
+      await using screen = await render(
+        <div style={{ display: "flex", height: 600, width: 600 }}>
+          <LargeTextViewer src={src} name="events.csv" delimiter="," />
+        </div>,
+      );
+      await vi.waitFor(() => expect(stalledSignals).toHaveLength(1));
+      await act(() => vi.advanceTimersByTimeAsync(1_000));
+      // The stalled request must release its connection once the worker takes over.
+      expect(stalledSignals[0]!.aborted).toBe(true);
+      // The redesigned status line shows the row count; columns sit in its tooltip.
+      await vi.waitFor(() => expect(screen.container.textContent).toContain("5,000 rows"));
     } finally {
       URL.revokeObjectURL(src);
     }
@@ -1391,6 +1465,27 @@ describe("large text preview recovery", () => {
     expect(screen.container.querySelector('[role="alert"]')).toBeNull();
   });
 
+  it("shows quoted CSV column headers on the first paint after a BOM and blank line", async () => {
+    using _worker = stubGlobal(
+      "Worker",
+      class extends EventTarget {
+        postMessage = vi.fn();
+        terminate = vi.fn();
+      },
+    );
+    await using screen = await render(
+      <div className="flex h-64 w-[600px]">
+        <LargeTextViewer
+          name="inventory.csv"
+          text={'\uFEFF\r\n"Item, name",Quantity\r\nBolts,30\r\n'}
+          delimiter=","
+        />
+      </div>,
+    );
+    await expect.element(screen.getByRole("columnheader", { name: "Item, name" })).toBeVisible();
+    await expect.element(screen.getByRole("columnheader", { name: "Quantity" })).toBeVisible();
+  });
+
   it.each([
     [1024, false],
     [1025, true],
@@ -1405,7 +1500,12 @@ describe("large text preview recovery", () => {
         screen.container.textContent?.includes("Showing the first 1,024 columns") ?? false;
       expect(hasBanner()).toBe(truncated);
       const status = () => screen.container.querySelector('[role="status"]')?.textContent ?? "";
-      await vi.waitFor(() => expect(status()).toContain("1 row · 1,024 columns"), 10_000);
+      await vi.waitFor(() => expect(status()).toContain("1 row"), 10_000);
+      // The column count is in the row count's tooltip.
+      await userEvent.hover(
+        screen.container.querySelector<HTMLElement>('[role="status"] [tabindex="0"]')!,
+      );
+      await expect.element(page.getByText("1,024 columns", { exact: true })).toBeVisible();
       expect(hasBanner()).toBe(truncated);
     },
   );
@@ -1945,20 +2045,34 @@ it("copies every indexed line rather than the mounted preview rows", async () =>
 });
 
 it.each([
-  ["one.csv", "text/csv", "name\nAda\n", "1 row · 1 column ·"],
-  ["two.csv", "text/csv", "name,count\nAda,1\nGrace,2\n", "2 rows · 2 columns ·"],
-  ["one.tsv", "text/tab-separated-values", "name\nAda\n", "1 row · 1 column ·"],
-  ["one.txt", "text/plain", "a".repeat(1024 * 1024) + "\n", "1 line ·"],
-  ["two.txt", "text/plain", ("a".repeat(512 * 1024) + "\n").repeat(2), "2 lines ·"],
-] as const)("labels the counts of %s in the status line", async (name, mimeType, text, label) => {
-  const file = new Blob([text], { type: mimeType });
-  await using screen = await render(
-    <AttachmentFilePreview name={name} mimeType={mimeType} sizeBytes={file.size} file={file} />,
-  );
-  const status = () => screen.container.querySelector('[role="status"]')?.textContent ?? "";
-  await vi.waitFor(() => expect(status()).toMatch(/ [KM]?B$/));
-  expect(status()).toContain(label);
-});
+  ["one.csv", "text/csv", "name\nAda\n", "1 row", "1 column"],
+  ["two.csv", "text/csv", "name,count\nAda,1\nGrace,2\n", "2 rows", "2 columns"],
+  ["one.tsv", "text/tab-separated-values", "name\nAda\n", "1 row", "1 column"],
+  ["one.txt", "text/plain", "a".repeat(1024 * 1024) + "\n", "1 line", ""],
+  ["two.txt", "text/plain", ("a".repeat(512 * 1024) + "\n").repeat(2), "2 lines", ""],
+] as const)(
+  "labels the counts of %s in the status line",
+  async (name, mimeType, text, label, columns) => {
+    const file = new Blob([text], { type: mimeType });
+    await using screen = await render(
+      <AttachmentFilePreview name={name} mimeType={mimeType} sizeBytes={file.size} file={file} />,
+    );
+    // The redesigned status line shows the row or line count; columns and size sit in its tooltip.
+    const tooltip = () => document.querySelector('[data-slot="tooltip-popup"]')?.textContent ?? "";
+    const trigger = () =>
+      screen.container.querySelector<HTMLElement>('[role="status"] [tabindex="0"]');
+    // Keyboard focus opens the tooltip; the trigger can remount while indexing finishes.
+    await userEvent.keyboard("{Shift}");
+    await vi.waitFor(() => {
+      const current = trigger();
+      if (current && document.activeElement !== current) current.focus();
+      expect(tooltip()).toMatch(/ [KM]?B$/);
+    });
+    expect(trigger()?.textContent).toBe(label);
+    expect(tooltip()).toContain(columns);
+    expect(tooltip()).not.toMatch(/\b1 columns\b/);
+  },
+);
 
 it.each(["archive", "sqlite"] as const)(
   "reauthorizes and retries a failed %s attachment",
@@ -2639,7 +2753,8 @@ it.each(["rtf", "epub", "ods"] as const)(
         expect(screen.container.textContent).toContain("North");
         expect(screen.container.textContent).toContain("150");
         expect(screen.container.textContent).not.toContain("private note");
-        expect(screen.container.textContent).toContain("1 row · 2 columns");
+        expect(screen.container.textContent).toContain("1 row");
+        expect(screen.container.textContent).not.toContain("1 rows");
         expect(screen.container.textContent).not.toContain("Limited to 500");
       } else {
         const frame = screen.container.querySelector("iframe");

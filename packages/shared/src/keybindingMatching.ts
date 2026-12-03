@@ -1,4 +1,4 @@
-import type { KeybindingShortcut } from "@t3tools/contracts";
+import type { KeybindingShortcut, KeybindingWhenNode } from "@t3tools/contracts";
 
 // Matching only: the desktop preview guest bundles this file without the rest of the
 // keybindings module, so it stays free of parsing, defaults, and contracts runtime code.
@@ -105,9 +105,11 @@ export function shortcutKeyFromEvent(
 export function resolveEventKeys(
   event: ShortcutEventLike,
   keyboardLayoutMap?: ShortcutKeyboardLayoutMap,
+  allowDottedIFallback = false,
 ): Set<string> {
   const layoutKey = normalizeEventKey(event.key);
   const keys = new Set([layoutKey]);
+  if (allowDottedIFallback && layoutKey === "i\u0307") keys.add("i");
   const letterCode = event.code?.match(/^Key([A-Z])$/)?.[1];
   const shortcutKey = shortcutKeyFromEvent(event, keyboardLayoutMap);
   if (letterCode && !/^[a-z]$/.test(shortcutKey)) {
@@ -140,6 +142,7 @@ export function matchesKeybindingShortcut(
   shortcut: KeybindingShortcut,
   platform: string,
   keyboardLayoutMap?: ShortcutKeyboardLayoutMap,
+  allowDottedIFallback = true,
 ): boolean {
   if (
     !isMacPlatform(platform) &&
@@ -151,5 +154,24 @@ export function matchesKeybindingShortcut(
   return resolveEventKeys(
     event,
     isMacPlatform(platform) && event.altKey ? keyboardLayoutMap : undefined,
+    allowDottedIFallback,
   ).has(shortcut.key);
+}
+
+export function evaluateWhenNode(
+  node: KeybindingWhenNode,
+  context: Readonly<Record<string, boolean | undefined>>,
+): boolean {
+  switch (node.type) {
+    case "identifier":
+      if (node.name === "true") return true;
+      if (node.name === "false") return false;
+      return Boolean(context[node.name]);
+    case "not":
+      return !evaluateWhenNode(node.node, context);
+    case "and":
+      return evaluateWhenNode(node.left, context) && evaluateWhenNode(node.right, context);
+    case "or":
+      return evaluateWhenNode(node.left, context) || evaluateWhenNode(node.right, context);
+  }
 }

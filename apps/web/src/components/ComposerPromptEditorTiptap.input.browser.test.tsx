@@ -28,6 +28,8 @@ import { cdp, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 import { act, fakeTimers, render } from "../../test/render";
 
+import "~/index.css";
+
 import { flatToMarkdown, pmToFlat, serializeEditorDoc } from "~/composer-rich-text-doc";
 import { isMacPlatform } from "~/lib/utils";
 import { registerCommands } from "~/shortcuts/dispatcher";
@@ -73,6 +75,7 @@ function Composer({
   placeholderSuffix,
 }: {
   value: string;
+  placeholder?: string;
   richTextEnabled: boolean;
   skills: ReadonlyArray<ServerProviderSkill>;
   onChange?: ComposerPromptEditorProps["onChange"] | undefined;
@@ -81,7 +84,6 @@ function Composer({
   literalText?: boolean;
   disabled?: boolean;
   editorRef?: ComposerPromptEditorProps["editorRef"];
-  placeholder?: string;
   placeholderSuffix?: ComposerPromptEditorProps["placeholderSuffix"];
 }) {
   const [prompt, setPrompt] = useState({ value, cursor: value.length });
@@ -441,6 +443,27 @@ it.each([false, true])(
     expect(serializeEditorDoc(editor.state.doc).value).toBe("ö");
   },
 );
+
+it("draws typed text on the placeholder's pixels", async () => {
+  const text = "Run the tests again";
+  await using screen = await render(
+    <Composer value="" richTextEnabled skills={[]} placeholder={text} />,
+  );
+  const textRect = (root: Element | null) => {
+    const node = root && document.createTreeWalker(root, NodeFilter.SHOW_TEXT).nextNode();
+    if (!node) throw new Error("Text is missing");
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    const { x, y, width, height } = range.getBoundingClientRect();
+    return { x, y, width, height };
+  };
+  const shown = textRect(screen.container.querySelector("[data-composer-placeholder]"));
+  const editor = editorIn(screen.container);
+  await act(async () => {
+    editor.commands.insertContent(text);
+  });
+  expect(textRect(editor.view.dom.querySelector("p"))).toEqual(shown);
+});
 
 it.each([
   { code: "echo @prod next", from: 11, to: 16, expected: "echo @prod( next)" },
@@ -1543,6 +1566,93 @@ describe("composer context undo lifetime", () => {
       expect(composer.draft()).toEqual({ value: "", files: [] });
     },
   );
+
+  function QuestionComposer({
+    answering,
+    skills = [],
+    initialDraft = "",
+  }: {
+    answering: boolean;
+    skills?: ReadonlyArray<ServerProviderSkill>;
+    initialDraft?: string;
+  }) {
+    const [draft, setDraft] = useState(initialDraft);
+    const [answer, setAnswer] = useState("");
+    return createElement(ComposerPromptEditor, {
+      draftKey: "a",
+      answeringQuestion: answering,
+      editorRef: createRef<ComposerPromptEditorHandle>(),
+      richTextEnabled: true,
+      value: answering ? answer : draft,
+      cursor: answering ? answer.length : draft.length,
+      contextRecords: new Map(),
+      skills,
+      disabled: false,
+      placeholder: "",
+      onChange: (value) => (answering ? setAnswer(value) : setDraft(value)),
+      onPaste: () => {},
+    });
+  }
+
+  it("keeps the draft's undo history while a question answer takes over the composer", async () => {
+    const undo = isMacPlatform(navigator.platform) ? "{Meta>}z{/Meta}" : "{Control>}z{/Control}";
+    await using screen = await render(createElement(QuestionComposer, { answering: false }));
+    const editor = () => editorIn(screen.container);
+    const value = () => serializeEditorDoc(editor().state.doc).value;
+    const focusEnd = async () => {
+      // ProseMirror rewrites the DOM caret 20ms after focus; run that before typing.
+      using _timers = fakeTimers();
+      await act(async () => {
+        editor().commands.focus("end");
+      });
+      await vi.waitFor(() => expect(document.activeElement).toBe(editor().view.dom));
+      vi.runOnlyPendingTimers();
+    };
+    await focusEnd();
+    await userEvent.keyboard("Keep this");
+    await act(async () => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/plain", " draft");
+      editor().view.dom.dispatchEvent(
+        new ClipboardEvent("paste", { clipboardData, cancelable: true }),
+      );
+    });
+    expect(value()).toBe("Keep this draft");
+
+    await screen.rerender(createElement(QuestionComposer, { answering: true }));
+    expect(value()).toBe("");
+    // Undo in the answer does not reach back into the draft.
+    await focusEnd();
+    await userEvent.keyboard(undo);
+    expect(value()).toBe("");
+    await userEvent.keyboard("x{Backspace}");
+    expect(value()).toBe("");
+
+    await screen.rerender(createElement(QuestionComposer, { answering: false }));
+    expect(value()).toBe("Keep this draft");
+    await focusEnd();
+    // The answer's last deletion does not join this one with the paste before it.
+    await userEvent.keyboard("{Backspace}");
+    await userEvent.keyboard(undo);
+    expect(value()).toBe("Keep this draft");
+    await userEvent.keyboard(undo);
+    expect(value()).toBe("Keep this");
+  });
+
+  it("restores the draft with skill chips for the current skills", async () => {
+    const draft = "$babysit go";
+    await using screen = await render(
+      createElement(QuestionComposer, { answering: false, skills: [babysit], initialDraft: draft }),
+    );
+    const editor = () => editorIn(screen.container);
+    expect(editor().state.doc.textContent).toBe(" go");
+
+    await screen.rerender(createElement(QuestionComposer, { answering: true, skills: [babysit] }));
+    await screen.rerender(createElement(QuestionComposer, { answering: true }));
+    await screen.rerender(createElement(QuestionComposer, { answering: false }));
+    expect(editor().state.doc.textContent).toBe(draft);
+    expect(serializeEditorDoc(editor().state.doc).value).toBe(draft);
+  });
 });
 
 describe("an Arabic line", () => {

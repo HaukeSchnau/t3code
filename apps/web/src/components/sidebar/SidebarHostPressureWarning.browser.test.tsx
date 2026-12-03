@@ -137,7 +137,7 @@ describe("SidebarHostPressureWarning", () => {
     const machineA = [...popup.querySelectorAll("section")].find(
       (section) => section.querySelector("p")?.textContent === "A",
     );
-    expect(machineA?.querySelectorAll("p")[1]?.textContent).toBe("Machine overloaded");
+    expect(machineA?.querySelector("ul")?.textContent).toBe("Machine overloaded");
     expect(popup.textContent?.match(/Machine overloaded/g)).toHaveLength(2);
   });
 

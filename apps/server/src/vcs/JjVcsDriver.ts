@@ -305,6 +305,10 @@ export const makeVcsDriverShape = Effect.fn("makeJjVcsDriverShape")(function* ()
       return (yield* resolveCheckpoint(marker.root, input.checkpointRef)) !== null;
     }),
 
+    // A jj capture is one snapshot, the cost of the status this check would save, so the caller
+    // always captures.
+    copyCheckpointRefIfUnchanged: () => Effect.succeed(false),
+
     copyCheckpointRef: Effect.fn("JjVcsDriver.checkpoints.copyCheckpointRef")(function* (input) {
       const operation = "JjVcsDriver.checkpoints.copyCheckpointRef";
       const marker = yield* requireRoot(operation, input.cwd);

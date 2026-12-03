@@ -286,7 +286,7 @@ export function deriveTurnRepositoryChanges(
 }
 
 /** Totals for a file list that may be a prefix of what changed. */
-function changedFileTotals(list: ChangedFileList): OrchestrationV2CheckpointFileTotals {
+export function changedFileTotals(list: ChangedFileList): OrchestrationV2CheckpointFileTotals {
   if (list.filesTotal !== undefined) return list.filesTotal;
   let additions = 0;
   let deletions = 0;
@@ -632,13 +632,16 @@ export interface WorktreeRepositoryChoice {
   readonly relativePath?: string;
 }
 
-/** A project's tracked Git folders, in the project's order. */
+/**
+ * A project's tracked Git folders, in the project's order. One with no commit yet has nothing to
+ * check out, and the server leaves it out of a new worktree.
+ */
 export function worktreeRepositoryChoices(input: {
-  readonly folders: ReadonlyArray<Pick<WorkspaceFolder, "path" | "name" | "state">>;
+  readonly folders: ReadonlyArray<Pick<WorkspaceFolder, "path" | "name" | "state" | "hasCommits">>;
   readonly projectRoot: string;
 }): ReadonlyArray<WorktreeRepositoryChoice> {
   return input.folders.flatMap((folder) => {
-    if (folder.state !== "git") return [];
+    if (folder.state !== "git" || folder.hasCommits === false) return [];
     const relativePath = relativeFolderPath(input.projectRoot, folder.path);
     return [
       {

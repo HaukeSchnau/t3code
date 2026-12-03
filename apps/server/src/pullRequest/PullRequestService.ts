@@ -121,6 +121,20 @@ function supersedesReading(current: PullRequestReading | undefined, next: PullRe
   return (next.observedAt ?? -Infinity) >= (current.observedAt ?? -Infinity);
 }
 
+// Retry a shared flight canceled by its previous reader after that flight leaves the cache.
+const getShared = Effect.fn("PullRequestService.getShared")(
+  function* <Key, A, E, R>(cache: Cache.Cache<Key, A, E, R>, key: Key) {
+    return yield* Cache.get(cache, key);
+  },
+  (effect, cache, key) =>
+    effect.pipe(
+      Effect.catchCauseIf(
+        (cause) => Cause.hasInterruptsOnly(cause),
+        (_cause) => Cache.get(cache, key),
+      ),
+    ),
+);
+
 // Providers request one extra row; 99 stays within GitHub/GitLab's 100-row API limit.
 const DEFAULT_REPOSITORY_LIST_LIMIT = 99;
 const REPOSITORY_CONCURRENCY = 12;
@@ -473,6 +487,17 @@ function providerDetail(
 ): string {
   if (!isProviderUnusable(error)) return error.detail;
   return unavailableRequirement(requirementOf, error) ?? error.detail;
+}
+
+/**
+ * Whether a write may have changed the change request: a host can apply part of a write it then
+ * rejects, while a refusal before any host call carries no provider error.
+ */
+function mayHaveWritten(exit: Exit.Exit<void, PullRequestError>): boolean {
+  if (Exit.isSuccess(exit) || Cause.hasInterrupts(exit.cause)) return true;
+  return Option.exists(Cause.findErrorOption(exit.cause), (error) =>
+    isPullRequestProviderError(error.cause),
+  );
 }
 
 function toPullRequestErrorWith(
@@ -1338,10 +1363,10 @@ export const make = Effect.gen(function* () {
           const roots =
             viewerRoots.get(host) ?? forHost.map(({ project }) => project.workspaceRoot);
           const key = JSON.stringify([host, api.kind, [...new Set(roots)].sort()]);
-          if (options?.allowPaused === true) return Cache.get(viewerFlights, key);
+          if (options?.allowPaused === true) return getShared(viewerFlights, key);
           // Check pauses outside the shared lookup so background reads cannot spawn repeated failing CLIs and extend the pause.
           return rateLimits.check({ provider: api.kind, host }).pipe(
-            Effect.flatMap(() => Cache.get(viewerFlights, key)),
+            Effect.flatMap(() => getShared(viewerFlights, key)),
             Effect.catch((error) =>
               Effect.succeed<ResolvedViewer>({
                 host,
@@ -1598,10 +1623,12 @@ export const make = Effect.gen(function* () {
                       error.accessHint === undefined
                         ? `${project.repository} could not be read.`
                         : `${project.repository} could not be read. ${error.accessHint}`,
+                    ...(error.reason === "failed" ? {} : { reason: error.reason }),
                   },
                 ],
-                truncated: false,
-                nextCursor: null,
+                // A continuation keeps its cursor so the next load retries the slice that failed.
+                truncated: cursor !== undefined,
+                nextCursor: cursor === undefined ? null : (input.cursors?.[key] ?? null),
               }),
             ),
           );
@@ -1617,6 +1644,7 @@ export const make = Effect.gen(function* () {
         if (
           input.filters === undefined ||
           cursor === null ||
+          batch.errors.length > 0 ||
           batch.entries.length >= limit ||
           reads >= FILTERED_LIST_READS
         ) {
@@ -1744,6 +1772,11 @@ export const make = Effect.gen(function* () {
     const batches = (yield* Effect.all(reads, { concurrency: REPOSITORY_CONCURRENCY })).flat();
 
     const nextCursors: Record<string, string> = {};
+    // A repository whose host could not be read this time is retried from where it stopped.
+    for (const { host, cursorKey } of selected) {
+      const cursor = input.cursors?.[cursorKey];
+      if (viewers[host] === undefined && cursor !== undefined) nextCursors[cursorKey] = cursor;
+    }
     for (const batch of batches) {
       if (batch.nextCursor !== null) nextCursors[batch.key] = batch.nextCursor;
     }
@@ -1767,7 +1800,7 @@ export const make = Effect.gen(function* () {
       providers,
       entries,
       errors: [...unreadable, ...batches.flatMap((batch) => batch.errors)],
-      truncated: batches.some((batch) => batch.truncated),
+      truncated: batches.some((batch) => batch.truncated) || Object.keys(nextCursors).length > 0,
       nextCursors,
     };
   });
@@ -2113,6 +2146,9 @@ export const make = Effect.gen(function* () {
                 : { overviewThreads: activity.overviewThreads }),
               commits: activity.commits,
               ...(activity.reactions === undefined ? {} : { reactions: activity.reactions }),
+              ...(activity.reviewRequests === undefined
+                ? {}
+                : { reviewRequests: activity.reviewRequests }),
             })),
           ),
       ),
@@ -3363,7 +3399,13 @@ export const make = Effect.gen(function* () {
     },
     {
       capacity: LIST_CACHE_CAPACITY,
-      timeToLive: (exit) => (Exit.isSuccess(exit) ? LIST_CACHE_TTL : Duration.zero),
+      // A continuation that failed somewhere is retried with the same cursors, so it must read again.
+      timeToLive: (exit, key) =>
+        Exit.isSuccess(exit) &&
+        (exit.value.errors.length === 0 ||
+          (JSON.parse(key) as ReadonlyArray<unknown>).at(-1) === null)
+          ? LIST_CACHE_TTL
+          : Duration.zero,
     },
   );
   const list: PullRequestService["Service"]["list"] = (input) => {
@@ -3391,13 +3433,7 @@ export const make = Effect.gen(function* () {
         ? null
         : Object.entries(input.cursors).toSorted(([left], [right]) => left.localeCompare(right)),
     ]);
-    // A replacement reader can join a lookup still finishing its previous reader's cancellation.
-    return Cache.get(listCache, key).pipe(
-      Effect.catchCauseIf(
-        (cause) => Cause.hasInterruptsOnly(cause),
-        (_cause) => Cache.get(listCache, key),
-      ),
-    );
+    return getShared(listCache, key);
   };
 
   const checksCache = yield* Cache.makeWith(
@@ -3620,7 +3656,7 @@ export const make = Effect.gen(function* () {
   const detail: PullRequestService["Service"]["detail"] = (input) => {
     const key = refCacheKey(input);
     // Skip reads older than strict summaries; caching them would preserve regressions without asking the host again.
-    const read = Cache.get(detailCache, key).pipe(
+    const read = getShared(detailCache, key).pipe(
       Effect.tap((value) => {
         if (value.state === "merged") noteMerged(input);
         const summary = summaryFromDetail(value, lastGoodSummary.peek(key));
@@ -3690,7 +3726,7 @@ export const make = Effect.gen(function* () {
     return Cache.getSuccess(detailCache, key).pipe(
       Effect.flatMap(
         Option.match({
-          onNone: () => Cache.get(previewCache, key),
+          onNone: () => getShared(previewCache, key),
           onSome: (detail) => Effect.succeed(previewFields(detail)),
         }),
       ),
@@ -3698,7 +3734,7 @@ export const make = Effect.gen(function* () {
   };
   const activity: PullRequestService["Service"]["activity"] = (input) => {
     const key = refCacheKey(input);
-    return Cache.get(activityCache, key);
+    return getShared(activityCache, key);
   };
 
   const diffCache = yield* Cache.makeWith(
@@ -3780,7 +3816,7 @@ export const make = Effect.gen(function* () {
       ),
       Effect.uninterruptible,
     );
-    const read = Cache.get(diffCache, key).pipe(
+    const read = getShared(diffCache, key).pipe(
       Effect.ensuring(evictDiffs),
       Effect.ensuring(Effect.sync(armDiffSweep)),
     );
@@ -3835,7 +3871,7 @@ export const make = Effect.gen(function* () {
   const filesViewed: PullRequestService["Service"]["filesViewed"] = (input) =>
     canonicalRef(input).pipe(
       Effect.flatMap((ref) =>
-        Cache.get(filesViewedCache, JSON.stringify([refCacheKey(ref), filesViewedEpoch(ref)])),
+        getShared(filesViewedCache, JSON.stringify([refCacheKey(ref), filesViewedEpoch(ref)])),
       ),
     );
 
@@ -3901,12 +3937,7 @@ export const make = Effect.gen(function* () {
     }
     if (missing.size === 0) return { stats: held };
     const key = statsBatchKey(missing.values());
-    const { result, at } = yield* Cache.get(listStatsCache, key).pipe(
-      Effect.catchCauseIf(
-        (cause) => Cause.hasInterruptsOnly(cause),
-        (_cause) => Cache.get(listStatsCache, key),
-      ),
-    );
+    const { result, at } = yield* getShared(listStatsCache, key);
     for (const [key, ref] of missing) {
       const stat = result.stats.find(
         (stat) =>
@@ -3998,15 +4029,19 @@ export const make = Effect.gen(function* () {
         const ref = yield* canonicalRef(input);
         yield* readCache.invalidate(refScope(ref)).pipe(
           Effect.andThen(method(input)),
-          Effect.ensuring(readCache.invalidate(refScope(ref))),
-          Effect.tap(() =>
-            Effect.sync(() => {
-              bumpRefEpoch(ref);
-              listingsEpoch = ++epochCounter;
-            }),
+          Effect.onExit((exit) =>
+            readCache.invalidate(refScope(ref)).pipe(
+              Effect.andThen(
+                Effect.suspend(() => {
+                  if (!mayHaveWritten(exit)) return Effect.void;
+                  bumpRefEpoch(ref);
+                  listingsEpoch = ++epochCounter;
+                  return SubscriptionRef.set(pullRequestRefreshes, listingsEpoch);
+                }),
+              ),
+            ),
           ),
         );
-        yield* SubscriptionRef.set(pullRequestRefreshes, listingsEpoch);
       });
   const selectChecks = Effect.fn("PullRequestService.selectChecks")(function* (
     project: SupportedProject,
@@ -4322,9 +4357,9 @@ export const make = Effect.gen(function* () {
     notifyLinkedThreadsChanged,
     refreshAfterTurn,
     detail: credentialCached(detail),
-    checks: credentialCached((input) => Cache.get(checksCache, refCacheKey(input))),
+    checks: credentialCached((input) => getShared(checksCache, refCacheKey(input))),
     watchFingerprint: credentialCached((input) =>
-      Cache.get(watchFingerprintCache, refCacheKey(input)),
+      getShared(watchFingerprintCache, refCacheKey(input)),
     ),
     activity: credentialCached(activity),
     changes,

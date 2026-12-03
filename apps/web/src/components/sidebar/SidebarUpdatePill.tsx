@@ -9,8 +9,6 @@ import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime
 import { isElectron } from "../../env";
 import { m } from "../../i18n/messages";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
-import { cn } from "../../lib/utils";
-import { ensureLocalApi } from "../../localApi";
 import { useDesktopUpdateState } from "../../state/desktopUpdate";
 import { usePrimaryManagedPolicy } from "../../state/managedPolicy";
 import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -21,18 +19,17 @@ import {
   getDesktopUpdateButtonTooltip,
   getDesktopUpdateDownloadedVersion,
   getDesktopUpdateIdleTooltip,
-  getDesktopUpdateInstallConfirmationMessage,
-  installDesktopUpdate,
+  installDesktopUpdate as runDesktopUpdateInstall,
   isDesktopUpdateButtonDisabled,
   resolveDesktopUpdateButtonAction,
   shouldShowArm64IntelBuildWarning,
   shouldToastDesktopUpdateActionResult,
 } from "../desktopUpdate.logic";
-import { showDesktopUpdateDownloadedToast } from "../desktopUpdate.toast";
+import { installDesktopUpdate, showDesktopUpdateDownloadedToast } from "../desktopUpdate.toast";
 import { useCheckProviderUpdates } from "../ProviderUpdatesAction";
 import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
 import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
-import { SidebarMenuItem } from "../ui/sidebar";
+import { SidebarMenuButton, SidebarMenuItem } from "../ui/sidebar";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
   DesktopUpdateStatusIcon,
@@ -85,12 +82,14 @@ function resolveSidebarUpdatePresentation({
   showsEverything,
   run,
   isDownloading,
+  isFailed,
   showCheckIcon,
 }: {
   readonly action: ReturnType<typeof resolveDesktopUpdateButtonAction>;
   readonly showsEverything: boolean;
   readonly run: UpdateEverythingRun | null;
   readonly isDownloading: boolean;
+  readonly isFailed: boolean;
   readonly showCheckIcon: boolean;
 }) {
   const showUpdateDetails = action !== "none" || showsEverything || run !== null || isDownloading;
@@ -106,14 +105,15 @@ function resolveSidebarUpdatePresentation({
           ? "everything"
           : action === "install"
             ? "downloaded"
-            : action === "download"
-              ? "available"
-              : "idle";
+            : isFailed
+              ? "failed"
+              : action === "download"
+                ? "available"
+                : "idle";
 
   return {
     iconStatus,
     showUpdateDetails,
-    showUpdateIconState: showUpdateDetails && !showCheckIcon,
   } as const;
 }
 
@@ -177,7 +177,7 @@ async function installLocalUpdate(
   expectedVersion?: string,
 ): Promise<boolean> {
   try {
-    const result = await installDesktopUpdate(bridge, expectedVersion);
+    const result = await runDesktopUpdateInstall(bridge, expectedVersion);
     if (!result.accepted) {
       showDesktopUpdateDownloadedToast(bridge, result.state);
       return false;
@@ -239,9 +239,15 @@ function SidebarUpdateControl() {
   const isDownloading = state?.status === "downloading";
   const localUpdateVersion =
     state && action !== "none" ? getDesktopUpdateDownloadedVersion(state) : null;
-  const everything = useUpdateEverything(localUpdateVersion);
+  const everything = useUpdateEverything(localUpdateVersion, undefined, isConfirmingEverything);
   const checkProviderUpdates = useCheckProviderUpdates();
   const runsEverything = everything.hasUpdates && !isDownloading;
+  // A local update alone still confirms through the dialog when it would leave servers behind.
+  const confirmsEverything =
+    runsEverything ||
+    (localUpdateVersion !== null &&
+      !isDownloading &&
+      everything.rows.some((row) => row.skipped !== null));
   const run = useUpdateEverythingRun();
   const isRunningEverything = run !== null;
   const showCheckIcon = shouldShowDesktopUpdateCheckIcon({
@@ -249,11 +255,12 @@ function SidebarUpdateControl() {
     isChecking: state?.status === "checking" || isCheckingProviders,
     prefersReducedMotion,
   });
-  const { iconStatus, showUpdateDetails, showUpdateIconState } = resolveSidebarUpdatePresentation({
+  const { iconStatus, showUpdateDetails } = resolveSidebarUpdatePresentation({
     action,
     showsEverything: runsEverything,
     run,
     isDownloading,
+    isFailed: state?.status === "error",
     showCheckIcon,
   });
   const idleTooltip =
@@ -294,11 +301,18 @@ function SidebarUpdateControl() {
     const bridge = window.desktopBridge;
     if (isInteractionDisabled) return;
 
-    if (runsEverything) {
+    if (confirmsEverything) {
       setIsConfirmingEverything(true);
       // Machines that still cache an older latest version add their rows while the dialog is open.
       setProviderCheck("dialog");
-      void checkProviderUpdates({ quiet: true }).finally(() => setProviderCheck(null));
+      // With no app update on offer, a newer build found now adds this app's row too.
+      const appCheck =
+        bridge && action === "none" && canCheckForUpdate(state)
+          ? bridge.checkForUpdate()
+          : undefined;
+      void Promise.allSettled([appCheck, checkProviderUpdates({ quiet: true })]).then(() =>
+        setProviderCheck(null),
+      );
       return;
     }
 
@@ -313,28 +327,7 @@ function SidebarUpdateControl() {
     }
 
     if (action === "install") {
-      let confirmed = false;
-      try {
-        confirmed = await ensureLocalApi().dialogs.confirm(
-          getDesktopUpdateInstallConfirmationMessage(state),
-          { initialFocus: "confirm" },
-        );
-      } catch (error) {
-        setIsActionPending(false);
-        toastManager.add(
-          stackedThreadToast({
-            type: "error",
-            title: gt`Could not confirm update`,
-            description: thrownErrorMessage(error, m) ?? gt`Update confirmation failed.`,
-          }),
-        );
-        return;
-      }
-      if (!confirmed) {
-        setIsActionPending(false);
-        return;
-      }
-      void installLocalUpdate(bridge).finally(() => setIsActionPending(false));
+      void installDesktopUpdate(bridge, state).finally(() => setIsActionPending(false));
       return;
     }
 
@@ -416,6 +409,7 @@ function SidebarUpdateControl() {
       open={isConfirmingEverything}
       onOpenChange={setIsConfirmingEverything}
       version={everything.version}
+      serversOnly={localUpdateVersion === null}
       providerCount={everything.providerCount}
       rows={everything.rows}
       restarts={everything.restarts}
@@ -471,27 +465,15 @@ function SidebarUpdateControl() {
       );
     } else {
       const updateButton = (
-        <button
+        <SidebarMenuButton
+          size="icon"
           type="button"
           aria-label={
             idleTooltip?.detail ? gt`${{ tooltip }}: ${{ detail: idleTooltip.detail }}` : tooltip
           }
           aria-disabled={isInteractionDisabled || undefined}
-          className={cn(
-            "inline-flex size-8 items-center justify-center rounded-full outline-hidden ring-ring transition-colors focus-visible:ring-2 focus-visible:ring-inset",
-            isInteractionDisabled ? "cursor-not-allowed" : "cursor-pointer",
-            showUpdateIconState
-              ? cn(
-                  "bg-sidebar-control-surface text-sidebar-foreground",
-                  !isInteractionDisabled && "hover:bg-sidebar-row-hover",
-                )
-              : cn(
-                  "text-(--sidebar-icon-color)",
-                  !isInteractionDisabled &&
-                    "hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
-                ),
-            disabled && !showUpdateIconState && "opacity-60",
-          )}
+          // Keep status tooltips reachable while checking or downloading blocks the action.
+          style={{ pointerEvents: "auto" }}
           onClick={handleAction}
           onBlur={() => {
             suppressReleaseNotesFocusOpen.current = false;
@@ -517,7 +499,7 @@ function SidebarUpdateControl() {
           }}
         >
           {statusIcon}
-        </button>
+        </SidebarMenuButton>
       );
 
       control = (
@@ -559,11 +541,11 @@ function SidebarUpdateControl() {
                 <TooltipPopup
                   align="center"
                   side="top"
-                  variant={showUpdateDetails ? "glass" : "default"}
+                  variant={showUpdateDetails ? "popover" : "default"}
                 >
                   {idleTooltip?.detail ? (
                     <div className="text-left">
-                      <div className="font-medium">{idleTooltip.title}</div>
+                      <div className="text-meta">{idleTooltip.title}</div>
                       <div className="text-muted-foreground">{idleTooltip.detail}</div>
                     </div>
                   ) : (
@@ -589,11 +571,7 @@ function SidebarUpdateControl() {
                 side="top"
                 tooltipStyle
               >
-                <SidebarUpdateReleaseNotes
-                  shell={window.desktopBridge}
-                  state={state}
-                  tooltip={tooltip}
-                />
+                <SidebarUpdateReleaseNotes shell={window.desktopBridge} state={state} />
               </PopoverPopup>
             ) : null}
           </Popover>

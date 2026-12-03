@@ -13,8 +13,8 @@ import {
   worldLensKeyOf,
   worldLensNewThreadProjectRef,
 } from "../components/sidebar/SidebarWorlds.logic";
-import { isBrowserSurfaceFocused } from "../lib/previewFocus";
 import { shouldCreateNewThreadInCurrentProject } from "../components/Sidebar.logic";
+import { isBrowserSurfaceFocused, isPanelFindAvailable } from "../lib/previewFocus";
 import {
   createNewThreadHandler,
   readLastUsedProjectKey,
@@ -24,7 +24,7 @@ import { createScratchProjectActions } from "../hooks/useScratchProject";
 import { getClientSettings } from "../hooks/useSettings";
 import { startNewThreadFromContext } from "../lib/chatThreadActions";
 import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
-import { selectActiveRightPanel, useRightPanelStore } from "../rightPanelStore";
+import { isRightPanelOpen, selectActiveRightPanel, useRightPanelStore } from "../rightPanelStore";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { buildSidebarProjectSnapshots } from "../sidebarProjectGrouping";
 import { readProjects, readThreadShell } from "../state/entities";
@@ -37,6 +37,19 @@ import { useThreadSelectionStore } from "../threadSelectionStore";
 import { resolveThreadRouteTarget } from "../threadRoutes";
 import { useUiStateStore } from "../uiStateStore";
 import { type CommandHandler, registerCommands } from "./dispatcher";
+
+import {
+  closeLayoutTabByUser,
+  closeLayoutTabsByUser,
+  focusAdjacentLayoutTab,
+  openLayoutNewTab,
+  toggleFocusedLayoutFill,
+  toggleFocusedSidePaneFill,
+} from "../layout/layoutActions";
+import { readSelectedLayoutTabIds } from "../layout/paneTabSelection";
+import { useLayoutStore } from "../layout/layoutStore";
+import { selectFocusedPane, selectFocusedTab } from "../layout/layoutModel";
+import { isModalDialogOpen } from "../lib/modalDialog";
 
 const CHAT_ROUTE_ID = "/_chat";
 
@@ -79,7 +92,15 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
   };
   const readThreadContext = () => {
     const lastUsedProjectKey = readLastUsedProjectKey();
-    const target = readRouteTarget();
+    const focused = selectFocusedTab(useLayoutStore.getState().layout)?.content;
+    const target =
+      focused?.kind === "chat"
+        ? focused.target
+        : focused?.kind === "launcher"
+          ? focused.context
+          : focused?.kind === "surface"
+            ? { kind: "server" as const, threadRef: focused.threadRef }
+            : readRouteTarget();
     const drafts = useComposerDraftStore.getState();
     const activeThread = target?.kind === "server" ? readThreadShell(target.threadRef) : null;
     const activeDraftThread = target
@@ -90,6 +111,10 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
     return {
       activeDraftThread,
       activeThread: activeThread ?? undefined,
+      environmentId:
+        target?.kind === "server"
+          ? target.threadRef.environmentId
+          : (activeDraftThread?.environmentId ?? null),
       defaultProjectRef: resolveDefaultProjectRef(
         readProjects(),
         useUiStateStore.getState().projectOrder,
@@ -140,18 +165,70 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
       previewCommand(action)(event);
     };
 
-  return registerCommands(
+  const layoutShowing = () =>
+    readRouteTarget() !== null ||
+    router.state.location.pathname === "/pull-requests" ||
+    router.state.location.pathname === "/issues" ||
+    router.state.location.pathname === "/workflows" ||
+    (router.state.location.pathname === "/" && readProjects().length > 0);
+  const layoutCommand =
+    (action: () => void, allowRepeat = false): CommandHandler =>
+    (event) => {
+      if (!layoutShowing()) return false;
+      claim(event);
+      if (!event.repeat || allowRepeat) action();
+    };
+  const unregisterCommands = registerCommands(
     {
       "chat.newLocal": startNewLocal,
+      "tab.new": layoutCommand(() => openLayoutNewTab()),
+      "tab.next": layoutCommand(() => focusAdjacentLayoutTab(1), true),
+      "tab.previous": layoutCommand(() => focusAdjacentLayoutTab(-1), true),
+      "layout.splitRight": layoutCommand(() => openLayoutNewTab("new-column")),
+      "layout.splitDown": layoutCommand(() => openLayoutNewTab("split-down")),
+      "layout.fill": layoutCommand(toggleFocusedLayoutFill),
+      "rightPanel.toggleMaximized": (event) => {
+        if (!layoutShowing() || (!event.repeat && !toggleFocusedSidePaneFill())) return false;
+        claim(event);
+      },
+      "tab.close": (event) => {
+        if (router.state.location.search.pane !== 1 || event.repeat) return false;
+        const layout = useLayoutStore.getState().layout;
+        const focusedPane = selectFocusedPane(layout);
+        const selected = focusedPane ? readSelectedLayoutTabIds(focusedPane.id) : [];
+        if (selected.length >= 2) {
+          claim(event);
+          closeLayoutTabsByUser(selected);
+          return;
+        }
+        const focused = selectFocusedTab(layout);
+        if (!focused) return false;
+        claim(event);
+        closeLayoutTabByUser(focused.id);
+      },
       "chat.newWithoutProject": (event) => {
-        const { activeThread, activeDraftThread } = readThreadContext();
-        const environmentId = scratch.scratchEnvironmentId(
-          activeThread?.environmentId ?? activeDraftThread?.environmentId ?? null,
-        );
-        if (environmentId === null) return;
+        const context = readThreadContext();
+        const environmentId = scratch.scratchEnvironmentId(context.environmentId);
+        if (environmentId === null) {
+          const reason = scratch.scratchUnavailableReason(
+            context.environmentId ?? appAtomRegistry.get(primaryEnvironmentIdAtom),
+          );
+          if (reason === null) return;
+          claim(event);
+          toastManager.add(
+            stackedThreadToast({
+              type: "info",
+              title: m(msg("Can't start a thread without a project")),
+              description: reason,
+            }),
+          );
+          return;
+        }
         claim(event);
         void scratch.startScratchThread(environmentId);
       },
+      // Like main: several open projects ask which one. The thread then replaces the
+      // focused tab; cmd+T is the shortcut that adds a tab.
       "chat.new": (event) => {
         const groups = readProjectGroups();
         if (!getClientSettings().boringSidebarEnabled) {
@@ -182,6 +259,7 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
       },
       "preview.toggle": (event) => {
         claim(event);
+        if (event.repeat) return;
         const threadRef = readRouteThreadRef();
         if (!threadRef || (!canOperatePreview(threadRef.environmentId) && !readPreviewOpen())) {
           return;
@@ -203,8 +281,8 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
       "preview.zoomIn": zoomCommand("zoom-in"),
       "preview.zoomOut": zoomCommand("zoom-out"),
       "preview.resetZoom": zoomCommand("reset-zoom"),
-      // Unclaimed, the browser's own find runs when no thread handles panel find.
       "preview.find": (event) => {
+        if (!isPanelFindAvailable()) return false;
         const environmentId = readRouteEnvironmentId();
         if (!environmentId || !canOperatePreview(environmentId)) return false;
         claim(event);
@@ -215,7 +293,8 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
       when: () =>
         router.state.matches.some((match) => match.routeId === CHAT_ROUTE_ID) &&
         !router.state.matches.some((match) => isAppModalPage(match.pathname)) &&
-        !isCommandPaletteOpen(),
+        !isCommandPaletteOpen() &&
+        !isModalDialogOpen(),
       context: () => {
         const threadRef = readRouteThreadRef();
         return {
@@ -225,6 +304,7 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
                 threadRef,
               ).terminalOpen
             : false,
+          rightPanelOpen: isRightPanelOpen(threadRef),
           previewOpen: readPreviewOpen(),
         };
       },
@@ -237,4 +317,5 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
       },
     },
   );
+  return unregisterCommands;
 }

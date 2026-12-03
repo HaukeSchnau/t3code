@@ -4,6 +4,7 @@ import { presentThreadShell } from "@t3tools/client-runtime/state/models";
 import { threadsNeedingYou } from "@t3tools/client-runtime/state/thread-inbox";
 import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import type { AnyRouter } from "@tanstack/react-router";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentId, NeedsYouSubject, ThreadId } from "@t3tools/contracts";
 import type { ClientSettings } from "@t3tools/contracts/settings";
@@ -19,6 +20,9 @@ import {
 import { getClientSettings, subscribeClientSettings } from "../hooks/useSettings";
 import { isWindowsPlatform } from "../lib/utils";
 import { needsYouSubjectsAtom } from "../state/needsYou";
+import { selectVisibleLayoutTabs } from "../layout/layoutModel";
+import { useLayoutStore } from "../layout/layoutStore";
+import { followLayoutCompanions } from "../layout/openRules";
 import { environmentSummaries } from "../state/presentation";
 import { environmentShell } from "../state/shell";
 import { environmentThreadShells } from "../state/threads";
@@ -114,7 +118,25 @@ export function startThreadNotifications(
     (router.state.matches.at(-1)?.params ?? {}) as {
       environmentId?: EnvironmentId;
       threadId?: ThreadId;
+      draftId?: string;
     };
+  /** A pane shows the thread, also one the route does not name. */
+  const threadShown = (environmentId: EnvironmentId, threadId: ThreadId) => {
+    const active = activeThread();
+    if (active.environmentId === environmentId && active.threadId === threadId) return true;
+    const { layout, scrolledOffTabIds } = useLayoutStore.getState();
+    return (
+      (active.threadId !== undefined || active.draftId !== undefined) &&
+      selectVisibleLayoutTabs(layout).some(
+        (tab) =>
+          !scrolledOffTabIds.has(tab.id) &&
+          tab.content.kind === "chat" &&
+          tab.content.target.kind === "server" &&
+          tab.content.target.threadRef.environmentId === environmentId &&
+          tab.content.target.threadRef.threadId === threadId,
+      )
+    );
+  };
   const closeOpenedThreadToasts = () => {
     const { environmentId, threadId } = activeThread();
     if (environmentId === undefined || threadId === undefined) return;
@@ -245,11 +267,16 @@ export function startThreadNotifications(
           ? `${thread.title}: ${subject.text ?? ""}`
           : thread.title;
     const tag = subjectTag(environmentId, subject);
-    const open = () =>
+    const open = () => {
+      const threadRef = scopeThreadRef(environmentId, thread.id);
+      followLayoutCompanions(() =>
+        useLayoutStore.getState().focusChat({ kind: "server", threadRef }),
+      );
       void router.navigate({
         to: "/$environmentId/$threadId",
         params: { environmentId, threadId: thread.id },
       });
+    };
     const sound = () => {
       if (!tabState().sound || quiet) return;
       void playNotificationSound(completion ? "completion" : "input", () =>
@@ -340,7 +367,6 @@ export function startThreadNotifications(
     withClaimsLock(() => {
       const storage = needsYouStorage();
       const nowMs = Date.now();
-      const active = activeThread();
       for (const subject of subjects()) {
         // A newer version, such as its resolution, waits behind this lock and decides it.
         if (subject.version < (newest.get(subject.id) ?? 0)) continue;
@@ -362,7 +388,7 @@ export function startThreadNotifications(
         const tab = {
           ...tabState(),
           scheduled: subject.source === "reminder" || subject.source === "digest",
-          viewing: active.environmentId === environmentId && active.threadId === subject.threadId,
+          viewing: threadShown(environmentId, subject.threadId),
         };
         const channel = presentationChannel(tab);
         if (channel === null) {

@@ -38,6 +38,17 @@ vi.mock(import("@tanstack/react-router"), async (original) => ({
   ...(await original()),
   useNavigate: (() => state.navigate) as never,
   useSearch: (() => selectedIssue) as never,
+  // The page reads its search from the layout location, which falls back to the router's.
+  useLocation: ((options?: { select?: (location: unknown) => unknown }) => {
+    const location = {
+      href: "/issues",
+      pathname: "/issues",
+      hash: "",
+      search: selectedIssue,
+      state: {},
+    };
+    return options?.select ? options.select(location) : location;
+  }) as never,
 }));
 vi.mock(import("~/state/server"), async (original) => {
   const { Atom } = await import("effect/reactivity");
@@ -145,7 +156,9 @@ describe("IssuesPage shortcuts", () => {
 
     expect(panelSurfaces()).toEqual([]);
     expect(state.navigate).toHaveBeenCalledOnce();
-    expect(state.navigate).toHaveBeenCalledWith({ search: { who: "all", status: "open" } });
+    expect(state.navigate).toHaveBeenCalledWith(
+      expect.objectContaining({ search: { who: "all", status: "open" } }),
+    );
   });
 
   it("ignores right panel shortcuts while a menu is open", async () => {
@@ -154,7 +167,10 @@ describe("IssuesPage shortcuts", () => {
     await using screen = await render(<IssuesPage />);
     await vi.waitFor(() => expect(panelSurfaces()).toHaveLength(1));
 
-    await userEvent.click(screen.getByRole("button", { name: /^Sort issues:/ }));
+    // Without the app's CSS, layer 6's open issue panel covers the list header here.
+    await act(() =>
+      (screen.getByRole("button", { name: /^Sort issues:/ }).element() as HTMLElement).click(),
+    );
     const menu = page.getByRole("menu");
     await expect.element(menu).toBeVisible();
 
@@ -333,7 +349,10 @@ describe("IssuesPage selection", () => {
     using _timers = fakeTimers({ now: 0 });
     const rowReads = () => state.detailReads.filter((read) => read.includes('"key":"8"'));
 
-    await userEvent.hover(row);
+    // Without the app's CSS, layer 6's split row covers the list; rest on the row directly.
+    await act(() => {
+      row.element().dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
+    });
     await act(() => vi.advanceTimersByTime(150));
     const prefetched = new Set(rowReads());
     expect(prefetched.size).toBe(1);
@@ -412,5 +431,61 @@ describe("IssueFiltersMenu keyboard focus", () => {
 
     await userEvent.keyboard("{Escape}");
     await expect.element(assigneeTrigger).toHaveFocus();
+  });
+
+  it("focuses the Projects search input when opened from the keyboard", async () => {
+    const onHiddenProjects = vi.fn();
+    const Icon = () => null;
+    const projects = Array.from({ length: 9 }, (_, index) => ({
+      id: ProjectId.make(`project-${index + 1}`),
+      environmentId,
+      title: `proj-${index + 1}`,
+      workspaceRoot: `/work/proj-${index + 1}`,
+    }));
+    await using screen = await render(
+      <IssueFiltersMenu
+        state="open"
+        stateOptions={[{ value: "open", label: "Open", Icon }]}
+        onState={() => {}}
+        involvement="all"
+        involvementOptions={[{ value: "all", label: "All", Icon }]}
+        onInvolvement={() => {}}
+        scopes={[]}
+        labels={[]}
+        onLabels={() => {}}
+        assignee={undefined}
+        onAssignee={() => {}}
+        projects={projects}
+        hiddenProjects={new Set()}
+        onHiddenProjects={onHiddenProjects}
+      />,
+      { router: false },
+    );
+
+    const filtersButton = screen.getByRole("button", { name: "Filters" });
+    filtersButton.element().focus();
+    await userEvent.keyboard("{Enter}");
+
+    const projectsTrigger = page.getByRole("menuitem", { name: /Projects/ });
+    await expect.element(projectsTrigger).toBeVisible();
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}");
+    await expect.element(projectsTrigger).toHaveFocus();
+    await userEvent.keyboard("{ArrowRight}");
+
+    const projectsSearch = page.getByPlaceholder("Search projects");
+    await expect.element(projectsSearch).toHaveFocus();
+    await userEvent.keyboard("proj-9");
+    await expect.element(projectsSearch).toHaveValue("proj-9");
+    await expect.element(page.getByRole("menuitemcheckbox", { name: /proj-9/ })).toBeVisible();
+    await expect
+      .element(page.getByRole("menuitemcheckbox", { name: /proj-1/ }))
+      .not.toBeInTheDocument();
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}{Enter}");
+    expect(onHiddenProjects).toHaveBeenLastCalledWith([
+      [environmentId, ProjectId.make("project-9")],
+    ]);
+
+    await userEvent.keyboard("{Escape}");
+    await expect.element(projectsTrigger).toHaveFocus();
   });
 });

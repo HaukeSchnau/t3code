@@ -11,6 +11,12 @@ import { getTerminalFocusOwner, type TerminalFocusOwner } from "../../lib/termin
 import type { ComposerHandleRef } from "../../composerHandleContext";
 import { isRightPanelShortcutBlockedByContextMenu } from "../../shortcuts/rightPanelShortcuts";
 import type { BranchToolbarHandle } from "../BranchToolbar";
+import {
+  useLayoutPaneFocusedRef,
+  useLayoutPaneOwnsThreadRef,
+  RELATED_CHAT_COMMANDS,
+} from "../../layout/layoutPaneContext";
+import { isModalDialogOpen } from "../../lib/modalDialog";
 import { isInsideComposerFloatingLayer } from "./composerEventScope";
 import {
   shouldTypeToFocusComposer,
@@ -30,39 +36,66 @@ export type ChatShortcutCommands = Partial<Record<KeybindingCommand, ChatShortcu
 const SIDE_CHAT_PANE_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
   "rightPanel.toggle",
   "rightPanel.close",
-  "rightPanel.toggleMaximized",
+]);
+
+const PANEL_TOGGLE_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
+  "rightPanel.toggle",
+  "threadPanel.toggle",
+  "diff.toggle",
+  "pullRequests.toggle",
+  "terminal.toggle",
+]);
+/** A side chat's own commands, run from anywhere in its pane: its find and its queue. */
+const SIDE_CHAT_OWN_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
+  "chat.find",
+  "thread.steerQueuedMessage",
+  "thread.editQueuedMessage",
 ]);
 // The narrow right panel renders as a sheet-popup, so it must not block closing itself.
 const OPEN_LAYER = `:is(${TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR}):not([data-slot="sheet-popup"])`;
 
-// Composer popups portal out of the side chat pane, so DOM ancestry cannot name their chat;
+// The mobile sidebar is a layer of the app, not a popup a chat opened.
+const PORTALLED_POPUP = `${OPEN_LAYER}:not([data-slot="sidebar"])`;
+
+// Popups portal out of the side chat pane, so DOM ancestry cannot name their chat;
 // the embedded pane that last took focus or a pointer press owns them instead.
 let popupOwner: Element | null = null;
 const embeddedPanes = new Set<Element>();
 
+function isInsidePortalledPopup(target: Element): boolean {
+  return isInsideComposerFloatingLayer(target) || target.closest(PORTALLED_POPUP) !== null;
+}
+
 function trackPopupOwner(target: EventTarget | null) {
-  if (
-    !(target instanceof Element) ||
-    isInsideComposerFloatingLayer(target) ||
-    target.hasAttribute("data-base-ui-focus-guard")
-  )
-    return;
+  if (!(target instanceof Element) || target.hasAttribute("data-base-ui-focus-guard")) return;
   const pane = target.closest("[data-side-chat-pane]");
+  if (pane === null && isInsidePortalledPopup(target)) return;
   popupOwner = pane && embeddedPanes.has(pane) ? pane : null;
 }
 
 const onPopupOwnerEvent = (event: Event) => trackPopupOwner(event.target);
 
-/** Whether a key event belongs to a side chat: pressed in its pane or in a composer popup it opened. */
+/** Whether a key event belongs to a side chat: pressed in its pane or in a popup it opened. */
 export function isSideChatShortcutTarget(target: EventTarget | null): boolean {
   return sideChatOwnerFor(target) !== null;
+}
+
+/**
+ * Whether a side chat's key was pressed in its pane or a composer popup. Its other popups,
+ * such as a message menu, keep their keys: neither chat acts on them.
+ */
+export function isSideChatCommandTarget(target: EventTarget | null): boolean {
+  return (
+    target instanceof Element &&
+    (target.closest("[data-side-chat-pane]") !== null || isInsideComposerFloatingLayer(target))
+  );
 }
 
 function sideChatOwnerFor(target: EventTarget | null): Element | null {
   if (!(target instanceof Element)) return null;
   const pane = target.closest("[data-side-chat-pane]");
   if (pane) return pane;
-  return isInsideComposerFloatingLayer(target) &&
+  return isInsidePortalledPopup(target) &&
     popupOwner?.isConnected &&
     popupOwner.closest("[inert]") === null
     ? popupOwner
@@ -72,9 +105,9 @@ function sideChatOwnerFor(target: EventTarget | null): Element | null {
 interface ChatShortcutsInput {
   readonly enabled: boolean;
   /**
-   * A side chat inside another chat handles its pane's find, composer chords, and portalled
-   * composer popups via a capture listener on `window`, while keeping Escape find dismissal
-   * on its pane and leaving non-composer window shortcuts to the outer chat.
+   * A side chat inside another chat handles its pane's find and queue, composer chords, and
+   * the popups it portals out via a capture listener on `window`, while keeping Escape find
+   * dismissal on its pane and leaving non-composer window shortcuts to the outer chat.
    */
   readonly embedded?: boolean;
   readonly composerElement?: HTMLElement | null;
@@ -101,27 +134,36 @@ interface ChatShortcutsInput {
 export function useChatShortcuts(input: ChatShortcutsInput) {
   const embedded = input.embedded === true;
   const composerElement = embedded ? (input.composerElement ?? null) : null;
+  const paneFocusedRef = useLayoutPaneFocusedRef();
+  const paneOwnsThreadRef = useLayoutPaneOwnsThreadRef();
   const handleShortcut = useEffectEvent((event: KeyboardEvent) => {
+    if (!paneOwnsThreadRef.current) return;
     if (event.target instanceof Element && event.target.closest("[data-keybinding-capture]")) {
       return;
     }
+    const focused = paneFocusedRef.current;
     const { keybindings } = input;
-    if (preventRepeatedTerminalCloseShortcut(event, keybindings)) {
+    if (focused && preventRepeatedTerminalCloseShortcut(event, keybindings)) {
       event.stopPropagation();
       return;
     }
     if (input.threadFindActive && event.key === "Escape") return;
-    if (isTerminalCloseConfirmPending() && preventTerminalCloseShortcut(event, keybindings)) {
+    if (
+      focused &&
+      isTerminalCloseConfirmPending() &&
+      preventTerminalCloseShortcut(event, keybindings)
+    ) {
       event.stopPropagation();
       return;
     }
-    if (!input.enabled || isCommandPaletteOpen()) return;
+    if (!input.enabled || isCommandPaletteOpen() || isModalDialogOpen()) return;
     const inSideChatPane = sideChatOwnerFor(event.target) !== null;
     const terminalFocusOwner = getTerminalFocusOwner();
     if (event.defaultPrevented && terminalFocusOwner === null) return;
     const shortcutContext = input.getShortcutContext(event.target);
 
     if (
+      focused &&
       !inSideChatPane &&
       !shortcutContext.terminalFocus &&
       !shortcutContext.modelPickerOpen &&
@@ -136,31 +178,47 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     const command = resolveChatShortcutCommand(event, keybindings, input.scriptKeybindings, {
       context: shortcutContext,
     });
-    if (!command || (inSideChatPane && !SIDE_CHAT_PANE_COMMANDS.has(command))) return;
+    if (
+      !command ||
+      (!focused && !RELATED_CHAT_COMMANDS.has(command)) ||
+      (inSideChatPane && !SIDE_CHAT_PANE_COMMANDS.has(command))
+    )
+      return;
     if (isRightPanelShortcutBlockedByContextMenu(command)) return;
     const isBlockedByOpenLayer =
       command === "rightPanel.close" ||
       command === "rightPanel.toggle" ||
       command === "terminal.toggle";
     if (isBlockedByOpenLayer && document.querySelector(OPEN_LAYER) !== null) return;
+    // Escape dismisses any open layer, the narrow right panel sheet included, before it stops.
+    if (
+      command === "thread.stop" &&
+      event.key === "Escape" &&
+      document.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null
+    )
+      return;
     const run =
       input.commands[command] ??
       composerShortcutCommands(input.composerRef, input.branchToolbarRef)[command] ??
       input.fallback(command);
     if (!run) return;
     if (!inSideChatPane) popupOwner = null;
-    const handled = run({ event, terminalFocusOwner });
-    if (
-      handled === false &&
-      (terminalFocusOwner === null ||
-        (command !== "terminal.previous" && command !== "terminal.next"))
-    )
-      return;
+    const held = event.repeat && PANEL_TOGGLE_COMMANDS.has(command);
+    if (!held) {
+      const handled = run({ event, terminalFocusOwner });
+      if (
+        handled === false &&
+        (terminalFocusOwner === null ||
+          (command !== "terminal.previous" && command !== "terminal.next"))
+      )
+        return;
+    }
     event.preventDefault();
     event.stopPropagation();
   });
   const dismissFind = useEffectEvent((event: KeyboardEvent) => {
     if (
+      !paneOwnsThreadRef.current ||
       event.key !== "Escape" ||
       !input.threadFindActive ||
       event.defaultPrevented ||
@@ -179,12 +237,12 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
   });
   const handleSideChatShortcut = useEffectEvent((event: KeyboardEvent, pane: HTMLElement) => {
     if (event.defaultPrevented || isCommandPaletteOpen()) return;
-    if (sideChatOwnerFor(event.target) !== pane) return;
+    if (sideChatOwnerFor(event.target) !== pane || !isSideChatCommandTarget(event.target)) return;
     const command = resolveChatShortcutCommand(event, input.keybindings, input.scriptKeybindings, {
       context: input.getShortcutContext(event.target),
     });
     let run: ChatShortcutHandler | undefined;
-    if (command === "chat.find") run = input.commands[command];
+    if (command && SIDE_CHAT_OWN_COMMANDS.has(command)) run = input.commands[command];
     else if (
       command &&
       (isInsideComposerFloatingLayer(event.target) ||

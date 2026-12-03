@@ -12,7 +12,13 @@ import {
   ComboboxTrigger,
 } from "./combobox";
 import { SharedTooltipProvider, SharedTooltipTrigger } from "./shared-tooltip";
-import { Tooltip, TooltipPopup, TooltipScrollDismissArea, TooltipTrigger } from "./tooltip";
+import {
+  Tooltip,
+  TooltipPopup,
+  TooltipProvider,
+  TooltipScrollDismissArea,
+  TooltipTrigger,
+} from "./tooltip";
 
 function TimelineAction({ shared }: { shared: boolean }) {
   if (shared) {
@@ -129,6 +135,8 @@ it("keeps a fading shared tooltip in place when the combobox list scrolls", asyn
   const tooltip = page.getByText("Project path");
   await expect.element(tooltip).toBeVisible();
   const popup = tooltip.element().closest<HTMLElement>('[data-slot="tooltip-popup"]')!;
+  // toBeVisible passes during the fade-in; a scroll then would fade out from near zero opacity.
+  await vi.waitFor(() => expect(getComputedStyle(popup).opacity).toBe("1"));
   const opened = popup.getBoundingClientRect().top;
 
   // A few pixels keep the pointer over the trigger, so only the scroll closes the tooltip.
@@ -203,6 +211,46 @@ it("refreshes a pending shared tooltip if its label changes during the open dela
   expect(page.getByText("Copied").query()).toBeNull();
 });
 
+it("blocks sidebar hover cards until scrolling settles", async () => {
+  const onOpenChange = vi.fn();
+  await using screen = await render(
+    <TooltipScrollDismissArea suppressHoverWhileScrolling>
+      <div data-testid="viewport">
+        <TooltipProvider delay={50} closeDelay={0} timeout={400}>
+          <Tooltip>
+            <TooltipTrigger>First row</TooltipTrigger>
+            <TooltipPopup>First details</TooltipPopup>
+          </Tooltip>
+          <Tooltip onOpenChange={onOpenChange}>
+            <TooltipTrigger>Second row</TooltipTrigger>
+            <TooltipPopup>Second details</TooltipPopup>
+          </Tooltip>
+        </TooltipProvider>
+      </div>
+    </TooltipScrollDismissArea>,
+  );
+  using _timers = fakeTimers();
+  await act(() => screen.getByTestId("viewport").element().dispatchEvent(new Event("scroll")));
+  // A Playwright hover runs the fake clock on for as long as it really takes, so on a slow
+  // runner the window lapsed mid-hover; the pointer arrives in the page instead.
+  const secondRow = screen.getByRole("button", { name: "Second row" }).element();
+  await act(() => {
+    secondRow.dispatchEvent(new MouseEvent("mouseenter"));
+    secondRow.dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
+  });
+  await act(() => vi.advanceTimersByTime(50));
+  await expect.element(page.getByText("Second details")).not.toBeInTheDocument();
+  expect(onOpenChange.mock.calls.some(([open, details]) => open && !details.isCanceled)).toBe(
+    false,
+  );
+
+  await act(() => vi.advanceTimersByTime(200));
+  await screen.getByRole("button", { name: "First row" }).hover();
+  await screen.getByRole("button", { name: "Second row" }).hover();
+  await act(() => vi.advanceTimersByTime(600));
+  await expect.element(page.getByText("Second details")).toBeInTheDocument();
+});
+
 it("opens a shared tooltip in place the first time", async () => {
   await using _screen = await render(
     // Away from the corner the unpositioned popup sits in, so a slide from there is a real move.
@@ -236,7 +284,7 @@ it("jumps between a row's side card and its button's tooltip instead of sliding 
           label="Thread details"
           side="right"
           align="start"
-          variant="glass"
+          variant="thread"
           render={<div className="flex w-60 items-center justify-between p-2" />}
         >
           <span>Thread title</span>

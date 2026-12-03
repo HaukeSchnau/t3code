@@ -61,6 +61,7 @@ const state = vi.hoisted(() => ({
   commands: [] as Array<readonly [label: string | undefined, input: unknown]>,
   permitted: true,
   detailError: null as string | null,
+  detailPending: false,
   linked: [] as ReadonlyArray<string>,
   sessionId: null as string | null,
 }));
@@ -78,6 +79,7 @@ function setup(
   state.commands = [];
   state.permitted = true;
   state.detailError = null;
+  state.detailPending = false;
   state.linked = [];
   state.sessionId = null;
 }
@@ -110,7 +112,7 @@ vi.mock(import("../../state/query"), async (original) => ({
     data:
       request === state.live
         ? state.snapshot
-        : state.detailError !== null
+        : state.detailError !== null || state.detailPending
           ? null
           : {
               run: null,
@@ -299,6 +301,28 @@ describe("WorkflowRunsView", () => {
         ],
       ]),
     );
+  });
+
+  it("keeps a waiting question's focus when its steps arrive", async () => {
+    setup(
+      {
+        runs: [run({ runId: "ship", title: "Release 1.2", status: "waiting", detail: "approve" })],
+        questions: [question],
+      },
+      { ship: [step({ name: "approve", kind: "ask", status: "running", endedAt: null })] },
+    );
+    state.detailPending = true;
+    await using _desktop = await desktop();
+    await using screen = await render(page("ship"));
+    await expect.element(screen.getByText("Loading steps…")).toBeVisible();
+    const hold = screen.getByRole("button", { name: "Hold", exact: true }).element();
+    if (!(hold instanceof HTMLElement)) throw new Error("Hold is not a button");
+    hold.focus();
+
+    state.detailPending = false;
+    await screen.rerender(page("ship"));
+    await expect.element(screen.getByRole("navigation", { name: "Steps so far" })).toBeVisible();
+    expect(document.activeElement).toBe(hold);
   });
 
   it("answers a question whose steps did not load, and says a linked run is not here", async () => {
@@ -561,7 +585,7 @@ describe("WorkflowRunsView", () => {
     const flow = screen.getByRole("navigation", { name: "Steps so far" });
     await expect
       .element(flow)
-      .toMatchTextContent(/load · existing-prs.*triage.*Reproduced on main\..*implement.*approve/);
+      .toMatchTextContent(/load, existing-prs.*triage.*Reproduced on main\..*implement.*approve/);
 
     await flow.getByRole("button", { name: /triage/ }).click();
     const triage = screen.getByRole("region", { name: "triage" });
@@ -587,7 +611,7 @@ describe("WorkflowRunsView", () => {
     await expect
       .element(screen.getByRole("region", { name: "approve" }))
       .toMatchTextContent("You said Fix it: It hits everyone on Windows");
-    await flow.getByRole("button", { name: /load · existing-prs/ }).click();
+    await flow.getByRole("button", { name: /load, existing-prs/ }).click();
     await expect
       .element(screen.getByRole("region", { name: "Quick steps" }))
       .toMatchTextContent("loadexisting-prs");
@@ -664,7 +688,7 @@ describe("WorkflowRunsView", () => {
     await flow.getByRole("button", { name: /wanted/ }).click();
     await expect
       .element(screen.getByRole("region", { name: "wanted" }))
-      .toMatchTextContent(/withdrawn · 1m 0s.*Withdrawn by t3 CLI: settled elsewhere/);
+      .toMatchTextContent(/withdrawn1m 0s.*Withdrawn by t3 CLI: settled elsewhere/);
   });
 
   it("opens an agent's thread on an environment this server links to", async () => {

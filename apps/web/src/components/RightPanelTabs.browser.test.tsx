@@ -70,80 +70,82 @@ const surfaces: RightPanelSurface[] = Array.from({ length: 16 }, (_, index) => (
 }));
 
 describe("RightPanelTabs", () => {
-  it("a flick that scrolls the tab strip to its left edge keeps the thread, and so does a swipe from the edge", async () => {
-    navigateHistory.mockReset();
-    const { bridge, scroll } = trackpad();
-    using _bridge = stubGlobal("desktopBridge", bridge);
-    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
-    const panel = document.createElement("div");
-    panel.style.cssText = "width: 320px; height: 200px; display: flex";
-    const noop = () => {};
-    await using screen = await render(
-      <>
-        <HistorySwipeNavigation />
-        <RightPanelTabs
-          mode="embedded"
-          keybindings={[]}
-          getShortcutContext={() => ({
-            terminalFocus: false,
-            terminalOpen: false,
-            previewFocus: false,
-            previewOpen: false,
-            isWeb: true,
-            isDesktop: false,
-          })}
-          surfaces={surfaces}
-          environmentId={null}
-          activeSurfaceId={null}
-          pendingSurfaceIds={new Set()}
-          previewSessions={{}}
-          desktopByTabId={{}}
-          terminalLabelsById={new Map(surfaces.map((surface) => [surface.id, "Terminal"]))}
-          onActivate={noop}
-          onCloseSurface={noop}
-          onCloseSelectedSurfaces={noop}
-          onCloseOtherSurfaces={noop}
-          onCloseSurfacesToRight={noop}
-          onCloseAllSurfaces={noop}
-          onCopyFilePath={noop}
-          onAddBrowser={noop}
-          onAddBrowserInProfile={noop}
-          onAddTerminal={noop}
-          onAddDiff={noop}
-          onAddFiles={noop}
-          onAddPullRequest={noop}
-          onAddPullRequests={noop}
-          onAddDevice={noop}
-          browserAvailable={false}
-          terminalAvailable
-          diffAvailable={false}
-          filesAvailable={false}
-          pullRequestAvailable={false}
-          pullRequestsAvailable={false}
-          deviceAvailable={false}
-        >
-          {null}
-        </RightPanelTabs>
-      </>,
-      { container: panel },
-    );
-    const viewport = screen.container.querySelector<HTMLElement>(
-      '[data-right-panel-tab-list] [data-slot="scroll-area-viewport"]',
-    )!;
-    expect(viewport.scrollWidth - viewport.clientWidth).toBeGreaterThan(120);
-    viewport.scrollLeft = 120;
+  it.each(["embedded", "inline"] as const)(
+    "%s: a flick that scrolls the tab strip to its left edge keeps the thread, and so does a swipe from the edge",
+    async (mode) => {
+      navigateHistory.mockReset();
+      const { bridge, scroll } = trackpad();
+      using _bridge = stubGlobal("desktopBridge", bridge);
+      using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+      const panel = document.createElement("div");
+      panel.style.cssText = "width: 320px; height: 200px; display: flex";
+      const noop = () => {};
+      await using screen = await render(
+        <>
+          <HistorySwipeNavigation />
+          <RightPanelTabs
+            mode={mode}
+            keybindings={[]}
+            surfaces={surfaces}
+            environmentId={null}
+            activeSurfaceId={null}
+            pendingSurfaceIds={new Set()}
+            previewSessions={{}}
+            desktopByTabId={{}}
+            terminalLabelsById={new Map(surfaces.map((surface) => [surface.id, "Terminal"]))}
+            onActivate={noop}
+            onCloseSurface={noop}
+            onCloseSelectedSurfaces={noop}
+            onCloseOtherSurfaces={noop}
+            onCloseSurfacesToRight={noop}
+            onCloseAllSurfaces={noop}
+            onCopyFilePath={noop}
+            onAddBrowser={noop}
+            onAddBrowserInProfile={noop}
+            onAddTerminal={noop}
+            onAddDiff={noop}
+            onAddFiles={noop}
+            onAddPullRequest={noop}
+            onAddPullRequests={noop}
+            onAddDevice={noop}
+            browserAvailable={false}
+            terminalAvailable
+            diffAvailable={false}
+            filesAvailable={false}
+            pullRequestAvailable={false}
+            pullRequestsAvailable={false}
+            deviceAvailable={false}
+          >
+            {null}
+          </RightPanelTabs>
+        </>,
+        { container: panel },
+      );
+      const viewport = screen.container.querySelector<HTMLElement>(
+        '[data-layout-tab-strip], [data-right-panel-tab-list] [data-slot="scroll-area-viewport"]',
+      )!;
+      expect(viewport.scrollWidth - viewport.clientWidth).toBeGreaterThan(120);
+      if (mode === "inline") {
+        viewport.scrollLeft = 120;
+        await userEvent.wheel(screen.getByRole("button", { name: "Scroll tabs right" }), {
+          delta: { x: 40 },
+        });
+        await vi.waitFor(() => expect(viewport.scrollLeft).toBe(160));
+      }
+      viewport.scrollLeft = 120;
 
-    const momentum = Array.from({ length: 24 }, (_, index) => -60 * 0.85 ** index);
-    scroll(viewport.querySelector("[data-active-tab]")!, [-10, -20, -30, ...momentum]);
+      const momentum = Array.from({ length: 24 }, (_, index) => -60 * 0.85 ** index);
+      scroll(viewport.querySelector("[data-active-tab]")!, [-10, -20, -30, ...momentum]);
 
-    expect(viewport.scrollLeft).toBe(0);
-    expect(navigateHistory).not.toHaveBeenCalled();
+      expect(viewport.scrollLeft).toBe(0);
+      expect(navigateHistory).not.toHaveBeenCalled();
 
-    viewport.scrollLeft = 0;
-    scroll(viewport.querySelector("[data-active-tab]")!, [-40, -40, -40, -40, -40]);
+      viewport.scrollLeft = 0;
+      scroll(viewport.querySelector("[data-active-tab]")!, [-40, -40, -40, -40, -40]);
 
-    expect(navigateHistory).not.toHaveBeenCalled();
-  });
+      expect(navigateHistory).not.toHaveBeenCalled();
+    },
+  );
 });
 
 const BROWSER_SURFACE: RightPanelSurface = {
@@ -158,14 +160,6 @@ function panel(activeSurface: RightPanelSurface) {
   const props: RightPanelTabsProps = {
     mode: "inline",
     keybindings: [],
-    getShortcutContext: () => ({
-      terminalFocus: false,
-      terminalOpen: false,
-      previewFocus: false,
-      previewOpen: true,
-      isWeb: true,
-      isDesktop: false,
-    }),
     surfaces: [BROWSER_SURFACE, DIFF_SURFACE],
     environmentId: EnvironmentId.make("environment-local"),
     activeSurfaceId: activeSurface.id,
@@ -219,12 +213,22 @@ it("shows scroll arrows only when the panel tabs and add button cannot fit", asy
       revealRequestId: 0,
     }),
   );
+  // Layer 6 caps an inline panel at 70% of the window, so the window has room for the wider row.
+  const viewportSize = { width: window.innerWidth, height: window.innerHeight };
+  await page.viewport(1400, 900);
+  await using _viewport = {
+    [Symbol.asyncDispose]: () => page.viewport(viewportSize.width, viewportSize.height),
+  };
   const container = document.createElement("div");
   container.style.cssText = "width: 320px; height: 200px; display: flex";
+  // Layer 6 shows the arrows only on an inline strip; an embedded panel's notched tabs scroll by wheel.
   await using screen = await render(
     <RightPanelTabs
       {...(panel(DIFF_SURFACE).props as RightPanelTabsProps)}
-      mode="embedded"
+      mode="inline"
+      // The inline panel takes the row less the chat column's 360 px, up to this width.
+      widthStorageKey="t3code:test-panel-tab-arrows"
+      defaultWidth={4000}
       surfaces={[DIFF_SURFACE, ...files]}
     >
       {null}
@@ -238,9 +242,19 @@ it("shows scroll arrows only when the panel tabs and add button cannot fit", asy
   )!;
   await expect.element(arrows).toBeVisible();
 
-  const stripWidth =
-    arrows.element().getBoundingClientRect().right - viewport.getBoundingClientRect().left;
-  const fitWidth = container.clientWidth + viewport.scrollWidth - stripWidth;
+  // Layer 6's inline strip has the arrows outside the viewport, so their room comes back once
+  // they hide. The panel gets the row less the chat column's 360 px.
+  const panelHost = screen.container.querySelector<HTMLElement>(
+    '[data-preview-panel-mode="inline"]',
+  )!;
+  const arrowsElement = arrows.element() as HTMLElement;
+  const arrowsRoom =
+    arrowsElement.offsetWidth +
+    (Number.parseFloat(
+      getComputedStyle(arrowsElement.closest("[data-right-panel-tabbar]")!).columnGap,
+    ) || 0);
+  const fitWidth =
+    panelHost.offsetWidth + viewport.scrollWidth - viewport.clientWidth - arrowsRoom + 360;
   container.style.width = `${fitWidth + 3}px`;
   await expect.element(arrows).not.toBeInTheDocument();
 
@@ -384,7 +398,7 @@ describe("device tab rename", () => {
     const { width } = tab.getBoundingClientRect();
 
     await userEvent.hover(tab, { position: { x: 2, y: 12 } });
-    await expect.element(page.getByText("Device host · iOS")).toBeVisible();
+    await expect.element(page.getByText("Device host", { exact: true })).toBeVisible();
 
     await userEvent.click(screen.getByRole("button", { name: "Close Phone" }));
     expect(onCloseSurface).toHaveBeenCalledOnce();
@@ -442,20 +456,11 @@ async function pressModT() {
 }
 
 describe("add surface launcher", () => {
-  it("hides the button, closes the open menu and stops taking Mod+T and the desktop menu action once no surface can be added", async () => {
-    const menuListeners = new Set<(action: string) => void>();
-    using _bridge = stubGlobal("desktopBridge", {
-      onMenuAction: (listener: (action: string) => void) => {
-        menuListeners.add(listener);
-        return () => menuListeners.delete(listener);
-      },
-    });
-    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+  it("hides the button and closes the open menu once no surface can be added", async () => {
     const tabs = (sideChatAvailable: boolean) => (
       <RightPanelTabs
         {...(panel(DIFF_SURFACE).props as RightPanelTabsProps)}
         open
-        keybindings={DEFAULT_RESOLVED_KEYBINDINGS}
         browserAvailable={false}
         terminalAvailable={false}
         diffAvailable={false}
@@ -473,15 +478,11 @@ describe("add surface launcher", () => {
     const addButton = screen.getByRole("button", { name: "Add panel surface" });
 
     await expect.element(addButton).toBeInTheDocument();
-    expect(menuListeners.size).toBe(1);
-    expect(await pressModT()).toBe(true);
+    await userEvent.click(addButton);
     await expect.element(page.getByRole("menu")).toBeVisible();
 
     await screen.rerender(tabs(false));
     expect(addButton.query()).toBeNull();
-    expect(page.getByRole("menu").query()).toBeNull();
-    expect(menuListeners.size).toBe(0);
-    expect(await pressModT()).toBe(false);
     expect(page.getByRole("menu").query()).toBeNull();
   });
 
@@ -541,23 +542,13 @@ describe("add surface launcher", () => {
       </RightPanelTabs>,
     );
 
-    expect(await pressModT()).toBe(true);
-    const menu = page.getByRole("menu");
-    await expect.element(menu).toBeVisible();
-    await vi.waitFor(() => {
-      expect(menu.element().contains(document.activeElement)).toBe(true);
-    });
-
-    expect(await pressModT()).toBe(true);
-    await expect.element(menu).toBeVisible();
-    await vi.waitFor(() => {
-      expect(menu.element().contains(document.activeElement)).toBe(true);
-    });
-
+    // Layer 6 has no Add menu behind Mod+T: the empty panel is the launcher, and its keys keep
+    // working however often Mod+T is pressed.
+    expect(await pressModT()).toBe(false);
+    expect(await pressModT()).toBe(false);
     await userEvent.keyboard("f");
     await vi.waitFor(() => {
       expect(onAddFiles).toHaveBeenCalledTimes(1);
     });
-    await expect.element(menu).not.toBeInTheDocument();
   });
 });

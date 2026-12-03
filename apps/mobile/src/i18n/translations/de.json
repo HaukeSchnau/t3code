@@ -2660,8 +2660,8 @@
   ],
   "5887433c45d03e78": "Thread kopiert",
   "f8dd92a3549f906f": "Thread konnte nicht kopiert werden",
-  "86dc00963b0c0848": "PR-Link kopiert",
-  "b081c01918943e5b": "PR-Link konnte nicht kopiert werden",
+  "81f9f7be71072e3d": [["shortLabel"], "-Link kopiert"],
+  "709c90f2c68e6d78": [["shortLabel"], "-Link konnte nicht kopiert werden"],
   "54c7a415088f5c81": "Thread-Titel",
   "cfa883244b228f98": "Projektsymbol",
   "146f0153eea600a0": "Projektname",
@@ -3522,26 +3522,6 @@
   ],
   "bea831d808c58a30": "Server-Update fehlgeschlagen:",
   "7d58eea9b7b3617b": "Die Umgebungsdaten konnten nicht synchronisiert werden.",
-  "1f18ce565b54190e": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " Subagent gestartet"],
-        "other": [["count"], " Subagenten gestartet"]
-      }
-    ]
-  ],
-  "8dcc303435fdb484": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " Subagent ausgeführt"],
-        "other": [["count"], " Subagenten ausgeführt"]
-      }
-    ]
-  ],
   "a70213a92747bc79": [["count"], " arbeiten"],
   "5cd31e4a180d5252": [["count"], " fertig"],
   "b68af0dcf56ec1c2": [["count"], " fehlgeschlagen"],
@@ -4100,6 +4080,7 @@
       }
     ]
   ],
+  "d05a0fd1d59cacea": ["seit ", ["duration"]],
   "e8f8c6d9d4065968": [
     [
       "status",
@@ -6043,6 +6024,8 @@
   "39adbae8d6cc5a6e": ["in ", ["duration"]],
   "ef8e07afd76da1f0": ["↻ ", ["duration"]],
   "cae675e4fe1f0bae": ["wird in ", ["duration"], " zurückgesetzt"],
+  "32f558587244cfc1": "läuft jetzt ab",
+  "43132c012590f9e0": ["läuft in etwa ", ["duration"], " ab"],
   "5c9546c1890c92e4": "Einstellungen",
   "5fc39e81d8249875": "Umgebungen",
   "3d57efc5e941cd4b": "Threads",
@@ -11022,11 +11005,12 @@
   "9291d0f6e8eeb956": "Fotomediathek",
   "bff221736dc3a885": "Dateien auswählen",
   "cfa7bb72203c70a8": "Anhang hinzufügen",
+  "c3f26cc5aa08f000": "Pull Requests und Threads",
   "a1959ad320a84f28": "Befehle",
   "3625049ca3119da9": "Skills",
   "f7ac5250636f5042": "Erwähnungen",
   "51b91978b22fe2c8": "Dateien werden gesucht…",
-  "0da821c9ea7d44c7": "Keine passenden Pull Requests.",
+  "d1bec9285da72cb4": "Keine passenden Pull Requests oder Threads.",
   "4be158f9c86c2b99": "Keine passenden Erwähnungen.",
   "9202658afc17a39b": "Keine Skills gefunden.",
   "4381c94345c4140e": "Keine passenden Befehle.",
@@ -12217,10 +12201,14 @@
   "eaea9892f463184a": "Genehmigung",
   "6e1d559a3856612e": "Eingabe",
   "9c1bd163f5d267d7": "Anfrage",
+  "a64bf8a49e0b84ca": "Arbeitet",
+  "9f51827352b625c7": "Überwacht",
   "f2c2d92538d121a6": "Fehlgeschlagen",
   "9a8534c8e2ca9b28": "Limitiert",
+  "0f70597e6d37f416": "Gemergt",
   "52faf41995975ee3": "Fertig",
   "ceaaa8a697aee9fd": "Ziel",
+  "9842880493c5d4b3": "Wartet",
   "768276567a03861e": "Erledigen",
   "52bae2226f9ab016": "Löschen",
   "b4ed06cfd051c3f4": "Thread wecken",
@@ -12274,8 +12262,6 @@
   "6ca37631ec036fbf": "Öffnet den Entwurf im Eingabefeld für neue Aufgaben. Nach links wischen zum Verwerfen.",
   "2e185af8a72e4ed3": "Wird gesendet, sobald die Umgebung wieder verbunden ist. Öffnet die Aufgabe zum Bearbeiten. Nach links wischen zum Löschen.",
   "9391c14f43d2300f": "Wartet auf Synchronisierung",
-  "9842880493c5d4b3": "Wartet",
-  "a64bf8a49e0b84ca": "Arbeitet",
   "9b51a3499fc09585": "Benutzerdefiniert…",
   "44cce1ae2a0c6181": "Threads anordnen…",
   "08a29ac62ed7b44d": "Loslösen",
@@ -12665,6 +12651,7 @@
   "3511278d5dd9baa7": "über dem Tempo",
   "0917c826a5fdee5a": "im Tempo",
   "6cd96f5df77bdddd": "unter dem Tempo",
+  "1cd09074fa10583c": "Nutzung für diese API-Verbindung nicht verfügbar",
   "00820760aab71c06": "Zurücksetzung angewendet. Deine Zeitfenster wurden geleert.",
   "4a026afae5f2ff86": "Gerade gibt es nichts zurückzusetzen.",
   "31f9b9adac633168": "Kein Reset-Guthaben mehr.",
@@ -13456,5 +13443,22 @@
   "729aee320c60dae6": "Alle ausblenden",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Tool-Aufrufe im Chat",
-  "8d545d54c0a9e950": "Die Befehle, Bearbeitungen und Suchen ausblenden, die Agenten ausführen. „Erfolgreiche ausblenden“ behält Fehler. „Zen“ zeigt nur endgültige Antworten. Genehmigungen, Fragen und Fehler werden immer angezeigt."
+  "8d545d54c0a9e950": "Die Befehle, Bearbeitungen und Suchen ausblenden, die Agenten ausführen. „Erfolgreiche ausblenden“ behält Fehler. „Zen“ zeigt nur endgültige Antworten. Genehmigungen, Fragen und Fehler werden immer angezeigt.",
+  "37217296b2d03faf": "In ein Projekt verschieben…",
+  "3b89afbe41e33667": "Ordnerpfad",
+  "a2b6a9bf7a33afb7": "Projektordner ändern",
+  "e7bd97e7e42f893c": "Arbeitsordner auswählen",
+  "39db243430e8a76e": "Ordner verwenden",
+  "4cf9f622f256004d": "Arbeitsordner fehlt",
+  "16b4c53c12aac779": "Ordner auswählen",
+  "73ec94623d406aa9": "Ohne Projekt fortfahren",
+  "82bae19370780d87": "Erneut prüfen",
+  "498701a5b08b60f0": "Thread in ein Projekt verschieben",
+  "fcd156036dc2d6e9": "Der Arbeitsordner konnte nicht geändert werden.",
+  "6984eaf8ef935d1e": "Thread verschieben",
+  "0ee67c40e79362f8": "Arbeitsordner fehlt",
+  "2df76011417604dd": "Dieser Thread wird in einem leeren Ordner fortgesetzt. Der Gesprächsverlauf bleibt erhalten.",
+  "9ed416604a3e6a5f": "Der Gesprächsverlauf bleibt im Thread. Die Dateien bleiben in ihrem aktuellen Ordner.",
+  "6837963e9a802a65": "Aktueller Ordner",
+  "730db67b8fa5c1ac": [["label"], " · nicht verfügbar"]
 }

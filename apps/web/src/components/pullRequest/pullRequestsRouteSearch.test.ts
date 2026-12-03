@@ -4,7 +4,10 @@ import {
   createRoute,
   createRouter,
 } from "@tanstack/react-router";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
+
+// Importing the route also imports the diff viewer; its browser worker is unused by search.
+vi.mock("@pierre/diffs/worker/worker.js?worker", () => ({ default: vi.fn() }));
 
 import { Route as PullRequestsRoute } from "../../routes/_chat.pull-requests";
 
@@ -27,14 +30,22 @@ function matchedSearch(url: string) {
 }
 
 describe("pull requests route search", () => {
-  it("drops a q the URL parser turned into a number", () => {
-    expect(matchedSearch("/pull-requests?q=4089")?.q).toBeUndefined();
-    expect(matchedSearch("/pull-requests?q=true")?.q).toBeUndefined();
+  it("keeps a project member selection without narrowing to its server", () => {
+    const search = matchedSearch("/pull-requests?projectId=main&projectEnvironmentId=env-cups");
+    expect(search?.projectId).toBe("main");
+    expect(search?.projectEnvironmentId).toBe("env-cups");
+    expect(search?.environmentId).toBeUndefined();
+  });
+  it("keeps a q the URL parser turned into a number or boolean as text", () => {
+    expect(matchedSearch("/pull-requests?q=4089")?.q).toBe("4089");
+    expect(matchedSearch("/pull-requests?q=true")?.q).toBe("true");
   });
 
   it("keeps a q that is text, including quoted digits", () => {
     expect(matchedSearch("/pull-requests?q=fix")?.q).toBe("fix");
     expect(matchedSearch("/pull-requests?q=%224089%22")?.q).toBe("4089");
+    expect(matchedSearch("/pull-requests?q=")?.q).toBeUndefined();
+    expect(matchedSearch("/pull-requests?q=null")?.q).toBeUndefined();
   });
 
   it("drops an author or labels the URL parser turned into a number", () => {
@@ -54,15 +65,29 @@ describe("pull requests route search", () => {
     );
   });
 
-  it("cuts a long author and label before an emoji the limit would split", () => {
-    const author = "a".repeat(199);
-    const label = "b".repeat(199);
-    expect(
-      matchedSearch(
-        `/pull-requests?${new URLSearchParams({ author: `${author}😀`, labels: `${label}🐛` })}`,
-      ),
-    ).toMatchObject({ author, labels: [label] });
-  });
+  it.each([
+    ["surrogate pair", 199, "😀"],
+    ["flag", 198, "🇺🇸"],
+    ["joined emoji", 198, "👨‍👩‍👧‍👦"],
+  ])(
+    "cuts a long search, host, author, and label before a %s crossing the limit",
+    (_, prefixLength, cluster) => {
+      const q = "a".repeat(prefixLength);
+      const host = "h".repeat(prefixLength);
+      const author = "b".repeat(prefixLength);
+      const label = "c".repeat(prefixLength);
+      expect(
+        matchedSearch(
+          `/pull-requests?${new URLSearchParams({
+            q: `${q}${cluster} rest`,
+            host: `${host}${cluster}`,
+            author: `${author}${cluster}`,
+            labels: `${label}${cluster}`,
+          })}`,
+        ),
+      ).toMatchObject({ q, host, author, labels: [label] });
+    },
+  );
 
   it("drops invalid filter, sort, number, selectedUrl, and id params instead of leaking raw search values", () => {
     const matched = matchedSearch(

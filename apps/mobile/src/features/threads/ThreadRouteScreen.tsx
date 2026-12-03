@@ -111,12 +111,14 @@ import { useSelectedThreadGitActions } from "../../state/use-selected-thread-git
 import { useSelectedThreadGitState } from "../../state/use-selected-thread-git-state";
 import { useSelectedThreadRequests } from "../../state/use-selected-thread-requests";
 import { useSelectedThreadWorktree } from "../../state/use-selected-thread-worktree";
+import { useMissingWorkspace } from "./useThreadWorkspace";
 import { useThreadComposerState } from "../../state/use-thread-composer-state";
 import { useCodexTurnContinuation } from "./useCodexTurnContinuation";
 import { resolveMergeBackTargetThreadId } from "@t3tools/client-runtime/state/thread-relationships";
 import { resolveLatestMergeBackRun } from "@t3tools/client-runtime/state/thread-workflows";
 import { threadEnvironment } from "../../state/threads";
 import { threadErrorText } from "@t3tools/client-runtime/state/threads";
+import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
 import { useProjects } from "../../state/entities";
 import {
   projectThreadContentPresentation,
@@ -727,7 +729,11 @@ function ThreadRouteContent(
   const selectedThreadDetail = Option.getOrNull(selectedThreadDetailState.data);
   const { selectedThreadCwd, selectedThreadWorktreePath } = useSelectedThreadWorktree();
   const startSideChat = useStartSideChat();
-  const composer = useThreadComposerState({ startSideChat });
+  const missingWorkspace = useMissingWorkspace(selectedThread);
+  const composer = useThreadComposerState({
+    startSideChat,
+    workspaceMissing: missingWorkspace !== null,
+  });
   const gitState = useSelectedThreadGitState();
   const gitActions = useSelectedThreadGitActions();
   const requests = useSelectedThreadRequests();
@@ -1089,7 +1095,7 @@ function ThreadRouteContent(
   });
 
   const handleResumeQueue = async () => {
-    if (!selectedThread) return;
+    if (!selectedThread || missingWorkspace) return;
     const result = await resumeThread({
       thread: selectedThread,
       resumableRunId: composer.resumableRunId,
@@ -1266,13 +1272,20 @@ function ThreadRouteContent(
       (selectedThreadCreation?.message.creation?.workspaceMode === "worktree" &&
         selectedThreadCreation.outcome == null),
     hasWorktree: selectedThread?.worktreePath != null,
+    retryablePreparation:
+      selectedThreadDetail !== null &&
+      workspacePreparationRetryRunIds(selectedThreadDetail.runs, selectedThreadDetail.turnItems)
+        .size > 0,
     runs: selectedThreadDetail?.runs ?? [],
-    followUpSent:
-      composer.selectedThreadFeed.filter(
-        (entry) => entry.type === "message" && entry.message.role === "user",
-      ).length +
-        composer.selectedThreadQueueCount >
-      1,
+    userMessages: [
+      ...composer.selectedThreadFeed.flatMap((entry) =>
+        entry.type === "message" && entry.message.role === "user" ? [entry.message] : [],
+      ),
+      ...composer.selectedThreadQueuedMessages.map((message) => ({
+        id: message.messageId,
+        createdAt: message.createdAt,
+      })),
+    ],
   });
   const awaitingBootstrapTurn =
     worktreeSetup !== null
@@ -1562,7 +1575,8 @@ function ThreadRouteContent(
         onRemoveDraftImage={composer.onRemoveDraftImage}
         serverConfig={serverConfig}
         onStopThread={handleRequestStopThread}
-        onResumeQueue={composer.canResume ? handleResumeQueue : null}
+        missingWorkspace={missingWorkspace}
+        onResumeQueue={composer.canResume && missingWorkspace === null ? handleResumeQueue : null}
         codexContinuation={codexContinuation}
         onSendMessage={composer.onSendMessage}
         offersSideChat={composer.sideChatUnavailableReason === null}

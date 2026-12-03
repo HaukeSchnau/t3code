@@ -52,7 +52,9 @@ vi.mock("~/state/queries", async (original) => ({
 it("ignores composing keys in the search", async () => {
   using openFile = vi.spyOn(useRightPanelStore.getState(), "openFile").mockImplementation(() => {});
   const onOpenChange = vi.fn();
-  await using _screen = await render(<ProjectContentSearchDialog onOpenChange={onOpenChange} />);
+  await using _screen = await render(
+    <ProjectContentSearchDialog onOpenChange={onOpenChange} escapeLabel="Back" />,
+  );
   const input = page.getByRole("combobox");
   await input.fill("計画");
 
@@ -74,7 +76,9 @@ it("ignores composing keys in the search", async () => {
 });
 
 it("keeps typing in the search after clicking an option toggle", async () => {
-  await using _screen = await render(<ProjectContentSearchDialog onOpenChange={vi.fn()} />);
+  await using _screen = await render(
+    <ProjectContentSearchDialog onOpenChange={vi.fn()} escapeLabel="Close" />,
+  );
   const input = page.getByRole("combobox");
   const matchCase = page.getByRole("button", { name: "Match case" });
 

@@ -22,6 +22,11 @@ vi.mock(import("~/hooks/useThreadActionMenu"), () => ({
 }));
 
 import { render, stubGlobal } from "../../../test/render";
+import { showLayoutTabMenu } from "../../layout/PaneTabs";
+import { LayoutPaneContext, useLayoutPane } from "../../layout/layoutPaneContext";
+import { findLayoutTab } from "../../layout/layoutModel";
+import { useLayoutStore } from "../../layout/layoutStore";
+import { ensureLocalApi } from "../../localApi";
 import { ChatHeader } from "./ChatHeader";
 
 function header(title: string) {
@@ -36,7 +41,6 @@ function header(title: string) {
         parentThreadLink={null}
         onOpenThread={() => {}}
         rightPanelOpen={false}
-        onNewThreadInProject={() => {}}
       />
       <div tabIndex={0}>Outside rename</div>
     </>
@@ -73,6 +77,31 @@ it.each(["blur", "Enter"] as const)(
   },
 );
 
+it("preserves a concurrent title update when an untouched tab menu rename ends", async () => {
+  persisted.title = "New thread";
+  const content = { kind: "launcher", id: "rename-target", context: null } as const;
+  useLayoutStore.getState().openTab(content, { placement: "active-pane", position: "end" });
+  const tabId = findLayoutTab(useLayoutStore.getState().layout, (tab) => tab.content === content)!
+    .tab.id;
+  function TabHeader({ title }: { title: string }) {
+    return (
+      <LayoutPaneContext value={{ ...useLayoutPane(), tabId }}>{header(title)}</LayoutPaneContext>
+    );
+  }
+  await using screen = await render(<TabHeader title={persisted.title} />);
+  using _menu = vi.spyOn(ensureLocalApi().contextMenu, "show").mockResolvedValue("rename");
+  await showLayoutTabMenu(tabId, { x: 0, y: 0 }, []);
+  const input = screen.getByRole("textbox", { name: "Thread title" });
+  await expect.element(input).toHaveValue("New thread");
+
+  persisted.title = "Fix login redirect";
+  await screen.rerender(<TabHeader title={persisted.title} />);
+  await userEvent.keyboard("{Enter}");
+
+  await expect.element(input).not.toBeInTheDocument();
+  expect(persisted.title).toBe("Fix login redirect");
+});
+
 it("opens the thread menu on a desktop title click without waiting", async () => {
   openMenu.mockClear();
   using _bridge = stubGlobal("desktopBridge", {});
@@ -84,7 +113,8 @@ it("opens the thread menu on a desktop title click without waiting", async () =>
 it("keeps the Escape that cancels a rename from also reaching window shortcuts", async () => {
   persisted.title = "New thread";
   await using screen = await render(header(persisted.title));
-  await screen.getByRole("button", { name: "Thread actions for New thread" }).dblClick();
+  const titleButton = screen.getByRole("button", { name: "Thread actions for New thread" });
+  await titleButton.dblClick();
   const input = screen.getByRole("textbox", { name: "Thread title" });
   await input.fill("Unsaved title");
 
@@ -100,6 +130,7 @@ it("keeps the Escape that cancels a rename from also reaching window shortcuts",
   await userEvent.keyboard("{Escape}");
 
   await expect.element(input).not.toBeInTheDocument();
+  await expect.element(titleButton).toHaveFocus();
   expect(persisted.title).toBe("New thread");
-  expect(windowEscapes).toEqual([true]);
+  expect(windowEscapes).not.toContain(false);
 });

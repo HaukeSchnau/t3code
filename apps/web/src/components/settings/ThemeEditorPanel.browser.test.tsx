@@ -8,11 +8,13 @@ import {
   applyThemePalette,
   getAppliedThemeSyntax,
   getCustomThemes,
+  getStandardThemeColors,
   installCustomTheme,
   parseThemeFile,
   removeCustomTheme,
   THEME_FILE_VERSION,
   themeIdFromName,
+  type ThemeDefinition,
 } from "../../themePalette";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
 import { ThemeEditorPanel } from "./ThemeEditorPanel";
@@ -241,7 +243,8 @@ describe("ThemeEditorPanel", () => {
       }),
     );
     using _source = { [Symbol.dispose]: () => removeCustomTheme(source.id) };
-    await using screen = await render(
+    // Layer 6 renders the editor as a floating panel in a portal, outside the render container.
+    await using _screen = await render(
       <ThemeEditorPanel
         open
         onOpenChange={() => {}}
@@ -252,8 +255,14 @@ describe("ThemeEditorPanel", () => {
       />,
     );
 
-    await userEvent.fill(screen.getByRole("textbox", { name: "Theme name" }), target.label);
-    await userEvent.click(screen.getByRole("button", { name: /Merge into/ }));
+    // Layer 6 opens a custom theme in advanced colors, which hide the name field.
+    await act(() =>
+      (
+        page.getByRole("switch", { name: "Use advanced theme colors" }).element() as HTMLElement
+      ).click(),
+    );
+    await userEvent.fill(page.getByRole("textbox", { name: "Theme name" }), target.label);
+    await userEvent.click(page.getByRole("button", { name: /Merge into/ }));
 
     expect(getCustomThemes().find((theme) => theme.id === target.id)?.syntax).toEqual({
       light: { keyword: { color: "#111111" } },
@@ -488,5 +497,35 @@ describe("ThemeEditorPanel", () => {
     expect(filter.value).toBe("accent");
     expect(view.onEditorOpenChange).not.toHaveBeenCalled();
     expect(view.onSettingsOpenChange).not.toHaveBeenCalled();
+  });
+
+  it("keeps appearance switching available in advanced mode for dual-palette themes", async () => {
+    const editingTheme: ThemeDefinition = {
+      id: "custom-hand-tuned",
+      label: "Hand Tuned",
+      appearance: "dark",
+      colors: { ...getStandardThemeColors("dark"), sidebar: "#123456" },
+      variants: {
+        light: { ...getStandardThemeColors("light"), sidebar: "#abcdef" },
+      },
+    };
+    await using _screen = await render(
+      <ThemeEditorPanel
+        open
+        onOpenChange={() => {}}
+        onSaved={() => true}
+        editingTheme={editingTheme}
+        initialAppearance="dark"
+        restoreTheme={() => {}}
+      />,
+    );
+
+    await expect
+      .element(page.getByRole("switch", { name: "Use advanced theme colors" }))
+      .toBeChecked();
+    await userEvent.click(page.getByRole("button", { name: "Light" }));
+    await expect
+      .element(page.getByRole("textbox", { name: "Sidebar background hex value" }))
+      .toHaveValue("#abcdef");
   });
 });

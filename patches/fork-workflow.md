@@ -38,9 +38,9 @@ merge conflicts easier to reason about.
   the next free fork id instead of adopting upstream's numbering. Every upstream migration from 033
   onward therefore runs under a different id (upstream 054, 055 and 056 run as 77, 78 and 79;
   upstream 057 to 066 run as 82 to 91, 067 to 069 as 92 to 94, 070 to 072 as 96 to 98, 073 to
-  081 as 100 to 108, 082 to 111 as 117 to 146, after fork 115 and 116, and 112 to 125 as 149 to
-  162, after fork 147 and 148; fork-only migrations such as 95, 99, 109 to 116, 147 and 148 take
-  the ids around them), and some source filenames share a
+  081 as 100 to 108, 082 to 111 as 117 to 146, after fork 115 and 116, 112 to 125 as 149 to
+  162, after fork 147 and 148, and 126 as 164, after fork 163; fork-only migrations such as 95, 99,
+  109 to 116, 147, 148 and 163 take the ids around them), and some source filenames share a
   numeric prefix with a fork migration. Keep upstream's filenames and point the fork's registry
   ids at them, so a sync never sees a rename as a delete. Upstream migration tests and
   `apps/server/scripts/migrate-dev-db.test.ts` hardcode upstream ids; rewrite them to the fork

@@ -159,7 +159,7 @@ describe("diff comment drafts", () => {
     await screen.rerender(view([refreshed], "loaded"));
     expect(editor().value).toBe("Keep this draft");
     expect(container.querySelector("mark")?.textContent).toBe("Line 1");
-    await click("Comment");
+    await click("Done");
     expect(useComposerDraftStore.getState().getComposerDraft(target)?.reviewComments).toEqual([
       expect.objectContaining({
         filePath: "shared.ts",
@@ -185,7 +185,7 @@ describe("diff comment drafts", () => {
       "additions:3",
     );
     await typeComment("Check lines 1-3");
-    await click("Comment");
+    await click("Done");
     expect(container.querySelector("[data-annotation]")?.getAttribute("data-annotation")).toBe(
       "additions:3",
     );

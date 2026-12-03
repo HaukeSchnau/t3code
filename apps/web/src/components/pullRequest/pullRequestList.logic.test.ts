@@ -1,7 +1,5 @@
-import { SourceControlProviderKind } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, SourceControlProviderKind } from "@t3tools/contracts";
 import type {
-  EnvironmentId,
-  ProjectId,
   PullRequestAction,
   PullRequestListEntry,
   PullRequestSummary,
@@ -18,6 +16,7 @@ import {
   matchesPullRequestFilters,
   matchesPullRequestQuery,
   mergePullRequestLists,
+  samePullRequestListCursors,
   pullRequestEntryKey,
   pullRequestListAnsweredEmpty,
   groupPullRequestsByInvolvement,
@@ -37,6 +36,8 @@ import {
   rankPullRequestsBlockedOnAuthor,
   rankPullRequestsByMergeReadiness,
   sortPullRequestGroups,
+  displayPullRequestGroups,
+  settlePullRequestSortStats,
   resolveQueryEnvironmentIds,
   resolveSelectedEnvironmentId,
   type EnvironmentPullRequestEntry,
@@ -368,6 +369,70 @@ describe("default merge-readiness ranking", () => {
     );
   });
 
+  it.each(["ready", "largest", "smallest"] as const)(
+    "%s uses loaded counts but keeps late detail counts in place",
+    (sort) => {
+      const rows = [1, 2, 3].map((number) => entry({ number, additions: 0, deletions: 0 }));
+      const groups = [{ key: "others", label: "Others", entries: rows }] as const;
+      const batches = [
+        { ...rows[0]!, additions: 100, deletions: 0 },
+        { ...rows[1]!, additions: 10, deletions: 0 },
+      ];
+      const loadedStats = mergePullRequestDiffStats(new Map(), batches);
+      const initial = settlePullRequestSortStats(null, sort, new Map(), null, false);
+      const partialStats = mergePullRequestDiffStats(new Map(), batches.slice(0, 1));
+      const partial = settlePullRequestSortStats(
+        initial,
+        sort,
+        partialStats,
+        batches.slice(0, 1),
+        false,
+      );
+      expect(partial).toBe(initial);
+      const settling = displayPullRequestGroups(
+        groups,
+        sort,
+        "",
+        partialStats,
+        partial.stats,
+        "all",
+      )[0]!.entries;
+      expect(settling.map((row) => row.number)).toEqual([1, 2, 3]);
+      expect(settling[0]!.additions).toBe(100);
+
+      const settled = settlePullRequestSortStats(partial, sort, loadedStats, batches, true);
+      const display = (stats: typeof loadedStats) =>
+        displayPullRequestGroups(groups, sort, "", stats, settled.stats, "all")[0]!.entries;
+      const expected = sort === "largest" ? [1, 2, 3] : [2, 1, 3];
+      expect(display(loadedStats).map((row) => row.number)).toEqual(expected);
+      const shown = display(loadedStats);
+      display(mergePullRequestDiffStats(loadedStats, batches)).forEach((row, index) =>
+        expect(row).toBe(shown[index]),
+      );
+
+      const detail = { ...rows[2]!, additions: sort === "largest" ? 1_000 : 1, deletions: 0 };
+      const detailStats = mergePullRequestDiffStats(loadedStats, [detail]);
+      expect(
+        settlePullRequestSortStats(settled, sort, detailStats, [...batches, detail], true),
+      ).toBe(settled);
+      const filled = display(detailStats);
+      expect(filled.map((row) => row.number)).toEqual(expected);
+      expect(filled.find((row) => row.number === 3)?.additions).toBe(detail.additions);
+      const reset = settlePullRequestSortStats(
+        settled,
+        `${sort}:refetched`,
+        detailStats,
+        null,
+        false,
+      );
+      expect(
+        displayPullRequestGroups(groups, sort, "", detailStats, reset.stats, "all")[0]!.entries.map(
+          (row) => row.number,
+        ),
+      ).toEqual(sort === "largest" ? [3, 1, 2] : [3, 2, 1]);
+    },
+  );
+
   // regression: #9453 authored pull requests were not prioritized
   it("keeps authored work first and ranks each group by readiness", () => {
     const authoredWaiting = entry({ number: 1, checksState: "pending" });
@@ -495,6 +560,18 @@ describe("remembered pull request list controls", () => {
     };
   };
 
+  it("remembers the selected project member independently of the server scope", () => {
+    const storage = makeStorage();
+    const preferences = {
+      involvement: "all",
+      state: "open",
+      projectId: ProjectId.make("main"),
+      projectEnvironmentId: EnvironmentId.make("cups"),
+    } as const;
+    writePullRequestListPreferences(preferences, storage);
+    expect(readPullRequestListPreferences(storage)).toEqual(preferences);
+  });
+
   // regression: #9188 corrupt stored list controls broke the page
   it("falls back to the default controls when storage is corrupt", () => {
     const storage = makeStorage();
@@ -505,7 +582,7 @@ describe("remembered pull request list controls", () => {
   // regression: a pasted search over 200 characters reset every remembered control
   it("keeps every control when long text is remembered", () => {
     const storage = makeStorage();
-    const [long, kept] = [`${"a".repeat(199)}${"😀".repeat(30)}`, "a".repeat(199)];
+    const [long, kept] = [`${"a".repeat(198)}🇺🇸 rest`, "a".repeat(198)];
     const labels = Array.from({ length: 11 }, (_, index) => `label-${index}`);
     const text = (value: string) => ({ host: value, q: value, author: value });
     const controls = { involvement: "authored", state: "merged" } as const;
@@ -695,6 +772,27 @@ describe("merging the environments' own listings", () => {
         detail: null,
       },
     ]);
+  });
+
+  it("tells a continuation answered with the cursors it asked with from one that moved on", () => {
+    const asked = { [ENV_1]: { "github.com acme/docs": "a", "github.com acme/web": "b" } };
+
+    expect(
+      samePullRequestListCursors(
+        { [ENV_1]: { "github.com acme/web": "b", "github.com acme/docs": "a" } },
+        asked,
+      ),
+    ).toBe(true);
+    expect(samePullRequestListCursors({ [ENV_1]: { "github.com acme/docs": "a" } }, asked)).toBe(
+      false,
+    );
+    expect(
+      samePullRequestListCursors(
+        { [ENV_1]: { "github.com acme/docs": "a", "github.com acme/web": "c" } },
+        asked,
+      ),
+    ).toBe(false);
+    expect(samePullRequestListCursors(asked, null)).toBe(false);
   });
 
   it("keeps continuations from every project batch on the same environment", () => {

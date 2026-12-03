@@ -4,6 +4,7 @@ import type {
   UpdateProjectInput,
 } from "@t3tools/client-runtime/state/projects";
 import {
+  AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
   AuthSettingsWriteScope,
   DEFAULT_SERVER_SETTINGS,
@@ -23,6 +24,7 @@ import {
   RouterProvider,
 } from "@tanstack/react-router";
 import * as Cause from "effect/Cause";
+import * as Effect from "effect/Effect";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -136,10 +138,12 @@ import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { assetEnvironment } from "../../state/assets";
+import { filesystemEnvironment } from "../../state/filesystem";
 import { buildSidebarProjectSnapshots } from "../../sidebarProjectGrouping";
 import { ProjectSettingsPanel } from "./ProjectSettingsPanel";
 import { ProjectsSettings } from "./ProjectsSettings";
 import { SettingsScopeProvider } from "./SettingsScopeContext";
+import { SettingsBreadcrumb } from "./SettingsBreadcrumb";
 import { SettingsScopeNotice } from "./SettingsScopeNotice";
 import { validateSettingsScopeSearch, type SettingsScopeSearch } from "./settingsScope";
 import { retainSettingsScope, validateSettingsRouteSearch } from "./settingsScopeNavigation";
@@ -282,6 +286,7 @@ async function mountSettings(search: SettingsScopeSearch) {
         search={route.useSearch()}
         onChange={(next) => void router.navigate({ to: "/settings/projects", search: () => next })}
       >
+        <SettingsBreadcrumb pathname="/settings/projects" />
         <ProjectsSettings />
       </SettingsScopeProvider>
     ),
@@ -309,7 +314,7 @@ const removeCheckout = (screen: Screen, root: string) =>
   screen.container.querySelector<HTMLButtonElement>(`[aria-label="Remove checkout ${root}"]`)!;
 const removeAll = (screen: Screen) =>
   [...screen.container.querySelectorAll("button")].find((button) =>
-    button.textContent?.includes("Remove all entries"),
+    button.textContent?.includes("Remove project"),
   )!;
 
 async function grant(id: EnvironmentId, result: SessionResult) {
@@ -647,16 +652,16 @@ it("opens the fallback search target across all environments from a checkout", a
 });
 
 describe("project settings scope", () => {
-  const environmentMenu = () => page.getByRole("button", { name: /^Environment scope:/ });
-  const primaryOption = () => page.getByRole("menuitemradio", { name: /^primary/ });
-  const remoteOption = () => page.getByRole("menuitemradio", { name: /^remote/ });
+  const scopeMenu = () => page.getByRole("button", { name: /^Settings scope:/ });
+  const primaryOption = () => page.getByRole("button", { name: /^primary/ });
+  const remoteOption = () => page.getByRole("button", { name: /^remote/ });
 
   it("offers every environment while no project is selected", async () => {
     setup();
     state.projects = state.projects.filter((project) => project.environmentId === primaryId);
     await using _screen = await mountSettings({});
 
-    await userEvent.click(environmentMenu());
+    await userEvent.click(scopeMenu());
     await expect.element(primaryOption()).toBeVisible();
     await expect.element(remoteOption()).toBeVisible();
   });
@@ -681,12 +686,14 @@ describe("project settings scope", () => {
     ];
     await using screen = await mountSettings({ machine: primaryId });
 
-    await expect.element(page.getByRole("button", { name: /^Shared repo/ })).toBeVisible();
     await expect
-      .element(page.getByRole("button", { name: /^Remote only/ }))
+      .element(page.getByRole("button", { name: "Open Shared repo settings" }))
+      .toBeVisible();
+    await expect
+      .element(page.getByRole("button", { name: "Open Remote only settings" }))
       .not.toBeInTheDocument();
 
-    await userEvent.click(page.getByRole("button", { name: /^Shared repo/ }));
+    await userEvent.click(page.getByRole("button", { name: "Open Shared repo settings" }));
     await vi.waitFor(() =>
       expect(screen.router.state.location.search).toEqual({
         project: projectKey(),
@@ -701,7 +708,7 @@ describe("project settings scope", () => {
     await using _screen = await mountSettings({ project: projectKey() });
 
     await expect.element(page.getByRole("textbox", { name: "Project name" })).toBeVisible();
-    await userEvent.click(environmentMenu());
+    await userEvent.click(scopeMenu());
     await expect.element(primaryOption()).toBeVisible();
     await expect.element(remoteOption()).not.toBeInTheDocument();
   });
@@ -716,11 +723,15 @@ describe("project settings scope", () => {
     const key = projectKey();
     await using screen = await mountSettings({ project: key, machine: primaryId });
 
-    await userEvent.click(page.getByRole("button", { name: "Checkout scope: All checkouts" }));
-    await userEvent.click(page.getByRole("menuitemradio", { name: /clone-b/ }));
+    await userEvent.click(scopeMenu());
+    await userEvent.click(
+      page.getByRole("group", { name: "Checkout" }).getByRole("button", { name: /^clone-b/ }),
+    );
 
     await expect
-      .element(page.getByRole("button", { name: "Checkout scope: clone-b" }))
+      .element(
+        page.getByRole("button", { name: "Settings scope: Shared repo on primary in clone-b" }),
+      )
       .toBeVisible();
     expect(screen.router.state.location.search).toMatchObject({
       project: key,
@@ -728,8 +739,12 @@ describe("project settings scope", () => {
       checkout: expect.stringContaining("clone-b"),
     });
 
-    await userEvent.click(page.getByRole("button", { name: "Checkout scope: clone-b" }));
-    await userEvent.click(page.getByRole("menuitemradio", { name: "All checkouts" }));
+    await userEvent.click(scopeMenu());
+    const checkouts = page.getByRole("group", { name: "Checkout" });
+    await expect
+      .element(checkouts.getByRole("button", { name: /^clone-b/ }))
+      .toHaveAttribute("aria-pressed", "true");
+    await userEvent.click(checkouts.getByRole("button", { name: "All checkouts" }));
 
     await vi.waitFor(() =>
       expect(screen.router.state.location.search).toEqual({ project: key, machine: primaryId }),
@@ -741,7 +756,7 @@ describe("project settings scope", () => {
     state.projects = state.projects.filter((project) => project.environmentId === primaryId);
     await using screen = await mountSettings({ project: "removed-project" });
 
-    await userEvent.click(environmentMenu());
+    await userEvent.click(scopeMenu());
     await expect.element(primaryOption()).toBeVisible();
     await expect.element(remoteOption()).toBeVisible();
     await userEvent.click(remoteOption());
@@ -770,9 +785,12 @@ describe("project settings scope", () => {
     });
 
     await expect.element(page.getByText(message, { exact: true })).toBeVisible();
-    await expect.element(page.getByRole("button", { name: /^Project scope:/ })).toBeVisible();
     await expect
-      .element(page.getByRole("button", { name: "Environment scope: remote" }))
+      .element(
+        page.getByRole("button", {
+          name: `Settings scope: Shared repo on remote${checkout ? " in Unavailable checkout" : ""}`,
+        }),
+      )
       .toBeVisible();
     await userEvent.click(page.getByRole("button", { name: "Show all environments" }));
 
@@ -781,7 +799,7 @@ describe("project settings scope", () => {
       .toHaveValue("Shared repo");
     expect(screen.router.state.location.search).toEqual({ project: key });
     await expect
-      .element(page.getByRole("button", { name: "Environment scope: All environments" }))
+      .element(page.getByRole("button", { name: "Settings scope: Shared repo", exact: true }))
       .toBeVisible();
     await expect.element(page.getByText(message, { exact: true })).not.toBeInTheDocument();
     await expect
@@ -857,4 +875,52 @@ it("shows the saved project name again after an empty name is rejected", async (
   await userEvent.keyboard("{Tab}");
   expect(state.toast).toHaveBeenCalledOnce();
   expect(state.update).not.toHaveBeenCalled();
+});
+
+it("returns focus to Add folder after submitting a tracked folder with Enter", async () => {
+  setup();
+  state.projects = [state.projects[0]!];
+  await grant(
+    primaryId,
+    AsyncResult.success(session([AuthOrchestrationOperateScope, AuthFilesystemReadScope])),
+  );
+  let listCalls = 0;
+  const refreshStarted = deferred<void>();
+  const refreshDone = deferred<void>();
+  const listFoldersAtom = Atom.make(
+    Effect.gen(function* () {
+      listCalls += 1;
+      if (listCalls === 1) return { folders: [] };
+      refreshStarted.resolve();
+      yield* Effect.promise(() => refreshDone.promise);
+      return { folders: [{ path: "/work/extra", name: "extra", state: "git" as const }] };
+    }),
+  );
+  const emptyScanAtom = Atom.make(AsyncResult.success({ folders: [] }));
+  const emptyBrowseAtom = Atom.make(AsyncResult.success({ parentPath: "/work", entries: [] }));
+  using _list = vi
+    .spyOn(filesystemEnvironment, "listFolders")
+    .mockReturnValue(listFoldersAtom as never);
+  using _scan = vi
+    .spyOn(filesystemEnvironment, "scanFolders")
+    .mockReturnValue(emptyScanAtom as never);
+  using _browse = vi
+    .spyOn(filesystemEnvironment, "browse")
+    .mockReturnValue(emptyBrowseAtom as never);
+
+  await using screen = await mountPanel();
+  const addFolder = screen.getByRole("button", { name: "Add folder", exact: true });
+  await expect.element(addFolder).toBeEnabled();
+  await act(() => addFolder.element().focus());
+  await userEvent.keyboard("{Enter}");
+
+  const input = page.getByRole("textbox", { name: "Folder path" });
+  await expect.element(input).toHaveFocus();
+  await userEvent.fill(input, "/work/extra");
+  await userEvent.keyboard("{Enter}");
+
+  await refreshStarted.promise;
+  refreshDone.resolve();
+
+  await expect.element(addFolder).toHaveFocus();
 });

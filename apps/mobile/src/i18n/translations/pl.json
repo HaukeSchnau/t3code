@@ -3232,8 +3232,8 @@
   ],
   "5887433c45d03e78": "Skopiowano wątek",
   "f8dd92a3549f906f": "Nie udało się skopiować wątku",
-  "86dc00963b0c0848": "Skopiowano link PR",
-  "b081c01918943e5b": "Nie udało się skopiować linku PR",
+  "81f9f7be71072e3d": ["Skopiowano link ", ["shortLabel"]],
+  "709c90f2c68e6d78": ["Nie udało się skopiować linku ", ["shortLabel"]],
   "54c7a415088f5c81": "Tytuł wątku",
   "cfa883244b228f98": "Ikona projektu",
   "146f0153eea600a0": "Nazwa projektu",
@@ -4077,30 +4077,6 @@
   ],
   "bea831d808c58a30": "Aktualizacja serwera nie powiodła się:",
   "7d58eea9b7b3617b": "Nie udało się zsynchronizować danych środowiska.",
-  "1f18ce565b54190e": [
-    [
-      "count",
-      "plural",
-      {
-        "few": ["Uruchomiono ", ["count"], " subagenty"],
-        "many": ["Uruchomiono ", ["count"], " subagentów"],
-        "one": ["Uruchomiono ", ["count"], " subagent"],
-        "other": ["Uruchomiono ", ["count"], " subagentów"]
-      }
-    ]
-  ],
-  "8dcc303435fdb484": [
-    [
-      "count",
-      "plural",
-      {
-        "few": ["Wykonano ", ["count"], " subagenty"],
-        "many": ["Wykonano ", ["count"], " subagentów"],
-        "one": ["Wykonano ", ["count"], " subagent"],
-        "other": ["Wykonano ", ["count"], " subagentów"]
-      }
-    ]
-  ],
   "a70213a92747bc79": [["count"], " działa"],
   "5cd31e4a180d5252": [["count"], " gotowe"],
   "b68af0dcf56ec1c2": [["count"], " nieudane"],
@@ -4707,6 +4683,7 @@
       }
     ]
   ],
+  "d05a0fd1d59cacea": ["od ", ["duration"]],
   "e8f8c6d9d4065968": [
     [
       "status",
@@ -6634,6 +6611,8 @@
   "39adbae8d6cc5a6e": ["za ", ["duration"]],
   "ef8e07afd76da1f0": ["↻ ", ["duration"]],
   "cae675e4fe1f0bae": ["resetuje się za ", ["duration"]],
+  "32f558587244cfc1": "kończy się teraz",
+  "43132c012590f9e0": ["skończy się za około ", ["duration"]],
   "5c9546c1890c92e4": "Ustawienia",
   "5fc39e81d8249875": "Środowiska",
   "3d57efc5e941cd4b": "Wątki",
@@ -11985,11 +11964,12 @@
   "9291d0f6e8eeb956": "Biblioteka zdjęć",
   "bff221736dc3a885": "Wybierz pliki",
   "cfa7bb72203c70a8": "Dodaj załącznik",
+  "c3f26cc5aa08f000": "Pull requesty i wątki",
   "a1959ad320a84f28": "Polecenia",
   "3625049ca3119da9": "Umiejętności",
   "f7ac5250636f5042": "Wzmianki",
   "51b91978b22fe2c8": "Przeszukiwanie plików…",
-  "0da821c9ea7d44c7": "Brak pasujących pull requestów.",
+  "d1bec9285da72cb4": "Brak pasujących pull requestów lub wątków.",
   "4be158f9c86c2b99": "Brak pasujących wzmianek.",
   "9202658afc17a39b": "Nie znaleziono umiejętności.",
   "4381c94345c4140e": "Brak pasujących poleceń.",
@@ -13199,10 +13179,14 @@
   "eaea9892f463184a": "Zatwierdzenie",
   "6e1d559a3856612e": "Dane",
   "9c1bd163f5d267d7": "Żądanie",
+  "a64bf8a49e0b84ca": "Działające",
+  "9f51827352b625c7": "Monitorowanie",
   "f2c2d92538d121a6": "Niepowodzenie",
   "9a8534c8e2ca9b28": "Ograniczone",
+  "0f70597e6d37f416": "Scalono",
   "52faf41995975ee3": "Gotowe",
   "ceaaa8a697aee9fd": "Cel",
+  "9842880493c5d4b3": "Oczekujące",
   "768276567a03861e": "Dokończ",
   "52bae2226f9ab016": "Usuń",
   "b4ed06cfd051c3f4": "Obudź wątek",
@@ -13262,8 +13246,6 @@
   "6ca37631ec036fbf": "Otwiera szkic w composerze nowego zadania. Przesuń w lewo, aby porzucić.",
   "2e185af8a72e4ed3": "Wyśle po ponownym połączeniu środowiska. Otwiera zadanie do edycji. Przesuń w lewo, aby usunąć.",
   "9391c14f43d2300f": "Oczekiwanie na synchronizację",
-  "9842880493c5d4b3": "Oczekujące",
-  "a64bf8a49e0b84ca": "Działające",
   "9b51a3499fc09585": "Niestandardowe…",
   "44cce1ae2a0c6181": "Uporządkuj wątki…",
   "08a29ac62ed7b44d": "Odepnij",
@@ -13666,6 +13648,7 @@
   "3511278d5dd9baa7": "powyżej tempa",
   "0917c826a5fdee5a": "w tempie",
   "6cd96f5df77bdddd": "poniżej tempa",
+  "1cd09074fa10583c": "Użycie niedostępne dla tego połączenia API",
   "00820760aab71c06": "Zastosowano reset. Twoje okna zostały wyczyszczone.",
   "4a026afae5f2ff86": "Nie ma teraz czego resetować.",
   "31f9b9adac633168": "Brak kredytów resetu.",
@@ -14459,5 +14442,22 @@
   "729aee320c60dae6": "Ukryj wszystko",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Wywołania narzędzi na czacie",
-  "8d545d54c0a9e950": "Ukrywa polecenia, edycje i wyszukiwania uruchamiane przez agentów. Ukryj udane zachowuje niepowodzenia. Zen pokazuje tylko końcowe odpowiedzi. Zatwierdzenia, pytania i błędy są zawsze widoczne."
+  "8d545d54c0a9e950": "Ukrywa polecenia, edycje i wyszukiwania uruchamiane przez agentów. Ukryj udane zachowuje niepowodzenia. Zen pokazuje tylko końcowe odpowiedzi. Zatwierdzenia, pytania i błędy są zawsze widoczne.",
+  "37217296b2d03faf": "Przenieś do projektu…",
+  "3b89afbe41e33667": "Ścieżka folderu",
+  "a2b6a9bf7a33afb7": "Zmień folder projektu",
+  "e7bd97e7e42f893c": "Wybierz folder roboczy",
+  "39db243430e8a76e": "Użyj folderu",
+  "4cf9f622f256004d": "Brak folderu roboczego",
+  "16b4c53c12aac779": "Wybierz folder",
+  "73ec94623d406aa9": "Kontynuuj bez projektu",
+  "82bae19370780d87": "Sprawdź ponownie",
+  "498701a5b08b60f0": "Przenieś wątek do projektu",
+  "fcd156036dc2d6e9": "Nie udało się zmienić obszaru roboczego.",
+  "6984eaf8ef935d1e": "Przenieś wątek",
+  "0ee67c40e79362f8": "Brak folderu roboczego",
+  "2df76011417604dd": "Ten wątek będzie kontynuowany w pustym folderze. Historia rozmowy zostanie tutaj.",
+  "9ed416604a3e6a5f": "Historia rozmowy zostanie w wątku. Pliki pozostaną w bieżącym folderze.",
+  "6837963e9a802a65": "Bieżący folder",
+  "730db67b8fa5c1ac": [["label"], " · niedostępne"]
 }

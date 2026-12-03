@@ -1,5 +1,12 @@
-import { pullRequestFilterProjects } from "@t3tools/client-runtime/pull-request-project-filter";
-import { parsePullRequestQuery } from "@t3tools/client-runtime/pull-request-query";
+import {
+  pullRequestFilterProjects,
+  type PullRequestProjectFilterGroup,
+} from "@t3tools/client-runtime/pull-request-project-filter";
+import {
+  boundPullRequestFilters,
+  combinePullRequestFilters,
+  parsePullRequestQuery,
+} from "@t3tools/client-runtime/pull-request-query";
 import {
   ProjectId,
   resolvePullRequestAuthorFilter,
@@ -9,6 +16,7 @@ import {
   type PullRequestListInput,
   type PullRequestListResult,
   type PullRequestListStatsInput,
+  type ScopedProjectRef,
 } from "@t3tools/contracts";
 import { msg, plural, part } from "gt-react-native";
 import type { PullRequestListControls } from "../../persistence/mobile-preferences";
@@ -47,13 +55,14 @@ export function pullRequestProjectChoices<
   input: {
     readonly environmentId: string | null;
     readonly controls: PullRequestListControls;
-    readonly environmentLabels: ReadonlyMap<EnvironmentId, string>;
+    readonly groups: ReadonlyArray<PullRequestProjectFilterGroup>;
     readonly servesPullRequests: (environmentId: EnvironmentId) => boolean;
   },
 ) {
   const isSelected = (project: Project) =>
     project.id === input.controls.projectId &&
-    project.environmentId === input.controls.projectEnvironmentId;
+    (input.controls.projectEnvironmentId === undefined ||
+      project.environmentId === input.controls.projectEnvironmentId);
   return pullRequestFilterProjects(
     projects.filter(
       (project) =>
@@ -61,9 +70,28 @@ export function pullRequestProjectChoices<
         (input.environmentId === null || project.environmentId === input.environmentId) &&
         (input.servesPullRequests(project.environmentId) || isSelected(project)),
     ),
-    input.environmentLabels,
+    input.groups,
     projects.find(isSelected),
   );
+}
+
+export function selectedPullRequestProjectRefs(
+  projects: ReadonlyArray<{
+    readonly memberProjectRefs: ReadonlyArray<ScopedProjectRef>;
+  }>,
+  selectedProject: { readonly id: string; readonly environmentId?: string | undefined } | undefined,
+): ReadonlyArray<ScopedProjectRef> | undefined {
+  if (selectedProject === undefined) return undefined;
+  const match = projects.find((project) =>
+    project.memberProjectRefs.some(
+      (ref) =>
+        ref.projectId === selectedProject.id &&
+        (selectedProject.environmentId === undefined ||
+          ref.environmentId === selectedProject.environmentId),
+    ),
+  );
+  if (match) return match.memberProjectRefs;
+  return selectedProject.environmentId === undefined ? undefined : [];
 }
 
 export function pullRequestListKey(
@@ -80,8 +108,18 @@ export const scopedPullRequestListKey = (entry: EnvironmentPullRequestListEntry)
   `${entry.environmentId}:${pullRequestListKey(entry)}`;
 
 export const pullRequestStatKey = (
-  row: Pick<PullRequestDiffStat, "projectId" | "repository" | "number">,
-) => `${row.projectId}:${row.repository}:${row.number}`;
+  row: Pick<PullRequestDiffStat, "projectId" | "host" | "repository" | "number">,
+) =>
+  `${row.projectId}:${row.host?.toLowerCase() ?? ""}:${row.repository.toLowerCase()}:${row.number}`;
+
+/** Older servers send counts without a host; those stand for the repository on any host. */
+export const readPullRequestStat = <Stat>(
+  stats: ReadonlyMap<string, Stat>,
+  row: Parameters<typeof pullRequestStatKey>[0],
+  prefix = "",
+) =>
+  stats.get(prefix + pullRequestStatKey(row)) ??
+  stats.get(prefix + pullRequestStatKey({ ...row, host: undefined }));
 
 /**
  * Diff stats an environment has answered, the stats query that answered each, and each row's
@@ -109,7 +147,7 @@ export function withListedPullRequests(
   cache: PullRequestStatsCache,
   entries: readonly Pick<
     PullRequestListEntry,
-    "projectId" | "repository" | "number" | "updatedAt"
+    "projectId" | "host" | "repository" | "number" | "updatedAt"
   >[],
 ): {
   readonly cache: PullRequestStatsCache;
@@ -125,10 +163,13 @@ export function withListedPullRequests(
   const refresh = new Set<PullRequestListStatsInput>();
   for (const entry of moved) {
     const key = pullRequestStatKey(entry);
-    const query = answeredBy.get(key);
+    const legacy = pullRequestStatKey({ ...entry, host: undefined });
+    const query = readPullRequestStat(answeredBy, entry);
     if (query) refresh.add(query);
     stats.delete(key);
+    stats.delete(legacy);
     answeredBy.delete(key);
+    answeredBy.delete(legacy);
     updatedAt.set(key, entry.updatedAt);
   }
   return { cache: { stats, answeredBy, updatedAt }, refresh: [...refresh] };
@@ -167,7 +208,7 @@ export function withShownPullRequestStats(
   if (!shown.size) return entries;
   let changed = false;
   const next = entries.map((entry) => {
-    const stat = shown.get(`${entry.environmentId}:${pullRequestStatKey(entry)}`);
+    const stat = readPullRequestStat(shown, entry, `${entry.environmentId}:`);
     if (!stat || entry.additions + entry.deletions !== 0) return entry;
     if (stat.additions + stat.deletions === 0) return entry;
     changed = true;
@@ -311,7 +352,7 @@ export function pullRequestListInput(
   return {
     state: controls.state,
     involvement: controls.involvement,
-    filters: { ...controls.filters, ...parsed.filters },
+    filters: boundPullRequestFilters(combinePullRequestFilters(controls.filters, parsed.filters)),
     limit: PR_LIST_PAGE_SIZE,
     ...(controls.projectId ? { projectId: ProjectId.make(controls.projectId) } : {}),
     ...(parsed.text ? { query: parsed.text } : {}),
@@ -423,16 +464,26 @@ export function filterPullRequestList<
   query: string,
   localSearchHosts: ReadonlySet<string>,
   connectedEnvironmentIds?: ReadonlySet<string>,
+  projectRefs?: ReadonlyArray<ScopedProjectRef>,
 ) {
   const normalize = (value: string) => value.toLowerCase();
   const parsed = parsePullRequestQuery(query);
   const words = parsed.text.normalize("NFC").toLowerCase().split(/\s+/).filter(Boolean);
-  const filters = { ...controls.filters, ...parsed.filters };
+  const filters = combinePullRequestFilters(controls.filters, parsed.filters);
   const filtered = entries.filter((entry) => {
     if (controls.state !== "all" && entry.state !== controls.state) return false;
-    if (controls.projectId && entry.projectId !== controls.projectId) return false;
-    if (controls.projectEnvironmentId && entry.environmentId !== controls.projectEnvironmentId)
-      return false;
+    if (projectRefs !== undefined) {
+      if (
+        !projectRefs.some(
+          (ref) => ref.projectId === entry.projectId && ref.environmentId === entry.environmentId,
+        )
+      )
+        return false;
+    } else {
+      if (controls.projectId && entry.projectId !== controls.projectId) return false;
+      if (controls.projectEnvironmentId && entry.environmentId !== controls.projectEnvironmentId)
+        return false;
+    }
     const viewerKey = entry.environmentId ? `${entry.environmentId} ${entry.host}` : entry.host;
     const viewer = viewers[viewerKey];
     if (controls.involvement === "reviewing" && !entry.viewerReviewRequested) return false;

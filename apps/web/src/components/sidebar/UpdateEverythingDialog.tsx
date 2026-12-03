@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { EnvironmentId } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { ChevronRightIcon } from "lucide-react";
-import { msg, T, useGT, useMessages, plural, part } from "gt-react";
+import { msg, T, useGT, useMessages, plural, part, Var } from "gt-react";
 import { Fragment, type RefObject, useRef } from "react";
 
 import { environmentThreadShells } from "~/state/threads";
@@ -44,6 +44,8 @@ interface UpdateEverythingDialogProps {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
   readonly version: string | null;
+  /** `version` is where servers move to; this app has no update in this run. */
+  readonly serversOnly?: boolean;
   readonly providerCount: number;
   readonly rows: ReadonlyArray<UpdateEverythingRow>;
   readonly restarts: ReadonlyArray<RestartingMachine>;
@@ -95,6 +97,7 @@ const APP_LABELS = {
 
 function UpdateEverythingDialogContent({
   version,
+  serversOnly = false,
   providerCount,
   rows,
   restarts,
@@ -153,24 +156,35 @@ function UpdateEverythingDialogContent({
         </AlertDialogTitle>
         {!hasNothingToUpdate ? (
           <AlertDialogDescription>
-            {version !== null ? (
-              <>
-                T3 Code <span className="font-mono text-xs">{version}</span>
-              </>
-            ) : null}
-            {version !== null && providerCount > 0 ? " · " : null}
-            {providerCount > 0
-              ? gt`${plural(
-                  { count: providerCount },
-                  {
-                    one: part`${{ count: providerCount }} provider update`,
-                    other: part`${{ count: providerCount }} provider updates`,
-                  },
-                )}`
-              : null}
-            {checking
-              ? `${version !== null || providerCount > 0 ? " · " : ""}${gt`Checking for more…`}`
-              : null}
+            <span className="flex flex-col gap-1">
+              {version === null ? null : serversOnly ? (
+                // Servers move to this app's version, which is not always the newest release.
+                <span>
+                  <T>
+                    Servers to{" "}
+                    <span className="font-mono text-meta">
+                      <Var>{version}</Var>
+                    </span>
+                  </T>
+                </span>
+              ) : (
+                <span>
+                  T3 Code <span className="font-mono text-meta">{version}</span>
+                </span>
+              )}
+              {providerCount > 0 ? (
+                <span>
+                  {gt`${plural(
+                    { count: providerCount },
+                    {
+                      one: part`${{ count: providerCount }} provider update`,
+                      other: part`${{ count: providerCount }} provider updates`,
+                    },
+                  )}`}
+                </span>
+              ) : null}
+              {checking ? <span>{gt`Checking for more…`}</span> : null}
+            </span>
           </AlertDialogDescription>
         ) : null}
       </AlertDialogHeader>
@@ -178,7 +192,7 @@ function UpdateEverythingDialogContent({
         <ScrollArea scrollFade>
           <div className="flex flex-col gap-3 px-6 pb-4">
             {notes.map((note) => (
-              <p key={note} className="text-muted-foreground text-sm">
+              <p key={note} className="text-muted-foreground text-body">
                 {note}
               </p>
             ))}
@@ -186,11 +200,11 @@ function UpdateEverythingDialogContent({
             {updating.length > 0 ? (
               <div
                 role="table"
-                className="grid grid-cols-[minmax(4rem,max-content)_max-content_minmax(min-content,1fr)_max-content] gap-x-4 text-sm"
+                className="grid grid-cols-[minmax(4rem,max-content)_max-content_minmax(min-content,1fr)_max-content] gap-x-4 text-body"
               >
                 <div
                   role="row"
-                  className="col-span-full grid grid-cols-subgrid border-b pb-1.5 text-muted-foreground text-xs"
+                  className="col-span-full grid grid-cols-subgrid border-b pb-1.5 text-muted-foreground text-meta"
                 >
                   <span role="columnheader">
                     <T>Machine</T>
@@ -219,7 +233,7 @@ function UpdateEverythingDialogContent({
                         </span>
                       ) : null}
                       {row.app === "this-app" ? (
-                        <span className="block text-muted-foreground text-xs">
+                        <span className="block text-muted-foreground text-meta">
                           <T>restarts last</T>
                         </span>
                       ) : null}
@@ -243,7 +257,7 @@ function UpdateEverythingDialogContent({
             ) : null}
             {skipped.length > 0 ? (
               <Collapsible>
-                <CollapsibleTrigger className="flex items-center gap-1 text-muted-foreground text-xs hover:text-foreground data-panel-open:[&_svg]:rotate-90">
+                <CollapsibleTrigger className="flex items-center gap-1 text-muted-foreground text-meta hover:text-foreground data-panel-open:[&_svg]:rotate-90">
                   <ChevronRightIcon className="size-3.5 transition-transform" aria-hidden />
                   {gt`${plural(
                     { count: skipped.length },
@@ -254,7 +268,7 @@ function UpdateEverythingDialogContent({
                   )}`}
                 </CollapsibleTrigger>
                 <CollapsiblePanel>
-                  <div className="grid grid-cols-[minmax(0,max-content)_1fr] gap-x-3 gap-y-0.5 pt-1.5 ps-4.5 text-muted-foreground text-xs">
+                  <div className="grid grid-cols-[minmax(0,max-content)_1fr] gap-x-3 gap-y-0.5 pt-1.5 ps-4.5 text-muted-foreground text-meta">
                     {skipped.map((row) => (
                       <Fragment key={row.environmentId ?? "this-app"}>
                         <span className="max-w-32 min-w-0">
@@ -272,11 +286,11 @@ function UpdateEverythingDialogContent({
       ) : null}
       <AlertDialogFooter>
         {disabledReason !== null ? (
-          <p className="self-center text-sm max-sm:order-1 max-sm:text-center sm:flex-1">
+          <p className="self-center text-body max-sm:order-1 max-sm:text-center sm:flex-1">
             {disabledReason}
           </p>
         ) : running > 0 ? (
-          <p className="self-center text-muted-foreground text-sm max-sm:order-1 max-sm:text-center sm:flex-1">
+          <p className="self-center text-muted-foreground text-body max-sm:order-1 max-sm:text-center sm:flex-1">
             {stopped === 0
               ? gt`${plural(
                   { count: running },
@@ -308,7 +322,7 @@ function UpdateEverythingDialogContent({
                   )}`}`}
           </p>
         ) : null}
-        <AlertDialogClose ref={cancelRef} render={<Button variant="outline" disabled={busy} />}>
+        <AlertDialogClose ref={cancelRef} render={<Button variant="secondary" disabled={busy} />}>
           <T>Cancel</T>
         </AlertDialogClose>
         <Button

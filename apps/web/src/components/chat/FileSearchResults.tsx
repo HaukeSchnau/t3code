@@ -52,7 +52,7 @@ function MatchedLine(props: { readonly text: string; readonly matchers: Readonly
   if (ranges.length === 0) return props.text;
   return splitSearchText(props.text, ranges).map((part) =>
     part.highlighted ? (
-      <mark key={part.start} className="rounded-xs bg-warning/20 text-foreground">
+      <mark key={part.start} className="surface-selected-soft text-strong-foreground">
         {part.text}
       </mark>
     ) : (
@@ -99,7 +99,7 @@ export function FileSearchResults(props: {
   return (
     <div
       className={cn(
-        "divide-y divide-border/60 rounded-md border border-border/70 bg-muted/45",
+        "divide-y divide-border/60 rounded-control surface-timeline-inspector",
         resultsClassName,
       )}
     >

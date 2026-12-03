@@ -58,6 +58,7 @@ const renderHeader = (environmentId: EnvironmentId) =>
   render(
     <AuthorizedClientsHeaderAction
       environmentId={environmentId}
+      part="create"
       onPairingLinkCreated={() => {}}
       clientSessions={null}
       isRevokingOtherClients={false}
@@ -74,14 +75,16 @@ describe("AuthorizedClientsHeaderAction", () => {
     await using screen = await renderHeader(serviceId);
 
     await expect.element(screen.getByRole("group", { name: denial })).toBeVisible();
-    await expect.element(screen.getByRole("button", { name: "Create link" })).toBeDisabled();
+    await expect
+      .element(screen.getByRole("button", { name: "Create pairing link" }))
+      .toBeDisabled();
   });
 
   it("leaves pairing open on an unmanaged service when the primary is managed", async () => {
     setup([[localId, remoteClientsOff]]);
     await using screen = await renderHeader(serviceId);
 
-    await expect.element(screen.getByRole("button", { name: "Create link" })).toBeEnabled();
+    await expect.element(screen.getByRole("button", { name: "Create pairing link" })).toBeEnabled();
     expect(screen.getByRole("group", { name: denial }).query()).toBeNull();
   });
 
@@ -92,6 +95,7 @@ describe("AuthorizedClientsHeaderAction", () => {
     await using screen = await render(
       <AuthorizedClientsHeaderAction
         environmentId={localId}
+        part="create"
         onPairingLinkCreated={() => {}}
         clientSessions={null}
         isRevokingOtherClients={false}
@@ -99,7 +103,7 @@ describe("AuthorizedClientsHeaderAction", () => {
         delegatableScopes={[...AuthStandardClientScopes]}
       />,
     );
-    await screen.getByRole("button", { name: "Create link" }).click();
+    await screen.getByRole("button", { name: "Create pairing link" }).click();
     const label = screen.getByPlaceholder("e.g. Living room iPad");
     await expect.element(label).toHaveFocus();
     await userEvent.keyboard("iPad{Enter}");

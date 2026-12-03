@@ -21,8 +21,23 @@ import {
 } from "~/lib/selectionActions";
 import { followUpEnvironment, followUpHomeOfAtom } from "~/state/followUps";
 import { QuoteFollowUpDialog } from "../followUps/QuoteFollowUpDialog";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { Button } from "../ui/button";
 import { BackgroundThreadContext } from "./backgroundThread";
+
+// The one visible selection toolbar registers its cite action here so the
+// chat.citeSelection shortcut can reach it from the thread's key handler.
+let activeCiteSelection: (() => boolean) | null = null;
+
+/** True while an assistant passage is selected and citable; the `assistantSelection` when-context. */
+export function hasCitableAssistantSelection(): boolean {
+  return activeCiteSelection !== null;
+}
+
+/** Cites the selected assistant passage in the composer. Returns false when nothing was cited. */
+export function citeAssistantSelection(): boolean {
+  return activeCiteSelection?.() ?? false;
+}
 
 export function AssistantSelectionToolbar({
   viewport,
@@ -190,6 +205,31 @@ export function AssistantSelectionToolbar({
     };
   }, [backgroundThread, threadRef, viewport]);
 
+  const tooLong = selection
+    ? selection.citation.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH
+    : false;
+  const dismiss = () => {
+    actionsRef.current?.cancel();
+    setSelection(null);
+  };
+  const cite = () => {
+    if (!selection || tooLong || !onCite(selection.citation, selection.sourceAnchor)) return false;
+    window.getSelection()?.removeAllRanges();
+    dismiss();
+    return true;
+  };
+  const citeStable = useStableCallback(cite);
+  const citable = selection !== null && !tooLong && !backgroundThread;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the foreground selection's cite action for the chat keyboard shortcut and releases it on cleanup
+  useEffect(() => {
+    if (!citable) return;
+    const action = () => citeStable();
+    activeCiteSelection = action;
+    return () => {
+      if (activeCiteSelection === action) activeCiteSelection = null;
+    };
+  }, [citable, citeStable]);
+
   const followUpDialog = followUpQuote ? (
     <QuoteFollowUpDialog
       threadRef={followUpQuote.threadRef}
@@ -199,17 +239,6 @@ export function AssistantSelectionToolbar({
     />
   ) : null;
   if (!selection) return followUpDialog;
-  const tooLong = selection.citation.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH;
-  const dismiss = () => {
-    actionsRef.current?.cancel();
-    setSelection(null);
-  };
-  const cite = () => {
-    if (tooLong || !onCite(selection.citation, selection.sourceAnchor)) return false;
-    window.getSelection()?.removeAllRanges();
-    dismiss();
-    return true;
-  };
   const followUp = () => {
     setFollowUpQuote({
       threadRef,
@@ -240,7 +269,7 @@ export function AssistantSelectionToolbar({
           <Button
             type="button"
             size="xs"
-            variant="glass"
+            variant="floating"
             disabled={tooLong}
             aria-label={
               tooLong ? gt`Selection is too long to cite` : gt`Cite selection in composer`
@@ -256,7 +285,7 @@ export function AssistantSelectionToolbar({
             <Button
               type="button"
               size="xs"
-              variant="glass"
+              variant="floating"
               aria-label={gt`Save selection as a follow-up`}
               onClick={followUp}
             >

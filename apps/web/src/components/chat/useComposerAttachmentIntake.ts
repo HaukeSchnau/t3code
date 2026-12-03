@@ -257,9 +257,9 @@ export function useComposerAttachmentIntake(input: {
           type: "info",
           title: m(msg`Large paste attached as ${{ name: attached.name }}`),
           description: m(
-            msg`${{ size: formatAttachmentSize(attached.sizeBytes, m) }} · Use ${{ shortcut: isMacPlatform(navigator.platform) ? "⌘⇧V" : "Ctrl+Shift+V" }} to keep a large paste inline.`,
+            msg`Use ${{ shortcut: isMacPlatform(navigator.platform) ? "⌘⇧V" : "Ctrl+Shift+V" }} to keep a large paste inline.`,
           ),
-          data: { hideCopyButton: true },
+          data: { hideCopyButton: true, body: formatAttachmentSize(attached.sizeBytes, m) },
         });
       }
     }
@@ -435,14 +435,19 @@ It is referenced in your text; removing it also removes every reference.`,
               "Remove this image from the message?\nIt is referenced in your text; removing it also removes every reference.",
             ),
           ),
-      { variant: "destructive" },
+      {
+        variant: "destructive",
+        confirmLabel: m(msg({ context: "verb, confirms removing an attachment" })`Remove`),
+      },
     );
     if (!confirmation) {
       removeComposerImageFromDraft(imageId);
       return;
     }
     void confirmation.then((confirmed) => {
-      if (confirmed) removeComposerImageFromDraft(imageId);
+      if (!confirmed) return;
+      removeComposerImageFromDraft(imageId);
+      composerEditorRef.current?.focus();
     });
   };
 

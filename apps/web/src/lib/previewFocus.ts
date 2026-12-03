@@ -12,6 +12,14 @@ export function isPreviewFocused(): boolean {
   );
 }
 
+/** Focus is in a browser, not in another tab the side panel shell hosts (diff, files, pull requests). */
+export function isBrowserFocused(): boolean {
+  if (!isPreviewFocused()) return false;
+  const kind = document.activeElement?.closest<HTMLElement>("[data-right-panel-surface-kind]")
+    ?.dataset.rightPanelSurfaceKind;
+  return kind === undefined || kind === "preview";
+}
+
 /** Narrower than isPreviewFocused, whose panel also hosts PR, diff, files and other surfaces. */
 export function isBrowserSurfaceFocused(): boolean {
   const activeElement = document.activeElement;
@@ -20,4 +28,13 @@ export function isBrowserSurfaceFocused(): boolean {
   if (activeElement.closest("[data-browser-surface-overlay]")) return true;
   const panel = activeElement.closest("[data-preview-panel-mode]");
   return panel?.querySelector("[data-preview-view]") != null;
+}
+
+export function isPanelFindAvailable(): boolean {
+  if (isBrowserSurfaceFocused()) return true;
+  const panel = document.activeElement?.closest("[data-preview-panel-mode]");
+  if (!panel) return false;
+  return Array.from(panel.querySelectorAll("[data-panel-find-responder]")).some(
+    (responder) => responder.getClientRects().length > 0,
+  );
 }

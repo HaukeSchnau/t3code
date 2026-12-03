@@ -18,9 +18,9 @@ In **Settings → Voice → Transcription**, filter by language, download a mode
 
 ## Dictate and shortcuts
 
-- Press the microphone button or `mod+shift+d` to start/stop (`Esc` discards; max recording length: **5 minutes**).
+- Press the microphone button or `mod+shift+d` to start (`Esc` discards; max recording length: **5 minutes**). While recording, the microphone shows live bars and Send becomes Stop; press the shortcut again, the bars, or Stop to finish.
 - Configure tap vs. hold behavior in **Settings → Voice → Dictation shortcut** (**Auto**, **Hold**, or **Toggle**), or remap the chord in [Keybindings](./keybindings.md).
-- Pressing **Send** (or Save/Comment/Submit) while recording finishes transcription and submits automatically.
+- Using your send shortcut (or Save/Comment/Submit in other editors) while recording finishes transcription and submits automatically.
 - On web and desktop, if the connection to the transcribing environment drops while you speak, recording continues without live preview, and the whole recording is transcribed when you stop. If transcription fails, T3 Code keeps the recording: press the microphone or the shortcut again to retry without speaking again, or press `Esc` to discard it.
 
 ## Dictation key on Mac

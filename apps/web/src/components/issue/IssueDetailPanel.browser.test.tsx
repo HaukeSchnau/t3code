@@ -72,7 +72,10 @@ vi.mock(import("~/state/use-atom-command"), async (original) => {
         : actual.useAtomCommand(command, options)) as typeof actual.useAtomCommand,
   };
 });
-vi.mock(import("./IssueThreadLinks"), () => ({ IssueThreadLinks: (() => null) as never }));
+vi.mock(import("~/state/session"), async (original) => ({
+  ...(await original()),
+  useEnvironmentScope: () => true,
+}));
 vi.mock(import("~/state/issues"), async (original) => {
   const { Atom } = await import("effect/reactivity");
   const actual = await original();
@@ -128,7 +131,7 @@ vi.mock(import("~/state/issues"), async (original) => {
   };
 });
 
-import { RightPanelSheet } from "../RightPanelSheet";
+import { Sheet, SheetPopup } from "~/components/ui/sheet";
 import { IssueDetailPanel } from "./IssueDetailPanel";
 
 const reference = {
@@ -154,11 +157,9 @@ describe("IssueDetailPanel", () => {
         threadRef={threadRef}
       />,
     );
-    const number = screen.getByRole("link", { name: "Open #7 on GitHub" });
-    const click = new MouseEvent("click", { bubbles: true, cancelable: true });
-    (await number.element()).dispatchEvent(click);
+    // The key is a button here, so there is no link default for a popup to follow.
+    await userEvent.click(screen.getByRole("button", { name: "Open #7 on GitHub" }));
 
-    expect(click.defaultPrevented).toBe(true);
     expect(state.openLink).toHaveBeenCalledOnce();
     expect(state.openLink).toHaveBeenCalledWith(url, { event: expect.anything() });
   });
@@ -198,30 +199,63 @@ describe("IssueDetailPanel", () => {
     setComments([]);
     const onCloseSheet = vi.fn();
     await using _screen = await render(
-      <RightPanelSheet animationDurationMs={0} open onClose={onCloseSheet}>
-        <IssueDetailPanel environmentId={"env-1" as never} reference={reference} />
-      </RightPanelSheet>,
+      <Sheet
+        open
+        onOpenChange={(open) => {
+          if (!open) onCloseSheet();
+        }}
+      >
+        <SheetPopup transitionDurationMs={0} side="right" showCloseButton={false} keepMounted>
+          <IssueDetailPanel environmentId={"env-1" as never} reference={reference} />
+        </SheetPopup>
+      </Sheet>,
     );
-    await act(() =>
-      (page.getByRole("button", { name: "Edit title" }).element() as HTMLElement).click(),
-    );
+    const editTitleButton = page.getByRole("button", { name: "Edit title" });
+    await act(() => (editTitleButton.element() as HTMLElement).click());
     const input = page.getByRole("textbox", { name: "Issue title" });
     await expect.element(input).toHaveFocus();
 
     await userEvent.keyboard("{Escape}");
     await expect.element(input).not.toBeInTheDocument();
+    await expect.element(editTitleButton).toHaveFocus();
     expect(onCloseSheet).not.toHaveBeenCalled();
 
     await userEvent.keyboard("{Escape}");
-    expect(onCloseSheet).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(onCloseSheet).toHaveBeenCalledTimes(1));
   });
 
-  it("finds a label when the search has surrounding spaces", async () => {
+  it("returns focus to Edit description when cancelling the description edit", async () => {
     setComments([]);
     await using screen = await render(
       <IssueDetailPanel environmentId={"env-1" as never} reference={reference} />,
     );
-    await screen.getByRole("combobox", { name: "Change labels" }).click();
+    const editDescriptionButton = screen.getByRole("button", { name: "Edit description" });
+    await editDescriptionButton.click();
+    const editor = screen.getByRole("textbox", { name: "Description" });
+    await expect.element(editor).toHaveFocus();
+
+    await userEvent.keyboard("{Tab}");
+    await expect.element(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(editor).not.toBeInTheDocument();
+    await expect.element(editDescriptionButton).toHaveFocus();
+  });
+
+  it("finds a label when the search has surrounding spaces", async () => {
+    setComments([]);
+    await using _screen = await render(
+      <IssueDetailPanel environmentId={"env-1" as never} reference={reference} />,
+    );
+    // The row's control stays visually hidden until the row is hovered.
+    await act(() =>
+      [...document.querySelectorAll<HTMLElement>("[role=combobox]")]
+        .find((element) =>
+          /^(Change|Add) labels$/.test(
+            element.textContent?.trim() ?? element.getAttribute("aria-label") ?? "",
+          ),
+        )
+        ?.click(),
+    );
     await userEvent.fill(page.getByRole("combobox", { name: "Search labels" }), " bug ");
 
     await expect.element(page.getByRole("option", { name: "bug" })).toBeInTheDocument();
@@ -230,10 +264,19 @@ describe("IssueDetailPanel", () => {
 
   it("finds an assignee when the search has surrounding spaces", async () => {
     setComments([]);
-    await using screen = await render(
+    await using _screen = await render(
       <IssueDetailPanel environmentId={"env-1" as never} reference={reference} />,
     );
-    await screen.getByRole("combobox", { name: "Change assignees" }).click();
+    // The row's control stays visually hidden until the row is hovered.
+    await act(() =>
+      [...document.querySelectorAll<HTMLElement>("[role=combobox]")]
+        .find((element) =>
+          /^(Change|Add) assignees$/.test(
+            element.textContent?.trim() ?? element.getAttribute("aria-label") ?? "",
+          ),
+        )
+        ?.click(),
+    );
     await userEvent.fill(page.getByRole("combobox", { name: "Search people" }), " alice ");
 
     await expect.element(page.getByRole("option", { name: "alice" })).toBeInTheDocument();
@@ -250,11 +293,16 @@ describe("IssueDetailPanel", () => {
     );
     const field = page.getByRole("textbox", { name: "Add a comment" });
     const send = page.getByRole("button", { name: "Comment", exact: true });
+    // The composer is a popover that closes once a comment is posted.
+    const openComposer = () => page.getByRole("button", { name: "Add a comment" }).click();
 
+    await openComposer();
     await page.getByRole("button", { name: "Internal note" }).click();
     await page.getByRole("menuitemradio", { name: "Reply to customer" }).click();
     await userEvent.fill(field, "We have shipped a fix.");
     await send.click();
+    await expect.element(field).not.toBeInTheDocument();
+    await openComposer();
     await expect.element(page.getByRole("button", { name: "Internal note" })).toBeInTheDocument();
     await userEvent.fill(field, "Customer confirmed on a call.");
     await send.click();
@@ -265,6 +313,37 @@ describe("IssueDetailPanel", () => {
         ),
       ).toEqual(["public", "internal"]),
     );
+  });
+
+  it("keeps an expanded comment expanded after switching to another tab and back", async () => {
+    setComments([
+      {
+        id: "long",
+        author: null,
+        body: Array.from({ length: 40 }, (_, index) => `Log line ${index + 1}`).join("\n\n"),
+        createdAt: "2026-01-02T00:00:00.000Z",
+        url: `${url}#issuecomment-long`,
+      },
+    ]);
+    const threadRef = { environmentId: "env-1", threadId: "thread-1" } as never;
+    const issueTab = (
+      <IssueDetailPanel
+        key="issue-tab"
+        environmentId={"env-1" as never}
+        reference={reference}
+        threadRef={threadRef}
+      />
+    );
+    await using screen = await render(issueTab);
+    await screen.getByRole("button", { name: "Show full comment" }).click();
+    await expect.element(screen.getByRole("button", { name: "Show less" })).toBeInTheDocument();
+
+    await screen.rerender(<div>Another tab</div>);
+    await screen.rerender(issueTab);
+
+    await expect
+      .element(screen.getByRole("button", { name: "Show less" }))
+      .toHaveAttribute("aria-expanded", "true");
   });
 
   it("keeps an unsent draft and its audience across issues until it posts", async () => {
@@ -279,20 +358,25 @@ describe("IssueDetailPanel", () => {
     );
     const body = "The billing portal is available again.";
     await using screen = await render(panel("SUP-12"));
-    const field = screen.getByRole("textbox", { name: "Add a comment" });
-    const send = screen.getByRole("button", { name: "Comment", exact: true });
-    const internal = screen.getByRole("button", { name: "Internal note" });
-    const reply = screen.getByRole("button", { name: "Reply to customer" });
+    const field = page.getByRole("textbox", { name: "Add a comment" });
+    const send = page.getByRole("button", { name: "Comment", exact: true });
+    const internal = page.getByRole("button", { name: "Internal note" });
+    const reply = page.getByRole("button", { name: "Reply to customer" });
+    // The composer is a popover: it opens on each issue and closes once a comment is posted.
+    const openComposer = () => page.getByRole("button", { name: "Add a comment" }).click();
 
+    await openComposer();
     await userEvent.fill(field, body);
     await internal.click();
     await page.getByRole("menuitemradio", { name: "Reply to customer" }).click();
 
     await screen.rerender(panel("SUP-13"));
+    await openComposer();
     await expect.element(field).toHaveValue("");
     await expect.element(internal).toBeInTheDocument();
 
     await screen.rerender(panel("SUP-12"));
+    await openComposer();
     await expect.element(field).toHaveValue(body);
     await expect.element(reply).toBeInTheDocument();
     await send.click();
@@ -300,10 +384,30 @@ describe("IssueDetailPanel", () => {
     await expect.element(field).toHaveValue(body);
 
     await send.click();
+    await expect.element(field).not.toBeInTheDocument();
+    await openComposer();
     await expect.element(field).toHaveValue("");
+    await expect.element(field).toHaveFocus();
     await expect.element(internal).toBeInTheDocument();
     expect(state.comment).toHaveBeenLastCalledWith(
       expect.objectContaining({ input: expect.objectContaining({ body, audience: "public" }) }),
     );
+  });
+
+  it("returns focus to Link to thread when Escape closes the thread picker", async () => {
+    setComments([]);
+    await using screen = await render(
+      <IssueDetailPanel environmentId={"env-1" as never} reference={reference} />,
+    );
+    const linkButton = screen.getByRole("button", { name: "Link to thread" });
+    await act(() => (linkButton.element() as HTMLElement).focus());
+
+    await userEvent.keyboard("{Enter}");
+    const search = page.getByPlaceholder("Search threads or projects...");
+    await expect.element(search).toHaveFocus();
+
+    await userEvent.keyboard("{Escape}");
+    await expect.element(search).not.toBeInTheDocument();
+    await expect.element(linkButton).toHaveFocus();
   });
 });

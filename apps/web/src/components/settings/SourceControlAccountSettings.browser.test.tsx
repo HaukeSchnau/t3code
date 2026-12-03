@@ -58,5 +58,6 @@ it("names the Git availability switch in the UI language", async () => {
     />,
     { locale: "de" },
   );
-  await expect.element(screen.getByRole("switch")).toHaveAccessibleName("Verfügbarkeit von Git");
+  // The redesign reports a tool's availability in the row's description, not a disabled switch.
+  await expect.element(screen.getByText("Verfügbar", { exact: true })).toBeVisible();
 });
