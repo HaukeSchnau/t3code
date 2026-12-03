@@ -439,9 +439,11 @@ def launch(record, cwd, command, *, project=None):
         runtime_directory = "/tmp/runtime"
     if workspace:
         # The user's service manager, so a command can start in a scope of its own and agents can
-        # see their units. Its runtime directory stays this thread's.
+        # see their units. Its runtime directory stays this thread's. systemd-run reaches the manager
+        # only through systemd/private, which a reexec of the manager (every NixOS switch) replaces,
+        # so bind its directory: a bind of the socket file would keep the dead socket.
         host_runtime = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
-        bind(args, host_runtime / "systemd/private", runtime_directory + "/systemd/private", writable=True)
+        bind(args, host_runtime / "systemd", runtime_directory + "/systemd")
         bind(args, host_runtime / "bus", runtime_directory + "/bus", writable=True)
     bind(
         args,

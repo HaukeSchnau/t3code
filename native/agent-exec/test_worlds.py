@@ -188,7 +188,10 @@ class ThreadWorldTests(WorldTestCase):
         # Commands share the host's PIDs, so systemd-run reaches the user's manager and starts
         # them in scopes of their own.
         self.assertNotIn("--pidns", args)
-        self.assertIn("/tmp/runtime/systemd/private", args)
+        # The manager's runtime directory, not its socket, which a reexec replaces.
+        manager = args.index("/tmp/runtime/systemd")
+        self.assertEqual(args[manager - 2:manager + 1],
+                         ["--ro-bind", str(self.base / "run/systemd"), "/tmp/runtime/systemd"])
         # T3's per-command scope launcher reaches Claude inside.
         prefix = launched["environment"].index("CLAUDE_CODE_SHELL_PREFIX")
         self.assertEqual(launched["environment"][prefix + 1], "/t3/agent-tool-scope")

@@ -93,6 +93,9 @@ export async function readSeparateProject(cwd: string, stateDirectory?: string) 
   }
 }
 
+/** pasta's address for the host's loopback inside a project environment (agent-exec's workspaces.py). */
+const HOST_LOOPBACK_ALIAS = "10.0.2.2";
+
 /**
  * The agent's view of a registered project: its cwd below the visible root, and host
  * integrations through the environment's gateway because localhost stays private to it.
@@ -108,9 +111,13 @@ export async function projectProviderView(cwd: string, stateDirectory?: string) 
     endpoint: (endpoint: string) => {
       if (!workspace) return endpoint;
       const url = new URL(endpoint);
-      if (["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)) url.hostname = "10.0.2.2";
+      if (["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)) {
+        url.hostname = HOST_LOOPBACK_ALIAS;
+      }
       return url.toString();
     },
+    /** The host's loopback as the agent reaches it, when the agent has its own network. */
+    ...(workspace ? { loopbackAlias: HOST_LOOPBACK_ALIAS } : {}),
     /** A thread world's slice, which holds its agent, commands and dev servers. */
     ...(record.world === undefined ? {} : { slice: worldThreadSlice(record.world.thread) }),
   };
