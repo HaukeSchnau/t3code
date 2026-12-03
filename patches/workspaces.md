@@ -1,14 +1,16 @@
 # Workspaces
 
-Upstream creates new workspaces only as Git worktrees. This fork also creates them for jj
-repositories and plain directories, as folders on the host. A launch can opt into an isolated
-agent-exec runtime instead, on Linux hosts that set `T3CODE_EXECUTION_LAUNCHER`. Upstream would
-run `git worktree add` inside a colocated jj repository, cannot start a new workspace for a
-project without Git, and has no notion of an isolated runtime.
+Upstream creates new workspaces as Git worktrees, and as task folders for plain folders that
+track Git folders. This fork also creates them for jj repositories, as jj workspaces on the host.
+A launch can opt into an isolated agent-exec runtime instead, on Linux hosts that set
+`T3CODE_EXECUTION_LAUNCHER`. Upstream would run `git worktree add` inside a colocated jj
+repository and has no notion of an isolated runtime.
 
-Plain Git projects follow upstream on every host and client: upstream's workspace pickers
-(including the previous worktree), the "Select a base branch" guard, and upstream's
-worktree creation for new threads, MCP launches and handoffs.
+Git projects and plain folders follow upstream on every host and client: upstream's workspace
+pickers (including the previous worktree), the "Select a base branch" guard, and upstream's
+worktree and task-folder creation for new threads, MCP launches and handoffs. A plain folder with
+nothing to check out gets upstream's answer: the composer offers no new worktree there, and
+`checkWorktreeBase` refuses a `worktree` launch as not a Git repository.
 
 ## Model
 
@@ -21,19 +23,20 @@ held.
 
 The server picks the backend from the project and the launch (`workspace/ManagedWorkspaces.ts`):
 
-1. Upstream's Git worktree when the nearest repository marker is `.git`, on every host. A Git
-   launch that asks for isolation fails instead of silently getting a worktree. A plain directory
-   gets upstream's task folder instead of a copy when upstream's planner (`TaskFolders.plan`)
+1. Upstream's path (`git`) when the nearest repository marker is `.git` or there is none, on
+   every host. A Git launch that asks for isolation fails instead of silently getting a worktree.
+   A plain directory gets upstream's task folder when upstream's planner (`TaskFolders.plan`)
    returns a plan for it, which it does when the folder tracks Git folders or has a
-   `worktreeLayout` command. The launch's `repositories` choice goes to the planner, which fails
-   the launch when it refuses that choice. `ManagedWorkspaces.launchBackendFor` makes this decision
-   for launches, their preflight and `t3_worktree_handoff`, so they apply the same rules. It
-   returns the plan it read, and each phase works from that one plan. The preflight and the
-   background preparation are separate phases with separate plans, so if the last tracked
-   repository disappears between them, the preflight can pass a task folder that preparation
-   then builds as a copy. Neither phase ever mixes two plans. A jj
-   project's tracked folders do not change its backend, and `isolated: true` or a separate
-   project still gets rule 2's isolated runtime.
+   `worktreeLayout` command. Without a plan, a `workspace` launch, which only older clients send
+   for plain folders, fails in preparation with the reason upstream gives a `worktree` launch.
+   The launch's `repositories` choice goes to the planner, which fails the launch when it refuses
+   that choice. `ManagedWorkspaces.launchBackendFor` makes this decision for launches, their
+   preflight and `t3_worktree_handoff`, so they apply the same rules. It returns the plan it read,
+   and each phase works from that one plan. The preflight and the background preparation are
+   separate phases with separate plans, so if the last tracked repository disappears between
+   them, the preflight can pass a task folder that preparation then fails to create. Neither
+   phase ever mixes two plans. A jj project's tracked folders do not change its backend, and
+   `isolated: true` or a separate project still gets rule 2's isolated runtime.
 2. An isolated runtime for a jj or directory project when the launch sets `isolated: true`. It
    needs a Linux host with the launcher and forks through `agent-exec fork`, with Familiar as the
    default profile. Deletion retires the runtime with `--remove-checkout`, which also removes the
@@ -44,9 +47,6 @@ The server picks the backend from the project and the launch (`workspace/Managed
 3. A jj workspace (`jj workspace add`, shared store) when the marker is `.jj`. Colocated
    repositories count as jj and get colocated workspaces (`--colocate`), so jj creates the Git
    worktree; T3 never runs `git worktree` there.
-4. A guarded directory copy otherwise. It keeps the old size limit
-   (`T3CODE_DIRECTORY_COPY_MAX_BYTES`, 5 GiB), free-space and sensitive-root checks, bounded
-   APFS and BTRFS clones, and refuses a full-copy fallback the full-copy checks would reject.
 
 Earlier versions isolated every new jj and directory workspace on launcher hosts, and before that
 Git projects too. Those workspaces keep their registrations, so their threads still run inside
@@ -81,18 +81,16 @@ workspaces get through thread-scoped file restore in the jj driver (see `jujutsu
   startFromOrigin?, isolated?, profile? }` (`packages/contracts/src/workspace.ts`). `profile`
   applies only with `isolated`; clients before the opt-in always sent it, so it cannot imply
   isolation. The server also routes a
-  plain `worktree` launch on a jj or directory project to the same backends, so upstream clients
-  and agents never create Git worktrees there. A `workspace` launch on a Git project becomes
+  plain `worktree` launch on a jj project to a jj workspace, so upstream clients and agents never
+  create Git worktrees there. A `workspace` launch on a Git project becomes
   upstream's `worktree` launch from the given or current branch. On a plain folder that gets a
   task folder it starts from `HEAD`, so each repository starts from its own default branch.
 - `ExecutionEnvironmentCapabilities.managedWorkspaces = { isolated }` tells clients to offer
   managed workspaces, and whether to offer **New isolated workspace** with its profile choice.
   Web and mobile keep that choice in memory for the next send only. The capability is per server; clients apply
   it per project through `managedWorkspacesForProject` (client-runtime `state/workspaces.ts`),
-  which offers them only once the status confirms a jj checkout (`kind: "jj"`) or no repository
-  (`isRepo: false`). While the status is unknown (cold start, offline), clients use upstream's
-  flow and its base-branch guard; web remembers "no repository" per checkout, so directory
-  projects don't flash.
+  which offers them only once the status confirms a jj checkout (`kind: "jj"`). Until then, and
+  for Git projects and plain folders, clients use upstream's flow and its base-branch guard.
 - Scheduled task forms on web and mobile have no managed workspace choice. They show a saved
   `workspace` strategy as a new worktree and save it back unchanged, `isolated` and `profile`
   included, unless the user changes the workspace fields. A changed base keeps the strategy's
@@ -107,7 +105,11 @@ workspaces get through thread-scoped file restore in the jj driver (see `jujutsu
   failed preparation abandons it. `schedulePreparation` races a `workspace` preparation against
   run cancellation, as it does for worktrees. `checkWorktreeBase` asks `launchBackendFor` before
   upstream's Git checks, so a `worktree` request that gets a managed workspace is not refused as
-  "not a Git repository".
+  "not a Git repository". `isNonGitProject` is also false for a project that gets a jj workspace,
+  a thread world or a task folder, so upstream's scheduled-task save keeps a `worktree` strategy
+  there instead of turning it into `root`. `scheduledTasks/ScheduledTaskService.ts` also keeps a
+  strategy that selects `repositories`, as later upstream versions do, so a lost selection fails
+  its run instead of quietly running in the project folder.
 - shared `orchestrationV2ThreadError.ts`: `preparesWorktree` treats an unfinished `workspace`
   preparation like a worktree's. The orchestrator's queue holds and the side-chat guard on server,
   web and mobile use it, so neither queued messages nor side chats start in the project checkout.
@@ -119,8 +121,8 @@ workspaces get through thread-scoped file restore in the jj driver (see `jujutsu
   `workspace` sentences in `mcp/toolkits/project/tools.ts` and `mcp/toolkits/worktree/tools.ts`
   describe it to agents.
 - `packages/provider-core/src/server/orchestrationInstructions.ts`: one sentence in the
-  `t3_thread_launch` bullet points agents at `{"type":"workspace"}` and at `isolated:true` for
-  clean rooms the user asks for.
+  `t3_thread_launch` bullet points agents in jj repositories at `{"type":"workspace"}` and at
+  `isolated:true` for clean rooms the user asks for.
 - `jj/JjTurnHooks.ts`: a fork gets its own jj workspace unless its source is an isolated one.
 - client-runtime `operations/commands.ts`: `bootstrap.prepareWorkspace`. Its conversation-only
   revert check is upstream's since #18379. `state/workspaces.ts` is fork-owned.
