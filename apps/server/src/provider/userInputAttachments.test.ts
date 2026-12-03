@@ -203,7 +203,8 @@ describe("question answer paths", () => {
     Effect.acquireUseRelease(
       Effect.promise(async () => {
         const { execFile } = await vi.importActual<typeof NodeChildProcess>("node:child_process");
-        const worker = vi.spyOn(NodeChildProcess, "execFile");
+        // On btrfs, building the layer ran chattr through execFile; count only the worker's calls.
+        const worker = vi.spyOn(NodeChildProcess, "execFile").mockClear();
         worker.mockImplementationOnce(((
           file: string,
           args: readonly string[],
@@ -246,9 +247,10 @@ describe("question answer paths", () => {
           expect(worker).toHaveBeenCalledTimes(2);
           expect(yield* documents.ensure(path)).toBe(path + ".txt");
           expect(worker).toHaveBeenCalledTimes(2);
-        }).pipe(Effect.provide(layer)),
+        }),
       (worker) => Effect.sync(() => worker.mockRestore()),
-    ),
+      // Built before the spy, so ServerConfig's chattr on btrfs can't take its mocked call.
+    ).pipe(Effect.provide(layer)),
   );
 
   it.effect.each([
@@ -258,7 +260,8 @@ describe("question answer paths", () => {
     ["rtf", String.raw`{\rtf1\ansi\ansicpg99999 Unsupported}`],
   ] as const)("caches unchanged document rejections: %s %s", ([extension, source]) =>
     Effect.acquireUseRelease(
-      Effect.sync(() => vi.spyOn(NodeChildProcess, "execFile")),
+      // On btrfs, building the layer ran chattr through execFile; count only the worker's calls.
+      Effect.sync(() => vi.spyOn(NodeChildProcess, "execFile").mockClear()),
       (worker) =>
         Effect.gen(function* () {
           const config = yield* ServerConfig.ServerConfig;
@@ -271,9 +274,10 @@ describe("question answer paths", () => {
             expect(worker).toHaveBeenCalledTimes(1);
             expect(NodeFS.existsSync(path + ".txt")).toBe(false);
           }
-        }).pipe(Effect.provide(layer)),
+        }),
       (worker) => Effect.sync(() => worker.mockRestore()),
-    ),
+      // Built before the spy, so ServerConfig's chattr on btrfs can't take its mocked call.
+    ).pipe(Effect.provide(layer)),
   );
 
   it.effect.each([
@@ -559,9 +563,10 @@ describe("question answer paths", () => {
           expect(heapLimit).toBeGreaterThan(192 * 1024 * 1024);
           // Newer V8 versions reserve up to 192 MiB for the young generation as well.
           expect(heapLimit).toBeLessThanOrEqual(384 * 1024 * 1024);
-        }).pipe(Effect.provide(layer)),
+        }),
       (probe) => Effect.sync(() => probe.mockRestore()),
-    ),
+      // Built before the spy, so ServerConfig's chattr on btrfs can't take its mocked call.
+    ).pipe(Effect.provide(layer)),
   );
 
   it.effect("extracts notebook cells and outputs once and keeps both readable paths", () =>

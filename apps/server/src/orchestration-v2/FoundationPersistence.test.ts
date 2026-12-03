@@ -3788,6 +3788,39 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
     }),
   );
 
+  it.effect(
+    "leaves turn starts pending while the release lease lives, and other work goes on",
+    () =>
+      Effect.gen(function* () {
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const commandId = CommandId.make("command:release-lease");
+        yield* outbox.enqueue([
+          {
+            id: "effect:release-lease-start",
+            commandId,
+            threadId: ThreadId.make("thread:release-lease-start"),
+            request: { type: "provider-turn.start", runId: RunId.make("run:release-lease") },
+          },
+          {
+            id: "effect:release-lease-cleanup",
+            commandId,
+            threadId: ThreadId.make("thread:release-lease-cleanup"),
+            request: { type: "terminal.cleanup" },
+          },
+        ]);
+        const leased = { workerId: "worker", excludeTurnStarts: true } as const;
+        const cleanup = yield* outbox.claimNext(leased);
+        assert.equal(Option.getOrUndefined(cleanup)?.request.type, "terminal.cleanup");
+        yield* outbox.succeed({ effectId: "effect:release-lease-cleanup", workerId: "worker" });
+        assert.isTrue(Option.isNone(yield* outbox.claimNext(leased)));
+        // An idle worker sleeps until the lease could have ended, not until the start is due.
+        assert.isTrue(Option.isNone(yield* outbox.nextClaimableAt({ excludeTurnStarts: true })));
+        const start = yield* outbox.claimNext({ workerId: "worker" });
+        assert.equal(Option.getOrUndefined(start)?.request.type, "provider-turn.start");
+        yield* outbox.succeed({ effectId: "effect:release-lease-start", workerId: "worker" });
+      }),
+  );
+
   it.effect.each([
     { type: "terminal.cleanup" },
     { type: "provider-runtime.continue", sourceRunId: RunId.make("run:restart-replay") },
