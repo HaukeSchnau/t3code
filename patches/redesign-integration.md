@@ -106,7 +106,10 @@ current head.
 Fork work merged into `redesign` with no backport in `main`, because it only fits the redesigned
 UI. Each entry names its commit subject and why it can't go to `main`.
 
-None yet.
+- `feat(clients): the Follow-ups tab sorts work by who moves it next` (#281): the web page's
+  board, map, flow chart and Graph edges are built on the redesign's `Text`, `Meter`,
+  `FloatingToolbar` and surface and type tokens, which `main` lacks. Its server, client-runtime
+  and mobile parts went to `main` (#291), where the web page keeps its date-sorted list.
 
 ## Known gaps
 
