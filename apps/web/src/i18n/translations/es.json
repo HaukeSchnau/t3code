@@ -24759,5 +24759,2562 @@
   "5c165872f8bc8449": "Urgent",
   "c3f2f16d5656e2f5": "High",
   "5036ac8a48370101": "Medium",
-  "9a5800c8c9e2ed9e": "Low"
+  "9a5800c8c9e2ed9e": "Low",
+  "81f9f7be71072e3d": ["Enlace de ", ["shortLabel"], " copiado"],
+  "709c90f2c68e6d78": ["No se pudo copiar el enlace de ", ["shortLabel"]],
+  "d05a0fd1d59cacea": ["desde hace ", ["duration"]],
+  "2c33eb32e7783729": "Estándar",
+  "19920805b657c0be": "Plano",
+  "84db847b832b0931": "Suave",
+  "b6256356b0d37964": "Brillo",
+  "49c1eadf9a6cd202": "Brillo de acento",
+  "6da5d86f463c0bb9": "Contorno",
+  "904aef75ef50c49e": "Estilo",
+  "32f558587244cfc1": "se agota ahora",
+  "43132c012590f9e0": ["se agota en unos ", ["duration"]],
+  "75168d6717f85586": "Predeterminado",
+  "d6a4a876b609672c": "Pide cambios, envía seguimientos o adjunta imágenes",
+  "c54e1e3ab0a0dddc": "Pregunta lo que quieras, @etiqueta archivos/carpetas, $usa skills o / para comandos",
+  "2a10055efb49728d": "Sistema de diseño",
+  "de68c3e562772f2c": "hace fetch primero",
+  "bbb1dc881528d395": "sin cambios",
+  "2c0675cc4a73fd46": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " archivo modificado"],
+        "other": [["count"], " archivos modificados"]
+      }
+    ]
+  ],
+  "00c79b837838006e": ["Rama y espacio de trabajo: ", ["branch"]],
+  "7320cf4b863ff9f5": ["Espacio de trabajo: ", ["workspace"]],
+  "51cfb98ccdabd730": "Empieza en un worktree nuevo.",
+  "4c6470f510618dcc": "Ref base",
+  "7e836a88206ce352": "Rama",
+  "b379988bb2cf82b0": [["environment"], " (sin conexión)"],
+  "93a5167ed55783a4": ["Ejecutar en: ", ["environment"]],
+  "ce96fc01807cae19": "En línea",
+  "54852885bc644e6a": "Máquina menos ocupada",
+  "4668aee27924f16d": "Remotas",
+  "ca91386f5c720349": "Locales",
+  "daf10573c4fce155": [
+    [
+      "term",
+      "select",
+      {
+        "cr": "Solicitudes de cambios",
+        "mr": "Merge requests",
+        "other": "Pull requests"
+      }
+    ]
+  ],
+  "1af669172c0fbc99": ["Abrir #", ["number"]],
+  "af7f5b67ffcaa65e": "Cargando ref…",
+  "73ad875b63c742cc": "Compactar cuando el agente termine",
+  "3049f4003944ab34": "Responde primero a la solicitud pendiente",
+  "b284c938e98f02af": "Este proveedor no puede compactar a petición",
+  "e8be8dd714d2bc44": "Aún no hay nada que compactar",
+  "d8af9ef5b1e4d98d": "La compactación no está disponible ahora",
+  "05bcd0595eebdfc9": ["Pantalla de inicio de ", ["product"]],
+  "477c772881943b62": "No se pudieron cargar tus ajustes",
+  "4fbbf5b369919a40": "Buscar hilos, proyectos y comandos…",
+  "9afc3f3e1bcc4e67": "Elegir espacio de trabajo",
+  "ee6d60f507aa6e1d": "Dividir la terminal",
+  "df826946c74414aa": "Dividir la terminal verticalmente",
+  "49186190f2cb9afd": "Abrir el sistema de diseño",
+  "18aac4520e38de41": "Cambiar el icono de la app",
+  "423bf0fb5c489b8d": "Confirmar",
+  "143d1c96b9d326ff": "Menos días",
+  "760f6db2b337fb23": "Más días",
+  "e93cacb6ba901bf3": "Menos horas",
+  "2c5edea4202dc42d": "Más horas",
+  "3faf1f63c73a35f1": "Menos minutos",
+  "2e5a805eaf7de37e": "Más minutos",
+  "fe791a0b479a3757": ["Vuelve hoy a las ", ["time"]],
+  "2f0e899ed099e31a": ["Vuelve mañana a las ", ["time"]],
+  "1dc01734da19dacc": ["Vuelve el ", ["day"], " a las ", ["time"]],
+  "d6e362a17d0dbde4": "Establece una duración mayor que cero.",
+  "6937624a3afa6ea8": "Árbol de trabajo",
+  "c6d5d1e5a385481b": "Cambios de la rama",
+  "71fcf6af1db8af7d": "Ningún hilo seleccionado",
+  "715d76aba8b4c013": "Elige un hilo para ver qué cambiaron sus turnos.",
+  "bb85590a7cccb3ff": "No es un repositorio git",
+  "2adbd8536bad065a": "Los diffs comparan puntos de control de git, así que esta carpeta no tiene ninguno que mostrar.",
+  "78f383cadb87f83c": "Aún no hay turnos",
+  "ba64254c6cf5b5df": "Aquí aparecen los cambios de cada turno terminado.",
+  "41671a05d4d589c0": "No se pudo cargar este diff",
+  "5e23ec9df03ed48a": "Sin cambios",
+  "d5f12bd26781a5e5": "Este turno dejó todos los archivos como estaban.",
+  "5dcd36148f2025ed": "El árbol de trabajo coincide con el último commit.",
+  "3130070d0ce991fe": "Este commit no tiene cambios.",
+  "1fd400914b68bdaf": "Esta rama no tiene cambios respecto a su base.",
+  "c802954f5ea36791": "No hay parche disponible",
+  "d0faa485d123fbaf": "No hay nada que mostrar para esta selección.",
+  "d81d3c7bb06941ba": "Árbol de trabajo",
+  "4cb61ceaec4ce89f": "Cambios de la rama",
+  "39a731b5c90b916d": "HEAD desacoplado: haz checkout de una rama primero.",
+  "d7c2fb005553c9b6": "La rama está por detrás de upstream. Haz pull primero.",
+  "83782fc13c1ca17f": "Ya está al día con upstream.",
+  "36e6f8f31b128ec0": "Haz commit o stash de los cambios locales antes de hacer pull.",
+  "dba29332f680a676": "Haz commit o stash de los cambios locales antes de sincronizar.",
+  "3e2ae3c42c01147e": [["action"], " falló"],
+  "f29e0e3b76c5100b": "Hacer push de la rama",
+  "661de58142f3222f": "Acciones de git",
+  "5a379f2abcd39102": "Hacer push de la rama",
+  "ccc251946010f465": ["Abrir ", ["path"]],
+  "bd6c96d9e7947515": "Nueva rama",
+  "864ca484642493af": ["desde ", ["branch"]],
+  "114a22249beba25b": "Excluir todo",
+  "24e3f3338943ccca": "Incluir todo",
+  "c560bd8b2d1f5c67": [
+    [
+      "total",
+      "plural",
+      {
+        "one": [["selected"], " de ", ["total"], " archivo"],
+        "other": [["selected"], " de ", ["total"], " archivos"]
+      }
+    ]
+  ],
+  "ee526a92cb2ef4e9": [["count"], " excluidos"],
+  "ed8641f5acb095e1": "No hay archivos modificados.",
+  "d4703f70f78eaad7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Moviendo ",
+          ["total"],
+          " hilo desde el almacén antiguo. Puedes seguir trabajando."
+        ],
+        "other": [
+          "Moviendo ",
+          ["total"],
+          " hilos desde el almacén antiguo. Puedes seguir trabajando."
+        ]
+      }
+    ]
+  ],
+  "52cb229dea5d490e": "Añade un proyecto primero",
+  "784b49560c5d717d": "Aún no hay proyectos",
+  "ae9e5bc012cf5d72": "Añadir proyecto…",
+  "0165e67beb6db2b5": "Importar conversaciones…",
+  "dac67b766924fa39": ["Continuar desde ", ["claude"], ", ", ["codex"], " o ", ["pi"]],
+  "dfbf5b23f20e8c51": "Su propia carpeta, sin git",
+  "d3525873a1d4f72a": "Nueva pestaña",
+  "cbb9fff037f45dae": "Aún no hay hilo",
+  "aed763efb0a6d555": "Nuevo hilo",
+  "fc33d7e0da320fa8": "Añadir acción del proyecto…",
+  "001a5b8c456a02bb": "Solo las personas invitadas pueden verlo.",
+  "9f912b509ba930b8": "Cualquiera en la web puede verlo.",
+  "6511d3cbee8fded7": "propietario",
+  "343b4df4acecd92a": "repositorio",
+  "db82338bf248310d": "Visibilidad",
+  "d8f6b870ead0c8d7": "Protocolo del remoto",
+  "94653b5700bd3108": "Nombre del remoto",
+  "7dcca68a8b6b27b5": ["Mantén pulsado ", ["shortcut"], " para salir"],
+  "2200dc0d276ee9d6": "Controles de superficie",
+  "8972613bb4c9d0c2": "Superficies",
+  "f657d8e63da15324": "Seguimiento",
+  "d314793ffc2b6b78": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Esto elimina el hilo y su historial de chat. No se puede deshacer.",
+        "other": "Esto elimina estos hilos y su historial de chat. No se puede deshacer."
+      }
+    ]
+  ],
+  "a6b39592585693ae": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Eliminar hilo",
+        "other": "Eliminar hilos"
+      }
+    ]
+  ],
+  "10abb6ab8793b6e4": [
+    "Esto elimina \"",
+    ["title"],
+    "\" y su historial de chat. No se puede deshacer."
+  ],
+  "c81f48a1488d2e78": "¿Eliminar el hilo?",
+  "db54c53b467c8bd7": "Eliminar hilo",
+  "b7eb00cc1d287ebd": "Añade uno para ver aquí sus hilos.",
+  "c554d6f14968201c": "PR",
+  "89ebefb7625b3c58": "No se pudo añadir la salida de la terminal al chat",
+  "9a4d985d93fd241c": "El chat no está listo. Tu selección de la terminal sigue disponible para añadirla de nuevo.",
+  "153aa9c9b023c08e": "El chat aún no pudo enviarlo. Envíalo desde el chat.",
+  "bdfb1e84f7faed9d": "No se pudo abrir el chat lateral",
+  "383205afbcc40a57": "Conectando con el entorno.",
+  "63ecf935145baf13": "No se puede acceder al entorno.",
+  "1ff7db1398a89d30": "Pide acceso a la vista previa al propietario del entorno.",
+  "d5414b720937651a": "Su proyecto ya no existe",
+  "724ccf819b727a41": "Su hilo ya no existe",
+  "502f808ac0903213": "El proyecto en el que se abrió ya no existe.",
+  "c2f3669825d2ddb4": "El hilo desde el que se abrió ya no existe.",
+  "067b93c5ba05d373": "Volver a los elementos vinculados",
+  "c7b422d73a5eccf4": "Sin carpeta de proyecto",
+  "9f80232d8d60f4c0": "Este hilo no tiene carpeta de espacio de trabajo, así que no hay archivos que mostrar.",
+  "8f4518fc40bd4111": "Cerrar pestaña",
+  "3d32d7cc87a9b89c": "Proceso en ejecución",
+  "e26c6e922d1a8753": "El último comando falló",
+  "b37ce41edd72b91c": "Terminales",
+  "fdfcc21ec56c7f4f": "Inactiva",
+  "bc03a28db28170a4": "Reiniciar ahora",
+  "1e38c29b9949110c": "Notas de la versión",
+  "845983a920c60c62": [
+    "T3 Code ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " está lista. Reinicia para terminar de actualizar."
+  ],
+  "e10a8766e5d8fadb": "La actualización está lista. Reinicia para terminar de actualizar.",
+  "b8c89286d9770902": "Pulsa un atajo. Retroceso lo borra. Los atajos se aplican a todo el entorno.",
+  "5a6d0eb391287e84": "Borrar atajo de teclado",
+  "6baff6a74eb892ea": "Pulsa un atajo",
+  "2998e1f10df57598": "Editar acción",
+  "25d4455656910848": "Mostrar solo este proyecto",
+  "f2ce50d0d2479a52": "Desactivado en este servidor: su carpeta de datos está dentro de un repositorio de git",
+  "af2ade2a1eb8b71c": "Marco negro",
+  "9f2a43af80632028": "Nuevo chat lateral",
+  "0eba8eab6c85aa02": "Eliminar worktree",
+  "d0000506dab640ef": ["Esto elimina \"", ["title"], "\" y su historial de chat."],
+  "4936097ff470cec9": "Esto elimina este hilo y su historial de chat.",
+  "729d1e69621b2dde": "Cambiar el tamaño del panel",
+  "a41cf6c79e928650": "Cambiar el tamaño desde el inicio de la columna",
+  "5072800bb23ebecb": "Cambiar el tamaño de la columna",
+  "464d3849e1b87512": "Ancho completo",
+  "a0477d921e34d25d": ["Ancho ", ["size"]],
+  "16d1cce87baa4158": "Alto completo",
+  "546fc9ca83516884": ["Alto ", ["size"]],
+  "5f1aab539922ec26": "Mencionar hilo",
+  "a7770e4786910e61": ["Terminal de ", ["title"]],
+  "b9d5f348c8ed5645": "Espacio de trabajo",
+  "47e60b0ba25f04bf": "Espacio de trabajo vacío",
+  "8aa98546aef147d4": ["Columna ", ["index"], " de ", ["count"]],
+  "818282922d68b2a9": "Arrastra una pestaña al borde derecho",
+  "62aba7e94ab751db": ["Mantén pulsado ", ["keys"], " para ver las teclas del diseño"],
+  "1852d1373a32713a": "Probar el diseño",
+  "946cfc485ca87caa": "Abre un chat, una terminal, el navegador o los archivos en este panel.",
+  "7b37957ab69ff331": "Arrastra una pestaña para crear un panel",
+  "6f52202786c10a9c": "Suelta una pestaña en un borde para ponerla junto a otro panel. Suéltala en una barra de pestañas para agruparlas de nuevo.",
+  "45326c6e0748ee37": "Hay más paneles a los lados",
+  "b14cb868f56959c8": [
+    "Desliza dos dedos de lado sobre una barra de pestañas, o mantén pulsado ",
+    ["keys"],
+    " y desplázate en cualquier sitio. Haz clic en un panel que asoma para traerlo."
+  ],
+  "c60fe02986caf710": "Ver todo el espacio de trabajo",
+  "77dfd6186732bc0a": "Pellizca para alejar, o mueve el puntero a la esquina inferior izquierda. Elige un panel para volver a él.",
+  "0fb971ba25d071bd": "Teclas del diseño",
+  "9b05fe09a8df5711": [
+    "Mantén pulsado ",
+    ["keys"],
+    " para ver todos los atajos del diseño. Suelta las teclas para volver a tu trabajo."
+  ],
+  "bd4f00eeef11b92c": "Todo es una pestaña",
+  "96eb921ced8252e0": "Chat, terminal, diff, navegador.",
+  "9dd326188aa498c1": "Arrastra para dividir",
+  "391117c2bded41e4": "Suelta una pestaña en un borde para ponerla al lado.",
+  "a3a61ab7ecc6a3e3": "Desplázate y aleja",
+  "a173d742669e098a": "Desliza de lado para ver más paneles. Pellizca para verlo todo.",
+  "ba98595cfddfaec0": "Las mismas teclas de antes",
+  "43da0eade3afc558": [["terminalKey"], " para una terminal, ", ["diffKey"], " para el diff."],
+  "443f895c0f6e0c48": "Recorrido del diseño",
+  "2edef4376f71c428": "Probar el diseño",
+  "072b50ed681b950f": "Pestañas, una al lado de otra",
+  "9ac5047ceadd9bef": "Los chats, las terminales, los diffs y el navegador ahora son pestañas. Ponlos uno al lado de otro, desplázate hasta el resto y aleja para verlo todo.",
+  "bc315f479dd23fc9": "Muéstramelo",
+  "a28dff6e4d10f8e1": "Entendido",
+  "2ab6207fb16b61bd": "Probado",
+  "025538a612b475ea": "Omitir",
+  "cfecff0c3efc9a28": "Abrir",
+  "9431a3a4759c079a": "Panel lateral: diff, archivos, navegador",
+  "377020a93984aa71": "Vista general",
+  "8d50dad7b147c411": "Moverse",
+  "dfe6779193442242": "Enfocar el siguiente panel",
+  "10b498a8e149f72b": "Espacio de trabajo siguiente, anterior",
+  "0462bf08baf5a16a": "Organizar",
+  "c8c3edb219c0acc7": "Llenar la ventana",
+  "3e7cb9544d81ad52": "Ancho: ⅓ ½ ⅔",
+  "9ee3549c48fb256e": "Cerrar la pestaña",
+  "745fccdd5d193f1c": "Enfocar y mover",
+  "0af8deee3a492be0": "Enfocar un panel",
+  "8b3cd52f40b2fffb": "Mover el panel",
+  "c2f0851f5bfe5fd0": "Primera / última columna",
+  "4d52c65bd7cbc0b1": "Columnas",
+  "a160418c12a08208": "Alternar ⅓ ½ ⅔",
+  "2af93f0d951f9428": "Centrarla",
+  "875ea91ad8d48b4d": "Juntar / separar",
+  "a2386a21b03b04f9": "Espacios de trabajo",
+  "b7edec7b44bad42e": "Cambiar",
+  "c2a27618dc4ce71c": "Enviar el panel allí",
+  "eb666f844f8f7868": "Mover el espacio de trabajo",
+  "5aa351c9ac5a9a28": "Pestañas y paneles",
+  "fde4e843d123ffe2": "Cerrar pestaña",
+  "362f925fff3e753b": "Pestaña siguiente / anterior",
+  "ef462f4618db5b29": "Nuevo panel a la derecha / abajo",
+  "6f3f6e76d8c011e9": "Chat e hilos",
+  "00574e0b8e72b5f8": "Paneles",
+  "2cccc78d64e523e8": "Todo lo demás",
+  "053a23cb2097b1c8": "Atajos del diseño",
+  "6d860947766401a3": [
+    "Mod es",
+    " ",
+    {
+      "t": "Kbd",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    }
+  ],
+  "9205162789777303": [
+    "Suelta",
+    " ",
+    {
+      "t": "Kbd",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "para cerrar"
+  ],
+  "b0218088cb0cf61f": "Atajos de teclado",
+  "7b4a593808ce3603": [
+    "La tecla Mod del diseño es",
+    " ",
+    {
+      "t": "Kbd",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    }
+  ],
+  "dad4996213950b76": [
+    {
+      "t": "span",
+      "i": 1,
+      "c": "Pulsa"
+    },
+    {
+      "t": "Kbd",
+      "i": 2,
+      "c": "Esc"
+    },
+    {
+      "t": "span",
+      "i": 3,
+      "c": "para cerrar"
+    }
+  ],
+  "ff64731b11415e1a": "Fuera de macOS, Ctrl sustituye a ⌘ y Alt+Shift mueve el foco.",
+  "36281f159f1ea4be": "Iniciar un hilo en",
+  "cfb69d50ed00dd0b": "Abrir para",
+  "31f6c46191008f20": [["shortcut"], " vuelve hacia arriba."],
+  "e3373d4738038469": [["shortcut"], " vuelve hacia abajo."],
+  "927bc73359bfd9aa": [["shortcut"], " muestra todos los espacios de trabajo."],
+  "b9a3f2efa8473c45": "Nueva pestaña",
+  "b5b5828ceb072299": [
+    "hjkl, flechas o ",
+    ["modifiers"],
+    "flechas para moverte, Enter para abrir, ",
+    ["closeKey"],
+    " o Esc para cerrar"
+  ],
+  "38ddf6cc5fc50ee7": [
+    "hjkl, flechas o ",
+    ["modifiers"],
+    "flechas para moverte, Enter para abrir, Esc para cerrar"
+  ],
+  "cd85db87cebb326e": [
+    "hjkl o flechas para moverte, Enter para abrir, ",
+    ["closeKey"],
+    " o Esc para cerrar"
+  ],
+  "e0f2c82876208c32": "hjkl o flechas para moverte, Enter para abrir, Esc para cerrar",
+  "cdd0a904d0aae957": "Vista general de los espacios de trabajo",
+  "1d6db8abc0d689cc": "Nuevo espacio de trabajo",
+  "f7fa59937309fedc": "No se pudo cargar esta página",
+  "d51abfdfc9026b8f": "Dividir a la derecha",
+  "53bdab274d4436c8": "Dividir hacia abajo",
+  "04471a6ee96872a3": "Mover a una columna nueva",
+  "1daeb9f091726872": "Mover a un espacio de trabajo nuevo",
+  "e8c95340e50ef04d": "Mostrar todos los paneles",
+  "30665b41ffce6f26": ["Abierto desde ", ["title"]],
+  "20f99f3833ee65f9": "Doble clic para mantenerla abierta",
+  "aa6680324ae2ec34": "Pestañas anteriores",
+  "af74de6830c395dd": "Siguientes pestañas",
+  "5e379f1c17159cad": ["Cerrar pestaña (", ["shortcut"], ")"],
+  "be5c5a6380d830f9": ["Nueva pestaña (", ["shortcut"], ")"],
+  "0bd920f887f5cf39": "Superficie",
+  "6b6496d4b3cba9ff": "Fijados",
+  "703d969c480ee63e": "Recientes",
+  "b811fd90436c37df": "Todos los proyectos…",
+  "08592685963fb1df": "Nuevo panel a la izquierda",
+  "f12d5811dfdec073": "Nuevo panel a la derecha",
+  "f538dfadd4fc839b": "Mover aquí",
+  "312578961637c2e5": "Añadir como pestaña",
+  "e4a3ab5de881a669": "Nueva columna",
+  "61e3e0392758628b": "Al lado",
+  "b1a4e88adc5100e3": "Arriba",
+  "74a6739e73b3a273": "Abajo",
+  "cfdf8054912808e0": "Abrir al lado",
+  "32f0f9d4c0490b29": "Abrir al lado…",
+  "e3fa5c46ce7f96f0": "Abrir al lado",
+  "2e9bd230de302fc0": "Nuevo panel abajo",
+  "418b8bfb3a10e4f0": "Enfocar el panel de la izquierda",
+  "494eb17b1ad6d3bc": "Enfocar el panel de la derecha",
+  "bb08ac2fd5ac7fe9": "Enfocar el panel de arriba",
+  "8493e78b9a685db2": "Enfocar el panel de abajo",
+  "c1a2381b06034df6": "Mover el panel a la izquierda",
+  "e3cfebee36c7011a": "Mover el panel a la derecha",
+  "2b0f76ae487a5e65": "Mover el panel arriba",
+  "0beb489435192759": "Mover el panel abajo",
+  "bae1e3b6209d1930": "Enfocar la primera columna",
+  "8a0718a67a4ebeda": "Enfocar la última columna",
+  "db7efb8734af16ae": "Ancho de columna ⅓ ½ ⅔",
+  "6b3152b710c74f34": "Centrar la columna",
+  "be7a44c61dfa7e09": "Juntar el panel con la columna de la izquierda",
+  "b6a953274a41c8fb": "Sacar el panel a su propia columna",
+  "964a0967829b391c": "Enfocar el espacio de trabajo de abajo",
+  "9a291680be2354c6": "Enfocar el espacio de trabajo de arriba",
+  "bdad4d19395642e4": "Mover el panel al espacio de trabajo de abajo",
+  "522f036387f80473": "Mover el panel al espacio de trabajo de arriba",
+  "e072ead919e618f2": "Mover el espacio de trabajo abajo",
+  "51bef78cf6cf81c5": "Mover el espacio de trabajo arriba",
+  "66d344ac36ffce04": "Diseño…",
+  "cdc470463b473703": "Diseño",
+  "041510f1e2c0959f": "Mostrar todos los atajos",
+  "704fdba23b8ee36c": "Todas las pull requests",
+  "58789f3a37fa7cf2": "Todas las issues",
+  "50202d2a89ed5ab1": ["¿Cerrar \"", ["label"], "\"?"],
+  "2204ac61ed5bdef2": "Esto termina su shell y todo lo que se ejecute en ella, y borra su historial.",
+  "ab9250bcf7eaabdc": "Esto termina sus shells y todo lo que se ejecute en ellas, y borra sus historiales.",
+  "854b8ed9e0a7bb1d": "Ruta de navegación del sistema de diseño",
+  "5971719c798fcd25": "Sistema de diseño",
+  "1d72c719e3ff8136": "No se puede iniciar un hilo sin un proyecto",
+  "90a6c242444b4d46": [
+    [
+      "mode",
+      "select",
+      {
+        "blackChrome": "Apariencia: marco negro",
+        "light": "Apariencia: clara",
+        "other": "Apariencia: oscura",
+        "system": "Apariencia: sistema"
+      }
+    ]
+  ],
+  "1c4350924777156d": "Comprobando la entrada de voz.",
+  "a3c9cb1e15bd635f": "Cargando los ajustes de voz.",
+  "449294344461b603": "La entrada de voz está desactivada. Actívala en Ajustes > Voz.",
+  "61219795317ed11e": [["destination"], " no está conectado. Revisa Ajustes > Voz."],
+  "0023a6d9ad09d08e": "El destino de voz no está conectado. Revisa Ajustes > Voz.",
+  "470c0a3bf3a9dfae": [
+    ["destination"],
+    " no puede transcribir voz. Elige otro destino en Ajustes > Voz."
+  ],
+  "ee0796a77974c62e": "El destino de voz no puede transcribir voz. Elige otro destino en Ajustes > Voz.",
+  "526d960a27026bad": [
+    "La entrada de voz no está lista en ",
+    ["destination"],
+    ". Revisa Ajustes > Voz."
+  ],
+  "cecb51f873f6dc0f": "La entrada de voz no está lista en el destino de voz. Revisa Ajustes > Voz.",
+  "5bf6c5861c57ab4a": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    {
+      "t": "span",
+      "i": 2,
+      "c": "(nombre definido por la app)"
+    }
+  ],
+  "5511923e3a74f7b2": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [" ", "(quien lo ejecute obtiene este acceso)"]
+    }
+  ],
+  "762e83f808449e2b": "No se pudo emparejar",
+  "b1c3bd7c4af1b3e0": "Enlace de emparejamiento incompleto",
+  "8ccaf7e85d94ace1": "Token no aceptado",
+  "e7816fa2715823dd": "Este token no es válido, caducó o ya se usó. Solicita un nuevo enlace de emparejamiento e inténtalo de nuevo.",
+  "3227d6b7c2511857": "Se necesita un token",
+  "4f465d86c583dc68": "Pega un token de emparejamiento para continuar.",
+  "e08e046e704834ef": "La sesión no se inició",
+  "018cce2de837bddd": "El servidor aceptó el token, pero la sesión no se inició. Recarga la app.",
+  "3f8e5aa4ee13673c": ["Error del servidor (HTTP ", ["status"], ")"],
+  "9feb740324849b4f": "Este servidor de T3 Code respondió con un error. Inténtalo de nuevo o revisa sus registros.",
+  "d36603c59b95ae98": "Servidor inaccesible",
+  "3666d2a3eb0ad7ee": "No se pudo acceder a este servidor de T3 Code. Comprueba que esté en ejecución y accesible desde este navegador.",
+  "2103e4ef1085431b": "Token de emparejamiento",
+  "ef47854ab3206640": "Emparejando…",
+  "12895bd2a3ebc977": "Token ya usado",
+  "754ba7d43d995589": "Este navegador no pudo emparejarse con el backend.",
+  "22476fd61860fc61": "Pregunta lo que quieras…",
+  "d9b8c5ec4a64bf9a": ["Mostrar la terminal (", ["shortcut"], ")"],
+  "e4ed2d349bddd9a5": "Mostrar la terminal",
+  "9de2b94a5f70750e": "Pestañas de hilos",
+  "fdf81f92b078412f": ["Se necesita aprobación en ", ["title"]],
+  "05219afa58194be9": "Personales",
+  "3bbde4ee94b26fc1": "Del proyecto",
+  "ca4c9a2f87404e30": "Máquinas",
+  "c3f26cc5aa08f000": "Pull requests e hilos",
+  "56b09be043f83769": "Cargando pull requests...",
+  "a2b67059b7710346": "Navegar",
+  "59bebe4e64af7a9b": "Ejecutar",
+  "1f3aa30bfb8f2eb1": "Insertar",
+  "90b4f7b247511d54": "Copiar ID del hilo",
+  "eb2f809e0c2899f4": ["Razonamiento: ", ["detail"]],
+  "9b21cb7d12ee73d7": "Denegar",
+  "db0f11e47810189c": "Permitir",
+  "7bae8ad099c8ab34": "Más",
+  "217be9289bda5383": "Tu respuesta está lista para enviarse.",
+  "9ad2772c8889d96f": "Selecciona una o varias opciones.",
+  "5356f6bc19a8ec85": "Selecciona una opción.",
+  "1b88033bee5a9d4e": "Enviando…",
+  "56554612dadd2e3b": "Responder",
+  "4664bc74668eba7f": "Pregunta",
+  "495fcf43280549d1": [["provider"], " necesita una respuesta"],
+  "f2491d1cd8ba6272": "El agente necesita una respuesta",
+  "5b9f3a62e0f812fc": "Déjame escribir una respuesta",
+  "7374c6217debb004": ["Compactar ", ["tokens"], " tokens"],
+  "29df2b0edcc5ff08": [["count"], " / ", ["max"], " caracteres"],
+  "44fc188c9bce0fe2": "Prompt demasiado largo",
+  "963b2d5c1e45350d": "Guardar prompt en el stash",
+  "3a5acd568883f323": "Descartar el aviso de longitud del prompt",
+  "4fd2650e76e97386": "Transcribiendo",
+  "aa55d3ee53e8d7b3": "Omitir el posprocesado",
+  "28195c2e8e2b2d45": "Restaurar",
+  "f856993878e84c9a": "Eliminar",
+  "ccdb775937e9687c": "Tareas",
+  "1df4576eebe3d57e": "ahora",
+  "3c2492233fc18f82": [["provider"], " al ", ["percent"], "% de la ventana de ", ["window"]],
+  "bd2132586be86113": ["Cambiar a ", ["provider"]],
+  "4644473a476bb1ee": ["Uso de ", ["provider"], " bajo"],
+  "e2eafef3765c039d": "Descartar el aviso de uso bajo",
+  "0635247c7233a16b": "Uso informado",
+  "1cd09074fa10583c": "Uso no disponible para esta conexión de API",
+  "0d5288fc97fe924b": "Origen e ID de la cuenta",
+  "dc2dba10a4ff852d": ["Queda un ", ["percent"], "%"],
+  "dea6ab5a46272390": ["Ventana de ", ["window"]],
+  "1a0a7393b3d126e1": [
+    "Origen: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "18f587b9371d0aa9": [
+    "ID de cuenta: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "3b83ac2c1d6ca9ae": "Límites de uso",
+  "5f87afbca5e19868": "Los límites de uso no están disponibles",
+  "dc603f5047028d44": "Uso de la ventana de contexto",
+  "b3b87fb870e58948": "Desfijar",
+  "762ac2e32d305112": "Recientes",
+  "a74eb96e6aa6c0f0": "¿En qué trabajamos?",
+  "e3ffec9a6144fe86": "Elige un proyecto para empezar",
+  "e9b9cc3d93a7214c": "Añade un proyecto para empezar",
+  "45befddbe5a8053c": "No se pudo abrir el enlace",
+  "1ca59b445bbb88f8": ["Acciones de ", ["name"]],
+  "f8a5687ab3d00a7a": ["Zoom ", ["percent"], ", restablecer para ajustar"],
+  "67a6525e1a64605e": "Contenido multimedia de este mensaje",
+  "bd3575f2b9426028": ["Detenido a los ", ["duration"]],
+  "4a1f4888a3517bff": "Detenido",
+  "80682f5d5078ea5c": ["Falló tras ", ["duration"]],
+  "e895c54fd56ae6b9": "Falló",
+  "b2fc50e9e105ccff": ["Limitado a los ", ["duration"]],
+  "35645b95fc44cf36": "Limitado",
+  "0df3925729196cdf": "Esperando a los subagentes",
+  "aab6b48ab6292b77": ["Aprobar ", ["command"]],
+  "93c6e68d3905c385": "Aprobar comando",
+  "518f5a12ee47b43b": "Aprobar lectura de archivo",
+  "9b9df12b7ed6919d": "Aprobar cambio de archivo",
+  "ddd74326165d5d93": ["Aprobar ", ["app"]],
+  "6c147231251d6c08": "Aprobar acceso de app",
+  "00059a1787161615": "Aprobar permiso",
+  "456ae90250987f5c": "Pospuesto",
+  "03914ba40a674f65": "Posponer",
+  "5a7a20dddd3eac02": "Detenido por ti. Los cambios hechos hasta ahora se conservan.",
+  "f148ef5e6af03d2a": "Detenido por ti.",
+  "33ea06236f4ed34a": [
+    "Reintentar después de ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " (",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ")."
+  ],
+  "4bb9aef93089c7ac": [
+    "se reanuda",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    "(",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ")"
+  ],
+  "2cfc70da972805e7": "Editor preferido",
+  "174f41580f7e5afa": [["provider"], " sin sesión iniciada"],
+  "86c385ba6e3a9c87": [["provider"], " no tiene modelos"],
+  "5fdac7658feb2f94": [["provider"], " no disponible"],
+  "e812795fda228452": [["provider"], " limitado"],
+  "e0c9855f665e800a": "Configuración del proveedor",
+  "1edad5312c6b1b63": ["Reordenar el mensaje en cola ", ["position"]],
+  "82322b48fb38d1ba": ["Automatización: ", ["title"]],
+  "32f0cde520fa2f89": "Abrir automatización",
+  "5e92996619c68418": "Archivo privado, 24 horas",
+  "fac14659a6b654ab": "Eliminar chat lateral",
+  "5100f814950f0e54": "Cerrar chat lateral",
+  "c629914b3e5b5a97": "La rama cambió",
+  "3e7d6f4725500599": [
+    "antes ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "8b287f411af695f6": "En pausa",
+  "446048ff8d2ee16f": "En ejecución",
+  "8ff565994d85a195": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", próxima ",
+    {
+      "t": "ScheduledRelativeLabel",
+      "i": 2
+    }
+  ],
+  "76e2fbdd0af19a6b": [["free"], " libres"],
+  "775432aa6a17f003": "Este proveedor no ha informado de límites de uso.",
+  "111f2378e6b1544c": "No vinculado",
+  "15b033b199f0a2a3": "No se informó de ventanas de uso.",
+  "c77a3e5dd75bd426": "N/D",
+  "dc129b197ea3bdce": "El proveedor no ha informado del uso de contexto.",
+  "4e9d6c79315779ec": ["Contexto: ", ["used"], " / ", ["max"], " tokens, ", ["percent"], "% usado"],
+  "d461c0bb8c5f3b80": ["Contexto: ", ["used"], " / ", ["max"], " tokens usados"],
+  "a68d5d74846411f7": "Compactar el contexto",
+  "2154defc037a2a33": "Usado / máx.",
+  "fdcd337acdb27985": "Usado",
+  "82c3bf1e953bb5e2": ["Próximo restablecimiento en ", ["duration"]],
+  "e5e8ba5c8b18773d": ["Se restablece en ", ["duration"]],
+  "b228494e1dda6f15": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " cuentas, agrupadas"
+  ],
+  "f0eeae88188b01bb": [
+    "En ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " cuentas"
+  ],
+  "50a3c440d5b8a97c": "Copiar solicitud para el administrador",
+  "958d7e745401b088": "Reintentando...",
+  "1a7607803e04e69e": "Transferencia de contexto",
+  "71012dae47a55aa3": "Agente principal",
+  "115160d8a72959ca": "Bifurcación",
+  "673fc509c6d138c1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " agente anterior"],
+        "other": [["count"], " agentes anteriores"]
+      }
+    ]
+  ],
+  "29f397af5c1bfd52": ["En ", ["label"]],
+  "66e591cae737aeb6": [["count"], " en ejecución"],
+  "7e0f27a7d76e1f81": "Acciones del linaje",
+  "bb5ae7afa1f89033": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " agente en ejecución preparando hilos"],
+        "other": [["count"], " agentes en ejecución preparando hilos"]
+      }
+    ]
+  ],
+  "1340ce9b41754fe7": [["count"], " en ejecución"],
+  "894c5dd152e17602": "Falló",
+  "3a350f23b8a86181": [["count"], " en ejecución"],
+  "0625d22e1c6cc072": "Aprobación pendiente",
+  "38381dde8eb11b65": [["count"], " aprobaciones pendientes"],
+  "dcc9ce00df6ee692": "Aprobación de subagente pendiente",
+  "9ef419b7c916ce5e": [["count"], " aprobaciones de subagentes pendientes"],
+  "dc4443cd5bf33679": "No se pudo cargar el diff.",
+  "1fa4403484259a7c": "El diff no está disponible.",
+  "f64c216632c36564": "Archivos que cambiar",
+  "94c11497f7839b9e": "Diff propuesto",
+  "1820d5c823cda540": "Ocultar diff",
+  "ce2a39d5c43765ad": "Revisar diff",
+  "2e88d42f70708fa1": "Aprobado para esta sesión",
+  "3716b4a5e9bdc6a8": "Siempre aprobado",
+  "b18e3e588eda37c4": "Aprobado",
+  "fdd830d27a25dbc2": "redirección",
+  "e2b305288ca85442": "esperando a que se lea",
+  "e21086c6eecee99f": [
+    [
+      "additions",
+      "plural",
+      {
+        "one": [["additions"], " adición"],
+        "other": [["additions"], " adiciones"]
+      }
+    ],
+    ", ",
+    [
+      "deletions",
+      "plural",
+      {
+        "one": [["deletions"], " eliminación"],
+        "other": [["deletions"], " eliminaciones"]
+      }
+    ]
+  ],
+  "f887fdb02cc47b5b": ["En pausa a las ", ["time"]],
+  "3a2a795c0edc8a74": "Cerrar el historial de trabajo",
+  "ed967c554cc6c8d6": "Abrir el historial de trabajo",
+  "026dbd89f5ee13ab": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " reactivación…"],
+        "other": [["count"], " reactivaciones…"]
+      }
+    ]
+  ],
+  "93ed5b9e889fb5e4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " reactivación"],
+        "other": [["count"], " reactivaciones"]
+      }
+    ]
+  ],
+  "0ef775a17bd39cbc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ejecución de automatización"],
+        "other": [["count"], " ejecuciones de automatización"]
+      }
+    ]
+  ],
+  "759f5c1faab3ee07": [
+    [
+      "kind",
+      "select",
+      {
+        "command": [["count"], " comando"],
+        "delegated_task": [["count"], " tarea delegada"],
+        "monitor": [["count"], " monitor"],
+        "other": [["count"], " ", ["kind"]],
+        "subagent": [["count"], " subagente"]
+      }
+    ]
+  ],
+  "b3ed2cac4a08b87b": "tu respuesta",
+  "bfd446a99e5ab7c8": "Quiere ejecutar",
+  "8f41f03f8269c2bc": "Esperando",
+  "397a9c98e3b19bef": "Historial de trabajo",
+  "086e5309519852f4": "Las pruebas fallaron",
+  "b436bbf6363f6f24": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " prueba falló"],
+        "other": [["count"], " pruebas fallaron"]
+      }
+    ]
+  ],
+  "aba7e8025f1ab49b": "Deteniendo…",
+  "55ac75fa82ba2dbf": "Ir a lo más reciente",
+  "1c98f28f95a00042": "Ir a la aprobación",
+  "6f458daeee3627b5": "Responde en el cuadro de mensaje",
+  "0eab238e81bbea44": "Reconectando",
+  "a8330b1b50ea007d": "Error en la configuración",
+  "218d2f86c52195e4": ["en ", ["hours"], " h ", ["minutes"], " min"],
+  "ffb06dd575c25d2c": "ahora",
+  "036aef330ff3a84d": "Descartar el aviso de límite de uso",
+  "32608a6fee155058": "Inactivo",
+  "d19fee05b63daf96": [
+    [
+      "tense",
+      "select",
+      {
+        "failed": ["No se pudo hacer fetch de ", ["ref"]],
+        "other": ["Fetch de ", ["ref"], " hecho"],
+        "running": ["Haciendo fetch de ", ["ref"]],
+        "stopped": ["Se detuvo el fetch de ", ["ref"]]
+      }
+    ]
+  ],
+  "10fe93b8c5aa3c61": [
+    [
+      "tense",
+      "select",
+      {
+        "failed": "No se pudo hacer fetch de la rama base",
+        "other": "Fetch de la rama base hecho",
+        "running": "Haciendo fetch de la rama base",
+        "stopped": "Se detuvo el fetch de la rama base"
+      }
+    ]
+  ],
+  "5a703567cb548cfe": [
+    [
+      "tense",
+      "select",
+      {
+        "failed": ["No se pudo hacer checkout de ", ["branch"]],
+        "other": ["Checkout de ", ["branch"], " hecho"],
+        "running": ["Haciendo checkout de ", ["branch"]],
+        "stopped": ["Se detuvo el checkout de ", ["branch"]]
+      }
+    ]
+  ],
+  "8b2d17ea8180f133": [
+    [
+      "tense",
+      "select",
+      {
+        "failed": "No se pudo hacer checkout de los archivos",
+        "other": "Checkout de los archivos hecho",
+        "running": "Haciendo checkout de los archivos",
+        "stopped": "Se detuvo el checkout de los archivos"
+      }
+    ]
+  ],
+  "ea3b4a5cc86b70c9": [
+    [
+      "tense",
+      "select",
+      {
+        "failed": "No se pudieron inicializar los submódulos",
+        "other": "Submódulos inicializados",
+        "running": "Inicializando submódulos",
+        "stopped": "Se detuvo la inicialización de submódulos"
+      }
+    ]
+  ],
+  "0b86916117f94d1e": [
+    [
+      "tense",
+      "select",
+      {
+        "failed": ["Falló ", ["script"]],
+        "other": [["script"], " ejecutado"],
+        "running": ["Ejecutando ", ["script"]],
+        "stopped": ["Se detuvo la ejecución de ", ["script"]]
+      }
+    ]
+  ],
+  "c52ff3f1d956a52b": [
+    [
+      "tense",
+      "select",
+      {
+        "failed": "Falló el script de configuración",
+        "other": "Script de configuración ejecutado",
+        "running": "Ejecutando el script de configuración",
+        "stopped": "Se detuvo el script de configuración"
+      }
+    ]
+  ],
+  "ba406bd294a05f34": "Se detuvo el inicio del agente",
+  "7c98fda3790e75db": "Iniciando el agente",
+  "e45c5e32c48dbf3d": [["label"], ", falló un paso de configuración"],
+  "f06371693d870621": ["Configurar el worktree ", ["branch"]],
+  "e308b4f07161820f": "Configurar el worktree",
+  "af8cf253663d2106": "Prompt del sistema",
+  "d4d1dccfcf1729bb": "Herramientas del sistema",
+  "efe68a5abe55a3c9": "Herramientas MCP",
+  "806f44c2bf6a1aa6": "Herramientas de T3 Code",
+  "7b1be7423c10f2eb": "Archivos de memoria",
+  "756d835d9b447145": "Agentes personalizados",
+  "ff0f3d78998377b3": "Mensajes",
+  "0fa73158cb2fe368": "Otros",
+  "fd93d1db673a5ea5": "Entrada nueva",
+  "c1a2bfcb5356673b": "Razonamiento",
+  "5a073b64c7ce05de": "Otro contexto",
+  "1c924006834e61de": "Contexto usado",
+  "cd79f9daefacfe27": "Tu mensaje anterior aún se está guardando. Espera a que termine y vuelve a enviar.",
+  "78807d2cfb173b59": "Automatizaciones",
+  "ff1d3e2ced05bf8b": "Compactando la conversación",
+  "daf30a4074558767": "Compactada",
+  "f9268689bff3ae95": "No se pudo compactar",
+  "75557ad2b23f9417": "Borrando el contexto",
+  "64c230606357fdd2": "Contexto borrado",
+  "0d79c65eda87dc90": "No se pudo borrar el contexto",
+  "1ab021254632664b": "Estableciendo el objetivo",
+  "066b33d511947f35": "Objetivo establecido",
+  "755260374043ea38": "No se pudo establecer el objetivo",
+  "e67a2b8aa0245b0d": "Comentarios enviados",
+  "d2de69ff0da43423": "No se pudieron enviar los comentarios",
+  "f928c7099ebb9247": "Escribiendo instrucciones",
+  "bd9cf8adb19a5353": "Instrucciones escritas",
+  "3a9eef6823919627": "No se pudieron escribir las instrucciones",
+  "8f3b5f980b64567d": "Revisando",
+  "e02290a18d4c5f40": "Revisión",
+  "1b85e008313e5b52": "No se pudo revisar",
+  "4b80a8d10000000c": "Revisando el código",
+  "7a72dfd46aa95058": "Revisión de código",
+  "fe42a90f9af19748": "Revisando la seguridad",
+  "112a3558bb1ab5b6": "Revisión de seguridad",
+  "4f29bb4a78626218": "Comprobando el contexto",
+  "d9a099bd821ee27c": "Contexto",
+  "e337c60d68c48a04": "No se pudo comprobar el contexto",
+  "fa14015d21e73fcb": "Comprobando el uso",
+  "7bfff3b72df9d5b7": "Uso",
+  "31d29b25be3d5d31": "No se pudo comprobar el uso",
+  "c8ea0b7067f2996b": "Comprobando los servidores MCP",
+  "48b7c9718200087d": "Servidores MCP",
+  "26a9a3c97349ed8a": "No se pudieron comprobar los servidores MCP",
+  "1443d554c5254677": "Comprobando el objetivo",
+  "95430a187bd7cd9a": "Objetivo comprobado",
+  "8bc913b464f7cf66": "No se pudo comprobar el objetivo",
+  "9bb3f2e50b7d45c4": "Pausando el objetivo",
+  "e091e8d0437e6be9": "No se pudo pausar el objetivo",
+  "27ae51ed5ccdb7e0": "Reanudando el objetivo",
+  "6f13efefa47e14ca": "Objetivo reanudado",
+  "e882309a08bac38b": "No se pudo reanudar el objetivo",
+  "79c247a3be39fad2": "Borrando el objetivo",
+  "8c3bf91aa5fa3ca8": "Objetivo borrado",
+  "3ee90a731f9283f0": "No se pudo borrar el objetivo",
+  "f655bdb452a3c71a": "Usando skill",
+  "63191229a7f21134": "Skill usada",
+  "85a8d0b5a2af0d81": "No se pudo usar la skill",
+  "f6444f4b43c97f9e": "En ejecución",
+  "37fe236d6e6bd325": "Ejecutado",
+  "932bfa800d23ea88": "No se pudo ejecutar",
+  "ea0b68451193a3aa": "Detenido",
+  "8a0a1fc6debb15be": "No se pudo actualizar",
+  "04eda9230eb45244": "Actualización disponible para",
+  "2a295f490f0f928e": ["Actualizando ", ["machines"], ". Ver máquinas"],
+  "8d83f75e4b4eba08": ["No se pudo actualizar ", ["machines"], ". Ver máquinas"],
+  "f62c86f4e2cdc7eb": [
+    "Se requiere una actualización manual para ",
+    ["machines"],
+    ". Ver máquinas"
+  ],
+  "329c85bea5c2f375": ["Actualización disponible para ", ["machines"], ". Ver máquinas"],
+  "776fb57bf6950a46": "Ver máquinas",
+  "02c260d6e23ee0b4": ["Usa ", ["shortcut"], " para mantener en línea un pegado grande."],
+  "90ac65abd2c02cf3": "Quitar",
+  "5ce37b26c88b420a": "No hay hilos que coincidan. Las pull requests no están disponibles para este proyecto.",
+  "d4521fa482fe3bc2": "Escribe para buscar archivos y carpetas.",
+  "d8009e0e7bd81f3f": "Falló el reintento.",
+  "4b8a63c29a2d3e26": ["Falló la actualización del servidor de ", ["environment"]],
+  "8a37e9c4b5370ae3": "Falló la actualización del servidor",
+  "aea80153f1248e1e": ["Servidor de ", ["environment"], " a ", ["version"]],
+  "6fbf25b3fefd98fc": ["Servidor a ", ["version"]],
+  "16749884b1e19e25": ["Reintentando en ", ["seconds"], " s"],
+  "ede159967cbfd263": "Reintentando",
+  "8c4255205ec0929c": "Versión de la app no disponible",
+  "ef6ea9c1061a7508": [
+    "Hasta ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " túneles"
+  ],
+  "a73b513d9db6de37": [
+    "Hasta ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " túneles.",
+    " ",
+    {
+      "t": "InlineButton",
+      "i": 2,
+      "c": "Mejora en T3 Chat"
+    },
+    " ",
+    "a Premier para tener ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    "."
+  ],
+  "ac47cb73e06e1ae8": "Autoriza T3 Connect para tu CLI. Comprueba que el código coincida con el de tu terminal.",
+  "b6330d4cfdbff15d": "Dispositivo",
+  "d6631154987e341f": "Código",
+  "dbfc2f22e974b061": "Autorizar",
+  "70710bb785717fa6": "Iniciar sesión y autorizar",
+  "732071df8836c9c5": "La terminal continúa cuando lo apruebes.",
+  "0272bc4464f93763": "sha256 correcto",
+  "4fd6d747a4f2d243": "Pasos de instalación del cliente de relay",
+  "5d4b16777d8d0444": "Cancelando…",
+  "ad5f1b6594d2cb6c": "¿Instalar el cliente de relay?",
+  "289bcaf91761303a": "T3 Connect usa un cliente de relay gestionado para acceder a esta máquina desde tus otros dispositivos.",
+  "6ab05d286639293e": "Instalando…",
+  "f8c6bacdbb4694a0": "Caducado. Intenta conectarte de nuevo.",
+  "6c1d8a2158b77a60": "Se requiere la contraseña de SSH",
+  "be5aec742372e80a": [
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "pidió una contraseña para conectarse."
+  ],
+  "3eb5ee9df4f137de": [
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "pidió una verificación para conectarse."
+  ],
+  "fb01bddaee59ff58": "Tu respuesta se queda en memoria para este host y nunca se escribe en el disco.",
+  "48a503a8b9f18db1": [["host"], " alquila dispositivos de un pool de Simlock."],
+  "ec5fcb5369ebd5e4": "Devolver un dispositivo al pool lo borra.",
+  "ffcecd8e89837714": [
+    ["host"],
+    " inicia simuladores de iOS y emuladores de Android en la nube con Expo Simulators."
+  ],
+  "a371d836d1139e74": "El SDK de Android y el emulador están disponibles.",
+  "3c7ad79e7672a46f": "Expo Simulators no está disponible en este host.",
+  "89baaf76d74cc9cd": "No hay herramientas de simulador ni de emulador disponibles en este host.",
+  "837b5c023302853c": "El SDK y el emulador de Android también están disponibles.",
+  "c644ab2872743672": [["platform"], " no está disponible."],
+  "52915ff3996bdc78": "No se encontraron dispositivos virtuales de Android. Crea uno en el Device Manager de Android Studio y actualiza.",
+  "dd77ec3ac3099721": "Los agentes pueden arrancar un dispositivo cuando lo necesiten.",
+  "af1d3cc8dc10a74a": "El device hub no se inició",
+  "2fc489ac6f58a7d3": "No se encontraron dispositivos",
+  "7bd12002ebc70bfb": "Descartar la disponibilidad de dispositivos",
+  "e3d6e2c171d852aa": "Conectado",
+  "7280922f5ac93253": "Disponible",
+  "e87f91656a9e705d": "Apagado",
+  "26922846cfcb3c85": ["Devolver ", ["name"], " al pool"],
+  "d148f1d6dd82d065": "Devolver al pool",
+  "addb4caf19cea6de": ["Alquilar ", ["name"]],
+  "e65486c2b0ffb710": ["Arrancar ", ["name"]],
+  "97e81da95b4f4cf4": "Alquilar",
+  "b82fa6b908f4c265": "Arrancar",
+  "3e6ec93936aae4e0": "Flotante sobre el chat",
+  "52f17e7a92558d3d": "En el cuadro de mensaje",
+  "c4e15c1bb404f2cd": "Listo",
+  "10636abef605ebfb": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " comentario añadido al cuadro de mensaje"],
+        "other": [["count"], " comentarios añadidos al cuadro de mensaje"]
+      }
+    ]
+  ],
+  "f510356291976f4f": "Deshacer",
+  "e9c85d77d8b37f19": "Seguir revisando",
+  "61ff878ee19c0301": "Vista apilada",
+  "3346ac870da9ce10": "Vista dividida",
+  "d079e4876f65f225": "Más acciones del diff",
+  "7a3259ea39a2607f": "Árbol de archivos",
+  "a7723be8b02333ac": "No hay vista previa para este archivo",
+  "7b3d9dc1f9bd4122": [
+    "Guárdalo para abrirlo en una app compatible con archivos ",
+    ["extension"],
+    "."
+  ],
+  "7adda177a1dbb4c5": "estéreo",
+  "6e8d552a0d0f5c00": [["channels"], " canales"],
+  "c8f628c10dd40f1c": "Reproducir",
+  "434e56cd74e98446": "Pausa",
+  "5568ba36fcbce01b": "Buscar en el audio",
+  "fa081cfca6657e83": "Activar sonido",
+  "fdacfa462e6fa207": "Silenciar",
+  "3953e5e1cd7dcb75": "Tamaño no disponible",
+  "77c6940bba6bfc9f": "No se pueden listar los archivos",
+  "ddd8ef9bd5e7e862": "Aún no hay archivos",
+  "68394149e3dd7c15": [
+    ["projectName"],
+    " está vacío. Los archivos que cree el agente aparecen aquí."
+  ],
+  "98e41f32da95fc81": "No hay archivos que coincidan",
+  "c102787f098caa49": ["Nada en ", ["projectName"], " coincide con \"", ["query"], "\"."],
+  "c38ab4a7d004f2a8": "Mostrar",
+  "f36d1e583e213070": "Volver al archivo",
+  "93cf7fee57331f1c": "Volver a los archivos",
+  "c308e920ea5b5be3": "Mostrar vista previa",
+  "b863d144092a8251": "Más acciones del archivo",
+  "5d8b79b1c87ad89b": "Más acciones del archivo",
+  "f1663f79f31c0449": "Ajuste de línea",
+  "50a561aaef2bb096": "Copiar contenido",
+  "a932d350590f4fb5": "Abrir el archivo en el navegador de vista previa",
+  "0a6998d5cfef5f21": "Separado por comas",
+  "b8bfe06c01ada5ec": "Separado por tabulaciones",
+  "ee58ef645c643172": "Vista del archivo",
+  "a84cbdc2fe6e1781": "Tabla",
+  "1062583bcb052cc5": "Vista previa",
+  "0f10ab69a932caff": "Código fuente",
+  "c385ecb8c0565fdf": "No se puede abrir este archivo",
+  "3ca5c57cd4d5d43e": "Volver a las issues",
+  "c250e7baa84197cf": "Añadir etiquetas",
+  "f434a253a083ec84": "Añadir asignados",
+  "746590dd269a274e": "Sin etiquetas",
+  "438b4fde57e63286": "Sin asignar",
+  "446badeac4d691d6": "Cargando issues…",
+  "cd87cdd348f8dc82": "No se pudieron cargar las issues",
+  "78a3a53bb0ad4e1b": "Todos los proyectos están ocultos",
+  "3fe9728594a7340c": "Borrar filtros",
+  "19664df1b3a6ccd9": ["Caduca ", ["time"]],
+  "0a3433bb53fdd632": "un solo uso",
+  "da2f30f0ac85c2f8": [["current"], " de ", ["duration"]],
+  "3157b3c7230829ba": "Reproducir",
+  "cd90d54743fba53a": "Pausar",
+  "0660ba15427a6993": "Buscar en el vídeo",
+  "c9ec238a320d02a8": "Activar sonido",
+  "0033f41a573108e1": "Silenciar",
+  "6c2d7560f06ab8b3": "Pantalla completa",
+  "0b013f8eee27ce52": "Vídeo no disponible",
+  "53459cb834edb398": "Captura de pantalla",
+  "5a1ed8086d162b4a": "Shift+clic para grabar",
+  "af9c9b1a25dee5c6": "Servidores locales",
+  "eeb68e1303758fbf": "Usados recientemente",
+  "dec7f4fe5bc389a2": "Inicia un servidor de desarrollo o abre una URL. Los agentes también pueden abrir páginas aquí.",
+  "5ab0543afc19aae9": "Abrir URL",
+  "0cd65deb55aac586": ["Abrir ", ["address"]],
+  "bdf129ae80218806": "Abrir",
+  "b1b5ae8b3d79ab04": "Confirmando que el servidor de desarrollo está en ejecución",
+  "607ac3b6662bb9a6": "Revisando el proxy y el firewall",
+  "556dcddff420b254": "Revisando tu conexión",
+  "5fa49b590b57b3cf": "Abriéndolo en el navegador del entorno, que accede a su red",
+  "479d80660c5acecf": [["host"], " no responde"],
+  "acb17726be12c211": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " de ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " se descargó en su lugar."
+  ],
+  "5d941dfb9158ef4a": [
+    "No se pudo vincular la ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "solicitud de cambios",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ],
+    "."
+  ],
+  "dba84efaa828fcaa": [
+    "Pega la URL de una ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "solicitud de cambios",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ],
+    " o escribe 123 / #123."
+  ],
+  "205cdb21ef4602b5": [
+    "Usa la URL de una ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "solicitud de cambios",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ],
+    ", 123 o #123."
+  ],
+  "abcc9ee78c10e895": [
+    "Vincular ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "solicitud de cambios",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ]
+  ],
+  "2d562bae9efbb88c": [
+    "URL o número de la ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "solicitud de cambios",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ]
+  ],
+  "defcc075d989bfe4": [
+    "URL de la ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "solicitud de cambios",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ],
+    " o #42"
+  ],
+  "b6b3ade2d4174cf5": "No se pudo copiar el comando de checkout",
+  "7eb5b8e996170426": "Abrir como espacio de trabajo",
+  "728079289297b70f": "Método de fusión",
+  "65cf0a561e16428a": "Editar título",
+  "832a8920f622de9b": "Copiar comando de checkout",
+  "2c35803d172a8db9": "Cambiado desde que lo viste",
+  "a7c00f7d83429b47": "Marcar como visto",
+  "d7c00dfdef48923e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " comentario en este archivo"],
+        "other": [["count"], " comentarios en este archivo"]
+      }
+    ]
+  ],
+  "fd06f9ba25fdb861": "Cambiado desde que lo viste",
+  "7158a4426927cf45": "Leer más",
+  "adc8995fc1078f9d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " comentario pendiente"],
+        "other": [["count"], " comentarios pendientes"]
+      }
+    ]
+  ],
+  "a7007eabd0a1a12d": "Hacer checkout en un worktree",
+  "e83ce8ccaea76781": "Hacer checkout en este repositorio",
+  "36077fe718aa5cf5": [
+    "Reabrir la ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "solicitud de cambios",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ]
+  ],
+  "6b5b4afb2860aeaf": [
+    "Volver a las ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "solicitudes de cambios",
+        "mr": "merge requests",
+        "other": "pull requests"
+      }
+    ],
+    " de este hilo"
+  ],
+  "165f20b8f35dd2ec": [
+    "Volver a las ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "solicitudes de cambios",
+        "mr": "merge requests",
+        "other": "pull requests"
+      }
+    ]
+  ],
+  "0c3675e78183aa93": ["Fusionada en ", ["base"]],
+  "f35b4a5d8736e7ad": "Cerrada sin fusionar",
+  "708b335ad64cee6d": [
+    ["label"],
+    " está activado: el host la fusiona cuando se cumplan sus requisitos"
+  ],
+  "b163336cf304216c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formattedCount"], " archivo cambiado"],
+        "other": [["formattedCount"], " archivos cambiados"]
+      }
+    ]
+  ],
+  "b98339d727c2ecc7": [
+    "Pestañas de ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "solicitudes de cambios",
+        "mr": "merge requests",
+        "other": "pull requests"
+      }
+    ]
+  ],
+  "a6cdcf5f61753e60": "El host la fusiona cuando se cumplan sus requisitos.",
+  "26e182d56b0ecf83": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " aplicada"],
+        "other": [["formatted"], " aplicadas"]
+      }
+    ]
+  ],
+  "3cf73197556ac14f": "No aplicada",
+  "85aef4304e356a9c": "Los cambios se guardan al cerrar",
+  "a51e162b7406bebd": ["Iniciar sesión en ", ["host"]],
+  "dc324ce825278df9": [
+    "Inicia sesión en ",
+    ["host"],
+    " en este servidor para ver ",
+    ["changeRequests"],
+    "."
+  ],
+  "9921d0f30e5b199e": "Desde su remoto",
+  "11772f699ce78d79": "Se leen del repositorio de GitHub o GitLab de cada proyecto.",
+  "e401b13ce542bd98": "En este servidor",
+  "df8656d52cf3ccd8": "Usa la sesión del host donde se ejecuta T3 Code.",
+  "3fb9007fd2c664a7": "Inicia sesión donde se ejecuta T3 Code, no en este navegador.",
+  "9a4d512061499c95": "Control de código fuente",
+  "842973c510fb9765": "La sesión de cada host, en los ajustes.",
+  "46dd1c4eaaa202a0": "Abrir ajustes",
+  "63a10e130e3c6cbf": "Ninguna pull request coincide",
+  "b220e4c42ee8d445": "Amplía los filtros para ver más.",
+  "e10ea4dfae8e79b8": "No hay pull requests abiertas",
+  "1098cfcb63b6807f": "Aquí aparecen las pull requests abiertas de todos los proyectos de este espacio de trabajo.",
+  "fe8bc968196a546a": "Desde un hilo",
+  "a3ed15609083a2ba": "Crea una PR en el menú de git de un hilo y aparecerá aquí.",
+  "ae08b7478f19b1ab": "Cerradas y fusionadas",
+  "f56a2442bcd9f4ba": "Todas las pull requests, no solo las abiertas.",
+  "cca19cd3f060b29c": "La revisión está aprobada.",
+  "05c8628f0abcafe1": "Se han solicitado cambios.",
+  "b713781db324c358": "La revisión es obligatoria.",
+  "854df359b66ec63f": "No hay revisiones.",
+  "7d495ffd82764084": "Se muestra cualquier estado.",
+  "12782212a092fd80": [
+    [
+      "state",
+      "select",
+      {
+        "closed": "El estado es cerrado.",
+        "other": "El estado es fusionado."
+      }
+    ]
+  ],
+  "eba01f9b288c06ac": "Solo se muestran las tuyas.",
+  "3e0986fbbba37a9e": "Se te ha solicitado una revisión.",
+  "77e8b111ed73143b": ["El autor es ", ["author"], "."],
+  "b9589acc4f177586": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["La etiqueta es ", ["labels"], "."],
+        "other": ["Las etiquetas son ", ["labels"], "."]
+      }
+    ]
+  ],
+  "402d7af3f6c6c4ff": "Solo se muestran los borradores.",
+  "d4ad87d9d26eb6c9": "Los borradores están ocultos.",
+  "e43f1d3f2a3d51a7": [
+    [
+      "checks",
+      "select",
+      {
+        "other": "Las comprobaciones fallan.",
+        "passing": "Las comprobaciones se superan."
+      }
+    ]
+  ],
+  "6a5d1edc590715c5": ["El host es ", ["host"], "."],
+  "be0ae54264405c7f": ["El servidor es ", ["server"], "."],
+  "878379ca571fc69d": ["El proyecto es ", ["project"], "."],
+  "cbfd44e0d9738175": "Borrar la búsqueda de pull requests",
+  "94420f8b8513354b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Filtros, ", ["count"], " activo"],
+        "other": ["Filtros, ", ["count"], " activos"]
+      }
+    ]
+  ],
+  "7bfe6d72241ff293": "Filtros",
+  "a4fc5021aebf6ef0": "Ocultar el texto de la revisión",
+  "f8aa21591444a12b": "Mostrar el texto de la revisión",
+  "830097a8885ce062": "Resumen",
+  "3874377ebb2f7421": ["Conversación descartada en ", ["location"], ", ", ["comments"]],
+  "29ca54117e3d2822": ["Conversación resuelta en ", ["location"], ", ", ["comments"]],
+  "a7d479a990eee4dd": "Leyendo revisiones",
+  "71a44ea29a418ff2": [
+    [
+      "more",
+      "plural",
+      {
+        "=0": ["Cambios solicitados por ", ["first"]],
+        "other": ["Cambios solicitados por ", ["first"], " y ", ["more"], " más"]
+      }
+    ]
+  ],
+  "6bb24172dd1507f5": [
+    [
+      "more",
+      "plural",
+      {
+        "=0": ["Aprobada por ", ["first"]],
+        "other": ["Aprobada por ", ["first"], " y ", ["more"], " más"]
+      }
+    ]
+  ],
+  "1632807beaf6b30b": "Esperando revisiones",
+  "4cb8669947a092b2": "Aún no hay revisiones",
+  "7928fd7e3682b9f8": [["approved"], " de ", ["total"], " aprobadas"],
+  "17900758e582e8e5": ["Comprobando conflictos con ", ["baseBranch"]],
+  "646eb09505988972": ["Por detrás de ", ["baseBranch"]],
+  "4836397055b762d1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " commit por detrás de ", ["baseBranch"]],
+        "other": [["formatted"], " commits por detrás de ", ["baseBranch"]]
+      }
+    ]
+  ],
+  "006a7537748353d3": ["Sin conflictos con ", ["baseBranch"]],
+  "d57df07b13cc120a": "sin conflictos",
+  "e8338a248a07409e": [["passed"], " de ", ["total"]],
+  "6a0eb74af7c2571f": "Los detalles de las comprobaciones están desactualizados.",
+  "1cd4c16e8e43c2d2": "No se informó de comprobaciones.",
+  "7f7a184d89ae2f88": "Pendiente",
+  "c2e5fe5e167776fb": ["Estos cambios entran en conflicto con ", ["baseBranch"], "."],
+  "8849486e288931c9": "Los cambios se pueden fusionar sin conflictos.",
+  "5907b8c99133f1af": "El host aún está determinando si se fusiona sin conflictos.",
+  "1d80da65dddfdd97": "Más acciones de fusión",
+  "10b002200ce0ba3a": "Aún no se ha pedido a nadie.",
+  "2d1d090b69762dde": "Solo se leyó la conversación reciente, así que pueden faltar revisiones antiguas.",
+  "cdc0f1dd80a50702": "Sin resolver",
+  "ac312a4ccad572c1": "Responder...",
+  "bda436f32fc6e698": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Resuelta, ", ["count"], " comentario"],
+        "other": ["Resuelta, ", ["count"], " comentarios"]
+      }
+    ]
+  ],
+  "573232251d106c1b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Abierta, ", ["count"], " comentario"],
+        "other": ["Abierta, ", ["count"], " comentarios"]
+      }
+    ]
+  ],
+  "cc30efc6ff2e95d4": "Responder…",
+  "67b14bec10b0a197": "Pendiente",
+  "04d9ffb97c0b81ae": "Se envía al enviar la revisión",
+  "8a529f8df06e5aed": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " comentario de línea"],
+        "other": [["count"], " comentarios de línea"]
+      }
+    ]
+  ],
+  "3d2abe0871f3b8c6": "Sugeridos",
+  "89d1eed3b045f8bf": "Todos con acceso",
+  "f1516cb0a5cfcfec": "Solicitando",
+  "4c2aa3a96e17accd": [
+    "solicitado",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "7abae3c5297f7134": [
+    "Conflictos con ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "1f17e910bd35a7f8": "Cambios solicitados",
+  "33ca03a509b01b67": "Borrador",
+  "3f57c03a8bab0b66": "Aprobada",
+  "7fc119d86747d77e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Pila de ",
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "solicitud de cambios",
+              "mr": "merge request",
+              "other": "pull request"
+            }
+          ],
+          " desde ",
+          ["reference"]
+        ],
+        "other": [
+          "Pila de ",
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "solicitudes de cambios",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
+          ],
+          " desde ",
+          ["reference"]
+        ]
+      }
+    ]
+  ],
+  "c4dc2deb23c5f9df": "Ambas en borrador",
+  "94e0aac98122e832": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["La ", ["count"], " en borrador"],
+        "other": ["Las ", ["count"], " en borrador"]
+      }
+    ]
+  ],
+  "823b5bf97184fb2f": "Cerrar pila",
+  "2049523ab85765ff": [
+    "Esta ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "solicitud de cambios",
+        "mr": "MR",
+        "other": "PR"
+      }
+    ]
+  ],
+  "16d20556ee84a142": [
+    "Sincronizado",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "7ac198943bed3d11": [
+    "Resuelve los conflictos con ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " antes de fusionar."
+  ],
+  "b694011a2f4d6286": [
+    "Esta ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "solicitud de cambios",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ],
+    " ya no está en una pila."
+  ],
+  "790d7d0bfb5ed51b": "revisó",
+  "93cfad8b31e1b438": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " solicitud de cambios"],
+        "other": [["count"], " solicitudes de cambios"]
+      }
+    ]
+  ],
+  "7398c8efa9fb1255": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " sin resolver"],
+        "other": [["count"], " sin resolver"]
+      }
+    ]
+  ],
+  "509a461bc24d0107": "Adjuntos",
+  "b95c401fda0aa64b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " conversación más abajo"],
+        "other": [["count"], " conversaciones más abajo"]
+      }
+    ]
+  ],
+  "7952a6f569837f8d": [
+    "Solicitada de nuevo",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "51749886bd56e608": "comprobaciones superadas",
+  "b9f70739df9dc78d": "comprobaciones, algunas con fallos",
+  "cbb8ec3583362b19": "comprobaciones, algunas aún en curso",
+  "aa3004d3660681a8": "Ocultar descripción",
+  "63612fccc0862dad": "Mostrar descripción",
+  "55799e52ae32a7e3": ", antes de los últimos commits",
+  "99c0cdac7a4b52d5": "Abrir la revisión en el host",
+  "0c65a23d9e74496b": ["Nuevo desde que lo viste ", ["time"]],
+  "1be1402afea6f7c4": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    {
+      "t": "Verb",
+      "i": 2,
+      "c": [
+        "abrió esta",
+        " ",
+        {
+          "t": "Select",
+          "i": 3,
+          "d": {
+            "b": {
+              "mr": "merge request",
+              "cr": "solicitud de cambios",
+              "other": "pull request"
+            },
+            "t": "s"
+          }
+        }
+      ]
+    }
+  ],
+  "33a311700dcecad5": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    {
+      "t": "Verb",
+      "i": 2,
+      "c": "volvió a solicitar revisión a"
+    },
+    " ",
+    {
+      "i": 3,
+      "v": "v"
+    }
+  ],
+  "3727b005262d8368": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    {
+      "t": "Verb",
+      "i": 2,
+      "c": "solicitó revisión a"
+    },
+    " ",
+    {
+      "i": 3,
+      "v": "v"
+    }
+  ],
+  "75d09b17c6d18f0c": "Sin resolver",
+  "0da1201df649d3bf": "Nuevo desde que lo viste",
+  "8413eda3f2212f96": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["No se pudo leer ", ["count"], " repositorio."],
+        "other": ["No se pudieron leer ", ["count"], " repositorios."]
+      }
+    ],
+    " ",
+    ["project"],
+    ": ",
+    ["message"]
+  ],
+  "d5ba275d53a0ca0c": "Todas las forjas",
+  "d017581802f6a1f6": "aprobó",
+  "9cbda7c6351ba8c2": "solicitó cambios",
+  "45bbb0385f33b173": "tuvo una revisión descartada",
+  "e16319f60bed3d64": [
+    [
+      "fileCount",
+      "plural",
+      {
+        "one": [["results"], "+ resultados en ", ["files"], " archivo"],
+        "other": [["results"], "+ resultados en ", ["files"], " archivos"]
+      }
+    ]
+  ],
+  "8db1482996b17d59": [
+    [
+      "resultCount",
+      "plural",
+      {
+        "one": [["results"], " resultado"],
+        "other": [["results"], " resultados"]
+      }
+    ],
+    " en ",
+    [
+      "fileCount",
+      "plural",
+      {
+        "one": [["files"], " archivo"],
+        "other": [["files"], " archivos"]
+      }
+    ]
+  ],
+  "9eceaac14de26931": "Icono de la app",
+  "abc1d1d66fdc15f5": "Elige el icono del Dock, la barra de tareas y la pestaña del navegador en este dispositivo.",
+  "5ebea104e6a2ac52": "Restablecer el icono de la app al predeterminado",
+  "30641fe92beab7bb": "Icono de la app",
+  "3e10e61b60f77892": "Se usa en el Dock, la barra de tareas y la pestaña del navegador.",
+  "c0b2035c7c026f49": "Estilo",
+  "e5709a64fa982767": "Vuelven cuando expandes la barra lateral.",
+  "5ce4fb48dd596b27": "Ocultar los controles de la ventana cuando la barra lateral está contraída",
+  "555b6cd70adc9a09": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " mensaje"],
+        "other": [["count"], " mensajes"]
+      }
+    ]
+  ],
+  "8236217d6803a116": "Los hilos que archivas siguen pudiéndose buscar aquí y se pueden restaurar en cualquier momento.",
+  "ab67052aeac0fb2c": [
+    "Archivado ",
+    {
+      "i": 1,
+      "v": "rt"
+    }
+  ],
+  "ebe56b790e3d15f5": [
+    "Creado ",
+    {
+      "i": 1,
+      "v": "rt"
+    }
+  ],
+  "5e6255c7e2540cb8": [
+    "Ningún hilo archivado coincide con “",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "”."
+  ],
+  "7fade2c759adc13c": "Activo ahora",
+  "d669e5417b40da0e": "Visto por última vez hace un momento",
+  "95bea9b7c1382592": ["Visto por última vez hace ", ["duration"]],
+  "a86edf146742843e": "Aún no conectado",
+  "8cf0f2191d88b27b": "No hay enlaces de emparejamiento abiertos. Crea uno para emparejar otro dispositivo.",
+  "4281015b8e4506d8": "No hay sesiones de clientes.",
+  "e38c1026544e96a6": "No se pudo copiar la dirección",
+  "c209e103193e0a2a": "Accesible en",
+  "585af80d04245491": "Ocultar direcciones",
+  "53ae11ac35051433": ["+", ["count"], " más"],
+  "aa0da045ff9fe2ec": "La dirección que usan otros dispositivos.",
+  "8aef119754ca0da1": "La dirección que usan otros dispositivos.",
+  "b9ec73e7acbcf9b8": "Tu plan de ChatGPT cubre el uso elegible de Codex. Gestiona el uso compartido y los ajustes de créditos en ChatGPT.",
+  "6e8d1bb5edbaeb7b": "Reintento en pausa",
+  "f6aca7780a7a1515": "Permite que se conecten dispositivos de tu red o tailnet.",
+  "f2e31b68fd7bdbea": "Cargando clientes autorizados…",
+  "98d1f8fe8580921e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " cliente autorizado"],
+        "other": [["count"], " clientes autorizados"]
+      }
+    ]
+  ],
+  "831751063bfb6173": "Gestiona los enlaces de emparejamiento y el acceso de clientes.",
+  "671cc4b07899357b": "Gestionar",
+  "d4afd03985c16519": "Emparejamiento",
+  "1b0c60827f7baada": ["Ahora ", ["percent"], "%"],
+  "ee1b58609f6b30de": "Procesos hijos",
+  "6f1a93398f671210": "Procesos activos",
+  "c500ddc258ee332a": "Diagnóstico de trazas",
+  "8f4b79624cc4e418": "Registrado en los archivos de traza actuales.",
+  "4995d101227f261f": [["count"], " en ", ["span"]],
+  "52606cdc99fc11e2": "Spans que terminaron con un error.",
+  "dc1975334e2aadb2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " fallido"],
+        "other": [["formatted"], " fallidos"]
+      }
+    ]
+  ],
+  "31dfd2159f588342": "Ninguno",
+  "311590ece4f0945e": "Spans lentos",
+  "bbab7e1c82f3667e": ["Spans que tardaron ", ["duration"], " o más."],
+  "34741f0aa0578eee": "Spans iguales o superiores al umbral de span lento.",
+  "c79833c196a9d5b0": "Errores de análisis",
+  "d5d4c37d95dd2a1e": "Líneas de traza que no se pudieron leer.",
+  "f453b01ea3941ff8": "Fallos más recientes",
+  "13c3c819c38031a3": "Fallos más comunes",
+  "4964c2bb317d6daf": "Spans más lentos",
+  "a0dbcd3263bc8594": "Registros de spans",
+  "9af30506fb3e6f7c": "Hora",
+  "239e02315a53e240": "Mensaje",
+  "f3b751221e2ad197": "Nombres de span principales",
+  "c72bd5e21f6e6b64": "Historial de recursos",
+  "c4aaf334f6efc547": "No disponible",
+  "3359ebdc2fdca94e": "Señal",
+  "f4c79c7d82bab29b": "Tiempo de CPU",
+  "6dc358df3f6f86a4": "Mem. máx.",
+  "29f0824614831f53": "Resumen",
+  "f08f4766fa6b9cd5": [
+    "Terminó ",
+    {
+      "t": "RelativeTimeNoWrap",
+      "i": 1
+    }
+  ],
+  "61d9316d45b2a915": [
+    "Última ",
+    {
+      "t": "RelativeTimeNoWrap",
+      "i": 1
+    }
+  ],
+  "8b2c656056276495": "Encontrada automáticamente",
+  "00041dfe08c2f808": "Tamaño de tabulación para ti y los agentes.",
+  "b902281e756cd2df": "El esquema de color que prefieren las páginas. Sistema sigue a tu sistema operativo.",
+  "a01d3e21918e8e58": "Muestra las teclas y los atajos pulsados en las nuevas grabaciones.",
+  "9e7a6e7b26b20d6c": "30 fps ahorra CPU y almacenamiento; 60 fps es más fluido.",
+  "cac5f3f7e2e419a3": "Dónde se abren los enlaces del chat y la terminal.",
+  "89f168d3796c0c10": "Separa cookies e inicios de sesión. Incógnito se borra al salir.",
+  "a492791c6919ae99": "Importar cookies e inicios de sesión",
+  "438a311c25165d0e": ["Importar desde ", ["browser"]],
+  "8a5be4c03e5fd98f": "Importar",
+  "b9906a44afb84b5a": "Más opciones de importación y de perfil",
+  "b162c4f0b3ab80af": "Valores predeterminados del navegador",
+  "0b0f57c90ecf9e63": "Credencial rechazada",
+  "c7f554019f67733d": "Enfocar la siguiente área del espacio de trabajo",
+  "d7e2f2cc793dfb10": "Enfocar el área anterior del espacio de trabajo",
+  "674a06a6b0479a5a": "Alternar barra lateral",
+  "fda05dffa0e3c281": "Alternar terminal",
+  "127301783eae8321": "Nueva terminal",
+  "1b2146f6e61d72ec": "Cerrar terminal",
+  "be93f1bb0b8e73cb": "Alternar panel lateral",
+  "d1693e7f26fc6334": "Alternar panel del hilo",
+  "641da20a65c0e777": "Reabrir la pestaña cerrada",
+  "7c81de854d59444d": "Copiar el número de la pull request",
+  "d040034299fdb24f": "Alternar panel de diff",
+  "e9d25f1718f24461": "Alternar pull requests vinculadas",
+  "3e381cf8a26689a2": "Alternar navegador",
+  "90a6f8e145f26e05": "Recargar el navegador",
+  "19e050091549111d": "Enfocar la dirección del navegador",
+  "00f9df2cbb5c78d9": "Buscar en la página en la vista previa",
+  "e3754cbd56cf60b1": "Acercar el navegador",
+  "fb16f5e9af45db00": "Alejar el navegador",
+  "90e75108e731ab0f": "Restablecer el zoom del navegador",
+  "8ff7ee2af9ef40f1": "Buscar en el proyecto",
+  "c6184dc6fd9623cb": "Seleccionar tema",
+  "572aeb9ec8f69a6f": "Alternar apariencia",
+  "df843ca16859757f": "Enviar con la acción contraria a poner en cola o redirigir",
+  "e2ebf382adaec737": "Iniciar en segundo plano",
+  "c7353b29fcf465d5": "Enviar e iniciar un hilo nuevo",
+  "5509449e62e9a240": "Iniciar o terminar el dictado",
+  "bbd60ba26e0f6beb": "Elegir máquina",
+  "3e0533a34943f920": "Elegir esfuerzo",
+  "3cc132dda41c2fdf": "Elegir modo de acceso",
+  "2faef191714ce54b": "Usar el worktree anterior",
+  "d7d9a6b08c864eaf": "Elegir rama",
+  "f76d4d7f6b449173": "Nuevo hilo local",
+  "2e71412337f96b00": "Proveedor de modelos anterior",
+  "9e01be2a9c2eb160": "Proveedor de modelos siguiente",
+  "130564797724f450": "Detener la ejecución",
+  "bd585dd119bd823f": "Enviar el primer mensaje en cola",
+  "3c716c5afe54d002": "Editar el último mensaje en cola",
+  "b852693338a22c42": "Hilo anterior",
+  "b9064e54c3136ab4": "Hilo siguiente",
+  "93f02db27510f3b2": "Copiar el enlace a la pull request o al hilo",
+  "b05d53f2d5707e4f": "Deshacer la última acción del hilo",
+  "d060e58d4df2e285": "Hacer commit y push",
+  "77e088ca747bb79e": "Pestaña siguiente",
+  "75965b85fbf0a894": "Pestaña anterior",
+  "4a42966499e889d0": "Centrar la columna",
+  "63db782c43e404e6": "Espacio de trabajo siguiente",
+  "28051d13f86562db": "Espacio de trabajo anterior",
+  "e1c9dacb817b9388": "Enviar el panel al siguiente espacio de trabajo",
+  "e97ae4409ae85008": "Enviar el panel al espacio de trabajo anterior",
+  "e9f78a9f3ac9638f": "Vista general",
+  "a9401a969c4d2478": "Mostrar el uso por coste",
+  "41fcf5ee184c5ef6": "Mostrar el uso por tokens",
+  "872bcf0a8d4da9f4": "Mostrar los límites de uso",
+  "ba8629a233bd3ebd": "Mostrar el uso de las últimas 24 horas",
+  "b1b509a89be78657": "Mostrar el uso de los últimos 7 días",
+  "d4615fece8e91639": "Mostrar el uso de los últimos 30 días",
+  "c4d8f291e8b3c5ec": "Mostrar el uso de los últimos 90 días",
+  "100b47cc4ca63df4": ["Ir al hilo ", ["n"]],
+  "e3fd26c9f43c0fe7": ["Elegir el modelo ", ["n"]],
+  "0eef83e0054de25a": ["Ejecutar script: ", ["name"]],
+  "8b5d322769c5f3b1": "El navegador puede capturar algunos atajos antes de que T3 Code los reciba. Usa la app de escritorio para una mejor compatibilidad con los atajos de teclado.",
+  "e6393fc6088fdc35": "Atajos",
+  "bc65904e7030247e": "Comando",
+  "0a863ed1c2e25a38": "Teclas",
+  "f889950078967b5b": [
+    "Ningún atajo de teclado coincide con “",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "”."
+  ],
+  "18687fc5a2fbc79e": "Rediseño",
+  "fabf8faf4a4ba532": "Los paneles se desplazan de lado en lugar de encogerse, y puedes tener varios espacios de trabajo con una vista general, gestos de deslizar y un recorrido del diseño. Las divisiones, las pestañas y las plantillas de diseño funcionan en ambos casos.",
+  "e5f03e3b00f83658": "Espacios de trabajo con desplazamiento",
+  "65839d44be24b6f1": "Agrupa las llamadas a herramientas y las notas de un turno en curso bajo una línea Trabajando que se pliega en su fila Trabajó durante cuando termina el turno, con las llamadas a herramientas abiertas dentro.",
+  "b5f42a7cb855a09a": "Plegar el trabajo de cada turno",
+  "8615bd6e7c102ad5": "Ancho completo",
+  "20c069b809e4e583": "Dividir a la izquierda",
+  "7229c72a37c48641": "Dividir hacia arriba",
+  "d5d54a45a64afef6": "Los bordes se extienden",
+  "37919d1f952fb164": "Las columnas comparten la ventana",
+  "2086c228224de609": "Las columnas mantienen su ancho",
+  "20edf98511c53144": "Arrastra los divisores para cambiar el tamaño",
+  "818520260429e627": "Investigación",
+  "bd9787631bd2c170": ["Panel de ", ["kind"]],
+  "87cc2a884b48b165": "Panel",
+  "b4a40a16327344cf": "Tipo de panel",
+  "86690fe996e185d5": "Extensión",
+  "022fc2a673a0df3e": "Extensión del panel",
+  "34603031377f0233": "Alto",
+  "934cc82b1edbdf90": "Ancho",
+  "4e703ab6b52f14bd": "Alto del panel",
+  "c49c4c375d3e2982": "Ancho de columna",
+  "b6d7ec28b5644aa7": "Quitar panel",
+  "f932bce9e13d1a1a": "Cambiar el tamaño de los paneles",
+  "e76b3fb617d27eae": "Cambiar el tamaño de las columnas",
+  "06d0b7fc35f422e6": ["Arriba ", ["share"], "%"],
+  "8d93c14920dacb52": ["Izquierda ", ["share"], "%"],
+  "6c7a5e4d2c8ea3ee": "Arrastra aquí",
+  "8ebf7216f901bc43": "Arrástralo al diseño o haz clic para añadirlo a la derecha",
+  "ee2ba658ec3c151f": "Las pestañas nuevas siguen aquí",
+  "b5f00df11ad094ae": "Siguiente espacio de trabajo abajo",
+  "b146c174165ca8ee": "Bajo el chat",
+  "9755ddced055a944": "Ancho completo",
+  "2242c8859f9e6043": "Debajo del chat",
+  "ec61bc1ec6fdb195": "En una pestaña nueva",
+  "186643de2807e5e8": "En una columna nueva",
+  "d406d004503223da": "Junto al chat",
+  "42f97e3cc35dd82f": "Al final de la tira",
+  "a55cd18e9d95d220": "Después de la pestaña actual",
+  "7ec43ae3f1cb183c": "Al final",
+  "eaaac8ff061c0bb8": "Última usada",
+  "fdf76c6ee11eef08": "Encoger y luego desplazar",
+  "3a42a4e7442786f3": "Encoger siempre",
+  "367988e5516b1e79": "Desplazar siempre",
+  "3b4c895c84e99688": "Comportamiento",
+  "0ea2490c568be4c5": ["Dónde lo abre ", ["shortcut"], "."],
+  "4d2f6eac1fe74374": "Dónde lo abre el atajo de la terminal.",
+  "10df0794bce1d7b0": "Panel lateral",
+  "5549134a1ffebbfa": [
+    "Dónde abre ",
+    ["shortcut"],
+    " los diffs, los archivos, el navegador y las PR."
+  ],
+  "a379773a8cb3141b": "Dónde abre el atajo del panel lateral los diffs, los archivos, el navegador y las PR.",
+  "cdac8f5cb34c9edb": "El panel lateral se abre en",
+  "b408c69fb5f379c8": ["La pestaña que muestra ", ["shortcut"], " primero."],
+  "583d6b073ebca6c4": "La pestaña que el panel lateral muestra primero.",
+  "9db9d4bcf4e9c116": "Pestañas nuevas",
+  "0f58041e0e8e2026": ["Dónde añade ", ["shortcut"], " una pestaña."],
+  "9a50d451bce8ae85": "Dónde se añade una pestaña nueva.",
+  "f1bb6fc7b1d25595": "Cuando no cabe",
+  "61be7c9dfbdbbe77": "Qué pasa cuando un panel nuevo no tiene espacio.",
+  "0fde1553d4208d53": "Deslizar con tres dedos",
+  "5dd5b97250c47b59": "Un gesto mueve una columna, o un espacio de trabajo arriba o abajo. En Ajustes del Sistema › Trackpad › Más gestos, configura \"Deslizar entre páginas\" con tres dedos.",
+  "217e461bf9470f55": ["Restablecer ", ["setting"], " al valor predeterminado"],
+  "ec4f76a6435a57ce": "Activado",
+  "874587b0b27e9329": "Cargando avisos de código abierto",
+  "df2361ee48971150": "Código fuente del proyecto",
+  "c449bc1a2600f81d": [
+    "Ninguna licencia coincide con “",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "”."
+  ],
+  "69849de4ea73fe2c": "solo en escritorio",
+  "bbd9d0b4a51c3cef": "Dónde empiezan los hilos nuevos, salvo que el proyecto o t3.json lo anulen.",
+  "311e88ea570293a6": "Mantiene al día la rama predeterminada de este proyecto cuando el checkout está limpio.",
+  "ab05835273c68b5d": "Mantiene al día la rama predeterminada cuando el checkout está limpio.",
+  "fb6a7d29c0b5782d": "Las pull requests empiezan con este método o con el que usaste la última vez.",
+  "2573bbbb624f18f0": "Permite que los agentes de este proyecto usen el navegador compartido.",
+  "8e84c3f8db134af8": "Valores predeterminados",
+  "9d778bbf71d2ebc2": "Cómo rellenan los submódulos de git los nuevos worktrees.",
+  "53aa819be36a7090": "Predeterminado",
+  "7130d62430d06ffd": "En línea",
+  "50ed5467809a1a35": "Nombre compartido de este proyecto en la barra lateral y en las listas de hilos.",
+  "9a158ca41511afc9": "Elegir",
+  "cdec280f6cef9604": "Subir",
+  "fdfcba23d3d675f8": ["Quitar ", ["project"]],
+  "5b75a75c8b45b63b": "Quita el checkout de la máquina seleccionada y elimina sus hilos. Los archivos del disco se conservan.",
+  "e27785a75ada3d80": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Quita el proyecto y su ",
+          ["count"],
+          " checkout y elimina sus hilos. Los archivos del disco se conservan."
+        ],
+        "other": [
+          "Quita el proyecto y sus ",
+          ["count"],
+          " checkouts y elimina sus hilos. Los archivos del disco se conservan."
+        ]
+      }
+    ]
+  ],
+  "89c5ab924f851b78": "Quitar checkout",
+  "512db4069e1ade65": "Un proyecto es una carpeta en la que trabaja T3 Code. Añade uno para configurar aquí su nombre, icono, checkouts y acciones.",
+  "0b29012223a41202": "Lo que configurarás en cada proyecto",
+  "7d15252717b9b3a6": "Nombre e icono",
+  "ca97c90e728b73d2": "Se muestran en la barra lateral",
+  "2ba1c1d258816fb3": "Uno por máquina",
+  "b4cd17a9f5305fa0": "Servidor de desarrollo, typecheck…",
+  "55343d0ef9853ed9": ["Abrir los ajustes de ", ["project"]],
+  "5c0787e6ef9244ef": "Chatear sin proyecto",
+  "8e43f288f8061b17": ["Configurar ", ["provider"]],
+  "0b2858c4120b29a3": "Selecciona un dispositivo",
+  "7e711a0ac38e9d8c": "Actualizar el estado del proveedor",
+  "4487a1165823ae73": "Proveedor no disponible",
+  "2aa87aae2ce1ef29": "Aún no hay proveedores",
+  "be6ac3ffb91916b4": ["Añade un agente para iniciar hilos en ", ["environment"], "."],
+  "c3ca41217650b1ed": "Instancias de proveedores",
+  "d55eddccc16b817c": "Importar conversaciones",
+  "3b9c97b30709f84a": "Actualización en segundo plano del estado, las versiones y los modelos. 0 la desactiva.",
+  "32eaf7461056a4c6": "Volver a la configuración",
+  "b99dc41dd7b736f7": "Importar conversaciones",
+  "fd92bce32a0965f3": "Comprobando el runtime de Antigravity.",
+  "1608adbee6a360c8": "Activar Antigravity",
+  "ef9dcc0cd564e960": ["Lectura total ", ["bytes"]],
+  "1f81a520715ef505": ["Escritura total ", ["bytes"]],
+  "5be1ba39947bbb66": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " muestra"],
+        "other": [["count"], " muestras"]
+      }
+    ]
+  ],
+  "6775a57e89b51d2a": "El monitor de procesos nativo no está disponible.",
+  "5230d6976ad3f545": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " inicio"],
+        "other": [["count"], " inicios"]
+      }
+    ]
+  ],
+  "6191e61f6a464690": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " salida"],
+        "other": [["count"], " salidas"]
+      }
+    ]
+  ],
+  "298ff7a5cf4e2568": "No disponible",
+  "0a059fd158e03316": "E/S por s",
+  "600b18189e5ab76b": "Señal",
+  "8640a9bc17d34eef": "Mem. pico",
+  "fd0039ceac79da48": "E/S",
+  "1858c5dea79d95c6": "El host de escritorio proporciona el estado de energía, inactividad, bloqueo y temperatura.",
+  "df0efc81cb7bcfa1": ["Versión ", ["version"]],
+  "0ea80142481d88c6": "No hay entornos disponibles",
+  "6be2862edcea6f92": "Conecta un entorno para gestionar las tareas programadas.",
+  "ff3685896aa14cdf": "La tarea empieza a su hora, aunque la ventana esté cerrada.",
+  "ca2e110048ce5fa7": "Aparece en la barra lateral marcada como Programada, como cualquier otra ejecución.",
+  "e16a5f04ad34bea6": "Editar tarea programada",
+  "323911d52a848a99": "Nueva tarea programada",
+  "52e452daee895624": "Programación",
+  "c0cc9a2ed837134d": "Ejecutar a las",
+  "5042f6bdf471006d": "Ejecutar cada",
+  "0939f19ff4223fc9": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Solicitudes recientes a la URL del webhook de esta tarea."
+  ],
+  "69e3c06e8954a323": "Checkout del proyecto",
+  "12b27bbe45e15858": "Worktree nuevo",
+  "79af841c558b732d": "Checkout específico",
+  "9170c8413072550a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " anulación de proyecto"],
+        "other": [["count"], " anulaciones de proyecto"]
+      }
+    ]
+  ],
+  "a4efd5a24e3a41c2": [["summary"], ". ", ["overrideCount"], ". Mostrar de dónde viene este valor"],
+  "9a5028d503380e62": "Borrar las anulaciones de proyecto",
+  "acc78d7c0914fef6": "Ocultar los controles de la ventana",
+  "f0ad5bfb114060aa": "días",
+  "3b2ce1f38abd643b": "Restaurar los valores predeterminados del dispositivo",
+  "50d51bb4b71e1c7a": "Los ajustes del dispositivo ya usan sus valores predeterminados.",
+  "c6b32c85efbc8b1b": "Incluye las skills en el menú de comandos /.",
+  "be2d98e5f594aff8": "Muestra los diffs apilados o en paralelo.",
+  "90eeb11bab479fd0": "Abre los archivos del diff expandidos o contraídos.",
+  "64c40b471fbe6938": "Reanuda los hilos interrumpidos tras una actualización, un fallo o un reinicio.",
+  "886ef5401b826682": "Pulsa archivar dos veces antes de que se archive un hilo.",
+  "d7fce5b9621fc978": [["project"], " en ", ["environment"]],
+  "2fb58dcb6956c988": "Todo",
+  "8aa9f4d43b41b1ea": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "¿Restablecer las anulaciones de ajustes de ",
+          ["count"],
+          " proyecto en todos los entornos conectados?"
+        ],
+        "other": [
+          "¿Restablecer las anulaciones de ajustes de ",
+          ["count"],
+          " proyectos en todos los entornos conectados?"
+        ]
+      }
+    ]
+  ],
+  "d9504384f8246148": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "¿Restablecer las anulaciones de ajustes de ",
+          ["count"],
+          " proyecto en ",
+          ["environment"],
+          "?"
+        ],
+        "other": [
+          "¿Restablecer las anulaciones de ajustes de ",
+          ["count"],
+          " proyectos en ",
+          ["environment"],
+          "?"
+        ]
+      }
+    ]
+  ],
+  "96ea4fcd566b0235": "Volverán a seguir los ajustes del entorno. Las acciones del proyecto se conservan.",
+  "33cc81b54f195467": ["Ámbito de los ajustes: ", ["scope"], " en ", ["checkout"]],
+  "53ba56613d290d88": ["Ámbito de los ajustes: ", ["scope"]],
+  "9334a87a012c140b": [["scope"], " en ", ["checkout"]],
+  "5f0597ae55f0bfe0": "Buscar un proyecto o entorno",
+  "f1d24f2774d9b010": "ajustes anulados",
+  "8dd800f0c110b8bb": "Ningún proyecto anula ajustes",
+  "a056adde44ddc55e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " proyecto anula algunos ajustes"],
+        "other": [["count"], " proyectos anulan algunos ajustes"]
+      }
+    ]
+  ],
+  "74c46c23f4d8c08c": "Restablecer anulaciones",
+  "68cbfbb4637af18b": "Suelta para quitar",
+  "c9ba0668e018a102": "Suelta para ocultar",
+  "c561f289565ee611": "El título siempre se muestra",
+  "795f6b613f378165": "Quitar",
+  "74de8d6d467099eb": "Arrastra fuera de la tarjeta para ocultar",
+  "849fdf979f084146": ["Añadir ", ["item"]],
+  "a5a2854d7f3271de": "Aleatorio",
+  "1e3e64d26a74227b": "Arrastra elementos para moverlos. Haz clic en uno para ver opciones.",
+  "be2276444f7a8671": "Un estado como Trabajando o Hecho aparece en lugar de la hora.",
+  "fc71b8956bb65cd2": "El estado se queda al final de la línea superior mientras la hora está oculta.",
+  "24e7d8702d8355bc": "Misma altura para cada tarjeta",
+  "2415cf72e922f0a0": "Listo",
+  "8b674794753152e8": ["Captura ventanas en ", ["desktop"], "."],
+  "28795e53d803ef00": ["Instala el asistente para capturar ventanas en ", ["desktop"], "."],
+  "b49c63e44df28d0a": "Captura ventanas con la extensión de GNOME.",
+  "5988dd3a6e97cc8f": "Requiere configuración",
+  "5dc4143ce82a0317": "Configura la extensión de GNOME para capturar ventanas.",
+  "d7f568b1610e6bfa": "Incluido con T3 Code. No hace falta descargar nada.",
+  "6b4a5730b3c785f4": "Las instantáneas se ejecutan en la app de escritorio",
+  "dbdee392b29a07ec": "Captura cualquier ventana con un atajo y suéltala en tu borrador. Estos ajustes se aplican allí.",
+  "7466e5ba128c69c7": "Captura",
+  "45eecf3b4188e445": "Atajo",
+  "d079c98f4bd95b3e": "Efectos",
+  "1b2f8d3a2f992d34": "Sonido",
+  "a82c325a1b990755": "Ninguno",
+  "7328ef5a5167c6e2": "Avanzado",
+  "79e96edf7f1e1014": "Asistente de captura",
+  "56fe1896ff6571cc": "Menú ahora",
+  "b5d34624c1841dd8": [
+    "El código caduca a las ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "0e943684150dec45": "Próximamente",
+  "214c118a304a620f": "Listo",
+  "ac897ec82d4062d7": "Disponible",
+  "e7e60ebbe1a6ca96": "Volver a buscar integraciones de Git y de hosting",
+  "bce7d6e2ac5dab6e": "Control de versiones",
+  "a156c755cf7cb627": [
+    "Inicia sesión con",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "en el host del servidor para activar las funciones de solicitudes de cambios."
+  ],
+  "6fcae23e843cca3f": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " encontrado en este entorno"
+  ],
+  "e4294f926a740ff4": [
+    [
+      "days",
+      "plural",
+      {
+        "one": ["Tras ", ["days"], " día"],
+        "other": ["Tras ", ["days"], " días"]
+      }
+    ]
+  ],
+  "f3e85d43635232b4": "Cuando se fusiona la pull request de la rama.",
+  "39a3f56c9af3f1ff": "Sin commits más allá de la rama predeterminada.",
+  "c4e53e7e57a88adc": "Cuando se eliminan todos los hilos que usan el worktree.",
+  "d70edfd269219ab2": "Sin actividad en el hilo durante este tiempo.",
+  "55ebd1f79314f3ba": "Capturas de pantalla, grabaciones y trazas de la navegación de los agentes.",
+  "f6b6e45e2322c27b": "Los registros actuales siempre se conservan.",
+  "cf62e8a37ffda890": "Aprobar",
+  "10c82918d40284e7": "Botón",
+  "2658694e4e3791d5": "Rechazado",
+  "659c00a7f9cff95d": "Desactivado",
+  "d78c7886aa51e378": "Selecciona un elemento",
+  "bdaa92b30056d9ba": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " uso"],
+        "other": [["count"], " usos"]
+      }
+    ]
+  ],
+  "2bead175ce908212": ["“", ["label"], "” no es un color válido. Usa un hex como #1A1B26."],
+  "94b1ec6f3016b833": [
+    "“",
+    ["label"],
+    "” no es un color válido en la paleta clara. Usa un hex como #1A1B26."
+  ],
+  "70495a4590773787": [
+    "“",
+    ["label"],
+    "” no es un color válido en la paleta oscura. Usa un hex como #1A1B26."
+  ],
+  "b8c008b2a7a9cd49": "Usar colores de tema avanzados",
+  "80c5d2d8be69fbeb": [
+    {
+      "t": "Kbd",
+      "i": 1,
+      "c": "Esc"
+    },
+    " para cancelar"
+  ],
+  "a5cd0a55dec76124": "Ya instalado",
+  "33ce285d3f2e442f": "Archivo de tema",
+  "486bbfef1c3a92de": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " tema nuevo"],
+        "other": [["count"], " temas nuevos"]
+      }
+    ]
+  ],
+  "63ae2b4e1441c13d": [["count"], " ya instalados"],
+  "0e65a2d91abb061e": [["count"], " no válidos"],
+  "75a6b8411bf14d89": "Temas de color de T3 Code o VS Code.",
+  "6c5ba19bc826231c": "Revisa tu conexión e inténtalo de nuevo.",
+  "dd99818266e39e64": "No se puede acceder a Open VSX",
+  "9416a6a9cb868a26": "La búsqueda no terminó",
+  "734516e0b4fcf82d": "Buscando en Open VSX…",
+  "7242756877b1a103": "Escribe un nombre o elige uno popular.",
+  "8c4aa38b76aff56b": "Temas de VS Code de código abierto",
+  "0a6dc68c5513c702": "Solo aparecen temas de color de código abierto. Prueba una búsqueda más amplia.",
+  "106883f4d6073c54": ["Ningún tema coincide con “", ["query"], "”"],
+  "19532af42e109e31": "Usar el modo claro con ventana y barra lateral negras",
+  "6327a6dbb26f2e44": "Usar colores nuevos",
+  "b4dfaf54840694d4": "Usar colores clásicos",
+  "915e42b537758b7b": "Clásico",
+  "70f022086ad2105d": "Opciones del modo claro",
+  "af75b636c7563b54": "Más acciones",
+  "f8c3cd28015d3fe6": "Marco claro",
+  "1b99f5ec410d5203": "Marco negro",
+  "e30b840393c5dc4c": "Importar",
+  "35652ef65092fb27": "Sesión no comprobada",
+  "1d152ab73ea4775e": [
+    [
+      "hours",
+      "plural",
+      {
+        "one": "Cada hora",
+        "other": ["Cada ", ["hours"], " horas"]
+      }
+    ]
+  ],
+  "ba08d524195b4157": "Ajustes de todo el entorno. Selecciona un entorno para cambiarlos.",
+  "c68cec0232ee1b47": "Diseño",
+  "95fd133f19ea3f49": "disco almacenamiento eliminación automática eliminar hilos archivados antiguos inactivos fusionados resueltos sin cambios worktrees retención días proyecto heredar desactivado personalizado cambios locales conservados ramas historial del hilo commits rama predeterminada",
+  "59ee46f7a17d7662": "disco almacenamiento eliminar artefactos antiguos del navegador capturas de pantalla capturas registros rotados limpieza retención grabaciones trazas días enlaces de captura",
+  "e10c4dad9eae3447": "hilo nuevo proyecto proveedor esfuerzo de razonamiento automático",
+  "0106f11f45cb4a95": "Tu diseño",
+  "2feaf9f65edb1212": "diseño paneles dividir columnas plantilla chat terminal diff archivos navegador arrastrar cambiar tamaño",
+  "f482d534694167da": "ubicación de la terminal dónde la abre cmd+j debajo del chat pestaña nueva columna nueva",
+  "4a1cec3d9ea2cb5c": "ubicación del panel lateral diff archivos navegador pull request junto al chat columna nueva",
+  "6fb2a28203579dcf": "panel lateral primera pestaña última usada diff archivos navegador pull request",
+  "02368e83639fb9c5": "dónde se abren las pestañas nuevas después de la pestaña actual al final cmd+t",
+  "70c3862593ab2e21": "sin espacio encoger luego desplazar encoger siempre desplazar siempre tira columnas ancho",
+  "ac3062922576742e": "trackpad gesto deslizar entre páginas columna espacio de trabajo",
+  "e8753b7cde21bba0": "esquema de color claro oscuro sistema marco negro",
+  "3e483784fb05b12a": "apariencia colores paleta personalizada importar exportar descargar t3 code clásico antiguo",
+  "afee5bb650bfaf54": "dock barra de tareas favicon logo nightly blueprint sunrise orbital negro clásico",
+  "364129bd8b51b457": "Estilo",
+  "c9ca4b144edb8129": "superficie botones cuadro de mensaje acabado estándar plano suave brillo brillante acento contorno aqua degradado borde",
+  "b4890632ea777ce7": "semáforo cerrar minimizar zoom botones barra de título",
+  "92c1e1dd7e6127d8": "uso cuota límite de uso restablecer reactivar recuperar continuar informado hora de restablecimiento combinar reanudación automática reactivar",
+  "a09a0a12eea0c049": "uso cuota límite de uso restablecer recuperar continuar informado hora de restablecimiento cancelar continuación programada",
+  "66be7b9ab6f1f7e6": "beta experimentos rediseño niri tira desplazar de lado espacios de trabajo vista general diseño recorrido deslizar paneles encoger",
+  "cc3383caeb78e0ba": "beta experimentos rediseño sección en curso ventana plegar contraer turno llamadas a herramientas abiertas trabajó durante reactivaciones cronología",
+  "194f058520f3b094": "notificación aviso emergente finalización entrada aprobación fallo entrada aprobación foco",
+  "56c958be4d08ae10": "contraído expandido contraer expandir archivos pull request pr pestaña de código pull request pestaña de código apertura",
+  "19ee549ffc40f972": "apilado dividido en paralelo unificado en línea vista diff barra de herramientas alternar",
+  "a5c0e1a9493f7cfe": "menú de comandos dólar $ barra / dólar $ aparecer siempre",
+  "12834888b7a2c45c": "reanudar en ejecución activo trabajo interrumpido reiniciar reinicio máquina fallo actualización de escritorio automáticamente reinicio de la máquina entornos seleccionados actualizar servidores antiguos",
+  "1eaaf12494a77c1c": "preguntar antes hilo segundo clic acción en línea segundo clic acción de archivar en línea",
+  "21f4bccd8e6872b9": "preguntar antes eliminar detener proceso shell consola historial",
+  "6d72dc2af6b687db": "títulos de hilos generados contenido de control de código fuente proveedor predeterminado dispositivos conectados anulación de proveedor control de código fuente",
+  "9904a497ae512700": "permitir desactivar activar abrir controlar herramientas de vista previa sesiones anulación de proyecto inicio de la próxima sesión",
+  "dc3d068dfb6edfa6": "tamaño de vista previa ancho alto dispositivo escritorio móvil girar llenar ajustar panel barra de herramientas del dispositivo",
+  "18e95f752cbed047": "vista previa del navegador atajos de teclado pulsaciones superposición captura campos de contraseña excluidos",
+  "4128eef1d9e6ae21": "enlaces navegador predeterminado navegador integrado externo abrir mantener cmd ctrl clic navegador predeterminado en cualquier caso",
+  "3918e66901bf5c1f": "el agente abre navegador dispositivo simulador mostrar ocultar salvo que el agente diga lo contrario",
+  "71b1328dd5afa8d6": "pull automático rama predeterminada checkout actual fast-forward upstream sin cambios locales ni commits",
+  "ff4ab92fa197dba9": "pull request fusionar merge squash rebase último seleccionado más reciente este dispositivo",
+  "a1eca887af3f80bd": "anular commit generado solicitud de cambios pr títulos descripciones rama marcador texto de control de código fuente nombres de rama marcador",
+  "a94f4f487f873c7c": "Borrador",
+  "5cbe89bcd24e8578": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " proceso en ejecución"],
+        "other": [["count"], " procesos en ejecución"]
+      }
+    ]
+  ],
+  "1be3820c3bd2ecc9": [
+    {
+      "t": "span",
+      "i": 1,
+      "c": "Pospuesto hasta "
+    },
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
+  "509a9c76494bfdba": "Reactivar hilo ahora",
+  "3ea294de7a865364": "No hay límites que mostrar",
+  "a4f7fe786d6bc60d": "Uso no disponible",
+  "a2281ab7e55205d0": "Comprobando el acceso al uso.",
+  "afc67ad88d0c74a4": "No se pudo leer el uso",
+  "4196c089955052b9": "Sin uso en las últimas 24 horas",
+  "10113af738a81637": [
+    [
+      "days",
+      "plural",
+      {
+        "one": ["Sin uso en el último ", ["days"], " día"],
+        "other": ["Sin uso en los últimos ", ["days"], " días"]
+      }
+    ]
+  ],
+  "05d7d81acbc98d14": "Las sesiones de tus proveedores aparecen aquí cuando se ejecutan. Elige un periodo más largo para ver más atrás.",
+  "ffa594d7497a131a": "Coste estimado de la API",
+  "c3a442ba8171df30": "Sesiones con tokens procesados",
+  "c7450e8d6a3fcc4a": [["share"], " de los tokens"],
+  "58f04cd10c2f65f4": "Sin guardar",
+  "bce1fe95e764fe69": [
+    [
+      "total",
+      "plural",
+      {
+        "one": [["done"], " of ", ["total"], " part done"],
+        "other": [["done"], " of ", ["total"], " parts done"]
+      }
+    ]
+  ],
+  "19768d4a205063fb": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Drop with ", ["count"], " open part"],
+        "other": ["Drop with ", ["count"], " open parts"]
+      }
+    ]
+  ]
 }

@@ -24465,5 +24465,25 @@
   "5c165872f8bc8449": "Urgent",
   "c3f2f16d5656e2f5": "High",
   "5036ac8a48370101": "Medium",
-  "9a5800c8c9e2ed9e": "Low"
+  "9a5800c8c9e2ed9e": "Low",
+  "bce1fe95e764fe69": [
+    [
+      "total",
+      "plural",
+      {
+        "one": [["done"], " of ", ["total"], " part done"],
+        "other": [["done"], " of ", ["total"], " parts done"]
+      }
+    ]
+  ],
+  "19768d4a205063fb": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Drop with ", ["count"], " open part"],
+        "other": ["Drop with ", ["count"], " open parts"]
+      }
+    ]
+  ]
 }
