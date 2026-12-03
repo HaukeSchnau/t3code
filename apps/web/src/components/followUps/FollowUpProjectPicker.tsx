@@ -38,6 +38,8 @@ interface PickerItem {
 export function FollowUpProjectPicker(props: {
   readonly disabled: boolean;
   readonly onPick: (project: EnvironmentProject) => void;
+  /** The trigger's label, "Start a thread" unless given. */
+  readonly label?: string;
 }) {
   const gt = useGT();
   const projects = useProjects();
@@ -106,7 +108,7 @@ export function FollowUpProjectPicker(props: {
         render={<Button size="sm" disabled={props.disabled || entries.length === 0} />}
       >
         <MessageSquarePlusIcon />
-        <T>Start a thread</T>
+        {props.label ?? <T>Start a thread</T>}
       </ComboboxTrigger>
       <ComboboxPopup align="start" className="w-72 overflow-hidden">
         <ComboboxSearchInput
