@@ -120,7 +120,7 @@ export const OrchestratorMcpTarget = Schema.Struct({
   environmentId: Schema.optional(
     EnvironmentId.annotate({
       description:
-        'Linked environment to run in, or "auto" for the machine with the most room. There the task works in that machine\'s checkout, without your uncommitted edits. Provider and model default to yours; others come from `orchestrator_capabilities` with this `environmentId`.',
+        'A linked environment, "auto" for the machine with the most room, or "here". Default: here for `shared`, else the most room. Elsewhere `worktree` checks out your commit there and others use that machine\'s checkout, without your uncommitted edits. Provider and model default to yours; others come from `orchestrator_capabilities` with this `environmentId`.',
     }),
   ),
   projectId: Schema.optional(
@@ -181,9 +181,9 @@ export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
   title: Schema.optional(OrchestratorMcpTitle),
   role: Schema.optional(OrchestratorMcpTaskRole),
   isolation: Schema.optional(
-    Schema.Literals(["shared", "worktree"]).annotate({
+    Schema.Literals(["shared", "worktree", "own"]).annotate({
       description:
-        "'shared' (default): parent checkout. 'worktree': new prepared checkout from the parent commit, for a separate checkout or PR per child. Uncommitted edits stay out.",
+        "'shared' (default): your checkout and uncommitted edits. 'worktree': new prepared checkout from your commit, for a separate checkout or PR per child; an unpushed commit keeps it here. 'own': the child clones or makes its own workspace, or needs none.",
     }),
   ),
   mode: Schema.optional(
@@ -227,6 +227,10 @@ export const OrchestratorMcpDelegateTaskResult = Schema.Struct({
     Schema.Struct({ environmentId: EnvironmentId, threadId: ThreadId, label: Schema.String }),
   ),
   link: Schema.optional(Schema.String),
+  /** Where placement started the child; absent when nothing was placed. */
+  placement: Schema.optional(
+    Schema.Struct({ environmentId: EnvironmentId, label: Schema.String, reason: Schema.String }),
+  ),
   childRunId: Schema.NullOr(RunId),
   childNodeId: NodeId,
   status: OrchestratorMcpDelegatedTaskStatus.annotate({
