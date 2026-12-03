@@ -61,6 +61,9 @@ type thread struct {
 	Repos     map[string]*threadRepo `json:"repos"`
 	Throttled []time.Time            `json:"throttled,omitempty"`
 	Refusals  []refusal              `json:"refusals,omitempty"`
+	// Held freezes the thread's checkouts while a capsule carries them
+	// away (see capsule.go).
+	Held bool `json:"held,omitempty"`
 
 	pending      int       // checkouts admitted but not finished
 	pendingBytes uint64    // their sizes

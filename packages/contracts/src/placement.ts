@@ -66,6 +66,8 @@ export const PlacementReport = Schema.Struct({
    * lands. Older servers omit it.
    */
   updating: Schema.optional(Schema.Boolean),
+  /** Takes threads that move here from another host (patches/capsules.md). Older servers omit it. */
+  capsules: Schema.optional(Schema.Boolean),
 });
 export type PlacementReport = typeof PlacementReport.Type;
 

@@ -617,6 +617,29 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    case "thread-move": {
+      const count = countEntities(entityIds("to"));
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Moved a thread to ${{ count }} machine`,
+                other: part`Moved threads to ${{ count }} machines`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to move a thread to ${{ count }} machine`,
+                other: part`Tried to move threads to ${{ count }} machines`,
+              },
+            )}`,
+          );
+      break;
+    }
     case "home-file-keep": {
       const count = countEntities(entityIds("path"));
       label = done

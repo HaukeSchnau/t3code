@@ -275,6 +275,27 @@ describe("hasServerAcknowledgedLocalDispatch", () => {
     ).toBe(acknowledged);
   });
 
+  it("acknowledges a send the server holds while the thread moves", () => {
+    const localDispatch = createLocalDispatchSnapshot(
+      makeThread({ latestRun: completedTurn, runtime: readySession }),
+    );
+    const acknowledged = (threadMoving: boolean) =>
+      hasServerAcknowledgedLocalDispatch({
+        localDispatch,
+        phase: "ready",
+        latestRun: completedTurn,
+        runtime: readySession,
+        hasPendingApproval: false,
+        hasPendingUserInput: false,
+        threadError: null,
+        threadMoving,
+      });
+
+    // No run starts here until the thread arrives on the other host.
+    expect(acknowledged(true)).toBe(true);
+    expect(acknowledged(false)).toBe(false);
+  });
+
   it("waits for the matching running turn before acknowledging", () => {
     const localDispatch = createLocalDispatchSnapshot(
       makeThread({ latestRun: completedTurn, runtime: readySession }),

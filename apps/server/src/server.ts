@@ -270,6 +270,8 @@ import * as CodexUsageHistory from "./usage/CodexUsageHistory.ts";
 import * as RuntimeLayer from "./orchestration-v2/runtimeLayer.ts";
 import * as Placement from "./placement/Placement.ts";
 import * as PlacementHttp from "./placement/PlacementHttp.ts";
+import * as CapsuleHttp from "./capsules/CapsuleHttp.ts";
+import * as ThreadMoves from "./capsules/ThreadMoves.ts";
 import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
 import * as WorkflowForge from "./workflows/WorkflowForge.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
@@ -873,6 +875,8 @@ const layerRuntimeCoreDependenciesWithoutProviders = Layer.mergeAll(
       ),
     ),
   ),
+  // Read by message dispatch: a turn on a host with no room moves its thread (patches/capsules.md).
+  Layer.provideMerge(ThreadMoves.layerHooks),
   Layer.provideMerge(layerOrchestrationApplication),
   // References read by request fibers too (revert admission, session opens),
   // so they join the runtime context rather than one layer's construction.
@@ -1063,6 +1067,8 @@ const layerMakeRoutes = Layer.mergeAll(
   ),
   // Linked peers read this environment's load and launch the threads placed here.
   PlacementHttp.layer.pipe(Layer.provide(McpOAuth.layerMcpClientAuthenticator)),
+  // A linked host moves threads here over these routes (patches/capsules.md).
+  CapsuleHttp.layer.pipe(Layer.provide(McpOAuth.layerMcpClientAuthenticator)),
   // Reads linked peers' load every few seconds for placement.
   Layer.effectDiscard(Placement.Placement.pipe(Effect.flatMap((placement) => placement.start()))),
   // Follows delegated tasks running in linked environments, including after a restart.
