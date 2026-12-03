@@ -23,6 +23,15 @@ import {
   TurnItemId,
 } from "@t3tools/contracts";
 import { htmlRenderFromToolItem, htmlRenderUpdateFromToolItem } from "@t3tools/shared/toolOutput";
+import {
+  compactHistoryPageForWire,
+  compactThreadStreamItemForWire,
+  isToolOutputExpired,
+  makeLiveBodyDeduper,
+  projectThreadProjectionForWire,
+  projectTurnItemForDetail,
+  threadStreamEventItem,
+} from "@t3tools/shared/wireProjection";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -64,15 +73,6 @@ import {
   boundedSnapshotResponseFields,
   withLiveTextDeltas,
 } from "../orchestration-v2/ThreadStream.ts";
-import {
-  compactHistoryPageForWire,
-  compactThreadStreamItemForWire,
-  isToolOutputExpired,
-  makeLiveBodyDeduper,
-  projectThreadProjectionForWire,
-  projectTurnItemForDetail,
-  threadStreamEventItem,
-} from "../orchestration-v2/WireProjection.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";

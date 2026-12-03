@@ -680,6 +680,7 @@ export class GhosttyTerminalSurface {
   private fontEpoch = 0;
   private pendingFontEpoch: number | null = null;
   private readonly stopObservingResize: () => void;
+  private readonly unregisterWheelScroller: () => void;
   private readonly scrollbarThumb: HTMLDivElement;
   private snapshot: GhosttySnapshot | null = null;
   // Scrollback search reads the entire terminal. Selection and scrolling do
@@ -832,6 +833,7 @@ export class GhosttyTerminalSurface {
     this.reducedMotionMedia?.addEventListener("change", this.onReducedMotionChange);
     mount.ownerDocument.fonts.addEventListener("loadingdone", this.onFontsLoaded);
     this.stopObservingResize = this.host.observeResize(mount, () => this.fit());
+    this.unregisterWheelScroller = this.host.registerWheelScroller(canvas, this.canWheelScroll);
   }
 
   static async create(
@@ -1365,6 +1367,7 @@ export class GhosttyTerminalSurface {
     this.disposed = true;
     this.clearHoveredLink();
     this.stopObservingResize();
+    this.unregisterWheelScroller();
     this.stopObservingI18n();
     this.mount.ownerDocument.fonts.removeEventListener("loadingdone", this.onFontsLoaded);
     this.dprMedia?.removeEventListener("change", this.onDevicePixelRatioChange);
@@ -2224,7 +2227,7 @@ export class GhosttyTerminalSurface {
   };
 
   private readonly onWheel = (event: WheelEvent) => {
-    if (event.deltaY === 0) return;
+    if (event.deltaY === 0 || this.host.yieldsWheel(event)) return;
     event.preventDefault();
     const target = this.wheelScrollTarget(event);
     const remainder = target === this.wheelTarget ? this.wheelRemainder : 0;
@@ -2232,6 +2235,13 @@ export class GhosttyTerminalSurface {
     this.wheelTarget = target;
     this.wheelRemainder = delta.remainder;
     this.scrollRows(delta.rows, event, target);
+  };
+
+  private readonly canWheelScroll = (deltaY: number) => {
+    if (this.core.isMouseTracking() || this.core.isAlternateScreen()) return true;
+    const state = this.readScrollbarState();
+    if (state === null) return false;
+    return deltaY < 0 ? state.offset > 0 : state.offset < state.total - state.len;
   };
 
   private wheelScrollTarget(event: MouseEvent): "viewport" | "mouse" | "alternate" {

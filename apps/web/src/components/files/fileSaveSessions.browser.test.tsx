@@ -105,6 +105,8 @@ describe("file save sessions in React", () => {
         <MarkdownSurface />
       </StrictMode>,
     );
+    expect(runAtomCommand).toHaveBeenCalledTimes(1);
+    expect(onPendingChange).toHaveBeenLastCalledWith("README.md", true);
     finishWrite();
     await vi.runAllTimersAsync();
 

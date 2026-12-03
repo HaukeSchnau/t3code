@@ -74,7 +74,8 @@ vi.mock("./ProjectFavicon", async (original) => ({
   ...(await original<typeof import("./ProjectFavicon")>()),
   ProjectFavicon: () => null,
 }));
-vi.mock("../hooks/useTheme", () => ({
+vi.mock("../hooks/useTheme", async (original) => ({
+  ...(await original<typeof import("../hooks/useTheme")>()),
   useRenderedAppearance: () => "light",
   useTheme: () => ({ theme: "t3-chat", resolvedTheme: "light", appearanceMode: "light" }),
 }));
@@ -88,6 +89,7 @@ vi.mock("../hooks/useSettings", async (original) => ({
 vi.mock("../hooks/useScratchProject", () => ({
   useScratchProject: () => ({
     scratchEnvironmentId: () => null,
+    scratchUnavailableReason: () => null,
     scratchWorkspaceRootFor: () => null,
   }),
 }));

@@ -1,8 +1,12 @@
+:host {
+  --code-background: var(--code-surface, var(--background));
+}
+
 diffs-container {
-  --diffs-bg: var(--code-background, var(--background)) !important;
-  --diffs-light-bg: var(--code-background, var(--background)) !important;
-  --diffs-dark-bg: var(--code-background, var(--background)) !important;
-  background-color: var(--code-background, var(--background)) !important;
+  --diffs-bg: var(--code-surface, var(--background)) !important;
+  --diffs-light-bg: var(--code-surface, var(--background)) !important;
+  --diffs-dark-bg: var(--code-surface, var(--background)) !important;
+  background-color: var(--code-surface, var(--background)) !important;
   color: var(--code-foreground, var(--foreground)) !important;
 }
 

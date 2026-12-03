@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  MOBILE_VOICE_INPUT_BEHAVIOR,
   VoiceInputController,
   resolveVoiceInputState,
   VoiceTranscriptionError,
@@ -25,7 +26,12 @@ import { onAppStateChange } from "../../platform/deviceSignals.ts";
 import { onFirstThreadRowsLoaded } from "../../platform/startupTrace.ts";
 import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { dictationEnabledAtom, getNativeVoice, voiceRouteAtom } from "../../state/voice.ts";
+import {
+  availableServerVoiceOptionsAtom,
+  dictationEnabledAtom,
+  getNativeVoice,
+  voiceRouteAtom,
+} from "../../state/voice.ts";
 import {
   type MicrophoneEntry,
   microphoneOrder,
@@ -183,9 +189,11 @@ class GlobalVoiceSession {
   private unsubscribeRawAudio: (() => void) | null = null;
   private unsubscribeDictation: (() => void) | null = null;
   private unsubscribeAppState: (() => void) | null = null;
+  private requestingPermission = false;
   private readonly recorder: VoiceRecorder & { uri: string | null } = {
     uri: null,
     prepareToRecordAsync: async () => {
+      this.recorder.uri = null;
       this.recorder.uri = await getNativeVoice().prepareRecording();
     },
     record: () => {
@@ -225,7 +233,8 @@ class GlobalVoiceSession {
     return controller.start();
   }
 
-  stop(): void {
+  stop(ownerKey?: string): void {
+    if (ownerKey !== undefined && this.target?.ownerKey !== ownerKey) return;
     void this.controller?.stop();
   }
 
@@ -299,12 +308,13 @@ class GlobalVoiceSession {
         this.controller.cancel();
     });
     this.unsubscribeAppState = onAppStateChange((state) => {
-      if (state === "background") {
+      if (state === "background" && !this.requestingPermission) {
         void this.controller?.appMovedToBackground();
       }
     });
     this.controller = new VoiceInputController({
       retryFailedRecording: true,
+      behavior: MOBILE_VOICE_INPUT_BEHAVIOR,
       recorder: this.recorder,
       recordingDurationMillis: () => getNativeVoice().sampleRecording()?.durationMillis,
       canStart: () => canStartVoice(this.snapshot.rawAudio),
@@ -319,7 +329,12 @@ class GlobalVoiceSession {
         const current = voice.microphonePermission();
         if (current === "granted") return { granted: true, canAskAgain: true };
         if (current === "denied") return { granted: false, canAskAgain: false };
-        return { granted: await voice.requestMicrophonePermission(), canAskAgain: false };
+        this.requestingPermission = true;
+        try {
+          return { granted: await voice.requestMicrophonePermission(), canAskAgain: false };
+        } finally {
+          this.requestingPermission = false;
+        }
       },
       configureRecording: async () => {
         const voice = getNativeVoice();
@@ -391,29 +406,29 @@ class GlobalVoiceSession {
 
   private startRecordingActivity(): void {
     getNativeVoice().setKeepAwake(true);
-    this.sampleRecording();
     this.meteringTimer = setInterval(() => this.sampleRecording(), METERING_INTERVAL_MS);
+    this.sampleRecording();
   }
 
   private stopRecordingActivity(): void {
-    if (this.meteringTimer !== null) {
-      clearInterval(this.meteringTimer);
-      this.meteringTimer = null;
-    }
+    if (this.meteringTimer === null) return;
+    clearInterval(this.meteringTimer);
+    this.meteringTimer = null;
     getNativeVoice().setKeepAwake(false);
   }
 
   private sampleRecording(): void {
-    if (this.controller?.currentState.phase !== "recording") return;
-    const sample = getNativeVoice().sampleRecording();
+    const controller = this.controller;
+    if (controller?.currentState.phase !== "recording") return;
+    let sample: ReturnType<ReturnType<typeof getNativeVoice>["sampleRecording"]>;
+    try {
+      sample = getNativeVoice().sampleRecording();
+    } catch {
+      void controller.interruptRecording();
+      return;
+    }
     if (sample === undefined) {
-      // The recorder stops itself at the limit; the controller then transcribes what it has.
-      void this.controller.handleRecorderStatus({
-        isFinished: true,
-        hasError: false,
-        error: null,
-        url: this.recorder.uri,
-      });
+      void controller.interruptRecording();
       return;
     }
     const nextLevel = normalizeDecibels(sample.metering);
@@ -532,6 +547,7 @@ export function useLocalSpeechAvailable(): boolean {
 export function useGlobalVoiceInput() {
   const enabled = useAtomValue(dictationEnabledAtom);
   const route = useAtomValue(voiceRouteAtom);
+  const serverVoiceOptions = useAtomValue(availableServerVoiceOptionsAtom);
   const snapshot = useSyncExternalStore(
     globalVoiceSession.subscribe,
     globalVoiceSession.getSnapshot,
@@ -539,12 +555,15 @@ export function useGlobalVoiceInput() {
   );
   const m = useMessages();
   const localSpeech = useLocalSpeechAvailable();
-  const isAvailable = enabled && (route !== null ? route.transcriber !== null : localSpeech);
+  const isTranscriberAvailable =
+    enabled && (route !== null ? route.transcriber !== null : localSpeech);
   return {
     ...snapshot,
     state: resolveVoiceInputState(snapshot.state, m),
-    isAvailable,
-    canRetry: !snapshot.rawAudio && isAvailable,
+    isTranscriberAvailable,
+    serverVoiceOptions,
+    isAvailable: isTranscriberAvailable || (enabled && serverVoiceOptions.length > 0),
+    canRetry: !snapshot.rawAudio && isTranscriberAvailable,
     isBusy: voiceInputBlocksSubmission(snapshot.state),
     session: globalVoiceSession,
     stop: () => globalVoiceSession.stop(),

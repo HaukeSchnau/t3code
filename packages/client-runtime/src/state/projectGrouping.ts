@@ -585,6 +585,7 @@ export function buildProjectGroups<TProject extends EnvironmentProject>(
 }
 
 type ProjectGroupOrder = ReadonlyArray<{
+  readonly label: string;
   readonly memberProjectRefs: ReadonlyArray<ScopedProjectRef>;
   readonly pinned: boolean;
   readonly archived: boolean;
@@ -597,6 +598,7 @@ export function sameProjectGroupOrder(previous: ProjectGroupOrder, next: Project
     previous.every((group, index) => {
       const other = next[index]!;
       return (
+        group.label === other.label &&
         group.pinned === other.pinned &&
         group.archived === other.archived &&
         group.memberProjectRefs.length === other.memberProjectRefs.length &&

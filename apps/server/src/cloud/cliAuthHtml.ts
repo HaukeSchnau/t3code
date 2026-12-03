@@ -21,5 +21,12 @@ export function renderLoopbackAuthorizationCompleteHtml(
 ): string {
   const stageBrand = stageBrands[stage];
 
-  return template.replaceAll("__stage__", stage).replace("__brand__", stageBrand);
+  const badge =
+    stage === "latest"
+      ? ""
+      : `<span class="stage" aria-hidden="true">${stage === "dev" ? "Dev" : "Nightly"}</span>`;
+  return template
+    .replaceAll("__stage__", stage)
+    .replace("__brand__", stageBrand)
+    .replace("__badge__", badge);
 }

@@ -208,9 +208,7 @@ const ReviewNotice = function ReviewNotice(props: { readonly notice: string }) {
   const gt = useGT();
   return (
     <ContentBand tone="warning">
-      <Text className="text-xs font-t3-bold text-warning-foreground">
-        {gt`Partial diff`.toUpperCase()}
-      </Text>
+      <Text className="text-xs font-t3-bold text-warning-foreground">{gt`Partial diff`}</Text>
       <Text className="text-xs leading-normal text-warning-foreground">{props.notice}</Text>
     </ContentBand>
   );

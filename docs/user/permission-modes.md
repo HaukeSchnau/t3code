@@ -13,6 +13,8 @@ Configure the default for new threads in **Settings → Threads → New threads 
 
 Permission modes never stop an agent from asking clarifying questions. Subagent approval requests appear in the parent conversation with the subagent's name so you can approve without switching threads.
 
+Approval requests appear as a card in the conversation. Choose **Approve** or **Decline** to let the agent continue. For an actionable approval, press `Enter` with an empty message box to approve, or send a non-empty message to decline it and redirect the agent.
+
 ## Remembering T3 Code tool approvals
 
 When Codex asks to run a built-in T3 Code tool, such as starting a delegate, choose **Always allow in this project** to remember your approval for that tool and Codex instance. New threads in the same project use the saved approval.

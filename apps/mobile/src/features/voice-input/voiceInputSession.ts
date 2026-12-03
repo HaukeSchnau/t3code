@@ -1,4 +1,5 @@
 import {
+  MOBILE_VOICE_INPUT_BEHAVIOR,
   VoiceInputController,
   voiceInputBlocksSubmission,
   type VoiceDraftSnapshot,
@@ -12,6 +13,7 @@ import { normalizeVoiceInputDecibels, VOICE_WAVEFORM_SAMPLE_COUNT } from "./voic
 import { resolvePendingDictationSend } from "./voiceInputPresentation";
 
 const VOICE_METERING_INTERVAL_MS = 80;
+const RECORDER_STATUS_GRACE_SAMPLES = 8;
 const NO_SPEECH_NOTE_MS = 2_500;
 const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: null };
 const SILENT_LEVELS: ReadonlyArray<number> = Array<number>(VOICE_WAVEFORM_SAMPLE_COUNT).fill(0);
@@ -121,21 +123,24 @@ export class VoiceInputSession {
   private audioLevels = SILENT_LEVELS;
   private releaseKeepAwake: (() => void) | null = null;
   private meteringInterval: ReturnType<typeof setInterval> | null = null;
+  private missingSamples = 0;
   private silenceTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(dependencies: VoiceInputSessionDependencies) {
     this.dependencies = dependencies;
     this.controller = new VoiceInputController({
+      behavior: MOBILE_VOICE_INPUT_BEHAVIOR,
       ...dependencies,
       retryFailedRecording: true,
       canStart: () => dependencies.canStart(this.snapshot.rawAudio),
       getRecordingHandler: () => this.target?.recordingHandler ?? null,
       onStateChange: (state) => this.handleStateChange(state),
       waitForDraft: (signal) => this.target?.waitForDraft?.(signal),
+      // Mobile appends to a draft edited while recording; only a reset discards the transcript.
       readDraft: () => {
         const draft = this.target?.readDraft() ?? null;
-        const revision = this.target?.readResetGeneration?.() ?? draft?.text;
-        return revision === this.startRevision ? draft : null;
+        const readResetGeneration = this.target?.readResetGeneration;
+        return !readResetGeneration || readResetGeneration() === this.startRevision ? draft : null;
       },
       commitDraft: (text, selection, rebase) => {
         // Native events can outlive the hook that started the recording, including after navigation.
@@ -224,6 +229,12 @@ export class VoiceInputSession {
 
   cancel(ownerKey: string | null): void {
     if (ownerKey !== null && this.ownerKey === ownerKey) this.controller.cancel();
+  }
+
+  stop(ownerKey: string | null): Promise<void> {
+    return ownerKey !== null && this.ownerKey === ownerKey
+      ? this.controller.stop()
+      : Promise.resolve();
   }
 
   // The first visible note starts the deadline. Moving between the composer and pill
@@ -325,9 +336,10 @@ export class VoiceInputSession {
   }
 
   private startRecordingActivity(): void {
+    this.missingSamples = 0;
     this.releaseKeepAwake = this.dependencies.keepAwake();
-    this.sampleRecording();
     this.meteringInterval = setInterval(() => this.sampleRecording(), VOICE_METERING_INTERVAL_MS);
+    this.sampleRecording();
   }
 
   private stopRecordingActivity(): void {
@@ -339,8 +351,20 @@ export class VoiceInputSession {
 
   private sampleRecording(): void {
     if (this.controller.currentState.phase !== "recording") return;
-    const sample = this.dependencies.sampleRecording();
-    if (!sample) return;
+    let sample: VoiceRecordingSample | null;
+    try {
+      sample = this.dependencies.sampleRecording();
+    } catch {
+      void this.controller.interruptRecording();
+      return;
+    }
+    if (!sample) {
+      if (++this.missingSamples >= RECORDER_STATUS_GRACE_SAMPLES) {
+        void this.controller.interruptRecording();
+      }
+      return;
+    }
+    this.missingSamples = 0;
 
     const level = normalizeVoiceInputDecibels(sample.metering);
     if (level !== 0 || this.audioLevels.some((sample) => sample !== 0)) {

@@ -22,7 +22,7 @@ import { environmentSummaries } from "./state/presentation";
 import { resolveThreadRouteTarget } from "./threadRoutes";
 
 /** The project whose draft the home page opens. */
-export function pickHomeProject(input: {
+function pickHomeProject(input: {
   projects: ReadonlyArray<EnvironmentProject>;
   threads: ReadonlyArray<EnvironmentThreadShell>;
   connectedEnvironmentIds: ReadonlyArray<EnvironmentId>;

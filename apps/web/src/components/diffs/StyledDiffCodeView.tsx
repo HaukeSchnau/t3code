@@ -8,7 +8,7 @@ import {
 } from "@pierre/diffs/react";
 /* oxlint-enable eslint/no-restricted-imports */
 import { useGT } from "gt-react";
-import type { Ref } from "react";
+import { type Ref } from "react";
 
 import diffThemeCss from "~/lib/diffTheme.css?inline";
 import diffLineLabelsCss from "./diffLineLabels.css?inline";
@@ -49,6 +49,75 @@ export function useLongLineNotes(lineKinds: Readonly<Record<string, string>> = {
   };
 }
 
+/**
+ * Each file as its own rounded card, inset from the pane and spaced apart. The host element is
+ * the file, so the card is drawn on it. The rim is a masked overlay above the file's own
+ * backgrounds, so the card adds nothing to the item heights the viewer virtualizes against.
+ * The declarations are important because the page's reset (margin, outline) outranks `:host`.
+ */
+const FILE_CARDS_UNSAFE_CSS = `
+:host {
+  position: relative !important;
+  /* The scroller keeps a stable scrollbar gutter on the right; the card ends 16px from the
+     pane edge on both sides, the toolbar's trailing glyph line. */
+  margin-inline: 16px calc(16px - var(--app-scrollbar-width)) !important;
+  border-radius: 12px !important;
+  overflow: clip !important;
+  box-shadow: var(--tooltip-shadow) !important;
+}
+:host::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  pointer-events: none;
+  border-radius: inherit;
+  padding: 1px;
+  background: var(--popover-rim);
+  mask:
+    linear-gradient(#000 0 0) content-box exclude,
+    linear-gradient(#000 0 0);
+}
+/* The flush list's hover edge cue would be cut by the card's rounded corner. */
+[data-diffs-header]:hover {
+  box-shadow: none !important;
+}`;
+
+const FILE_CARDS_GAP = 8;
+
+// Under a pane header the viewer scrolls under, its first file starts at the header's foot.
+const renderTopInset = () => <div aria-hidden className="h-[var(--surface-top-inset,0px)]" />;
+
+/**
+ * The viewer's handle, with start-aligned scroll targets landing at the foot of that header:
+ * index.css gives the viewer its height as scroll-padding-top, which Pierre's own scrolling
+ * does not read.
+ */
+function withTopInsetScroll<LAnnotation>(
+  handle: CodeViewHandle<LAnnotation, undefined>,
+): CodeViewHandle<LAnnotation, undefined> {
+  return {
+    ...handle,
+    scrollTo: (target) => {
+      const root = handle.getInstance()?.getContainerElement();
+      const inset = root ? Number.parseFloat(getComputedStyle(root).scrollPaddingTop) || 0 : 0;
+      handle.scrollTo(
+        inset > 0 &&
+          target.type !== "position" &&
+          target.align !== "center" &&
+          target.align !== "end"
+          ? { ...target, offset: (target.offset ?? 0) + inset }
+          : target,
+      );
+    },
+  };
+}
+
+function assignViewerRef<T>(ref: Ref<T> | undefined, value: T | null) {
+  if (typeof ref === "function") ref(value);
+  else if (ref) ref.current = value;
+}
+
 export type StyledDiffCodeViewOptions<LAnnotation> = Omit<
   NonNullable<CodeViewProps<LAnnotation, undefined>["options"]>,
   "unsafeCSS" | "itemMetrics" | "layout"
@@ -61,6 +130,8 @@ type StyledDiffCodeViewProps<LAnnotation> = (
   readonly options?: StyledDiffCodeViewOptions<LAnnotation>;
   readonly viewerRef?: Ref<CodeViewHandle<LAnnotation, undefined>>;
   readonly unsafeCSSExtra?: string;
+  /** "cards" draws each file as an inset card; the default runs files edge to edge. */
+  readonly surface?: "flush" | "cards";
 };
 
 export function StyledDiffCodeView<LAnnotation = undefined>({
@@ -68,6 +139,7 @@ export function StyledDiffCodeView<LAnnotation = undefined>({
   viewerRef,
   className,
   unsafeCSSExtra,
+  surface = "flush",
   ...props
 }: StyledDiffCodeViewProps<LAnnotation>) {
   const gt = useGT();
@@ -76,6 +148,13 @@ export function StyledDiffCodeView<LAnnotation = undefined>({
   const noteLongLines = useLongLineNotes({ "change-deletion": removed, "change-addition": added });
   // Typed once for files and once for diffs, and a wrapper is called with either.
   const onPostRender = options?.onPostRender as ((...args: unknown[]) => unknown) | undefined;
+  const cards = surface === "cards";
+  const handleRef = (handle: CodeViewHandle<LAnnotation, undefined> | null) =>
+    assignViewerRef(viewerRef, handle && withTopInsetScroll(handle));
+  const unsafeCSS = [codeViewCss, cards ? FILE_CARDS_UNSAFE_CSS : null, unsafeCSSExtra]
+    .filter(Boolean)
+    .join("\n");
+  const { renderHeaderMetadata } = props;
   return (
     <DiffWorkerPoolProvider>
       <CodeView<LAnnotation>
@@ -85,11 +164,25 @@ export function StyledDiffCodeView<LAnnotation = undefined>({
           ["--diff-removed-label" as string]: JSON.stringify(removed),
           ["--diff-added-label" as string]: JSON.stringify(added),
         }}
-        {...(viewerRef ? { ref: viewerRef } : {})}
+        {...(renderHeaderMetadata
+          ? {
+              // The header's end: a pane resizing in a slide carries it with its right edge.
+              renderHeaderMetadata: (...args: Parameters<typeof renderHeaderMetadata>) => {
+                const metadata = renderHeaderMetadata(...args);
+                return metadata === null ? null : (
+                  <span data-sidebar-slide-track="end" className="inline-flex">
+                    {metadata}
+                  </span>
+                );
+              },
+            }
+          : {})}
+        renderCodeViewHeader={props.renderCodeViewHeader ?? renderTopInset}
+        {...(viewerRef ? { ref: handleRef } : {})}
         className={
           className
-            ? `diff-render-surface [--code-background:var(--background)] outline-none ${className}`
-            : "diff-render-surface [--code-background:var(--background)] outline-none"
+            ? `diff-render-surface [--code-background:var(--code-surface)] outline-none ${className}`
+            : "diff-render-surface [--code-background:var(--code-surface)] outline-none"
         }
         options={{
           ...options,
@@ -97,7 +190,7 @@ export function StyledDiffCodeView<LAnnotation = undefined>({
             noteLongLines(container);
             return onPostRender?.(container, ...rest);
           },
-          unsafeCSS: unsafeCSSExtra ? codeViewCss + "\n" + unsafeCSSExtra : codeViewCss,
+          unsafeCSS,
           itemMetrics: {
             diffHeaderHeight: 32,
             hunkSeparatorHeight: 24,
@@ -109,7 +202,9 @@ export function StyledDiffCodeView<LAnnotation = undefined>({
             // row.
             paddingBottom: 8,
           },
-          layout: { paddingTop: 0, paddingBottom: 0, gap: 0 },
+          layout: cards
+            ? { paddingTop: FILE_CARDS_GAP, paddingBottom: FILE_CARDS_GAP, gap: FILE_CARDS_GAP }
+            : { paddingTop: 0, paddingBottom: 0, gap: 0 },
         }}
       />
     </DiffWorkerPoolProvider>

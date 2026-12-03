@@ -18,6 +18,7 @@ import {
   resolveEnvironmentMachineKind,
   type ServerConfig,
   ServerConfigProviderStatusDeltasPayload,
+  ServerConfig,
   ServerConfigStreamEvent,
   ServerProvider,
   serverConfigSnapshotDigest,
@@ -28,6 +29,7 @@ import {
   usageLimitSourceCheckStamps,
 } from "./server.ts";
 import {
+  DEFAULT_LAYOUT_SETTINGS,
   DEFAULT_SERVER_SETTINGS,
   SERVER_SETTINGS_DEFAULTS_DIGEST,
   ServerSettings,
@@ -39,6 +41,9 @@ import {
 } from "./settings.ts";
 import { type UsageLimitSourceSnapshot, UsageLimitSourceSnapshots } from "./providerUsageLimits.ts";
 import { UsageLimitSourceId } from "./usageLimitSourceId.ts";
+
+const decodeServerConfigSettings = Schema.decodeUnknownSync(ServerConfig.fields.settings);
+const decodeServerSettings = Schema.decodeUnknownSync(ServerSettings);
 
 const decodeServerProvider = Schema.decodeUnknownSync(ServerProvider);
 const decodeServerProviders = Schema.decodeUnknownSync(ServerProviders);
@@ -1032,5 +1037,24 @@ describe("sparse ServerSettings wire encoding", () => {
       usageLimits: { checkedAt: "2026-06-01T12:10:00.000Z" },
       versionAdvisory: { checkedAt: null },
     });
+  });
+});
+
+describe("ServerConfig legacy client layout", () => {
+  it("retains older servers' layout only in the config migration path", () => {
+    const legacySettings = { layout: { newTabPosition: "end" }, responseStreamingMode: "turn" };
+    const configSettings = decodeServerConfigSettings(legacySettings);
+    expect(configSettings.layout).toEqual({ ...DEFAULT_LAYOUT_SETTINGS, newTabPosition: "end" });
+    expect(decodeServerSettings(legacySettings)).not.toHaveProperty("layout");
+    expect(configSettings.responseStreamingMode).toBe("turn");
+  });
+
+  it("ignores malformed legacy layout without resetting server preferences", () => {
+    const configSettings = decodeServerConfigSettings({
+      layout: { template: "retired-shape" },
+      responseStreamingMode: "turn",
+    });
+    expect(configSettings.layout).toBeUndefined();
+    expect(configSettings.responseStreamingMode).toBe("turn");
   });
 });

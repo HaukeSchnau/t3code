@@ -40,8 +40,12 @@ describe("Spec: Thread Detail State, History Paging, and Deferred Turn Resolutio
         Thread.unmount(box, THREAD_ID),
         Thread.awaitSubClosed(box),
         Thread.mount(box, THREAD_ID),
-        Thread.expect(box, THREAD_ID, { sameProjectionAs: "before-remount" }),
+        Thread.expect(box, THREAD_ID, {
+          sameProjectionAs: "before-remount",
+          sameHistoryAs: "before-remount",
+        }),
         Thread.acceptSub(box, { match: { afterSequence: 8 } }),
+        Thread.expect(box, THREAD_ID, { sameHistoryAs: "before-remount" }),
         Thread.expectHost(box, {
           boundedRequests: 0,
           threadLoads: 1,

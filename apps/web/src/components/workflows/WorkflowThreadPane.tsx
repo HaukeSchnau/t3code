@@ -81,7 +81,7 @@ function ConnectedWorkflowThreadPane({ threadRef }: { readonly threadRef: Scoped
   };
   if (poppedOut) return <PoppedOutThreadState threadRef={threadRef} />;
   return shell === null ? (
-    <p className="p-3 text-xs text-muted-foreground" role="status">
+    <p className="p-3 text-meta text-muted-foreground" role="status">
       {family.error ??
         (family.isSuccess && !family.isPending
           ? gt`This thread is no longer there.`

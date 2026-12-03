@@ -13,6 +13,7 @@ import { subagentCardDetail } from "@t3tools/client-runtime/state/subagent-displ
 import {
   BACKGROUND_WORK_STOP_RETRY_AFTER_MS,
   type PendingBackgroundWorkItem,
+  type PendingBackgroundWorkPresentation,
   presentPendingBackgroundWork,
   splitPendingBackgroundWork,
 } from "@t3tools/client-runtime/state/thread-execution";
@@ -62,11 +63,11 @@ import {
   threadEnvironment,
 } from "../../state/threads.ts";
 import { useAppearanceTypography } from "../../ui/fonts.ts";
-import { GlassSurface } from "../../ui/GlassSurface.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
+import { SurfaceFrame } from "../../ui/SurfaceFrame.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { showAlert } from "../../ui/uikit.ts";
 import {
@@ -752,6 +753,7 @@ export function BackgroundWorkLines(props: {
           threadRef={props.threadRef}
           icon="user.exclamation"
           title={userAction.title}
+          detail={undefined}
           stop={showBackground ? null : stopControl}
           onClose={null}
         />
@@ -760,7 +762,7 @@ export function BackgroundWorkLines(props: {
         <BackgroundWorkLine
           threadRef={props.threadRef}
           icon={background.waiting ? "person.2" : "terminal"}
-          title={background.title}
+          {...backgroundStatus(background, m)}
           stop={stopControl}
           onClose={props.onClose}
         />
@@ -769,10 +771,27 @@ export function BackgroundWorkLines(props: {
   );
 }
 
+/** A lone named task reads as its status, then its name, so a long name truncates first. */
+function backgroundStatus(presentation: PendingBackgroundWorkPresentation, m: MessageResolver) {
+  const singleItem = presentation.items.length === 1 ? presentation.items[0] : undefined;
+  const hasNamedSingleItem =
+    singleItem !== undefined &&
+    presentation.title.includes(" · ") &&
+    presentation.title.endsWith(singleItem.label);
+  if (!hasNamedSingleItem) return { title: presentation.title, detail: undefined };
+  return {
+    title: presentation.waiting
+      ? m(msg({ context: "thread status" })`Waiting`)
+      : m(msg({ context: "thread status" })`Running`),
+    detail: singleItem.label,
+  };
+}
+
 function BackgroundWorkLine(props: {
   readonly threadRef: ScopedThreadRef;
   readonly icon: string;
   readonly title: string;
+  readonly detail: string | undefined;
   readonly stop: {
     readonly pending: boolean;
     readonly canOperate: boolean;
@@ -783,25 +802,26 @@ function BackgroundWorkLine(props: {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  const { stop } = props;
+  const { stop, detail } = props;
   return (
-    <GlassSurface
-      cornerRadius={22}
-      layout={{
+    <SurfaceFrame
+      tokens={theme.surfaceTokens.card}
+      cornerRadius={16}
+      contentLayout={{
         flexDirection: "row",
         alignItems: "center",
         gap: 8,
-        minHeight: 44,
-        paddingLeft: 14,
+        minHeight: 40,
+        paddingLeft: 12,
         paddingRight: 6,
       }}
     >
       {props.onClose ? (
         <Pressable
           onPress={props.onClose}
-          layout={{ width: 32, height: 32, justifyContent: "center", alignItems: "center" }}
+          layout={{ width: 28, height: 28, justifyContent: "center", alignItems: "center" }}
         >
-          <Icon name="xmark" size={11} color={theme.secondary} />
+          <Icon name="xmark" size={11} color={theme.iconMuted} />
         </Pressable>
       ) : null}
       <Pressable
@@ -809,35 +829,57 @@ function BackgroundWorkLine(props: {
           props.onClose?.();
           navigation.push("ThreadBackgroundWork", props.threadRef);
         }}
-        layout={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 8, minHeight: 44 }}
+        layout={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 8, minHeight: 40 }}
       >
-        <Icon name={props.icon} size={13} color={theme.foreground} />
-        <Text
-          fontSize={13}
-          fontWeight="medium"
-          color={theme.foreground}
-          numberOfLines={1}
-          iosRenderer="label"
-          layout={{ flex: 1 }}
+        <Icon name={props.icon} size={13} color={theme.iconMuted} />
+        <View
+          layout={{
+            flex: 1,
+            minWidth: 0,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 6,
+          }}
         >
-          {props.title}
-        </Text>
+          <Text
+            fontSize={12}
+            fontWeight="medium"
+            color={detail === undefined ? theme.muted : theme.secondary}
+            numberOfLines={1}
+            iosRenderer="label"
+            layout={{ flexShrink: detail === undefined ? 1 : 0 }}
+          >
+            {props.title}
+          </Text>
+          {detail === undefined ? null : (
+            <Text
+              fontSize={12}
+              color={theme.muted}
+              numberOfLines={1}
+              iosRenderer="label"
+              ellipsizeMode="tail"
+              layout={{ flex: 1, minWidth: 0 }}
+            >
+              {detail}
+            </Text>
+          )}
+        </View>
       </Pressable>
       {stop === null ? null : (
         <Pressable
           onPress={stop.onStop}
-          layout={{ height: 32, justifyContent: "center", paddingLeft: 12, paddingRight: 12 }}
+          layout={{ height: 28, justifyContent: "center", paddingLeft: 10, paddingRight: 10 }}
           style={{
-            background: theme.secondaryButton,
-            cornerRadius: 16,
+            background: theme.subtle,
+            cornerRadius: 14,
             opacity: !stop.canOperate || stop.pending ? 0.4 : 1,
           }}
         >
-          <Text fontSize={13} fontWeight="medium" color={theme.secondaryButtonForeground}>
+          <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
             {stop.pending ? m(msg("Stopping...")) : m(msg({ context: "verb, button" })`Stop`)}
           </Text>
         </Pressable>
       )}
-    </GlassSurface>
+    </SurfaceFrame>
   );
 }

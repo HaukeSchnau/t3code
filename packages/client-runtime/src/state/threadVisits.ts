@@ -47,6 +47,8 @@ interface VisitedShell {
 
 export interface ThreadVisitTrackerOptions {
   readonly threadOpens: ThreadOpenLedger;
+  /** Persist dispatched watermarks when a layout tab unmounts its visible thread. */
+  readonly dispatchedVisits?: Map<string, string>;
   readonly threadShellAtom: (ref: ScopedThreadRef) => Atom.Atom<VisitedShell | null>;
   readonly sessionGenerationAtom: (environmentId: EnvironmentId) => Atom.Atom<number>;
   readonly visit: AtomCommand<
@@ -67,6 +69,7 @@ export interface ThreadVisitTrackerOptions {
 }
 
 interface ThreadVisitTrackerHooks {
+  readonly dispatchedVisits?: Map<string, string> | undefined;
   readonly ref: ScopedThreadRef;
   readonly threadOpens: ThreadOpenLedger;
   readonly now: () => number;
@@ -99,7 +102,8 @@ function startThreadVisitTracker(hooks: ThreadVisitTrackerHooks) {
   // Dedupe per watermark: the shell updates again before the command's echo
   // lands. It also keeps a mark-unread on the open thread sticky, since the
   // rewind leaves updatedAt untouched.
-  let lastDispatchedUpdatedAt: string | null = null;
+  const key = threadKey(ref);
+  let lastDispatchedUpdatedAt: string | null = hooks.dispatchedVisits?.get(key) ?? null;
   let lastAcceptedUpdatedAt: string | null = null;
   let retryPending = false;
   let pendingOpenConfirmation: {
@@ -168,6 +172,8 @@ function startThreadVisitTracker(hooks: ThreadVisitTrackerHooks) {
         (shell.lastVisitedAt != null && Date.parse(shell.lastVisitedAt) >= visitedAtMs));
     const openedAtBefore = shell.opens?.openedAt ?? null;
     lastDispatchedUpdatedAt = visitedAt;
+    hooks.dispatchedVisits?.clear();
+    hooks.dispatchedVisits?.set(key, visitedAt);
     lastDispatchAt = hooks.now();
     lastDispatchGeneration = hooks.sessionGeneration();
     hooks.send(
@@ -272,19 +278,23 @@ function startThreadVisitTracker(hooks: ThreadVisitTrackerHooks) {
     // the shell arrives, so it still counts toward search ranking.
     if (openPending) {
       openPending = false;
-      pendingOpenConfirmation = null;
-      const acceptedWatermark =
-        lastAcceptedUpdatedAt !== null && Date.parse(lastAcceptedUpdatedAt) >= updatedAtMs
-          ? lastAcceptedUpdatedAt
-          : null;
-      // Retry an open without replaying an accepted watermark over a subsequent mark-unread.
-      dispatch(
-        shell,
-        acceptedWatermark ?? visitedAt,
-        true,
-        acceptedWatermark !== null && shell.lastVisitedAt != null ? shell.lastVisitedAt : visitedAt,
-      );
-      return;
+      if (retryPending || lastDispatchedUpdatedAt !== visitedAt) {
+        pendingOpenConfirmation = null;
+        const acceptedWatermark =
+          lastAcceptedUpdatedAt !== null && Date.parse(lastAcceptedUpdatedAt) >= updatedAtMs
+            ? lastAcceptedUpdatedAt
+            : null;
+        // Retry an open without replaying an accepted watermark over a subsequent mark-unread.
+        dispatch(
+          shell,
+          acceptedWatermark ?? visitedAt,
+          true,
+          acceptedWatermark !== null && shell.lastVisitedAt != null
+            ? shell.lastVisitedAt
+            : visitedAt,
+        );
+        return;
+      }
     }
     const lastVisitedAtMs = shell.lastVisitedAt ? Date.parse(shell.lastVisitedAt) : NaN;
     if (!Number.isNaN(lastVisitedAtMs) && lastVisitedAtMs >= updatedAtMs) {
@@ -354,6 +364,7 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
       const tracker = startThreadVisitTracker({
         ref,
         threadOpens: options.threadOpens,
+        dispatchedVisits: options.dispatchedVisits,
         // Atom subscriptions run outside an Effect runtime, so this form keeps the host clock.
         // oxlint-disable-next-line effecttsgo/global-date -- Atom subscriptions run outside an Effect runtime
         now: () => Date.now(),

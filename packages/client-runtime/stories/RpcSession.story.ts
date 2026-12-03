@@ -566,7 +566,10 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
             expect(live[1].payload.settings).toEqual(nextSettings);
           }
           if (live[2]?.type === "keybindingsUpdated") {
-            expect(live[2].payload.keybindings).toHaveLength(DEFAULT_RESOLVED_KEYBINDINGS.length);
+            expect(live[2].payload.keybindings).toHaveLength(
+              DEFAULT_RESOLVED_KEYBINDINGS.filter((rule) => rule.command !== "terminal.toggle")
+                .length + overrideRule.length,
+            );
             expect(
               live[2].payload.keybindings.filter((r) => r.command === "terminal.toggle"),
             ).toEqual(overrideRule);

@@ -25,6 +25,7 @@ export interface PullRequestListPreferences {
   readonly state: PullRequestListState;
   readonly environmentId?: EnvironmentId | undefined;
   readonly projectId?: ProjectId | undefined;
+  readonly projectEnvironmentId?: EnvironmentId;
   readonly host?: string | undefined;
   readonly q?: string | undefined;
   readonly draft?: "only" | "hide" | undefined;
@@ -55,6 +56,7 @@ export const PullRequestListPreferencesSchema = Schema.Struct({
   state: PullRequestListState,
   environmentId: Schema.optional(EnvironmentId),
   projectId: Schema.optional(ProjectId),
+  projectEnvironmentId: Schema.optional(EnvironmentId),
   host: Schema.optional(BoundedPreference),
   q: Schema.optional(BoundedPreference),
   draft: PullRequestListFilters.fields.draft,
@@ -85,6 +87,7 @@ export function pullRequestListPreferences(
     state: search.state,
     ...(search.environmentId ? { environmentId: search.environmentId } : {}),
     ...(search.projectId ? { projectId: search.projectId } : {}),
+    ...(search.projectEnvironmentId ? { projectEnvironmentId: search.projectEnvironmentId } : {}),
     ...(search.host ? { host: boundPullRequestFilterText(search.host) } : {}),
     ...(search.q ? { q: boundPullRequestFilterText(search.q) } : {}),
     ...(search.draft ? { draft: search.draft } : {}),

@@ -35,10 +35,16 @@ export const ptBR: Messages = {
     heroSource: "Roube nosso código",
     appOfTheYear: "App do ano",
     sourceLink: "Roube nosso código (legalmente)",
+    alsoOnPhone: "Também no seu celular:",
     screenshotAlt:
-      "T3 Code executando subagentes do Claude, Codex, Muse e Gemini em uma mesma thread",
+      "T3 Code com a lista de threads ao lado de uma thread do Claude aberta, cujo cartão de detalhes encaixado mostra a branch, as alterações, o pull request vinculado com os checks aprovados, os limites de uso, o contexto, uma automação e um fork",
     endorsementsTitle: "Tolerado por mais de {users} devs",
+    endorsementsSub: "Alguns até tuitaram sobre isso.",
+    endorsementsLabel: "Depoimentos de desenvolvedores",
+    readPost: "Ler o post de {handle} no X",
     harnessTitle: ["Traga sua própria", "assinatura."],
+    harnessBody:
+      "O T3 Code não revende tokens. Conecte Claude Code, Codex, Antigravity, OpenCode, Grok Build ou Muse Code com as credenciais que você já tem. Nós orquestramos, você mantém seu plano.",
     googleSignIn: "Login com Google",
     browserSignIn: "Login no navegador",
     phoneAlt: "T3 Code em um celular com threads de agentes de três máquinas",
@@ -61,6 +67,27 @@ export const ptBR: Messages = {
       done: "Já dá para testar.",
     },
     relayDone: "Pronto",
+    harnessPoints: [
+      "Sem revenda de chaves. Sem limite de cota.",
+      "Troque de modelo no meio da thread.",
+      "Novos agentes toda semana.",
+    ],
+    gitVisualLabel:
+      "Ilustração do fluxo de Git no T3 Code: revisar um diff, fazer commit e push das alterações e abrir um pull request.",
+    prReady: "Pronto",
+    prCommits: "3 commits",
+    viewDiff: "Ver diff",
+    openPullRequest: "Abrir pull request",
+    commitPush: "Commit e push",
+    gitTitle: "Um botão para fazer commit, push e abrir um PR.",
+    gitBody:
+      "Cada thread de agente escreve no seu próprio branch. Quando estiver bom, um botão abre o PR no GitHub com título, descrição e changelog gerados. Sem malabarismo no terminal.",
+    gitPoints: [
+      "Títulos e descrições de PR gerados automaticamente",
+      "Revisão do diff inline antes do push",
+      "PRs em rascunho, stacks de PRs e atualização de PRs",
+      "Funciona com a sua autenticação atual do GitHub",
+    ],
     openTitle: "Se não gostar de algo, faça um fork.",
     openLead: "Cada linha é open source.",
     openPoints: [
@@ -71,7 +98,13 @@ export const ptBR: Messages = {
         rest: "Hospede por conta própria ou lance com o seu próprio nome.",
       },
     ],
+    stars: "{stars} estrelas",
+    forkOnGithub: "Fazer fork no GitHub",
+    browseSource: "Ver o código",
     ctaTitle: ["Seus agentes merecem", "mais do que um terminal."],
+    ctaSub:
+      "O T3 Code é gratuito, open source e rápido. Instale, conecte o provedor que você já paga para usar e coloque seus agentes para trabalhar.",
+    otherPlatforms: "Outras plataformas",
   },
   download: {
     title: "Baixe o T3 Code para macOS, Windows e Linux | T3 Code",
@@ -82,10 +115,13 @@ export const ptBR: Messages = {
     channelLabel: "Canal de versões",
     stable: "Estável",
     nightly: "Nightly",
+    stableTagline: "Cada versão já rodou antes no Nightly.",
+    nightlyTagline: "As novidades assim que chegam, antes do Estável. Pode ter arestas a aparar.",
     intelNote: "Tem um Mac com Intel? {link}.",
     intelLink: "Baixe a versão x64",
     linuxNote:
       "Para atualizar pelo aplicativo, instale o pacote .deb ou execute o AppImage diretamente. Cópias extraídas não podem se atualizar sozinhas.",
+    exeArmNote: "Usa ARM? Baixe o {exe} para arm64.",
     mobile: "Mobile",
     iphoneIpad: "iPhone e iPad",
     terminal: "Terminal",

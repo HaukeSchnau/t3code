@@ -20,6 +20,12 @@ import { getTerminalFocusOwner, type TerminalFocusOwner } from "../../lib/termin
 import type { ComposerHandleRef } from "../../composerHandleContext";
 import { isRightPanelShortcutBlockedByContextMenu } from "../../shortcuts/rightPanelShortcuts";
 import type { BranchToolbarHandle } from "../BranchToolbar";
+import {
+  useLayoutPaneFocusedRef,
+  useLayoutPaneOwnsThreadRef,
+  RELATED_CHAT_COMMANDS,
+} from "../../layout/layoutPaneContext";
+import { isModalDialogOpen } from "../../lib/modalDialog";
 import { setThreadFindSelection } from "./threadFindStore";
 import { isInsideComposerFloatingLayer } from "./composerEventScope";
 import {
@@ -42,7 +48,15 @@ export type ChatShortcutCommands = Partial<Record<KeybindingCommand, ChatShortcu
 const SIDE_CHAT_PANE_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
   "rightPanel.toggle",
   "rightPanel.close",
-  "rightPanel.toggleMaximized",
+  "thread.copyReference",
+]);
+
+const PANEL_TOGGLE_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
+  "rightPanel.toggle",
+  "threadPanel.toggle",
+  "diff.toggle",
+  "pullRequests.toggle",
+  "terminal.toggle",
 ]);
 /** A side chat's own commands, run from anywhere in its pane. */
 const SIDE_CHAT_OWN_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
@@ -152,6 +166,8 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
   const embedded = input.embedded === true;
   const view = useOwnerWindow();
   const composerElement = embedded ? (input.composerElement ?? null) : null;
+  const paneFocusedRef = useLayoutPaneFocusedRef();
+  const paneOwnsThreadRef = useLayoutPaneOwnsThreadRef();
   // Resolve the binding during capture, but let inner Escape handlers dismiss first.
   const pendingStops = useRef(new WeakSet<KeyboardEvent>());
   const deferEscapeStop = (event: KeyboardEvent, owner: Document) => {
@@ -206,23 +222,30 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     return true;
   };
   const handleShortcut = useEffectEvent((event: KeyboardEvent) => {
+    if (!paneOwnsThreadRef.current) return;
     if (isElementOfAnyWindow(event.target) && event.target.closest("[data-keybinding-capture]")) {
       return;
     }
+    const focused = paneFocusedRef.current;
     const doc = eventDocument(event);
     const { keybindings } = input;
-    if (preventRepeatedTerminalCloseShortcut(event, keybindings)) {
+    if (focused && preventRepeatedTerminalCloseShortcut(event, keybindings)) {
       event.stopPropagation();
       return;
     }
     if (input.threadFindActive && event.key === "Escape") return;
-    if (isTerminalCloseConfirmPending(view) && preventTerminalCloseShortcut(event, keybindings)) {
+    if (
+      focused &&
+      isTerminalCloseConfirmPending(view) &&
+      preventTerminalCloseShortcut(event, keybindings)
+    ) {
       event.stopPropagation();
       return;
     }
-    if (!input.enabled || isCommandPaletteOpen(view)) return;
-    const inSideChatPane = sideChatOwnerFor(event.target) !== null;
-    if (!inSideChatPane && handleFindShortcut(event)) return;
+    if (!input.enabled || isCommandPaletteOpen(view) || isModalDialogOpen(doc)) return;
+    const sideChatPane = sideChatOwnerFor(event.target);
+    const inSideChatPane = sideChatPane !== null;
+    if (focused && !inSideChatPane && handleFindShortcut(event)) return;
     const terminalFocusOwner = getTerminalFocusOwner(doc);
     if (event.defaultPrevented && terminalFocusOwner === null) return;
     let cachedShortcutContext: ReturnType<ChatShortcutsInput["getShortcutContext"]> | undefined;
@@ -233,12 +256,10 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       return cachedShortcutContext;
     };
 
-    if (!inSideChatPane && shouldTypeToFocusComposer(event)) {
+    if (focused && !inSideChatPane && shouldTypeToFocusComposer(event)) {
       const shortcutContext = getShortcutContext();
       const claimsCiteSelection =
-        (event.view?.document ?? document).querySelector(
-          '[data-assistant-cite-action="enabled"]',
-        ) !== null &&
+        shortcutContext.assistantSelection &&
         resolveShortcutCommand(event, keybindings, { context: shortcutContext }) ===
           "chat.citeSelection";
       if (
@@ -263,9 +284,21 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
             input.fallback(candidate) !== undefined,
       readContext: getShortcutContext,
     });
-    if (!command || (inSideChatPane && !SIDE_CHAT_PANE_COMMANDS.has(command))) return;
+    if (
+      !command ||
+      (!focused && !RELATED_CHAT_COMMANDS.has(command)) ||
+      (inSideChatPane && !SIDE_CHAT_PANE_COMMANDS.has(command)) ||
+      // A side chat with its own shortcuts copies its own thread.
+      (sideChatPane !== null &&
+        SIDE_CHAT_OWN_COMMANDS.has(command) &&
+        embeddedPanes.has(sideChatPane))
+    )
+      return;
     if (isRightPanelShortcutBlockedByContextMenu(command)) return;
     const isBlockedByOpenLayer =
+      command === "tab.close" ||
+      command === "tab.new" ||
+      command === "rightPanel.new" ||
       command === "rightPanel.close" ||
       command === "rightPanel.toggle" ||
       command === "rightPanel.toggleMaximized" ||
@@ -278,18 +311,22 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       input.fallback(command);
     if (!run) return;
     if (!inSideChatPane) popupOwners.delete(doc);
-    const handled = run({ event, terminalFocusOwner });
-    if (
-      handled === false &&
-      (terminalFocusOwner === null ||
-        (command !== "terminal.previous" && command !== "terminal.next"))
-    )
-      return;
+    const held = event.repeat && PANEL_TOGGLE_COMMANDS.has(command);
+    if (!held) {
+      const handled = run({ event, terminalFocusOwner });
+      if (
+        handled === false &&
+        (terminalFocusOwner === null ||
+          (command !== "terminal.previous" && command !== "terminal.next"))
+      )
+        return;
+    }
     event.preventDefault();
     event.stopPropagation();
   });
   const handleEscape = useEffectEvent((event: KeyboardEvent) => {
     if (
+      !paneOwnsThreadRef.current ||
       event.key !== "Escape" ||
       (!embedded && !input.enabled) ||
       event.defaultPrevented ||

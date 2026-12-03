@@ -17,6 +17,13 @@ export interface GhosttyHost {
     press: { readonly pointerId: number; readonly pointerType: string },
     move: PointerEvent,
   ) => boolean;
+  /** Whether a scroller around the terminal takes this wheel event, so the grid leaves it alone. */
+  readonly yieldsWheel: (event: WheelEvent) => boolean;
+  /** Announces a canvas that scrolls by itself; `canScroll` tells whether it still moves `deltaY`'s way. */
+  readonly registerWheelScroller: (
+    canvas: HTMLCanvasElement,
+    canScroll: (deltaY: number) => boolean,
+  ) => () => void;
 }
 
 export const defaultGhosttyHost: GhosttyHost = {
@@ -31,6 +38,8 @@ export const defaultGhosttyHost: GhosttyHost = {
   selectionMultiClickIntervalMs: 500,
   primaryPasteEnabled: () => true,
   isPressMove: (press, move) => move.pointerId === press.pointerId,
+  yieldsWheel: () => false,
+  registerWheelScroller: () => () => {},
 };
 
 export const resolveGhosttyHost = (overrides: Partial<GhosttyHost> | undefined): GhosttyHost =>

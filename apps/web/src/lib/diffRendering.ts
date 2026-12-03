@@ -640,3 +640,18 @@ export function buildFileDiffEntries(files: ReadonlyArray<FileDiffMetadata>) {
     return occurrence === 0 ? entry : { ...entry, fileKey: `${entry.fileKey}\u0000${occurrence}` };
   });
 }
+
+export function getDiffCollapseIconClassName(fileDiff: FileDiffMetadata): string {
+  switch (fileDiff.type) {
+    case "new":
+      return "text-diff-addition-foreground";
+    case "deleted":
+      return "text-diff-deletion-foreground";
+    case "change":
+    case "rename-pure":
+    case "rename-changed":
+      return "text-diff-modified";
+    default:
+      return "text-muted-foreground/80";
+  }
+}

@@ -1587,7 +1587,7 @@ interface ActiveCodexTurnContext extends CodexSteerState {
   readonly subagent: CodexSubagentThreadContext | null;
   readonly startedAt: DateTime.Utc;
   latestContextUsage?: ReturnType<typeof codexProviderTurnTokenUsage>;
-  readonly compactionStartUsage: Map<string, { readonly usedTokens: number } | null>;
+  readonly runningCompactionItemIds: Set<string>;
   readonly runningWebSearchItems: Map<string, CodexWebSearchItem>;
   readonly runningFileChangeItems: Map<
     string,
@@ -2820,6 +2820,18 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         // By server name: the shared app-server signs a server in for every thread at once.
         const mcpSignIns = new Map<string, CodexMcpSignIn>();
         const turnTokenUsageByThread = new Map<string, CodexTurnTokenUsageState>();
+        const contextUsageByThread = new Map<
+          string,
+          {
+            tokens: number | undefined;
+            compaction?: {
+              nativeItemId: string;
+              nativeTurnId: string;
+              before?: number;
+              after?: number;
+            };
+          }
+        >();
         const usageStateForThread = (nativeThreadId: string) => {
           let state = turnTokenUsageByThread.get(nativeThreadId);
           if (!state) {
@@ -3409,7 +3421,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             fileChangeKindsByItem: new Map(),
             messagePhases: new Map(),
             asyncMessageIds: new Set(),
-            compactionStartUsage: new Map(),
+            runningCompactionItemIds: new Set(),
             runningWebSearchItems: new Map(),
             runningFileChangeItems: new Map(),
           };
@@ -4213,7 +4225,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               fileChangeKindsByItem: new Map(),
               messagePhases: new Map(),
               asyncMessageIds: new Set(),
-              compactionStartUsage: new Map(),
+              runningCompactionItemIds: new Set(),
               runningWebSearchItems: new Map(),
               runningFileChangeItems: new Map(),
             };
@@ -6256,6 +6268,28 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
 
         yield* client.handleServerNotification("thread/tokenUsage/updated", (payload) =>
           Effect.gen(function* () {
+            const last = payload.tokenUsage.last;
+            const usage = contextUsageByThread.get(payload.threadId) ?? { tokens: undefined };
+            usage.tokens =
+              Number.isSafeInteger(last.totalTokens) && last.totalTokens >= 0
+                ? last.totalTokens
+                : undefined;
+            // Codex resets `last` to context size with zero usage breakdown
+            // after compaction. The preceding summarization request is billable
+            // usage, not the reduced context, so never use it as the after count.
+            if (
+              usage.compaction &&
+              usage.tokens !== undefined &&
+              usage.compaction.nativeTurnId === payload.turnId &&
+              last.inputTokens === 0 &&
+              last.cachedInputTokens === 0 &&
+              (last.cacheWriteInputTokens ?? 0) === 0 &&
+              last.outputTokens === 0 &&
+              last.reasoningOutputTokens === 0
+            ) {
+              usage.compaction.after = usage.tokens;
+            }
+            contextUsageByThread.set(payload.threadId, usage);
             accumulateCodexTurnTokenUsage(
               usageStateForThread(payload.threadId),
               payload.turnId,
@@ -6606,22 +6640,31 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           status: "running" | "completed" | "failed" | "interrupted" | "cancelled",
           updatedAt: DateTime.Utc,
         ) {
+          const nativeThreadId = context.providerThread.nativeThreadRef?.nativeId;
+          if (nativeThreadId && status === "running") {
+            const tokens = contextUsageByThread.get(nativeThreadId)?.tokens;
+            contextUsageByThread.set(nativeThreadId, {
+              tokens,
+              compaction: {
+                nativeItemId,
+                nativeTurnId: context.nativeTurnId,
+                ...(tokens === undefined ? {} : { before: tokens }),
+              },
+            });
+          }
+          const usage = nativeThreadId ? contextUsageByThread.get(nativeThreadId) : undefined;
+          const compaction =
+            usage?.compaction?.nativeItemId === nativeItemId ? usage.compaction : undefined;
+          if (status !== "running" && compaction && usage) {
+            delete usage.compaction;
+          }
+          if (status === "running") context.runningCompactionItemIds.add(nativeItemId);
+          else context.runningCompactionItemIds.delete(nativeItemId);
           const { ordinal, startedAt } = yield* resolveItemPosition(
             context,
             nativeItemId,
             updatedAt,
           );
-          // Codex reports the compacted size in a usage update just before item/completed.
-          const before = context.compactionStartUsage.get(nativeItemId);
-          const latest = context.latestContextUsage;
-          if (status === "running") {
-            context.compactionStartUsage.set(
-              nativeItemId,
-              latest ?? context.providerThread.contextUsage ?? null,
-            );
-          } else {
-            context.compactionStartUsage.delete(nativeItemId);
-          }
           yield* emitProviderEvent({
             type: "turn_item.updated",
             driver: CODEX_PROVIDER,
@@ -6641,9 +6684,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               type: "compaction",
               driver: CODEX_PROVIDER,
               status,
-              ...(status === "completed" && before && latest && latest !== before
-                ? { beforeTokenCount: before.usedTokens, afterTokenCount: latest.usedTokens }
-                : {}),
               title:
                 status === "running"
                   ? "Compacting context"
@@ -6652,6 +6692,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     : status === "failed"
                       ? "Context compaction failed"
                       : "Context compaction stopped",
+              ...(compaction?.before === undefined ? {} : { beforeTokenCount: compaction.before }),
+              ...(status === "completed" && compaction?.after !== undefined
+                ? { afterTokenCount: compaction.after }
+                : {}),
               startedAt,
               completedAt: status === "running" ? null : updatedAt,
               updatedAt,
@@ -8426,7 +8470,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 if (part.turnId === input.nativeTurnId) reasoningParts.delete(key);
               }
               // Failed compaction can end the turn without item/completed.
-              for (const nativeItemId of input.context.compactionStartUsage.keys()) {
+              for (const nativeItemId of input.context.runningCompactionItemIds) {
                 yield* emitCompactionItem(
                   input.context,
                   nativeItemId,
@@ -9027,7 +9071,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             fileChangeKindsByItem: new Map(),
             messagePhases: new Map(),
             asyncMessageIds: new Set(),
-            compactionStartUsage: new Map(),
+            runningCompactionItemIds: new Set(),
             runningWebSearchItems: new Map(),
             runningFileChangeItems: new Map(),
           };

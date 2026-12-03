@@ -5,6 +5,7 @@ import { isMonospaceFamily } from "../../appearanceFonts";
 import { SELECTION_MULTI_CLICK_INTERVAL_MS } from "../../lib/selectionActions";
 import { observeResize } from "../../lib/observeResize";
 import { isPressMove } from "../../lib/pressPointer";
+import { setWheelScroller, sidewaysWheelDelta } from "../../motion/gesture";
 
 type TerminalLabels = ReturnType<GhosttyHost["labels"]>;
 
@@ -28,7 +29,7 @@ function subscribeLabels(listener: () => void): () => void {
   return onLocaleChange(() => void refresh());
 }
 
-/** The web app's translations, resize batching and font probe, for every surface it creates. */
+/** The web app's translations, resize batching, font probe and workspace swipes, for every surface it creates. */
 export const webGhosttyHost: GhosttyHost = {
   observeResize: (element, callback) => observeResize(element, () => callback()),
   isMonospaceFamily,
@@ -38,4 +39,9 @@ export const webGhosttyHost: GhosttyHost = {
   selectionMultiClickIntervalMs: SELECTION_MULTI_CLICK_INTERVAL_MS,
   primaryPasteEnabled: () => window.desktopBridge?.getPrimaryPasteEnabled?.() !== false,
   isPressMove,
+  yieldsWheel: (event) => sidewaysWheelDelta(event) !== 0,
+  registerWheelScroller: (canvas, canScroll) => {
+    setWheelScroller(canvas, canScroll);
+    return () => setWheelScroller(canvas, null);
+  },
 };

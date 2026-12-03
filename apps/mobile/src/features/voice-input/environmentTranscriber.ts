@@ -48,12 +48,13 @@ export function createEnvironmentTranscriber(input: {
           const m4a = uri.endsWith(".m4a") ? input.readM4a : undefined;
           const decoded = await (m4a ?? input.decode)(uri);
           check(signal);
-          if (!decoded.length || (!m4a && decoded.length % 2)) {
+          if (m4a ? !decoded.length : decoded.length % 2) {
             throw new VoiceTranscriptionError({
               code: "transcription-failed",
               ...translatableMessage(msg("This recording couldn’t be read. Try recording again.")),
             });
           }
+          if (!m4a && !decoded.some((byte) => byte !== 0)) return "";
           const text = await input.upload(m4a ? { m4a: decoded } : { s16le: decoded }, signal);
           check(signal);
           return text;

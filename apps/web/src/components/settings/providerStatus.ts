@@ -8,23 +8,25 @@ import { mSource, msg } from "gt-react";
 import type { MessageResolver } from "../../i18n/messages";
 import { welcomeAgentState } from "../../onboarding/welcomePage.logic";
 
+import type { StatusDotTone } from "../ui/status-dot";
+
 export const PROVIDER_STATUS_STYLES = {
   disabled: {
-    dot: "bg-muted-foreground/50",
+    dot: "neutral",
   },
   error: {
-    dot: "bg-destructive",
+    dot: "danger",
   },
   neutral: {
-    dot: "bg-muted-foreground",
+    dot: "neutral",
   },
   ready: {
-    dot: "bg-success",
+    dot: "success",
   },
   warning: {
-    dot: "bg-warning",
+    dot: "warning",
   },
-} as const;
+} as const satisfies Record<string, { dot: StatusDotTone }>;
 
 export type ProviderStatusKey = keyof typeof PROVIDER_STATUS_STYLES;
 
@@ -92,15 +94,14 @@ export function getProviderSummary(
   if (provider.auth.status === "unauthenticated") {
     const authLabel = providerAuthLabel(provider.auth, resolve);
     return {
-      headline: authLabel
-        ? resolve(msg`Not authenticated · ${{ method: authLabel }}`)
-        : resolve(msg("Not authenticated")),
+      headline: resolve(msg("Not authenticated")),
+      authLabel,
       detail: provider.message ?? null,
     };
   }
   if (isAntigravitySignInUnchecked(provider)) {
     return {
-      headline: resolve(msg("Installed · Sign-in not checked")),
+      headline: resolve(msg("Sign-in not checked")),
       detail: provider.message ?? null,
     };
   }
@@ -121,9 +122,8 @@ export function getProviderSummary(
   if (provider.auth.status === "authenticated") {
     const authLabel = providerAuthLabel(provider.auth, resolve);
     return {
-      headline: authLabel
-        ? resolve(msg`Authenticated · ${{ method: authLabel }}`)
-        : resolve(msg("Authenticated")),
+      headline: resolve(msg("Authenticated")),
+      authLabel,
       detail: provider.message ?? null,
     };
   }

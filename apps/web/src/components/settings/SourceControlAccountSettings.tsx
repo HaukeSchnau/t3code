@@ -11,7 +11,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { sourceControlEnvironment } from "../../state/sourceControl";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { Button } from "../ui/button";
+import { Button, InlineButton } from "../ui/button";
 import { Menu, MenuGroup, MenuGroupLabel, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
@@ -47,9 +47,9 @@ function RedactedLogin(props: {
 }) {
   const gt = useGT();
   const content = props.revealed ? (
-    <span className="min-w-0 truncate font-mono text-2xs">{props.account}</span>
+    <span className="min-w-0 truncate font-mono text-caption">{props.account}</span>
   ) : (
-    <span className="min-w-0 truncate font-mono text-2xs">
+    <span className="min-w-0 truncate font-mono text-caption">
       <span className="select-none blur-xs" aria-hidden>
         {redactedPlaceholder(props.account)}
       </span>
@@ -57,9 +57,9 @@ function RedactedLogin(props: {
     </span>
   );
   return props.onToggle ? (
-    <button
-      type="button"
-      className="min-w-0 cursor-pointer rounded-sm text-left outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+    <InlineButton
+      tone="ghost"
+      className="min-w-0 [--inline-button-text-align:left]"
       aria-label={
         props.revealed
           ? gt`Toggle source control account visibility: ${{ account: props.account }}`
@@ -69,7 +69,7 @@ function RedactedLogin(props: {
       onClick={props.onToggle}
     >
       {content}
-    </button>
+    </InlineButton>
   ) : (
     content
   );
@@ -96,7 +96,7 @@ function HostAccountSelect(props: {
           props.onChange(value === ACTIVE_ACCOUNT ? null : value);
         }}
       >
-        <SelectTrigger size="sm" aria-label={props.ariaLabel}>
+        <SelectTrigger variant="well" size="sm" aria-label={props.ariaLabel}>
           <SelectValue>
             {(value: string) =>
               value === ACTIVE_ACCOUNT ? (
@@ -160,16 +160,16 @@ function AccountOverrideRow(props: {
     <div className="flex items-center gap-3 px-3 py-2">
       <Icon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
       <div className="min-w-0 flex-1">
-        <p className="truncate text-xs text-foreground">{props.name}</p>
+        <p className="truncate text-meta text-foreground">{props.name}</p>
         {stale ? (
-          <p className="text-2xs text-warning">
+          <p className="text-caption text-warning">
             <T>
               This login is no longer signed in, so <Var>{props.name}</Var> uses the default
               account.
             </T>
           </p>
         ) : props.kind === "owner" ? (
-          <p className="text-2xs text-muted-foreground">
+          <p className="text-caption text-muted-foreground">
             <T>All of this owner&apos;s repositories</T>
           </p>
         ) : null}
@@ -206,7 +206,7 @@ function AddAccountOverrideMenu(props: {
     <Menu>
       <MenuTrigger
         render={
-          <Button type="button" size="xs" variant="outline" disabled={props.disabled || empty} />
+          <Button type="button" size="xs" variant="secondary" disabled={props.disabled || empty} />
         }
       >
         <PlusIcon />
@@ -295,10 +295,10 @@ export function SourceControlAccountSettings({
 
   if (groups.length === 0) {
     return (
-      <p className="text-xs text-muted-foreground">
+      <p className="text-meta text-muted-foreground">
         <T>
           Sign in with{" "}
-          <code className="rounded bg-muted px-1 py-px text-2xs">
+          <code className="rounded bg-muted px-1 py-px text-caption">
             <Var>{credentials.loginCommand}</Var>
           </code>{" "}
           on the server host, then rescan to choose accounts here.
@@ -310,10 +310,10 @@ export function SourceControlAccountSettings({
   return (
     <div className="grid gap-4">
       <div className="flex items-center justify-between gap-3">
-        <p className="max-w-2xl text-xs leading-relaxed text-muted-foreground">
+        <p className="max-w-2xl text-meta leading-relaxed text-muted-foreground">
           <T>
             Choose which{" "}
-            <code className="rounded bg-muted px-1 py-px text-2xs">
+            <code className="rounded bg-muted px-1 py-px text-caption">
               <Var>{cliName}</Var>
             </code>{" "}
             login each <Var>{label}</Var> host uses, or turn a host off.
@@ -346,9 +346,9 @@ export function SourceControlAccountSettings({
           <div key={group.host} className="grid gap-2">
             <div className="flex items-center justify-between gap-3">
               <div className="min-w-0 space-y-0.5">
-                <span className="text-xs font-medium text-foreground">{group.host}</span>
+                <span className="text-meta text-foreground">{group.host}</span>
                 {group.selectable.length === 1 && group.selectable[0] !== undefined ? (
-                  <p className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
+                  <p className="flex min-w-0 items-center gap-1 text-meta text-muted-foreground">
                     <span>
                       <T>Signed in as</T>
                     </span>
@@ -369,7 +369,7 @@ export function SourceControlAccountSettings({
             </div>
             {group.selectable.length > 1 ? (
               <div className="flex items-center justify-between gap-3">
-                <span className="text-xs text-muted-foreground">
+                <span className="text-meta text-muted-foreground">
                   {credentials.accountRules ? <T>Default account</T> : <T>Account</T>}
                 </span>
                 <div className="w-64 max-w-full">
@@ -384,6 +384,7 @@ export function SourceControlAccountSettings({
                     }}
                   >
                     <SelectTrigger
+                      variant="well"
                       size="sm"
                       aria-label={gt`${{ label }} account for ${{ host: group.host }}`}
                     >
@@ -443,7 +444,7 @@ export function SourceControlAccountSettings({
             ) : null}
             {stalePin ? (
               <div className="flex items-center justify-between gap-3">
-                <p className="text-xs text-warning">
+                <p className="text-meta text-warning">
                   <T>
                     The chosen login is no longer signed in, so the active <Var>{cliName}</Var>{" "}
                     login is used.
@@ -451,7 +452,7 @@ export function SourceControlAccountSettings({
                 </p>
                 <Button
                   size="xs"
-                  variant="outline"
+                  variant="secondary"
                   disabled={saving}
                   onClick={() => void save(group.host, { account: null })}
                 >
@@ -462,7 +463,7 @@ export function SourceControlAccountSettings({
             {group.broken.map((entry) => (
               <p
                 key={entry.account}
-                className="flex min-w-0 flex-wrap items-center gap-1 text-xs text-muted-foreground/70"
+                className="flex min-w-0 flex-wrap items-center gap-1 text-meta text-muted-foreground/70"
               >
                 {entry.error ? (
                   <T>
@@ -492,7 +493,7 @@ export function SourceControlAccountSettings({
             {showOverrides ? (
               <div className="grid gap-2">
                 <div className="flex items-center justify-between gap-3">
-                  <span className="text-xs text-muted-foreground">
+                  <span className="text-meta text-muted-foreground">
                     <T>Overrides</T>
                   </span>
                   <AddAccountOverrideMenu
@@ -514,7 +515,7 @@ export function SourceControlAccountSettings({
                   />
                 </div>
                 {overrides.length > 0 ? (
-                  <div className="divide-y divide-border/50 rounded-lg border border-border/60">
+                  <div className="divide-y divide-divider rounded-card surface-card">
                     {overrides.map((override) => (
                       <AccountOverrideRow
                         key={`${override.kind}:${override.name}`}
@@ -547,7 +548,7 @@ export function SourceControlAccountSettings({
                     ))}
                   </div>
                 ) : (
-                  <p className="text-xs text-muted-foreground">
+                  <p className="text-meta text-muted-foreground">
                     <T>
                       Every repository uses the default account. Add an override to use another
                       login for one owner or repository.
@@ -557,7 +558,7 @@ export function SourceControlAccountSettings({
               </div>
             ) : null}
             {group.environmentVariable ? (
-              <p className="text-xs text-warning">
+              <p className="text-meta text-warning">
                 <T>
                   <Var>{group.environmentVariable}</Var> is set on the server, so it overrides the
                   account chosen here until it is unset.
@@ -655,7 +656,7 @@ export function ProjectSourceControlAccountRow({
       {stale ? (
         <Button
           size="xs"
-          variant="outline"
+          variant="secondary"
           disabled={saving || !writable}
           onClick={() => void save(null)}
         >
@@ -683,7 +684,8 @@ export function ProjectSourceControlAccountRow({
       id={`project-source-control-account-${environmentId}-${projectId}`}
       title={
         environmentLabel
-          ? gt`${{ label }} account · ${{ environment: environmentLabel }}`
+          ? // oxlint-disable-next-line t3code/no-dot-separated-text -- Main's translated row title.
+            gt`${{ label }} account · ${{ environment: environmentLabel }}`
           : gt`${{ label }} account`
       }
       description={

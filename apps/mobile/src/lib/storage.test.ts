@@ -175,6 +175,20 @@ describe("mobile connection storage", () => {
       }).pipe(Effect.provide(PreferencesLayer)),
   );
 
+  it.effect("persists a surface style and ignores an unknown style when loading", () =>
+    Effect.gen(function* () {
+      mocks.setPreferencesJson(JSON.stringify({ surfaceStyle: "unknown", baseFontSize: 17 }), 1);
+      expect(yield* loadPreferences).toEqual({ baseFontSize: 17 });
+      yield* savePreferencesPatch({ surfaceStyle: "aqua-blue" });
+      yield* savePreferencesPatch({ baseFontSize: 19 });
+      expect(yield* loadPreferences).toEqual({ surfaceStyle: "aqua-blue", baseFontSize: 19 });
+      expect(JSON.parse(mocks.getPreferencesJson() ?? "")).toEqual({
+        surfaceStyle: "aqua-blue",
+        baseFontSize: 19,
+      });
+    }).pipe(Effect.provide(PreferencesLayer)),
+  );
+
   it.effect("persists tab order locally and retains it when another preference changes", () =>
     Effect.gen(function* () {
       const navigationTabOrder = ["usage", "threads", "pullRequests"];

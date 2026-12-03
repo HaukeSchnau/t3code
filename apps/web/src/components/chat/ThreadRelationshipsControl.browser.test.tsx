@@ -95,6 +95,7 @@ vi.mock(import("../../state/environments"), () => ({
   useEnvironmentConnected: ((id: EnvironmentId | null) =>
     id !== null && id === state.connectedEnvironment) as never,
   useEnvironmentProvidersIgnoringCheckedAt: () => state.providers,
+  useEnvironmentMachines: (() => new Map()) as never,
 }));
 vi.mock(import("../../state/peerLinks"), () => ({
   peerLinkEnvironment: { readThread: {} } as never,
@@ -139,6 +140,7 @@ function setup() {
     thread: {
       id: threadId,
       title: "Fork",
+      modelSelection: makeThreadProjectionFixture().thread.modelSelection,
       activeProviderThreadId: null,
       lineage: { parentThreadId: ThreadId.make("source"), relationshipToParent: "fork" },
       forkedFrom: null,
@@ -155,6 +157,8 @@ it.each([["merge", "Could not merge back"]])(
   "clears the previous %s error after a successful retry",
   async (action, title) => {
     setup();
+    const container = document.createElement("div");
+    container.style.paddingTop = "240px";
     await using screen = await render(
       <ToastProvider timeout={0}>
         <ThreadRelationshipsPanel
@@ -164,14 +168,14 @@ it.each([["merge", "Could not merge back"]])(
           showSideChats
         />
       </ToastProvider>,
-      { router: "/environment/fork" },
+      { router: "/environment/fork", container },
     );
 
     const runAction = async () => {
       if (action === "merge") {
         await screen.getByRole("button", { name: "Merge back to source conversation" }).click();
       } else {
-        await screen.getByRole("button", { name: "More thread actions" }).click();
+        await screen.getByRole("button", { name: "Lineage actions" }).click();
         await page.getByRole("menuitem", { name: "Disconnect agent session" }).click();
       }
     };
@@ -190,9 +194,7 @@ it.each([["merge", "Could not merge back"]])(
       );
     });
     if (action === "disconnect") {
-      await expect
-        .element(screen.getByRole("button", { name: "More thread actions" }))
-        .toBeEnabled();
+      await expect.element(screen.getByRole("button", { name: "Lineage actions" })).toBeEnabled();
     }
   },
 );
@@ -269,7 +271,11 @@ it("opens an idle child beside the thread, and in its place with the modifier", 
       showSideChats
     />,
   );
-  await screen.getByRole("button", { name: /Previous agents/ }).click();
+  const previousAgents = screen.getByRole("button", { name: "Previous agents" });
+  await expect.element(previousAgents).toHaveAttribute("aria-expanded", "false");
+  await expect.element(screen.getByRole("button", { name: /Idle child/ })).not.toBeInTheDocument();
+  await previousAgents.click();
+  await expect.element(previousAgents).toHaveAttribute("aria-expanded", "true");
   const child = screen.getByRole("button", { name: /Idle child/ });
   await expect.element(child).toBeEnabled();
   const panelRef = scopeThreadRef(environmentId, projection.thread.id);
@@ -283,11 +289,86 @@ it("opens an idle child beside the thread, and in its place with the modifier", 
   });
   expect(screen.router?.state.location.pathname).toBe("/");
   // Idle children can be omitted from the shell; the route loads the child's own detail.
+  // The menu can stay open after a pick; reopen it only if it closed.
+  if (previousAgents.element().getAttribute("aria-expanded") !== "true") {
+    await previousAgents.click();
+  }
   await child.click({ modifiers: [isMacPlatform(navigator.platform) ? "Meta" : "Control"] });
   await vi.waitFor(() =>
     expect(screen.router?.state.location.pathname).toBe("/local/omitted-child"),
   );
   expect(panel().surfaces).toHaveLength(1);
+});
+
+it("hides the Lineage card when an active session has no relatives", async () => {
+  setup();
+  const projection = makeThreadProjectionFixture();
+  state.projection = {
+    ...projection,
+    thread: {
+      ...projection.thread,
+      id: threadId,
+      lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+      forkedFrom: null,
+    },
+    providerSessions: [{ id: "session", status: "ready" }],
+  };
+  await using _screen = await render(
+    <ThreadRelationshipsPanel
+      environmentId={environmentId}
+      threadId={threadId}
+      showLineage
+      showSideChats
+    />,
+  );
+  await expect.element(page.getByRole("region", { name: "Lineage" })).not.toBeInTheDocument();
+});
+
+it("caps long side chat lists with a reversible Show more / Show less toggle", async () => {
+  setup();
+  const projection = makeThreadProjectionFixture();
+  const parentId = projection.thread.id;
+  state.projection = {
+    ...projection,
+    thread: {
+      ...projection.thread,
+      lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: parentId },
+      forkedFrom: null,
+    },
+  };
+  state.relatedShells = Array.from({ length: 7 }, (_, index) => ({
+    ...projection.thread,
+    id: ThreadId.make(`side-chat-${index + 1}`),
+    title: `Side chat ${index + 1}`,
+    lineage: {
+      parentThreadId: parentId,
+      relationshipToParent: "fork",
+      rootThreadId: parentId,
+      sideChat: true,
+    },
+    forkedFrom: null,
+  }));
+  await using _screen = await render(
+    <ThreadRelationshipsPanel
+      environmentId={environmentId}
+      threadId={parentId}
+      showLineage
+      showSideChats
+    />,
+  );
+  await expect.element(page.getByText("Side chat 5", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("Side chat 6", { exact: true })).not.toBeInTheDocument();
+
+  const more = page.getByRole("button", { name: "Show 2 more" });
+  await expect.element(more).toHaveAttribute("aria-expanded", "false");
+  await more.click();
+  await expect.element(page.getByText("Side chat 7", { exact: true })).toBeVisible();
+
+  const less = page.getByRole("button", { name: "Show less" });
+  await expect.element(less).toHaveAttribute("aria-expanded", "true");
+  await less.click();
+  await expect.element(page.getByText("Side chat 6", { exact: true })).not.toBeInTheDocument();
+  await expect.element(page.getByRole("button", { name: "Show 2 more" })).toBeVisible();
 });
 
 it("lays a right-to-left parent thread title out right to left", async () => {
@@ -376,7 +457,7 @@ it("shows a queued follow-up to a linked-environment thread in that thread's one
       showSideChats
     />,
   );
-  await expect.element(screen.getByText("Lineage · 1 running")).toBeVisible();
+  await expect.element(screen.getByText("1 running", { exact: true })).toBeVisible();
   // Previous agents stays collapsed, so every visible row is in the active group.
   expect(screen.getByRole("button", { name: /Remote work/ }).all()).toHaveLength(1);
 });

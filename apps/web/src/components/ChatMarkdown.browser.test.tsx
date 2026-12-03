@@ -10,6 +10,7 @@ import { userEvent } from "vite-plus/test/browser";
 import { act, render } from "../../test/render";
 import "../index.css";
 
+import type { LayoutDragContentSource } from "../layout/layoutDrag";
 import { filesystemEnvironment } from "../state/filesystem";
 import { hostRightPanel, useRightPanelStore } from "../rightPanelStore";
 import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
@@ -22,6 +23,13 @@ const { workspaceSearch, filesystemMetadata } = vi.hoisted(() => ({
 }));
 const parsedSources = vi.hoisted(() => [] as string[]);
 const resolvedFaviconUrls = vi.hoisted(() => new Set<string>());
+const dragSources = vi.hoisted(() => [] as LayoutDragContentSource[]);
+vi.mock(import("../layout/layoutDrag"), async (original) => ({
+  ...(await original()),
+  beginLayoutContentDrag: (_event, source) => {
+    dragSources.push(source);
+  },
+}));
 const nativeFileDrag = vi.hoisted(() => ({ enabled: false }));
 vi.mock(import("@t3tools/shared/favicon"), async (original) => {
   const actual = await original();
@@ -579,6 +587,7 @@ it("tints a block formula while its words are spoken", async () => {
 function setup() {
   appearance.value = "light";
   parsedSources.length = 0;
+  dragSources.length = 0;
   resolvedFaviconUrls.clear();
   settingsOverrides.mathRenderingEnabled = false;
   nativeFileDrag.enabled = false;
@@ -891,6 +900,49 @@ describe("ChatMarkdown workspace file opens", () => {
     environmentId: EnvironmentId.make("workspace"),
     threadId: ThreadId.make("thread"),
   };
+
+  it("resolves each dragged file link on its own, and a click does not cancel it", async () => {
+    setup();
+    const lookups = new Map<string, (value: unknown) => void>();
+    workspaceSearch.mockImplementation(
+      ({ input }: { input: { query: string } }) =>
+        new Promise((resolve) => lookups.set(input.query, resolve)),
+    );
+    using openFile = vi
+      .spyOn(useRightPanelStore.getState(), "openFile")
+      .mockImplementation(() => {});
+    await using screen = await renderText(
+      "[a.md](physics/notes/a.md) and [b.md](physics/notes/b.md) and [Other](/elsewhere/c.md:9)",
+      { cwd: "/school/physics", threadRef },
+    );
+    const [first, second, other] = screen.container.querySelectorAll("a");
+    for (const link of [first!, second!]) {
+      link.dispatchEvent(
+        new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerType: "mouse" }),
+      );
+    }
+    const resolves = dragSources.map((source) =>
+      source.kind === "surface" ? source.resolve?.() : undefined,
+    );
+    expect(resolves).toHaveLength(2);
+    await vi.waitFor(() => expect(lookups.size).toBe(2));
+
+    await act(async () => other!.click());
+    expect(openFile).toHaveBeenCalledExactlyOnceWith(threadRef, "/elsewhere/c.md", 9);
+    for (const [query, resolve] of lookups) {
+      resolve(
+        AsyncResult.success({
+          entries: [{ path: `notes/${query.endsWith("b.md") ? "b" : "a"}.md`, kind: "file" }],
+          truncated: false,
+        }),
+      );
+    }
+
+    expect(await Promise.all(resolves)).toEqual([
+      expect.objectContaining({ relativePath: expect.stringContaining("notes/a.md") }),
+      expect.objectContaining({ relativePath: expect.stringContaining("notes/b.md") }),
+    ]);
+  });
 
   it("opens a path from markdown rendered in another checkout under that checkout", async () => {
     setup();

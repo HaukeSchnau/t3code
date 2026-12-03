@@ -30,7 +30,6 @@ import { environmentThreadShells } from "~/state/threads";
 import { textDirection } from "~/textDirection";
 
 import { Command, CommandInput, CommandItem, CommandList } from "./ui/command";
-import { PickerRowContent } from "./ui/picker-row-content";
 
 function sameThreadIssues(
   previous: readonly ThreadIssueLink[] | undefined,
@@ -144,7 +143,7 @@ export function ThreadLinkPicker({
       <CommandInput placeholder={gt`Search threads or projects...`} disabled={pending} />
       <CommandList className="max-h-80 overflow-y-auto">
         {candidates.length === 0 ? (
-          <div role="status" className="px-3 py-6 text-center text-sm text-muted-foreground">
+          <div role="status" className="px-3 py-6 text-center text-label text-muted-foreground">
             {notice === "searching" ? (
               gt`Searching…`
             ) : notice === "failed" ? (
@@ -176,28 +175,24 @@ export function ThreadLinkPicker({
                 disabled={pending || linked}
                 onClick={() => onSelect(thread.id)}
               >
-                <PickerRowContent
-                  icon={<MessageSquareIcon aria-hidden className="size-4 shrink-0" />}
-                  title={
-                    <span className="truncate" dir={textDirection(thread.title)}>
-                      {thread.title || gt`Untitled thread`}
-                    </span>
-                  }
-                  description={
-                    projectName ? (
-                      <span
-                        className="truncate text-xs text-muted-foreground"
-                        dir={textDirection(projectName)}
-                      >
-                        {projectName}
-                      </span>
-                    ) : null
-                  }
-                />
+                <span className="flex h-lh shrink-0 items-center self-start">
+                  <MessageSquareIcon aria-hidden className="size-4 shrink-0" />
+                </span>
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span className="truncate" dir={textDirection(thread.title)}>
+                    {thread.title || gt`Untitled thread`}
+                  </span>
+                  <span
+                    className="truncate text-meta text-muted-foreground"
+                    dir={projectName ? textDirection(projectName) : undefined}
+                  >
+                    {projectName}
+                  </span>
+                </span>
                 {linked ? (
                   <>
                     <CheckIcon aria-hidden className="size-3.5" />
-                    <span className="text-xs text-muted-foreground">
+                    <span className="text-meta text-muted-foreground">
                       <T context="thread is linked">Linked</T>
                     </span>
                   </>

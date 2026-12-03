@@ -142,6 +142,7 @@ const withReviewDefaults = (raw: string): string => {
       viewerCanUpdate: true,
       viewerDidAuthor: false,
       reviewDismissals: { pageInfo: LAST_PAGE, nodes: [] },
+      reviewRequestEvents: { nodes: [] },
       ...rest,
       author: actor(author),
       reactionGroups: reactionGroups(groups),
@@ -169,6 +170,7 @@ const withReviewDefaults = (raw: string): string => {
           isOutdated: false,
           line: null,
           diffSide: "RIGHT",
+          firstComment: { nodes: [] },
           ...thread,
           comments: threadCommentsOf(thread["comments"]),
         })),
@@ -431,6 +433,14 @@ describe("pull request detail decoding", () => {
       {
         oid: "abc1234",
         messageHeadline: "Ship the timeline",
+        statusCheckRollup: {
+          state: "SUCCESS",
+          contexts: {
+            totalCount: 3,
+            checkRunCountsByState: [{ state: "SUCCESS", count: 2 }],
+            statusContextCountsByState: [{ state: "SUCCESS", count: 1 }],
+          },
+        },
         committedDate: "2026-07-05T00:00:00Z",
         authors: [{ login: "octocat", name: "Octo Cat" }, { name: "Pair Author" }],
       },
@@ -616,6 +626,7 @@ describe("pull request detail decoding", () => {
   it("merges reviews with comments in time order and keeps a bodyless approval", () => {
     const detail = expectSuccess(activity(JSON.parse(detailJson) as Record<string, unknown>));
     expect(detail.comments.map((comment) => comment.id)).toEqual(["r1", "c1", "r2"]);
+    expect(detail.commits[0]?.checks).toEqual({ state: "passing", passed: 3, total: 3 });
     expect(detail.comments.at(-1)?.reviewState).toBe("APPROVED");
   });
 
@@ -641,6 +652,85 @@ describe("pull request detail decoding", () => {
 });
 
 describe("review thread decoding", () => {
+  it("keeps snippets and team review events through generated selections", () => {
+    const result = expectSuccess(
+      decodeReviewThreadsJson(
+        JSON.stringify({
+          data: {
+            repository: {
+              pullRequest: {
+                reviewThreads: {
+                  nodes: [
+                    {
+                      id: "thread-1",
+                      path: "src/a.ts",
+                      line: 3,
+                      firstComment: {
+                        nodes: [{ diffHunk: "@@ -1,2 +1,3 @@\n one\n two\n+three" }],
+                      },
+                      comments: {
+                        nodes: [
+                          {
+                            id: "comment-1",
+                            body: "check this",
+                            createdAt: "2026-10-16T00:00:00Z",
+                          },
+                        ],
+                      },
+                    },
+                  ],
+                },
+                reviewRequestEvents: {
+                  nodes: [
+                    {
+                      __typename: "ReviewRequestedEvent",
+                      createdAt: "2026-10-16T02:00:00Z",
+                      actor: {
+                        __typename: "User",
+                        login: "maria",
+                        avatarUrl: "https://avatars/maria",
+                      },
+                      requestedReviewer: {
+                        __typename: "Team",
+                        combinedSlug: "acme/reviewers",
+                        teamName: "Reviewers",
+                        teamAvatarUrl: null,
+                      },
+                    },
+                    {
+                      __typename: "ReviewRequestedEvent",
+                      createdAt: "2026-10-16T01:00:00Z",
+                      actor: null,
+                      requestedReviewer: {
+                        __typename: "User",
+                        login: "octocat",
+                        name: null,
+                        avatarUrl: "https://avatars/octocat",
+                      },
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        }),
+      ),
+    );
+    expect(result.threads[0]?.thread.snippet).toEqual([
+      { kind: "context", line: 1, text: "one" },
+      { kind: "context", line: 2, text: "two" },
+      { kind: "added", line: 3, text: "three" },
+    ]);
+    expect(result.reviewRequests?.map((event) => [event.reviewer.login, event.createdAt])).toEqual([
+      ["octocat", "2026-10-16T01:00:00Z"],
+      ["acme/reviewers", "2026-10-16T02:00:00Z"],
+    ]);
+    expect(result.reviewRequests?.[1]).toMatchObject({
+      actor: { login: "maria", avatarUrl: "https://avatars/maria" },
+      reviewer: { login: "acme/reviewers", name: "Reviewers", avatarUrl: null },
+    });
+  });
+
   const threadsJson = (
     nodes: ReadonlyArray<Record<string, unknown>>,
     totalCount = nodes.length,
@@ -898,6 +988,8 @@ describe("reviewer candidate decoding", () => {
     readonly requested?: ReadonlyArray<Record<string, unknown> | null>;
     readonly author?: string;
     readonly hasNextPage?: boolean;
+    readonly suggested?: ReadonlyArray<Record<string, unknown>>;
+    readonly requestEvents?: ReadonlyArray<Record<string, unknown>>;
   }) =>
     JSON.stringify({
       data: {
@@ -910,6 +1002,8 @@ describe("reviewer candidate decoding", () => {
           },
           pullRequest: {
             author: input.author === undefined ? null : { __typename: "User", login: input.author },
+            suggestedReviewers: input.suggested ?? [],
+            requestEvents: { nodes: input.requestEvents ?? [] },
             reviewRequests: {
               nodes: (input.requested ?? []).map((requestedReviewer) => ({
                 requestedReviewer:

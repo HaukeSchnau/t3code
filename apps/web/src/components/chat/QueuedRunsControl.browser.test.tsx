@@ -1,6 +1,6 @@
 import { RegistryContext } from "@effect/atom-react";
 import type { EnvironmentThreadState } from "@t3tools/client-runtime/state/threads";
-import { RunId } from "@t3tools/contracts";
+import { RunId, MessageId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, type Atom, AtomRegistry } from "effect/reactivity";
 import { createRef, Profiler, type ComponentProps } from "react";
@@ -11,7 +11,7 @@ const state = vi.hoisted(() => ({
   threadState: null as unknown as Atom.Writable<AsyncResult.AsyncResult<EnvironmentThreadState>>,
   workflow: null as unknown,
   commandResult: undefined as unknown,
-  commandCalls: 0,
+  command: vi.fn(async (_input: unknown) => undefined),
 }));
 
 vi.mock(import("@t3tools/client-runtime/state/thread-workflows"), async (importOriginal) => ({
@@ -88,8 +88,8 @@ vi.mock(import("../../state/threads"), async (importOriginal) => {
 
 vi.mock(import("../../state/use-atom-command"), async (importOriginal) => ({
   ...(await importOriginal()),
-  useAtomCommand: (() => async () => {
-    state.commandCalls += 1;
+  useAtomCommand: (() => async (input: unknown) => {
+    await state.command(input);
     return state.commandResult;
   }) as never,
 }));
@@ -97,7 +97,11 @@ vi.mock(import("../../state/use-atom-command"), async (importOriginal) => ({
 vi.mock(import("../../assets/assetUrls"), async (importOriginal) => ({
   ...(await importOriginal()),
   useAssetUrls: ((_environmentId: never, resources: ReadonlyArray<{ attachmentId: string }>) =>
-    resources.map((resource) => `https://assets.test/${resource.attachmentId}`)) as never,
+    resources.map((resource) =>
+      resource.attachmentId.endsWith(":unresolved")
+        ? null
+        : `https://assets.test/${resource.attachmentId}`,
+    )) as never,
 }));
 
 import "~/index.css";
@@ -110,7 +114,7 @@ import { QueuedRunsControl, type QueuedRunsControlHandle } from "./QueuedRunsCon
 function setup() {
   state.workflow = null;
   state.commandResult = undefined;
-  state.commandCalls = 0;
+  state.command.mockClear();
 }
 
 const baseProps = {
@@ -125,6 +129,7 @@ const baseProps = {
   timestampFormat: "locale",
   onOpenThread: () => undefined,
   onImageExpand: () => undefined,
+  onRemovePending: () => undefined,
 } satisfies ComponentProps<typeof QueuedRunsControl>;
 
 async function renderQueue(props: Partial<ComponentProps<typeof QueuedRunsControl>> = {}) {
@@ -217,17 +222,46 @@ it("keeps the send shortcut without sending while editing the first queued messa
 
   await expect.element(page.getByText("First follow up", { exact: true })).toBeVisible();
   expect(ref.current?.steerNext(false)).toBe(true);
-  expect(state.commandCalls).toBe(0);
+  expect(state.command).toHaveBeenCalledTimes(0);
 
   await screen.rerender(<QueuedRunsControl {...baseProps} ref={ref} editingRunId={secondRunId} />);
   await act(async () => {
     expect(ref.current?.steerNext(false)).toBe(true);
   });
-  expect(state.commandCalls).toBe(1);
+  expect(state.command).toHaveBeenCalledTimes(1);
   const moveDown = page.getByRole("button", { name: "Move down" });
   await expect.element(moveDown).toBeEnabled();
   await screen.rerender(<QueuedRunsControl {...baseProps} canOperateThread={false} />);
   await expect.element(moveDown).not.toBeInTheDocument();
+});
+
+it("lets a message that is still saving be removed, on the same fill as a saved one", async () => {
+  setup();
+  state.workflow = {
+    activeRun: { id: "run:active" },
+    canPromoteToSteer: true,
+    queuedRuns: [
+      {
+        run: { id: "run:saved", userMessageId: "message:saved" },
+        text: "Saved",
+        attachments: [],
+      },
+    ],
+  };
+  const onRemovePending = vi.fn();
+  await using screen = await renderQueue({
+    optimisticMessages: [
+      { id: MessageId.make("message:saving"), inputIntent: "queued_turn", text: "Saving one" },
+    ],
+    onRemovePending,
+  });
+
+  const [saved, saving] = screen.getByRole("listitem").elements();
+  expect(getComputedStyle(saving!).backgroundColor).toBe(getComputedStyle(saved!).backgroundColor);
+  const remove = screen.getByRole("button", { name: "Remove queued message" }).nth(1);
+  await expect.element(remove).toBeEnabled();
+  await remove.click();
+  expect(onRemovePending).toHaveBeenCalledExactlyOnceWith("message:saving");
 });
 
 it("shows a queued code fragment with its first line's indentation", async () => {
@@ -252,7 +286,115 @@ it("shows a queued code fragment with its first line's indentation", async () =>
   expect(bubble.element().textContent).toBe(fragment);
 });
 
-it("shows model mentions in a queued message as chips", async () => {
+it("renders the send shortcut inline without kbd boxes", async () => {
+  setup();
+  state.workflow = {
+    activeRun: { id: "run:active" },
+    canPromoteToSteer: true,
+    queuedRuns: [
+      {
+        run: { id: RunId.make("run:shortcut"), userMessageId: "message:shortcut" },
+        text: "Run next check",
+        attachments: [],
+        stopBlocksPromotion: false,
+      },
+    ],
+  };
+  await using screen = await renderQueue({
+    steerShortcut: {
+      key: "enter",
+      ctrlKey: true,
+      metaKey: false,
+      shiftKey: false,
+      altKey: false,
+      modKey: false,
+    },
+  });
+
+  const sendButton = screen.getByRole("button", { name: "Send now" });
+  await expect.element(sendButton).toBeVisible();
+  expect(sendButton.element().querySelector("kbd")).toBeNull();
+  expect(sendButton.element().textContent).toContain("\u21b5");
+});
+
+it("opens the preview at a later image when the first image's URL has not resolved", async () => {
+  setup();
+  const image = (id: string, name: string) => ({
+    type: "image" as const,
+    id,
+    name,
+    mimeType: "image/png",
+    sizeBytes: 1,
+  });
+  state.workflow = {
+    activeRun: { id: "run:active" },
+    canPromoteToSteer: false,
+    queuedRuns: [
+      {
+        run: { id: RunId.make("run:images"), userMessageId: "message:images" },
+        text: "Three screenshots",
+        attachments: [
+          image("attachment:first:unresolved", "first.png"),
+          image("attachment:second", "second.png"),
+          image("attachment:third", "third.png"),
+        ],
+        stopBlocksPromotion: false,
+      },
+    ],
+  };
+  const onImageExpand = vi.fn();
+  await using _screen = await renderQueue({ onImageExpand });
+
+  const preview = page.getByRole("button", { name: "Preview second.png" });
+  await expect.element(preview).toBeEnabled();
+  await expect.element(page.getByText("+2")).toBeVisible();
+  await preview.click();
+  expect(onImageExpand).toHaveBeenCalledWith(
+    expect.objectContaining({
+      index: 0,
+      images: [
+        expect.objectContaining({ name: "second.png" }),
+        expect.objectContaining({ name: "third.png" }),
+      ],
+    }),
+  );
+});
+
+it("keeps a queued message open when the server acknowledges it", async () => {
+  setup();
+  const text = "Check the release notes\nthen the changelog";
+  const pending = {
+    id: MessageId.make("message:pending"),
+    inputIntent: "queued_turn" as const,
+    text,
+    attachments: [],
+  };
+  state.workflow = { activeRun: { id: "run:active" }, canPromoteToSteer: false, queuedRuns: [] };
+  await using screen = await renderQueue({ optimisticMessages: [pending] });
+
+  await page.getByRole("button", { name: "Show more" }).click();
+  await expect.element(page.getByRole("button", { name: "Show less" })).toBeVisible();
+
+  state.workflow = {
+    activeRun: { id: "run:active" },
+    canPromoteToSteer: false,
+    queuedRuns: [
+      {
+        run: { id: RunId.make("run:acknowledged"), userMessageId: pending.id },
+        text,
+        attachments: [],
+        stopBlocksPromotion: false,
+      },
+    ],
+  };
+  // The server now has the message, so it leaves the optimistic list.
+  await screen.rerender(<QueuedRunsControl {...baseProps} optimisticMessages={[]} />);
+
+  await expect.element(page.getByRole("listitem")).toHaveLength(1);
+  await expect.element(page.getByRole("button", { name: "Show less" })).toBeVisible();
+});
+
+it("shows a model mention as its slug in a folded queued message and as a chip in an open one", async () => {
   setup();
   state.workflow = {
     activeRun: { id: "run:active" },
@@ -268,6 +410,8 @@ it("shows model mentions in a queued message as chips", async () => {
   };
   await using _screen = await renderQueue();
 
+  await expect.element(page.getByText("Compare with gpt-6.1 next")).toBeVisible();
+  await page.getByRole("button", { name: "Show more" }).click();
   await expect
     .element(page.getByRole("button", { name: "Model GPT-6.1. Show details" }))
     .toBeVisible();

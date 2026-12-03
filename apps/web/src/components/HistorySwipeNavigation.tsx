@@ -178,7 +178,9 @@ export function HistorySwipeNavigation() {
       }
       if (gesture === null) {
         gesture =
-          event.ctrlKey || event.deltaMode !== WheelEvent.DOM_DELTA_PIXEL
+          event.ctrlKey ||
+          (event.metaKey && event.altKey) ||
+          event.deltaMode !== WheelEvent.DOM_DELTA_PIXEL
             ? { kind: "ignored" }
             : {
                 kind: "pending",

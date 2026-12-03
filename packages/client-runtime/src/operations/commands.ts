@@ -214,6 +214,7 @@ interface StartThreadBootstrap {
 
 export interface StartThreadTurnInput extends ThreadCommandInput {
   readonly manualContinuationOfRunId?: RunId;
+  readonly retryOfRunId?: RunId;
   readonly message: {
     readonly messageId: MessageId;
     readonly role: "user";
@@ -304,13 +305,13 @@ export interface PromoteQueuedRunInput extends ThreadCommandInput {
   readonly targetRunId: RunId;
 }
 
-export interface CancelQueuedRunInput extends ThreadCommandInput {
-  readonly runId: RunId;
-}
-
 export interface ReorderQueuedRunInput extends ThreadCommandInput {
   readonly runId: RunId;
   readonly beforeRunId: RunId | null;
+}
+
+export interface CancelQueuedRunInput extends ThreadCommandInput {
+  readonly runId: RunId;
 }
 
 export interface RetryWorkspacePreparationInput extends ThreadCommandInput {
@@ -1016,6 +1017,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
         ...(input.message.idleCompaction === undefined
           ? {}
           : { idleCompaction: input.message.idleCompaction }),
+        ...(input.retryOfRunId === undefined ? {} : { retryOfRunId: input.retryOfRunId }),
         attachments,
         ...(input.titleSeed === undefined ? {} : { titleSeed: input.titleSeed }),
         ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
@@ -1046,6 +1048,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
       ...(input.message.idleCompaction === undefined
         ? {}
         : { idleCompaction: input.message.idleCompaction }),
+      ...(input.retryOfRunId === undefined ? {} : { retryOfRunId: input.retryOfRunId }),
       attachments,
       ...(input.titleSeed === undefined ? {} : { titleSeed: input.titleSeed }),
       ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
@@ -1343,17 +1346,6 @@ export const promoteQueuedRun = Effect.fn("EnvironmentCommands.promoteQueuedRun"
   );
 });
 
-export const cancelQueuedRun = Effect.fn("EnvironmentCommands.cancelQueuedRun")(function* (
-  input: CancelQueuedRunInput,
-) {
-  return yield* dispatch({
-    type: "queued-run.cancel",
-    commandId: yield* allocateCommandId(input),
-    threadId: input.threadId,
-    runId: input.runId,
-  });
-});
-
 export const reorderQueuedRun = Effect.fn("EnvironmentCommands.reorderQueuedRun")(function* (
   input: ReorderQueuedRunInput,
 ) {
@@ -1363,6 +1355,17 @@ export const reorderQueuedRun = Effect.fn("EnvironmentCommands.reorderQueuedRun"
     threadId: input.threadId,
     runId: input.runId,
     beforeRunId: input.beforeRunId,
+  });
+});
+
+export const cancelQueuedRun = Effect.fn("EnvironmentCommands.cancelQueuedRun")(function* (
+  input: CancelQueuedRunInput,
+) {
+  return yield* dispatch({
+    type: "queued-run.cancel",
+    commandId: yield* allocateCommandId(input),
+    threadId: input.threadId,
+    runId: input.runId,
   });
 });
 

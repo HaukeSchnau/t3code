@@ -34,6 +34,7 @@ interface DiffCommentAnnotationEntry {
   range: SelectedLineRange;
   rangeLabel: string;
   text: string;
+  createdAt?: string | undefined;
 }
 
 interface DiffCommentAnnotationGroup {
@@ -103,6 +104,7 @@ function DiffCommentDraftComposer({
       projectId={projectId}
       ownerKey={ownerKey}
       kind="draft"
+      submitLabel={gt({ context: "button, saves a file comment" })`Done`}
       rangeLabel={rangeLabel}
       text={text}
       onTextChange={handleTextChange}
@@ -171,7 +173,8 @@ interface AnnotatableCodeViewProps {
   pendingFiles: ReadonlyArray<FileDiffMetadata>;
   sectionId: string;
   sectionTitle: string;
-  composerDraftTarget: ScopedThreadRef | DraftId;
+  /** The composer comments go to; without one (a threadless surface) there are none. */
+  composerDraftTarget?: ScopedThreadRef | DraftId | undefined;
   options: StyledDiffCodeViewOptions<DiffCommentAnnotationGroup>;
   viewerRef?: Ref<AnnotatableCodeViewHandle>;
   onScroll?: CodeViewProps<DiffCommentAnnotationGroup, undefined>["onScroll"];
@@ -185,6 +188,8 @@ interface AnnotatableCodeViewProps {
     fileKey: string,
     collapsed: boolean,
   ) => ReactNode;
+  /** Told each time a comment from this view lands in the composer draft. */
+  onCommentAdded?: (commentId: string) => void;
   onFileCollapsedChange: (fileKey: string, collapsed: boolean) => void;
   /** Git sends no patch for an image, so its row can show the file at this path instead. */
   imagePreviewPath?: (fileDiff: FileDiffMetadata) => string | null;
@@ -213,15 +218,19 @@ export function AnnotatableCodeView({
   renderHeaderMetadata,
   renderHeaderFilenameSuffix,
   renderHeaderPrefix,
+  onCommentAdded,
   onFileCollapsedChange,
   imagePreviewPath,
   renderImagePreview,
 }: AnnotatableCodeViewProps) {
+  const gt = useGT();
   const addReviewComment = useComposerDraftStore((store) => store.addReviewComment);
   const removeReviewComment = useComposerDraftStore((store) => store.removeReviewComment);
   const setReviewComments = useComposerDraftStore((store) => store.setReviewComments);
   const reviewComments = useComposerDraftStore(
-    (store) => store.getComposerDraft(composerDraftTarget)?.reviewComments ?? EMPTY_REVIEW_COMMENTS,
+    (store) =>
+      (composerDraftTarget && store.getComposerDraft(composerDraftTarget)?.reviewComments) ||
+      EMPTY_REVIEW_COMMENTS,
   );
   const [selectedLines, setSelectedLines] = useState<{
     id: string;
@@ -273,7 +282,7 @@ export function AnnotatableCodeView({
   }
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- queued comments live in the composer draft store; a refreshed diff moves the lines they quote, so their label and excerpt follow
   useEffect(() => {
-    if (reviewComments.length === 0) return;
+    if (!composerDraftTarget || reviewComments.length === 0) return;
     let hasSectionDiffComment = false;
     for (const comment of reviewComments) {
       if (comment.sectionId === sectionId && (comment.fenceLanguage ?? "diff") === "diff") {
@@ -338,6 +347,7 @@ export function AnnotatableCodeView({
               range,
               rangeLabel: comment.rangeLabel,
               text: comment.text,
+              createdAt: comment.createdAt,
             });
           }
         }
@@ -378,16 +388,21 @@ export function AnnotatableCodeView({
     if (draft?.comment.id === entryId) {
       draftTextStore.clear(entryId);
       setDraft(null);
-    } else {
+    } else if (composerDraftTarget) {
       removeReviewComment(composerDraftTarget, entryId);
     }
   };
   const removeEntryStable = useStableCallback(removeEntry);
 
   const submitEntry = (entryId: string, text: string) => {
-    if (draft?.comment.id !== entryId) return;
+    if (draft?.comment.id !== entryId || !composerDraftTarget) return;
     draftTextStore.clear(entryId);
-    addReviewComment(composerDraftTarget, { ...draft.comment, text: text.trim() });
+    addReviewComment(composerDraftTarget, {
+      ...draft.comment,
+      text: text.trim(),
+      createdAt: new Date().toISOString(),
+    });
+    onCommentAdded?.(draft.comment.id);
     setSelectedLines(null);
     setDraft(null);
   };
@@ -439,7 +454,7 @@ export function AnnotatableCodeView({
       onSelectedLinesChange={setSelectedLines}
       options={{
         ...options,
-        enableGutterUtility: draft === null,
+        enableGutterUtility: composerDraftTarget !== undefined && draft === null,
         enableLineSelection: draft === null,
         onGutterUtilityClick: beginComment,
         onItemCollapsedChange: (_item, nextItem) =>
@@ -457,11 +472,8 @@ export function AnnotatableCodeView({
         if (annotation.metadata.imagePath !== undefined) {
           return renderImagePreview?.(annotation.metadata.imagePath) ?? null;
         }
-        const hasDraft = annotation.metadata.entries.some((entry) => entry.kind === "draft");
         return (
-          <div
-            className={hasDraft ? "py-1" : "divide-y divide-border/30 border-y border-border/30"}
-          >
+          <div className="flex flex-col gap-2 pt-1.5 pr-3 pb-2 pl-10">
             {annotation.metadata.entries.map((entry) => {
               const ownerKey = JSON.stringify([
                 environmentId,
@@ -492,6 +504,8 @@ export function AnnotatableCodeView({
                   ownerKey={ownerKey}
                   kind="comment"
                   rangeLabel={entry.rangeLabel}
+                  createdAt={entry.createdAt}
+                  stateLabel={gt`In composer`}
                   text={entry.text}
                   onCancel={() => removeEntryStable(entry.id)}
                   onComment={(text) => submitEntryStable(entry.id, text)}

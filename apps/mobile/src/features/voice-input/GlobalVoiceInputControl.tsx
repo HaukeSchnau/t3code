@@ -52,7 +52,9 @@ function EdgeDictationPill() {
   );
   const phase = voice.state.phase;
   const isError = phase === "error";
-  const openSettings = isError && voice.state.errorAction === "settings";
+  const openSettings =
+    isError &&
+    (voice.state.errorAction === "settings" || voice.state.errorCode === "microphone-blocked");
   const label = voice.label ?? gt({ context: "noun, the draft being dictated into" })`Draft`;
 
   const bottom =
@@ -129,7 +131,7 @@ function EdgeDictationPill() {
                     return;
                   }
                   voice.cancel();
-                  void Linking.openSettings();
+                  void Linking.openSettings().catch(() => {});
                 }}
               >
                 <SymbolView name="mic" size={16} tintColorClassName="accent-icon" />

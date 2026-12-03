@@ -42,7 +42,7 @@ import {
   THREAD_RESUME_MAX_REPLAY_EVENTS,
   withLiveTextDeltas,
 } from "./ThreadStream.ts";
-import { makeLiveBodyDeduper } from "./WireProjection.ts";
+import { makeLiveBodyDeduper } from "@t3tools/shared/wireProjection";
 import { makeMessage, makeThread, makeTurnItem } from "../../testkit/PersistenceFixtures.ts";
 
 const NOW = DateTime.makeUnsafe("2026-09-08T00:00:00.000Z");

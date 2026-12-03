@@ -214,11 +214,14 @@ describe("IssueDetailPanel", () => {
     );
     const body = "The billing portal is available again.";
     await using screen = await render(panel("SUP-12"));
-    const field = screen.getByRole("textbox", { name: "Add a comment" });
-    const send = screen.getByRole("button", { name: "Comment", exact: true });
-    const internal = screen.getByRole("button", { name: "Internal note" });
-    const reply = screen.getByRole("button", { name: "Reply to customer" });
+    const field = page.getByRole("textbox", { name: "Add a comment" });
+    const send = page.getByRole("button", { name: "Comment", exact: true });
+    const internal = page.getByRole("button", { name: "Internal note" });
+    const reply = page.getByRole("button", { name: "Reply to customer" });
+    // The composer is a popover: it opens on each issue and closes once a comment is posted.
+    const openComposer = () => page.getByRole("button", { name: "Add a comment" }).click();
 
+    await openComposer();
     await userEvent.fill(field, body);
     await userEvent.keyboard("{Control>}{Alt>}{Enter}{/Alt}{/Control}");
     expect(state.comment).not.toHaveBeenCalled();
@@ -226,10 +229,12 @@ describe("IssueDetailPanel", () => {
     await page.getByRole("menuitemradio", { name: "Reply to customer" }).click();
 
     await screen.rerender(panel("SUP-13"));
+    await openComposer();
     await expect.element(field).toHaveValue("");
     await expect.element(internal).toBeInTheDocument();
 
     await screen.rerender(panel("SUP-12"));
+    await openComposer();
     await expect.element(field).toHaveValue(body);
     await expect.element(reply).toBeInTheDocument();
     await send.click();
@@ -237,6 +242,8 @@ describe("IssueDetailPanel", () => {
     await expect.element(field).toHaveValue(body);
 
     await send.click();
+    await expect.element(field).not.toBeInTheDocument();
+    await openComposer();
     await expect.element(field).toHaveValue("");
     await expect.element(field).toHaveFocus();
     await expect.element(internal).toBeInTheDocument();
@@ -254,7 +261,7 @@ describe("IssueDetailPanel", () => {
         <IssueDetailPanel environmentId={"env-1" as never} reference={reference} />,
       );
       await expect
-        .element(page.getByRole("heading", { level: 2, name: /إصلاح تحميل الصور/ }))
+        .element(page.getByRole("heading", { level: 1, name: /إصلاح تحميل الصور/ }))
         .toHaveAttribute("dir", "rtl");
     } finally {
       (detail as { title: string }).title = title;

@@ -129,6 +129,64 @@ export function useShortcutModifierState(ignoreEditable = false): ShortcutModifi
   return useSyncExternalStore(store.subscribe, store.getSnapshot);
 }
 
+// Modifiers count as held once unchanged this long, so a quick chord never shows hints.
+const MODIFIERS_HELD_AFTER_MS = 200;
+
+let sharedModifiers = EMPTY_SHORTCUT_MODIFIER_STATE;
+let sharedModifiersHeld = false;
+let heldTimer: ReturnType<typeof setTimeout> | undefined;
+const modifierListeners = new Set<() => void>();
+
+function notifyModifierListeners(): void {
+  for (const listener of modifierListeners) listener();
+}
+
+function setSharedModifiers(next: ShortcutModifierState): void {
+  if (areShortcutModifierStatesEqual(sharedModifiers, next)) return;
+  sharedModifiers = next;
+  sharedModifiersHeld = false;
+  clearTimeout(heldTimer);
+  if (!areShortcutModifierStatesEqual(next, EMPTY_SHORTCUT_MODIFIER_STATE)) {
+    heldTimer = setTimeout(() => {
+      sharedModifiersHeld = true;
+      notifyModifierListeners();
+    }, MODIFIERS_HELD_AFTER_MS);
+  }
+  notifyModifierListeners();
+}
+
+let stopSharedModifiers: (() => void) | undefined;
+
+function subscribeToModifiers(listener: () => void): () => void {
+  if (!stopSharedModifiers) {
+    const sync = () => setSharedModifiers(shortcutModifierStore.getSnapshot());
+    stopSharedModifiers = shortcutModifierStore.subscribe(sync);
+    sync();
+  }
+  modifierListeners.add(listener);
+  return () => {
+    modifierListeners.delete(listener);
+    if (modifierListeners.size > 0) return;
+    stopSharedModifiers?.();
+    stopSharedModifiers = undefined;
+    clearTimeout(heldTimer);
+    sharedModifiers = EMPTY_SHORTCUT_MODIFIER_STATE;
+    sharedModifiersHeld = false;
+  };
+}
+
+/**
+ * A primitive derived from the pressed modifiers, re-rendering only when it changes.
+ * `held` turns true once the modifiers have stayed unchanged for a moment.
+ */
+export function useShortcutModifierSelector<T extends string | number | boolean | null>(
+  select: (modifiers: ShortcutModifierState, held: boolean) => T,
+): T {
+  return useSyncExternalStore(subscribeToModifiers, () =>
+    select(sharedModifiers, sharedModifiersHeld),
+  );
+}
+
 function normalizeModifierKey(key: string): keyof ShortcutModifierState | null {
   switch (key) {
     case "Meta":

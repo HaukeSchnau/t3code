@@ -870,12 +870,14 @@ export function buildBulkTitleRegenerationContextMenuItem(
     return {
       id: "regenerate-title",
       label: m(msg`Regenerating… (${{ count: input.supportedCount }})`),
+      icon: "refresh-cw",
       disabled: true,
     };
   }
   return {
     id: "regenerate-title",
     label: m(msg`Regenerate titles (${{ count: input.actionableCount }})`),
+    icon: "refresh-cw",
   };
 }
 
@@ -886,7 +888,7 @@ export function buildBulkUnpinContextMenuItem(
   m: M,
 ): ContextMenuItem<"unpin"> | null {
   if (input.pinnedCount === 0) return null;
-  return { id: "unpin", label: m(msg`Unpin (${{ count: input.pinnedCount }})`) };
+  return { id: "unpin", label: m(msg`Unpin (${{ count: input.pinnedCount }})`), icon: "pin-off" };
 }
 
 export interface ThreadStatusPill {
@@ -1389,15 +1391,57 @@ export function groupSidebarThreadsByProject<
 }
 
 export type SidebarTopStatusKind =
+  | "connecting"
+  | "reconnecting"
+  | "offline"
   | "approval"
   | "done"
   | "failed"
   | "limited"
   | "input"
+  | "action"
   | "request"
+  | "preparing"
+  | "room"
   | "waiting"
   | "woke"
   | "working";
+
+export function resolveSidebarV2TopStatus(input: {
+  readonly status: SidebarThreadStatus;
+  readonly isUnread: boolean;
+  readonly isWoke: boolean;
+}): SidebarTopStatusKind | null {
+  if (input.status === "preparing" || input.status === "room") {
+    return input.status;
+  }
+  if (input.status === "working") {
+    return "working";
+  }
+  if (input.status === "waiting") {
+    return "waiting";
+  }
+  if (input.status === "approval") {
+    return "approval";
+  }
+  if (input.status === "input" || input.status === "action" || input.status === "request") {
+    return input.status;
+  }
+  if (
+    input.status === "connecting" ||
+    input.status === "reconnecting" ||
+    input.status === "offline"
+  ) {
+    return input.status;
+  }
+  if (input.status === "failed" || input.status === "limited") {
+    return input.status;
+  }
+  if (input.isWoke) {
+    return "woke";
+  }
+  return input.isUnread ? "done" : null;
+}
 
 export { pinOrderKeyBetween };
 export { sortPinnedThreadsByOrderKey as sortPinnedThreadsForSidebar } from "@t3tools/client-runtime/state/thread-sort";
@@ -1452,8 +1496,8 @@ export function resolveThreadStatusPill(input: {
   if (thread.hasPendingApprovals || thread.pendingSubagentRequest === "approval") {
     return {
       label: msg("Pending Approval"),
-      colorClass: "text-amber-600 dark:text-amber-300/90",
-      dotClass: "bg-amber-500 dark:bg-amber-300/90",
+      colorClass: "text-warning-foreground",
+      dotClass: "bg-warning",
       pulse: false,
     };
   }
@@ -1461,8 +1505,8 @@ export function resolveThreadStatusPill(input: {
   if (thread.hasPendingUserInput || thread.pendingSubagentRequest === "user_input") {
     return {
       label: waitsOnlyOnUserAction(thread) ? msg("Needs you") : msg("Awaiting Input"),
-      colorClass: "text-indigo-600 dark:text-indigo-300/90",
-      dotClass: "bg-indigo-500 dark:bg-indigo-300/90",
+      colorClass: "text-info-foreground",
+      dotClass: "bg-info",
       pulse: false,
     };
   }
@@ -1480,8 +1524,8 @@ export function resolveThreadStatusPill(input: {
   if (need === "turn_end" || need === "page") {
     return {
       label: msg("Awaiting Input"),
-      colorClass: "text-indigo-600 dark:text-indigo-300/90",
-      dotClass: "bg-indigo-500 dark:bg-indigo-300/90",
+      colorClass: "text-info-foreground",
+      dotClass: "bg-info",
       pulse: false,
     };
   }
@@ -1508,8 +1552,8 @@ export function resolveThreadStatusPill(input: {
   ) {
     return {
       label: msg("Working"),
-      colorClass: "text-sky-600 dark:text-sky-300/80",
-      dotClass: "bg-sky-500 dark:bg-sky-300/80",
+      colorClass: "text-info-foreground",
+      dotClass: "bg-info",
       pulse: true,
     };
   }
@@ -1521,8 +1565,8 @@ export function resolveThreadStatusPill(input: {
   ) {
     return {
       label: msg("Connecting"),
-      colorClass: "text-sky-600 dark:text-sky-300/80",
-      dotClass: "bg-sky-500 dark:bg-sky-300/80",
+      colorClass: "text-info-foreground",
+      dotClass: "bg-info",
       pulse: true,
     };
   }
@@ -1545,7 +1589,9 @@ export function resolveThreadStatusPill(input: {
     };
   }
 
-  if (backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? [])) return waiting;
+  if (backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? [])) {
+    return { ...waiting, label: msg("Monitoring") };
+  }
 
   const hasPlanReadyPrompt =
     !thread.hasPendingUserInput &&
@@ -1555,8 +1601,8 @@ export function resolveThreadStatusPill(input: {
   if (hasPlanReadyPrompt) {
     return {
       label: msg("Plan Ready"),
-      colorClass: "text-violet-600 dark:text-violet-300/90",
-      dotClass: "bg-violet-500 dark:bg-violet-300/90",
+      colorClass: "text-merged-foreground",
+      dotClass: "bg-merged",
       pulse: false,
     };
   }
@@ -1564,8 +1610,8 @@ export function resolveThreadStatusPill(input: {
   if (hasUnseenCompletion(thread)) {
     return {
       label: msg("Completed"),
-      colorClass: "text-emerald-600 dark:text-emerald-300/90",
-      dotClass: "bg-emerald-500 dark:bg-emerald-300/90",
+      colorClass: "text-success-foreground",
+      dotClass: "bg-success",
       pulse: false,
     };
   }

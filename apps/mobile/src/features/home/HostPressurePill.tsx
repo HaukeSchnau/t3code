@@ -6,7 +6,6 @@ import {
   type HostPressureHide,
   hideHostPressure,
   hostPressureExplanation,
-  hostPressureSummary,
   hostPressureTitle,
   macOSMemoryMessage,
   shownHostPressureKinds,
@@ -24,7 +23,7 @@ import {
 } from "@t3tools/contracts";
 import { formatBytes } from "@t3tools/shared/formatBytes";
 import { AsyncResult } from "effect/reactivity";
-import { useGT, useMessages } from "gt-react-native";
+import { part, plural, useGT, useMessages } from "gt-react-native";
 import { createContext, use, useState } from "react";
 import { Pressable, ScrollView, View, useWindowDimensions } from "react-native";
 
@@ -44,6 +43,8 @@ export type OpenThread = (target: {
   readonly environmentId: string;
   readonly threadId: string;
 }) => void;
+type GT = ReturnType<typeof useGT>;
+
 type Strained = {
   readonly environmentId: EnvironmentId;
   readonly label: string;
@@ -65,7 +66,7 @@ export function HostPressurePill(props: {
   readonly onOpenThread: OpenThread;
   readonly onCollapsedHeightChange: (height: number) => void;
 }) {
-  const m = useMessages();
+  const gt = useGT();
   const configs = useServerConfigs();
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
   const preferences = useAtomValue(mobilePreferencesAtom);
@@ -100,9 +101,21 @@ export function HostPressurePill(props: {
         });
   if (strained.length === 0) return null;
   const only = strained.length === 1 ? strained[0]! : null;
-  const title = m(
-    only === null ? hostPressureSummary(strained) : hostPressureTitle(only.kinds[0]!, only.label),
-  );
+  const compactLabel =
+    only === null ? compactMachinesLabel(gt, strained) : compactKindLabel(gt, only.kinds[0]!);
+  const compactDetail =
+    only === null
+      ? gt`${plural(
+          { count: strained.length },
+          {
+            one: part`${{ count: strained.length }} machine`,
+            other: part`${{ count: strained.length }} machines`,
+          },
+        )}`
+      : configs.size > 1
+        ? only.label
+        : null;
+  const title = compactDetail === null ? compactLabel : `${compactLabel} · ${compactDetail}`;
   const canHideUntilClear = canHideHostPressureUntilClear(strained);
   const hide = (choice: HostPressureHide) => {
     setExpanded(false);
@@ -200,6 +213,29 @@ function HideOption(props: { readonly label: string; readonly onPress: () => voi
   );
 }
 
+/** Overload covers both CPU and storage stalls, which share one title. */
+const titleGroup = (kind: HostPressureKind) => (kind === "io" ? "cpu" : kind);
+const startsTitleGroup = (kinds: ReadonlyArray<HostPressureKind>, index: number) =>
+  index === 0 || titleGroup(kinds[index]!) !== titleGroup(kinds[index - 1]!);
+
+function compactKindLabel(gt: GT, kind: HostPressureKind): string {
+  switch (kind) {
+    case "memory":
+      return gt`High memory`;
+    case "disk":
+      return gt`Low disk space`;
+    case "cpu":
+    case "io":
+      return gt`High load`;
+  }
+}
+
+function compactMachinesLabel(gt: GT, strained: ReadonlyArray<Strained>): string {
+  const groups = new Set(strained.map((entry) => titleGroup(entry.kinds[0]!)));
+  if (groups.size > 1) return gt`System pressure`;
+  return compactKindLabel(gt, strained[0]!.kinds[0]!);
+}
+
 function SingleMachineDetails(props: {
   readonly entry: Strained;
   readonly machineName: string | null;
@@ -209,9 +245,9 @@ function SingleMachineDetails(props: {
   const { pressure } = props.entry;
   return (
     <>
-      {props.entry.kinds.map((kind) => (
+      {props.entry.kinds.map((kind, index) => (
         <View key={kind} className="gap-1">
-          {props.entry.kinds.length > 1 ? (
+          {startsTitleGroup(props.entry.kinds, index) ? (
             <AppText textRole="footnote" className="font-t3-medium text-foreground">
               {m(hostPressureTitle(kind, props.machineName))}
             </AppText>
@@ -237,10 +273,10 @@ function MachinesDetails(props: {
   );
   return (
     <>
-      {kinds.map((kind) => (
+      {kinds.map((kind, index) => (
         <View key={kind} className="gap-1">
-          {kinds.length > 1 ? (
-            <AppText textRole="footnote" className="text-foreground">
+          {startsTitleGroup(kinds, index) ? (
+            <AppText textRole="footnote" className="font-t3-medium text-foreground">
               {m(hostPressureTitle(kind, null))}
             </AppText>
           ) : null}

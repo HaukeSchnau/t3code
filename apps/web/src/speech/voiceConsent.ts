@@ -23,7 +23,12 @@ export type { AudioDestination };
 
 // Separate keys: a stale window saving ordinary preferences must not restore either grant.
 const CLEANUP_KEY = "t3code:voice-cleanup-grant:v1";
-const sameGrant = Schema.toEquivalence(Schema.NullOr(Grant));
+const AudioGrant = Schema.NullOr(Grant);
+let sameGrantCached:
+  | ((left: typeof AudioGrant.Type, right: typeof AudioGrant.Type) => boolean)
+  | undefined;
+const sameGrant = (left: typeof AudioGrant.Type, right: typeof AudioGrant.Type) =>
+  (sameGrantCached ??= Schema.toEquivalence(AudioGrant))(left, right);
 const RAW_AUDIO_KEY = "t3code:voice-raw-audio:v1";
 const RawAudioChoice = Schema.NullOr(Schema.Boolean);
 
@@ -35,7 +40,9 @@ export function readRawAudioChoice() {
   return readLocalStorageValue(RAW_AUDIO_KEY, null, RawAudioChoice);
 }
 const CleanupGrant = Schema.NullOr(Schema.String);
-const decodeChoice = Schema.decodeSync(Schema.fromJsonString(AudioChoice));
+let decodeChoiceCached: ((input: string) => AudioChoice) | undefined;
+const decodeChoice = (input: string) =>
+  (decodeChoiceCached ??= Schema.decodeSync(Schema.fromJsonString(AudioChoice)))(input);
 const readChoice = () => readLocalStorageValue(AUDIO_KEY, null, AudioChoice);
 
 function readSaveMarker(id: string | undefined) {

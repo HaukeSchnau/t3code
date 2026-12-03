@@ -423,6 +423,7 @@ query PullRequestActivity(
   $name: String!
   $number: Int!
   $head: Boolean!
+  $commitChecks: Boolean!
   $withComments: Boolean!
   $commentsAfter: String
   $withReviews: Boolean!
@@ -462,6 +463,7 @@ query PullRequestActivityLegacy(
   $name: String!
   $number: Int!
   $head: Boolean!
+  $commitChecks: Boolean!
   $withComments: Boolean!
   $commentsAfter: String
   $withReviews: Boolean!
@@ -512,6 +514,20 @@ fragment PullRequestActivityFields on PullRequest {
         oid
         messageHeadline
         committedDate
+        statusCheckRollup @include(if: $commitChecks) {
+          state
+          contexts {
+            totalCount
+            checkRunCountsByState {
+              state
+              count
+            }
+            statusContextCountsByState {
+              state
+              count
+            }
+          }
+        }
         # Without a page: GitHub charges one for each of the hundred commits.
         parents {
           totalCount
@@ -677,6 +693,33 @@ query ReviewerCandidates($owner: String!, $name: String!, $number: Int!, $query:
             ... on Bot {
               login
               avatarUrl
+            }
+          }
+        }
+      }
+      suggestedReviewers {
+        isAuthor
+        isCommenter
+        reviewer {
+          login
+          name
+          avatarUrl
+        }
+      }
+      requestEvents: timelineItems(itemTypes: [REVIEW_REQUESTED_EVENT], last: 100) {
+        nodes {
+          ... on ReviewRequestedEvent {
+            createdAt
+            requestedReviewer {
+              ... on User {
+                login
+              }
+              ... on Team {
+                slug
+              }
+              ... on Bot {
+                login
+              }
             }
           }
         }

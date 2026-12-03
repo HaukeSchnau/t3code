@@ -22,6 +22,7 @@ import {
   type SafePolygonSide,
 } from "~/lib/safePolygon";
 
+import { isReturningFocus } from "./focus-return";
 import {
   Tooltip,
   TooltipPopup,
@@ -488,7 +489,12 @@ export function useSharedTooltip(
     },
     // Capture runs outer triggers first, so a nested trigger still wins as it did on pointerenter.
     onPointerMoveCapture: (event) => {
-      if (!awaitingPointerMove.current || event.pointerType === "touch") return;
+      if (
+        !awaitingPointerMove.current ||
+        event.pointerType === "touch" ||
+        scrollTracker?.suppressHover()
+      )
+        return;
       awaitingPointerMove.current = false;
       const trigger = event.currentTarget;
       anchorRef.current = trigger;
@@ -512,6 +518,7 @@ export function useSharedTooltip(
     },
     // Keyboard focus shows it at once, as Base UI does.
     onFocus: (event) => {
+      if (isReturningFocus(event.currentTarget.ownerDocument)) return;
       // A wrapper's handler sees focus bubble from the control inside it, so check the focused element.
       const focused = event.target instanceof Element ? event.target : event.currentTarget;
       if (enabled && focused.matches(":focus-visible")) {

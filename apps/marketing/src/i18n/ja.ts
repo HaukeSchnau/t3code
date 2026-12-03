@@ -35,10 +35,16 @@ export const ja: Messages = {
     heroSource: "コードを盗もう",
     appOfTheYear: "今年のベストアプリ",
     sourceLink: "コードを盗もう（合法的に）",
+    alsoOnPhone: "スマホでも使えます：",
     screenshotAlt:
-      "ひとつのスレッドで Claude、Codex、Muse、Gemini のサブエージェントを動かす T3 Code",
+      "スレッド一覧の横で Claude のスレッドを開いた T3 Code。ドッキングされた詳細カードに、ブランチ、変更、チェックを通過したリンク済みのプルリクエスト、使用量の上限、コンテキスト、オートメーション、フォークが表示されています",
     endorsementsTitle: "{users}人以上の開発者たちが「悪くない」と言っています",
+    endorsementsSub: "温かいツイートまでいただいています。",
+    endorsementsLabel: "開発者の声",
+    readPost: "X で {handle} の投稿を読む",
     harnessTitle: ["サブスクは", "持ち込みで"],
+    harnessBody:
+      "T3 Code はトークンの上乗せ販売を行いません。すでにお持ちの認証情報で、Claude Code、Codex、Antigravity、OpenCode、Grok Build、Muse Code をつなぐだけ。T3 Code は制御プレーンのみを提供。プランは今のままで。",
     googleSignIn: "Google でサインイン",
     browserSignIn: "ブラウザでサインイン",
     phoneAlt: "3 台のマシンのエージェントスレッドを一覧表示するスマホ版 T3 Code",
@@ -61,6 +67,27 @@ export const ja: Messages = {
       done: "もう試せます。",
     },
     relayDone: "完了",
+    harnessPoints: [
+      "キーの再販なし。使用量の上限なし。",
+      "スレッドの途中でモデルを切り替え。",
+      "対応エージェントは毎週追加。",
+    ],
+    gitVisualLabel:
+      "T3 Code の Git ワークフローの図：diff を確認し、変更をコミットしてプッシュし、プルリクエストを作成する。",
+    prReady: "準備完了",
+    prCommits: "3 コミット",
+    viewDiff: "diff を表示",
+    openPullRequest: "プルリクエストを作成",
+    commitPush: "コミット＆プッシュ",
+    gitTitle: "ボタンひとつでコミット、プッシュ、PR 作成。",
+    gitBody:
+      "エージェントのスレッドはそれぞれ専用のブランチに書き込みます。仕上がったら、ボタンひとつで GitHub に PR を作成。タイトル、本文、変更履歴も自動で生成されます。ターミナルでの面倒な操作は不要です。",
+    gitPoints: [
+      "PR のタイトルと本文を自動生成",
+      "プッシュ前にインラインで diff をレビュー",
+      "ドラフト PR、スタック PR、PR の修正",
+      "既存の GitHub 認証をそのまま利用",
+    ],
     openTitle: "気に入らなければ、フォークすればいい。",
     openLead: "コードはすべてオープンソース。",
     openPoints: [
@@ -71,7 +98,13 @@ export const ja: Messages = {
         rest: "セルフホストも、自分の名前での公開も自由です。",
       },
     ],
+    stars: "{stars} スター",
+    forkOnGithub: "GitHub でフォーク",
+    browseSource: "ソースを見る",
     ctaTitle: ["あなたのエージェントに、", "ターミナルよりふさわしい場所を。"],
+    ctaSub:
+      "T3 Code は無料、オープンソースで、高速です。インストールしたら、お使いのハーネスをつなぐだけ。すぐに仕事に取り掛かれます。",
+    otherPlatforms: "ほかのプラットフォーム",
   },
   download: {
     title: "T3 Code をダウンロード（macOS、Windows、Linux）| T3 Code",
@@ -82,10 +115,13 @@ export const ja: Messages = {
     channelLabel: "リリースチャンネル",
     stable: "安定版",
     nightly: "Nightly",
+    stableTagline: "どのリリースも、先に Nightly で使われたビルドです。",
+    nightlyTagline: "新しい変更を、安定版より先にいち早く。荒削りな部分もあります。",
     intelNote: "Intel Mac をお使いですか？　{link}。",
     intelLink: "x64 版をダウンロード",
     linuxNote:
       "アプリ内で更新するには、.deb をインストールするか、AppImage を直接実行してください。展開したコピーはアプリ内で更新できません。",
+    exeArmNote: "ARM をお使いですか？　arm64 版の {exe} をダウンロード。",
     mobile: "モバイル",
     iphoneIpad: "iPhone と iPad",
     terminal: "ターミナル",

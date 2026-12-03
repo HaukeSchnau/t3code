@@ -12,11 +12,17 @@ export function WizardPopup({
   size = "default",
   ...props
 }: Omit<ComponentProps<typeof DialogPopup>, "className" | "style"> & {
-  readonly size?: "default" | "wide";
+  readonly size?: "default" | "wide" | "setup";
 }) {
   return (
-    <DialogPopup {...props} className={size === "wide" ? "max-w-3xl" : "max-w-xl"}>
-      <div className="flex min-h-0 flex-col overflow-x-clip">{children}</div>
+    <DialogPopup
+      {...props}
+      className={cn(
+        size === "wide" ? "max-w-3xl" : "max-w-xl",
+        size === "setup" && "rounded-[16px]",
+      )}
+    >
+      {children}
     </DialogPopup>
   );
 }
@@ -26,14 +32,22 @@ export function WizardHeader({
   description,
   identity,
   children,
+  layout = "stacked",
 }: {
+  readonly layout?: "stacked" | "inline";
   readonly title: ReactNode;
   readonly description?: ReactNode;
   readonly identity?: ReactNode;
   readonly children?: ReactNode;
 }) {
   return (
-    <DialogHeader>
+    <DialogHeader
+      className={cn(
+        "shrink-0",
+        layout === "inline" &&
+          "flex-row flex-wrap items-center justify-between gap-3 pt-6 pr-14 pb-5 pl-6",
+      )}
+    >
       <DialogTitle className={identity ? "sr-only" : undefined}>{title}</DialogTitle>
       {identity}
       {description ? <DialogDescription>{description}</DialogDescription> : null}
@@ -50,7 +64,11 @@ export function WizardFooter({
   readonly leading?: ReactNode;
 }) {
   return (
-    <DialogFooter variant="bare" className={leading ? "sm:justify-between" : undefined}>
+    <DialogFooter
+      variant="bare"
+      // The banded panel ends at its fill, so the footer brings its own top gap.
+      className={cn("shrink-0 [[data-surface=default]+&]:pt-4", leading && "sm:justify-between")}
+    >
       {leading}
       {leading ? (
         <div className="flex flex-col-reverse gap-2 sm:flex-row">{children}</div>
@@ -79,24 +97,13 @@ export function WizardSteps({
   const gt = useGT();
   const Step = onStepChange ? "button" : "div";
   return (
-    <ol
-      className="grid auto-cols-fr grid-flow-col gap-1 rounded-xl bg-background p-1 ring-1 ring-black/5 dark:bg-white/4 dark:ring-white/5"
-      role="list"
-      aria-label={gt`Setup progress`}
-    >
+    <ol className="flex shrink-0 items-center gap-1.5" aria-label={gt`Setup progress`}>
       {steps.map((step, index) => (
-        <li key={step} className="min-w-0">
+        <li key={step}>
           <Step
             {...(onStepChange
               ? { type: "button" as const, disabled: isStepDisabled?.(index) }
               : {})}
-            className={cn(
-              "flex w-full min-w-0 items-center gap-2 rounded-lg px-2.5 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring max-sm:justify-center max-sm:px-2",
-              onStepChange &&
-                "cursor-pointer hover:bg-card disabled:cursor-default disabled:hover:bg-transparent",
-              index === currentStep &&
-                "bg-card text-foreground shadow-xs ring-1 ring-inset ring-black/5 hover:bg-card dark:shadow-none dark:ring-white/5 forced-colors:bg-[Highlight]! forced-colors:text-[HighlightText]! forced-colors:forced-color-adjust-none forced-colors:[&_*]:text-[HighlightText]! forced-colors:[&_*]:bg-transparent!",
-            )}
             aria-current={index === currentStep ? "step" : undefined}
             aria-label={
               index < currentStep && summaries?.[index]
@@ -104,26 +111,30 @@ export function WizardSteps({
                 : gt`${{ step }}, step ${{ number: index + 1 }}`
             }
             onClick={onStepChange ? () => onStepChange(index) : undefined}
+            className={cn(
+              "flex h-6 items-center gap-1.5 rounded-full border border-transparent ps-1 pe-2.5 text-meta outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+              index === currentStep
+                ? "surface-card border-border text-strong-foreground forced-colors:bg-[Highlight]! forced-colors:text-[HighlightText]! forced-colors:forced-color-adjust-none forced-colors:[&_*]:text-[HighlightText]! forced-colors:[&_*]:bg-transparent!"
+                : "text-muted-foreground",
+              onStepChange &&
+                index < currentStep &&
+                "cursor-pointer hover:text-foreground disabled:cursor-default",
+            )}
           >
             <span
               className={cn(
-                "grid size-5 shrink-0 place-items-center rounded-full text-sm font-medium ring-1",
+                "grid size-4 shrink-0 place-items-center rounded-full text-micro",
                 index < currentStep
-                  ? "bg-primary text-primary-foreground ring-primary"
+                  ? "bg-success/15 text-success"
                   : index === currentStep
-                    ? "bg-primary/10 text-primary ring-primary/30"
-                    : "bg-card text-muted-foreground ring-black/10 dark:bg-white/5 dark:ring-white/10",
+                    ? "bg-info/20 text-info-foreground"
+                    : "bg-foreground/5",
               )}
               aria-hidden
             >
-              {index < currentStep ? <CheckIcon className="size-4 shrink-0" /> : index + 1}
+              {index < currentStep ? <CheckIcon className="size-3" /> : index + 1}
             </span>
-            <span
-              className={cn(
-                "min-w-0 truncate text-sm font-medium max-sm:hidden",
-                index === currentStep ? "text-foreground" : "text-muted-foreground",
-              )}
-            >
+            <span className="max-sm:hidden">
               {step}
               {showSummaries && index < currentStep && summaries?.[index]
                 ? `: ${summaries[index]}`
@@ -139,22 +150,32 @@ export function WizardSteps({
 export function WizardPanel({
   children,
   holdHeight = false,
+  surface = "default",
   className,
 }: {
   readonly children: ReactNode;
   readonly holdHeight?: boolean;
+  readonly surface?: "default" | "bare" | "setup";
   readonly className?: string;
 }) {
   return (
-    <div
-      data-slot="dialog-panel"
-      className="flex min-h-0 min-w-0 flex-col bg-background/80 ring-1 ring-black/5 dark:bg-white/2 dark:ring-white/5"
+    <ScrollArea
+      data-surface={surface}
+      orientation="vertical"
+      radius="none"
+      scrollFade
+      observeContent
+      className={cn(
+        "last:rounded-b-[calc(var(--radius-pane)-1px)]",
+        surface === "default" && "bg-muted ring-1 ring-hairline",
+      )}
     >
-      <ScrollArea observeContent>
-        <div className={cn("px-6 py-5", className)}>
-          <AnimatedHeight holdHeight={holdHeight}>{children}</AnimatedHeight>
-        </div>
-      </ScrollArea>
-    </div>
+      <div
+        data-slot="dialog-panel"
+        className={cn("min-w-0 space-y-4 px-6 py-5", surface === "setup" && "pt-0 pb-6", className)}
+      >
+        <AnimatedHeight holdHeight={holdHeight}>{children}</AnimatedHeight>
+      </div>
+    </ScrollArea>
   );
 }

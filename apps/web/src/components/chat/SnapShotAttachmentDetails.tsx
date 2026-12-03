@@ -78,11 +78,9 @@ function snapShotIncludesAccessibility(source: SnapShotSource): boolean {
 
 export function SnapShotCopyButton({
   onCopy,
-  expanded = false,
   side = "top",
 }: {
   onCopy: () => Promise<void>;
-  expanded?: boolean;
   side?: "top" | "right" | "bottom" | "left";
 }) {
   const m = useMessages();
@@ -113,15 +111,15 @@ export function SnapShotCopyButton({
                   ),
               );
             }}
-            size={expanded ? "icon" : "xs"}
-            variant={expanded ? "media-action" : "ghost-muted"}
+            size="xs"
+            variant="ghost-muted"
           />
         }
       >
         {copied ? (
-          <CheckIcon className={expanded ? undefined : "size-3 text-primary"} aria-hidden="true" />
+          <CheckIcon className="size-3 text-primary" aria-hidden="true" />
         ) : (
-          <CopyIcon className={expanded ? undefined : "size-3"} aria-hidden="true" />
+          <CopyIcon className="size-3" aria-hidden="true" />
         )}
       </TooltipTrigger>
       <TooltipPopup side={side}>
@@ -134,13 +132,11 @@ export function SnapShotCopyButton({
 export function SnapShotContentsButton({
   source,
   className,
-  expanded = false,
   side = "top",
   onCopySnapshot,
 }: {
   source: SnapShotSource;
   className?: string;
-  expanded?: boolean;
   side?: "top" | "right" | "bottom" | "left";
   onCopySnapshot?: (() => Promise<void>) | undefined;
 }) {
@@ -163,14 +159,14 @@ export function SnapShotContentsButton({
                   }
                   className={className}
                   onClick={(event) => event.stopPropagation()}
-                  size={expanded ? "icon" : "icon-micro"}
-                  variant={expanded ? "media-action" : "overlay"}
+                  size="icon-micro"
+                  variant="overlay"
                 />
               }
             />
           }
         >
-          <ContentsIcon className={expanded ? undefined : "size-3"} aria-hidden="true" />
+          <ContentsIcon className="size-3" aria-hidden="true" />
         </TooltipTrigger>
         <TooltipPopup side={side}>{tooltip}</TooltipPopup>
       </Tooltip>

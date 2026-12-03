@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 import "~/index.css";
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 import { SidebarMenu, SidebarProvider } from "../ui/sidebar";
 import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
 
@@ -18,36 +18,31 @@ const state = vi.hoisted(() => ({
   configs: new Map<string, Machine>(),
   disconnected: new Set<string>(),
   presentationsAtom: Symbol("presentationsAtom"),
-  hostPressureAtom: Symbol("hostPressureAtom"),
   shell: null as object | null,
   openHandoff: vi.fn(),
 }));
 vi.mock("../../state/presentation", () => ({
   environmentPresentations: { presentationsAtom: state.presentationsAtom },
-  environmentHostPressureAtom: state.hostPressureAtom,
 }));
 vi.mock("@effect/atom-react", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@effect/atom-react")>();
   return {
     ...actual,
-    useAtomValue: (atom: unknown, ...rest: ReadonlyArray<unknown>) => {
-      if (atom === state.presentationsAtom) {
-        return new Map(
-          [...state.configs.keys()].map((id) => [
-            id,
-            { connection: { phase: state.disconnected.has(id) ? "offline" : "connected" } },
-          ]),
-        );
-      }
-      if (atom === state.hostPressureAtom) {
-        return new Map([...state.configs].map(([id, config]) => [id, config.hostPressure]));
-      }
-      return (actual.useAtomValue as (...args: ReadonlyArray<unknown>) => unknown)(atom, ...rest);
-    },
+    useAtomValue: (atom: unknown, ...rest: ReadonlyArray<unknown>) =>
+      atom === state.presentationsAtom
+        ? new Map(
+            [...state.configs.keys()].map((id) => [
+              id,
+              { connection: { phase: state.disconnected.has(id) ? "offline" : "connected" } },
+            ]),
+          )
+        : (actual.useAtomValue as (...args: ReadonlyArray<unknown>) => unknown)(atom, ...rest),
   };
 });
 vi.mock("../../state/entities", () => ({
   useServerConfigs: () => state.configs,
+  useHostPressures: () =>
+    new Map([...state.configs].map(([id, machine]) => [id, machine.hostPressure])),
   useQuietThreadShell: () => state.shell,
 }));
 vi.mock("../../state/threadHandoff", async () => {
@@ -87,11 +82,15 @@ function setup(machines: Record<string, Partial<HostPressure>>, disconnected: st
   );
 }
 
-const warning = (
-  <SidebarMenu>
-    <SidebarHostPressureWarning />
-  </SidebarMenu>
-);
+function renderWarning(key?: string) {
+  return (
+    <SidebarProvider>
+      <SidebarMenu>
+        <SidebarHostPressureWarning key={key} />
+      </SidebarMenu>
+    </SidebarProvider>
+  );
+}
 
 const idleShell = {
   title: "Big build",
@@ -102,38 +101,57 @@ const idleShell = {
 };
 
 describe("SidebarHostPressureWarning", () => {
-  it("names the strained machine on the icon and in the details", async () => {
+  it("renders a footer icon button with full label and opens details in a popover", async () => {
     setup({ cups: { memory: "severe" }, nucbox: {} });
-    await using screen = await render(<SidebarProvider>{warning}</SidebarProvider>);
-    const trigger = screen.getByRole("button", { name: "cups is low on memory" });
-    expect(trigger.element().textContent).toBe("");
-    await trigger.click();
-    await expect
-      .element(page.getByRole("heading", { name: "cups is low on memory" }))
-      .toBeVisible();
-    await expect.element(page.getByRole("group", { name: "Dismiss notice" })).toBeVisible();
+    await using screen = await render(renderWarning());
+    const trigger = screen.container.querySelector<HTMLButtonElement>("[data-host-pressure]");
+    expect(screen.container.querySelectorAll("[data-host-pressure]")).toHaveLength(1);
+    expect(trigger?.getAttribute("aria-label")).toBe("cups is low on memory");
+
+    await act(() => trigger!.click());
+    await vi.waitFor(() => {
+      expect(document.body.textContent).toContain("cups is low on memory");
+    });
   });
 
   it("stays hidden until the problem clears, then shows its return", async () => {
     using _dismissals = { [Symbol.dispose]: () => localStorage.clear() };
     setup({ cups: { cpu: "severe", severeSince: { cpu: 1_000 } } });
-    await using screen = await render(<SidebarProvider>{warning}</SidebarProvider>);
-    const trigger = screen.getByRole("button", { name: "cups is overloaded" });
-    await trigger.click();
-    await page.getByRole("button", { name: "Until it clears" }).click();
-    await expect.element(trigger).not.toBeInTheDocument();
+    await using screen = await render(renderWarning());
+    expect(
+      screen.container
+        .querySelector<HTMLButtonElement>("[data-host-pressure]")
+        ?.getAttribute("aria-label"),
+    ).toBe("cups is overloaded");
+    await act(() =>
+      screen.container.querySelector<HTMLButtonElement>("[data-host-pressure]")!.click(),
+    );
+    const untilClear = await vi.waitFor(() => {
+      const button = [...document.querySelectorAll("button")].find(
+        (candidate) => candidate.textContent === "Until it clears",
+      );
+      expect(button).toBeDefined();
+      return button!;
+    });
+    expect(document.body.textContent).toContain("cups is overloaded");
+    await act(() => untilClear.click());
+    expect(screen.container.querySelector("[data-host-pressure]")).toBeNull();
 
     setup({ cups: { cpu: "severe", severeSince: { cpu: 90_000 } } });
     // The mocked configs are not reactive, so remount to read the new episode.
-    await screen.rerender(<SidebarProvider key="returned">{warning}</SidebarProvider>);
-    await expect.element(trigger).toBeVisible();
+    await screen.rerender(renderWarning("returned"));
+    expect(
+      screen.container
+        .querySelector<HTMLButtonElement>("[data-host-pressure]")
+        ?.getAttribute("aria-label"),
+    ).toBe("cups is overloaded");
   });
 
   it("offers to move an idle heavy thread to another machine", async () => {
     using _shell = { [Symbol.dispose]: () => (state.shell = null) };
     state.shell = { ...idleShell, source: {} };
     setup({ cups: { memory: "severe" } });
-    await using screen = await render(<SidebarProvider>{warning}</SidebarProvider>);
+    await using screen = await render(renderWarning());
     await screen.getByRole("button", { name: "cups is low on memory" }).click();
     await page.getByRole("button", { name: "Move", exact: true }).click();
     expect(state.openHandoff).toHaveBeenCalledWith({
@@ -160,7 +178,7 @@ describe("SidebarHostPressureWarning", () => {
       ...machine,
       environment: { ...machine.environment, capabilities: { threadHandoffBlocked: reports } },
     });
-    await using screen = await render(<SidebarProvider>{warning}</SidebarProvider>);
+    await using screen = await render(renderWarning());
     await screen.getByRole("button", { name: "cups is low on memory" }).click();
     await expect.element(page.getByText("Big build")).toBeVisible();
     await expect

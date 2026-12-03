@@ -178,7 +178,7 @@ export function TimelineMinimap({
   const hitArea = (
     <div
       className={cn(
-        "pointer-events-none absolute bottom-0 h-[calc(100cqh+var(--chat-header-height,0px))] w-18",
+        "pointer-events-none absolute bottom-0 h-[calc(100cqh-var(--timeline-top-inset,0px))] w-18",
         // Align to the viewport edge even when the scroller's lane insets differ.
         "left-[calc(50%-50cqw+(var(--chat-lane-inset-end,0px)-var(--chat-lane-inset-start,0px))/2)]",
         !hasPersistentGutter && "hidden [@media(pointer:fine)]:block",
@@ -299,7 +299,7 @@ export function TimelineMinimap({
       {/* Everything visible is painted outside the scroller, or macOS scroll bounce drags it with the messages. */}
       <div
         className={cn(
-          "pointer-events-none absolute bottom-0 left-0 top-[calc(-1*var(--chat-header-height,0px))] z-40 select-none",
+          "pointer-events-none absolute top-[var(--timeline-top-inset,0px)] bottom-0 left-0 z-40 select-none",
           !hasPersistentGutter &&
             "hidden transition-opacity duration-150 [@media(pointer:fine)]:block",
           !hasPersistentGutter && hoveredControl === null && focus === null && "opacity-0",
@@ -372,7 +372,7 @@ export function TimelineMinimap({
               className="absolute left-8 w-80 -translate-y-1/2"
               style={{ top: `${activeTopPercent}%` }}
             >
-              <span className="dropdown-glass block rounded-xl p-3 text-left text-popover-foreground shadow-xl shadow-black/25">
+              <span className="surface-popover block rounded-card p-3 text-left text-popover-foreground">
                 <span
                   dir="auto"
                   className="block max-w-full truncate text-sm font-medium leading-5"
@@ -479,7 +479,7 @@ function TimelineMinimapNavigationIcon({
         size="icon-micro"
         variant="ghost-muted"
       >
-        <Icon className="size-4 text-foreground/90" />
+        <Icon className="size-4 text-foreground" />
       </Button>
     </span>
   );

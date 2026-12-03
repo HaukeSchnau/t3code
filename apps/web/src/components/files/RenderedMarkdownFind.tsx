@@ -465,7 +465,9 @@ export function RenderedMarkdownFind(props: {
         // after a mode change. The file tree beside the preview has its own search.
         when: () => {
           const focused = view.document.activeElement;
-          const host = surface.closest('[role="dialog"], [data-preview-panel-mode]');
+          const host = surface.closest(
+            '[role="dialog"], [data-preview-panel-mode], [data-layout-pane-id]',
+          );
           return (
             host?.contains(focused) === true &&
             focused?.closest("[data-file-browser-panel]") == null
@@ -546,7 +548,7 @@ export function RenderedMarkdownFind(props: {
                 <span
                   role="status"
                   className={cn(
-                    "min-w-10 text-center text-xs tabular-nums",
+                    "min-w-10 text-center text-meta tabular-nums",
                     cannotStep && !counting ? "text-destructive" : "text-muted-foreground",
                   )}
                 >

@@ -18,6 +18,7 @@ import {
   type ThreadTurnSubagents,
 } from "@t3tools/client-runtime/state/thread-subagents";
 import { threadFamilyRead } from "@t3tools/client-runtime/state/threads";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import type {
   EnvironmentId,
   OrchestrationProjectShell,
@@ -39,6 +40,9 @@ import { useMessages } from "../../i18n/messages.ts";
 import { useInspectorPane } from "../../navigation/splitView.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { environmentPresentations } from "../../state/environments.ts";
+import { useDeviceSupportEnabled, useThreadDevicePreviewCount } from "../../state/device.ts";
+import { useServerBrowserEnabled, useThreadServerBrowserTabCount } from "../../state/preview.ts";
+import { useEnvironmentScope } from "../../state/server.ts";
 import { peerLinkEnvironment } from "../../state/peerLinks.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import {
@@ -49,6 +53,7 @@ import {
 } from "../../state/threads.ts";
 import { GlassSurface } from "../../ui/GlassSurface.tsx";
 import { Icon } from "../../ui/Icon.tsx";
+import { Button } from "../../ui/Button.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
@@ -72,7 +77,10 @@ import {
   toneColor,
 } from "./SubagentMeta.tsx";
 import { resolveSubagentRowPresentation } from "./threadAgentsPresentation.ts";
+import { BackgroundWorkLines } from "./ThreadBackgroundWorkScreen.tsx";
+import { ThreadGuestShareBar, useThreadGuestShare } from "./ThreadGuestShareBar.tsx";
 import { useThreadInspectorPreviewOpener } from "./threadInspectorContext.ts";
+import { ThreadSideChatsSection } from "./ThreadSideChatsRow.tsx";
 import { ThreadWorkflowGroup } from "./ThreadWorkflowGroup.tsx";
 import { useSubagentStop } from "./useSubagentStop.ts";
 
@@ -140,7 +148,7 @@ export function useThreadHasSubagents(threadRef: ScopedThreadRef | null): boolea
 }
 
 /** This turn's agents, without the archived children the agents screen leaves out. */
-function useThreadTurnSubagents(threadRef: ScopedThreadRef): ThreadTurnSubagents | null {
+export function useThreadTurnSubagents(threadRef: ScopedThreadRef): ThreadTurnSubagents | null {
   const familySettled = useAtomValue(
     threadFamilies.familyAtom(threadRef.environmentId, threadRef.threadId),
     (result) => threadFamilyRead(result) === "settled",
@@ -420,7 +428,7 @@ function AgentRowBody(props: {
         presentation.detail ? (
           <Text
             fontSize={13}
-            color={presentation.tone === "failed" ? theme.closed : theme.muted}
+            color={presentation.tone === "failed" ? theme.danger : theme.muted}
             numberOfLines={3}
           >
             {presentation.detail}
@@ -437,6 +445,8 @@ function AgentRowBody(props: {
 export interface ThreadAgentsInspectorProps {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
+  readonly onOpenBrowser: () => void;
+  readonly onOpenDevice: () => void;
 }
 
 export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsInspectorProps }) {
@@ -453,7 +463,6 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
     environmentId,
     threadId,
   }));
-
   useMountThreadFamily(threadRef, "sheet");
   const familyReadState = threadFamilyRead(
     useAtomValue(threadFamilies.familyAtom(threadRef.environmentId, threadRef.threadId)),
@@ -485,6 +494,19 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
     return map;
   }, [descendantShells, parentShell]);
 
+  const sideChats = useAtomValue(environmentThreadShells.sideChatsAtom(threadRef));
+  const childRequests = useAtomValue(environmentThreadShells.childThreadInputsAtom(threadRef));
+  const hasBackgroundWork = useAtomValue(
+    environmentThreadShells.threadShellAtom(threadRef),
+    (shell) => (shell?.pendingBackgroundTasks?.length ?? 0) > 0,
+  );
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const guestShare = useThreadGuestShare(threadRef);
+  const browserEnabled = useServerBrowserEnabled(environmentId);
+  const browserCount = useThreadServerBrowserTabCount({ ...threadRef, enabled: browserEnabled });
+  const deviceEnabled = useDeviceSupportEnabled(environmentId);
+  const deviceCount = useThreadDevicePreviewCount({ ...threadRef, enabled: deviceEnabled });
+  const hasPreviews = browserCount > 0 || deviceCount > 0;
   const overview = useMemo(
     () =>
       deriveThreadSubagentsOverview({
@@ -495,6 +517,18 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
         resolve: m,
       }),
     [descendantShells, familyReadState, m, subagentsSource, threadRef.threadId],
+  );
+  const unlistedRequests = childRequests.filter(
+    (child) =>
+      !sideChats.some(
+        (chat) => chat.environmentId === child.environmentId && chat.id === child.id,
+      ) &&
+      !overview.rows.some(
+        (row) =>
+          (environmentId === child.environmentId && row.childThreadId === child.id) ||
+          (row.subagent?.remoteChild?.environmentId === child.environmentId &&
+            row.subagent.remoteChild.threadId === child.id),
+      ),
   );
   const sections = useMemo(() => agentSections(overview.rows), [overview.rows]);
   const reachSubagents = useMemo(
@@ -582,7 +616,7 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
         title={{
-          text: m(msg("Agents")),
+          text: m(msg("Thread activity")),
           ...(running > 0
             ? {
                 subtitle: m(
@@ -595,7 +629,17 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
       {/* A thread keeps every agent it ever started. Each top-level agent is a List cell of its
         own, so only the ones on screen are mounted; a card's cells join into one card. */}
       <ScrollPage lazy paddingHorizontal={20} paddingTop={8} paddingBottom={24}>
-        {sections.length === 0 ? (
+        {overview.rows.length > 0 ? (
+          <Text fontSize={12} color={theme.muted} layout={{ paddingTop: 16 }}>
+            {m(msg("Agents"))}
+          </Text>
+        ) : null}
+        {overview.rows.length === 0 &&
+        sideChats.length === 0 &&
+        childRequests.length === 0 &&
+        !hasPreviews &&
+        !guestShare &&
+        !hasBackgroundWork ? (
           <Text
             key="empty"
             fontSize={14}
@@ -652,6 +696,60 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
             });
           })
         )}
+        {unlistedRequests.map((child) => (
+          <Button
+            key={`${child.environmentId}:${child.id}`}
+            label={
+              child.hasPendingApprovals
+                ? m(msg`Open approval from ${{ title: child.title }}`)
+                : m(msg`Open question from ${{ title: child.title }}`)
+            }
+            tone="text"
+            onPress={() =>
+              open({ environmentId: child.environmentId, threadId: child.id }, child.title)
+            }
+          />
+        ))}
+        <ThreadSideChatsSection
+          sideChats={sideChats}
+          onOpen={(threadId, title) => open({ environmentId, threadId }, title)}
+        />
+        {hasPreviews ? (
+          <View layout={{ alignItems: "flex-start", paddingTop: 16 }}>
+            <Text fontSize={12} color={theme.muted}>
+              {m(msg("Previews"))}
+            </Text>
+            {browserCount > 0 ? (
+              <Button
+                label={m(msg("View browser"))}
+                icon="globe"
+                tone="text"
+                onPress={
+                  inspector?.onOpenBrowser ??
+                  (() => navigation.push("ThreadBrowserPreview", threadRef))
+                }
+              />
+            ) : null}
+            {deviceCount > 0 ? (
+              <Button
+                label={m(msg("View device"))}
+                icon="iphone"
+                tone="text"
+                onPress={
+                  inspector?.onOpenDevice ??
+                  (() => navigation.push("ThreadDevicePreview", threadRef))
+                }
+              />
+            ) : null}
+          </View>
+        ) : null}
+        <ThreadGuestShareBar threadRef={threadRef} canOperateThread={canOperate} />
+        <BackgroundWorkLines
+          threadRef={threadRef}
+          canOperate={canOperate}
+          showBackground
+          onClose={null}
+        />
       </ScrollPage>
     </View>
   );

@@ -20,6 +20,9 @@ export async function openApp(path: string, beforeRender?: (router: AppRouter) =
   const router = getRouter(createMemoryHistory({ initialEntries: [path] }));
   await router.load();
   beforeRender?.(router);
+  // The workspace panes fill their parent, so without a height nothing in them is visible.
+  const container = document.createElement("div");
+  container.style.cssText = "height: 100dvh; width: 100%;";
   // AppRoot brings its own router.
-  return { ...(await render(<AppRoot router={router} />, { router: false })), router };
+  return { ...(await render(<AppRoot router={router} />, { container, router: false })), router };
 }

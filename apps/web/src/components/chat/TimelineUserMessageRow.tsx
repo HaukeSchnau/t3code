@@ -4,14 +4,31 @@ import { InlineAudioPreview } from "../files/InlineAudioPreview";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
-import { part, plural, T, useGT, useMessages, Var } from "gt-react";
+import { msg, part, plural, T, useGT, useMessages, Var, type Msg } from "gt-react";
+import { mergeProps } from "@base-ui/react/merge-props";
+import { useRender } from "@base-ui/react/use-render";
+import { type TimelineRow, TimelineRowActivityCtx, TimelineRowCtx } from "./timelineRowContext";
+import { SlashCommandTimelineRow } from "./TimelineWorkGroupRows";
+import type { TimelineSlashCommand } from "./MessagesTimeline.logic";
+import {
+  MESSAGE_HEADING_LEVEL,
+  MessageAuthorHeading,
+  OwnerMessageAuthorContext,
+  SlashCommandChip,
+  TimelineRowTimestamp,
+} from "./TimelineRowParts";
+import {
+  LONE_IMAGE_MIN_SIDE_PX,
+  loneImageFrameSize,
+  resolvePreviewAnnotationImage,
+  userMessageFileLabel,
+} from "./TimelineUserMessageRow.logic";
+import { UserMessageContextReferenceChip } from "./UserMessageContextChips";
 import { findRevealRef } from "./markdownFindContext";
 import {
   type EnvironmentId,
-  type EnvironmentMachineKind,
   isThreadMoveMessage,
   type MessageId,
-  type OrchestrationV2LinkedSender,
   type ScheduledTaskId,
   ThreadId,
 } from "@t3tools/contracts";
@@ -24,11 +41,20 @@ import {
 import { Link } from "@tanstack/react-router";
 import { SideThreadsOpenContext } from "../../hooks/useSideThreadTrigger";
 import { useThreadTitle } from "../../state/threadTitles";
-import { useEnvironmentLabel, useEnvironmentMachine } from "../../state/environments";
-import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { useEnvironmentQuery } from "../../state/query";
-import { serverEnvironment } from "../../state/server";
-import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
+import { useAtomValue } from "@effect/atom-react";
+import { Atom } from "effect/reactivity";
+import {
+  resolveSwitchNote,
+  type SwitchNote as SwitchNotePresentation,
+} from "@t3tools/client-runtime/handoff";
+import {
+  replaceComposerContextReferences,
+  collectComposerContextReferences,
+  formatComposerContextReference,
+  lostQuestionsAnsweredBy,
+} from "@t3tools/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
 import { memo, use, useState, type ReactNode } from "react";
 import {
@@ -37,27 +63,25 @@ import {
 } from "../../session-logic";
 import {
   type ChatFileAttachment,
+  type ChatMessage,
   isFileAttachment,
   isImageAttachment,
   isVideoAttachment,
 } from "../../types";
-import ChatMarkdown from "../ChatMarkdown";
+import ChatMarkdown, { type ChatMarkdownContextReference } from "../ChatMarkdown";
 import {
-  ArrowRightIcon,
   CalendarClockIcon,
   ChevronDownIcon,
   DownloadIcon,
   EyeIcon,
   type LucideIcon,
   MessagesSquareIcon,
-  MonitorUpIcon,
-  Redo2Icon,
   PencilIcon,
   LinkIcon,
+  Redo2Icon,
 } from "lucide-react";
-import { Button } from "../ui/button";
-import { TimelineSystemDivider } from "./TimelineSystemDivider";
-import { FreshSessionRow, useModelSwitchNote } from "./V2LifecycleRow";
+import { Button, InlineButton } from "../ui/button";
+import { FreshSessionRow, SwitchNote, ThreadMoveRow } from "./V2LifecycleRow";
 import { useAssetUrlRefresh, useAssetUrls, useAssetUrlState } from "../../assets/assetUrls";
 import { AttachmentImage } from "../media/AttachmentImage";
 import { MediaVideoPlayer } from "../media/MediaVideoPlayer";
@@ -81,73 +105,78 @@ import {
   selectedMessageContextFragment,
 } from "~/lib/composerContextRecords";
 import {
-  collectComposerContextReferences,
-  formatComposerContextReference,
-  lostQuestionsAnsweredBy,
-} from "@t3tools/shared/composerContextReferences";
-import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
   encodeComposerContextClipboardHtml,
   encodeComposerContextFragment,
 } from "@t3tools/shared/composerContextClipboard";
 import { chatMarkdownClipboardPayload } from "@t3tools/shared/markdownClipboard";
-import type { ChatMarkdownContextReference } from "../ChatMarkdown";
 import { cn } from "~/lib/utils";
 import { markdownProseDirection, textDirection } from "~/textDirection";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { formatChatTimestampTooltip, formatDayAwareTimestamp } from "../../timestampFormat";
 import { WorkflowOpeningBlock } from "./WorkflowOpeningBlock";
 import { useTallEnoughToFold } from "./useTallEnoughToFold";
-import { TimelineRowCtx, TimelineRowActivityCtx, type TimelineRow } from "./timelineRowContext";
-import {
-  MESSAGE_HEADING_LEVEL,
-  MessageAuthorHeading,
-  OwnerMessageAuthorContext,
-  TimelineRowTimestamp,
-} from "./TimelineRowParts";
 import { linkPastedSecretReferences } from "@t3tools/client-runtime/secret-request";
 import { SavedSecretChip } from "./SavedSecretChip";
-import { UserMessageContextReferenceChip } from "./UserMessageContextChips";
-import {
-  LONE_IMAGE_MIN_SIDE_PX,
-  loneImageFrameSize,
-  resolvePreviewAnnotationImage,
-  userMessageFileLabel,
-} from "./TimelineUserMessageRow.logic";
+import type { MessageResolver } from "~/i18n/messages";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 // Drawn inside the media so dark screenshots keep an edge on the dark background.
 const MEDIA_EDGE_CLASS_NAME =
   "relative after:pointer-events-none after:absolute after:inset-0 after:z-10 after:rounded-[inherit] after:ring-1 after:ring-inset after:ring-black/9 dark:after:ring-white/12";
 
+// A scroller's own border-radius does not clip its classic scrollbar; an ancestor's clip does.
+const FOLDED_BODY_CLIP_CLASS_NAME = "overflow-hidden rounded-b-pane";
+
+interface LoneImageSize {
+  readonly width: number;
+  readonly height: number;
+}
+
+// Keyed by attachment id, so a row the list mounts again starts at its final size.
+const LONE_IMAGE_SIZE_CACHE_LIMIT = 512;
+const loneImageSizeCache = new Map<string, LoneImageSize>();
+
+function rememberLoneImageSize(id: string, size: LoneImageSize) {
+  if (!loneImageSizeCache.has(id) && loneImageSizeCache.size >= LONE_IMAGE_SIZE_CACHE_LIMIT) {
+    const oldestId = loneImageSizeCache.keys().next().value;
+    if (oldestId !== undefined) loneImageSizeCache.delete(oldestId);
+  }
+  loneImageSizeCache.set(id, size);
+}
+
 // Attachments carry no dimensions, so the frame keeps its 192px reservation until the image
 // loads. Most screenshots fill that height; only a short image that loads on screen shrinks it.
-function LoneMessageImage({
+function LoneUserAttachmentImage({
+  id,
   name,
   mimeType,
   src,
 }: {
+  readonly id: string;
   readonly name: string;
   readonly mimeType: string;
   readonly src: string;
 }) {
-  const [natural, setNatural] = useState<{ width: number; height: number } | null>(null);
-  const measure = (image: HTMLImageElement | null) => {
-    if (natural !== null || !image?.complete) return;
-    if (image.naturalWidth <= 0 || image.naturalHeight <= 0) return;
-    setNatural({ width: image.naturalWidth, height: image.naturalHeight });
-  };
-  const frame = natural ? loneImageFrameSize(natural) : null;
+  const [size, setSize] = useState(() => loneImageSizeCache.get(id) ?? null);
+  const frame = size === null ? null : loneImageFrameSize(size);
+
   return (
     <AttachmentImage
-      ref={measure}
       name={name}
       mimeType={mimeType}
       src={src}
       alt={name}
       decoding="async"
       loading="lazy"
-      onLoad={(event) => measure(event.currentTarget)}
+      onLoad={(event) => {
+        const { naturalWidth: width, naturalHeight: height } = event.currentTarget;
+        if (width <= 0 || height <= 0) return;
+        rememberLoneImageSize(id, { width, height });
+        setSize((current) =>
+          current?.width === width && current.height === height ? current : { width, height },
+        );
+      }}
       className={cn(
         "block max-w-full transform-gpu object-contain",
         frame ? "h-auto" : "h-48 w-auto min-w-24",
@@ -166,11 +195,22 @@ function LoneMessageImage({
   );
 }
 
-// A scroller's own border-radius does not clip its classic scrollbar; an ancestor's clip does.
-const FOLDED_BODY_CLIP_CLASS_NAME = "overflow-hidden rounded-b-2xl";
-
 const BUBBLE_CHIP_CLASS_NAME =
   "[&_[data-slot=context-chip]]:[--context-chip-message-ink:var(--context-chip-message)]";
+
+function UserFilePreview(props: useRender.ComponentProps<"button">) {
+  return useRender({
+    defaultTagName: "button",
+    props: mergeProps<"button">(
+      {
+        type: "button",
+        className:
+          "group/file hover:surface-ghost-hover focus-visible:ring-ring flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-control text-left focus-visible:ring-2 focus-visible:ring-inset focus-visible:outline-none",
+      },
+      props,
+    ),
+  });
+}
 
 function UserFileCard({
   file,
@@ -184,11 +224,7 @@ function UserFileCard({
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
   const m = useMessages();
-  const pastedText = file.source?._tag === "pasted-text";
   const label = userMessageFileLabel(file, m);
-  const extension =
-    /\.([a-z0-9]{1,8})$/i.exec(file.name)?.[1]?.toUpperCase() ??
-    gt({ context: "file type badge when the name has no extension" })`File`;
   const identity = (
     <>
       <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-background/60">
@@ -196,20 +232,13 @@ function UserFileCard({
       </span>
       <span className="min-w-0 flex-1">
         <span
-          className="block truncate text-sm font-medium group-hover/file:underline"
+          className="block truncate text-body group-hover/file:underline"
           dir={textDirection(label)}
         >
           {label}
         </span>
-        <span className="block text-xs text-muted-foreground tabular-nums">
-          {file.downloadable === false ? (
-            <T>Sending…</T>
-          ) : (
-            <>
-              {!pastedText && `${extension} · `}
-              {formatBytes(file.sizeBytes)}
-            </>
-          )}
+        <span className="block text-caption text-dim-foreground tabular-nums">
+          {file.downloadable === false ? <T>Sending…</T> : <>{formatBytes(file.sizeBytes)}</>}
         </span>
       </span>
     </>
@@ -218,7 +247,7 @@ function UserFileCard({
     <div
       data-markdown-copy={copyMarkdown}
       className={cn(
-        "flex w-64 max-w-full items-center gap-1 rounded-2xl bg-message py-2 ps-2 pe-1 text-message-foreground",
+        "flex w-64 max-w-full items-center gap-1 rounded-2xl surface-bubble py-2 ps-2 pe-1 text-foreground",
         className,
       )}
     >
@@ -231,14 +260,12 @@ function UserFileCard({
         </>
       ) : (
         <>
-          <button
-            type="button"
+          <UserFilePreview
             aria-label={gt`Preview ${{ label }}`}
             onClick={() => ctx.onFileOpen(file)}
-            className="group/file focus-visible:ring-ring/70 flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-xl text-left focus-visible:ring-2 focus-visible:ring-inset focus-visible:outline-none"
           >
             {identity}
-          </button>
+          </UserFilePreview>
           <SharedTooltipTrigger
             render={
               <Button
@@ -249,11 +276,9 @@ function UserFileCard({
               />
             }
             label={
-              <>
-                <T>
-                  Download <Var>{label}</Var>
-                </T>
-              </>
+              <T>
+                Download <Var>{label}</Var>
+              </T>
             }
           >
             <DownloadIcon />
@@ -342,10 +367,10 @@ function UserVideoAttachment({
     return (
       <div
         className={cn(
-          "flex aspect-[4/3] w-full items-center justify-center bg-black px-2 py-3 text-center text-2xs text-white/70",
+          "flex aspect-[4/3] w-full items-center justify-center bg-black px-2 py-3 text-center text-caption text-white/70",
           standalone
             ? cn(MEDIA_EDGE_CLASS_NAME, "rounded-2xl", cornerClassName)
-            : "rounded-lg border border-border/80",
+            : "rounded-lg border border-border",
         )}
       >
         {file.name}
@@ -366,13 +391,10 @@ function UserVideoAttachment({
         if (preview) ctx.onImageExpand(preview);
       }}
       className="block aspect-[4/3] w-full"
-      videoClassName={cn(
-        "aspect-auto size-full",
-        !standalone && "rounded-lg border border-border/80",
-      )}
+      videoClassName={cn("aspect-auto size-full", !standalone && "rounded-lg border border-border")}
       stateClassName={cn(
         "aspect-auto min-h-full bg-black text-white",
-        !standalone && "rounded-lg border border-border/80",
+        !standalone && "rounded-lg border border-border",
       )}
       onRetry={asset ? refreshAssetUrl : undefined}
       actionsSource={asset ? { kind: "video", name: file.name, src, asset } : undefined}
@@ -387,13 +409,47 @@ function UserVideoAttachment({
   );
 }
 
-export function UserMessageRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
+export function UserMessageRow({
+  row,
+  compactCommand,
+}: {
+  row: Extract<TimelineRow, { kind: "message" }>;
+  compactCommand?: TimelineSlashCommand | undefined;
+}) {
+  const item = row.projectedItem?.item;
+  return (
+    <>
+      {item?.type === "user_message" && item.freshContext ? <FreshSessionRow /> : null}
+      <UserMessageContent row={row} compactCommand={compactCommand} />
+    </>
+  );
+}
+
+function UserMessageContent({
+  row,
+  compactCommand,
+}: {
+  row: Extract<TimelineRow, { kind: "message" }>;
+  compactCommand?: TimelineSlashCommand | undefined;
+}) {
   const ctx = use(TimelineRowCtx);
   const item = row.projectedItem?.item;
-  const modelSwitch = item?.type === "user_message" ? item.modelSwitch : undefined;
-  const note = useModelSwitchNote(ctx.activeThreadEnvironmentId, modelSwitch);
-  const specialRow =
-    ctx.workflowOpening?.messageId === row.message.id ? (
+  const source = row.switchHandoff
+    ? { handoff: row.switchHandoff, runs: ctx.runs, shownRunIds: ctx.shownRunIds }
+    : item?.type === "user_message"
+      ? item.modelSwitch
+      : undefined;
+  const providers =
+    useAtomValue(
+      source
+        ? serverEnvironment.providersValueAtom(ctx.activeThreadEnvironmentId)
+        : noSwitchProviders,
+    ) ?? EMPTY_SERVER_PROVIDERS;
+  const note = source ? resolveSwitchNote(source, providers) : null;
+  if (compactCommand)
+    return <UserTimelineRow row={row} compactCommand={compactCommand} note={note} />;
+  return ctx.workflowOpening?.messageId === row.message.id ? (
+    <>
       <WorkflowOpeningBlock
         opening={ctx.workflowOpening}
         environmentId={ctx.activeThreadEnvironmentId}
@@ -401,81 +457,49 @@ export function UserMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mes
           ctx.onOpenThread(ThreadId.make(threadId), undefined, intent)
         }
       />
-    ) : isThreadMoveMessage(row.message) ? (
-      <ThreadMovedRow
-        from={row.message.linkedSender ?? null}
-        toEnvironmentId={ctx.activeThreadEnvironmentId}
-        onOpenThread={ctx.onOpenThread}
-      />
-    ) : null;
-  return (
-    <>
-      {item?.type === "user_message" && item.freshContext ? <FreshSessionRow /> : null}
-      {specialRow ? (
-        <>
-          {specialRow}
-          {note ? <div className="flex justify-end pe-1 pt-1">{note}</div> : null}
-        </>
-      ) : resolveUserMessagePresentation(row.message).attribution === "automation" ? (
-        <AutomationMessageRow row={row} note={note} />
-      ) : (
-        <UserTimelineRow row={row} note={note} />
-      )}
+      {note ? (
+        <div className="flex justify-end pe-1 pt-1">
+          <SwitchNote environmentId={ctx.activeThreadEnvironmentId} note={note} />
+        </div>
+      ) : null}
     </>
+  ) : isThreadMoveMessage(row.message) ? (
+    <ThreadMoveRow
+      from={row.message.linkedSender ?? null}
+      toEnvironmentId={ctx.activeThreadEnvironmentId}
+      onOpenThread={ctx.onOpenThread}
+    />
+  ) : resolveUserMessagePresentation(row.message).attribution === "automation" ? (
+    <AutomationMessageRow row={row} note={note} />
+  ) : (
+    <UserTimelineRow row={row} note={note} />
   );
 }
 
-/**
- * Where a thread that moved from another machine picks up; what is above it happened there.
- * Drawn as a context handoff is, with the two machines in place of the two models.
- */
-function ThreadMovedRow(props: {
-  readonly from: OrchestrationV2LinkedSender | null;
-  readonly toEnvironmentId: EnvironmentId;
-  readonly onOpenThread: (threadId: ThreadId, environmentId?: EnvironmentId) => void;
+const noSwitchProviders = Atom.make(EMPTY_SERVER_PROVIDERS);
+
+function AutomationMessageToggle({
+  besideLink = false,
+  ...props
+}: useRender.ComponentProps<"button"> & {
+  /** Beside a link, it still takes clicks anywhere else on the row. */
+  readonly besideLink?: boolean;
 }) {
-  const gt = useGT();
-  const canOpen = use(SideThreadsOpenContext);
-  const { from } = props;
-  const fromEnvironmentId = from?.environmentId ?? null;
-  const fromLabel = useEnvironmentLabel(fromEnvironmentId);
-  const toLabel = useEnvironmentLabel(props.toEnvironmentId);
-  const fromMachine = useEnvironmentMachine(fromEnvironmentId);
-  const toMachine = useEnvironmentMachine(props.toEnvironmentId);
-  const endpoint = (kind: EnvironmentMachineKind, label: string) => (
-    <span className="inline-flex min-w-0 items-center gap-1.5">
-      <EnvironmentMachineIcon kind={kind} className="size-3 shrink-0" />
-      <span dir="auto" className="truncate font-medium">
-        {label}
-      </span>
-    </span>
-  );
-  const showDestination =
-    toLabel !== null && (fromLabel === null || props.toEnvironmentId !== fromEnvironmentId);
-  return (
-    <TimelineSystemDivider
-      icon={MonitorUpIcon}
-      // A read-only view has no environment of its own to name as the destination.
-      label={fromLabel !== null && !showDestination ? gt`Thread moved from` : gt`Thread moved`}
-      detail={
-        <span className="inline-flex min-w-0 flex-wrap items-center gap-1.5">
-          {fromLabel === null ? gt`from another machine` : endpoint(fromMachine, fromLabel)}
-          {showDestination ? (
-            <>
-              <ArrowRightIcon aria-hidden="true" className="size-3 shrink-0" />
-              {endpoint(toMachine, toLabel)}
-            </>
-          ) : null}
-        </span>
-      }
-      {...(from !== null && canOpen
-        ? {
-            actionLabel: gt`Open original thread`,
-            onAction: () => props.onOpenThread(from.threadId, from.environmentId),
-          }
-        : {})}
-    />
-  );
+  return useRender({
+    defaultTagName: "button",
+    props: mergeProps<"button">(
+      {
+        type: "button",
+        className: cn(
+          "flex min-w-0 cursor-pointer items-center gap-1.5 rounded-pane py-2.5 pe-3.5 text-left text-body focus-visible:outline-2 focus-visible:outline-ring",
+          besideLink
+            ? "flex-1 before:absolute before:inset-0"
+            : "w-full ps-3.5 hover:surface-ghost-hover",
+        ),
+      },
+      props,
+    ),
+  });
 }
 
 /** Automation prompts are long, repeated runbooks; a folded bubble keeps them out of the way. */
@@ -484,7 +508,7 @@ function AutomationMessageRow({
   note,
 }: {
   row: Extract<TimelineRow, { kind: "message" }>;
-  note: ReactNode;
+  note: SwitchNotePresentation | null;
 }) {
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
@@ -500,13 +524,16 @@ function AutomationMessageRow({
   const promptLink = promptLinkFor(text);
   // Find reads the DOM, so a folded prompt stays mounted but hidden while find is open.
   const bodyMounted = expanded || ctx.findActive;
+  const userMessageMeta = resolveUserMessageMeta(row.message.inputIntent);
 
   return (
-    <div className="group flex flex-col items-end gap-1" data-user-message-attribution="automation">
-      <UserMessageDeliveryMarker row={row} />
+    <div
+      className="group/user-row flex flex-col items-end gap-1"
+      data-user-message-attribution="automation"
+    >
       <div
         className={cn(
-          "min-w-0 max-w-[80%] rounded-2xl bg-message text-message-foreground",
+          "min-w-0 max-w-[80%] rounded-pane surface-bubble text-foreground",
           BUBBLE_CHIP_CLASS_NAME,
           expanded && "w-full",
         )}
@@ -530,23 +557,47 @@ function AutomationMessageRow({
               className={cn("px-3 pb-3", !ctx.findActive && "max-h-96 overflow-auto")}
               data-thread-find-text="true"
             >
-              <UserMessageBody text={text} skills={ctx.skills} markdownCwd={ctx.markdownCwd} />
+              <UserMessageBody
+                text={text}
+                skills={ctx.skills}
+                markdownCwd={ctx.markdownCwd}
+                leadingCommand={row.command?.sigil === "/" ? row.command.name : undefined}
+              />
             </div>
           </div>
         ) : null}
       </div>
-      {note ? <div className="flex max-w-full justify-end pe-1">{note}</div> : null}
+      {userMessageMeta ? (
+        <UserMessageMeta
+          status={row.projectedItem?.item.status}
+          intent={userMessageMeta.intent}
+          label={userMessageMeta.label}
+        />
+      ) : null}
+      <UserMessageProjectedStatus row={row} />
+      {note ? (
+        <div className="flex max-w-full justify-end pe-1">
+          <SwitchNote environmentId={ctx.activeThreadEnvironmentId} note={note} />
+        </div>
+      ) : null}
       {expanded ? (
-        <div className="flex w-full max-w-[80%] items-center justify-end pe-1 text-xs tabular-nums opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover:opacity-100">
+        <div className="flex items-center justify-end whitespace-nowrap text-meta tabular-nums opacity-0 transition-opacity duration-200 pointer-coarse:static pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/user-row:opacity-100 has-[button]:-me-1.5">
           <div className="flex shrink-0 items-center gap-2">
             {scheduledTaskId ? (
-              <Link
-                to="/settings/scheduled-tasks"
-                search={{ environmentId: ctx.activeThreadEnvironmentId, taskId: scheduledTaskId }}
-                className="rounded-sm text-xs text-muted-foreground hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+              <InlineButton
+                tone="muted"
+                render={
+                  <Link
+                    to="/settings/scheduled-tasks"
+                    search={{
+                      environmentId: ctx.activeThreadEnvironmentId,
+                      taskId: scheduledTaskId,
+                    }}
+                  />
+                }
               >
                 <T>Open automation</T>
-              </Link>
+              </InlineButton>
             ) : null}
             <TimelineRowTimestamp
               createdAt={row.message.createdAt}
@@ -584,7 +635,7 @@ export function useScheduledTaskTitle(
   return tasksQuery.data?.tasks.find((task) => task.id === scheduledTaskId)?.title;
 }
 
-export function FoldedMessageHeader(props: {
+function FoldedMessageHeader(props: {
   icon: LucideIcon;
   label: string;
   /** A generic label (not a thread title) never truncates, whatever its length in the UI language. */
@@ -598,29 +649,26 @@ export function FoldedMessageHeader(props: {
   const gt = useGT();
   const Icon = props.icon;
   const icon = <Icon className="size-4 shrink-0 stroke-2 text-muted-foreground" />;
-  const labelClassName = cn(
-    "shrink-0 text-muted-foreground",
-    props.fitLabel !== true && "max-w-1/2 truncate",
-  );
   const labelDirection = props.fitLabel === true ? undefined : textDirection(props.label);
   const toggle = (
-    <button
-      type="button"
+    <AutomationMessageToggle
+      besideLink={props.onOpenLabel !== undefined}
       aria-expanded={props.expanded}
       // A message of attachments alone has no summary, and its label is then a link beside this.
       aria-label={props.onOpenLabel && !props.summary ? props.label : undefined}
       data-scroll-anchor-ignore
       onClick={props.onToggle}
-      className={cn(
-        "flex min-w-0 items-center gap-1.5 rounded-2xl py-2 pr-3 text-left text-sm focus-visible:outline-2 focus-visible:outline-ring",
-        // Beside a link, it still takes clicks anywhere else on the row.
-        props.onOpenLabel ? "flex-1 before:absolute before:inset-0" : "w-full pl-3",
-      )}
     >
       {props.onOpenLabel ? null : (
         <>
           {icon}
-          <span className={labelClassName} dir={labelDirection}>
+          <span
+            className={cn(
+              "shrink-0 text-muted-foreground",
+              props.fitLabel !== true && "max-w-1/2 truncate",
+            )}
+            dir={labelDirection}
+          >
             {props.label}
           </span>
         </>
@@ -635,39 +683,65 @@ export function FoldedMessageHeader(props: {
           props.expanded && "rotate-180",
         )}
       />
-    </button>
+    </AutomationMessageToggle>
   );
   if (!props.onOpenLabel) return toggle;
   return (
-    <div className="relative flex w-full min-w-0 items-center gap-1.5 pl-3 text-sm">
+    <div className="relative flex w-full min-w-0 items-center gap-1.5 rounded-pane ps-3.5 text-body hover:surface-ghost-hover">
       {icon}
       <SharedTooltipTrigger
         render={
-          <button
-            type="button"
+          <InlineButton
+            tone="muted"
             onClick={props.onOpenLabel}
-            className={cn(
-              labelClassName,
-              "relative z-1 cursor-pointer rounded-sm underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-ring",
-            )}
-            dir={labelDirection}
+            className={cn("relative z-1", props.fitLabel !== true && "max-w-1/2")}
           />
         }
         label={gt`Open thread ${{ title: props.label }}`}
       >
-        {props.label}
+        <span dir={labelDirection} className="min-w-0 truncate">
+          {props.label}
+        </span>
       </SharedTooltipTrigger>
       {toggle}
     </div>
   );
 }
 
+function UserMessageProjectedStatus({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
+  const gt = useGT();
+  const status = row.projectedItem?.item.status;
+  if (status !== "cancelled" && status !== "interrupted" && status !== "failed") return null;
+  const label =
+    status === "failed"
+      ? gt`Not sent`
+      : status === "interrupted"
+        ? gt({ context: "status of a user message that was interrupted" })`Interrupted`
+        : gt({ context: "status of a user message that was cancelled" })`Cancelled`;
+  return (
+    <p
+      data-user-message-status={status}
+      className={cn(
+        "pe-1 text-meta",
+        status === "failed" ? "text-error-foreground" : "text-dim-foreground",
+      )}
+    >
+      {label}
+    </p>
+  );
+}
+
+/** The "Sent by" line above a user message that someone other than the user sent. */
+const USER_MESSAGE_ATTRIBUTION_CLASS_NAME = "text-2xs text-dim-foreground";
+
 function UserTimelineRow({
   row,
   note,
+  compactCommand,
 }: {
   row: Extract<TimelineRow, { kind: "message" }>;
-  note: ReactNode;
+  compactCommand?: TimelineSlashCommand | undefined;
+  note: SwitchNotePresentation | null;
 }) {
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
@@ -784,10 +858,13 @@ function UserTimelineRow({
     userVideos.length === 0 &&
     regularImages.length > 1 &&
     regularImages.every((image) => image.source?.kind !== "snap-shot");
-  // Corners that touch the bubble or a neighbouring message tighten, like the bubble's.
+  const userMessageMeta = resolveUserMessageMeta(row.message.inputIntent);
+  // A steer right under your previous message reads as its continuation, so only its tooltip says so.
+  const steerLabelAbove = userMessageMeta !== null && !row.groupedWithPrevious;
+  // Corners that touch the bubble, a neighbouring message or the steer label tighten.
   const mediaCornerClassName = cn(
-    row.groupedWithPrevious && "rounded-tr-md",
-    (mediaAboveText || row.groupedWithNext) && "rounded-br-md",
+    (row.groupedWithPrevious || steerLabelAbove) && "rounded-tr-joined",
+    (mediaAboveText || row.groupedWithNext) && "rounded-br-joined",
   );
   // Files sent without words show as cards, not as a bubble around a name chip.
   const fileCardsOnly =
@@ -974,13 +1051,13 @@ function UserTimelineRow({
               : collage
                 ? cn(
                     MEDIA_EDGE_CLASS_NAME,
-                    "w-80 max-w-full gap-px overflow-hidden rounded-2xl bg-black/9 dark:bg-white/12",
+                    "w-64 max-w-full gap-px overflow-hidden rounded-2xl bg-black/9 dark:bg-white/12",
                     mediaCornerClassName,
                     regularImages.length === 2
-                      ? "auto-rows-[12rem] grid-cols-2"
+                      ? "auto-rows-[154px] grid-cols-2"
                       : regularImages.length === 3
-                        ? "auto-rows-[calc(6rem-0.5px)] grid-cols-[3fr_2fr]"
-                        : "auto-rows-[6rem] grid-cols-2",
+                        ? "auto-rows-[76.5px] grid-cols-[3fr_2fr]"
+                        : "auto-rows-[77px] grid-cols-2",
                   )
                 : regularImages.length + userVideos.length === 1
                   ? "w-80 max-w-full"
@@ -1016,7 +1093,7 @@ function UserTimelineRow({
                       )
                     : standaloneMedia
                       ? cn(MEDIA_EDGE_CLASS_NAME, "aspect-[4/3] overflow-hidden rounded-2xl")
-                      : "aspect-[4/3] overflow-hidden rounded-lg border border-border/80",
+                      : "aspect-[4/3] overflow-hidden rounded-lg border border-border",
             )}
           >
             {image.previewUrl ? (
@@ -1032,7 +1109,8 @@ function UserTimelineRow({
               >
                 {/* Isolate the thumbnail raster from nearby activity repaints in Chromium. */}
                 {loneImage && image.source?.kind !== "snap-shot" ? (
-                  <LoneMessageImage
+                  <LoneUserAttachmentImage
+                    id={image.id}
                     name={image.name}
                     mimeType={image.mimeType}
                     src={image.previewUrl}
@@ -1057,7 +1135,7 @@ function UserTimelineRow({
             ) : (
               <div
                 className={cn(
-                  "flex min-h-[72px] items-center justify-center px-2 py-3 text-center text-2xs text-muted-foreground/70",
+                  "flex min-h-[72px] items-center justify-center px-2 py-3 text-center text-caption text-dim-foreground",
                   loneImage && "h-48 w-64 max-w-full",
                   collage && "h-full",
                 )}
@@ -1097,8 +1175,21 @@ function UserTimelineRow({
       )}
     >
       <SharedTooltipTrigger
-        render={<p className="text-muted-foreground text-xs tabular-nums" />}
-        label={formatChatTimestampTooltip(row.message.createdAt, ctx.timestampFormat, m)}
+        render={<p className="text-dim-foreground text-meta tabular-nums" />}
+        label={
+          <>
+            {formatChatTimestampTooltip(row.message.createdAt, ctx.timestampFormat, m)}
+            {userMessageMeta && !steerLabelAbove ? (
+              <span className="block">
+                {userMessageIntentDescription(
+                  userMessageMeta.intent,
+                  row.projectedItem?.item.status,
+                  m,
+                )}
+              </span>
+            ) : null}
+          </>
+        }
       >
         {formatDayAwareTimestamp(
           row.message.createdAt,
@@ -1136,29 +1227,38 @@ function UserTimelineRow({
       </div>
     </div>
   );
-  const footerActions =
-    !folded || expanded ? (
-      <div
-        className={cn(
-          "flex justify-end",
-          note ? "max-w-full shrink-0" : "w-full max-w-[80%] pe-1",
-          floatActions && "@min-[37rem]:hidden",
-          ACTIONS_REVEAL_CLASS_NAME,
-        )}
-      >
-        {messageActions}
+  if (compactCommand) {
+    return (
+      <div className="group/user-row flex min-w-0 flex-col gap-1">
+        <SlashCommandTimelineRow
+          command={compactCommand}
+          actions={
+            <div className={cn("flex shrink-0", ACTIONS_REVEAL_CLASS_NAME)}>{messageActions}</div>
+          }
+        />
+        {userMessageMeta ? (
+          <UserMessageMeta
+            status={row.projectedItem?.item.status}
+            intent={userMessageMeta.intent}
+            label={userMessageMeta.label}
+          />
+        ) : null}
+        <UserMessageProjectedStatus row={row} />
+        {note ? (
+          <div className="flex justify-end pe-1">
+            <SwitchNote environmentId={ctx.activeThreadEnvironmentId} note={note} />
+          </div>
+        ) : null}
       </div>
-    ) : null;
+    );
+  }
   return (
     <div
-      className="group @container flex flex-col items-end gap-1"
+      className="group/user-row @container relative flex flex-col items-end gap-1"
       data-user-message-attribution={folded ? "agent" : undefined}
     >
       {userMessage.attribution === "t3code" ? (
-        <p
-          className="me-1 text-2xs text-muted-foreground/70"
-          data-user-message-attribution="t3code"
-        >
+        <p className={USER_MESSAGE_ATTRIBUTION_CLASS_NAME} data-user-message-attribution="t3code">
           <T>Sent by T3 Code</T>
         </p>
       ) : null}
@@ -1168,7 +1268,13 @@ function UserTimelineRow({
           <GuestMessageName name={userMessage.guestName} />
         </div>
       ) : null}
-      <UserMessageDeliveryMarker row={row} />
+      {userMessageMeta && steerLabelAbove ? (
+        <UserMessageMeta
+          status={row.projectedItem?.item.status}
+          intent={userMessageMeta.intent}
+          label={userMessageMeta.label}
+        />
+      ) : null}
       {mediaAboveText ? (
         <div className="flex max-w-[80%] justify-end">
           {/* The heading leads the media so screen readers reach it before the images. */}
@@ -1185,20 +1291,21 @@ function UserTimelineRow({
           <UserFileCards
             files={otherUserFiles}
             copyMarkdownFor={fileCopyMarkdown}
-            lastCardClassName="rounded-br-md"
+            lastCardClassName="rounded-br-joined"
           />
         </div>
       ) : null}
       <div
         className={cn(
-          "relative min-w-0 max-w-[80%] rounded-2xl text-message-foreground",
-          (mediaAboveText || filesAboveText || row.groupedWithPrevious) && "rounded-tr-md",
-          row.groupedWithNext && "rounded-br-md",
+          "relative min-w-0 max-w-[min(80%,32.5rem)] rounded-pane text-foreground",
+          (mediaAboveText || filesAboveText || row.groupedWithPrevious || steerLabelAbove) &&
+            "rounded-tr-joined",
+          row.groupedWithNext && "rounded-br-joined",
           BUBBLE_CHIP_CLASS_NAME,
           userMessage.attribution === "guest"
             ? guestBubbleClassName(false)
-            : !mediaOnly && !fileCardsOnly && !audioOnly && "bg-message",
-          !folded && !mediaOnly && !fileCardsOnly && !audioOnly && "p-3",
+            : !mediaOnly && !fileCardsOnly && !audioOnly && "surface-bubble",
+          !folded && !mediaOnly && !fileCardsOnly && !audioOnly && "px-3.5 py-2.5",
           folded && expanded && "w-full",
         )}
         data-user-message-bubble=""
@@ -1289,7 +1396,7 @@ function UserTimelineRow({
                             {label}
                           </span>
                           {file.downloadable === false || pastedText ? (
-                            <span className="block text-xs text-muted-foreground tabular-nums">
+                            <span className="block text-caption text-dim-foreground tabular-nums">
                               {file.downloadable === false ? (
                                 <T>Sending…</T>
                               ) : (
@@ -1303,15 +1410,16 @@ function UserTimelineRow({
                     if (file.downloadable !== false) {
                       return (
                         <div key={file.id} className="flex min-w-0 items-center gap-1">
-                          <button
-                            type="button"
+                          <InlineButton
                             aria-label={gt`Preview ${{ label }}`}
                             onClick={() => ctx.onFileOpen(file)}
-                            className="focus-visible:ring-ring/70 flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md py-1 text-left text-sm hover:underline focus-visible:ring-2 focus-visible:ring-inset focus-visible:outline-none"
+                            className="min-w-0 flex-1 text-left"
                           >
-                            {fileIdentity}
-                            <EyeIcon className="size-4 shrink-0" />
-                          </button>
+                            <span className="flex min-w-0 flex-1 items-center gap-2 py-1 text-body">
+                              {fileIdentity}
+                              <EyeIcon className="size-4 shrink-0" />
+                            </span>
+                          </InlineButton>
                           <SharedTooltipTrigger
                             render={
                               <Button
@@ -1322,11 +1430,9 @@ function UserTimelineRow({
                               />
                             }
                             label={
-                              <>
-                                <T>
-                                  Download <Var>{label}</Var>
-                                </T>
-                              </>
+                              <T>
+                                Download <Var>{label}</Var>
+                              </T>
                             }
                           >
                             <DownloadIcon />
@@ -1336,7 +1442,7 @@ function UserTimelineRow({
                     }
 
                     return (
-                      <div key={file.id} className="flex min-w-0 items-center gap-2 py-1 text-sm">
+                      <div key={file.id} className="flex min-w-0 items-center gap-2 py-1 text-body">
                         {fileIdentity}
                       </div>
                     );
@@ -1344,7 +1450,7 @@ function UserTimelineRow({
                   {unknownAttachments.map((attachment) => (
                     <div
                       key={attachment.id}
-                      className="flex min-w-0 items-center gap-2 py-1 text-sm"
+                      className="flex min-w-0 items-center gap-2 py-1 text-body"
                     >
                       <PierreEntryIcon
                         pathValue={attachment.name}
@@ -1369,6 +1475,7 @@ function UserTimelineRow({
                     renderContextReference={renderContextReference}
                     skills={ctx.skills}
                     markdownCwd={ctx.markdownCwd}
+                    leadingCommand={row.command?.sigil === "/" ? row.command.name : undefined}
                     collapsible={!folded}
                   />
                 </div>
@@ -1387,65 +1494,34 @@ function UserTimelineRow({
           </div>
         ) : null}
       </div>
-      {note ? (
-        <div className="flex w-full max-w-[80%] min-w-0 flex-wrap-reverse items-center justify-end gap-x-2 pe-1">
-          {footerActions}
-          {note}
+      <UserMessageProjectedStatus row={row} />
+      {!folded || expanded || note ? (
+        <div
+          className={cn(
+            "flex w-full min-w-0 items-center justify-end gap-x-2 pe-1",
+            floatActions && !note && "@min-[37rem]:hidden",
+          )}
+        >
+          {!folded || expanded ? (
+            <div
+              className={cn(
+                "flex shrink-0 justify-end",
+                floatActions && "@min-[37rem]:hidden",
+                ACTIONS_REVEAL_CLASS_NAME,
+              )}
+            >
+              {messageActions}
+            </div>
+          ) : null}
+          {note ? <SwitchNote environmentId={ctx.activeThreadEnvironmentId} note={note} /> : null}
         </div>
-      ) : (
-        footerActions
-      )}
+      ) : null}
     </div>
   );
 }
 
 const ACTIONS_REVEAL_CLASS_NAME =
-  "items-center text-xs tabular-nums opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover:opacity-100";
-
-function UserMessageDeliveryMarker({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
-  const gt = useGT();
-  const intent = row.message.inputIntent;
-  const delivery = resolveUserMessageDelivery({
-    intent,
-    status: row.projectedItem?.item.status,
-    continuesSteer: row.continuesSteer === true,
-  });
-  if (delivery === null) return null;
-  const failed = delivery.state === "failed";
-  const cancelled = delivery.state === "cancelled";
-  const unread = delivery.state === "unread";
-  const className =
-    "me-1 flex items-center justify-end gap-1 text-xs leading-none text-muted-foreground";
-  const problem = failed ? (
-    <span className="text-destructive">{gt`Not sent`}</span>
-  ) : cancelled ? (
-    <span className="text-destructive">{gt({ context: "steer status" })`Cancelled`}</span>
-  ) : null;
-  if (!delivery.isSteer) return <div className={className}>{problem}</div>;
-  return (
-    <SharedTooltipTrigger
-      render={<div className={className} data-user-message-intent={intent} />}
-      label={
-        unread
-          ? gt`Waiting for the agent to read this. It reads steers between steps, after a running command finishes.`
-          : cancelled
-            ? gt`Stopped before the agent confirmed reading this. It may not have been delivered.`
-            : failed
-              ? gt`Not sent`
-              : intent === "promoted_queued_to_steer"
-                ? gt`Originally queued, then promoted to steer the active turn`
-                : gt`Steered the active turn`
-      }
-    >
-      <Redo2Icon aria-hidden="true" className="size-3" />
-      {unread
-        ? gt`Steer · waiting to be read`
-        : gt({ context: "noun, a message that steers the running turn" })`Steer`}
-      {problem ? <span aria-hidden="true">·</span> : null}
-      {problem}
-    </SharedTooltipTrigger>
-  );
-}
+  "items-center text-meta tabular-nums opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 group-focus-within/user-row:opacity-100 group-hover/user-row:opacity-100";
 
 function RevertUserMessageButton({
   turnCount,
@@ -1491,6 +1567,8 @@ const CollapsibleUserMessageBody = memo(function CollapsibleUserMessageBody(prop
   renderContextReference: (reference: ChatMarkdownContextReference) => ReactNode;
   skills: ReadonlyArray<ProviderMentionSkill>;
   markdownCwd: string | undefined;
+  /** The provider command the prompt opens with, drawn as a chip in place of its `/name`. */
+  leadingCommand?: string | undefined;
   collapsible?: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);
@@ -1533,6 +1611,7 @@ const CollapsibleUserMessageBody = memo(function CollapsibleUserMessageBody(prop
               renderContextReference={props.renderContextReference}
               skills={props.skills}
               markdownCwd={props.markdownCwd}
+              leadingCommand={props.leadingCommand}
             />
             {props.quotes.map(({ record, start }) => (
               <div key={start} className="min-w-0">
@@ -1552,7 +1631,7 @@ const CollapsibleUserMessageBody = memo(function CollapsibleUserMessageBody(prop
               aria-expanded={expanded}
               data-scroll-anchor-ignore
               onClick={() => setExpanded((value) => !value)}
-              className="-ml-1"
+              className="-me-2"
             >
               {expanded ? <T>Show less</T> : <T>Show full message</T>}
             </Button>
@@ -1567,13 +1646,34 @@ const USER_MESSAGE_MARKDOWN: MarkdownExtensions = { userMessage: true, leadingWh
 
 const UserMessageBody = memo(function UserMessageBody(props: {
   text: string;
-  renderContextReference?: (reference: ChatMarkdownContextReference) => ReactNode;
+  renderContextReference?: ((reference: ChatMarkdownContextReference) => ReactNode) | undefined;
   skills: ReadonlyArray<ProviderMentionSkill>;
   markdownCwd: string | undefined;
+  leadingCommand?: string | undefined;
 }) {
   const ctx = use(TimelineRowCtx);
   if (props.text.length === 0) {
     return null;
+  }
+  const token = props.leadingCommand === undefined ? null : `/${props.leadingCommand}`;
+  const trimmed = props.text.trimStart();
+  if (token !== null && trimmed.startsWith(token)) {
+    const rest = trimmed.slice(token.length).trimStart();
+    return (
+      <div className="flex items-baseline gap-1.5">
+        <SlashCommandChip name={token.slice(1)} />
+        {rest ? (
+          <div className="min-w-0 flex-1">
+            <UserMessageBody
+              text={rest}
+              renderContextReference={props.renderContextReference}
+              skills={props.skills}
+              markdownCwd={props.markdownCwd}
+            />
+          </div>
+        ) : null}
+      </div>
+    );
   }
   // Only the display copy uses context links. The actual prompt keeps its full file references.
   const { text, secrets } = linkPastedSecretReferences(props.text);
@@ -1606,3 +1706,69 @@ const UserMessageBody = memo(function UserMessageBody(props: {
     />
   );
 });
+
+type UserMessageStatus = Parameters<typeof resolveUserMessageDelivery>[0]["status"];
+
+function UserMessageMeta({
+  intent,
+  label,
+  status,
+}: {
+  readonly status: UserMessageStatus;
+  readonly intent: "steer" | "promoted_queued_to_steer";
+  readonly label: string | Msg;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  return (
+    <SharedTooltipTrigger
+      render={
+        <p
+          className="flex items-center gap-1 pe-1 text-caption text-dim-foreground tabular-nums"
+          data-user-message-intent={intent}
+        />
+      }
+      label={userMessageIntentDescription(intent, status, m)}
+    >
+      <Redo2Icon aria-hidden className="size-3" />
+      {m(label)}
+      {status === "pending" ? (
+        <span className="ms-1">{gt({ context: "a steer message" })`waiting to be read`}</span>
+      ) : null}
+    </SharedTooltipTrigger>
+  );
+}
+
+function userMessageIntentDescription(
+  intent: "steer" | "promoted_queued_to_steer",
+  status: UserMessageStatus,
+  resolve: MessageResolver,
+): string {
+  const delivery = resolveUserMessageDelivery({ intent, status, continuesSteer: false });
+  if (delivery?.state === "unread") {
+    return resolve(
+      msg(
+        "Waiting for the agent to read this. It reads steers between steps, after a running command finishes.",
+      ),
+    );
+  }
+  if (delivery?.state === "cancelled") {
+    return resolve(
+      msg("Stopped before the agent confirmed reading this. It may not have been delivered."),
+    );
+  }
+  if (delivery?.state === "failed") return resolve(msg("Not sent"));
+  return intent === "promoted_queued_to_steer"
+    ? resolve(msg("Originally queued, then promoted to steer the active turn"))
+    : resolve(msg("Steered the active turn"));
+}
+
+function resolveUserMessageMeta(
+  intent: ChatMessage["inputIntent"],
+): { intent: "steer" | "promoted_queued_to_steer"; label: string | Msg } | null {
+  if (intent !== "steer" && intent !== "promoted_queued_to_steer") return null;
+  return {
+    intent,
+    label: msg({ context: "noun, a message that steers the running turn" })`steer`,
+  };
+}

@@ -14,6 +14,7 @@ import { ProviderInstanceIcon } from "./chat/ProviderInstanceIcon";
 import { ProjectFavicon } from "./ProjectFavicon";
 import { ThreadHoverCard } from "./ThreadHoverCard";
 import { ThreadPullRequestsMiniList } from "./ThreadStatusIndicators";
+import { CardSection } from "./ui/card-section";
 import { MiddleTruncate } from "./ui/middle-truncate";
 
 type ChipProject = NonNullable<ReturnType<typeof useProject>>;
@@ -57,13 +58,15 @@ export function ThreadChipHoverCard(props: {
         supportsMultiplePullRequests &&
         shell &&
         shell.pullRequests.some((link) => link.source !== "stack-dismissed") ? (
-          <div className="border-t border-border/60 pt-2 pl-0.5 text-xs text-muted-foreground">
-            <ThreadPullRequestsMiniList
-              environmentId={shell.environmentId}
-              projectId={shell.projectId}
-              pullRequests={shell.pullRequests}
-            />
-          </div>
+          <CardSection divided="top" padding="compact">
+            <div className="pl-0.5 text-meta text-muted-foreground">
+              <ThreadPullRequestsMiniList
+                environmentId={shell.environmentId}
+                projectId={shell.projectId}
+                pullRequests={shell.pullRequests}
+              />
+            </div>
+          </CardSection>
         ) : null
       }
     >

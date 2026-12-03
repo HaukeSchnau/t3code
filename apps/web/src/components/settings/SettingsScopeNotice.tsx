@@ -4,12 +4,13 @@ import { useGT } from "gt-react";
 import { ChevronRightIcon, LayersIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
-import { cn } from "../../lib/utils";
+import { cn } from "~/lib/utils";
+import { textDirection } from "../../textDirection";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import { useEnvironments, type EnvironmentPresentation } from "../../state/environments";
-import { textDirection } from "../../textDirection";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { ProjectFavicon } from "../ProjectFavicon";
+import { Button } from "../ui/button";
 import { ITEM_ROW_CLASSNAME } from "./itemRows";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsPageContainer, SettingsSection } from "./settingsLayout";
@@ -28,7 +29,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 interface ScopeChoice {
   label: string;
-  secondary?: string;
+  secondary?: readonly string[];
   icon: ReactNode;
   search: SettingsScopeSearch;
 }
@@ -82,7 +83,7 @@ export function SettingsScopeNotice({
               };
           return {
             label: primary,
-            secondary: [secondary, member.workspaceRoot].filter(Boolean).join(" · "),
+            secondary: [member.workspaceRoot, secondary].filter(Boolean),
             icon: environmentIcon(environment),
             search: {
               project: group.projectKey,
@@ -97,10 +98,12 @@ export function SettingsScopeNotice({
             secondary: [
               ...(group.archived ? [gt({ context: "project state" })`Archived`] : []),
               ...((projectNameCounts?.get(group.displayName) ?? 0) > 1
-                ? settingsScopeProjectMachines(group, environments)
+                ? settingsScopeProjectMachines(group, environments).flatMap(
+                    ({ primary, secondary }) => [primary, secondary].filter(Boolean),
+                  )
                 : []),
               group.workspaceRoot,
-            ].join(" · "),
+            ].filter(Boolean),
             icon: <ProjectFavicon project={group} className="size-4 shrink-0" defer />,
             search: selectProjectAxis(search, group.projectKey),
           }))
@@ -115,7 +118,7 @@ export function SettingsScopeNotice({
                 const { primary, secondary } = settingsScopeEnvironmentLabels(entry, environments);
                 return {
                   label: primary,
-                  secondary: secondary || settingsScopeEnvironmentAddress(entry),
+                  secondary: [secondary || settingsScopeEnvironmentAddress(entry)],
                   icon: environmentIcon(entry),
                   search: { machine: entry.environmentId },
                 };
@@ -128,57 +131,63 @@ export function SettingsScopeNotice({
               },
             ];
     return choices.map((choice) => (
-      <button
+      <div
         key={JSON.stringify(choice.search)}
-        type="button"
         className={cn(
           ITEM_ROW_CLASSNAME,
-          "flex w-full min-w-0 cursor-pointer items-center gap-3 text-left outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
           target === "project" &&
             "[content-visibility:auto] [contain-intrinsic-block-size:auto_44px]",
         )}
-        onClick={() => {
-          if (targetId)
-            void navigate({
-              to: pathname,
-              search: () => ({
-                project: undefined,
-                machine: undefined,
-                checkout: undefined,
-                ...choice.search,
-              }),
-              hash: targetId,
-            });
-          else selectScope(choice.search);
-        }}
       >
-        {choice.icon}
-        <span className="flex min-w-0 flex-1 items-baseline gap-2">
-          <span className="min-w-0 truncate text-sm font-medium" dir={textDirection(choice.label)}>
-            {choice.label}
+        <Button
+          size="sm-multiline"
+          variant="secondary"
+          className="w-full"
+          onClick={() => {
+            if (targetId)
+              void navigate({
+                to: pathname,
+                search: () => ({
+                  project: undefined,
+                  machine: undefined,
+                  checkout: undefined,
+                  ...choice.search,
+                }),
+                hash: targetId,
+              });
+            else selectScope(choice.search);
+          }}
+        >
+          <span className="flex min-w-0 flex-1 items-center gap-3 text-left">
+            {choice.icon}
+            <span className="flex min-w-0 flex-1 items-baseline gap-2">
+              <span className="min-w-0 truncate text-label" dir={textDirection(choice.label)}>
+                {choice.label}
+              </span>
+              {choice.secondary?.length ? (
+                <span className="flex min-w-16 flex-1 gap-2 text-meta text-muted-foreground">
+                  {choice.secondary.map((detail) => (
+                    <SharedTooltipTrigger
+                      key={detail}
+                      render={<span dir="ltr" className="block truncate" />}
+                      label={detail}
+                    >
+                      {detail}
+                    </SharedTooltipTrigger>
+                  ))}
+                </span>
+              ) : null}
+            </span>
+            <ChevronRightIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
           </span>
-          {choice.secondary ? (
-            <SharedTooltipTrigger
-              render={
-                <span
-                  dir="ltr"
-                  className="min-w-16 flex-1 truncate text-xs text-muted-foreground"
-                />
-              }
-              label={choice.secondary}
-            >
-              {choice.secondary}
-            </SharedTooltipTrigger>
-          ) : null}
-        </span>
-        <ChevronRightIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-      </button>
+        </Button>
+      </div>
     ));
   };
   const notice = (
     <div className="space-y-3">
       {children ? (
-        <p role="status" className="px-3 text-sm text-muted-foreground sm:px-4">
+        <p role="status" className="px-3 text-body text-muted-foreground sm:px-4">
           {children}
         </p>
       ) : null}

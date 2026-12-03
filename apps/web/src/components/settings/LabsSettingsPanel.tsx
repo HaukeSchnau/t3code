@@ -19,7 +19,7 @@ import {
 } from "~/hooks/useSettings";
 import { useT3ConnectAuthPrompt } from "../clerk/useT3ConnectAuthPrompt";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "../ui/alert";
-import { Button } from "../ui/button";
+import { Button, InlineButton } from "../ui/button";
 import { NumberField, NumberFieldGroup, NumberFieldInput } from "../ui/number-field";
 import { Switch } from "../ui/switch";
 import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
@@ -60,6 +60,13 @@ export function LabsSettingsPanel() {
         <FastWorktreeCheckoutRow />
         <DeleteOldToolCallsRow />
       </SettingsSection>
+      <SettingsSection
+        id="redesign"
+        title={gt({ context: "settings section, labs features of the redesign" })`Redesign`}
+      >
+        <ScrollingWorkspacesRow />
+        <TurnWorkFoldRow />
+      </SettingsSection>
     </SettingsPageContainer>
   );
 }
@@ -89,6 +96,48 @@ function LabsNotice() {
         </Button>
       </AlertAction>
     </Alert>
+  );
+}
+
+function ScrollingWorkspacesRow() {
+  const searchableSetting = useSearchableSetting();
+  const gt = useGT();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  return (
+    <SettingsRow
+      {...searchableSetting("scrolling-workspaces")}
+      description={gt`Panes scroll sideways instead of shrinking, and you can keep several workspaces with an overview, swipes and a layout tour. Splits, tabs and layout templates work either way.`}
+      control={
+        <Switch
+          checked={settings.scrollingWorkspacesEnabled}
+          onCheckedChange={(checked) =>
+            updateSettings({ scrollingWorkspacesEnabled: Boolean(checked) })
+          }
+          aria-label={gt`Scrolling workspaces`}
+        />
+      }
+    />
+  );
+}
+
+function TurnWorkFoldRow() {
+  const searchableSetting = useSearchableSetting();
+  const gt = useGT();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  return (
+    <SettingsRow
+      {...searchableSetting("turn-work-fold")}
+      description={gt`Gather a running turn's tool calls and notes under one Working line that folds into its Worked for row when the turn ends, with the tool calls inside shown open.`}
+      control={
+        <Switch
+          checked={settings.turnWorkFoldEnabled}
+          onCheckedChange={(checked) => updateSettings({ turnWorkFoldEnabled: Boolean(checked) })}
+          aria-label={gt`Fold each turn's work`}
+        />
+      }
+    />
   );
 }
 
@@ -246,7 +295,7 @@ function GuestLinksRowWithSignIn() {
       {...searchableSetting("guest-links")}
       description={gt`Share a thread with a guest who watches it live in a browser and sends messages you approve. Sign in to T3 Connect to use guest links.`}
       control={
-        <Button size="sm" variant="outline" onClick={openAuthPrompt}>
+        <Button size="sm" variant="secondary" onClick={openAuthPrompt}>
           <T>Sign in</T>
         </Button>
       }
@@ -280,10 +329,8 @@ function GuestLinksRow() {
         <T>
           Share a thread with a guest who watches it live in a browser and sends messages you
           approve. Needs T3 Connect: sign in and link this machine in{" "}
-          <Link to="/settings/access" className="underline underline-offset-2">
-            Sharing & access
-          </Link>
-          . Turning it off stops every guest link.
+          <InlineButton render={<Link to="/settings/access" />}>Sharing & access</InlineButton>.
+          Turning it off stops every guest link.
         </T>
       }
       control={
@@ -436,19 +483,16 @@ function SimlockHostsRow() {
       description={
         <T>
           Let the Device panel lease simulators and emulators from your own{" "}
-          <a
-            href="https://incubator.callstack.com/simlock/"
-            target="_blank"
-            rel="noreferrer"
-            className="underline underline-offset-2"
+          <InlineButton
+            render={
+              <a href="https://incubator.callstack.com/simlock/" target="_blank" rel="noreferrer" />
+            }
           >
             Simlock
-          </a>{" "}
+          </InlineButton>{" "}
           pool, added in{" "}
-          <Link to="/settings/devices" className="underline underline-offset-2">
-            Devices
-          </Link>
-          . An alpha that may change or break. T3 Code never installs Simlock.
+          <InlineButton render={<Link to="/settings/devices" />}>Devices</InlineButton>. An alpha
+          that may change or break. T3 Code never installs Simlock.
         </T>
       }
       control={

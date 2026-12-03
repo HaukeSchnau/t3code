@@ -69,6 +69,10 @@ class FakeElement {
     this.attributes.set(name, value);
   }
 
+  getAttribute(name: string) {
+    return this.attributes.get(name) ?? null;
+  }
+
   dispatchEvent(event: FakeDomEvent) {
     for (const listener of this.listeners.get(event.type) ?? []) {
       listener(event);
@@ -113,6 +117,10 @@ class FakeElement {
       matches.push(...child.querySelectorAll(tagName));
     }
     return matches;
+  }
+
+  matches() {
+    return false;
   }
 
   getBoundingClientRect() {
@@ -236,5 +244,33 @@ describe("showContextMenuFallback", () => {
     renameButton?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
 
     await expect(selectionPromise).resolves.toBe("rename");
+  });
+
+  it("aligns sibling labels when a menu mixes iconed and non-iconed items", async () => {
+    const fakeDocument = document as unknown as FakeDocument & {
+      createElementNS?: (ns: string, tag: string) => FakeElement;
+    };
+    fakeDocument.createElementNS = (_ns, tag) => new FakeElement(tag);
+
+    const mixedPromise = showContextMenuFallback([
+      { id: "copy", label: "Copy", icon: "copy" },
+      { id: "plain", label: "Plain" },
+    ]);
+    const copyButton = findButton("Copy");
+    const plainButton = findButton("Plain");
+    expect(copyButton?.children[0]?.tagName).toBe("svg");
+    expect(plainButton?.children[0]?.attributes.get("aria-hidden")).toBe("true");
+    plainButton?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    await expect(mixedPromise).resolves.toBe("plain");
+
+    const plainOnlyPromise = showContextMenuFallback([
+      { id: "first", label: "First" },
+      { id: "second", label: "Second" },
+    ]);
+    const firstButton = findButton("First");
+    expect(firstButton?.children).toHaveLength(1);
+    expect(firstButton?.children[0]?.textContent).toBe("First");
+    firstButton?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    await expect(plainOnlyPromise).resolves.toBe("first");
   });
 });

@@ -640,6 +640,7 @@ export const make = Effect.gen(function* () {
               avatarsByLogin: new Map<string, string>(),
               botLogins: new Set<string>(),
               viewer: { canUpdate: true, didAuthor: false },
+              reviewRequests: undefined,
             }),
         ),
       );
@@ -657,6 +658,26 @@ export const make = Effect.gen(function* () {
             ),
             reviewers: reviewThreads.reviewers,
             reactions: reviewThreads.reactions,
+            ...(reviewThreads.reviewRequests === undefined
+              ? {}
+              : {
+                  reviewRequests: reviewThreads.reviewRequests.map((event) => ({
+                    ...event,
+                    actor: withAvatar(
+                      event.actor,
+                      reviewThreads.avatarsByLogin,
+                      input.host,
+                      reviewThreads.botLogins,
+                    ),
+                    reviewer:
+                      withAvatar(
+                        event.reviewer,
+                        reviewThreads.avatarsByLogin,
+                        input.host,
+                        reviewThreads.botLogins,
+                      ) ?? event.reviewer,
+                  })),
+                }),
             commits: pullRequest.commits.map((commit) => ({
               ...commit,
               authors: commit.authors?.map(

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
+import "~/index.css";
 
 import { render } from "../../../test/render";
 import { __resetClientSettingsPersistenceForTests } from "../../hooks/useSettings";
@@ -9,6 +10,7 @@ import {
   installCustomTheme,
   invalidateCustomThemes,
   themeColorToHex,
+  THEME_FILE_VERSION,
 } from "../../themePalette";
 import { parseVsCodeThemeFile } from "@t3tools/shared/vscodeThemeImport";
 import { ThemeImportDialog } from "./ThemeImportDialog";
@@ -48,6 +50,61 @@ function themeJsonc(name: string, background: string) {
   }`;
 }
 
+const theme = (name: string, accent = "#3b82f6", css?: string) => ({
+  version: THEME_FILE_VERSION,
+  name,
+  appearance: "dark",
+  colors: { accent },
+  ...(css ? { css } : {}),
+});
+
+const themeFile = (name: string, accent?: string, css?: string) =>
+  new File([JSON.stringify(theme(name, accent, css))], `${name}.json`, {
+    type: "application/json",
+  });
+
+it("keeps edits to a staged theme when adding another file", async () => {
+  using _themes = isolateThemes();
+  await using _screen = await render(
+    <ThemeImportDialog
+      open
+      onOpenChange={() => {}}
+      onImported={() => true}
+      onImportedMany={() => {}}
+    />,
+  );
+  const input = document.querySelector<HTMLInputElement>('input[type="file"]')!;
+  await userEvent.upload(input, themeFile("Dawn"));
+  const editor = page.getByRole("textbox", { name: "Theme JSON" });
+  await expect.element(editor).toHaveValue(JSON.stringify(theme("Dawn")));
+  const edited = JSON.stringify(theme("Edited Dawn", "#f97316"));
+  await editor.fill(edited);
+  await userEvent.upload(input, themeFile("Dusk"));
+  await expect.element(page.getByText("Dusk.json", { exact: true })).toBeVisible();
+  await expect.element(editor).toHaveValue(edited);
+  await page.getByRole("button", { name: "Add theme", exact: true }).click();
+  expect(getCustomThemes().map((theme) => theme.label)).toEqual(["Dusk", "Edited Dawn"]);
+});
+
+it("does not import a staged theme after its editor is cleared", async () => {
+  using _themes = isolateThemes();
+  await using _screen = await render(
+    <ThemeImportDialog
+      open
+      onOpenChange={() => {}}
+      onImported={() => true}
+      onImportedMany={() => {}}
+    />,
+  );
+  const input = document.querySelector<HTMLInputElement>('input[type="file"]')!;
+  await userEvent.upload(input, themeFile("Dawn"));
+  const editor = page.getByRole("textbox", { name: "Theme JSON" });
+  await expect.element(editor).toHaveValue(JSON.stringify(theme("Dawn")));
+  await editor.fill("");
+  await expect.element(page.getByRole("button", { name: "Add theme", exact: true })).toBeDisabled();
+  expect(getCustomThemes()).toEqual([]);
+});
+
 describe("ThemeImportDialog JSONC imports", () => {
   it.each(["paste", "file"])("imports a VS Code JSONC theme from %s", async (source) => {
     using _themes = isolateThemes();
@@ -86,7 +143,12 @@ describe("ThemeImportDialog JSONC imports", () => {
   });
 });
 
-function themeFile(fileName: string, name: string, type: "light" | "dark", background: string) {
+function vsCodeThemeFile(
+  fileName: string,
+  name: string,
+  type: "light" | "dark",
+  background: string,
+) {
   return new File(
     [JSON.stringify({ name, type, colors: { "editor.background": background }, tokenColors: [] })],
     fileName,
@@ -95,9 +157,9 @@ function themeFile(fileName: string, name: string, type: "light" | "dark", backg
 }
 
 const githubBatch = [
-  themeFile("github-dark.json", "GitHub Dark", "dark", "#0d1117"),
-  themeFile("github-light.json", "GitHub Light", "light", "#ffffff"),
-  themeFile("github.json", "GitHub", "dark", "#111827"),
+  vsCodeThemeFile("github-dark.json", "GitHub Dark", "dark", "#0d1117"),
+  vsCodeThemeFile("github-light.json", "GitHub Light", "light", "#ffffff"),
+  vsCodeThemeFile("github.json", "GitHub", "dark", "#111827"),
 ];
 
 describe("ThemeImportDialog batch imports", () => {
@@ -123,9 +185,10 @@ describe("ThemeImportDialog batch imports", () => {
         document.querySelector<HTMLInputElement>('input[type="file"]')!,
         githubBatch,
       );
+      await page.getByRole("button", { name: "Add theme", exact: true }).click();
 
       if (alreadyInstalled) {
-        await expect.element(page.getByText("Already installed")).toBeVisible();
+        await expect.element(page.getByRole("button", { name: "Keep both" })).toBeVisible();
       } else {
         await vi.waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
       }

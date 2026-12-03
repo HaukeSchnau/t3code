@@ -16,6 +16,11 @@ import * as Stream from "effect/Stream";
 
 import { omitLocalVisibleTurnItems } from "@t3tools/shared/orchestrationV2BoundedSnapshot";
 import { dedupeSnapshotBodies } from "@t3tools/shared/orchestrationV2DedupedBodies";
+import {
+  capProjectionCheckpointFilesForWire,
+  compactProjectionItemBodiesForWire,
+  projectThreadProjectionForWire,
+} from "@t3tools/shared/wireProjection";
 
 import { extendsPrefix } from "./assistantStreaming.ts";
 import { estimateSerializedBytes } from "./LiveStreamBudget.ts";
@@ -24,11 +29,6 @@ import {
   type BoundedProjectionResult,
   type DetachedPrompt,
 } from "./threadHistoryPaging.ts";
-import {
-  capProjectionCheckpointFilesForWire,
-  compactProjectionItemBodiesForWire,
-  projectThreadProjectionForWire,
-} from "./WireProjection.ts";
 
 export const THREAD_RESUME_MAX_REPLAY_EVENTS = 128;
 

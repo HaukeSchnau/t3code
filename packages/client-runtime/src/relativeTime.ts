@@ -91,6 +91,11 @@ export function formatRelativeElapsed(elapsedMs: number, resolve: M): RelativeTi
   };
 }
 
+/** The whole phrase alone, for readers that skip the split parts. */
+export function relativeElapsedLabel(elapsedMs: number, resolve: M): string {
+  return phraseLabel(elapsedUnit(elapsedMs), resolve);
+}
+
 /** A standalone phrase: "just now", "5m ago", "3h ago", "2d ago"; "" for an unparseable date. */
 export function formatRelativeTimeLabel(
   isoDate: string,
@@ -98,7 +103,7 @@ export function formatRelativeTimeLabel(
   nowMs: number = Date.now(),
 ): string {
   const elapsedMs = relativeTimeElapsedMs(isoDate, nowMs);
-  return elapsedMs === null ? "" : phraseLabel(elapsedUnit(elapsedMs), resolve);
+  return elapsedMs === null ? "" : relativeElapsedLabel(elapsedMs, resolve);
 }
 
 /** A row's compact label: "now", "5m", "3h", "2d". */

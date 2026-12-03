@@ -27,7 +27,9 @@ import type {
   PullRequestReviewCommentDraft,
   PullRequestReviewDecision,
   PullRequestReviewPosition,
+  PullRequestReviewRequestEvent,
   PullRequestReviewThread,
+  PullRequestReviewThreadSnippetLine,
   PullRequestReviewVerdict,
   PullRequestReviewerCandidate,
   PullRequestReviewerCandidateList,
@@ -68,6 +70,7 @@ import type {
   CheckContext,
   LabelCandidates,
   PullRequestActivity,
+  PullRequestActivityFieldsCommitsNodesCommitCommit as ActivityCommit,
   PullRequestActivityLegacy,
   PullRequestCommitStats,
   PullRequestCheckContexts,
@@ -738,6 +741,8 @@ function toCheckEntries(raw: ReadonlyArray<CheckFields> | null | undefined): Rea
       const replacedBy = check.isRequired === true ? `${lineageOf(run)} ${name}` : lineageOf(run);
       if (run.runNumber < (newestRunNumber.get(replacedBy) ?? run.runNumber)) return [];
     }
+    const startedAt = realTimestamp(check.startedAt);
+    const completedAt = realTimestamp(check.completedAt);
     return [
       {
         check: {
@@ -745,6 +750,8 @@ function toCheckEntries(raw: ReadonlyArray<CheckFields> | null | undefined): Rea
           status,
           description: trimmed(check.description),
           url: trimmed(check.detailsUrl) ?? trimmed(check.targetUrl),
+          ...(startedAt === null ? {} : { startedAt }),
+          ...(completedAt === null ? {} : { completedAt }),
           ...(typeof check.isRequired === "boolean" ? { required: check.isRequired } : {}),
         },
         workflowName: trimmed(check.workflowName),
@@ -1389,12 +1396,16 @@ export function toPullRequestActivityPage(
     ...(pr.commits === undefined
       ? {}
       : {
-          commits: nodesOf(pr.commits).map(({ commit }) => ({
-            oid: commit.oid,
-            messageHeadline: commit.messageHeadline,
-            committedDate: commit.committedDate,
-            authors: nodesOf(commit.authors).flatMap((author) => toCommitActor(author) ?? []),
-          })),
+          commits: nodesOf(pr.commits).map(({ commit }) => {
+            const checks = toCommitChecks(commit.statusCheckRollup);
+            return {
+              oid: commit.oid,
+              messageHeadline: commit.messageHeadline,
+              committedDate: commit.committedDate,
+              authors: nodesOf(commit.authors).flatMap((author) => toCommitActor(author) ?? []),
+              ...(checks === null ? {} : { checks }),
+            };
+          }),
         }),
     remarks: toComments({ comments: nodesOf(pr.comments), reviews: nodesOf(pr.reviews) }),
     nextCommentsCursor: nextCursorOf(pr.comments?.pageInfo),
@@ -1477,6 +1488,8 @@ export interface GitHubReviewThreadComments {
   readonly avatarsByLogin: ReadonlyMap<string, string>;
   readonly botLogins: ReadonlySet<string>;
   readonly viewer: { readonly canUpdate: boolean; readonly didAuthor: boolean };
+  /** Each review request on the timeline, oldest first. Absent where the read never happened. */
+  readonly reviewRequests?: ReadonlyArray<PullRequestReviewRequestEvent>;
 }
 
 export interface GitHubReviewThreadEntry {
@@ -1497,6 +1510,7 @@ export interface GitHubReviewThreadPage {
   readonly viewer: { readonly canUpdate: boolean; readonly didAuthor: boolean };
   readonly dismissalsByReviewId: ReadonlyMap<string, string>;
   readonly nextDismissalCursor: string | null;
+  readonly reviewRequests: ReadonlyArray<PullRequestReviewRequestEvent>;
 }
 
 export function reviewThreadConversation(
@@ -1571,7 +1585,8 @@ function toReviewThreadEntries(
   threads: ReviewThreadPage | ConversationThreads,
   viewer: string | null,
 ) {
-  const threadNodes = nodesOf(threads);
+  type ThreadNode = NonNullable<NonNullable<typeof threads.nodes>[number]>;
+  const threadNodes = nodesOf<ThreadNode>(threads);
   const entries = threadNodes.flatMap((thread): ReadonlyArray<GitHubReviewThreadEntry> => {
     const path = thread.path || null;
     const id = trimmed(thread.id);
@@ -1589,6 +1604,9 @@ function toReviewThreadEntries(
           side: thread.diffSide.toUpperCase() === "LEFT" ? "left" : "right",
           isResolved: thread.isResolved,
           isOutdated: thread.isOutdated,
+          ...("firstComment" in thread
+            ? snippetField(nodesOf(thread.firstComment)[0]?.diffHunk)
+            : {}),
           comments: comments.map((comment) => toThreadComment(comment, viewer)),
         },
         commentCount: thread.comments.totalCount - (loaded.length - comments.length),
@@ -1636,6 +1654,8 @@ export function toReviewThreadPage(
   if (pullRequest == null) return null;
   const viewer = trimmed(result.viewer.login);
   const page = toReviewThreadEntries(pullRequest.reviewThreads, viewer);
+  const reviewRequestEvents =
+    "reviewRequestEvents" in pullRequest ? pullRequest.reviewRequestEvents : undefined;
   const requestedReviewers = nodesOf(pullRequest.reviewRequests).map(
     (node): ActorFields | null => node.requestedReviewer,
   );
@@ -1651,6 +1671,9 @@ export function toReviewThreadPage(
     ...reviews.map((node) => node.author),
     ...requestedReviewers,
     ...latestReviews.map((node) => node.author),
+    ...nodesOf(reviewRequestEvents).flatMap((node): ReadonlyArray<ActorFields | null> =>
+      "createdAt" in node ? [node.actor, node.requestedReviewer] : [],
+    ),
     ...page.authors,
   ]);
   const reviewers = new Map<string, PullRequestActor>();
@@ -1680,7 +1703,117 @@ export function toReviewThreadPage(
     viewer: toPullRequestViewerFields(pullRequest),
     dismissalsByReviewId: toDismissalEntries(pullRequest.reviewDismissals),
     nextDismissalCursor: nextCursorOf(pullRequest.reviewDismissals.pageInfo),
+    reviewRequests: toReviewRequestEvents(reviewRequestEvents),
   };
+}
+
+/** Oldest first, and only the ones that name somebody: a request for a deleted team names nobody. */
+function toReviewRequestEvents(
+  connection: ReviewThreadsPullRequest["reviewRequestEvents"],
+): ReadonlyArray<PullRequestReviewRequestEvent> {
+  return nodesOf(connection)
+    .flatMap((node): ReadonlyArray<PullRequestReviewRequestEvent> => {
+      if (!("createdAt" in node)) return [];
+      const createdAt = trimmed(node.createdAt);
+      const raw = node.requestedReviewer;
+      const slug = raw !== null && "combinedSlug" in raw ? trimmed(raw.combinedSlug) : null;
+      const reviewer =
+        slug === null
+          ? toActor(raw)
+          : {
+              login: slug,
+              name: trimmed(raw !== null && "teamName" in raw ? raw.teamName : null),
+              avatarUrl: trimmed(raw !== null && "teamAvatarUrl" in raw ? raw.teamAvatarUrl : null),
+            };
+      if (createdAt === null || reviewer === null) return [];
+      return [{ actor: toActor(node.actor), reviewer, createdAt }];
+    })
+    .toSorted((left, right) => left.createdAt.localeCompare(right.createdAt));
+}
+
+function sumStateCounts(
+  counts:
+    | ReadonlyArray<{
+        readonly state?: string | null | undefined;
+        readonly count?: number | null | undefined;
+      }>
+    | null
+    | undefined,
+  passing: ReadonlySet<string>,
+): number {
+  return (counts ?? []).reduce(
+    (total, entry) =>
+      passing.has((entry.state ?? "").toUpperCase())
+        ? total + Math.max(0, entry.count ?? 0)
+        : total,
+    0,
+  );
+}
+
+const PASSING_CHECK_RUN_STATES = new Set(["SUCCESS", "NEUTRAL", "SKIPPED"]);
+const PASSING_STATUS_CONTEXT_STATES = new Set(["SUCCESS"]);
+
+/** A commit's rollup as a pill: GitHub's own verdict, and how many of its checks passed. */
+function toCommitChecks(
+  rollup: ActivityCommit["statusCheckRollup"],
+): PullRequestCommit["checks"] | null {
+  const total = rollup?.contexts?.totalCount ?? 0;
+  if (rollup === null || rollup === undefined || total <= 0) return null;
+  const state = (rollup.state ?? "").toUpperCase();
+  const checksState =
+    state === "SUCCESS"
+      ? "passing"
+      : state === "FAILURE" || state === "ERROR"
+        ? "failing"
+        : state === "PENDING" || state === "EXPECTED"
+          ? "pending"
+          : null;
+  if (checksState === null) return null;
+  const passed =
+    sumStateCounts(rollup.contexts?.checkRunCountsByState, PASSING_CHECK_RUN_STATES) +
+    sumStateCounts(rollup.contexts?.statusContextCountsByState, PASSING_STATUS_CONTEXT_STATES);
+  return { state: checksState, passed: Math.min(passed, total), total };
+}
+
+/** How many hunk lines a thread carries with it: its own line and the two above it. */
+const SNIPPET_LINES = 3;
+
+/**
+ * The end of a comment's diff hunk, numbered. GitHub's hunk stops at the line the thread was
+ * written on, so its last lines are the code the thread is about.
+ */
+function reviewThreadSnippet(
+  diffHunk: string | null | undefined,
+): ReadonlyArray<PullRequestReviewThreadSnippetLine> {
+  const lines = (diffHunk ?? "").split("\n");
+  const header = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/u.exec(lines[0] ?? "");
+  if (header === null) return [];
+  let oldLine = Number(header[1]);
+  let newLine = Number(header[2]);
+  const numbered: PullRequestReviewThreadSnippetLine[] = [];
+  for (const raw of lines.slice(1)) {
+    const marker = raw.charAt(0);
+    const text = raw.slice(1);
+    if (marker === "+") {
+      numbered.push({ kind: "added", line: newLine > 0 ? newLine : null, text });
+      newLine += 1;
+    } else if (marker === "-") {
+      numbered.push({ kind: "deleted", line: oldLine > 0 ? oldLine : null, text });
+      oldLine += 1;
+    } else if (marker === " " || raw.length === 0) {
+      numbered.push({ kind: "context", line: newLine > 0 ? newLine : null, text });
+      oldLine += 1;
+      newLine += 1;
+    }
+  }
+  return numbered.slice(-SNIPPET_LINES);
+}
+
+function snippetField(diffHunk: string | null | undefined): {
+  readonly snippet?: ReadonlyArray<PullRequestReviewThreadSnippetLine>;
+} {
+  const snippet = reviewThreadSnippet(diffHunk);
+  return snippet.length === 0 ? {} : { snippet };
 }
 
 export function toConversationPage(
@@ -1774,12 +1907,29 @@ export function toReviewerCandidates(
   const pullRequest = repository.pullRequest;
   const author = trimmed(pullRequest?.author?.login);
   const candidates = new Map<string, PullRequestReviewerCandidate>();
+  // The newest request of each reviewer, which is when the outstanding one was made.
+  const requestedAtByKey = new Map<string, string>();
+  for (const node of nodesOf(
+    pullRequest && "requestEvents" in pullRequest ? pullRequest.requestEvents : undefined,
+  )) {
+    if (!("createdAt" in node)) continue;
+    const raw = node.requestedReviewer;
+    const slug = raw !== null && "slug" in raw ? trimmed(raw.slug) : null;
+    const id = slug ?? (raw !== null && "login" in raw ? trimmed(raw.login) : null);
+    const createdAt = trimmed(node.createdAt);
+    if (id === null || createdAt === null) continue;
+    const key = `${slug === null ? "user" : "team"} ${id}`;
+    const previous = requestedAtByKey.get(key);
+    if (previous === undefined || createdAt > previous) requestedAtByKey.set(key, createdAt);
+  }
   for (const { requestedReviewer: raw } of nodesOf(pullRequest?.reviewRequests)) {
     if (raw === null) continue;
     const slug = "slug" in raw ? trimmed(raw.slug) : null;
     const id = slug ?? ("login" in raw ? trimmed(raw.login) : null);
     if (id === null) continue;
-    candidates.set(`${slug === null ? "user" : "team"} ${id}`, {
+    const key = `${slug === null ? "user" : "team"} ${id}`;
+    const requestedAt = requestedAtByKey.get(key);
+    candidates.set(key, {
       id,
       kind: slug === null ? "user" : "team",
       // Match reviewer rows' org/slug so requests can be withdrawn.
@@ -1789,6 +1939,27 @@ export function toReviewerCandidates(
         "teamAvatarUrl" in raw ? raw.teamAvatarUrl : "avatarUrl" in raw ? raw.avatarUrl : null,
       ),
       isRequested: true,
+      ...(requestedAt === undefined ? {} : { requestedAt }),
+    });
+  }
+  // GitHub's own suggestions, from who touched or reviewed these files, lead the rest.
+  for (const node of (pullRequest && "suggestedReviewers" in pullRequest
+    ? pullRequest.suggestedReviewers
+    : null) ?? []) {
+    const login = trimmed(node?.reviewer?.login);
+    if (login === null || login === author || candidates.has(`user ${login}`)) continue;
+    candidates.set(`user ${login}`, {
+      id: login,
+      kind: "user",
+      login,
+      name: trimmed(node?.reviewer?.name),
+      avatarUrl: trimmed(node?.reviewer?.avatarUrl),
+      isRequested: false,
+      suggestion: node?.isAuthor
+        ? "touched these files"
+        : node?.isCommenter
+          ? "commented on these files"
+          : "suggested by GitHub",
     });
   }
   const hostMatches = new Set<string>();

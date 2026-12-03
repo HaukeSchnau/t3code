@@ -2781,74 +2781,84 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
-  it.effect("compacts Codex with the native RPC and completes the compaction turn", () =>
-    Effect.gen(function* () {
-      const { harness, thread } = yield* openCodexHarness({
-        scenario: "native-compaction",
-        client: {
-          onRequest: (method, params, ctrl, fallback) => {
-            if (method !== "thread/compact/start") return fallback();
-            const threadId = (params as { readonly threadId: string }).threadId;
-            return ctrl
-              .schedule(
-                Effect.gen(function* () {
-                  yield* ctrl.emitTurnStarted({ threadId, turnId: "compact-turn" });
-                  const breakdown = (totalTokens: number, inputTokens = totalTokens) => ({
-                    totalTokens,
-                    inputTokens,
-                    cachedInputTokens: 0,
-                    outputTokens: 0,
-                    reasoningOutputTokens: 0,
-                  });
-                  const reportUsage = (last: ReturnType<typeof breakdown>) =>
-                    ctrl.emitNotification("thread/tokenUsage/updated", {
+  it.effect.each(["reset", "billable-only", "missing", "other-turn-reset", "late-reset"] as const)(
+    "compacts Codex with %s token telemetry",
+    (usageKind) =>
+      Effect.gen(function* () {
+        const { harness, thread } = yield* openCodexHarness({
+          scenario: "native-compaction",
+          client: {
+            onRequest: (method, params, ctrl, fallback) => {
+              if (method !== "thread/compact/start") return fallback();
+              const threadId = (params as { readonly threadId: string }).threadId;
+              const usage = (tokens: number, inputTokens: number, turnId = "compact-turn") =>
+                ctrl.emitNotification("thread/tokenUsage/updated", {
+                  threadId,
+                  turnId,
+                  tokenUsage: {
+                    total: {
+                      totalTokens: 9437579,
+                      inputTokens: 9408294,
+                      cachedInputTokens: 8982400,
+                      outputTokens: 29285,
+                      reasoningOutputTokens: 8756,
+                    },
+                    last: {
+                      totalTokens: tokens,
+                      inputTokens,
+                      cachedInputTokens: 0,
+                      outputTokens: 0,
+                      reasoningOutputTokens: 0,
+                    },
+                    modelContextWindow: 258400,
+                  },
+                });
+              return ctrl
+                .schedule(
+                  Effect.gen(function* () {
+                    yield* ctrl.emitTurnStarted({ threadId, turnId: "compact-turn" });
+                    if (usageKind !== "missing") yield* usage(223313, 222435);
+                    const item = { type: "contextCompaction", id: "compact-item" };
+                    yield* ctrl.emitItem({
+                      phase: "started",
                       threadId,
                       turnId: "compact-turn",
-                      tokenUsage: {
-                        total: breakdown(2_000_000),
-                        last,
-                        modelContextWindow: 200_000,
-                      },
+                      item,
                     });
-                  yield* reportUsage(breakdown(175_000));
-                  const item = { type: "contextCompaction", id: "compact-item" };
-                  yield* ctrl.emitItem({
-                    phase: "started",
-                    threadId,
-                    turnId: "compact-turn",
-                    item,
-                  });
-                  yield* reportUsage(breakdown(19_000, 0));
-                  yield* ctrl.emitItem({
-                    phase: "completed",
-                    threadId,
-                    turnId: "compact-turn",
-                    item,
-                  });
-                  yield* ctrl.completeTurn({
-                    threadId,
-                    turnId: "compact-turn",
-                    status: "completed",
-                  });
-                }),
-              )
-              .pipe(Effect.as({}));
+                    if (usageKind !== "missing") yield* usage(226619, 223200);
+                    if (usageKind === "reset") yield* usage(21607, 0);
+                    if (usageKind === "other-turn-reset") yield* usage(21607, 0, "other-turn");
+                    yield* ctrl.emitItem({
+                      phase: "completed",
+                      threadId,
+                      turnId: "compact-turn",
+                      item,
+                    });
+                    if (usageKind === "late-reset") yield* usage(21607, 0);
+                    yield* ctrl.completeTurn({
+                      threadId,
+                      turnId: "compact-turn",
+                      status: "completed",
+                    });
+                  }),
+                )
+                .pipe(Effect.as({}));
+            },
           },
-        },
-      });
-      const turn = yield* thread.compact("/compact");
-      assert.equal((yield* turn.awaitTerminal()).status, "completed");
-      const items = harness
-        .eventsOf("turn_item.updated")
-        .flatMap((event) => (event.turnItem.type === "compaction" ? [event.turnItem] : []));
-      assert.deepEqual(
-        items.map((item) => item.status),
-        ["running", "completed"],
-      );
-      assert.equal(items[1]?.beforeTokenCount, 175_000);
-      assert.equal(items[1]?.afterTokenCount, 19_000);
-      assert.equal(items[0]?.id, items[1]?.id);
-    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+        });
+        const turn = yield* thread.compact("/compact");
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+        const items = harness
+          .eventsOf("turn_item.updated")
+          .flatMap((event) => (event.turnItem.type === "compaction" ? [event.turnItem] : []));
+        assert.deepEqual(
+          items.map((item) => item.status),
+          ["running", "completed"],
+        );
+        assert.equal(items[0]?.id, items[1]?.id);
+        assert.equal(items[1]?.beforeTokenCount, usageKind === "missing" ? undefined : 223313);
+        assert.equal(items[1]?.afterTokenCount, usageKind === "reset" ? 21607 : undefined);
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   it.effect.each([

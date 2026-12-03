@@ -55,6 +55,7 @@ const layerElectronApp = Layer.succeed(ElectronApp.ElectronApp, {
   setAppUserModelId: () => Effect.void,
   getAppMetrics: Effect.succeed([]),
   setDockIcon: () => Effect.void,
+  setWindowIcons: () => Effect.void,
   appendCommandLineSwitch: () => Effect.void,
   onBeforeQuitForUpdate: () => Effect.void,
   removeCommandLineSwitch: () => Effect.void,

@@ -404,7 +404,7 @@ const isRefusedRequestedReviewer = ({ path, type }: GraphQLClientError.GraphQLEr
   path?.length === 6 &&
   path[0] === "repository" &&
   path[1] === "pullRequest" &&
-  path[2] === "reviewRequests" &&
+  (path[2] === "reviewRequests" || path[2] === "reviewRequestEvents") &&
   path[3] === "nodes" &&
   isIndex(path[4]) &&
   path[5] === "requestedReviewer";
@@ -2850,6 +2850,7 @@ export const make = Effect.gen(function* () {
         let withReviews = true;
         const target = { ...input, operation: "getPullRequestActivity" };
         const legacy = yield* isLegacy(input.host);
+        const key = yield* refusalKey(input);
         const readPage = Effect.fn("GitHubPullRequestApi.readActivityPage")(function* (
           page: number,
         ) {
@@ -2863,11 +2864,15 @@ export const make = Effect.gen(function* () {
             withReviews,
             reviewsAfter,
           };
-          const read: GitHubPullRequestActivityPage = yield* (
+          const readActivity = (commitChecks: boolean) =>
             legacy
-              ? client.PullRequestActivityLegacy(variables)
-              : client.PullRequestActivity(variables)
-          ).pipe(
+              ? client.PullRequestActivityLegacy({ ...variables, commitChecks })
+              : client.PullRequestActivity({ ...variables, commitChecks });
+          const commitChecks = page === 0 && !(yield* Cache.has(refusedChecks, key));
+          const read: GitHubPullRequestActivityPage = yield* readActivity(commitChecks).pipe(
+            Effect.catchIf(isRefusedCheckContexts, () =>
+              Cache.set(refusedChecks, key, undefined).pipe(Effect.andThen(readActivity(false))),
+            ),
             graphql(target),
             Effect.map(toPullRequestActivityPage),
             Effect.flatMap(found(target)),
@@ -3055,13 +3060,13 @@ export const make = Effect.gen(function* () {
               const variables = { owner, name, number: input.number, requestedReviewers };
               return yield* legacy
                 ? client.ReviewThreadsLegacy(variables)
-                : client.ReviewThreads(variables);
+                : client.ReviewThreads({ ...variables, requestEvents: requestedReviewers > 0 });
             }),
         ).pipe(graphql(target), Effect.map(toReviewThreadPage), Effect.flatMap(found(target)));
         const entries: GitHubReviewThreadEntry[] = [...first.threads];
         const avatarsByLogin = new Map(first.avatarsByLogin);
         const botLogins = new Set(first.botLogins);
-        const { reviewers, reactions, reactionsById, editedAtById, viewer } = first;
+        const { reviewers, reactions, reactionsById, editedAtById, viewer, reviewRequests } = first;
         const dismissalsByReviewId = new Map(first.dismissalsByReviewId);
         const dismissalCursor = first.nextDismissalCursor;
         let cursor = first.nextCursor;
@@ -3138,6 +3143,7 @@ export const make = Effect.gen(function* () {
           avatarsByLogin,
           botLogins,
           viewer,
+          reviewRequests,
         };
       },
     ),

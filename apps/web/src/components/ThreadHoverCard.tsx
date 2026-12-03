@@ -8,7 +8,7 @@ const HOVER_CARD_CLASS_NAME = "max-w-80 text-left whitespace-normal";
 
 export function ThreadHoverCardPopup({ className, ...props }: ComponentProps<typeof TooltipPopup>) {
   return (
-    <TooltipPopup {...props} variant="glass" className={cn(HOVER_CARD_CLASS_NAME, className)} />
+    <TooltipPopup {...props} variant="thread" className={cn(HOVER_CARD_CLASS_NAME, className)} />
   );
 }
 
@@ -29,7 +29,7 @@ export function ThreadHoverCardTrigger({
       side={side}
       align={align}
       sideOffset={sideOffset}
-      variant="glass"
+      variant="thread"
       className={HOVER_CARD_CLASS_NAME}
     />
   );
@@ -45,14 +45,14 @@ export function ThreadHoverCard({
   footer?: ReactNode;
 }) {
   return (
-    <div className="flex min-w-0 max-w-80 flex-col gap-2 px-1 py-2">
+    <div className="flex min-w-0 max-w-80 flex-col gap-2">
       <div
-        className="min-w-0 truncate text-xs leading-tight font-medium text-foreground"
+        className="min-w-0 truncate text-meta leading-tight font-semibold text-strong-foreground"
         dir={textDirection(title)}
       >
         {title}
       </div>
-      <div className="grid gap-1.5 pl-0.5 text-xs text-muted-foreground">{children}</div>
+      <div className="grid gap-1.5 text-meta font-normal text-muted-foreground">{children}</div>
       {footer}
     </div>
   );

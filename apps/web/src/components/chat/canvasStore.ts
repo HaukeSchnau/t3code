@@ -68,7 +68,7 @@ const INITIAL_MEASUREMENTS: ChatCanvasMeasurements = {
   maxChatWidth: 768,
   maxHtmlPreviewWidth: 768,
   minChatWidth: 640,
-  detailsCardWidth: 280,
+  detailsCardWidth: 272,
   composerHeight: 0,
   timelineGutter: 0,
   findBar: null,
@@ -241,6 +241,7 @@ export function resolveChatCanvasModel({
   });
   const detailsCardMode: ThreadPanelPresentation = detailsCardPlacement ? "inline" : "popover";
   return {
+    measurements,
     container,
     lane,
     layout,
@@ -372,4 +373,43 @@ function reserveWaitingCardLane(
     // stays within maxChatLeft.
     chatLaneInsetEnd: `max(0px, min(${lane.liveCardReserve} - ${padding - DETAILS_CARD_CLEARANCE}px, 2 * ${lane.liveCardReserve} + ${DETAILS_CARD_CLEARANCE * 2 + maxChatWidth}px - 100%), 100% - ${lane.maxChatLeft * 2 + maxChatWidth}px)`,
   };
+}
+
+type ChatCanvasModel = ReturnType<typeof resolveChatCanvasModel>;
+type DetailsCardBox = ChatCanvasModel["detailsCardPlacement"];
+
+const cardKey = (card: DetailsCardBox) =>
+  card ? `${card.right},${card.y},${card.width},${card.height}` : "-";
+
+/**
+ * Everything the canvas and its consumers draw from a model. The card is placed from the
+ * right and the player only reads the width with it, so most resizes change none of it.
+ */
+export function chatCanvasDrawnKey({
+  measurements,
+  container,
+  lane,
+  layout,
+  chatLaneInsetEnd,
+  detailsCardTopInset,
+  preferredDetailsCard,
+  detailsCardPlacement,
+}: ChatCanvasModel): string {
+  const { frame, chat, htmlPreview } = layout;
+  return [
+    measurements.timelineGutter,
+    chat.insetStart,
+    chat.insetEnd,
+    chatLaneInsetEnd,
+    htmlPreview.width > chat.width ? `${htmlPreview.left - chat.left},${htmlPreview.width}` : "-",
+    layout.overlapsChat,
+    layout.overlapsDetailsCard,
+    frame ? `${frame.x},${frame.y},${frame.width},${frame.height},${container.width}` : "-",
+    container.height,
+    lane.padding,
+    lane.minChatWidth,
+    detailsCardTopInset,
+    cardKey(preferredDetailsCard),
+    cardKey(detailsCardPlacement),
+  ].join("|");
 }

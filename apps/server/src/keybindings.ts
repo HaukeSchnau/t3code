@@ -43,6 +43,7 @@ import { resolveSymlinkTarget } from "@t3tools/shared/symlink";
 import { fromJsonStringPretty, fromLenientJson } from "@t3tools/shared/schemaJson";
 import {
   DEFAULT_KEYBINDINGS,
+  RETIRED_DEFAULT_KEYBINDINGS,
   mergeWithDefaultKeybindings,
   compileResolvedKeybindingRule,
   compileResolvedKeybindingsConfig,
@@ -201,6 +202,17 @@ function migrateLegacyDefaults(
   let changed = false;
 
   for (const [index, rule] of config.entries()) {
+    if (
+      RETIRED_DEFAULT_KEYBINDINGS.some(
+        (retired) =>
+          rule.command === retired.command &&
+          rule.key === retired.key &&
+          rule.when === retired.when,
+      )
+    ) {
+      changed = true;
+      continue;
+    }
     const isLegacyDefault = LEGACY_DEFAULT_KEYBINDINGS.some((legacy) =>
       isSameKeybindingRule(rule, legacy),
     );

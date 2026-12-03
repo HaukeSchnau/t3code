@@ -1,3 +1,4 @@
+import { pullRequestProjectFilterQueries } from "@t3tools/client-runtime/pull-request-project-filter";
 import { usePaneRole } from "../../components/ui/Pane";
 import { Button } from "../../components/ui/Button";
 import {
@@ -33,6 +34,7 @@ import {
   type PullRequestFilterMenu,
 } from "./PullRequestListFilters";
 import { SavedViewsMenu } from "../layout/workspace/SavedViewsMenu";
+import { useSidebarProjectGroups } from "../home/projects-in-sidebar-order";
 import { pullRequestViewMatches } from "./pullRequestSavedViews";
 import { usePullRequestList } from "./usePullRequestList";
 import { usePullRequestListControls } from "./usePullRequestListControls";
@@ -43,6 +45,7 @@ import {
   pullRequestListCoveredRepositories,
   pullRequestListFacets,
   pullRequestListInput,
+  selectedPullRequestProjectRefs,
   pullRequestListRowsAreEqual,
   scopedPullRequestListKey as pullRequestKey,
   type EnvironmentPullRequestListEntry,
@@ -156,23 +159,35 @@ export function PullRequestsScreen(
     () => withoutScratchProjectScope(savedControls, allProjects),
     [allProjects, savedControls],
   );
-  const targets = useMemo(
-    () =>
-      environments
-        .filter(
-          (environment) =>
-            configs.get(environment.environmentId) !== undefined &&
-            (environmentId === null || environment.environmentId === environmentId) &&
-            (!controls.projectEnvironmentId ||
-              environment.environmentId === controls.projectEnvironmentId),
-        )
-        .sort((left, right) => left.environmentId.localeCompare(right.environmentId))
-        .map((environment) => ({
-          environmentId: environment.environmentId,
-          input: pullRequestListInput(controls, query),
-        })),
-    [environments, environmentId, configs, controls, query],
-  );
+  const projectGroups = useSidebarProjectGroups();
+  const projects = pullRequestProjectChoices(allProjects, {
+    environmentId,
+    controls,
+    groups: projectGroups,
+    servesPullRequests: (id) => configs.get(id)?.environment.capabilities.pullRequests === true,
+  });
+  const selectedProject = controls.projectId
+    ? { id: controls.projectId, environmentId: controls.projectEnvironmentId }
+    : undefined;
+  const projectRefs = selectedPullRequestProjectRefs(projects, selectedProject);
+  const targets = pullRequestProjectFilterQueries(
+    projects,
+    environments
+      .filter(
+        (environment) =>
+          configs.get(environment.environmentId) !== undefined &&
+          (environmentId === null || environment.environmentId === environmentId),
+      )
+      .map((environment) => environment.environmentId)
+      .sort(),
+    selectedProject,
+  ).map(({ environmentId: targetEnvironmentId, projectIds }) => ({
+    environmentId: targetEnvironmentId,
+    input: {
+      ...pullRequestListInput({ ...controls, projectId: undefined }, query),
+      ...(projectIds ? { projectIds } : {}),
+    },
+  }));
   const result = usePullRequestList(targets);
   const connectedTargets = targets.filter((target) =>
     environments.some(
@@ -212,8 +227,17 @@ export function PullRequestsScreen(
         result.data.localSearchHosts,
         connectedEnvironmentIds,
         coveredRepositories,
+        projectRefs,
       ),
-    [result.entries, controls, query, result.data, connectedEnvironmentIds, coveredRepositories],
+    [
+      result.entries,
+      controls,
+      query,
+      result.data,
+      connectedEnvironmentIds,
+      coveredRepositories,
+      projectRefs,
+    ],
   );
   const facets = pullRequestListFacets(result.entries);
   const [knownFacets, setKnownFacets] = useState({ environmentId, source: facets, ...facets });
@@ -237,14 +261,6 @@ export function PullRequestsScreen(
   }
   const labelColors =
     knownFacets.environmentId === environmentId ? knownFacets.labelColors : facets.labelColors;
-  const projects = pullRequestProjectChoices(allProjects, {
-    environmentId,
-    controls,
-    environmentLabels: new Map(
-      environments.map((item) => [item.environmentId, item.environmentLabel]),
-    ),
-    servesPullRequests: (id) => configs.get(id)?.environment.capabilities.pullRequests === true,
-  });
   const filters = usePullRequestListFilters({
     environments: environments.map((item) => ({
       id: String(item.environmentId),

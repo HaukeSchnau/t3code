@@ -1,24 +1,16 @@
-import {
-  createContext,
-  use,
-  useId,
-  useLayoutEffect,
-  useRef,
-  type ComponentProps,
-  type ReactNode,
-} from "react";
+import { useId, useLayoutEffect, useRef, type ComponentProps, type ReactNode } from "react";
 import { cn } from "../../lib/utils";
-
-const GroupedRows = createContext(false);
 
 /** Groups may span virtualized timeline items. Each part owns its trailing space. */
 export function WorkLogBlock({
   layout = "standalone",
   continues = false,
+  precedesPrompt = false,
   children,
 }: {
   layout?: "standalone" | "group-header" | "group-content";
   continues?: boolean | undefined;
+  precedesPrompt?: boolean | undefined;
   children: ReactNode;
 }) {
   return (
@@ -26,9 +18,12 @@ export function WorkLogBlock({
       className={
         continues || layout === "group-header"
           ? "pb-0"
-          : layout === "group-content"
-            ? "pb-1"
-            : "pb-2"
+          : // Ends a turn: reply footers keep air under their icon buttons, so pb-6 keeps their pb-4 gap.
+            precedesPrompt
+            ? "pb-6"
+            : layout === "group-content"
+              ? "pb-1"
+              : "pb-2"
       }
     >
       {children}
@@ -37,11 +32,7 @@ export function WorkLogBlock({
 }
 
 export function WorkLogList({ children }: { children: ReactNode }) {
-  return (
-    <GroupedRows value>
-      <div className="flex min-w-0 flex-col ps-4">{children}</div>
-    </GroupedRows>
-  );
+  return <div className="flex min-w-0 flex-col gap-1 ps-4">{children}</div>;
 }
 
 type RowContent = {
@@ -54,7 +45,7 @@ type RowContent = {
 };
 
 const focusRingClassName =
-  "rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70";
+  "rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
 
 type LineProps = Omit<ComponentProps<"div">, "className" | "style" | "children">;
 
@@ -71,14 +62,14 @@ function WorkLogLine({
     <div
       {...(beside ? {} : lineProps)}
       className={cn(
-        "flex min-h-6 min-w-0 gap-1.5 text-sm leading-relaxed select-none [&_*]:select-none",
+        "flex min-h-6 min-w-0 gap-1.25 text-body select-none min-[640px]:[--type-body:0.8125rem] min-[640px]:[--type-label:0.8125rem] [&_*]:select-none",
         wrapLabel ? "items-start" : "items-center",
         !beside && toggleRing,
       )}
     >
       <div
         {...(beside ? lineProps : {})}
-        className={cn("flex min-w-0 items-baseline gap-1.5", beside ? toggleRing : "flex-1")}
+        className={cn("flex min-w-0 items-baseline gap-1.25", beside ? toggleRing : "flex-1")}
       >
         {icon ? (
           <span className="relative min-w-6 shrink-0 leading-0">
@@ -90,8 +81,7 @@ function WorkLogLine({
         <div
           className={cn(
             "min-w-0 flex-1 text-secondary-label",
-            // A wrapped label with no spaces still has to break, or the lane clips it unmarked.
-            wrapLabel ? "wrap-anywhere" : "truncate [&_*]:whitespace-nowrap",
+            wrapLabel ? "wrap-break-word" : "truncate [&_*]:whitespace-nowrap",
           )}
         >
           {label}
@@ -107,12 +97,47 @@ function WorkLogLine({
   );
 }
 
-function useRowClassName(interactive: boolean, focusable = interactive) {
-  const grouped = use(GroupedRows);
+/** The action word of a row ("Read", "Ran", "Edit"): the label role in the text tier. */
+export function WorkLogVerb({
+  children,
+  tone = "default",
+}: {
+  children: ReactNode;
+  /** `error` for an action that failed, `muted` for one still running or stopped. */
+  tone?: "default" | "error" | "muted";
+}) {
+  return (
+    <span
+      className={cn(
+        "shrink-0 text-label",
+        tone === "error"
+          ? "text-error-foreground"
+          : tone === "muted"
+            ? "text-muted-foreground"
+            : "text-foreground",
+      )}
+    >
+      {children}
+    </span>
+  );
+}
+
+/**
+ * What the action touched ("ChatComposer.tsx", a command): body type in the dim
+ * tier, truncating first. `mono` for commands and code.
+ */
+export function WorkLogTarget({ children, mono = false }: { children: ReactNode; mono?: boolean }) {
+  return (
+    <span className={cn("min-w-0 truncate text-body text-dim-foreground", mono && "font-mono")}>
+      {children}
+    </span>
+  );
+}
+
+function rowClassName(interactive: boolean, focusable = interactive) {
   return cn(
-    "group/timeline-row relative w-full min-w-0 rounded-md px-0.5 text-left transition-colors",
-    grouped ? "py-0" : "py-0.5",
-    interactive && "cursor-pointer",
+    "group/timeline-row relative w-full min-w-0 rounded-md pe-1.5 text-left transition-colors",
+    interactive && "cursor-pointer hover:surface-ghost-hover",
     focusable && focusRingClassName,
   );
 }
@@ -124,7 +149,7 @@ export function WorkLogButton({
   wrapLabel = false,
   ...buttonProps
 }: RowContent & Omit<ComponentProps<"button">, "className" | "style" | "children">) {
-  const className = useRowClassName(true);
+  const className = rowClassName(true);
   return (
     <button {...buttonProps} type="button" className={className}>
       <WorkLogLine icon={icon} label={label} trailing={trailing} wrapLabel={wrapLabel} />
@@ -150,7 +175,7 @@ export function WorkLogRow({
   children,
   ...rowProps
 }: RowContent & RowProps) {
-  const className = useRowClassName(rowProps.onClick !== undefined, false);
+  const className = rowClassName(rowProps.onClick !== undefined, false);
   const detailsId = useId();
   return (
     <div {...rowProps} className={className}>
@@ -176,7 +201,7 @@ export function WorkLogDetails({
   followLive = false,
 }: {
   children: ReactNode;
-  kind?: "text" | "panel" | "compact-panel" | "media";
+  kind?: "text" | "panel" | "compact-panel";
 
   followLive?: boolean;
 }) {
@@ -189,6 +214,7 @@ export function WorkLogDetails({
       scroller.scrollTop = scroller.scrollHeight;
     }
   });
+  // Text starts on the row's label line; panels start under its icon.
   return (
     <div
       ref={scrollerRef}
@@ -199,12 +225,10 @@ export function WorkLogDetails({
       className={cn(
         "cursor-auto",
         kind === "text"
-          ? "ms-7 flex max-h-96 flex-col gap-3 overflow-auto px-0.5 py-1 select-text"
+          ? "ms-7.5 flex max-h-96 flex-col gap-3 overflow-auto pe-0.5 py-1 select-text"
           : kind === "panel"
             ? "ms-1 mt-0.5 mb-1.5 pb-2"
-            : kind === "compact-panel"
-              ? "ms-1 my-0.5"
-              : "ms-1 mt-1",
+            : "ms-1 my-0.5",
       )}
       onClick={(event) => event.stopPropagation()}
       onPointerDown={(event) => event.stopPropagation()}
@@ -213,3 +237,7 @@ export function WorkLogDetails({
     </div>
   );
 }
+
+/** A command's output inside an opened row, in a `WorkLogDetails` panel. */
+export const WORK_LOG_OUTPUT_CLASS_NAME =
+  "max-h-64 cursor-text overflow-auto whitespace-pre-wrap break-words font-mono text-muted-foreground text-(length:--font-size-code,var(--text-2xs)) leading-relaxed select-text";

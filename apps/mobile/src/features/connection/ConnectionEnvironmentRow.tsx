@@ -311,9 +311,7 @@ export function ConnectionEnvironmentRow(props: {
                     tintColorClassName="accent-primary-foreground"
                     type="monochrome"
                   />
-                  <Text className="text-xs font-t3-bold tracking-[0.8px] text-primary-foreground">
-                    {gt`Save`.toUpperCase()}
-                  </Text>
+                  <Text className="text-xs font-t3-bold text-primary-foreground">{gt`Save`}</Text>
                 </Pressable>
               )}
 

@@ -8,7 +8,7 @@ import {
   type EnvironmentPullRequestEntry,
 } from "@t3tools/client-runtime/pull-request-list-merge";
 
-import type { PullRequestTabStatusSeed } from "~/components/RightPanelTabs";
+import type { PullRequestTabStatusSeed } from "~/components/SurfaceTabIcon";
 import { pullRequestSurfaceId } from "~/rightPanelStore";
 import {
   filterPullRequestsByInvolvement,

@@ -41,20 +41,20 @@ export function DeviceToolVersions({
       <PopoverPopup align="end" width="md">
         <PopoverTitle>{m(label)}</PopoverTitle>
         {selected ? (
-          <div className="mt-4 divide-y divide-border/50">
+          <div className="mt-4 divide-y divide-border">
             <div className="space-y-2 py-3 first:pt-0 last:pb-0">
-              <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-1 text-xs">
-                <dt className="text-muted-foreground">
+              <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-1 text-meta">
+                <dt className="text-dim-foreground">
                   <T context="running tool version">Running</T>
                 </dt>
                 <dd className="text-right font-mono">
                   {selected.runningVersion ?? gt`Not running`}
                 </dd>
-                <dt className="text-muted-foreground">
+                <dt className="text-dim-foreground">
                   <T context="required tool version">Required</T>
                 </dt>
                 <dd className="text-right font-mono">{selected.requiredVersion}</dd>
-                <dt className="text-muted-foreground">
+                <dt className="text-dim-foreground">
                   <T context="installed tool versions">Installed</T>
                 </dt>
                 <dd className="text-right font-mono break-words">
@@ -68,7 +68,7 @@ export function DeviceToolVersions({
             <T>Versions have not been checked.</T>
           </p>
         )}
-        <p className="mt-4 border-t border-border/50 pt-3 text-xs text-muted-foreground">
+        <p className="mt-4 border-t border-border pt-3 text-meta text-muted-foreground">
           {gt`Tools update automatically on this host when needed.`}
         </p>
         {action ? <div className="mt-3">{action}</div> : null}

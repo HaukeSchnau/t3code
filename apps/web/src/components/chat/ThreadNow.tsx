@@ -10,9 +10,17 @@ import {
 } from "react";
 
 import { observeResize } from "~/lib/observeResize";
-import { type ThreadSyncPhase, threadSyncLabel } from "../../threadSync";
-import { cn } from "~/lib/utils";
 import { useMessages } from "gt-react";
+
+import { threadSyncLabel, type ThreadSyncPhase } from "../../threadSync";
+import {
+  ComposerBanner,
+  composerBannerDetailClassName,
+  composerBannerTitleClassName,
+} from "./ComposerBanner";
+
+const FADE_IN =
+  "transition-opacity duration-150 ease-out starting:opacity-0 motion-reduce:transition-none";
 
 interface ThreadNowDisclosureState {
   readonly open: boolean;
@@ -29,7 +37,7 @@ export function useThreadNowDisclosure(): ThreadNowDisclosureState {
   return ctx ?? { open: fallbackOpen, setOpen: setFallbackOpen, panelId: fallbackPanelId };
 }
 
-/** A line of thread state for the end of the timeline. */
+/** A line of thread state above the composer. */
 export interface ThreadNowItem {
   readonly id: string;
   readonly icon: ReactNode;
@@ -41,15 +49,7 @@ export interface ThreadNowItem {
   readonly children?: ReactNode;
 }
 
-/** Matches ThreadStatusLine, so every line at the end of the timeline reads as one family. */
-const lineClassName = cn(
-  "mx-auto flex w-full min-w-0 max-w-(--chat-content-max-width) items-center gap-1.5 px-1 pb-2 text-xs text-muted-foreground [&_svg]:size-3.5 [&_svg]:shrink-0",
-  // Inline actions keep their text size but get a finger-sized hit area on touch.
-  "pointer-coarse:[&_[data-slot=inline-button]]:relative pointer-coarse:[&_[data-slot=inline-button]]:after:absolute pointer-coarse:[&_[data-slot=inline-button]]:after:-inset-x-1.5 pointer-coarse:[&_[data-slot=inline-button]]:after:-inset-y-3.5",
-  "transition-opacity duration-150 ease-out starting:opacity-0 motion-reduce:transition-none",
-);
-
-/** One line of thread state at the end of the timeline: icon, title, detail, then actions. */
+/** One line of thread state above the composer: icon, title, detail, then actions. */
 function ThreadNowLine({
   item,
   announce = false,
@@ -66,90 +66,82 @@ function ThreadNowLine({
     const text = textRef.current;
     if (!text) return;
     const measure = () =>
-      text.parentElement?.toggleAttribute("data-text-cut-off", text.scrollWidth > text.clientWidth);
+      text
+        .closest("[data-thread-now-line]")
+        ?.toggleAttribute("data-text-cut-off", text.scrollWidth > text.clientWidth);
     measure();
     return observeResize(text, measure);
   });
   return (
     <ThreadNowDisclosureContext value={{ open, setOpen, panelId }}>
-      <div className="mx-auto w-full max-w-(--chat-content-max-width)">
-        <div
-          className={cn(
-            lineClassName,
-            "items-baseline",
-            open && item.details ? "pb-0.5" : item.children ? "pb-1" : undefined,
-          )}
-          data-thread-now-line="true"
-        >
-          <span
-            aria-hidden
-            className="flex size-3.5 shrink-0 self-center items-center justify-center"
-          >
-            {item.icon}
-          </span>
+      <ComposerBanner.Root className={FADE_IN} data-thread-now-line="true">
+        <ComposerBanner.Row>
+          <ComposerBanner.Icon>{item.icon}</ComposerBanner.Icon>
           {/* Actions stay outside the alert: their timer would be announced every second. */}
-          <span
-            role={announce ? "alert" : undefined}
-            dir="auto"
-            ref={textRef}
-            className="min-w-0 truncate"
-          >
-            {item.title}
+          <ComposerBanner.Content role={announce ? "alert" : undefined}>
+            <span ref={textRef} dir="auto" className={composerBannerTitleClassName}>
+              {item.title}
+            </span>
             {item.description ? (
-              <>
-                {" "}
-                <span className="ms-0.5 text-muted-foreground/60 light:text-muted-foreground/80">
-                  {item.description}
-                </span>
-              </>
+              <span dir="auto" className={composerBannerDetailClassName}>
+                {item.description}
+              </span>
             ) : null}
-          </span>
+          </ComposerBanner.Content>
           {item.actions ? (
-            <span className="ms-1.5 flex shrink-0 items-baseline gap-2.5">{item.actions}</span>
+            <ComposerBanner.Actions className="text-dim-foreground tabular-nums">
+              {item.actions}
+            </ComposerBanner.Actions>
           ) : null}
-        </div>
+        </ComposerBanner.Row>
         {item.details}
-        {/* Starts under the title, past the icon. */}
-        {item.children ? (
-          <div className="w-full min-w-0 ps-6 pe-1 pb-2">{item.children}</div>
-        ) : null}
-      </div>
+        {item.children ? <ComposerBanner.Children>{item.children}</ComposerBanner.Children> : null}
+      </ComposerBanner.Root>
     </ThreadNowDisclosureContext>
   );
 }
 
-export function ThreadSyncStatus({ phase }: { readonly phase: ThreadSyncPhase }) {
+function ThreadSyncLine({ phase }: { readonly phase: ThreadSyncPhase }) {
   const m = useMessages();
   return (
-    <div
-      className={cn(lineClassName, "pb-0")}
+    <ComposerBanner.Root
+      className={FADE_IN}
       role={phase === "failed" ? "alert" : "status"}
       data-composer-sync-status={phase}
     >
-      {phase === "failed" ? <CircleAlertIcon aria-hidden /> : <RefreshCwIcon aria-hidden />}
-      <span className="truncate">{threadSyncLabel(phase, m)}</span>
-    </div>
+      <ComposerBanner.Row>
+        <ComposerBanner.Icon>
+          {phase === "failed" ? <CircleAlertIcon /> : <RefreshCwIcon />}
+        </ComposerBanner.Icon>
+        <ComposerBanner.Content>
+          <span className={composerBannerTitleClassName}>{threadSyncLabel(phase, m)}</span>
+        </ComposerBanner.Content>
+      </ComposerBanner.Row>
+    </ComposerBanner.Root>
   );
 }
 
 /**
- * What the thread is doing now, at the end of the timeline: what needs you, background work,
- * then the goal.
+ * What the thread is doing now, above the composer: what needs you, background work, the sync
+ * status while messages load, then the goal.
  */
 export function ThreadNow({
   attention,
   work,
+  syncPhase,
   goal,
 }: {
   /** Something that needs you elsewhere, such as a subagent's question. */
   readonly attention: ThreadNowItem | null;
   readonly work: ThreadNowItem | null;
+  readonly syncPhase?: ThreadSyncPhase | null;
   readonly goal: ThreadNowItem | null;
 }): ReactNode {
   return (
     <>
       {attention ? <ThreadNowLine item={attention} announce /> : null}
       {work ? <ThreadNowLine item={work} /> : null}
+      {syncPhase ? <ThreadSyncLine phase={syncPhase} /> : null}
       {goal ? <ThreadNowLine item={goal} /> : null}
     </>
   );

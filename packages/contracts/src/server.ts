@@ -10,6 +10,7 @@ import { AuthClientPresentationMetadata, ServerAuthDescriptor } from "./auth.ts"
 import {
   EnvironmentId,
   ForwardCompatibleArray,
+  ForwardCompatibleOptional,
   IsoDateTime,
   NonNegativeInt,
   PositiveInt,
@@ -40,6 +41,7 @@ import {
 } from "./providerUsageLimits.ts";
 import { UsageLimitSourceId } from "./usageLimitSourceId.ts";
 import {
+  LayoutSettings,
   ServerSettings,
   ServerSettingsFullWire,
   ServerSettingsWirePatch,
@@ -1213,7 +1215,7 @@ export const ServerConfig = Schema.Struct({
   cwd: TrimmedNonEmptyString,
   /** The machine's own name, which file URIs from its shells may carry. Older servers omit it. */
   hostname: Schema.optionalKey(Schema.String),
-  /** The server user's home folder, which `~/` file links name. Older servers omit it. */
+  /** The server user's home folder: `~/` file links name it, and a terminal or file browser without a project opens in it. Older servers omit it. */
   homeDirectory: Schema.optionalKey(Schema.String),
   keybindingsConfigPath: TrimmedNonEmptyString,
   keybindings: ResolvedKeybindingsConfig,
@@ -1224,7 +1226,11 @@ export const ServerConfig = Schema.Struct({
   /** Hints only; verify each address answers as this environment. */
   directEndpoints: Schema.optionalKey(ForwardCompatibleArray(ServerDirectEndpoint)),
   observability: ServerObservability,
-  settings: ServerSettingsFullWire,
+  // Read-only migration source, using the same field older servers send.
+  settings: Schema.Struct({
+    ...ServerSettingsFullWire.fields,
+    layout: ForwardCompatibleOptional(LayoutSettings),
+  }),
   /** The environment that keeps this one's follow-ups, itself included (patches/follow-ups.md). */
   followUpHome: Schema.optionalKey(EnvironmentId),
   /** Each served world's repository namespaces, from its catalog (patches/worlds.md). */

@@ -1,4 +1,5 @@
-import { SourceControlProviderKind } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, SourceControlProviderKind } from "@t3tools/contracts";
+import type { PullRequestAction, PullRequestListEntry } from "@t3tools/contracts";
 import {
   comparePullRequestsByRecency,
   mergePullRequestLists,
@@ -6,12 +7,6 @@ import {
 } from "@t3tools/client-runtime/pull-request-list-merge";
 import { toSortableTimestamp } from "@t3tools/client-runtime/state/thread-sort";
 import { pullRequestMergeReadinessTier } from "@t3tools/client-runtime/thread-pull-requests";
-import type {
-  EnvironmentId,
-  ProjectId,
-  PullRequestAction,
-  PullRequestListEntry,
-} from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -31,13 +26,18 @@ import {
   pullRequestAuthorChoices,
   rankPullRequestMatches,
   rankPullRequestsByMergeReadiness,
-  sortPullRequestGroups,
+  displayPullRequestGroups,
+  settlePullRequestSortStats,
   applyPullRequestOverrides,
   settlePullRequestOverrides,
   isPullRequestSearchShortcut,
 } from "./pullRequestList.logic";
 import { pullRequestSurfaceId } from "~/rightPanelStore";
 import { pullRequestGroups } from "./pullRequestListGroups.logic";
+import {
+  readPullRequestListPreferences,
+  writePullRequestListPreferences,
+} from "./pullRequestListPreferences";
 
 const VIEWERS = { "github.com": "Bilal" } as const;
 
@@ -231,6 +231,70 @@ describe("default merge-readiness ranking", () => {
       ),
     ).toEqual([4, 3, 5, 2, 6, 1]);
   });
+
+  it.each(["ready", "largest", "smallest"] as const)(
+    "%s uses loaded counts but keeps late detail counts in place",
+    (sort) => {
+      const rows = [1, 2, 3].map((number) => entry({ number, additions: 0, deletions: 0 }));
+      const groups = [{ key: "others", label: "Others", entries: rows }] as const;
+      const batches = [
+        { ...rows[0]!, additions: 100, deletions: 0 },
+        { ...rows[1]!, additions: 10, deletions: 0 },
+      ];
+      const loadedStats = mergePullRequestDiffStats(new Map(), batches);
+      const initial = settlePullRequestSortStats(null, sort, new Map(), null, false);
+      const partialStats = mergePullRequestDiffStats(new Map(), batches.slice(0, 1));
+      const partial = settlePullRequestSortStats(
+        initial,
+        sort,
+        partialStats,
+        batches.slice(0, 1),
+        false,
+      );
+      expect(partial).toBe(initial);
+      const settling = displayPullRequestGroups(
+        groups,
+        sort,
+        "",
+        partialStats,
+        partial.stats,
+        "all",
+      )[0]!.entries;
+      expect(settling.map((row) => row.number)).toEqual([1, 2, 3]);
+      expect(settling[0]!.additions).toBe(100);
+
+      const settled = settlePullRequestSortStats(partial, sort, loadedStats, batches, true);
+      const display = (stats: typeof loadedStats) =>
+        displayPullRequestGroups(groups, sort, "", stats, settled.stats, "all")[0]!.entries;
+      const expected = sort === "largest" ? [1, 2, 3] : [2, 1, 3];
+      expect(display(loadedStats).map((row) => row.number)).toEqual(expected);
+      const shown = display(loadedStats);
+      display(mergePullRequestDiffStats(loadedStats, batches)).forEach((row, index) =>
+        expect(row).toBe(shown[index]),
+      );
+
+      const detail = { ...rows[2]!, additions: sort === "largest" ? 1_000 : 1, deletions: 0 };
+      const detailStats = mergePullRequestDiffStats(loadedStats, [detail]);
+      expect(
+        settlePullRequestSortStats(settled, sort, detailStats, [...batches, detail], true),
+      ).toBe(settled);
+      const filled = display(detailStats);
+      expect(filled.map((row) => row.number)).toEqual(expected);
+      expect(filled.find((row) => row.number === 3)?.additions).toBe(detail.additions);
+      const reset = settlePullRequestSortStats(
+        settled,
+        `${sort}:refetched`,
+        detailStats,
+        null,
+        false,
+      );
+      expect(
+        displayPullRequestGroups(groups, sort, "", detailStats, reset.stats, "all")[0]!.entries.map(
+          (row) => row.number,
+        ),
+      ).toEqual(sort === "largest" ? [3, 1, 2] : [3, 2, 1]);
+    },
+  );
 });
 
 describe("sorting a large list", () => {
@@ -291,18 +355,17 @@ describe("sorting a large list", () => {
   };
 
   it("orders each sort like a pairwise comparison, reading each row's keys once", () => {
+    const measuredStats = mergePullRequestDiffStats(new Map(), rows.filter(measured));
     const parse = vi.spyOn(Date, "parse");
     for (const sort of ["ready", "largest", "smallest", "newest", "oldest"] as const) {
-      let reads = 0;
       parse.mockClear();
-      const [group] = sortPullRequestGroups(
+      const [group] = displayPullRequestGroups(
         [{ key: "others", label: "Others", entries: rows }],
         sort,
         "",
-        (row) => {
-          reads += 1;
-          return measured(row);
-        },
+        new Map(),
+        measuredStats,
+        "all",
       );
       const parses = parse.mock.calls.length;
       expect(group!.entries, sort).toHaveLength(rows.length);
@@ -310,7 +373,6 @@ describe("sorting a large list", () => {
         group!.entries.every((row, index) => row === expected[sort][index]),
         sort,
       ).toBe(true);
-      expect(reads, sort).toBe(sort === "newest" || sort === "oldest" ? 0 : rows.length);
       expect(parses, sort).toBeLessThanOrEqual(rows.length * 2);
     }
     parse.mockRestore();
@@ -726,5 +788,27 @@ describe("isPullRequestSearchShortcut", () => {
     ],
   ] as const)("%s", (_, event, expected) => {
     expect(isPullRequestSearchShortcut(event)).toBe(expected);
+  });
+});
+
+describe("remembered pull request list controls", () => {
+  const makeStorage = () => {
+    const held = new Map<string, string>();
+    return {
+      getItem: (key: string) => held.get(key) ?? null,
+      setItem: (key: string, value: string) => void held.set(key, value),
+    };
+  };
+
+  it("remembers the selected project member independently of the server scope", () => {
+    const storage = makeStorage();
+    const preferences = {
+      involvement: "all",
+      state: "open",
+      projectId: ProjectId.make("main"),
+      projectEnvironmentId: EnvironmentId.make("cups"),
+    } as const;
+    writePullRequestListPreferences(preferences, storage);
+    expect(readPullRequestListPreferences(storage)).toEqual(preferences);
   });
 });

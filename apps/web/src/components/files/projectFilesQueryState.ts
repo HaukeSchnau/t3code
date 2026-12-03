@@ -61,6 +61,8 @@ interface ProjectFileQueryState extends ProjectQueryState<ProjectReadFileResult>
   readonly changedOnDisk: boolean;
   /** The person decided to save over that text, and the save has no answer yet. */
   readonly isOverwriting: boolean;
+  /** The file exists but holds binary data, so it has no text preview. */
+  readonly isBinary: boolean;
 }
 
 function getProjectEntriesQueryAtom(
@@ -344,6 +346,7 @@ export function useProjectFileQuery(
     isFile: !isNotFile && (data !== null || readError?.failure === "binary_file"),
     changedOnDisk: optimisticFile?.saved === false && optimisticFile.changedOnDisk,
     isOverwriting: optimisticFile?.saved === false && optimisticFile.replaces === null,
+    isBinary: readError?.failure === "binary_file",
     refresh,
   };
 }

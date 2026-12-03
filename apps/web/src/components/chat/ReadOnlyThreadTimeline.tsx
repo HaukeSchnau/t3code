@@ -148,9 +148,12 @@ export function ReadOnlyThreadTimeline(props: {
             footer={props.renderFooter?.(items) ?? null}
           />
         </SideThreadsOpenContext>
-        {follow.showScrollToBottom ? (
-          <ScrollToEndButton summary={null} bottom={4} onScrollToEnd={scrollToEnd} />
-        ) : null}
+        <ScrollToEndButton
+          visible={follow.showScrollToBottom}
+          summary={[]}
+          bottom={4}
+          onScrollToEnd={scrollToEnd}
+        />
       </div>
       <div ref={composerSlotRef} className={cn("contents", TIMELINE_SELECTION_DRAG_LOCK_CLASS)}>
         {props.children({ scrollToEnd })}

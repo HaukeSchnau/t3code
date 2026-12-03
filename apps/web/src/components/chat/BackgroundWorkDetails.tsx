@@ -23,7 +23,7 @@ import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { useChildThreadInputs, useQuietThreadShell } from "../../state/entities";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
-import { InlineButton } from "../ui/button";
+import { Button } from "../ui/button";
 import { BackgroundWorkStatus } from "./AgentElapsed";
 import { BackgroundTaskTimes } from "./BackgroundTaskTimes";
 import { CommandOutputPanel, useCommandOutputStreaming } from "./CommandOutputPanel";
@@ -123,14 +123,14 @@ function BackgroundWorkBranchRow({
   readonly children: React.ReactNode;
 }) {
   return (
-    <div className="relative ps-6">
+    <div className="relative ps-5">
       {/* One opacity group so the spine and rounded branch never double-darken where they meet. */}
       <span
         aria-hidden
-        className="pointer-events-none absolute start-2.5 -top-px bottom-0 w-3 text-muted-foreground opacity-45"
+        className="pointer-events-none absolute start-1.5 -top-px bottom-0 w-3 text-muted-foreground opacity-45"
       >
         {isLast ? null : <span className="absolute inset-y-0 start-0 border-s border-current" />}
-        <span className="absolute start-0 top-0 h-[calc(50%+1px)] w-full rounded-es-md border-s border-b border-current" />
+        <span className="absolute start-0 top-0 h-[calc(50%+1px)] w-full rounded-es-item border-s border-b border-current" />
       </span>
       {children}
     </div>
@@ -168,12 +168,12 @@ function PendingSubagentRow({
     >
       <span
         dir={textDirection(displayTitle)}
-        className="min-w-0 flex-1 truncate text-left text-xs font-normal text-muted-foreground transition-colors group-hover/subagent:text-foreground"
+        className="min-w-0 flex-1 truncate text-left text-meta text-muted-foreground transition-colors group-hover/subagent:text-foreground"
       >
         {displayTitle}
       </span>
       {action ?? (
-        <span className="shrink-0 text-xs font-normal text-muted-foreground/70">
+        <span className="shrink-0 text-meta text-dim-foreground">
           {threadRelationshipStatusLabel(status, m)}
         </span>
       )}
@@ -217,7 +217,9 @@ export function BackgroundWorkDetailsTrigger(props: BackgroundWorkCommonProps) {
   const repeatsLine =
     !!only && !only.addsToLine && (!only.outputItemId || only.outputItemId !== outputSeenFor);
   return (
-    <InlineButton
+    <Button
+      size="xs"
+      variant="ghost-muted"
       aria-expanded={open}
       aria-controls={panelId}
       // Expanding details that only repeat the line is noise, unless the line is cut off or already open.
@@ -225,7 +227,7 @@ export function BackgroundWorkDetailsTrigger(props: BackgroundWorkCommonProps) {
       onClick={() => setOpen(!open)}
     >
       {open ? <T>Hide</T> : <T>Details</T>}
-    </InlineButton>
+    </Button>
   );
 }
 
@@ -278,7 +280,7 @@ function BackgroundWorkDetailsContent(
               <h3
                 id={subagentsId}
                 className={cn(
-                  "flex min-h-5 items-center ps-6 text-xs font-medium text-muted-foreground/75",
+                  "flex min-h-5 items-center ps-5 text-caption text-muted-foreground",
                   !showSubagentsHeading && "sr-only",
                 )}
               >
@@ -344,10 +346,10 @@ function BackgroundWorkDetailsContent(
                 );
                 return (
                   <BackgroundWorkBranchRow key={task.taskId} isLast={isLast}>
-                    <div className="space-y-1 px-1.5 py-0.5 text-xs">
+                    <div className="space-y-1 px-1.5 py-0.5 text-meta">
                       {!commandAsTitle ? (
                         <div className="flex items-baseline gap-2">
-                          <span className="font-medium text-muted-foreground wrap-anywhere">
+                          <span className="text-label text-muted-foreground wrap-anywhere">
                             {title}
                           </span>
                           {status}
@@ -376,7 +378,7 @@ function BackgroundWorkDetailsContent(
             </section>
           ) : null}
           {watches.length > 0 ? (
-            <div className="ps-6">
+            <div className="ps-5">
               <WatchedPullRequests threadRef={parentRef} tasks={watches} />
             </div>
           ) : null}

@@ -156,7 +156,7 @@ function HostRequestWatcher({ accountId }: { readonly accountId: string }) {
               {code ? (
                 <>
                   <p
-                    className="font-mono text-2xl font-semibold tracking-wider text-foreground"
+                    className="font-mono text-title font-semibold tracking-wider text-foreground"
                     dir="ltr"
                   >
                     {code}
@@ -180,7 +180,7 @@ function HostRequestWatcher({ accountId }: { readonly accountId: string }) {
             <Button variant="ghost" disabled={busy} onClick={mute}>
               <T>Not now</T>
             </Button>
-            <Button variant="outline" disabled={busy} onClick={() => void run(request, "reject")}>
+            <Button variant="secondary" disabled={busy} onClick={() => void run(request, "reject")}>
               <T>Reject</T>
             </Button>
             {code ? (
@@ -205,13 +205,13 @@ export function T3ConnectHostRequests() {
   if (list.length === 0 && !requests.error) return null;
   return (
     <section className="border-t py-4" aria-labelledby="t3-connect-host-requests">
-      <h3 id="t3-connect-host-requests" className="text-sm font-medium text-foreground">
+      <h3 id="t3-connect-host-requests" className="text-label text-foreground">
         <T>Machines waiting to join</T>
       </h3>
       {requests.error ? (
-        <div className="mt-2 flex items-start justify-between gap-4 text-xs" role="alert">
+        <div className="mt-2 flex items-start justify-between gap-4 text-meta" role="alert">
           <p className="min-w-0 text-destructive-foreground">{requests.error}</p>
-          <Button type="button" size="sm" variant="outline" onClick={requests.refresh}>
+          <Button type="button" size="sm" variant="secondary" onClick={requests.refresh}>
             <T>Retry</T>
           </Button>
         </div>
@@ -226,8 +226,8 @@ export function T3ConnectHostRequests() {
               icon={<MonitorSmartphoneIcon className="size-4" />}
             >
               <div className="flex items-start gap-4">
-                <div className="min-w-0 flex-1 text-xs leading-4.5 text-muted-foreground">
-                  <h4 className="truncate text-sm font-medium text-foreground">{hostName}</h4>
+                <div className="min-w-0 flex-1 text-meta leading-4.5 text-muted-foreground">
+                  <h4 className="truncate text-label text-foreground">{hostName}</h4>
                   <div className="mt-1">
                     <HostRequestDetails request={request} />
                   </div>
@@ -254,14 +254,14 @@ export function T3ConnectHostRequests() {
                 </div>
               </div>
               {code ? (
-                <p className="mt-2 font-mono text-sm text-foreground">{code}</p>
+                <p className="mt-2 font-mono text-body text-foreground">{code}</p>
               ) : (
-                <p className="mt-2 text-xs text-destructive-foreground" role="alert">
+                <p className="mt-2 text-meta text-destructive-foreground" role="alert">
                   <T>This request's key does not match. Reject it.</T>
                 </p>
               )}
               {code ? (
-                <p className="text-xs text-muted-foreground" role="status">
+                <p className="text-meta text-muted-foreground" role="status">
                   {request.status === "pending" ? (
                     <T>Add it only if the machine shows this code.</T>
                   ) : (

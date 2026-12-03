@@ -270,7 +270,11 @@
     "./state/follow-up-board": "./src/state/followUpBoard.ts",
     "./html-render": "./src/htmlRender/host.ts",
     "./html-render/state-store": "./src/htmlRender/stateStore.ts",
-    "./state/html-render": "./src/state/htmlRender.ts"
+    "./state/html-render": "./src/state/htmlRender.ts",
+    "./work-log/wake": {
+      "types": "./src/work-log/wake.ts",
+      "default": "./src/work-log/wake.ts"
+    }
   },
   "scripts": {
     "test": "vp test run"

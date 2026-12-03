@@ -19,7 +19,10 @@ function HighlightedSearchText(props: {
     <bdi className="min-w-0 truncate" dir={props.direction}>
       {splitSearchText(props.text, props.ranges).map((part) =>
         part.highlighted ? (
-          <mark className="bg-transparent font-semibold text-foreground" key={part.start}>
+          <mark
+            className="surface-selected-soft font-semibold text-strong-foreground"
+            key={part.start}
+          >
             {part.text}
           </mark>
         ) : (
@@ -35,7 +38,7 @@ export function SearchMatchHintLine(props: { hint: SearchMatchHint }) {
   const gt = useGT();
   const messages = useMessages();
   return (
-    <span className="flex min-w-0 gap-1 text-xs text-muted-foreground/85">
+    <span className="flex min-w-0 gap-1 text-meta text-muted-foreground/85">
       <span className="shrink-0 text-muted-foreground/70">
         {gt`${{ label: searchMatchHintLabel(props.hint.field, messages) }}:`}
       </span>
@@ -57,7 +60,7 @@ export function ThreadSearchMatchExcerpt(props: {
 }) {
   const isUser = props.match.source === "user";
   return (
-    <span className="flex min-w-0 gap-1 text-xs text-muted-foreground/85">
+    <span className="flex min-w-0 gap-1 text-xs text-dim-foreground">
       <span className={cn("shrink-0", isUser ? "text-info-foreground" : "text-success-foreground")}>
         {isUser ? <T>You:</T> : <T>Agent:</T>}
       </span>

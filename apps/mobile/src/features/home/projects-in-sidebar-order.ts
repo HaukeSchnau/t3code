@@ -23,10 +23,13 @@ const sidebarProjectOrderFamily = Atom.family((mode: SidebarProjectGroupingMode)
   ).pipe(Atom.withEquality(sameProjectGroupOrder)),
 );
 
+export function useSidebarProjectGroups() {
+  const { sidebarProjectGroupingMode } = useMobileProjectGroupingSettings();
+  return useAtomValue(sidebarProjectOrderFamily(sidebarProjectGroupingMode));
+}
+
 export function useProjectsInSidebarOrder<Project extends { id: string; environmentId: string }>(
   projects: readonly Project[],
 ) {
-  const { sidebarProjectGroupingMode } = useMobileProjectGroupingSettings();
-  const scopes = useAtomValue(sidebarProjectOrderFamily(sidebarProjectGroupingMode));
-  return sortProjectsByGroupOrder(projects, scopes);
+  return sortProjectsByGroupOrder(projects, useSidebarProjectGroups());
 }

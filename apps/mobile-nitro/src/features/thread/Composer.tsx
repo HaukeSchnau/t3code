@@ -80,6 +80,8 @@ import { Platform } from "nitro-ui-core";
 import { LiquidGlassView } from "nitro-ui-glass";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View, type ViewRef } from "nitro-ui-renderer";
+import { t3Platform } from "../../platform/native.ts";
+import { Button } from "../../ui/Button.tsx";
 
 import { useIsSplitExpanded } from "../../navigation/splitView.ts";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
@@ -161,6 +163,7 @@ import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { SurfaceFrame } from "../../ui/SurfaceFrame.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { showAlert } from "../../ui/uikit.ts";
 import { openAttachment } from "../files/openAttachment.ts";
@@ -240,80 +243,86 @@ function sameTrigger(a: ComposerTrigger | null, b: ComposerTrigger | null): bool
   );
 }
 
-function RoundButton(props: {
-  readonly icon: string;
+function ComposerSendPill(props: { readonly large?: boolean; readonly children: React.ReactNode }) {
+  const theme = useTheme();
+  const pillHeight = props.large ? 42 : 34;
+  return (
+    <View
+      layout={{
+        height: BUTTON,
+        justifyContent: "center",
+        paddingRight: props.large ? 4 : 6,
+      }}
+    >
+      <SurfaceFrame
+        tokens={theme.surfaceTokens.pill.surface}
+        cornerRadius={pillHeight / 2}
+        contentLayout={{
+          flexDirection: "row",
+          alignItems: "center",
+          height: pillHeight,
+        }}
+      >
+        {props.children}
+      </SurfaceFrame>
+    </View>
+  );
+}
+
+function ComposerSendPillSlot(props: {
+  readonly kind: "mic" | "action" | "stop";
+  readonly icon?: string;
   readonly onPress: () => void;
-  readonly filled: boolean;
   readonly large?: boolean;
   readonly enabled?: boolean;
-  /** A spinner in place of the icon; presses do nothing. */
   readonly busy?: boolean;
-  readonly tone?: "danger";
-  /** A native menu over the button, opened by a long press. */
+  /** A native menu over the slot, opened by a long press. */
   readonly menu?: React.ReactNode;
 }) {
   const theme = useTheme();
-  const busy = props.busy === true;
-  const enabled = (props.enabled ?? true) && !busy;
-  const danger = props.tone === "danger";
-  const sendSize = props.large ? 42 : 30;
-  const sendIconSize = props.large ? 19 : 15;
-  const iconSize = props.large ? 20 : 18;
+  const pill = theme.surfaceTokens.pill;
+  const enabled = !props.busy && (props.enabled ?? true);
+  const pillHeight = props.large ? 42 : 34;
+  const slotWidth = props.large ? 40 : 34;
+  const stopSquareSize = props.large ? 13 : 11;
+  const iconSize = props.kind === "mic" ? (props.large ? 19 : 16) : props.large ? 19 : 15;
   return (
     <Pressable
       onPress={() => {
         if (enabled) props.onPress();
       }}
       layout={{
-        width: props.filled && props.large ? 52 : BUTTON,
-        height: BUTTON,
+        width: slotWidth,
+        height: pillHeight,
         justifyContent: "center",
         alignItems: "center",
       }}
     >
-      {props.filled ? (
-        <View
-          layout={{
-            width: sendSize,
-            height: sendSize,
-            justifyContent: "center",
-            alignItems: "center",
-          }}
-          style={{
-            background:
-              !enabled && !busy
-                ? theme.composerSendDisabled
-                : danger
-                  ? theme.dangerBackground
-                  : theme.primary,
-            cornerRadius: sendSize / 2,
-          }}
-        >
-          {busy ? (
-            <ActivityIndicator layout={{ width: sendIconSize, height: sendIconSize }} />
-          ) : (
-            <Icon
-              name={props.icon}
-              size={sendIconSize}
-              color={!enabled ? theme.tertiary : danger ? theme.danger : theme.primaryForeground}
-            />
-          )}
-        </View>
-      ) : busy ? (
+      {props.busy ? (
         <ActivityIndicator layout={{ width: iconSize, height: iconSize }} />
-      ) : (
+      ) : props.kind === "stop" ? (
+        <View
+          layout={{ width: stopSquareSize, height: stopSquareSize }}
+          style={{
+            background: pill.stopColor,
+            cornerRadius: 2.5,
+            opacity: enabled ? 1 : 0.45,
+          }}
+        />
+      ) : props.icon ? (
         <Icon
           name={props.icon}
           size={iconSize}
-          color={enabled ? theme.foreground : theme.tertiary}
+          color={props.kind === "mic" ? pill.iconColor : pill.foregroundColor}
+          opacity={enabled ? 1 : 0.58}
         />
-      )}
+      ) : null}
       {props.menu}
     </Pressable>
   );
 }
 
-/** Send, with apps/mobile's long-press menu of follow-up modes while a turn runs. */
+/** Send slot inside ComposerSendPill, with apps/mobile's long-press menu of follow-up modes. */
 function SendButton(props: {
   readonly presentation: ComposerSendPresentation;
   readonly large?: boolean;
@@ -327,10 +336,10 @@ function SendButton(props: {
     (action): action is ActiveTurnComposerAction => action !== null,
   );
   return (
-    <RoundButton
+    <ComposerSendPillSlot
+      kind="action"
       icon={presentation.icon}
       onPress={() => props.onSend()}
-      filled
       large={props.large}
       enabled={props.enabled}
       busy={props.busy}
@@ -455,19 +464,23 @@ function ComposerNotice(props: {
   readonly onDismiss?: () => void;
 }) {
   const theme = useTheme();
-  const color = props.tone === "danger" ? theme.danger : theme.muted;
+  const color = props.tone === "danger" ? theme.danger : theme.secondary;
   return (
-    <View
-      layout={{
+    <SurfaceFrame
+      tokens={theme.surfaceTokens.card}
+      cornerRadius={16}
+      contentLayout={{
         flexDirection: "row",
         alignItems: "center",
         gap: 8,
-        paddingLeft: 16,
-        paddingRight: props.onDismiss ? 4 : 16,
+        paddingLeft: 12,
+        paddingRight: props.onDismiss ? 4 : 12,
+        paddingTop: 6,
+        paddingBottom: 6,
       }}
     >
-      <Icon name={props.icon} size={12} color={color} />
-      <View layout={{ flex: 1, gap: 2, paddingTop: 4, paddingBottom: 4 }}>
+      <Icon name={props.icon} size={13} color={color} />
+      <View layout={{ flex: 1, gap: 2, paddingTop: 2, paddingBottom: 2 }}>
         <Text fontSize={12} color={color}>
           {props.text}
         </Text>
@@ -485,7 +498,7 @@ function ComposerNotice(props: {
           <Icon name="xmark" size={11} color={theme.secondary} />
         </Pressable>
       ) : null}
-    </View>
+    </SurfaceFrame>
   );
 }
 
@@ -499,13 +512,14 @@ function ModelChip(props: { readonly threadRef: ScopedThreadRef; readonly compac
       layout={{
         flexDirection: "row",
         alignItems: "center",
+        justifyContent: props.compact ? "center" : "flex-start",
         gap: 5,
         height: BUTTON,
-        paddingLeft: 6,
-        paddingRight: 6,
+        paddingLeft: props.compact ? 0 : 6,
+        paddingRight: props.compact ? 0 : 6,
         // Only the spelled-out label truncates; shrinking the icon-only chip would clip it.
         flexShrink: props.compact ? 0 : 1,
-        minWidth: 0,
+        minWidth: props.compact ? BUTTON : 0,
       }}
     >
       {summary.driver === null ? null : (
@@ -523,7 +537,6 @@ function ModelChip(props: { readonly threadRef: ScopedThreadRef; readonly compac
           {summary.effortLabel ? `${summary.label} · ${summary.effortLabel}` : summary.label}
         </Text>
       )}
-      <Icon name="chevron.down" size={10} color={theme.secondary} />
     </Pressable>
   );
 }
@@ -974,6 +987,7 @@ export const Composer = memo(function Composer(props: {
   const dictation = useDictation({
     disabled: !canEdit,
     ownerKey: composerKey,
+    environmentId,
     recordingHandler:
       acceptsAudio && rawAudioEnabled
         ? (path, { signal, durationMillis }) =>
@@ -1127,6 +1141,14 @@ export const Composer = memo(function Composer(props: {
   const transcribing = phase === "transcribing" || phase === "post-processing";
   const dictating = phase === "preparing" || phase === "recording" || transcribing;
   const dictationBusy = phase === "preparing" || transcribing;
+  const microphoneSettings =
+    phase === "error" &&
+    (dictation.state.errorAction === "settings" ||
+      dictation.state.errorCode === "microphone-blocked");
+  const openMicrophoneSettings = () => {
+    dictation.cancel();
+    t3Platform().openAppSettings();
+  };
   const attachmentBlock = attachmentSendBlockReason(
     environmentId,
     [...keptAttachments.map(({ id }) => ({ id })), ...attachments],
@@ -1768,51 +1790,57 @@ export const Composer = memo(function Composer(props: {
       {/* The expanded row spells out the model, as apps/mobile's expanded toolbar does. */}
       <ModelChip threadRef={props.threadRef} compact={!expanded} />
       {expanded ? <View layout={{ flex: 1 }} /> : null}
-      {dictation.isAvailable || dictating ? (
-        <RoundButton
-          icon={phase === "recording" ? "stop.fill" : "mic"}
-          onPress={phase === "recording" ? dictation.stop : () => void startVoiceInput()}
-          filled={false}
-          large={usesLargeControls}
-          enabled={!dictation.sendQueued && (recording || editable)}
-          busy={dictationBusy}
-        />
-      ) : null}
-      {dictating ? (
-        <SendButton
-          presentation={presentation}
-          large={usesLargeControls}
-          enabled={canSendDictation}
-          busy={dictation.sendQueued}
-          onSend={sendDictation}
-        />
-      ) : showStop ? (
-        <RoundButton
-          icon="stop.fill"
-          onPress={onStop}
-          enabled={canOperate}
-          filled
-          large={usesLargeControls}
-          tone="danger"
-          menu={canOperate ? <StopOverlay onStop={onStop} /> : null}
-        />
-      ) : showResume ? (
-        <RoundButton
-          icon="play"
-          onPress={() => void resume()}
-          filled
-          large={usesLargeControls}
-          enabled={!resuming}
-        />
-      ) : (
-        <SendButton
-          presentation={presentation}
-          large={usesLargeControls}
-          enabled={canSend}
-          busy={dictation.sendQueued || sendInFlight}
-          onSend={(followUp) => void send(followUp)}
-        />
-      )}
+      <ComposerSendPill large={usesLargeControls}>
+        {dictation.isAvailable || dictating ? (
+          <ComposerSendPillSlot
+            kind="mic"
+            icon={recording ? "stop.fill" : "mic"}
+            enabled={!dictation.sendQueued && (recording || editable)}
+            busy={dictationBusy}
+            onPress={
+              recording
+                ? dictation.stop
+                : microphoneSettings
+                  ? openMicrophoneSettings
+                  : () => void startVoiceInput()
+            }
+            large={usesLargeControls}
+          />
+        ) : null}
+        {dictating ? (
+          <SendButton
+            presentation={presentation}
+            large={usesLargeControls}
+            enabled={canSendDictation}
+            busy={dictation.sendQueued}
+            onSend={sendDictation}
+          />
+        ) : showStop ? (
+          <ComposerSendPillSlot
+            kind="stop"
+            onPress={onStop}
+            enabled={canOperate}
+            large={usesLargeControls}
+            menu={canOperate ? <StopOverlay onStop={onStop} /> : null}
+          />
+        ) : showResume ? (
+          <ComposerSendPillSlot
+            kind="action"
+            icon="play"
+            onPress={() => void resume()}
+            large={usesLargeControls}
+            enabled={!resuming}
+          />
+        ) : (
+          <SendButton
+            presentation={presentation}
+            large={usesLargeControls}
+            enabled={canSend}
+            busy={dictation.sendQueued || sendInFlight}
+            onSend={(followUp) => void send(followUp)}
+          />
+        )}
+      </ComposerSendPill>
     </>
   );
   const outerLayout = useMemo(
@@ -1890,19 +1918,23 @@ export const Composer = memo(function Composer(props: {
         />
       ) : null}
       {queuedEdit === null ? null : (
-        <View
-          layout={{
+        <SurfaceFrame
+          tokens={theme.surfaceTokens.card}
+          cornerRadius={16}
+          contentLayout={{
             flexDirection: "row",
             alignItems: "center",
             gap: 8,
-            paddingLeft: 16,
-            paddingRight: 8,
+            paddingLeft: 12,
+            paddingRight: 6,
+            paddingTop: 2,
+            paddingBottom: 2,
           }}
         >
-          <Icon name="pencil" size={12} color={theme.muted} />
+          <Icon name="pencil" size={12} color={theme.iconMuted} />
           <Text
             fontSize={12}
-            color={theme.muted}
+            color={theme.secondary}
             numberOfLines={1}
             iosRenderer="core-text"
             layout={{ flex: 1 }}
@@ -1915,36 +1947,60 @@ export const Composer = memo(function Composer(props: {
               dictation.cancel();
               endQueuedRunEdit(props.threadRef);
             }}
-            layout={{ height: 36, justifyContent: "center", paddingLeft: 8, paddingRight: 8 }}
+            layout={{ height: 32, justifyContent: "center", paddingLeft: 10, paddingRight: 10 }}
           >
             <Text
-              fontSize={15}
+              fontSize={13}
               fontWeight="medium"
-              color={savingEdit ? theme.muted : theme.primaryText}
+              color={savingEdit ? theme.muted : theme.secondary}
             >
               {m(msg("Cancel"))}
             </Text>
           </Pressable>
-        </View>
+        </SurfaceFrame>
       )}
       {advisory ? (
-        <Text
-          fontSize={12}
-          color={advisory.broken ? theme.danger : theme.foreground}
-          layout={{ paddingLeft: 16, paddingRight: 16 }}
+        <SurfaceFrame
+          tokens={theme.surfaceTokens.card}
+          cornerRadius={16}
+          contentLayout={{
+            paddingLeft: 12,
+            paddingRight: 12,
+            paddingTop: 8,
+            paddingBottom: 8,
+          }}
         >
-          {advisory.message}
-        </Text>
+          <Text fontSize={12} color={advisory.broken ? theme.danger : theme.secondary}>
+            {advisory.message}
+          </Text>
+        </SurfaceFrame>
       ) : null}
       {modelUnavailable ? (
-        <Pressable
-          onPress={() => openModelPicker(props.threadRef)}
-          layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 4, paddingBottom: 4 }}
-        >
-          <Text fontSize={13} fontWeight="medium" color={theme.primaryText}>
-            {m(msg("Model unavailable. Open model settings."))}
-          </Text>
-        </Pressable>
+        <SurfaceFrame tokens={theme.surfaceTokens.card} cornerRadius={16}>
+          <Pressable
+            onPress={() => openModelPicker(props.threadRef)}
+            layout={{
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 8,
+              paddingLeft: 12,
+              paddingRight: 12,
+              paddingTop: 9,
+              paddingBottom: 9,
+            }}
+          >
+            <Icon name="exclamationmark.circle" size={14} color={theme.iconMuted} />
+            <Text
+              fontSize={12}
+              fontWeight="medium"
+              color={theme.secondary}
+              layout={{ flex: 1, minWidth: 0 }}
+            >
+              {m(msg("Model unavailable. Open model settings."))}
+            </Text>
+            <Icon name="chevron.right" size={11} color={theme.iconSubtle} />
+          </Pressable>
+        </SurfaceFrame>
       ) : null}
       {freshSession && local.offersFreshSession && queuedEdit === null && !redirectsApproval ? (
         <ComposerNotice
@@ -1967,7 +2023,26 @@ export const Composer = memo(function Composer(props: {
       )}
       <ComposerFeedback composerKey={composerKey} />
       {dictation.state.error !== null ? (
-        dictation.state.errorCode === "no-speech" ? (
+        microphoneSettings ? (
+          <SurfaceFrame
+            tokens={theme.surfaceTokens.card}
+            cornerRadius={16}
+            contentLayout={{
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 8,
+              paddingLeft: 12,
+              paddingRight: 8,
+              paddingTop: 6,
+              paddingBottom: 6,
+            }}
+          >
+            <Text fontSize={12} color={theme.secondary} layout={{ flex: 1 }}>
+              {dictation.state.error}
+            </Text>
+            <Button label={m(msg("Settings"))} tone="text" onPress={openMicrophoneSettings} />
+          </SurfaceFrame>
+        ) : dictation.state.errorCode === "no-speech" ? (
           <ComposerNotice icon="mic" text={dictation.state.error} />
         ) : (
           <ComposerNotice
@@ -1978,14 +2053,20 @@ export const Composer = memo(function Composer(props: {
           />
         )
       ) : message === null ? null : (
-        <Text
-          fontSize={13}
-          color={theme.danger}
-          numberOfLines={3}
-          layout={{ paddingLeft: 16, paddingRight: 16 }}
+        <SurfaceFrame
+          tokens={theme.surfaceTokens.card}
+          cornerRadius={16}
+          contentLayout={{
+            paddingLeft: 12,
+            paddingRight: 12,
+            paddingTop: 8,
+            paddingBottom: 8,
+          }}
         >
-          {message}
-        </Text>
+          <Text fontSize={12} color={theme.danger}>
+            {message}
+          </Text>
+        </SurfaceFrame>
       )}
       <ComposerSurface radius={pillRadius}>
         {showAttachmentStrip ? (

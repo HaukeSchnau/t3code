@@ -44,9 +44,9 @@ function HighlightedTokens(props: {
     start += run.text.length;
     return run.matched ? (
       <mark
-        className="rounded-xs bg-primary/25 text-inherit"
+        className="rounded-kbd bg-(--search-match-fill) text-(--search-match-foreground)"
         key={key}
-        style={tokenStyle(run.token)}
+        style={{ ...tokenStyle(run.token), color: undefined }}
       >
         {run.text}
       </mark>

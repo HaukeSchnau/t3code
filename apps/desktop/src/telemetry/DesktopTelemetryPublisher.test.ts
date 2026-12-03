@@ -54,6 +54,7 @@ function layerElectronApp(
       return metrics;
     }),
     setDockIcon: () => Effect.void,
+    setWindowIcons: () => Effect.void,
     appendCommandLineSwitch: () => Effect.void,
     removeCommandLineSwitch: () => Effect.void,
     onBeforeQuitForUpdate: () => Effect.void,

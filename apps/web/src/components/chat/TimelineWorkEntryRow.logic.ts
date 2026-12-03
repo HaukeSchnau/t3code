@@ -6,13 +6,7 @@ import { formatWorkspaceRelativePath } from "../../filePathDisplay";
 import type { MessageResolver } from "../../i18n/messages";
 import { type TimelineWorkEntry } from "./timelineRowContext";
 
-export function workToneIconClassName(tone: TimelineWorkEntry["tone"]): string {
-  if (tone === "thinking") return "text-icon-muted";
-  if (tone === "info") return "text-muted-foreground";
-  return "text-foreground/92";
-}
-
-export function workEntryRawCommand(
+function workEntryRawCommand(
   workEntry: Pick<TimelineWorkEntry, "command" | "rawCommand">,
 ): string | null {
   const rawCommand = workEntry.rawCommand?.trim();
@@ -26,7 +20,6 @@ export function buildToolCallExpandedBody(
   workEntry: TimelineWorkEntry,
   workspaceRoot: string | undefined,
   visibleLabel: string,
-  viewedImagePath: string | null,
   resolve: MessageResolver = mSource,
 ): string | null {
   const blocks: string[] = [];
@@ -61,22 +54,10 @@ ${{ input: JSON.stringify(input, null, 2) }}`),
     addBlock(raw ?? command);
   }
   const detail = workEntry.detail?.trim();
-  if (detail !== viewedImagePath?.trim()) {
-    addBlock(detail);
-  }
-  const viewedImagePaths = new Set(
-    viewedImagePath
-      ? [viewedImagePath.trim(), formatWorkspaceRelativePath(viewedImagePath, workspaceRoot)]
-      : [],
-  );
+  addBlock(detail);
   const changedFiles = (workEntry.changedFiles ?? []).flatMap((filePath) => {
     const formattedPath = formatWorkspaceRelativePath(filePath, workspaceRoot);
-    return viewedImagePaths.has(filePath) ||
-      viewedImagePaths.has(formattedPath) ||
-      filePath.trim() === detail ||
-      formattedPath === detail
-      ? []
-      : [formattedPath];
+    return filePath.trim() === detail || formattedPath === detail ? [] : [formattedPath];
   });
   if (changedFiles.length > 0) {
     addBlock([...new Set(changedFiles)].join("\n"));

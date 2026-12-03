@@ -1,4 +1,10 @@
 import { msg } from "gt-i18n";
+import {
+  MOBILE_TABLE_LAYOUT,
+  parseMarkdownTable,
+  splitMarkdownSurfaceBlocks,
+  type MarkdownTableAlignment,
+} from "@t3tools/shared/mobileSurfaceStyle";
 import { T3MarkdownView } from "app-t3markdown";
 import { memo, type ReactNode, useCallback, useLayoutEffect, useState } from "react";
 import { Platform } from "nitro-ui-core";
@@ -7,6 +13,7 @@ import { registerView, type SharedViewProps, View, viewPropsSetters } from "nitr
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { appearanceTypographyAtom, useAppearanceTypography } from "../../ui/fonts.ts";
+import { SurfaceFrame } from "../../ui/SurfaceFrame.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
 import {
   joinLinksJson,
@@ -18,6 +25,7 @@ import {
   preparedMarkdown,
 } from "./markdownDocument.ts";
 import { fileLinkColor, markdownStyleJson, type MarkdownStyleVariant } from "./markdownStyle.ts";
+import { MarkdownTableView } from "./MarkdownTableView.tsx";
 
 interface NativeMarkdownProps extends SharedViewProps {
   markdown?: string;
@@ -100,7 +108,7 @@ export function prewarmMarkdown(
   const host = (prewarmHost ??= new T3MarkdownView());
   const typography = appAtomRegistry.get(appearanceTypographyAtom);
   const { variant, windowsDrivePaths, width = 0, splitImages } = options ?? {};
-  const styleJson = markdownStyleJson(theme, m, typography, variant, windowsDrivePaths);
+  const styleJson = markdownStyleJson(theme, m, typography, "plain", variant, windowsDrivePaths);
   const prewarm = (source: string) => {
     const { preparedText, fileLinks } = preparedForRenderer(
       source,
@@ -108,7 +116,26 @@ export function prewarmMarkdown(
       variant,
       windowsDrivePaths,
     );
-    host.prewarm(preparedText, styleJson, fileLinks, width);
+    const segments = variant === "userBubble" ? null : splitMarkdownSurfaceBlocks(preparedText);
+    if (!segments?.some((segment) => segment.kind !== "markdown")) {
+      host.prewarm(preparedText, styleJson, fileLinks, width);
+      return;
+    }
+    for (const segment of segments) {
+      if (segment.kind === "table" && parseMarkdownTable(segment.text) !== null) continue;
+      const style =
+        segment.kind === "markdown"
+          ? styleJson
+          : markdownStyleJson(
+              theme,
+              m,
+              typography,
+              segment.kind === "code" ? "framed-code" : "framed-table",
+              variant,
+              windowsDrivePaths,
+            );
+      host.prewarm(segment.text, style, segment.kind === "code" ? "" : fileLinks, width);
+    }
   };
   if (splitImages) {
     for (const part of markdownParts(text)) {
@@ -162,7 +189,7 @@ const IMAGE_PART_LAYOUT = { alignItems: "flex-start" } as const;
  * rebinds no native listener.
  */
 interface CitationGroup {
-  readonly views: Map<number, T3MarkdownView>;
+  readonly views: Map<T3MarkdownView, { part: number; line: number }>;
   parts: ReturnType<typeof markdownParts>;
   cite: MarkdownProps["onCite"];
 }
@@ -171,11 +198,12 @@ export const Markdown = memo(function Markdown(props: MarkdownProps) {
   const [group] = useState<CitationGroup>(() => ({ views: new Map(), parts: [], cite: undefined }));
   const parts = props.renderImage ? markdownParts(props.text) : null;
   const cite = props.onCite;
+  const citationGroup = cite ? group : undefined;
   // A render that never commits must not change what the committed text views cite.
   useLayoutEffect(() => {
-    group.parts = parts ?? [];
+    group.parts = parts ?? [{ kind: "markdown", line: 0, text: props.text }];
     group.cite = cite;
-  }, [group, parts, cite]);
+  }, [group, parts, cite, props.text]);
   if (parts === null || parts.length === 1) {
     const only = parts?.[0];
     return only?.kind === "image" ? (
@@ -186,7 +214,7 @@ export const Markdown = memo(function Markdown(props: MarkdownProps) {
         streaming={props.streaming}
         onLinkPress={props.onLinkPress}
         linkMenusJson={props.linkMenusJson}
-        onCite={props.onCite}
+        citationGroup={citationGroup}
         onLinkMenuAction={props.onLinkMenuAction}
         linksJson={props.linksJson}
         variant={props.variant}
@@ -198,7 +226,6 @@ export const Markdown = memo(function Markdown(props: MarkdownProps) {
       />
     );
   }
-  const citationGroup = props.onCite ? group : undefined;
   let imageIndex = 0;
   return (
     <View layout={PARTS_LAYOUT}>
@@ -231,6 +258,9 @@ export const Markdown = memo(function Markdown(props: MarkdownProps) {
   );
 });
 
+const TABLE_FRAME_LAYOUT = { marginTop: 4, marginBottom: 12 } as const;
+const CODE_FRAME_LAYOUT = { marginTop: 4, marginBottom: 12 } as const;
+
 const MarkdownText = memo(function MarkdownText(props: {
   readonly text: string;
   readonly streaming?: boolean | undefined;
@@ -239,7 +269,6 @@ const MarkdownText = memo(function MarkdownText(props: {
   /** Set on the text parts of a split message, which cite across their siblings. */
   readonly citationGroup?: CitationGroup | undefined;
   readonly citationIndex?: number | undefined;
-  readonly onCite?: MarkdownProps["onCite"];
   readonly onLinkMenuAction?: ((url: string, id: string) => void) | undefined;
   readonly linksJson?: string | undefined;
   readonly variant?: MarkdownStyleVariant | undefined;
@@ -254,7 +283,15 @@ const MarkdownText = memo(function MarkdownText(props: {
   const theme = useTheme();
   const typography = useAppearanceTypography();
   const m = useMessages();
-  const styleJson = markdownStyleJson(theme, m, typography, props.variant, props.windowsDrivePaths);
+  const windowsDrivePaths = props.windowsDrivePaths;
+  const styleJson = markdownStyleJson(
+    theme,
+    m,
+    typography,
+    "plain",
+    props.variant,
+    windowsDrivePaths,
+  );
   const { preparedText, fileLinks } = preparedForRenderer(
     props.text,
     theme,
@@ -265,7 +302,6 @@ const MarkdownText = memo(function MarkdownText(props: {
   const {
     citationGroup,
     citationIndex = 0,
-    onCite,
     onLinkPress,
     onLinkMenuAction,
     onImagePress,
@@ -274,22 +310,24 @@ const MarkdownText = memo(function MarkdownText(props: {
   } = props;
   const imagePress = onImagePress ?? onLinkPress;
   const bind = useCallback(
-    (view: T3MarkdownView | null) => {
+    (view: T3MarkdownView | null, line = 0) => {
       if (view === null) return;
-      citationGroup?.views.set(citationIndex, view);
+      citationGroup?.views.set(view, { part: citationIndex, line });
       const cite = citationGroup
         ? (text: string, start: number, end: number) => {
+            const views = [...citationGroup.views].sort(
+              ([, a], [, b]) => a.part - b.part || a.line - b.line,
+            );
             const range = markdownCitationRange(
-              citationGroup.parts,
-              citationIndex,
-              (i) =>
-                i === citationIndex ? text : (citationGroup.views.get(i)?.citationText() ?? ""),
+              views.map(([, position]) => citationGroup.parts[position.part]!),
+              views.findIndex(([candidate]) => candidate === view),
+              (i) => (views[i]![0] === view ? text : views[i]![0].citationText()),
               start,
               end,
             );
             citationGroup.cite?.(range.text, range.start, range.end);
           }
-        : onCite;
+        : undefined;
       if (cite) view.setOnCite(m(msg({ context: "verb, quote selected text" })`Cite`), cite);
       if (onLinkPress !== undefined) {
         view.setOnLinkPress(onLinkPress);
@@ -307,7 +345,7 @@ const MarkdownText = memo(function MarkdownText(props: {
         view.setOnBlockSlotsLayout(onBlockSlotsLayout);
       }
       return () => {
-        citationGroup?.views.delete(citationIndex);
+        citationGroup?.views.delete(view);
         if (cite) view.setOnCite("", undefined);
         view.setOnLinkPress(undefined);
         view.setOnLinkMenuAction(undefined);
@@ -320,7 +358,6 @@ const MarkdownText = memo(function MarkdownText(props: {
       citationGroup,
       citationIndex,
       m,
-      onCite,
       onLinkPress,
       onLinkMenuAction,
       imagePress,
@@ -328,19 +365,137 @@ const MarkdownText = memo(function MarkdownText(props: {
       onBlockSlotsLayout,
     ],
   );
+  const renderCellMarkdown = useCallback(
+    (cellMarkdown: string, isHeader: boolean, alignment: MarkdownTableAlignment, line: number) => (
+      <NativeMarkdown
+        styleJson={markdownStyleJson(
+          theme,
+          m,
+          typography,
+          { mode: "table-cell", isHeader, alignment },
+          props.variant,
+          windowsDrivePaths,
+        )}
+        linksJson={linksJson}
+        linkMenusJson={props.linkMenusJson ?? ""}
+        blockSlotsJson=""
+        markdown={cellMarkdown}
+        streaming={false}
+        ref={(view) => bind(view, line)}
+      />
+    ),
+    [theme, m, typography, linksJson, props.linkMenusJson, props.variant, bind, windowsDrivePaths],
+  );
+  const hasBlockSlots = (props.blockSlotsJson ?? "").length > 0;
+  const segments =
+    hasBlockSlots || props.variant === "userBubble" || props.onTaskListItemPress !== undefined
+      ? null
+      : splitMarkdownSurfaceBlocks(preparedText);
+  const hasFramedSurface =
+    segments !== null && segments.some((segment) => segment.kind !== "markdown");
+  if (!hasFramedSurface) {
+    return (
+      <NativeMarkdown
+        styleJson={styleJson}
+        linksJson={linksJson}
+        linkMenusJson={props.linkMenusJson ?? ""}
+        hugsContent={props.variant === "userBubble"}
+        // apps/mobile's `preserveSoftBreaks`: a line break the user typed stays a line break.
+        preserveSoftBreaks={props.variant === "userBubble"}
+        literalMath={props.variant === "userBubble"}
+        blockSlotsJson={props.blockSlotsJson ?? ""}
+        markdown={preparedText}
+        streaming={props.streaming ?? false}
+        ref={bind}
+      />
+    );
+  }
+  const framedTableStyleJson = markdownStyleJson(
+    theme,
+    m,
+    typography,
+    "framed-table",
+    props.variant,
+    windowsDrivePaths,
+  );
+  const framedCodeStyleJson = markdownStyleJson(
+    theme,
+    m,
+    typography,
+    "framed-code",
+    props.variant,
+    windowsDrivePaths,
+  );
   return (
-    <NativeMarkdown
-      styleJson={styleJson}
-      linksJson={linksJson}
-      linkMenusJson={props.linkMenusJson ?? ""}
-      hugsContent={props.variant === "userBubble"}
-      // apps/mobile's `preserveSoftBreaks`: a line break the user typed stays a line break.
-      preserveSoftBreaks={props.variant === "userBubble"}
-      literalMath={props.variant === "userBubble"}
-      blockSlotsJson={props.blockSlotsJson ?? ""}
-      markdown={preparedText}
-      streaming={props.streaming ?? false}
-      ref={bind}
-    />
+    <View layout={PARTS_LAYOUT}>
+      {segments.map((segment, index) => {
+        const isLast = index === segments.length - 1;
+        if (segment.kind === "table") {
+          const parsed = parseMarkdownTable(segment.text);
+          if (parsed !== null) {
+            return (
+              <MarkdownTableView
+                key={`table:${segment.line}`}
+                markdown={segment.text}
+                parsed={parsed}
+                renderCellMarkdown={(cell, header, alignment) =>
+                  renderCellMarkdown(cell, header, alignment, segment.line)
+                }
+              />
+            );
+          }
+          return (
+            <SurfaceFrame
+              key={`table:${segment.line}`}
+              tokens={theme.surfaceTokens.tableSurface}
+              cornerRadius={MOBILE_TABLE_LAYOUT.borderRadius}
+              layout={TABLE_FRAME_LAYOUT}
+            >
+              <NativeMarkdown
+                styleJson={framedTableStyleJson}
+                linksJson={linksJson}
+                linkMenusJson={props.linkMenusJson ?? ""}
+                blockSlotsJson=""
+                markdown={segment.text}
+                streaming={props.streaming === true && isLast}
+                ref={(view) => bind(view, segment.line)}
+              />
+            </SurfaceFrame>
+          );
+        }
+        if (segment.kind === "code") {
+          return (
+            <SurfaceFrame
+              key={`code:${segment.line}`}
+              tokens={theme.surfaceTokens.codeBlockSurface}
+              cornerRadius={10}
+              layout={CODE_FRAME_LAYOUT}
+            >
+              <NativeMarkdown
+                styleJson={framedCodeStyleJson}
+                linksJson=""
+                blockSlotsJson=""
+                markdown={segment.text}
+                streaming={props.streaming === true && isLast}
+                ref={(view) => bind(view, segment.line)}
+              />
+            </SurfaceFrame>
+          );
+        }
+        return (
+          <View key={`md:${segment.line}`}>
+            <NativeMarkdown
+              styleJson={styleJson}
+              linksJson={linksJson}
+              linkMenusJson={props.linkMenusJson ?? ""}
+              blockSlotsJson=""
+              markdown={segment.text}
+              streaming={props.streaming === true && isLast}
+              ref={(view) => bind(view, segment.line)}
+            />
+          </View>
+        );
+      })}
+    </View>
   );
 });

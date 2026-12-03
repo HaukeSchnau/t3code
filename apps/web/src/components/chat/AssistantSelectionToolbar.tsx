@@ -30,9 +30,9 @@ import {
   resolveSelectionToolbarPosition,
   type SelectionPoint,
 } from "~/lib/selectionActions";
-import { useOwnerWindow } from "~/lib/ownerWindow";
 import { followUpEnvironment, followUpHomeOfAtom } from "~/state/followUps";
 import { QuoteFollowUpDialog } from "../followUps/QuoteFollowUpDialog";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { Button } from "../ui/button";
 import { usePortalContainer } from "../ui/portal-container";
@@ -100,7 +100,7 @@ export function AssistantSelectionToolbar({
       ) {
         event.preventDefault();
         event.stopPropagation();
-        citeButton.click();
+        if (!event.repeat) citeButton.click();
         return;
       }
     }
@@ -255,7 +255,7 @@ export function AssistantSelectionToolbar({
       onClose={() => setFollowUpQuote((current) => (current === followUpQuote ? null : current))}
     />
   ) : null;
-  if (!selection) return followUpDialog;
+  if (!selection || hiddenThread) return followUpDialog;
   const tooLong = selection.citation.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH;
   const dismiss = () => {
     actionsRef.current?.cancel();
@@ -286,6 +286,7 @@ export function AssistantSelectionToolbar({
   };
   const { messageId } = selection.citation;
   const readable = readFromHere?.canRead(messageId) === true;
+  if (!onCite && !onAskInSideChat && !readable && !canSaveFollowUp) return followUpDialog;
   const read = () => {
     const { range } = selection.sourceAnchor;
     readFromHere?.read(messageId, range.startContainer, range.startOffset);
@@ -301,7 +302,37 @@ export function AssistantSelectionToolbar({
     view.getSelection()?.removeAllRanges();
     dismiss();
   };
-  if (!onCite && !onAskInSideChat && !readable && !canSaveFollowUp) return followUpDialog;
+  const handleToolbarKeyDown = (event: React.KeyboardEvent) => {
+    event.stopPropagation();
+    if (event.key === "Escape" && !event.nativeEvent.isComposing) {
+      event.preventDefault();
+      dismiss();
+    }
+  };
+  if (!onAskInSideChat && !readable && !canSaveFollowUp && onCite) {
+    return createPortal(
+      <div ref={toolbarRef} className="fixed z-50">
+        <Button
+          type="button"
+          size="xs"
+          variant="floating"
+          ref={citeButtonRef}
+          disabled={tooLong}
+          data-assistant-cite-action={tooLong ? "disabled" : "enabled"}
+          aria-label={tooLong ? gt`Selection is too long to cite` : gt`Cite selection in composer`}
+          onPointerDown={(event) => event.preventDefault()}
+          onClick={cite}
+          onKeyDown={handleToolbarKeyDown}
+        >
+          <QuoteIcon aria-hidden="true" className="size-3.5" />
+          {tooLong
+            ? gt`Shorten selection`
+            : gt({ context: "verb, button that quotes the selected text" })`Cite`}
+        </Button>
+      </div>,
+      portalContainer ?? document.body,
+    );
+  }
   return (
     <>
       {createPortal(
@@ -309,64 +340,65 @@ export function AssistantSelectionToolbar({
           ref={toolbarRef}
           role="toolbar"
           aria-label={gt`Selection actions`}
-          className="fixed z-50 flex flex-wrap gap-0.5 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg"
+          className="fixed z-50 flex flex-wrap items-center gap-0.5 rounded-control surface-popover p-0.5"
           onPointerDown={(event) => event.preventDefault()}
-          onKeyDown={(event) => {
-            event.stopPropagation();
-            if (event.key === "Escape" && !event.nativeEvent.isComposing) {
-              event.preventDefault();
-              dismiss();
-            }
-          }}
+          onKeyDown={handleToolbarKeyDown}
         >
           {onCite ? (
             <Button
-              ref={citeButtonRef}
               type="button"
-              size="sm"
               variant="ghost"
+              size="xs"
+              ref={citeButtonRef}
               disabled={tooLong}
-              data-assistant-cite-action={
-                hiddenThread ? undefined : tooLong ? "disabled" : "enabled"
-              }
+              data-assistant-cite-action={tooLong ? "disabled" : "enabled"}
               aria-label={
                 tooLong ? gt`Selection is too long to cite` : gt`Cite selection in composer`
               }
               onClick={cite}
             >
-              <QuoteIcon aria-hidden="true" />
+              <QuoteIcon aria-hidden="true" className="size-3.5" />
               {tooLong
                 ? gt`Shorten selection`
                 : gt({ context: "verb, button that quotes the selected text" })`Cite`}
             </Button>
           ) : null}
+          {onCite && (onAskInSideChat || readable) ? (
+            <span aria-hidden="true" className="h-4 w-px shrink-0 bg-divider" />
+          ) : null}
           {onAskInSideChat ? (
             <Button
               type="button"
-              size="sm"
               variant="ghost"
+              size="xs"
               disabled={tooLong}
               onClick={askInSideChat}
             >
-              <MessagesSquareIcon aria-hidden="true" />
+              <MessagesSquareIcon aria-hidden="true" className="size-3.5" />
               {gt`Ask in side chat`}
             </Button>
           ) : null}
+          {onAskInSideChat && readable ? (
+            <span aria-hidden="true" className="h-4 w-px shrink-0 bg-divider" />
+          ) : null}
           {readable ? (
-            <Button type="button" size="sm" variant="ghost" onClick={read}>
-              <Volume2Icon aria-hidden="true" />
+            <Button type="button" variant="ghost" size="xs" onClick={read}>
+              <Volume2Icon aria-hidden="true" className="size-3.5" />
               {gt`Read from here`}
             </Button>
+          ) : null}
+          {canSaveFollowUp && (onCite || onAskInSideChat || readable) ? (
+            <span aria-hidden="true" className="h-4 w-px shrink-0 bg-divider" />
           ) : null}
           {canSaveFollowUp ? (
             <Button
               type="button"
-              size="sm"
               variant="ghost"
+              size="xs"
               aria-label={gt`Save selection as a follow-up`}
               onClick={followUp}
             >
-              <ListTodoIcon aria-hidden="true" />
+              <ListTodoIcon aria-hidden="true" className="size-3.5" />
               {gt({ context: "button that saves the selected text for later" })`Follow-up`}
             </Button>
           ) : null}

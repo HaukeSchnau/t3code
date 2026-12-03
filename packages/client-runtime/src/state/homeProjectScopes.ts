@@ -215,6 +215,7 @@ export function homeProjectGroupOrder(
     pendingTasks: [],
     projectSortOrder: "updated_at",
   }).map((scope) => ({
+    label: scope.title,
     memberProjectRefs: scope.projectRefs,
     pinned: scope.pinned,
     archived: scope.archived,

@@ -252,7 +252,7 @@ const INSTALL_HINTS = [
   msg`Install the GitHub command-line tool (${{ cli: "`gh`" }}) via ${{ url: "https://cli.github.com/" }} or your package manager (for example ${{ command: "`brew install gh`" }}).`,
   msg`Install the GitLab command-line tool (${{ cli: "`glab`" }}) from ${{ url: "https://gitlab.com/gitlab-org/cli" }} or your package manager (for example ${{ command: "`brew install glab`" }}).`,
   msg`Install the Azure command-line tools (${{ cli: "`az`" }}), then enable Azure DevOps support with ${{ command: "`az extension add --name azure-devops`" }}.`,
-  msg("Add a Bitbucket token in Settings → Source control & issues."),
+  msg("Add a Bitbucket token below to enable Bitbucket pull requests and issues."),
   msg(
     "Add your Tangled server's addresses, handle and app password below to enable Tangled pull requests.",
   ),

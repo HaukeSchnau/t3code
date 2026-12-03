@@ -7,6 +7,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { formatMcpServerDisplayName } from "@t3tools/client-runtime/work-log/presentation";
 import { writeAgentMcpServerOff } from "@t3tools/client-runtime/state/server";
 import { isT3McpServer } from "@t3tools/shared/agentTools";
 import {
@@ -52,6 +53,7 @@ export function McpSignInSheet(props: {
   const m = useMessages();
   const insets = useSafeAreaInsets();
   const { server } = props.target;
+  const displayServer = formatMcpServerDisplayName(server);
   const start = useAtomCommand(threadEnvironment.mcpSignInStart, {
     label: "start MCP sign-in",
     reportFailure: false,
@@ -161,7 +163,7 @@ export function McpSignInSheet(props: {
   };
 
   return (
-    <Sheet title={gt`Sign in to ${{ server }}`} onClose={close}>
+    <Sheet title={gt`Sign in to ${{ server: displayServer }}`} onClose={close}>
       <ScrollView
         className="flex-1 bg-sheet-solid"
         contentInsetAdjustmentBehavior="automatic"
@@ -220,7 +222,7 @@ export function McpSignInSheet(props: {
         {canDismiss && settings != null && ownServer ? (
           <Button
             label={gt`Turn off`}
-            accessibilityLabel={gt`Turn off ${{ server }} for agents in T3 Code`}
+            accessibilityLabel={gt`Turn off ${{ server: displayServer }} for agents in T3 Code`}
             tone="secondary"
             disabled={busy}
             onPress={async () => {
@@ -256,7 +258,9 @@ export function McpSignInSheet(props: {
               setError(null);
               const result = await updateSettings({
                 environmentId: props.environmentId,
-                input: { patch: { dismissedMcpSignIns: [...dismissedServers, server] } },
+                input: {
+                  patch: { dismissedMcpSignIns: [...dismissedServers, server] },
+                },
               });
               if (closed.current) return;
               setBusy(false);

@@ -3,11 +3,19 @@ import {
   type VoiceInputState,
 } from "@t3tools/client-runtime/voice-input";
 import { useAtomValue } from "@effect/atom-react";
+import type { EnvironmentId } from "@t3tools/contracts";
+import { msg } from "gt-i18n";
 import { useEffect, useLayoutEffect, useRef } from "react";
 
+import { useMessages } from "../../i18n/messages.ts";
 import { useIsFocused } from "../../lib/screenState.ts";
+import {
+  chooseVoiceDestination,
+  prewarmVoiceDestination,
+  voicePrewarmConnectionAtom,
+} from "../../state/voice.ts";
+import { alert, confirmAlert } from "../../ui/uikit.ts";
 import { resolvePendingVoiceSend } from "../voice/voiceInputPresentation.ts";
-import { prewarmVoiceDestination, voicePrewarmConnectionAtom } from "../../state/voice.ts";
 import {
   globalVoiceSession,
   useGlobalVoiceInput,
@@ -39,7 +47,13 @@ export type Dictation = {
  * transcription keep running if the user navigates away (with GlobalVoiceInputControl showing
  * the floating edge pill).
  */
-export function useDictation(draft: VoiceInputTarget & { readonly disabled: boolean }): Dictation {
+export function useDictation(
+  draft: VoiceInputTarget & {
+    readonly disabled: boolean;
+    readonly environmentId?: EnvironmentId;
+  },
+): Dictation {
+  const m = useMessages();
   const global = useGlobalVoiceInput();
   const isFocused = useIsFocused();
   const draftRef = useRef(draft);
@@ -78,9 +92,54 @@ export function useDictation(draft: VoiceInputTarget & { readonly disabled: bool
         voiceInputBlocksSubmission(snapshot.state)
       )
         return;
-      void globalVoiceSession.start(captured);
+      const startSession = () => {
+        const current = draftRef.current;
+        if (current.disabled || voiceInputBlocksSubmission(globalVoiceSession.getSnapshot().state))
+          return;
+        void globalVoiceSession.start(current);
+      };
+      if (captured.recordingHandler || global.isTranscriberAvailable) {
+        startSession();
+        return;
+      }
+      const preferred =
+        global.serverVoiceOptions.find(
+          (option) => option.environmentId === captured.environmentId && option.supportsLocal,
+        ) ?? global.serverVoiceOptions.find((option) => option.supportsLocal);
+      if (preferred) {
+        void confirmAlert({
+          title: m(msg`Send microphone audio to ${{ environment: preferred.label }}?`),
+          message: m(
+            msg`Finished recordings will be sent to ${{ destination: preferred.displayUrl ?? preferred.label }} for transcription. You can switch back to This device at any time.`,
+          ),
+          confirmTitle: m(msg("Use environment")),
+        }).then(async (confirmed) => {
+          if (!confirmed) return;
+          try {
+            await chooseVoiceDestination(preferred.environmentId);
+          } catch {
+            alert(
+              m(msg("Could not save transcription choice")),
+              m(
+                msg(
+                  "Dictation on an environment is off for this session. Save again before closing the app, or your previous choice may return when it restarts.",
+                ),
+              ),
+            );
+            return;
+          }
+          startSession();
+        });
+        return;
+      }
+      if (global.serverVoiceOptions.length > 0) {
+        alert(
+          m(msg("Voice")),
+          m(msg("Choose a transcription provider in Settings → Voice to dictate on this device.")),
+        );
+      }
     },
-    stop: () => globalVoiceSession.stop(),
+    stop: () => globalVoiceSession.stop(draft.ownerKey),
     cancel: () => globalVoiceSession.cancel(draft.ownerKey),
     sendQueued: pendingSend !== null,
     sendReady:

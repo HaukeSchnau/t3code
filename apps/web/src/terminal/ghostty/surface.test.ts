@@ -1131,6 +1131,24 @@ describe("GhosttyTerminalSurface visibility", () => {
     expect(harness.onData).toHaveBeenCalledWith(expect.stringContaining("\x1b[<64;"));
   });
 
+  it("leaves mostly sideways and Shift+wheel events to the scroller around it", async () => {
+    const harness = createHarness();
+    await harness.create();
+    const wheel = (deltaX: number, deltaY: number, shiftKey = false) => {
+      const event = Object.assign(new Event("wheel", { cancelable: true }), {
+        deltaX,
+        deltaY,
+        deltaMode: 0,
+        shiftKey,
+      });
+      harness.canvas.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    expect(wheel(-20, 1)).toBe(false);
+    expect(wheel(0, -60, true)).toBe(false);
+    expect(wheel(2, -60)).toBe(true);
+  });
+
   it("scrolls when the wheel turns over the scrollbar", async () => {
     const harness = createHarness();
     const surface = await harness.create();

@@ -2,7 +2,6 @@ import type { EnvironmentId, EnvironmentMachineKind } from "@t3tools/contracts";
 import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-grouping";
 import { projectSearchPathTerm } from "@t3tools/shared/paletteSearch";
 import { mSource, T, useGT } from "gt-react";
-import { Fragment } from "react";
 
 import type { MessageResolver } from "../i18n/messages";
 import type { SidebarProjectSnapshot } from "../sidebarProjectGrouping";
@@ -15,7 +14,8 @@ import {
 } from "./CommandPalette.logic";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { ProjectFavicon } from "./ProjectFavicon";
-import { COMMAND_PALETTE_META_ICON_CLASS, CommandPaletteMetaDot } from "./ThreadCommandSubtitle";
+import { COMMAND_PALETTE_META_ICON_CLASS } from "./ThreadCommandSubtitle";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 import { textDirection } from "~/textDirection";
 
 export interface CommandPaletteProjectLocation {
@@ -77,14 +77,18 @@ export function buildProjectSearchItems(
         resolve,
       );
       return members.length > 1 ? (
-        <span className="truncate">
-          {metadata.environmentLabels.map((label, index) => (
-            <Fragment key={label}>
-              {index > 0 ? " · " : null}
-              <bdi dir={textDirection(label)}>{label}</bdi>
-            </Fragment>
-          ))}
-        </span>
+        <Tooltip>
+          <TooltipTrigger render={<span tabIndex={0} />}>
+            {metadata.environmentLabels.length} machines
+          </TooltipTrigger>
+          <TooltipPopup>
+            {metadata.environmentLabels.map((label) => (
+              <span className="block" dir={textDirection(label)} key={label}>
+                {label}
+              </span>
+            ))}
+          </TooltipPopup>
+        </Tooltip>
       ) : (
         <ProjectLocationDescription
           location={input.locationByEnvironmentId.get(project.environmentId)}
@@ -141,16 +145,13 @@ function ProjectLocationDescription(props: {
     machine: "server",
   };
   return (
-    <span className="flex min-w-0 items-center gap-1">
+    <span className="flex min-w-0 items-center gap-2">
       {props.current ? (
-        <>
-          <span className="shrink-0">
-            <T context="this project is the current one">Current</T>
-          </span>
-          <CommandPaletteMetaDot />
-        </>
+        <span className="shrink-0">
+          <T context="this project is the current one">Current</T>
+        </span>
       ) : null}
-      <span className="inline-flex min-w-0 items-center gap-1">
+      <span className="inline-flex min-w-0 max-w-1/2 shrink-0 items-center gap-1">
         {location.kind === "remote" ? (
           <EnvironmentMachineIcon
             aria-hidden
@@ -162,8 +163,7 @@ function ProjectLocationDescription(props: {
           {location.label}
         </span>
       </span>
-      <CommandPaletteMetaDot />
-      <span dir="ltr" className="min-w-0 flex-1 truncate">
+      <span dir="ltr" className="min-w-0 truncate">
         {props.workspaceRoot}
       </span>
     </span>

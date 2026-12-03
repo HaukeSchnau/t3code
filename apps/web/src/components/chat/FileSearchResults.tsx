@@ -87,7 +87,7 @@ function MatchedLine(props: { readonly text: string; readonly matcher: RegExp | 
   if (ranges.length === 0) return text;
   return splitSearchText(text, ranges).map((part) =>
     part.highlighted ? (
-      <mark key={part.start} className="rounded-xs bg-warning/20 text-foreground">
+      <mark key={part.start} className="surface-selected-soft text-strong-foreground">
         {part.text}
       </mark>
     ) : (

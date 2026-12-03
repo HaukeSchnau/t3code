@@ -216,7 +216,11 @@
     "./turnFoldReplies": "./src/turnFoldReplies.ts",
     "./codexTurnContinuation": "./src/codexTurnContinuation.ts",
     "./placement": "./src/placement.ts",
-    "./followUpLinks": "./src/followUpLinks.ts"
+    "./followUpLinks": "./src/followUpLinks.ts",
+    "./appIcons": "./src/appIcons.ts",
+    "./mobileSurfaceStyle": "./src/mobileSurfaceStyle.ts",
+    "./assistantStreaming": "./src/assistantStreaming.ts",
+    "./wireProjection": "./src/wireProjection.ts"
   },
   "dependencies": {
     "@noble/curves": "catalog:",
