@@ -3,7 +3,7 @@ import {
   type WorkflowRunNode,
   type WorkflowRunTone,
 } from "@t3tools/client-runtime/workflows";
-import { useGT, useMessages } from "gt-react";
+import { useMessages } from "gt-react";
 
 import { cn } from "../../lib/utils";
 
@@ -50,10 +50,13 @@ export function WorkflowRunTrack({
           className={cn(
             "relative rounded-full border",
             !ended && index === filled
-              ? cn("size-2 bg-background bg-clip-content p-px ring-2", DOT_TONE[tone])
+              ? cn("size-2 bg-(--background) bg-clip-content p-px ring-2", DOT_TONE[tone])
               : index < filled
-                ? cn("size-1.5", ended ? DOT_TONE[tone] : "border-foreground/70 bg-foreground/70")
-                : "size-1.5 border-border bg-background",
+                ? cn(
+                    "size-1.5",
+                    ended ? DOT_TONE[tone] : "border-muted-foreground bg-muted-foreground",
+                  )
+                : "size-1.5 border-divider bg-(--background)",
           )}
         />
       ))}
@@ -72,8 +75,9 @@ export function useWorkflowRunPhase(
   readonly text: string;
   readonly tone: WorkflowRunTone;
   readonly since: string;
+  /** Working, but quiet for long enough to be worth a second look. */
+  readonly stalled: boolean;
 } {
-  const gt = useGT();
   const m = useMessages();
   const { run } = node;
   const state = workflowRunState(node, m);
@@ -89,8 +93,9 @@ export function useWorkflowRunPhase(
   const stalled = !ended && state.tone === "working" && nowMs - changedMs > QUIET_MS;
   const text = onStep ? step.name.replaceAll(/[-_]/g, " ") : state.word;
   return {
-    text: stalled ? `${text} · ${gt`may be stalled`}` : text,
+    text,
     tone: stalled ? "input" : state.tone,
+    stalled,
     since: ended ? (run.endedAt ?? run.updatedAt) : onStep ? step.startedAt : run.updatedAt,
   };
 }

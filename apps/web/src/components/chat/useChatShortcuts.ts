@@ -12,6 +12,12 @@ import { getTerminalFocusOwner, type TerminalFocusOwner } from "../../lib/termin
 import type { ComposerHandleRef } from "../../composerHandleContext";
 import { isRightPanelShortcutBlockedByContextMenu } from "../../shortcuts/rightPanelShortcuts";
 import type { BranchToolbarHandle } from "../BranchToolbar";
+import {
+  useLayoutPaneFocusedRef,
+  useLayoutPaneOwnsThreadRef,
+  RELATED_CHAT_COMMANDS,
+} from "../../layout/layoutPaneContext";
+import { isModalDialogOpen } from "../../lib/modalDialog";
 import { isInsideComposerFloatingLayer } from "./composerEventScope";
 import {
   shouldTypeToFocusComposer,
@@ -31,7 +37,15 @@ export type ChatShortcutCommands = Partial<Record<KeybindingCommand, ChatShortcu
 const SIDE_CHAT_PANE_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
   "rightPanel.toggle",
   "rightPanel.close",
-  "rightPanel.toggleMaximized",
+  "thread.copyReference",
+]);
+
+const PANEL_TOGGLE_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
+  "rightPanel.toggle",
+  "threadPanel.toggle",
+  "diff.toggle",
+  "pullRequests.toggle",
+  "terminal.toggle",
 ]);
 /** A side chat's own commands, run from anywhere in its pane: its find and its queue. */
 const SIDE_CHAT_OWN_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
@@ -129,21 +143,29 @@ interface ChatShortcutsInput {
 export function useChatShortcuts(input: ChatShortcutsInput) {
   const embedded = input.embedded === true;
   const composerElement = embedded ? (input.composerElement ?? null) : null;
+  const paneFocusedRef = useLayoutPaneFocusedRef();
+  const paneOwnsThreadRef = useLayoutPaneOwnsThreadRef();
   const handleShortcut = useEffectEvent((event: KeyboardEvent) => {
+    if (!paneOwnsThreadRef.current) return;
     if (event.target instanceof Element && event.target.closest("[data-keybinding-capture]")) {
       return;
     }
+    const focused = paneFocusedRef.current;
     const { keybindings } = input;
-    if (preventRepeatedTerminalCloseShortcut(event, keybindings)) {
+    if (focused && preventRepeatedTerminalCloseShortcut(event, keybindings)) {
       event.stopPropagation();
       return;
     }
     if (input.threadFindActive && event.key === "Escape") return;
-    if (isTerminalCloseConfirmPending() && preventTerminalCloseShortcut(event, keybindings)) {
+    if (
+      focused &&
+      isTerminalCloseConfirmPending() &&
+      preventTerminalCloseShortcut(event, keybindings)
+    ) {
       event.stopPropagation();
       return;
     }
-    if (!input.enabled || isCommandPaletteOpen()) return;
+    if (!input.enabled || isCommandPaletteOpen() || isModalDialogOpen()) return;
     const inSideChatPane = sideChatOwnerFor(event.target) !== null;
     const terminalFocusOwner = getTerminalFocusOwner();
     if (event.defaultPrevented && terminalFocusOwner === null) return;
@@ -155,7 +177,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       return cachedShortcutContext;
     };
 
-    if (!inSideChatPane && shouldTypeToFocusComposer(event)) {
+    if (focused && !inSideChatPane && shouldTypeToFocusComposer(event)) {
       const shortcutContext = getShortcutContext();
       if (
         !shortcutContext.terminalFocus &&
@@ -181,7 +203,12 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
         : {}),
       readContext: getShortcutContext,
     });
-    if (!command || (inSideChatPane && !SIDE_CHAT_PANE_COMMANDS.has(command))) return;
+    if (
+      !command ||
+      (!focused && !RELATED_CHAT_COMMANDS.has(command)) ||
+      (inSideChatPane && !SIDE_CHAT_PANE_COMMANDS.has(command))
+    )
+      return;
     if (isRightPanelShortcutBlockedByContextMenu(command)) return;
     const isBlockedByOpenLayer =
       command === "rightPanel.close" ||
@@ -202,18 +229,22 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       input.fallback(command);
     if (!run) return;
     if (!inSideChatPane) popupOwners.delete(document);
-    const handled = run({ event, terminalFocusOwner });
-    if (
-      handled === false &&
-      (terminalFocusOwner === null ||
-        (command !== "terminal.previous" && command !== "terminal.next"))
-    )
-      return;
+    const held = event.repeat && PANEL_TOGGLE_COMMANDS.has(command);
+    if (!held) {
+      const handled = run({ event, terminalFocusOwner });
+      if (
+        handled === false &&
+        (terminalFocusOwner === null ||
+          (command !== "terminal.previous" && command !== "terminal.next"))
+      )
+        return;
+    }
     event.preventDefault();
     event.stopPropagation();
   });
   const dismissFind = useEffectEvent((event: KeyboardEvent, pane: HTMLElement | null) => {
     if (
+      !paneOwnsThreadRef.current ||
       event.key !== "Escape" ||
       !input.threadFindActive ||
       event.defaultPrevented ||

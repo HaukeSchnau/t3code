@@ -1,6 +1,6 @@
 import { RegistryContext } from "@effect/atom-react";
 import type { EnvironmentThreadState } from "@t3tools/client-runtime/state/threads";
-import { RunId } from "@t3tools/contracts";
+import { RunId, MessageId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, type Atom, AtomRegistry } from "effect/reactivity";
 import { createRef, Profiler, type ComponentProps } from "react";
@@ -11,7 +11,7 @@ const state = vi.hoisted(() => ({
   threadState: null as unknown as Atom.Writable<AsyncResult.AsyncResult<EnvironmentThreadState>>,
   workflow: null as unknown,
   commandResult: undefined as unknown,
-  commandCalls: 0,
+  command: vi.fn(async (_input: unknown) => undefined),
 }));
 
 vi.mock(import("@t3tools/client-runtime/state/thread-workflows"), async (importOriginal) => ({
@@ -62,8 +62,8 @@ vi.mock(import("../../state/threads"), async (importOriginal) => {
 
 vi.mock(import("../../state/use-atom-command"), async (importOriginal) => ({
   ...(await importOriginal()),
-  useAtomCommand: (() => async () => {
-    state.commandCalls += 1;
+  useAtomCommand: (() => async (input: unknown) => {
+    await state.command(input);
     return state.commandResult;
   }) as never,
 }));
@@ -84,7 +84,7 @@ import { QueuedRunsControl, type QueuedRunsControlHandle } from "./QueuedRunsCon
 function setup() {
   state.workflow = null;
   state.commandResult = undefined;
-  state.commandCalls = 0;
+  state.command.mockClear();
 }
 
 const baseProps = {
@@ -98,6 +98,7 @@ const baseProps = {
   timestampFormat: "locale",
   onOpenThread: () => undefined,
   onImageExpand: () => undefined,
+  onRemovePending: () => undefined,
 } satisfies ComponentProps<typeof QueuedRunsControl>;
 
 async function renderQueue(props: Partial<ComponentProps<typeof QueuedRunsControl>> = {}) {
@@ -191,13 +192,42 @@ it("keeps the send shortcut without sending while editing the first queued messa
 
   await expect.element(page.getByText("First follow up", { exact: true })).toBeVisible();
   expect(ref.current?.steerNext(false)).toBe(true);
-  expect(state.commandCalls).toBe(0);
+  expect(state.command).toHaveBeenCalledTimes(0);
 
   await screen.rerender(<QueuedRunsControl {...baseProps} ref={ref} editingRunId={secondRunId} />);
   await act(async () => {
     expect(ref.current?.steerNext(false)).toBe(true);
   });
-  expect(state.commandCalls).toBe(1);
+  expect(state.command).toHaveBeenCalledTimes(1);
+});
+
+it("lets a message that is still saving be removed, on the same fill as a saved one", async () => {
+  setup();
+  state.workflow = {
+    activeRun: { id: "run:active" },
+    canPromoteToSteer: true,
+    queuedRuns: [
+      {
+        run: { id: "run:saved", userMessageId: "message:saved" },
+        text: "Saved",
+        attachments: [],
+      },
+    ],
+  };
+  const onRemovePending = vi.fn();
+  await using screen = await renderQueue({
+    optimisticMessages: [
+      { id: MessageId.make("message:saving"), inputIntent: "queued_turn", text: "Saving one" },
+    ],
+    onRemovePending,
+  });
+
+  const [saved, saving] = screen.getByRole("listitem").elements();
+  expect(getComputedStyle(saving!).backgroundColor).toBe(getComputedStyle(saved!).backgroundColor);
+  const remove = screen.getByRole("button", { name: "Remove queued message" }).nth(1);
+  await expect.element(remove).toBeEnabled();
+  await remove.click();
+  expect(onRemovePending).toHaveBeenCalledExactlyOnceWith("message:saving");
 });
 
 it("shows a queued code fragment with its first line's indentation", async () => {
@@ -220,4 +250,35 @@ it("shows a queued code fragment with its first line's indentation", async () =>
   const bubble = page.getByText("retries: 3", { exact: false });
   await expect.element(bubble).toBeVisible();
   expect(bubble.element().textContent).toBe(fragment);
+});
+
+it("renders the send shortcut inline without kbd boxes", async () => {
+  setup();
+  state.workflow = {
+    activeRun: { id: "run:active" },
+    canPromoteToSteer: true,
+    queuedRuns: [
+      {
+        run: { id: RunId.make("run:shortcut"), userMessageId: "message:shortcut" },
+        text: "Run next check",
+        attachments: [],
+        stopBlocksPromotion: false,
+      },
+    ],
+  };
+  await using screen = await renderQueue({
+    steerShortcut: {
+      key: "enter",
+      ctrlKey: true,
+      metaKey: false,
+      shiftKey: false,
+      altKey: false,
+      modKey: false,
+    },
+  });
+
+  const sendButton = screen.getByRole("button", { name: "Send now" });
+  await expect.element(sendButton).toBeVisible();
+  expect(sendButton.element().querySelector("kbd")).toBeNull();
+  expect(sendButton.element().textContent).toContain("\u21b5");
 });

@@ -4,6 +4,7 @@ import ChatMarkdown from "~/components/ChatMarkdown";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
+import "./fileMarkdownPreview.css";
 
 /** The folder a Markdown file's relative links and images resolve from. */
 export function fileMarkdownBaseDir(cwd: string, relativePath: string): string {
@@ -28,15 +29,17 @@ export function FileMarkdownPreview(props: {
   const imageBaseDir = fileMarkdownBaseDir(props.cwd, props.relativePath);
 
   return (
-    <ChatMarkdown
-      text={maskMarkdownFrontmatter(props.text)}
-      cwd={props.cwd}
-      imageBaseDir={imageBaseDir}
-      threadRef={props.threadRef}
-      workspaceMutationId={props.workspaceMutationId}
-      className={props.className ?? "mx-auto max-w-4xl px-6 py-5"}
-      {...(props.extensions ? { extensions: props.extensions } : {})}
-      onTaskListChange={props.onTaskListChange}
-    />
+    <div data-file-markdown-preview className="contents">
+      <ChatMarkdown
+        text={maskMarkdownFrontmatter(props.text)}
+        cwd={props.cwd}
+        imageBaseDir={imageBaseDir}
+        threadRef={props.threadRef}
+        workspaceMutationId={props.workspaceMutationId}
+        className={props.className ?? "mx-auto max-w-4xl px-6 py-4"}
+        {...(props.extensions ? { extensions: props.extensions } : {})}
+        onTaskListChange={props.onTaskListChange}
+      />
+    </div>
   );
 }

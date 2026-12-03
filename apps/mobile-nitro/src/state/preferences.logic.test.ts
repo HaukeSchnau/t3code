@@ -27,9 +27,11 @@ describe("decodePreferences", () => {
           theme: "dark",
           followUpBehavior: "later",
           projectGroupingMode: "separate",
+          surfaceStyle: "unknown",
           toolCallVisibility: "zen",
           baseFontSize: 99,
           codeWordBreak: true,
+          usageLimitsShowUsed: true,
         }),
       ),
     ).toEqual({
@@ -40,6 +42,7 @@ describe("decodePreferences", () => {
       toolCallVisibility: "zen",
       baseFontSize: 22,
       codeWordBreak: true,
+      usageLimitsShowUsed: true,
     });
   });
 
@@ -49,6 +52,7 @@ describe("decodePreferences", () => {
       theme: "light",
       lightThemeId: "grove",
       darkThemeId: "material-you",
+      surfaceStyle: "aqua-blue",
       toolCallVisibility: "hideSuccessful",
       fontId: "dm-sans",
       monoFontId: "meslo",
@@ -120,6 +124,7 @@ describe("decodePreferences", () => {
       microphones: [{ kind: "bluetooth", uid: "bt-1", name: "AirPods Pro" }, { kind: "builtIn" }],
       liveActivitiesEnabled: false,
       streamingHapticsEnabled: true,
+      usageLimitsShowUsed: true,
     } as const;
     expect(decodePreferences(encodePreferences(preferences))).toEqual(preferences);
   });

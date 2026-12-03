@@ -4519,87 +4519,135 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     ),
   );
 
-  it.effect("compacts Codex with the native RPC and completes the compaction turn", () =>
-    Effect.gen(function* () {
-      const nativeThreadId = "compact-thread";
-      const nativeTurnId = "compact-turn";
-      const item = { type: "contextCompaction", id: "compact-item" };
-      const transcript = makeCodexReplayTranscript({
-        scenario: "native-compaction",
-        entries: [
-          ...codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt: "unused" }).slice(0, 5),
-          {
-            type: "expect_outbound",
-            label: "compact",
-            frame: {
-              id: 3,
-              method: "thread/compact/start",
-              params: { threadId: nativeThreadId },
-            },
-          },
-          { type: "emit_inbound", label: "compact", frame: { id: 3, result: {} } },
-          {
-            type: "emit_inbound",
-            label: "start",
-            frame: {
-              method: "turn/started",
-              params: {
-                threadId: nativeThreadId,
-                turn: makeCodexReplayTurn({ id: nativeTurnId, status: "inProgress" }),
+  it.effect.each(["reset", "billable-only", "missing", "other-turn-reset", "late-reset"] as const)(
+    "compacts Codex with %s token telemetry",
+    (usageKind) =>
+      Effect.gen(function* () {
+        const nativeThreadId = "compact-thread";
+        const nativeTurnId = "compact-turn";
+        const item = { type: "contextCompaction", id: "compact-item" };
+        const usageFrame = (tokens: number, inputTokens: number, turnId = nativeTurnId) => ({
+          type: "emit_inbound" as const,
+          label: "usage",
+          frame: {
+            method: "thread/tokenUsage/updated",
+            params: {
+              threadId: nativeThreadId,
+              turnId,
+              tokenUsage: {
+                total: {
+                  totalTokens: 9437579,
+                  inputTokens: 9408294,
+                  cachedInputTokens: 8982400,
+                  outputTokens: 29285,
+                  reasoningOutputTokens: 8756,
+                },
+                last: {
+                  totalTokens: tokens,
+                  inputTokens,
+                  cachedInputTokens: 0,
+                  outputTokens: 0,
+                  reasoningOutputTokens: 0,
+                },
+                modelContextWindow: 258400,
               },
             },
           },
-          ...(["item/started", "item/completed"] as const).map((method) => ({
-            type: "emit_inbound" as const,
-            label: method,
-            frame: { method, params: { threadId: nativeThreadId, turnId: nativeTurnId, item } },
-          })),
-          {
-            type: "emit_inbound",
-            label: "complete",
-            frame: {
-              method: "turn/completed",
-              params: {
-                threadId: nativeThreadId,
-                turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
+        });
+        const transcript = makeCodexReplayTranscript({
+          scenario: "native-compaction",
+          entries: [
+            ...codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt: "unused" }).slice(0, 5),
+            {
+              type: "expect_outbound",
+              label: "compact",
+              frame: {
+                id: 3,
+                method: "thread/compact/start",
+                params: { threadId: nativeThreadId },
               },
             },
-          },
-        ],
-      });
-      const harness = yield* makeCodexReplayHarness(transcript);
-      assert.isDefined(harness.runtime.compactThread);
-      yield* harness.runtime.compactThread!(
-        makeCodexTestTurnInput({
-          threadId: harness.threadId,
-          providerThread: harness.providerThread,
-          now: yield* DateTime.now,
-          attemptId: RunAttemptId.make("compact-attempt"),
-          text: "/compact",
-        }),
-      );
-      yield* harness.firstTerminal;
-      const items = harness.events.flatMap((event) =>
-        event.type === "turn_item.updated" && event.turnItem.type === "compaction"
-          ? [event.turnItem]
-          : [],
-      );
-      assert.deepEqual(
-        items.map((entry) => entry.status),
-        ["running", "completed"],
-      );
-      assert.equal(items[0]?.id, items[1]?.id);
-      assert.equal(harness.terminalEvents()[0]?.status, "completed");
-    }).pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          IdAllocator.layer,
-          McpProviderSessions.layer,
-          NodeServices.layer,
-          NodeCrypto.layer,
+            { type: "emit_inbound", label: "compact", frame: { id: 3, result: {} } },
+            {
+              type: "emit_inbound",
+              label: "start",
+              frame: {
+                method: "turn/started",
+                params: {
+                  threadId: nativeThreadId,
+                  turn: makeCodexReplayTurn({ id: nativeTurnId, status: "inProgress" }),
+                },
+              },
+            },
+            ...(usageKind === "missing" ? [] : [usageFrame(223313, 222435)]),
+            {
+              type: "emit_inbound",
+              label: "compaction-start",
+              frame: {
+                method: "item/started",
+                params: { threadId: nativeThreadId, turnId: nativeTurnId, item },
+              },
+            },
+            ...(usageKind === "missing" ? [] : [usageFrame(226619, 223200)]),
+            ...(usageKind === "reset" ? [usageFrame(21607, 0)] : []),
+            ...(usageKind === "other-turn-reset" ? [usageFrame(21607, 0, "other-turn")] : []),
+            {
+              type: "emit_inbound",
+              label: "compaction-complete",
+              frame: {
+                method: "item/completed",
+                params: { threadId: nativeThreadId, turnId: nativeTurnId, item },
+              },
+            },
+            ...(usageKind === "late-reset" ? [usageFrame(21607, 0)] : []),
+            {
+              type: "emit_inbound",
+              label: "complete",
+              frame: {
+                method: "turn/completed",
+                params: {
+                  threadId: nativeThreadId,
+                  turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
+                },
+              },
+            },
+          ],
+        });
+        const harness = yield* makeCodexReplayHarness(transcript);
+        assert.isDefined(harness.runtime.compactThread);
+        yield* harness.runtime.compactThread!(
+          makeCodexTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("compact-attempt"),
+            text: "/compact",
+          }),
+        );
+        yield* harness.firstTerminal;
+        const items = harness.events.flatMap((event) =>
+          event.type === "turn_item.updated" && event.turnItem.type === "compaction"
+            ? [event.turnItem]
+            : [],
+        );
+        assert.deepEqual(
+          items.map((entry) => entry.status),
+          ["running", "completed"],
+        );
+        assert.equal(items[0]?.id, items[1]?.id);
+        assert.equal(items[1]?.beforeTokenCount, usageKind === "missing" ? undefined : 223313);
+        assert.equal(items[1]?.afterTokenCount, usageKind === "reset" ? 21607 : undefined);
+        assert.equal(harness.terminalEvents()[0]?.status, "completed");
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
         ),
       ),
-    ),
   );
 
   it.effect.each([
@@ -11164,6 +11212,221 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           McpProviderSessions.layer,
           NodeServices.layer,
           NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
+  it.effect("does not register the root as a child when a child messages it", () =>
+    Effect.gen(function* () {
+      const entries = resumeSubagentTranscript.entries;
+      const childStarted = entries.findIndex(
+        (entry) =>
+          entry.type === "emit_inbound" && entry.label === `turn/started/${RESUME_CHILD_TURN_1}`,
+      );
+      const rootEnd = entries.findIndex(
+        (entry) => entry.type === "emit_inbound" && entry.label === "turn/completed/root",
+      );
+      const harness = yield* makeCodexReplayHarness(
+        makeCodexReplayTranscript({
+          scenario: "codex-child-messages-root",
+          entries: [
+            ...entries.slice(0, childStarted + 1),
+            {
+              type: "emit_inbound",
+              frame: {
+                method: "item/completed",
+                params: {
+                  item: {
+                    type: "subAgentActivity",
+                    id: "call-codex-child-messages-root",
+                    kind: "interacted",
+                    agentThreadId: RESUME_NATIVE_THREAD,
+                    agentPath: "/root",
+                  },
+                  threadId: RESUME_CHILD_THREAD,
+                  turnId: RESUME_CHILD_TURN_1,
+                  completedAtMs: 1782622441500,
+                },
+              },
+            },
+            childTurnCompleted(RESUME_CHILD_TURN_1),
+            entries[rootEnd]!,
+          ],
+        }),
+      );
+      yield* harness.runtime.startTurn(
+        makeCodexTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("attempt-child-messages-root"),
+          text: RESUME_PROMPT,
+        }),
+      );
+      yield* TestClock.adjust("100 millis");
+      yield* harness.awaitTerminal(1);
+
+      assert.lengthOf(
+        harness.events.filter((event) => event.type === "app_thread.created"),
+        1,
+      );
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
+  it.effect("keeps tracking an existing child resumed on a fresh adapter session", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const scenario = "codex-existing-child-after-restart";
+        const childMessage = (
+          events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>,
+          childThreadId: string | null | undefined,
+          text: string,
+        ) =>
+          events.some(
+            (event) =>
+              event.type === "message.updated" &&
+              event.message.threadId === childThreadId &&
+              event.message.text === text,
+          );
+        const rootEnd = resumeSubagentTranscript.entries.findIndex(
+          (entry) => entry.type === "emit_inbound" && entry.label === "turn/completed/root",
+        );
+        const earlier = yield* makeCodexReplayHarness(
+          makeCodexReplayTranscript({
+            scenario,
+            entries: resumeSubagentTranscript.entries.slice(0, rootEnd + 1),
+          }),
+        );
+        yield* earlier.runtime.startTurn(
+          makeCodexTestTurnInput({
+            threadId: earlier.threadId,
+            providerThread: earlier.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("attempt-before-restart"),
+            text: RESUME_PROMPT,
+          }),
+        );
+        yield* TestClock.adjust("100 millis");
+        yield* earlier.awaitTerminal(1);
+        const childThreadId = earlier.subagentUpdates().at(-1)?.subagent.childThreadId;
+        assert.isTrue(childMessage(earlier.events, childThreadId, "CODEX_FIRST_DONE"));
+
+        // A fresh harness stands in for the restarted server: the parent nudges the
+        // child it spawned in the earlier session, and the child runs a new turn.
+        const harness = yield* makeCodexReplayHarness(
+          makeCodexReplayTranscript({
+            scenario,
+            entries: [
+              ...codexReplayPreamble({
+                nativeThreadId: RESUME_NATIVE_THREAD,
+                nativeTurnId: RESUME_NATIVE_TURN,
+                prompt: RESUME_PROMPT,
+              }),
+              {
+                type: "emit_inbound",
+                frame: {
+                  method: "item/completed",
+                  params: {
+                    item: {
+                      type: "subAgentActivity",
+                      id: "call-codex-followup-after-restart",
+                      kind: "interacted",
+                      agentThreadId: RESUME_CHILD_THREAD,
+                      agentPath: "/root/resume_agent",
+                    },
+                    threadId: RESUME_NATIVE_THREAD,
+                    turnId: RESUME_NATIVE_TURN,
+                    completedAtMs: 1782622460000,
+                  },
+                },
+              },
+              childTurnStarted(RESUME_CHILD_TURN_2),
+              childAgentMessage({
+                id: "child-answer-after-restart",
+                text: "CODEX_AFTER_RESTART",
+                turnId: RESUME_CHILD_TURN_2,
+                completedAtMs: 1782622480000,
+              }),
+              childTurnCompleted(RESUME_CHILD_TURN_2),
+              resumeSubagentTranscript.entries[rootEnd]!,
+            ],
+          }),
+        );
+        const childProviderThreadId = earlier.events.find(
+          (event) => event.type === "provider_turn.updated" && event.threadId === childThreadId,
+        );
+        assert.equal(
+          childProviderThreadId?.type === "provider_turn.updated"
+            ? childProviderThreadId.providerTurn.ordinal
+            : undefined,
+          1,
+        );
+        yield* harness.runtime.startTurn({
+          ...makeCodexTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("attempt-after-restart"),
+            text: RESUME_PROMPT,
+          }),
+          // The child's turn from before the restart is stored with ordinal 1.
+          readLatestProviderTurnOrdinal: (turn) =>
+            Effect.succeed(
+              childProviderThreadId?.type === "provider_turn.updated" &&
+                turn.threadId === childThreadId &&
+                turn.providerThreadId === childProviderThreadId.providerTurn.providerThreadId
+                ? 1
+                : 0,
+            ),
+        });
+        yield* TestClock.adjust("100 millis");
+        yield* harness.awaitTerminal(1);
+
+        assert.isTrue(childMessage(harness.events, childThreadId, "CODEX_AFTER_RESTART"));
+        assert.deepEqual(
+          harness.events.flatMap((event) =>
+            event.type === "provider_turn.updated" && event.threadId === childThreadId
+              ? [event.providerTurn.ordinal]
+              : [],
+          ),
+          [2, 2],
+        );
+        // The existing child thread keeps its stored title.
+        assert.isTrue(
+          harness.events.some(
+            (event) =>
+              event.type === "app_thread.created" &&
+              event.appThread.id === childThreadId &&
+              event.createOnly === true,
+          ),
+        );
+        assert.isTrue(
+          harness
+            .subagentUpdates()
+            .some(
+              (event) =>
+                event.subagent.childThreadId === childThreadId &&
+                event.subagent.status === "running",
+            ),
+        );
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
         ),
       ),
     ),

@@ -51,6 +51,7 @@ import {
   getProviderSkillsForSlashMenu,
   getProviderSlashCommandsForSlashMenu,
   isProviderSkillUserInvocable,
+  providerSkillSearchText,
   resolveProviderSkillsForCwd,
   resolveProviderSlashCommandsForCwd,
 } from "@t3tools/client-runtime/providerSkills";
@@ -368,11 +369,12 @@ export function useComposerCommandMenu({
     cwd: trigger?.kind === "path" ? projectCwd : null,
     query: trigger?.kind === "path" ? trigger.query : null,
   });
+  const isThreadTrigger = trigger?.kind === "path" || trigger?.kind === "pull-request";
   // Mounts older settled threads matching the mention, here and on linked machines, which shells
   // may leave out.
   useThreadSearch(
-    trigger?.kind === "path" && environmentId ? [environmentId, ...linkedEnvironments.keys()] : [],
-    trigger?.kind === "path" ? trigger.query : "",
+    isThreadTrigger && environmentId ? [environmentId, ...linkedEnvironments.keys()] : [],
+    trigger?.query ?? "",
     { titlesOnly: true },
   );
   const pullRequestSearch = useComposerPullRequestSearch({
@@ -387,9 +389,21 @@ export function useComposerCommandMenu({
     if (!trigger) return [];
 
     if (trigger.kind === "pull-request") {
-      return pullRequestSearch.entries.map((entry) => ({
+      // `#` lists pull requests, then threads; a bare `#` offers the most recent threads.
+      const threadItems = environmentId
+        ? matchComposerThreadItems({
+            shells: threadShells,
+            environmentId,
+            linkedEnvironments,
+            excludeThreadId: currentThreadId,
+            query: trigger.query,
+            allowEmptyQuery: true,
+            now,
+          })
+        : [];
+      const pullRequestItems = pullRequestSearch.entries.map((entry) => ({
         id: `pr:${entry.projectId}:${threadPullRequestKeyOf(entry)}`,
-        type: "pull-request",
+        type: "pull-request" as const,
         pullRequest: {
           number: entry.number,
           title: entry.title,
@@ -406,6 +420,7 @@ export function useComposerCommandMenu({
             : `${entry.repository} · `
         }${entry.title}`,
       }));
+      return [...pullRequestItems, ...threadItems];
     }
 
     if (trigger.kind === "slash-command") {
@@ -452,9 +467,9 @@ export function useComposerCommandMenu({
 
     if (trigger.kind === "skill") {
       const enabledSkills = dedupeProviderSkillsByName(skills.filter(isProviderSkillUserInvocable));
-      const normalizedQuery = normalizeSearchQuery(trigger.query, {
-        trimLeadingPattern: /^\p{Sc}+/u,
-      });
+      const normalizedQuery = providerSkillSearchText(
+        normalizeSearchQuery(trigger.query, { trimLeadingPattern: /^\p{Sc}+/u }),
+      );
 
       if (!normalizedQuery) {
         return enabledSkills.slice(0, 20).map((skill) => ({
@@ -472,10 +487,10 @@ export function useComposerCommandMenu({
         tieBreaker: string;
       }> = [];
       for (const skill of enabledSkills) {
-        const displayLabel = (skill.displayName ?? skill.name).toLowerCase();
+        const displayLabel = providerSkillSearchText(skill.displayName ?? skill.name);
         const scores = [
           scoreQueryMatch({
-            value: skill.name.toLowerCase(),
+            value: providerSkillSearchText(skill.name),
             query: normalizedQuery,
             exactBase: 0,
             prefixBase: 2,
@@ -494,7 +509,7 @@ export function useComposerCommandMenu({
             fuzzyBase: 110,
           }),
           scoreQueryMatch({
-            value: skill.shortDescription?.toLowerCase() ?? "",
+            value: providerSkillSearchText(skill.shortDescription),
             query: normalizedQuery,
             exactBase: 20,
             prefixBase: 22,
@@ -502,7 +517,7 @@ export function useComposerCommandMenu({
             includesBase: 26,
           }),
           scoreQueryMatch({
-            value: skill.description?.toLowerCase() ?? "",
+            value: providerSkillSearchText(skill.description),
             query: normalizedQuery,
             exactBase: 30,
             prefixBase: 32,
@@ -615,7 +630,7 @@ export function useComposerCommandMenu({
       return;
     }
     if (item.type === "thread") {
-      if (!ownerKey || trigger.kind !== "path") return;
+      if (!ownerKey || (trigger.kind !== "path" && trigger.kind !== "pull-request")) return;
       const shell = threadShells.find(
         (candidate) =>
           candidate.environmentId === item.thread.environmentId &&

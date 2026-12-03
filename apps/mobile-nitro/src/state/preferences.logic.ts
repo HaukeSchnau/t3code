@@ -13,7 +13,11 @@ import {
   PullRequestMergeMethod,
   SidebarProjectGroupingMode,
 } from "@t3tools/contracts";
-import { ToolCallVisibility } from "@t3tools/contracts/settings";
+import {
+  DEFAULT_CLIENT_SETTINGS,
+  SurfaceStyle,
+  ToolCallVisibility,
+} from "@t3tools/contracts/settings";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { MOBILE_THEME_IDS, type MobileThemeId } from "@t3tools/shared/mobileTheme";
@@ -242,6 +246,7 @@ const Preferences = Schema.Struct({
   theme: ThemePreference,
   lightThemeId: ThemeId,
   darkThemeId: ThemeId,
+  surfaceStyle: SurfaceStyle,
   toolCallVisibility: ToolCallVisibility,
   /** `null` follows the platform default (`system` on iOS, `dm-sans` on Android). */
   fontId: Schema.NullOr(MobileFontId),
@@ -290,6 +295,8 @@ const Preferences = Schema.Struct({
   liveActivitiesEnabled: Schema.Boolean,
   /** Whether haptic ticks play while assistant replies stream in. */
   streamingHapticsEnabled: Schema.Boolean,
+  /** Fill usage limit bars from 0% to 100% used instead of draining remaining allowance. */
+  usageLimitsShowUsed: Schema.Boolean,
 });
 export type Preferences = typeof Preferences.Type;
 
@@ -299,6 +306,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   theme: "auto",
   lightThemeId: "t3-code",
   darkThemeId: "t3-code",
+  surfaceStyle: DEFAULT_CLIENT_SETTINGS.surfaceStyle,
   toolCallVisibility: "showAll",
   fontId: null,
   monoFontId: "system",
@@ -335,6 +343,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   microphones: [],
   liveActivitiesEnabled: true,
   streamingHapticsEnabled: false,
+  usageLimitsShowUsed: false,
 };
 
 const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
@@ -379,6 +388,7 @@ export function decodePreferences(raw: string | undefined): Preferences {
     theme: fieldOr(ThemePreference, record.theme, DEFAULT_PREFERENCES.theme),
     lightThemeId: fieldOr(ThemeId, record.lightThemeId, DEFAULT_PREFERENCES.lightThemeId),
     darkThemeId: fieldOr(ThemeId, record.darkThemeId, DEFAULT_PREFERENCES.darkThemeId),
+    surfaceStyle: fieldOr(SurfaceStyle, record.surfaceStyle, DEFAULT_PREFERENCES.surfaceStyle),
     toolCallVisibility: fieldOr(
       ToolCallVisibility,
       record.toolCallVisibility,
@@ -517,6 +527,11 @@ export function decodePreferences(raw: string | undefined): Preferences {
       Schema.Boolean,
       record.streamingHapticsEnabled,
       DEFAULT_PREFERENCES.streamingHapticsEnabled,
+    ),
+    usageLimitsShowUsed: fieldOr(
+      Schema.Boolean,
+      record.usageLimitsShowUsed,
+      DEFAULT_PREFERENCES.usageLimitsShowUsed,
     ),
   };
 }

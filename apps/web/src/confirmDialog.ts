@@ -3,10 +3,14 @@ import type { ConfirmDialogOptions, ConfirmDialogVariant } from "@t3tools/contra
 /** `true` confirms, `"remember"` confirms and remembers, `false` cancels. */
 export type ConfirmDialogAnswer = boolean | "remember";
 
+/** What the host shows: the message, plus the caller's explicit title and action label. */
 type ConfirmDialogRequest = {
   readonly message: string;
   readonly variant: ConfirmDialogVariant;
+  readonly title?: string | undefined;
+  readonly confirmLabel?: string | undefined;
   readonly initialFocus: ConfirmDialogOptions["initialFocus"];
+  readonly deleteIcon?: true | undefined;
   /** A second way to confirm that also remembers the answer, such as for a page's tool. */
   readonly rememberLabel?: string | undefined;
 };
@@ -19,6 +23,27 @@ export type ConfirmDialogState =
 type PendingConfirmation = ConfirmDialogRequest & {
   readonly resolve: (answer: ConfirmDialogAnswer) => void;
 };
+
+function requestOf(confirmation: ConfirmDialogRequest): ConfirmDialogRequest {
+  return {
+    message: confirmation.message,
+    variant: confirmation.variant,
+    title: confirmation.title,
+    confirmLabel: confirmation.confirmLabel,
+    initialFocus: confirmation.initialFocus,
+    deleteIcon: confirmation.deleteIcon,
+    rememberLabel: confirmation.rememberLabel,
+  };
+}
+
+// The options type is shared with desktop IPC, so a delete confirm is marked here instead.
+const deleteConfirmOptions = new WeakSet<ConfirmDialogOptions>();
+
+/** Marks a destructive confirm as a delete, so its button carries the trash icon. */
+export function deleteConfirm(options: ConfirmDialogOptions): ConfirmDialogOptions {
+  deleteConfirmOptions.add(options);
+  return options;
+}
 
 const idleState: ConfirmDialogState = { status: "idle" };
 let state: ConfirmDialogState = idleState;
@@ -79,6 +104,9 @@ export function requestConfirmAnswer(
       message,
       variant: options?.variant ?? "default",
       initialFocus: options?.initialFocus,
+      title: options?.title,
+      confirmLabel: options?.confirmLabel,
+      deleteIcon: options && deleteConfirmOptions.has(options) ? true : undefined,
       rememberLabel: options?.rememberLabel,
       resolve,
     } satisfies PendingConfirmation;
@@ -88,13 +116,7 @@ export function requestConfirmAnswer(
     }
 
     activeConfirmation = pending;
-    publish({
-      status: "confirming",
-      message,
-      variant: pending.variant,
-      initialFocus: pending.initialFocus,
-      rememberLabel: pending.rememberLabel,
-    });
+    publish({ status: "confirming", ...requestOf(pending) });
   });
 
   return confirmation;
@@ -110,13 +132,7 @@ export function respondToConfirmDialog(confirmed: ConfirmDialogAnswer): void {
   const confirmation = activeConfirmation;
   activeConfirmation = null;
   confirmation.resolve(confirmed);
-  publish({
-    status: "closing",
-    message: state.message,
-    variant: state.variant,
-    initialFocus: state.initialFocus,
-    rememberLabel: state.rememberLabel,
-  });
+  publish({ status: "closing", ...requestOf(state) });
 }
 
 export function completeConfirmDialogClose(): void {
@@ -129,13 +145,7 @@ export function completeConfirmDialogClose(): void {
   }
 
   activeConfirmation = next;
-  publish({
-    status: "confirming",
-    message: next.message,
-    variant: next.variant,
-    initialFocus: next.initialFocus,
-    rememberLabel: next.rememberLabel,
-  });
+  publish({ status: "confirming", ...requestOf(next) });
 }
 
 export function resetConfirmDialogForTests(): void {

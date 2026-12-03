@@ -112,8 +112,7 @@ vi.mock(import("../../state/terminal"), async (original) => {
     } as never,
   };
 });
-vi.mock(import("../ThreadTerminalDrawer"), async (original) => ({
-  ...(await original()),
+vi.mock(import("../ThreadTerminalDrawer"), () => ({
   TerminalViewport: () => <div />,
 }));
 vi.mock(import("../../state/use-atom-command"), async (original) => ({
@@ -124,6 +123,7 @@ vi.mock(import("../../state/use-atom-command"), async (original) => ({
       : vi.fn().mockResolvedValue(AsyncResult.success(undefined))) as never,
 }));
 
+import { createLocalApi } from "../../localApi";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { WelcomePage } from "./WelcomePage";
 
@@ -336,7 +336,7 @@ it("starts with three closed rows, then installs every agent at once and opens t
   await using _screen = await mountWelcome();
 
   expect(pageText()).toContain("Set up your agents. Install, sign in, paste a code.");
-  const names = [...document.querySelectorAll("span.font-medium")].map((node) => node.textContent);
+  const names = [...document.querySelectorAll("span.text-label")].map((node) => node.textContent);
   expect(names.slice(0, 3)).toEqual(["Claude Code", "Codex", "Antigravity"]);
   // Projects wait for an agent.
   expect(pageText()).toContain("Projects · after your first agent is ready");
@@ -411,11 +411,12 @@ it("signs in to Claude Code with a pasted code, opening claude.ai only when aske
   expect(state.openExternal).toHaveBeenCalledOnce();
 });
 
-it("moves on to the code once the link the shell could not open is copied, and not before", async () => {
+it("offers a copyable sign-in link when the browser blocks the pop-up", async () => {
   setup([agent("claudeAgent", "Claude Code", signedOut), agent("codex", "Codex")]);
   signInsStartWith({ claudeAgent: claudeBrowser(true) });
-  state.openExternal.mockRejectedValue(new Error("No browser."));
+  state.openExternal.mockImplementation(createLocalApi().shell.openExternal);
   await using _screen = await mountWelcome();
+  using _blockedPopup = vi.spyOn(window, "open").mockReturnValue(null);
   using writeText = vi
     .spyOn(navigator.clipboard, "writeText")
     .mockRejectedValueOnce(new Error("Denied."));

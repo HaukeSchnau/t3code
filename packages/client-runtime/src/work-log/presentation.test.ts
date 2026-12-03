@@ -9,6 +9,8 @@ import {
 import * as DateTime from "effect/DateTime";
 
 import {
+  formatMcpServerDisplayName,
+  formatSystemNoticeDisplayText,
   liveThoughtLine,
   resolveViewedImageAsset,
   resolveWorkEntryToolPresentation,
@@ -354,5 +356,31 @@ describe("summarizeToolGroup read counts", () => {
         read("b", "/repo/src/b.ts"),
       ]).summary,
     ).toBe("Read 2 files");
+  });
+});
+
+describe("MCP server display name formatting", () => {
+  it.each([
+    ["plugin:figma:figma", "figma"],
+    ["plugin:acme:linear-mcp", "linear-mcp"],
+    ["plugin:linear", "linear"],
+    ["github", "github"],
+    ["  plugin:figma:figma  ", "figma"],
+  ])("formats %j as %j", (raw, expected) => {
+    expect(formatMcpServerDisplayName(raw)).toBe(expected);
+  });
+
+  it("cleans plugin-prefixed MCP server names in system notice messages", () => {
+    expect(
+      formatSystemNoticeDisplayText('MCP server "plugin:figma:figma" requires authentication.', {
+        server: "plugin:figma:figma",
+      }),
+    ).toBe('MCP server "figma" requires authentication.');
+    expect(
+      formatSystemNoticeDisplayText("Failed to connect to plugin:acme:linear-mcp right now."),
+    ).toBe("Failed to connect to linear-mcp right now.");
+    expect(formatSystemNoticeDisplayText("Plain notice without plugins.")).toBe(
+      "Plain notice without plugins.",
+    );
   });
 });

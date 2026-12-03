@@ -43,7 +43,8 @@ export function resolveChatCanvasLayout({
     ? detailsCard.left - DETAILS_CARD_CLEARANCE
     : container.width - padding;
   const normalWidth = Math.max(0, Math.min(centeredWidth, laneRight - padding));
-  const canvasCenterLeft = (container.width - normalWidth) / 2;
+  const laneWidth = detailsCard ? detailsCard.left : container.width;
+  const canvasCenterLeft = (laneWidth - normalWidth) / 2;
   const normalLeft = Math.max(padding, Math.min(canvasCenterLeft, laneRight - normalWidth));
   let chat = {
     left: normalLeft,
@@ -110,12 +111,23 @@ export function resolveChatCanvasLayout({
         minimumPreviewX,
       ),
     };
+    const laneAt = (left: number, width: number) => ({
+      left,
+      width,
+      insetStart: left - padding,
+      insetEnd: Math.max(0, container.width - padding - left - width),
+    });
     const chatBeside = (player: PreviewMiniPlayerFrame) => {
       const normalRight = normalLeft + normalWidth;
       if (player.x >= normalRight + GAP) return chat;
       if (!canReflowChat) return null;
       const width = Math.min(maxChatWidth, player.x - GAP - padding);
-      if (width < minChatWidth) return null;
+      if (width < minChatWidth) {
+        const start = player.x + player.width + GAP;
+        if (start <= normalLeft) return chat;
+        const endWidth = Math.min(maxChatWidth, laneRight - start);
+        return endWidth >= minChatWidth ? laneAt(start, endWidth) : null;
+      }
       const left = Math.min(normalLeft, player.x - GAP - width);
       return {
         left,
@@ -133,12 +145,8 @@ export function resolveChatCanvasLayout({
     else overlapsChat = true;
     if (overlapsChat && explicitlySized && canReflowChat) {
       const width = Math.min(normalWidth, minChatWidth);
-      chat = {
-        left: padding,
-        width,
-        insetStart: 0,
-        insetEnd: Math.max(0, container.width - padding * 2 - width),
-      };
+      const previewOnLeft = frame.x + frame.width / 2 < (padding + laneRight) / 2;
+      chat = laneAt(previewOnLeft ? laneRight - width : padding, width);
     } else if (overlapsChat) {
       const obstacles = {
         detailsCard: cardObstacle,

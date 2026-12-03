@@ -10,9 +10,9 @@ import { T, useGT } from "gt-react";
 
 import { sourceControlIcon } from "~/sourceControlPresentation";
 import { ITEM_ICON_CLASS } from "./CommandPalette.logic";
+import { CommandPaletteTitleIcon } from "./CommandPaletteResults";
 import { Button } from "./ui/button";
 import { Kbd, KbdGroup } from "./ui/kbd";
-import { PickerRowContent } from "./ui/picker-row-content";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "./ui/select";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
@@ -48,7 +48,7 @@ export function CommandPaletteSubmitButton(props: {
       render={
         <Button
           id={props.id}
-          variant="outline"
+          variant="secondary"
           size="xs"
           className="absolute inset-e-2.5 top-1/2 -translate-y-1/2"
           aria-label={props.ariaLabel}
@@ -109,7 +109,7 @@ export function NewProjectPublishHostPicker(props: {
         </SelectTrigger>
         <SelectPopup align="end" alignItemWithTrigger={false}>
           {props.targets.map((target) => (
-            <SelectItem key={target.definition.kind} hideIndicator value={target.definition.kind}>
+            <SelectItem key={target.definition.kind} value={target.definition.kind}>
               <span className="inline-flex items-center gap-1.5">
                 {sourceControlHostIcon(target.definition, "size-3.5")}
                 {target.definition.label}
@@ -132,25 +132,24 @@ export function NewProjectSummary(props: {
   const environment = props.environmentLabel;
   return (
     <div className="p-2 pb-0">
-      <div className="flex min-h-8 items-center rounded-sm px-2 py-1.5">
-        <PickerRowContent
-          variant="palette"
-          icon={<FolderGit2Icon className={ITEM_ICON_CLASS} />}
-          title={
-            <span className="truncate">{props.name.length > 0 ? props.name : gt`New project`}</span>
-          }
-          description={
-            <span className="truncate text-muted-foreground/85 text-xs">
-              {props.name.length > 0
-                ? environment === null
-                  ? gt`Creates ${{ path: props.pathPreview }}`
-                  : gt`Creates ${{ path: props.pathPreview }} on ${{ environment }}`
-                : environment === null
-                  ? gt`Goes in ${{ root: String(props.projectsRoot) }}`
-                  : gt`Goes in ${{ root: String(props.projectsRoot) }} on ${{ environment }}`}
-            </span>
-          }
-        />
+      <div className="flex min-h-8 items-center gap-2 rounded-sm px-2 py-1.5">
+        <CommandPaletteTitleIcon firstLine>
+          <FolderGit2Icon className={ITEM_ICON_CLASS} />
+        </CommandPaletteTitleIcon>
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="truncate text-foreground text-sm">
+            {props.name.length > 0 ? props.name : gt`New project`}
+          </span>
+          <span className="truncate text-muted-foreground/85 text-xs">
+            {props.name.length > 0
+              ? environment === null
+                ? gt`Creates ${{ path: props.pathPreview }}`
+                : gt`Creates ${{ path: props.pathPreview }} on ${{ environment }}`
+              : environment === null
+                ? gt`Goes in ${{ root: String(props.projectsRoot) }}`
+                : gt`Goes in ${{ root: String(props.projectsRoot) }} on ${{ environment }}`}
+          </span>
+        </span>
       </div>
     </div>
   );
@@ -163,18 +162,17 @@ export function RemoteRepositorySummary(props: {
 }) {
   return (
     <div className="shrink-0 p-2 pb-0">
-      <div className="px-2 py-1.5 font-medium text-muted-foreground text-xs">
+      <div className="px-2 py-1.5 text-meta text-dim-foreground">
         <T>Repository</T>
       </div>
-      <div className="flex min-h-8 items-center rounded-sm px-2 py-1.5">
-        <PickerRowContent
-          variant="palette"
-          icon={remoteProjectSourceIcon(props.source, ITEM_ICON_CLASS)}
-          title={<span className="truncate">{props.title}</span>}
-          description={
-            <span className="truncate text-muted-foreground/85 text-xs">{props.description}</span>
-          }
-        />
+      <div className="flex min-h-8 items-center gap-2 rounded-control px-2 py-1.5">
+        <CommandPaletteTitleIcon firstLine>
+          {remoteProjectSourceIcon(props.source, ITEM_ICON_CLASS)}
+        </CommandPaletteTitleIcon>
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="truncate text-strong-foreground text-sm">{props.title}</span>
+          <span className="truncate text-dim-foreground text-xs">{props.description}</span>
+        </span>
       </div>
     </div>
   );

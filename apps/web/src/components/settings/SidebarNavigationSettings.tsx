@@ -3,19 +3,18 @@ import {
   OPTIONAL_NAVIGATION_ENTRIES,
 } from "@t3tools/client-runtime/navigation-entries";
 import { T, useGT, useMessages, Var } from "gt-react";
-import { ChartNoAxesColumnIcon, ChevronDownIcon } from "lucide-react";
+import { ChevronDownIcon } from "lucide-react";
 import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
-import { IssueGlyph } from "../issue/issuePresentation";
-import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
+import { WORKSPACE_PAGE_REGISTRY } from "../../layout/pageRegistry";
 import { Button } from "../ui/button";
 import { Menu, MenuCheckboxItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { SettingResetButton, SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 
-const NAVIGATION_ENTRY_ICONS = {
-  pullRequests: PullRequestGlyph.pullRequest,
-  issues: IssueGlyph.issue,
-  usage: ChartNoAxesColumnIcon,
+const NAVIGATION_ENTRY_PAGES = {
+  pullRequests: "pull-requests",
+  issues: "issues",
+  usage: "usage",
 } as const;
 
 export function SidebarNavigationSettings() {
@@ -49,7 +48,7 @@ export function SidebarNavigationSettings() {
           <MenuTrigger
             render={
               <Button
-                variant="outline"
+                variant="secondary"
                 size="sm"
                 className="w-full justify-between sm:w-44"
                 aria-label={gt`Navigation entries: ${{ enabled: visibleCount }} of ${{ total: OPTIONAL_NAVIGATION_ENTRIES.length }} on`}
@@ -63,7 +62,7 @@ export function SidebarNavigationSettings() {
           </MenuTrigger>
           <MenuPopup align="end">
             {OPTIONAL_NAVIGATION_ENTRIES.map((entry) => {
-              const Icon = NAVIGATION_ENTRY_ICONS[entry];
+              const { Icon } = WORKSPACE_PAGE_REGISTRY[NAVIGATION_ENTRY_PAGES[entry]];
               const label = m(NAVIGATION_ENTRY_LABELS[entry]);
               return (
                 <MenuCheckboxItem
@@ -77,7 +76,7 @@ export function SidebarNavigationSettings() {
                   }
                 >
                   <span className="flex items-center gap-2">
-                    <Icon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+                    <Icon aria-hidden className="size-3.5 shrink-0 text-icon-muted" />
                     <span>{label}</span>
                   </span>
                 </MenuCheckboxItem>

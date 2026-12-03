@@ -27,9 +27,9 @@ const FAILURE_OPERATION_BY_ACTION = {
 } as const satisfies Record<ExternalLinkContextMenuAction, ExternalLinkContextMenuFailureOperation>;
 
 const EXTERNAL_LINK_CONTEXT_MENU_ITEMS = [
-  { id: "open-in-preview", label: msg("Open in integrated browser") },
-  { id: "open-external", label: msg("Open in system browser") },
-  { id: "copy-link", label: msg("Copy Link") },
+  { id: "open-in-preview", label: msg("Open in integrated browser"), icon: "globe" },
+  { id: "open-external", label: msg("Open in system browser"), icon: "external-link" },
+  { id: "copy-link", label: msg("Copy Link"), icon: "copy" },
 ] as const satisfies readonly ContextMenuItem<ExternalLinkContextMenuAction>[];
 
 function externalLinkContextMenuItems(options: {
@@ -45,6 +45,7 @@ function externalLinkContextMenuItems(options: {
     id: item.id,
     label:
       item.id === "open-in-preview" && options.previewLabel ? options.previewLabel : m(item.label),
+    icon: item.icon,
   }));
   if (options.threadLinkAction === undefined) return items;
   return [
@@ -54,6 +55,7 @@ function externalLinkContextMenuItems(options: {
         options.threadLinkAction === "link-to-thread"
           ? m(msg("Link to thread"))
           : m(msg("Unlink from thread")),
+      icon: options.threadLinkAction === "link-to-thread" ? "link" : "unlink",
     },
     ...items,
   ];

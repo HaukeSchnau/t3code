@@ -8,6 +8,7 @@ import { userEvent } from "vite-plus/test/browser";
 import { act, render } from "../../test/render";
 import "../index.css";
 
+import type { LayoutDragContentSource } from "../layout/layoutDrag";
 import { filesystemEnvironment } from "../state/filesystem";
 import { useRightPanelStore } from "../rightPanelStore";
 import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
@@ -19,6 +20,13 @@ const { workspaceSearch, filesystemMetadata } = vi.hoisted(() => ({
   filesystemMetadata: vi.fn(),
 }));
 const parsedSources = vi.hoisted(() => [] as string[]);
+const dragSources = vi.hoisted(() => [] as LayoutDragContentSource[]);
+vi.mock(import("../layout/layoutDrag"), async (original) => ({
+  ...(await original()),
+  beginLayoutContentDrag: (_event, source) => {
+    dragSources.push(source);
+  },
+}));
 const nativeFileDrag = vi.hoisted(() => ({ enabled: false }));
 vi.mock(import("../useNativeFileDrag"), async (original) => {
   const actual = await original();
@@ -269,6 +277,9 @@ it("reads from a clicked block or a selected point only while that reply is read
 
   const part = screen.getByText("part").element().firstChild;
   expect(part && readAloudSourceAt("reply", markdown, part, 2)).toBe(markdown.indexOf("part"));
+  // A list item's source range must not pull a later word back to the item's start.
+  const item = screen.getByText("Second item").element().firstChild;
+  expect(item && readAloudSourceAt("reply", markdown, item, 7)).toBe(markdown.lastIndexOf("item"));
   // Cells hold no whitespace between them; a cell's word must not run into its neighbors.
   const cell = screen.getByText("Edit", { exact: true }).element().firstChild;
   expect(cell && readAloudSourceAt("reply", markdown, cell, 0)).toBe(markdown.indexOf("Edit"));
@@ -420,6 +431,7 @@ it("tints a block formula while its words are spoken", async () => {
 function setup() {
   appearance.value = "light";
   parsedSources.length = 0;
+  dragSources.length = 0;
   settingsOverrides.mathRenderingEnabled = false;
   nativeFileDrag.enabled = false;
   renderDiagram.mockReset();
@@ -646,6 +658,49 @@ describe("ChatMarkdown workspace file opens", () => {
     environmentId: EnvironmentId.make("workspace"),
     threadId: ThreadId.make("thread"),
   };
+
+  it("resolves each dragged file link on its own, and a click does not cancel it", async () => {
+    setup();
+    const lookups = new Map<string, (value: unknown) => void>();
+    workspaceSearch.mockImplementation(
+      ({ input }: { input: { query: string } }) =>
+        new Promise((resolve) => lookups.set(input.query, resolve)),
+    );
+    using openFile = vi
+      .spyOn(useRightPanelStore.getState(), "openFile")
+      .mockImplementation(() => {});
+    await using screen = await renderText(
+      "[A](physics/notes/a.md) and [B](physics/notes/b.md) and [Other](/elsewhere/c.md:9)",
+      { cwd: "/school/physics", threadRef },
+    );
+    const [first, second, other] = screen.container.querySelectorAll("a");
+    for (const link of [first!, second!]) {
+      link.dispatchEvent(
+        new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerType: "mouse" }),
+      );
+    }
+    const resolves = dragSources.map((source) =>
+      source.kind === "surface" ? source.resolve?.() : undefined,
+    );
+    expect(resolves).toHaveLength(2);
+    await vi.waitFor(() => expect(lookups.size).toBe(2));
+
+    await act(async () => other!.click());
+    expect(openFile).toHaveBeenCalledExactlyOnceWith(threadRef, "/elsewhere/c.md", 9);
+    for (const [query, resolve] of lookups) {
+      resolve(
+        AsyncResult.success({
+          entries: [{ path: `notes/${query.endsWith("b.md") ? "b" : "a"}.md`, kind: "file" }],
+          truncated: false,
+        }),
+      );
+    }
+
+    expect(await Promise.all(resolves)).toEqual([
+      expect.objectContaining({ relativePath: expect.stringContaining("notes/a.md") }),
+      expect.objectContaining({ relativePath: expect.stringContaining("notes/b.md") }),
+    ]);
+  });
 
   it("opens a path from markdown rendered in another checkout under that checkout", async () => {
     setup();
@@ -1056,5 +1111,22 @@ describe("ChatMarkdown copy of line breaks", () => {
 
       expect(chatMarkdownClipboardPayload(selection)?.text).toBe("first line\nsecond line");
     },
+  );
+});
+
+it("reads a list item's word from its text, not from a formula's TeX beside it", async () => {
+  settingsOverrides.mathRenderingEnabled = true;
+  const markdown = "- alpha $x$ x";
+  await using _screen = await render(
+    <div ref={readAloudHighlightRoot("reply")}>
+      <ChatMarkdown cwd={undefined} text={markdown} />
+    </div>,
+  );
+  const item = document.querySelector("li")!;
+  const last = [...item.childNodes].findLast(
+    (node) => node instanceof Text && node.data.includes("x"),
+  );
+  expect(last && readAloudSourceAt("reply", markdown, last, (last as Text).data.indexOf("x"))).toBe(
+    markdown.lastIndexOf("x"),
   );
 });

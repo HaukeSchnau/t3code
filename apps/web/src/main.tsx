@@ -12,6 +12,7 @@ import { AppRoot } from "./AppRoot";
 import { whenLocaleReady } from "./i18n/runtime";
 import { chunkLoadState } from "./lib/chunkReloadGuard";
 import { trackWindowAnimationState } from "./lib/visibleAnimation";
+import { startSurfaceGrainTiles } from "./surfaceGrainTile";
 
 const stopTrackingKeyboardLayout = trackKeyboardLayout();
 import.meta.hot?.dispose(stopTrackingKeyboardLayout);
@@ -19,6 +20,7 @@ const stopTrackingWindowAnimationState = trackWindowAnimationState();
 import.meta.hot?.dispose(stopTrackingWindowAnimationState);
 
 const router = startAppServices();
+startSurfaceGrainTiles();
 
 const cloudConfig = resolveCloudPublicConfig();
 const { clerkPublishableKey } = cloudConfig;

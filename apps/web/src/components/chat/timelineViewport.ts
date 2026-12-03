@@ -1,6 +1,7 @@
 import { readHtmlRenderContentHeight } from "@t3tools/shared/htmlRender";
 
 import { isInSideChatPane } from "../../lib/sideChatPane";
+import { openLayerMatches } from "../../lib/openLayers";
 import { registerCommands } from "../../shortcuts/dispatcher";
 import {
   eventPathContainsSelector,
@@ -89,6 +90,7 @@ const SCROLLBAR_HIT_PX = 16;
 export function attachTimelineViewport(
   scrollNode: HTMLElement,
   onFrameResize?: (frame: HTMLIFrameElement) => void,
+  ownsDocumentKeys?: () => boolean,
 ): TimelineViewport & {
   readonly dispose: () => void;
 } {
@@ -147,6 +149,7 @@ export function attachTimelineViewport(
       !(event.target instanceof Node) ||
       (!scrollNode.contains(event.target) &&
         ((event.target !== doc.body && event.target !== doc.documentElement) ||
+          ownsDocumentKeys?.() === false ||
           isInSideChatPane(scrollNode))) ||
       event.isComposing ||
       event.altKey ||
@@ -155,7 +158,7 @@ export function attachTimelineViewport(
       (event.shiftKey && !shiftSpace) ||
       eventPathContainsSelector(event, TYPE_TO_FOCUS_EDITABLE_SELECTOR) ||
       (event.key === " " && eventPathContainsSelector(event, SPACE_ACTIVATED_SELECTOR)) ||
-      doc.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) ||
+      openLayerMatches(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR, doc) ||
       (scrollNode.contains(event.target) &&
         !isTimelineScrollTarget(event.target, scrollNode, direction === "up" ? -1 : 1))
     ) {
@@ -171,9 +174,11 @@ export function attachTimelineViewport(
   });
   // Only a frame's input reaches the timeline unseen. Any other unexplained upward move is not
   // the reader's: the browser clamps scrollTop when content briefly shrinks.
+  const frames = scrollNode.getElementsByTagName("iframe");
   const frameHasInput = () =>
-    scrollNode.querySelector("iframe:hover") !== null ||
-    (doc.activeElement instanceof HTMLIFrameElement && scrollNode.contains(doc.activeElement));
+    frames.length > 0 &&
+    (scrollNode.querySelector("iframe:hover") !== null ||
+      (doc.activeElement instanceof HTMLIFrameElement && scrollNode.contains(doc.activeElement)));
   const handleScroll = () => {
     if (
       scrolledUp({

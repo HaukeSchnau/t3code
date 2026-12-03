@@ -151,6 +151,7 @@ vi.mock("../state/entities", () => ({
       .filter((thread) => thread.environmentId === environmentId)
       .map((thread) => ({ environmentId, threadId: thread.id })),
   readProject: () => ({ workspaceRoot: "/project" }),
+  readProjects: () => [],
   readDelegatedUnderParent: () => new Set(),
 }));
 vi.mock("../components/Sidebar.logic", () => ({
@@ -164,6 +165,9 @@ vi.mock("../composerDraftStore", () => ({
         state.localEffects.push(`clear-draft:${ref.threadId}`),
       clearProjectDraftThreadById: () => state.localEffects.push("clear-project-draft"),
     }),
+}));
+vi.mock("../components/ThreadSurfaceTab", () => ({
+  discardThreadSurfaces: () => state.localEffects.push("discard-surfaces"),
 }));
 vi.mock("../terminalUiStateStore", () => ({
   useTerminalUiStateStore: (select: (store: unknown) => unknown) =>
@@ -186,6 +190,10 @@ vi.mock("../lib/composerDraftUploads", () => ({
 }));
 vi.mock("../localApi", () => ({
   readLocalApi: () => ({ dialogs: { confirm: state.confirm } }),
+}));
+vi.mock("../lib/workspaceFocus", () => ({
+  readWorkspaceFocusTarget: () => null,
+  requestWorkspaceFocus: () => {},
 }));
 vi.mock("../threadRoutes", () => ({
   resolveThreadRouteRef: () => null,
@@ -342,8 +350,8 @@ describe("thread action permissions", () => {
     state.confirm.mockResolvedValue(false);
     await useThreadActions().confirmAndDeleteThread(target, "Archived release notes");
     expect(state.confirm).toHaveBeenCalledWith(
-      expect.stringContaining('Delete thread "Archived release notes"?'),
-      { variant: "destructive" },
+      'This deletes "Archived release notes" and its chat history.',
+      expect.objectContaining({ variant: "destructive", title: "Delete thread?" }),
     );
     expect(state.requests).toEqual([]);
   });

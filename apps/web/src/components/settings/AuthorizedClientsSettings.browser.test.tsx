@@ -58,6 +58,7 @@ const renderHeader = (environmentId: EnvironmentId) =>
   render(
     <AuthorizedClientsHeaderAction
       environmentId={environmentId}
+      part="create"
       onPairingLinkCreated={() => {}}
       clientSessions={null}
       isRevokingOtherClients={false}
@@ -74,7 +75,9 @@ describe("AuthorizedClientsHeaderAction", () => {
     await using screen = await renderHeader(serviceId);
 
     await expect.element(screen.getByRole("group", { name: denial })).toBeVisible();
-    await expect.element(screen.getByRole("button", { name: "Create link" })).toBeDisabled();
+    await expect
+      .element(screen.getByRole("button", { name: "Create pairing link" }))
+      .toBeDisabled();
   });
 
   it("creates the link when Enter is pressed in the client label field", async () => {
@@ -84,6 +87,7 @@ describe("AuthorizedClientsHeaderAction", () => {
     await using screen = await render(
       <AuthorizedClientsHeaderAction
         environmentId={localId}
+        part="create"
         onPairingLinkCreated={() => {}}
         clientSessions={null}
         isRevokingOtherClients={false}
@@ -91,7 +95,7 @@ describe("AuthorizedClientsHeaderAction", () => {
         delegatableScopes={[...AuthStandardClientScopes]}
       />,
     );
-    await screen.getByRole("button", { name: "Create link" }).click();
+    await screen.getByRole("button", { name: "Create pairing link" }).click();
     const label = screen.getByPlaceholder("e.g. Living room iPad");
     await expect.element(label).toHaveFocus();
     await userEvent.keyboard("iPad{Enter}");
@@ -100,5 +104,37 @@ describe("AuthorizedClientsHeaderAction", () => {
     expect(state.createPairingCredential).toHaveBeenCalledWith(
       expect.objectContaining({ input: expect.objectContaining({ label: "iPad" }) }),
     );
+  });
+
+  it("shows active preset state and collapses granular scopes under Customize permissions", async () => {
+    setup([]);
+    await using screen = await render(
+      <AuthorizedClientsHeaderAction
+        environmentId={localId}
+        part="create"
+        onPairingLinkCreated={() => {}}
+        clientSessions={null}
+        isRevokingOtherClients={false}
+        onRevokeOtherClients={() => {}}
+        delegatableScopes={[...AuthStandardClientScopes]}
+      />,
+    );
+    await screen.getByRole("button", { name: "Create pairing link" }).click();
+
+    const standardToggle = screen.getByRole("button", { name: "Standard" });
+    const readOnlyToggle = screen.getByRole("button", { name: "Read only" });
+    await expect.element(standardToggle).toHaveAttribute("aria-pressed", "true");
+    await expect.element(readOnlyToggle).toHaveAttribute("aria-pressed", "false");
+
+    const customizeTrigger = screen.getByRole("button", { name: /Customize permissions/ });
+    await expect.element(customizeTrigger).toHaveAttribute("aria-expanded", "false");
+
+    await readOnlyToggle.click();
+    await expect.element(readOnlyToggle).toHaveAttribute("aria-pressed", "true");
+    await expect.element(standardToggle).toHaveAttribute("aria-pressed", "false");
+
+    await customizeTrigger.click();
+    await expect.element(customizeTrigger).toHaveAttribute("aria-expanded", "true");
+    await expect.element(screen.getByText("View environment")).toBeVisible();
   });
 });

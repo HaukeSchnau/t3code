@@ -252,10 +252,11 @@ describe("EnvironmentProviderSettings routing", () => {
   it("does not substitute another account when the requested instance was removed", async () => {
     await setup();
     await setProviders([provider()]);
-    await using _screen = await render(panel({ targetInstanceId: customId }));
-    await expect
-      .element(page.getByText("This provider instance is no longer available on this device."))
-      .toBeVisible();
+    await using screen = await render(panel({ targetInstanceId: customId }));
+    await expect.element(page.getByRole("heading", { name: "Provider unavailable" })).toBeVisible();
+    expect(screen.container.textContent).toContain(
+      "This provider instance is no longer available on this device.",
+    );
     expect(state.updateSettings).not.toHaveBeenCalled();
   });
 
@@ -271,7 +272,7 @@ describe("EnvironmentProviderSettings routing", () => {
         },
       },
     };
-    await using _screen = await render(panel());
+    await using _screen = await render(panel({ targetInstanceId: customId }));
     await userEvent.click(page.getByRole("switch", { name: "Enable Work" }).first());
 
     expect(state.mutateProviderInstance).toHaveBeenCalledWith(
@@ -474,5 +475,41 @@ describe("EnvironmentProviderSettings instance removal", () => {
         () => appAtomRegistry.get(providerManualRefreshStampAtom(environmentId))?.serverCheckedAt,
       )
       .toBe(concurrentCheckedAt);
+  });
+});
+
+describe("EnvironmentProviderSettings provider list", () => {
+  it("selects from status text while keeping the enable switch independent", async () => {
+    await setup();
+    state.settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: {
+        [ProviderInstanceId.make("claudeAgent")]: {
+          driver: ProviderDriverKind.make("claudeAgent"),
+          enabled: true,
+        },
+      },
+    };
+    await setProviders([
+      {
+        ...provider(),
+        instanceId: ProviderInstanceId.make("claudeAgent"),
+        driver: ProviderDriverKind.make("claudeAgent"),
+        auth: { status: "authenticated", label: "Claude account" },
+      },
+    ]);
+    await using _screen = await render(panel());
+    const select = page.getByRole("button", { name: "Configure Claude" });
+    const row = page.elementLocator(select.element().closest('[data-slot="provider-card"]')!);
+    await expect.element(select).not.toHaveAttribute("aria-current");
+
+    await userEvent.click(row.getByText("Authenticated", { exact: true }));
+    await expect.element(select).toHaveAttribute("aria-current", "true");
+    expect(state.mutateProviderInstance).not.toHaveBeenCalled();
+
+    await userEvent.click(page.getByRole("button", { name: "Configure Codex" }));
+    await userEvent.click(row.getByRole("switch", { name: "Enable Claude" }));
+    await expect.element(select).not.toHaveAttribute("aria-current");
+    expect(state.mutateProviderInstance).toHaveBeenCalledTimes(1);
   });
 });

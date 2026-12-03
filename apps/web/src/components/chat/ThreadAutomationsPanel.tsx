@@ -1,16 +1,15 @@
 import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { ThreadDetailsControl } from "./ThreadDetailsControl";
+import { ThreadDetailsControl, ThreadDetailsMoreButton } from "./ThreadDetailsControl";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages, Var } from "gt-react";
-import type { MessageResolver } from "~/i18n/messages";
+import { m as resolveMessage } from "~/i18n/messages";
 import {
   AlarmClockIcon,
   CalendarClockIcon,
   CircleDashedIcon,
   EyeIcon,
   MoonIcon,
-  PencilIcon,
   PlayIcon,
   Settings2Icon,
   TerminalIcon,
@@ -22,70 +21,55 @@ import {
   type ScheduledTask,
   type ThreadId,
 } from "@t3tools/contracts";
-import type { TimestampFormat } from "@t3tools/contracts/settings";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 
+import { Switch } from "../ui/switch";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import { useClientSettings } from "../../hooks/useSettings";
-import { cn } from "../../lib/utils";
 import { ScheduledRelativeLabel } from "../settings/ScheduledRelativeLabel";
 import { scheduleLabel } from "../settings/scheduledTasksSettings.logic";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
-
-import { readEnvironmentScope } from "../../state/session";
-import { Switch } from "../ui/switch";
-import { stackedThreadToast, toastManager } from "../ui/toast";
-import {
-  THREAD_DETAILS_PANEL_ICON_CLASS,
-  THREAD_DETAILS_PANEL_ROW_CONTENT_CLASS,
-} from "./threadDetailsPanelStyles";
-import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { presentPendingBackgroundWork } from "@t3tools/client-runtime/state/thread-execution";
 import { useQuietThreadShell } from "../../state/entities";
 import { nothingWakesThread } from "./threadWakes.logic";
 
-const STATUS_DOT_CLASS: Record<ScheduledTask["lastRunStatus"], string> = {
-  never: "bg-muted-foreground/40",
-  running: "bg-sky-500",
-  succeeded: "bg-emerald-500",
-  failed: "bg-destructive",
-};
+import { readEnvironmentScope } from "../../state/session";
+import { stackedThreadToast, toastManager } from "../ui/toast";
+import { THREAD_DETAILS_PANEL_SPLIT_GROUP_CLASS } from "./threadDetailsPanelStyles";
+import { StatusDot, type StatusDotTone } from "../ui/status-dot";
 
-function taskScheduleLine(
-  task: ScheduledTask,
-  timestampFormat: TimestampFormat,
-  timeZone: string | undefined,
-  resolve: MessageResolver,
-) {
-  return (
-    <>
-      {scheduleLabel(task.schedule, timestampFormat, timeZone, task.nextRunAt, resolve)}
-      {task.blockedByPolicy !== undefined ? (
-        ` · ${task.blockedByPolicy}`
-      ) : task.enabled && task.nextRunAt !== null ? (
-        <>
-          {" · "}
-          <T>
-            next <ScheduledRelativeLabel value={task.nextRunAt} />
-          </T>
-        </>
-      ) : task.enabled ? (
-        ""
-      ) : (
-        <>
-          {" · "}
-          <T context="automation state">paused</T>
-        </>
-      )}
-    </>
+function reportFailure(title: string, error: unknown) {
+  toastManager.add(
+    stackedThreadToast({
+      type: "error",
+      title,
+      description: thrownErrorMessage(error, resolveMessage) ?? String(error),
+    }),
   );
 }
+
+const STATUS_DOT_TONE: Record<ScheduledTask["lastRunStatus"], StatusDotTone> = {
+  never: "neutral",
+  running: "info",
+  succeeded: "success",
+  failed: "danger",
+};
+
+const taskRank = (task: ScheduledTask) =>
+  task.lastRunStatus === "running" ? 0 : !task.enabled ? 3 : task.nextRunAt === null ? 2 : 1;
+
+const AUTOMATIONS_INITIAL_COUNT = 4;
+
+// Running first, then the next to fire, then paused, so capped lists show what acts next.
+const byNextToAct = (left: ScheduledTask, right: ScheduledTask) =>
+  taskRank(left) - taskRank(right) ||
+  (taskRank(left) === 1 ? left.nextRunAt!.localeCompare(right.nextRunAt!) : 0);
 
 export function ThreadAutomationsPanel(props: {
   readonly environmentId: EnvironmentId;
@@ -109,34 +93,39 @@ export function ThreadAutomationsPanel(props: {
   const gt = useGT();
   const m = useMessages();
   const [busyTaskId, setBusyTaskId] = useState<string | null>(null);
+  const [expandedThread, setExpandedThread] = useState<string | null>(null);
+  const threadKey = `${props.environmentId}:${props.threadId}`;
+  const expanded = expandedThread === threadKey;
 
   const shell = useQuietThreadShell(scopeThreadRef(props.environmentId, props.threadId));
 
-  const boundTasks = (tasksQuery.data?.tasks ?? []).filter(
-    (task) => task.threadId === props.threadId,
-  );
+  const boundTasks = (tasksQuery.data?.tasks ?? [])
+    .filter((task) => task.threadId === props.threadId)
+    .toSorted(byNextToAct);
   const waits = presentPendingBackgroundWork(shell?.pendingBackgroundTasks ?? [], m)?.items ?? [];
   const checkInAt = shell?.waitCheckInAt ?? null;
   // Before the tasks load, a bound automation may still come.
   const nothingWakes = tasksQuery.isSuccess && nothingWakesThread(shell, boundTasks);
+  const wakeCount =
+    waits.length + (checkInAt === null ? 0 : 1) + boundTasks.filter((task) => task.enabled).length;
 
   if (
-    tasksQuery.error === null &&
     waits.length + boundTasks.length === 0 &&
     checkInAt === null &&
-    !nothingWakes
+    !nothingWakes &&
+    tasksQuery.error === null
   )
     return null;
 
-  const reportFailure = (title: string, error: unknown) => {
-    toastManager.add(
-      stackedThreadToast({
-        type: "error",
-        title,
-        description: thrownErrorMessage(error, m) ?? String(error),
-      }),
-    );
-  };
+  const visibleTasks = expanded ? boundTasks : boundTasks.slice(0, AUTOMATIONS_INITIAL_COUNT);
+  const hiddenCount = boundTasks.length - visibleTasks.length;
+
+  const nextRun = [
+    ...boundTasks
+      .filter((task) => task.enabled && task.nextRunAt !== null)
+      .map((task) => task.nextRunAt!),
+    ...(checkInAt === null ? [] : [checkInAt]),
+  ].sort()[0];
 
   const toggleEnabled = async (task: ScheduledTask, enabled: boolean) => {
     if (
@@ -174,168 +163,122 @@ export function ThreadAutomationsPanel(props: {
 
   return (
     <ThreadDetailsSection
-      headingId="thread-details-automations-heading"
       title={gt`Wakes this thread`}
-      data-thread-automations-panel
-      actions={
-        <SharedTooltipTrigger
-          render={
-            <ThreadDetailsControl
-              size="icon-xs"
-              variant="ghost"
-              part="icon"
-              aria-label={gt`Manage scheduled tasks`}
-              onClick={() =>
-                void navigate({
-                  to: "/settings/scheduled-tasks",
-                  search: { environmentId: props.environmentId },
-                })
-              }
-            >
-              <Settings2Icon className="size-3.5" />
-            </ThreadDetailsControl>
-          }
-          label={
-            <>
-              <T>Manage scheduled tasks</T>
-            </>
-          }
-        />
+      summary={
+        wakeCount ? (
+          nextRun ? (
+            <T>
+              <Var>{wakeCount}</Var>, next <ScheduledRelativeLabel value={nextRun} />
+            </T>
+          ) : (
+            wakeCount
+          )
+        ) : undefined
       }
+      action={
+        <ThreadDetailsControl
+          part="icon"
+          aria-label={gt`Manage scheduled tasks`}
+          onClick={() =>
+            void navigate({
+              to: "/settings/scheduled-tasks",
+              search: { environmentId: props.environmentId },
+            })
+          }
+        >
+          <Settings2Icon />
+        </ThreadDetailsControl>
+      }
+      data-thread-automations-panel
     >
-      <ul className="m-0 max-h-[13.5rem] list-none overflow-y-auto p-0">
+      <div className="flex flex-col">
         {waits.map((wait) => (
-          <li
-            key={wait.taskId}
-            className={cn(
-              "flex items-center rounded-lg py-1.5",
-              THREAD_DETAILS_PANEL_ROW_CONTENT_CLASS,
-            )}
-          >
-            {wait.kind === "subagent" ? (
-              <CircleDashedIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} />
-            ) : wait.kind === "monitor" ? (
-              <EyeIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} />
-            ) : (
-              <TerminalIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} />
-            )}
-            <div className="min-w-0 flex-1">
-              <span className="block truncate text-sm font-medium text-foreground/80">
-                {wait.label}
-              </span>
-              <p className="truncate text-2xs text-muted-foreground">
+          <div key={wait.taskId} className="flex min-h-9 items-center gap-2 px-2 py-1">
+            <span className="shrink-0 text-muted-foreground [&_svg]:size-4">
+              {wait.kind === "subagent" ? (
+                <CircleDashedIcon />
+              ) : wait.kind === "monitor" ? (
+                <EyeIcon />
+              ) : (
+                <TerminalIcon />
+              )}
+            </span>
+            <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <span className="truncate text-label leading-4">{wait.label}</span>
+              <span className="truncate text-caption leading-4 text-muted-foreground">
                 {wait.kind === "monitor"
                   ? gt`Wakes the agent on an update or at its deadline`
                   : gt`Wakes the agent when it finishes`}
-              </p>
-            </div>
-          </li>
+              </span>
+            </span>
+          </div>
         ))}
         {checkInAt === null ? null : (
-          <li
-            className={cn(
-              "flex items-center rounded-lg py-1.5",
-              THREAD_DETAILS_PANEL_ROW_CONTENT_CLASS,
-            )}
-          >
-            <AlarmClockIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} />
-            <div className="min-w-0 flex-1">
-              <span className="block truncate text-sm font-medium text-foreground/80">
+          <div className="flex min-h-9 items-center gap-2 px-2 py-1">
+            <AlarmClockIcon className="size-4 shrink-0 text-muted-foreground" />
+            <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <span className="truncate text-label leading-4">
                 <T>T3 check-in</T>
               </span>
-              <p className="truncate text-2xs text-muted-foreground">
+              <span className="truncate text-caption leading-4 text-muted-foreground">
                 <T>
                   If the thread stays quiet, <ScheduledRelativeLabel value={checkInAt} />
                 </T>
-              </p>
-            </div>
-          </li>
-        )}
-        {boundTasks.map((task) => (
-          <li
-            key={task.id}
-            className={cn(
-              "group flex items-center rounded-lg py-1.5",
-              THREAD_DETAILS_PANEL_ROW_CONTENT_CLASS,
-            )}
-          >
-            <span className="relative inline-flex size-4 shrink-0 items-center justify-center">
-              <CalendarClockIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} />
-              <span
-                className={cn(
-                  "absolute -right-1 -top-1 size-1.5 rounded-full",
-                  STATUS_DOT_CLASS[task.lastRunStatus],
-                )}
-                aria-hidden
-              />
-            </span>
-            <SharedTooltipTrigger
-              render={<div className="min-w-0 flex-1" />}
-              label={
-                <>
-                  <p className="font-medium">{task.title}</p>
-                  <p className="text-muted-foreground">
-                    {taskScheduleLine(task, timestampFormat, tasksQuery.data?.timeZone, m)}
-                  </p>
-                </>
-              }
-              side="left"
-            >
-              <span className="block truncate text-sm font-medium text-foreground/80">
-                {task.title}
               </span>
-              <p className="truncate text-2xs text-muted-foreground">
-                {taskScheduleLine(task, timestampFormat, tasksQuery.data?.timeZone, m)}
-              </p>
-            </SharedTooltipTrigger>
-            <SharedTooltipTrigger
-              render={
-                <ThreadDetailsControl
-                  size="icon-xs"
-                  variant="ghost"
-                  part="icon"
-                  aria-label={gt`Edit ${{ title: task.title }}`}
-                  onClick={() =>
-                    void navigate({
-                      to: "/settings/scheduled-tasks",
-                      search: { environmentId: props.environmentId, taskId: task.id },
-                    })
-                  }
-                >
-                  <PencilIcon className="size-3.5" />
-                </ThreadDetailsControl>
+            </span>
+          </div>
+        )}
+        {visibleTasks.map((task) => (
+          <div key={task.id} className={`${THREAD_DETAILS_PANEL_SPLIT_GROUP_CLASS} min-h-9`}>
+            <ThreadDetailsControl
+              className="min-w-0 flex-1"
+              multiline
+              aria-label={gt`Edit ${{ title: task.title }}`}
+              onClick={() =>
+                void navigate({
+                  to: "/settings/scheduled-tasks",
+                  search: { environmentId: props.environmentId, taskId: task.id },
+                })
               }
-              label={
-                <>
-                  <T>Edit automation</T>
-                </>
-              }
-            />
-            {/* Webhook tasks need a request from their URL. */}
-            {task.schedule.type === "webhook" ? null : (
-              <SharedTooltipTrigger
-                render={
-                  <ThreadDetailsControl
-                    size="icon-xs"
-                    variant="ghost"
-                    part="icon"
-                    aria-label={gt`Run ${{ title: task.title }} now`}
-                    disabled={
-                      !canOperate || busyTaskId !== null || task.lastRunStatus === "running"
-                    }
-                    onClick={() => void runNow(task)}
-                  >
-                    <PlayIcon className="size-3.5" />
-                  </ThreadDetailsControl>
-                }
-                label={
-                  <>
-                    <T>Run now</T>
-                  </>
-                }
-              />
-            )}
+            >
+              <span className="relative shrink-0">
+                <CalendarClockIcon className="size-4 text-muted-foreground" />
+                {task.enabled ? (
+                  <span className="absolute -right-0.5 -top-0.5">
+                    <StatusDot tone={STATUS_DOT_TONE[task.lastRunStatus]} />
+                  </span>
+                ) : null}
+              </span>
+              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <span className="truncate text-label leading-4">{task.title}</span>
+                <span className="truncate text-caption leading-4 text-muted-foreground">
+                  {task.blockedByPolicy ??
+                    (!task.enabled
+                      ? gt({ context: "automation state" })`Paused`
+                      : task.lastRunStatus === "running"
+                        ? gt({ context: "automation state" })`Running`
+                        : scheduleLabel(
+                            task.schedule,
+                            timestampFormat,
+                            tasksQuery.data?.timeZone,
+                            task.nextRunAt,
+                            m,
+                          ))}
+                </span>
+              </span>
+            </ThreadDetailsControl>
+            {task.schedule.type !== "webhook" ? (
+              <ThreadDetailsControl
+                part="icon"
+                aria-label={gt`Run ${{ title: task.title }} now`}
+                disabled={!canOperate || busyTaskId !== null || task.lastRunStatus === "running"}
+                onClick={() => void runNow(task)}
+              >
+                <PlayIcon />
+              </ThreadDetailsControl>
+            ) : null}
             <Switch
+              size="sm"
               checked={task.enabled}
               disabled={!canOperate || busyTaskId !== null}
               aria-label={
@@ -345,18 +288,24 @@ export function ThreadAutomationsPanel(props: {
               }
               onCheckedChange={(enabled) => void toggleEnabled(task, enabled)}
             />
-          </li>
+          </div>
         ))}
-      </ul>
+        {boundTasks.length > AUTOMATIONS_INITIAL_COUNT ? (
+          <ThreadDetailsMoreButton
+            expanded={expanded}
+            remaining={hiddenCount}
+            onToggle={() => setExpandedThread(expanded ? null : threadKey)}
+          />
+        ) : null}
+      </div>
       {nothingWakes ? (
-        <p className="flex items-center gap-2 px-2.5 py-1.5 text-2xs text-muted-foreground">
-          <MoonIcon className="size-3.5 shrink-0" />
+        <p className="flex items-center gap-2 px-2 py-1.5 text-caption text-muted-foreground">
+          <MoonIcon className="size-4 shrink-0" />
           <T>Nothing will wake this thread. It stays idle until you write in it.</T>
         </p>
       ) : null}
-      {/* Kept last: the details card treats a section whose last child is empty as empty. */}
       {tasksQuery.error !== null ? (
-        <p className="px-2.5 py-1.5 text-2xs text-destructive">
+        <p className="px-2 py-1 text-caption text-error-foreground">
           <T>
             Could not load automations: <Var>{tasksQuery.error}</Var>
           </T>

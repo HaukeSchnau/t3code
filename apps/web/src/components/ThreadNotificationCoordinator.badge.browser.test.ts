@@ -1,4 +1,5 @@
 import type { AnyRouter } from "@tanstack/react-router";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   type EnvironmentThreadShell,
   presentThreadShell,
@@ -95,6 +96,8 @@ vi.mock(import("../threadNotifications"), async (original) => ({
   setNotificationBadge: state.badge,
 }));
 
+import { createLayoutState, findLayoutTab } from "../layout/layoutModel";
+import { useLayoutStore } from "../layout/layoutStore";
 import { startThreadNotifications } from "./ThreadNotificationCoordinator";
 
 let registry: AtomRegistry.AtomRegistry;
@@ -689,4 +692,50 @@ it("opening a thread or removing its environment closes only its in-app toasts, 
   state.inApp = false;
   app.changeSettings();
   expect(state.closeToast.mock.calls.slice(3)).toEqual([["one-other"]]);
+});
+
+it("suppresses approval toasts for an on-screen sibling pane, but shows them when scrolled offscreen", async () => {
+  await using app = setup();
+  const previousLayout = useLayoutStore.getState().layout;
+  const previousScrolledOff = useLayoutStore.getState().scrolledOffTabIds;
+  using _restoreLayout = {
+    [Symbol.dispose]: () =>
+      useLayoutStore.setState({
+        layout: previousLayout,
+        scrolledOffTabIds: previousScrolledOff,
+      }),
+  };
+
+  state.inApp = true;
+  focused = true;
+  const envOne = EnvironmentId.make("one");
+  const chatA = {
+    kind: "chat" as const,
+    target: { kind: "server" as const, threadRef: scopeThreadRef(envOne, ThreadId.make("chat-a")) },
+  };
+  const chatB = {
+    kind: "chat" as const,
+    target: { kind: "server" as const, threadRef: scopeThreadRef(envOne, ThreadId.make("chat-b")) },
+  };
+  useLayoutStore.setState({ layout: createLayoutState(), scrolledOffTabIds: new Set() });
+  useLayoutStore.getState().openTab(chatA, { placement: "active-pane", position: "end" });
+  useLayoutStore.getState().openTab(chatB, { placement: "new-column", position: "end" });
+  const chatATab = findLayoutTab(useLayoutStore.getState().layout, (tab) => tab.content === chatA)!;
+  const chatBTab = findLayoutTab(useLayoutStore.getState().layout, (tab) => tab.content === chatB)!;
+  useLayoutStore.getState().focusTab(chatATab.tab.id);
+  app.openThread("one", "chat-a");
+
+  state.shells.set("one", shell({ id: "chat-a" }, { id: "chat-b" }));
+  app.start();
+  const approval = (id: string, version: number) =>
+    subject(id, version, { kind: "approval", threadId: ThreadId.make("chat-b") });
+
+  // On-screen sibling pane suppresses the in-app approval toast.
+  await publish("one", approval("request:onscreen", 1));
+  expect(state.toast).not.toHaveBeenCalled();
+
+  // Once chat B scrolls offscreen, a new approval shows an in-app toast.
+  useLayoutStore.getState().setScrolledOffTabIds(new Set([chatBTab.tab.id]));
+  await publish("one", approval("request:offscreen", 2));
+  expect(state.toast.mock.calls.map(([toast]) => toast.title)).toContain("Approval needed");
 });

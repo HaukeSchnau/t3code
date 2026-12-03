@@ -3,6 +3,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./appIcons": {
+      "types": "./src/appIcons.ts",
+      "import": "./src/appIcons.ts"
+    },
     "./read-aloud": "./src/readAloud.ts",
     "./formatBytes": {
       "types": "./src/formatBytes.ts",
@@ -63,6 +67,10 @@
     "./mobileTheme": {
       "types": "./src/mobileTheme.ts",
       "import": "./src/mobileTheme.ts"
+    },
+    "./mobileSurfaceStyle": {
+      "types": "./src/mobileSurfaceStyle.ts",
+      "import": "./src/mobileSurfaceStyle.ts"
     },
     "./themePreview": {
       "types": "./src/themePreview.ts",
@@ -199,6 +207,14 @@
     "./toolOutput": {
       "types": "./src/toolOutput.ts",
       "import": "./src/toolOutput.ts"
+    },
+    "./assistantStreaming": {
+      "types": "./src/assistantStreaming.ts",
+      "import": "./src/assistantStreaming.ts"
+    },
+    "./wireProjection": {
+      "types": "./src/wireProjection.ts",
+      "import": "./src/wireProjection.ts"
     },
     "./appLinks": {
       "types": "./src/appLinks.ts",

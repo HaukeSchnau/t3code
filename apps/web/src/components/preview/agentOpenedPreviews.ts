@@ -75,7 +75,10 @@ export function followPreviewSessions(
   state: ThreadPreviewState,
   previous?: ThreadPreviewState,
 ): void {
-  if (readEnvironmentSupportsServerBrowser(threadRef.environmentId) && !state.listLoaded) return;
+  if (!state.listLoaded) {
+    const config = appAtomRegistry.get(environmentServerConfigsAtom).get(threadRef.environmentId);
+    if (!config || config.environment.capabilities.serverBrowser) return;
+  }
   const sessions = Object.values(state.sessions);
   // A closed popup returns to the tab that opened it, while that tab is still open.
   const openerTabIds = new Map<string, string>();
@@ -83,25 +86,26 @@ export function followPreviewSessions(
     if (closed.openerTabId && !state.sessions[closed.tabId] && state.sessions[closed.openerTabId])
       openerTabIds.set(closed.tabId, closed.openerTabId);
   }
-  const panelSurface = selectActiveRightPanelSurface(
-    useRightPanelStore.getState().byThreadKey,
-    threadRef,
-  );
+  const panel = useRightPanelStore.getState();
+  const panelSurface = selectActiveRightPanelSurface(panel.byThreadKey, threadRef);
   const panelTabId = panelSurface?.kind === "preview" ? panelSurface.resourceId : null;
-  useRightPanelStore.getState().reconcileBrowserSurfaces(
-    threadRef,
-    sessions.map((session) => session.tabId),
-    new Set(
-      sessions
-        .filter(
-          (session) =>
-            (session.runtime === "server" && session.reveal === false) ||
-            state.closingTabIds.has(session.tabId),
-        )
-        .map((session) => session.tabId),
-    ),
-    openerTabIds,
-  );
+  if ((panel.reopeningBrowserByThreadKey[scopedThreadKey(threadRef)] ?? 0) === 0) {
+    panel.reconcileBrowserSurfaces(
+      threadRef,
+      sessions.map((session) => session.tabId),
+      new Set(
+        sessions
+          .filter(
+            (session) =>
+              (session.runtime === "server" && session.reveal === false) ||
+              state.closingTabIds.has(session.tabId),
+          )
+          .map((session) => session.tabId),
+      ),
+      state.serverEpoch,
+      openerTabIds,
+    );
+  }
   const panelOpenerTabId = panelTabId ? openerTabIds.get(panelTabId) : undefined;
   if (panelOpenerTabId) setActivePreviewTab(threadRef, panelOpenerTabId);
   const miniPlayer = usePreviewMiniPlayerStore.getState();
@@ -148,6 +152,7 @@ function followThread(threadKey: string, threadRef: ScopedThreadRef): () => void
     if (
       before.sessions !== next.sessions ||
       before.listLoaded !== next.listLoaded ||
+      before.serverEpoch !== next.serverEpoch ||
       before.closingTabIds !== next.closingTabIds
     ) {
       followPreviewSessions(threadRef, next, before);
@@ -167,6 +172,29 @@ const sessionKey = (session: DeviceServiceState["sessions"][number]) =>
  * disconnect, so a device an agent opened during the gap still shows.
  */
 const deviceSessionBaselines = new Map<EnvironmentId, ReadonlySet<string>>();
+
+const userDeviceOpenKey = (
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  target: { readonly hostId: string; readonly deviceId: string },
+) => `${environmentId}\u0000${threadId}\u0000${target.hostId}\u0000${target.deviceId}`;
+
+/** Device opens the Device picker started; the picker reveals these itself, if still open. */
+const userDeviceOpens = new Map<string, number>();
+
+export function trackUserDeviceOpen(
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  target: { readonly hostId: string; readonly deviceId: string },
+): () => void {
+  const key = userDeviceOpenKey(environmentId, threadId, target);
+  userDeviceOpens.set(key, (userDeviceOpens.get(key) ?? 0) + 1);
+  return () => {
+    const count = (userDeviceOpens.get(key) ?? 1) - 1;
+    if (count > 0) userDeviceOpens.set(key, count);
+    else userDeviceOpens.delete(key);
+  };
+}
 
 function hasLiveSession(
   state: DeviceServiceState,
@@ -216,6 +244,10 @@ export function applyDeviceSnapshot(
     if (previous.has(sessionKey(session))) continue;
     const device = deviceFor(session);
     if (!device) continue;
+    // A booted AVD or Expo simulator gets a new id; `openedAs` keeps the one the picker asked for.
+    const requested = { hostId: session.hostId, deviceId: session.openedAs ?? session.deviceId };
+    if (userDeviceOpens.has(userDeviceOpenKey(environmentId, session.threadId, requested)))
+      continue;
     const threadRef = scopeThreadRef(environmentId, session.threadId);
     const target = {
       hostId: session.hostId,
@@ -309,6 +341,7 @@ export function floatPanelSurfaceOnClose(
 
 export function resetDeviceSessionBaselinesForTests(): void {
   deviceSessionBaselines.clear();
+  userDeviceOpens.clear();
 }
 
 export function shouldWatchEnvironmentDevices(
@@ -445,6 +478,21 @@ export function startAgentOpenedPreviews(): () => void {
       if (!followed.has(threadKey)) followed.set(threadKey, followThread(threadKey, threadRef));
     }
   };
+  const stopReopening = useRightPanelStore.subscribe((next, previous) => {
+    if (next.reopeningBrowserByThreadKey === previous.reopeningBrowserByThreadKey) return;
+    for (const [key, count] of Object.entries(previous.reopeningBrowserByThreadKey)) {
+      if (count > 0 && !next.reopeningBrowserByThreadKey[key]) {
+        const ref = appAtomRegistry.get(previewThreadRefsAtom).get(key);
+        if (ref) followPreviewSessions(ref, appAtomRegistry.get(previewStateAtom(key)));
+      }
+    }
+  });
+  const stopConfigs = appAtomRegistry.subscribe(environmentServerConfigsAtom, () => {
+    for (const [key, ref] of appAtomRegistry.get(previewThreadRefsAtom)) {
+      const state = appAtomRegistry.get(previewStateAtom(key));
+      if (!state.listLoaded) followPreviewSessions(ref, state);
+    }
+  });
   const stopIndex = appAtomRegistry.subscribe(previewThreadRefsAtom, followNewThreads, {
     immediate: true,
   });
@@ -456,6 +504,8 @@ export function startAgentOpenedPreviews(): () => void {
   });
   return () => {
     stopIndex();
+    stopReopening();
+    stopConfigs();
     stopDeviceWatches();
     for (const stop of followed.values()) stop();
   };
