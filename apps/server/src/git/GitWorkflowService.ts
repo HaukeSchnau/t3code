@@ -117,6 +117,11 @@ export class GitWorkflowService extends Context.Service<
       { readonly commitSha: string; readonly remoteRefName: string },
       GitCommandError
     >;
+    /** Fetches one commit by id from the primary remote, for a base this repository lacks. */
+    readonly fetchCommit: (input: {
+      readonly cwd: string;
+      readonly commitSha: string;
+    }) => Effect.Effect<void, GitCommandError>;
     readonly resolveWorktreeBaseRemote: GitVcsDriver.GitVcsDriver["Service"]["resolveWorktreeBaseRemote"];
     readonly fetchWorktreeBaseCommit: (input: {
       readonly cwd: string;
@@ -519,6 +524,12 @@ export const make = Effect.gen(function* () {
         );
       },
     ),
+    fetchCommit: Effect.fn("GitWorkflowService.fetchCommit")(function (input) {
+      return ensureGitCommand("GitWorkflowService.fetchCommit", input.cwd).pipe(
+        Effect.andThen(git.fetchRefCommit({ cwd: input.cwd, ref: input.commitSha })),
+        Effect.asVoid,
+      );
+    }),
     resolveWorktreeBaseRemote: Effect.fn("GitWorkflowService.resolveWorktreeBaseRemote")(
       function (input) {
         return ensureGitCommand("GitWorkflowService.resolveWorktreeBaseRemote", input.cwd).pipe(

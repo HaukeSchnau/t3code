@@ -94,6 +94,8 @@ export class RemoteDelegation extends Context.Service<
         readonly target: NonNullable<OrchestratorMcpDelegateTaskInput["target"]> & {
           readonly environmentId: EnvironmentId;
         };
+        /** A `worktree` task's commit, which the thread there checks out from the remote. */
+        readonly worktreeBase?: string;
       },
     ) => Effect.Effect<{ readonly taskId: NodeId }, OrchestratorMcpFailure>;
     /**
@@ -288,13 +290,11 @@ const make = Effect.gen(function* () {
       }
       const parentNodeId = parentRun.rootNodeId;
       const { target } = input;
-      // A worktree there would branch from a commit this checkout has and the
-      // other may not, so a remote task runs in that project's checkout.
-      if (input.isolation === "worktree") {
+      // A worktree there branches from a commit the caller found on the project's remote.
+      if (input.isolation === "worktree" && input.worktreeBase === undefined) {
         return yield* new OrchestratorMcpFailure({
           code: "invalid_request",
-          message:
-            'A task in a linked environment runs in that project\'s checkout; isolation "worktree" is not supported there. Omit isolation, or use t3_thread_launch with environmentId and a worktree workspaceStrategy.',
+          message: 'isolation "worktree" there needs a commit on the project\'s remote.',
         });
       }
       // The provider and model inherit as they do for a task here. Another
@@ -355,6 +355,15 @@ const make = Effect.gen(function* () {
           ...(runtimeMode === undefined ? {} : { runtimeMode }),
           ...(interactionMode === undefined ? {} : { interactionMode }),
           message: task,
+          ...(input.worktreeBase === undefined
+            ? {}
+            : {
+                workspaceStrategy: {
+                  type: "worktree",
+                  baseRef: input.worktreeBase,
+                  startFromOrigin: true,
+                },
+              }),
           clientRequestId: `delegate:${scope.thread.threadId}:${key}`,
           // The thread there shows it is this thread's subagent, with a way back.
           delegatedFrom: {

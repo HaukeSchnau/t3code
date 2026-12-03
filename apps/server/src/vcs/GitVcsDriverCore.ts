@@ -6399,6 +6399,19 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     return yield* resolveCommit({ cwd: input.cwd, revision: "FETCH_HEAD" });
   });
 
+  const primaryRemoteHasCommit: GitVcsDriver.GitVcsDriver["Service"]["primaryRemoteHasCommit"] =
+    Effect.fn("GitVcsDriver.primaryRemoteHasCommit")(function* (input) {
+      const remoteName = yield* resolvePrimaryRemoteName(input.cwd);
+      const holding = yield* runGitStdout("GitVcsDriver.primaryRemoteHasCommit", input.cwd, [
+        "for-each-ref",
+        "--count=1",
+        "--format=%(refname)",
+        `--contains=${input.commitSha}`,
+        `refs/remotes/${remoteName}/`,
+      ]);
+      return holding.trim().length > 0;
+    });
+
   const refreshCheckedOutBranch: GitVcsDriver.GitVcsDriver["Service"]["refreshCheckedOutBranch"] =
     Effect.fn("refreshCheckedOutBranch")(function* (input) {
       const { commitSha: headCommit } = yield* resolveCommit({ cwd: input.cwd, revision: "HEAD" });
@@ -6585,10 +6598,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         branchName: input.refName,
       };
       // `<remote>/HEAD` is the remote's default-branch pointer, not a branch it can serve, and
-      // a revision expression such as `HEAD~1`, `@{-1}` or `:/text` is no branch name at all.
+      // a revision expression such as `HEAD~1`, `@{-1}` or `:/text` or a commit id is no branch.
       return remoteNames.includes(remoteName) &&
         branchName !== "HEAD" &&
         !branchName.startsWith("-") &&
+        !GitVcsDriver.isFullCommitId(branchName) &&
         !/[\x00-\x20\x7f~^:?*[\\]|\.\.|@\{/.test(branchName)
         ? { remoteName, branchName }
         : null;
@@ -7166,6 +7180,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       return yield* withListRefsInvalidation(input.cwd, fetchRefIntoBranch(input));
     }),
     fetchRefCommit,
+    primaryRemoteHasCommit,
     resolveCommit,
     refreshCheckedOutBranch: Effect.fnUntraced(function* (input) {
       return yield* withListRefsInvalidation(input.cwd, refreshCheckedOutBranch(input));

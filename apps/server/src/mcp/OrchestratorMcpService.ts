@@ -14,6 +14,7 @@ import {
   type OrchestrationV2ThreadShell,
   type OrchestrationV2ThreadLaunchWorkspaceStrategy,
   type OrchestrationV2TurnItem,
+  type ThreadPlacement,
   OrchestratorMcpFailure,
   type OrchestratorMcpCapabilitiesInput,
   type OrchestratorMcpCapabilitiesResult,
@@ -23,6 +24,7 @@ import {
   type OrchestratorMcpCreatedThread,
   type OrchestratorMcpDelegateTaskInput,
   PLACEMENT_AUTO_ENVIRONMENT,
+  PLACEMENT_HERE_ENVIRONMENT,
   PlacementError,
   type OrchestratorMcpDelegateTaskResult,
   type OrchestratorMcpDeleteScheduledTaskInput,
@@ -1365,6 +1367,21 @@ function timelineItemsWithinBudget(
     : { items, start: 0 };
 }
 
+/** A delegated task's input once placement chose its environment. */
+interface PlacedDelegation {
+  readonly input: OrchestratorMcpDelegateTaskInput;
+  /** Where placement started the task and why, for its result. */
+  readonly placement?: NonNullable<OrchestratorMcpDelegateTaskResult["placement"]>;
+  /** The commit a `worktree` task checks out on the peer. */
+  readonly worktreeBase?: string;
+}
+
+const delegationPlacement = (placement: ThreadPlacement) => ({
+  environmentId: placement.environmentId,
+  label: placement.label,
+  reason: placement.reason,
+});
+
 const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
@@ -1473,24 +1490,71 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * `target.environmentId: "auto"` becomes the environment placement picks, with its project
-   * there. A task that must stay here (a worktree of this checkout) stays.
+   * The commit a `worktree` task starts from: the parent checkout's HEAD. Launch preparation
+   * creates a worktree here from the project root, which must have the commit too.
+   */
+  const parentCommit = Effect.fn("OrchestratorMcpService.parentCommit")(function* (
+    thread: Pick<OrchestrationV2ThreadProjection["thread"], "projectId" | "worktreePath">,
+  ) {
+    const project = yield* requireProject(thread.projectId);
+    const unresolved = () =>
+      failure("invalid_request", "Unable to resolve the parent checkout commit.");
+    const base = yield* gitDriver
+      .resolveCommit({ cwd: thread.worktreePath ?? project.workspaceRoot, revision: "HEAD" })
+      .pipe(Effect.mapError(unresolved));
+    // A parent checkout in another repository (such as a Git folder inside Scratch) would hand
+    // the worktree a commit the project root cannot find.
+    if (thread.worktreePath !== null) {
+      yield* gitDriver
+        .resolveCommit({ cwd: project.workspaceRoot, revision: base.commitSha })
+        .pipe(Effect.mapError(unresolved));
+    }
+    return { commitSha: base.commitSha, projectRoot: project.workspaceRoot };
+  });
+
+  /** The command a delegation to a linked environment records, so a retry finds it. */
+  const remoteDelegateCommandId = (scope: McpInvocationScope, clientRequestId: string) =>
+    CommandId.make(
+      `command:mcp:${encodeURIComponent(scope.requestNamespace)}:remote-delegate:${encodeURIComponent(clientRequestId)}`,
+    );
+
+  /** Whether another machine can fetch the commit: a branch of the project's remote holds it. */
+  const commitIsPublished = (base: { readonly commitSha: string; readonly projectRoot: string }) =>
+    gitDriver
+      .primaryRemoteHasCommit({ cwd: base.projectRoot, commitSha: base.commitSha })
+      .pipe(Effect.orElseSucceed(() => false));
+
+  /**
+   * Where a delegated task runs. A task that needs no checkout of the parent's (`worktree`,
+   * `own`) goes where placement picks unless it names an environment, as does any task with
+   * `target.environmentId: "auto"`; `"here"` keeps it here. A placed task carries the decision
+   * for its result, and a `worktree` task on a peer the commit it checks out there.
    */
   const placeDelegatedTask = Effect.fn("OrchestratorMcpService.placeDelegatedTask")(function* (
     callerScope: McpInvocationScope,
     input: OrchestratorMcpDelegateTaskInput,
-  ): Effect.fn.Return<OrchestratorMcpDelegateTaskInput, OrchestratorMcpFailure> {
+  ): Effect.fn.Return<PlacedDelegation, OrchestratorMcpFailure> {
     const target = input.target;
-    if (target?.environmentId !== PLACEMENT_AUTO_ENVIRONMENT) return input;
+    const requested = target?.environmentId;
+    if (requested === PLACEMENT_HERE_ENVIRONMENT) {
+      const { environmentId: _here, ...rest } = target!;
+      return { input: { ...input, target: rest } };
+    }
+    const placed =
+      requested === PLACEMENT_AUTO_ENVIRONMENT ||
+      (requested === undefined &&
+        target?.projectId === undefined &&
+        (input.isolation === "worktree" || input.isolation === "own"));
+    if (!placed) return { input };
     // A project id names a project on one environment; "auto" names none.
-    if (target.projectId !== undefined) {
+    if (target?.projectId !== undefined) {
       return yield* failure(
         "invalid_request",
         'environmentId "auto" picks the project on the machine it chooses; omit projectId.',
       );
     }
-    const { environmentId: _auto, ...rest } = target;
-    const here = { ...input, target: rest };
+    const { environmentId: _auto, ...rest } = target ?? {};
+    const here: PlacedDelegation = { input: { ...input, target: rest } };
     // A retry goes where its first attempt went, wherever placement would pick now.
     if (input.clientRequestId !== undefined) {
       const startedHere = yield* threadManagement.hasReceipt(
@@ -1502,9 +1566,7 @@ const make = Effect.gen(function* () {
       );
       if (startedHere) return here;
       const startedElsewhere = yield* threadManagement.hasReceipt(
-        CommandId.make(
-          `command:mcp:${encodeURIComponent(callerScope.requestNamespace)}:remote-delegate:${encodeURIComponent(input.clientRequestId)}`,
-        ),
+        remoteDelegateCommandId(callerScope, input.clientRequestId),
       );
       if (startedElsewhere) {
         return yield* failure(
@@ -1514,9 +1576,8 @@ const make = Effect.gen(function* () {
       }
     }
     if (
-      input.isolation === "worktree" ||
       // Remote delegation runs a provider instance and does not check its driver kind there.
-      target.driverKind !== undefined ||
+      target?.driverKind !== undefined ||
       Option.isNone(placement) ||
       callerScope.linkedEnvironments === false
     ) {
@@ -1529,32 +1590,57 @@ const make = Effect.gen(function* () {
       "use this environment's links",
     ).pipe(Effect.isFailure);
     if (fenced) return here;
-    // The turn that asked; once it stops, its files stay here.
+    // The turn that asked; once it stops, its files stay here. A background subagent whose
+    // thread has no active run may delegate only here, where its run is found.
     const invokingRun =
       (yield* threadManagement
         .getThreadShell(parent.thread.id)
         .pipe(Effect.orElseSucceed(() => null)))?.activeRunId ?? null;
+    if (invokingRun === null) return here;
+    // A peer fetches the commit from the project's remote, so one only this machine has stays.
+    const base = input.isolation === "worktree" ? yield* parentCommit(parent.thread) : undefined;
+    const published = base !== undefined && (yield* commitIsPublished(base));
     const choice = yield* placement.value
       .decide(
         {
           projectId: parent.thread.projectId,
-          instanceId: target.providerInstanceId ?? parent.thread.modelSelection.instanceId,
-          workspaceStrategy: { type: "root" },
+          instanceId: target?.providerInstanceId ?? parent.thread.modelSelection.instanceId,
+          workspaceStrategy:
+            base === undefined
+              ? { type: "root" }
+              : { type: "worktree", baseRef: base.commitSha, startFromOrigin: published },
           hasAttachments: false,
           hasContext: false,
           mayClone: Placement.limitsMayClone(parent.thread),
+          // The child keeps the mode it would run with here, so a link that allows less is passed over.
+          runtimeMode:
+            input.runtimeMode === undefined || input.runtimeMode === "inherit"
+              ? parent.thread.runtimeMode
+              : input.runtimeMode,
+          // A sleeping machine wakes only while the turn that asked still runs.
+          mayWake: placement.value.runIsLive(invokingRun),
         },
         input.clientRequestId === undefined
           ? undefined
           : `delegate:${callerScope.requestNamespace}\n${input.clientRequestId}`,
       )
       .pipe(Effect.mapError((error) => failure("orchestration_error", error.message)));
-    if (choice._tag === "Here") return here;
+    if (choice._tag === "Here") {
+      return choice.placement === undefined
+        ? here
+        : { ...here, placement: delegationPlacement(choice.placement) };
+    }
     // A delegation never waits for room, and its parent here waits on it. Started on a full or
     // updating peer it would keep that one busy too, so it runs beside its parent instead.
     if (choice.placement.waitingSince !== null) {
       yield* placement.value.abandon(choice);
-      return here;
+      return {
+        ...here,
+        placement: {
+          ...choice.placement.decidedBy,
+          reason: `${choice.placement.reason}; a task never waits for room, so it runs here`,
+        },
+      };
     }
     // A host without the repository clones it first.
     const placedTarget = yield* placement.value
@@ -1579,15 +1665,22 @@ const make = Effect.gen(function* () {
         ),
       )
       .pipe(Effect.mapError((error) => failure("orchestration_error", error.message)));
-    // A remote task needs a project there; a scratch task stays here.
-    if (!("projectId" in placedTarget)) return here;
+    // A remote task needs a project there; a task from a Scratch folder stays here.
+    if (!("projectId" in placedTarget)) {
+      yield* placement.value.abandon(choice);
+      return here;
+    }
     // The clone can take minutes; the task belongs to the turn that asked, not a later one.
     if (!(yield* placement.value.runIsLive(invokingRun))) {
       return yield* failure("parent_not_active", "The turn that asked for this task stopped.");
     }
     return {
-      ...input,
-      target: { ...rest, environmentId: choice.environmentId, projectId: placedTarget.projectId },
+      input: {
+        ...input,
+        target: { ...rest, environmentId: choice.environmentId, projectId: placedTarget.projectId },
+      },
+      placement: delegationPlacement(choice.placement),
+      ...(base === undefined ? {} : { worktreeBase: base.commitSha }),
     };
   });
 
@@ -3061,7 +3154,10 @@ const make = Effect.gen(function* () {
     }),
     delegateTask: Effect.fn("OrchestratorMcpService.delegateTask")(
       function* (callerScope, requested) {
-        const input = yield* placeDelegatedTask(callerScope, requested);
+        const placed = yield* placeDelegatedTask(callerScope, requested);
+        const { input } = placed;
+        const withPlacement = (result: OrchestratorMcpDelegateTaskResult) =>
+          placed.placement === undefined ? result : { ...result, placement: placed.placement };
         const environmentId =
           input.target === undefined
             ? undefined
@@ -3069,14 +3165,36 @@ const make = Effect.gen(function* () {
         if (input.target !== undefined && environmentId !== undefined) {
           yield* requireCapability(callerScope);
           const scope = yield* requireThreadScope(callerScope, "delegate_task");
+          let worktreeBase = placed.worktreeBase;
+          // A machine the caller named checks out the parent's commit only if it can fetch it. A
+          // retry finds the thread its first attempt started there, whatever the remote has now.
+          if (input.isolation === "worktree" && worktreeBase === undefined) {
+            const { parent } = yield* loadThreadCaller(callerScope, "delegate_task");
+            const base = yield* parentCommit(parent.thread);
+            const retried =
+              input.clientRequestId !== undefined &&
+              (yield* threadManagement.hasReceipt(
+                remoteDelegateCommandId(callerScope, input.clientRequestId),
+              ));
+            if (!retried && !(yield* commitIsPublished(base))) {
+              return yield* failure(
+                "invalid_request",
+                `Your commit ${base.commitSha.slice(0, 12)} is on no branch of the project's remote, so another machine cannot check it out. Push it, or pass target.environmentId "here".`,
+              );
+            }
+            worktreeBase = base.commitSha;
+          }
           // The task's child runs as an ordinary thread there; this thread keeps the task.
           const { taskId } = yield* remoteDelegation.delegate(scope, {
             ...input,
             target: { ...input.target, environmentId },
+            ...(worktreeBase === undefined ? {} : { worktreeBase }),
           });
-          return yield* input.mode === "wait"
-            ? awaitTask(scope, taskId, taskId, input.timeoutMs)
-            : readTask(scope, taskId, false, true);
+          return yield* (
+            input.mode === "wait"
+              ? awaitTask(scope, taskId, taskId, input.timeoutMs)
+              : readTask(scope, taskId, false, true)
+          ).pipe(Effect.map(withPlacement));
         }
         const { scope, parent } = yield* loadThreadCaller(callerScope, "delegate_task");
         if (
@@ -3127,29 +3245,7 @@ const make = Effect.gen(function* () {
         );
         let workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined;
         if (input.isolation === "worktree" && !isRetryOfAcceptedDelegation) {
-          const project = yield* requireProject(parent.thread.projectId);
-          const base = yield* gitDriver
-            .resolveCommit({
-              cwd: parent.thread.worktreePath ?? project.workspaceRoot,
-              revision: "HEAD",
-            })
-            .pipe(
-              Effect.mapError(() =>
-                failure("invalid_request", "Unable to resolve the parent checkout commit."),
-              ),
-            );
-          // Launch preparation creates the worktree from the project root, so a
-          // parent checkout in another repository (such as a Git folder inside
-          // Scratch) would hand it a commit it cannot find.
-          if (parent.thread.worktreePath !== null) {
-            yield* gitDriver
-              .resolveCommit({ cwd: project.workspaceRoot, revision: base.commitSha })
-              .pipe(
-                Effect.mapError(() =>
-                  failure("invalid_request", "Unable to resolve the parent checkout commit."),
-                ),
-              );
-          }
+          const base = yield* parentCommit(parent.thread);
           workspaceStrategy = { type: "worktree", baseRef: base.commitSha, startFromOrigin: false };
         }
         const parentNodeId = parentRun.rootNodeId;
@@ -3222,7 +3318,7 @@ const make = Effect.gen(function* () {
               ? awaitTask(scope, taskId, key, input.timeoutMs, restore)
               : restore(readTask(scope, taskId, false, true));
           }),
-        );
+        ).pipe(Effect.map(withPlacement));
       },
     ),
     taskStatus: Effect.fn("OrchestratorMcpService.taskStatus")(function* (callerScope, taskId) {
