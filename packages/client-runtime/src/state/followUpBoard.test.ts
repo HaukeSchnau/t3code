@@ -44,6 +44,7 @@ const followUp = (id: string, overrides: Partial<FollowUp> = {}): FollowUp => ({
   sightings: [],
   lastActivityAt: null,
   expiredAt: null,
+  newsAt: null,
   blocks: [],
   blocked: false,
   childCounts: { open: 0, total: 0 },
