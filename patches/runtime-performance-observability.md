@@ -48,6 +48,24 @@ and its scope is gone before T3 reads it, the turn fails without the OOM label. 
 its own budget; infra sets them for srv-2. Drop this once upstream caps sessions and keeps them
 running after a tool's OOM kill.
 
+Each capped scope also gets `MemorySwapMax=0`, so the cap is everything the scope holds. The cap
+counts RAM only: on 4 Dec a Claude session's scope on dev-hauke held 7.1 GB under its 8 GiB cap
+and 7.7 GB of swap, mostly some 6,400 `bash` processes of 1.5 MB, and the agents' slice ran out of
+memory first. When a slice is full, the kernel picks one process by size and score, then kills
+that process's whole scope if the scope sets `memory.oom.group` (a tool's `OOMPolicy=kill`). A
+heap of small processes never holds the pick; only its scope's own cap catches it, and only when
+the scope reaches the cap before the slice runs out. Otherwise the slice's largest process dies
+first.
+
+Upstream raises its agents' OOM score to 300, above the user manager's default of 200. Under a user
+manager, the fork instead uses the score the manager gives its own units (`DefaultOOMScoreAdjust`),
+which fleet hosts set for SSH sessions too. Everything in the agents' slice then has one score, so
+size alone decides which process the kernel kills when the slice runs out. On 4 Dec dev-hauke's
+agents ran at 300 beside units at 800, and the kernel killed some fifty thread-world helpers, remote
+build helpers and browsers of a few MB each while a 6 GB tool at 300 kept growing. Without a
+manager, or one too old to report the setting, agents keep 300. Drop this once upstream gives agents
+the manager's score.
+
 A cap alone lets a session that keeps growing swap at its ceiling: Claude sessions on srv-2 grew to
 8 GiB over hours of back-to-back turns, and their swap slowed the whole host. So when a turn opens
 a live session whose scope holds more than half its memory cap or 1.5 GiB, whichever is lower
@@ -76,13 +94,13 @@ in a project's environment keep their tools too: `systemd-run` there cannot reac
 A host that sets its own `CLAUDE_CODE_SHELL_PREFIX` keeps it. Drop this once Claude Code or upstream
 caps a command's memory.
 
-srv-2 also runs systemd-oomd on user slices, which kills a whole scope under sustained memory
-pressure, the agent included. The kernel counts nothing in `memory.events`, and systemd records
-the unit's `oom-kill` result only once the cgroup empties, which under heavy reclaim came long
-after the agent's exit and after T3's own stop had failed the scope with `timeout`. So the scope
-reads oomd's `user.oomd_ooms` xattr with `getfattr` (the Nix package puts `attr` on its PATH),
-labels the turn as an OOM kill, and leaves the scope for systemd to finish. Without `getfattr`
-these turns fail without the label, as upstream's do.
+A host may run systemd-oomd on user slices (srv-2 did until 4 Dec), which kills a whole scope under
+sustained memory pressure, the agent included. The kernel counts nothing in `memory.events`, and
+systemd records the unit's `oom-kill` result only once the cgroup empties, which under heavy reclaim
+came long after the agent's exit and after T3's own stop had failed the scope with `timeout`. So the
+scope reads oomd's `user.oomd_ooms` xattr with `getfattr` (the Nix package puts `attr` on its PATH),
+labels the turn as an OOM kill, and leaves the scope for systemd to finish. Without `getfattr` these
+turns fail without the label, as upstream's do.
 
 ## Upstream touch points
 

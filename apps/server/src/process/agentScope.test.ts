@@ -26,6 +26,7 @@ import {
   make,
   ownedAgentSlice,
   type ScopeState,
+  parseOomScoreAdjust,
   sessionRecycleAt,
 } from "./agentScope.ts";
 
@@ -106,6 +107,20 @@ describe("sessionRecycleAt", () => {
   });
 });
 
+describe("parseOomScoreAdjust", () => {
+  it("reads a score from -1000 to 1000 and nothing else", () => {
+    expect(["800\n", "0", "-1000", "1000"].map(parseOomScoreAdjust)).toEqual([800, 0, -1000, 1000]);
+    expect(["", "\n", "1001", "-1001", "2.5", "high"].map(parseOomScoreAdjust)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    ]);
+  });
+});
+
 interface FakeUnit {
   activeState: string;
   result: string;
@@ -123,9 +138,11 @@ const withFakeSystemd = <A, E>(
     readonly cgroupRoot: string;
   }) => Effect.Effect<A, E>,
   // A user manager older than systemd 253 rejects OOMPolicy on scopes, and
-  // systemd-run older than 254 rejects --expand-environment.
+  // systemd-run older than 254 rejects --expand-environment. One older than 250 has no
+  // DefaultOOMScoreAdjust and prints nothing for it.
   {
     oomPolicy = true,
+    managerOomScore = "",
     expandEnvironment = true,
     stopFails = false,
     leftovers = false,
@@ -136,6 +153,7 @@ const withFakeSystemd = <A, E>(
     env = {},
   }: {
     readonly oomPolicy?: boolean;
+    readonly managerOomScore?: string;
     readonly expandEnvironment?: boolean;
     readonly stopFails?: boolean;
     readonly leftovers?: boolean;
@@ -196,6 +214,7 @@ const withFakeSystemd = <A, E>(
           }
           if (verb === "reset-failed") units.delete(unit);
           if (verb !== "show") return output("");
+          if (unit === "--property=DefaultOOMScoreAdjust") return output(`${managerOomScore}\n`);
           const state = units.get(unit);
           return output(
             state === undefined
@@ -351,6 +370,20 @@ describe("AgentScope service", () => {
           if (noScopes) expect(launch.args).not.toContain("--scope");
         }
       }
+    }),
+  );
+
+  it.effect("runs agents at the score the user manager gives its own units", () =>
+    Effect.gen(function* () {
+      const raises = (launch: { readonly args: ReadonlyArray<string> }) =>
+        /echo (-?\d+) >\/proc\/self\/oom_score_adj/.exec(String(launch.args[1]))?.[1];
+      const launch = (managerOomScore: string) =>
+        withFakeSystemd(({ scope }) => scope.wrap({ command: "agent", args: [], name: "t" }), {
+          managerOomScore,
+        });
+      expect(raises(yield* launch("800"))).toBe("800");
+      // A manager too old to say keeps upstream's score.
+      expect(raises(yield* launch(""))).toBe("300");
     }),
   );
 
@@ -734,9 +767,13 @@ describe("AgentScope service", () => {
           expect(launch.args).toContain("--property=OOMPolicy=continue");
         }
         const caps = (launch: { readonly args: ReadonlyArray<string> }) =>
-          launch.args.filter((arg) => arg.startsWith("--property=MemoryMax="));
+          launch.args.filter((arg) => /^--property=Memory(Swap)?Max=/.test(arg));
         expect(caps(server)).toEqual([]);
-        expect(caps(agent)).toHaveLength(1);
+        // A cap holds RAM and swap together, so a scope can't grow past it into the slice's swap.
+        expect(caps(agent)).toEqual([
+          expect.stringMatching(/^--property=MemoryMax=\d+$/),
+          "--property=MemorySwapMax=0",
+        ]);
         expect(caps(terminal)).toEqual(caps(agent));
         // Only a session's own agent runs its commands in scopes of their own.
         expect([server.tools, agent.tools?.env.T3CODE_AGENT_SCOPE, terminal.tools]).toEqual([
