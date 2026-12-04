@@ -61,7 +61,7 @@ clients can show how work connects without asking an agent. The name stays "foll
 - **News is not an edit.** `newsAt` moves when a follow-up is written, changes status or lane, gets
   a new `next` while in lane `you`, is seen again, or comes back on its date. The gardener rewords
   summaries every night, which moves `updatedAt`, so "new" and "changed" read `newsAt`. The migration
-  dates existing rows from the row and from the change log's status and lane entries.
+  dates existing rows from the row and from the change log's status changes.
 - **A map of the user's setup.** `T3CODE_FOLLOW_UP_MAP` names a JSON file of machines, services,
   repositories and outside services, which the maintainer's `~/infra` generates. `touches` names
   its nodes; unknown ids stay plain tags. The home re-reads the file on every scheduler tick, so a

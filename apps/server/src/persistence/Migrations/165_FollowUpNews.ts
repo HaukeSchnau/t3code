@@ -5,9 +5,9 @@ export default Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   yield* sql`ALTER TABLE follow_ups ADD COLUMN news_at TEXT`;
   // Existing rows start from what the row shows (written, closed, back on its date, seen again)
-  // and from the change log, whose summaries name status and lane changes only as text. The
-  // patterns follow describeChanges: a status change leads the summary, and `lane` is one of the
-  // fixed names after "changed ", so a title or result that holds the same words doesn't match.
+  // and from the last status change in the change log. Its summaries are text, and describeChanges
+  // puts a status change first, so only a summary that starts with one counts. Lane changes don't:
+  // the gardener's first night gave every old row a lane, which would date them all to that night.
   yield* sql`
     UPDATE follow_ups SET news_at = MAX(
       created_at,
@@ -21,8 +21,6 @@ export default Effect.gen(function* () {
             summary LIKE 'open → %' OR summary LIKE 'picked up → %' OR summary LIKE 'done → %'
             OR summary LIKE 'dropped → %' OR summary LIKE 'merged → %'
             OR summary LIKE 'merged into %' OR summary LIKE 'picked up in thread %'
-            OR summary LIKE 'changed lane%' OR summary LIKE '%; changed lane%'
-            OR summary GLOB '*changed *, lane' OR summary GLOB '*changed *, lane[,;]*'
           )
         ),
         created_at

@@ -10,7 +10,7 @@ const layer = it.layer(Layer.mergeAll(NodeSqliteClient.layer({ filename: ":memor
 
 layer("165_FollowUpNews", (it) => {
   it.effect(
-    "dates existing news from creation, closing, a return, a sighting or a status or lane change",
+    "dates existing news from creation, closing, a return, a sighting or a status change",
     () =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
@@ -56,7 +56,7 @@ layer("165_FollowUpNews", (it) => {
         );
         yield* change("fu-e-picked-up", "2026-11-20T00:00:00.000Z", "changed summary");
         yield* change("fu-f-lane", "2026-11-09T00:00:00.000Z", "changed body, lane, summary");
-        // Titles are free text and may hold the same words as a status or lane change.
+        // Titles are free text and may hold the same words as a status change.
         yield* change("fu-g-renamed", "2026-11-21T00:00:00.000Z", 'renamed from "A → B"');
         yield* change("fu-g-renamed", "2026-11-22T00:00:00.000Z", 'renamed from "changed lane"');
         yield* runMigrations({ toMigrationInclusive: 165 });
@@ -72,7 +72,7 @@ layer("165_FollowUpNews", (it) => {
             "2026-11-06T00:00:00.000Z",
             "2026-11-07T00:00:00.000Z",
             "2026-11-08T00:00:00.000Z",
-            "2026-11-09T00:00:00.000Z",
+            "2026-11-01T00:00:00.000Z",
             "2026-11-01T00:00:00.000Z",
           ],
         );
