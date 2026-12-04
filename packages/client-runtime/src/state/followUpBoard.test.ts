@@ -89,7 +89,7 @@ describe("buildFollowUpBoard", () => {
       ],
       NOW,
     );
-    expect(ids(board.needsYou)).toEqual(["question", "back-question"]);
+    expect(ids(board.needsYou)).toEqual(["back-question", "question"]);
     expect(board.readyGroups.map((group) => group.parent.id as string)).toEqual(["parent"]);
     expect(board.readyGroups[0]!.members.map((m) => m.followUp.id as string)).toEqual([
       "part",
@@ -132,6 +132,32 @@ describe("buildFollowUpBoard", () => {
       "unblocks-two",
       "blocked",
       "low",
+      "plain",
+    ]);
+  });
+
+  it("orders questions by priority, then by date, then oldest first", () => {
+    const question = (id: string, overrides: Partial<FollowUp> = {}) =>
+      followUp(id, { lane: "you", ...overrides });
+    const board = buildFollowUpBoard(
+      [
+        question("plain"),
+        question("high-new", { priority: "high", createdAt: "2026-11-25T09:00:00.000Z" }),
+        question("high-old", { priority: "high", createdAt: "2026-11-10T09:00:00.000Z" }),
+        question("high-dated", { priority: "high", dueAt: "2026-11-30T09:00:00.000Z" }),
+        question("urgent", { priority: "urgent" }),
+        question("urgent-dated", { priority: "urgent", dueAt: "2026-12-01T09:00:00.000Z" }),
+        question("urgent-overdue", { priority: "urgent", dueAt: "2026-11-15T09:00:00.000Z" }),
+      ],
+      NOW,
+    );
+    expect(ids(board.needsYou)).toEqual([
+      "urgent-overdue",
+      "urgent-dated",
+      "urgent",
+      "high-dated",
+      "high-old",
+      "high-new",
       "plain",
     ]);
   });
