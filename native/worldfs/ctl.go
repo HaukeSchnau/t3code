@@ -39,6 +39,10 @@ type request struct {
 	Held  bool   `json:"held"`
 	Dir   string `json:"dir"` // a capsule's repos directory
 	Moved bool   `json:"moved"`
+	// Idle names the threads T3 vouches run nothing, for an upgrade, as of
+	// Since (Unix milliseconds) when T3 began to check.
+	Idle  []string `json:"idle"`
+	Since int64    `json:"since"`
 }
 
 // startServing accepts connections until the listener closes or reaches
@@ -242,6 +246,25 @@ func (m *machine) call(req request, pid int) (okResult, error) {
 		return okResult{"ok": true}, nil
 	case "stats":
 		return m.stats(), nil
+	case "upgrade":
+		// The host's T3 vouches for its idle threads; an upgrade those threads
+		// held off starts now. It runs outside this request, which it waits for.
+		if len(req.Idle) > 0 && req.Since <= 0 {
+			return nil, apiErr("invalid", "a vouch needs since, when T3 began to check")
+		}
+		v := vouchFor(req.Idle, time.UnixMilli(req.Since))
+		go func() {
+			m.periodic.Lock()
+			defer m.periodic.Unlock()
+			m.followRelease(v)
+		}()
+		res := okResult{"ok": true}
+		m.mu.Lock()
+		if m.upgrade != nil {
+			res["upgrade"] = *m.upgrade
+		}
+		m.mu.Unlock()
+		return res, nil
 	}
 	return nil, apiErr("invalid", "unknown method %q", req.Method)
 }

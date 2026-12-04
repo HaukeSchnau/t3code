@@ -54,6 +54,7 @@ import {
   ClockIcon,
   FolderGit2Icon,
   GitBranchIcon,
+  HourglassIcon,
   MessageCircleOffIcon,
   MessageCircleQuestionIcon,
   PinIcon,
@@ -297,6 +298,13 @@ const SIDEBAR_STATUSES: Record<
     label: msg("Setting up"),
     Icon: CircleDashedIcon,
     className: "text-info-foreground",
+  },
+  room: {
+    label: msg({
+      context: "thread status: placed thread waits for a free agent slot",
+    })`Waiting for room`,
+    Icon: HourglassIcon,
+    className: "text-muted-foreground",
   },
   waiting: {
     label: msg({ context: "thread status" })`Waiting`,

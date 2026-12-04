@@ -3139,7 +3139,6 @@ export const layerWsRpc = (
               projectId: input.projectId,
               instanceId: input.instanceId,
               workspaceStrategy: { type: "root" },
-              hasAttachments: false,
               hasContext: false,
               mayClone: sessionMayClone,
             })

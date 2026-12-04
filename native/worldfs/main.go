@@ -132,7 +132,7 @@ func daemon(args []string) {
 				log.Printf("catalog %s: %d repos moved", w, len(names))
 				m.advance(w, names)
 			}
-			m.followRelease()
+			m.followRelease(vouch{})
 			m.periodic.Unlock()
 		}
 	}()

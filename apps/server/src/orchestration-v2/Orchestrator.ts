@@ -8716,7 +8716,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.manualContinuationOfRunId === undefined &&
       command.steerFollowUpOfRunId === undefined &&
       projection.thread.move?.state !== "moving"
-        ? yield* (yield* CapsuleHooks).moveForTurn(projection.thread)
+        ? yield* (yield* CapsuleHooks).moveForTurn({
+            ...projection.thread,
+            // The turn's provider, which this message may switch to.
+            providerInstanceId: modelSelection.instanceId,
+          })
         : undefined;
     const moveHoldRun =
       activeRun === undefined &&
