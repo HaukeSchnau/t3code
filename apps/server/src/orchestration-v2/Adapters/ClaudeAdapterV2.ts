@@ -9757,6 +9757,61 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           return liveQuery;
         });
 
+        // The CLI keeps a sign-in's OAuth state in memory, so its finish must reach the process
+        // that started it. A thread without a live process gets one that never takes a prompt.
+        const signIns = new Map<
+          string,
+          { readonly query: ClaudeAgentSdkQuerySession; readonly owned: boolean }
+        >();
+        const signInLock = yield* Semaphore.make(1);
+        let signInsClosed = false;
+        const endSignIn = (server: string) =>
+          Effect.suspend(() => {
+            const signIn = signIns.get(server);
+            signIns.delete(server);
+            return signIn?.owned === true ? signIn.query.close.pipe(Effect.ignore) : Effect.void;
+          });
+        const openSignInQuery = Effect.fn("ClaudeAdapterV2.openSignInQuery")(function* () {
+          const threadId = input.threadId;
+          const mcpOverrides = claudeMcpQueryOverrides({
+            mcpSession: yield* mcpSessions.read(threadId),
+            readOnlySandbox: false,
+            separateProject,
+          });
+          const launchArgSettings = yield* readClaudeLaunchArgSettings({
+            settings: adapterOptions.settings,
+            cwd: input.runtimePolicy.cwd,
+            fileSystem,
+            path,
+          });
+          const sdkSettings = withThreadSkillSettings(
+            launchArgSettings === undefined
+              ? undefined
+              : claudeSdkLaunchArgSettings(launchArgSettings),
+            mcpOverrides.sdkSettings,
+          );
+          const { mcpServers } = mcpOverrides;
+          const options = makeClaudeQueryOptions({
+            modelSelection: input.modelSelection,
+            nativeThreadId: yield* queryRunner.allocateSessionId,
+            resume: false,
+            cwd: separateProjectPolicy(separateProject, input.runtimePolicy).cwd,
+            settings: adapterOptions.settings,
+            environment: {
+              ...adapterOptions.environment,
+              ...(yield* (yield* ProviderThreadEnvironment).forThread(threadId)),
+            },
+            ...(mcpServers === undefined ? {} : { mcpServers }),
+            ...(sdkSettings === undefined ? {} : { sdkSettings }),
+          });
+          return yield* queryRunner.open({
+            threadId,
+            providerSessionId: input.providerSessionId,
+            options: withSeparateProjectLaunch(options, separateProject),
+            ...(separateProject?.slice === undefined ? {} : { slice: separateProject.slice }),
+          });
+        });
+
         /** Claude reports a server that needs a sign-in only in its status, which settles after start. */
         const announceMcpSignIns = Effect.fn("ClaudeAdapterV2.announceMcpSignIns")(function* (
           liveQuery: ClaudeLiveQueryContext,
@@ -15849,6 +15904,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         );
 
         const closeSession = Effect.fnUntraced(function* () {
+          signInsClosed = true;
+          yield* Effect.forEach([...signIns.keys()], endSignIn, { discard: true });
           const existing = yield* Ref.get(queryContext);
           if (existing !== null) {
             // Marked first so a concurrent Stop skips or tolerates writes to the closing CLI;
@@ -16266,17 +16323,34 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               providerThread,
               server,
             }) {
-              const liveQuery = yield* liveQueryForThread(providerThread);
-              const authorizationUrl = yield* liveQuery.query.mcpAuthenticate(server).pipe(
-                Effect.mapError(
-                  () =>
-                    new ProviderMcpSignInError({
-                      server,
-                      detail: `Claude couldn't start the sign-in to ${server}.`,
-                    }),
-                ),
+              const fail = () =>
+                new ProviderMcpSignInError({
+                  server,
+                  detail: `Claude couldn't start the sign-in to ${server}.`,
+                });
+              return yield* signInLock.withPermits(1)(
+                Effect.gen(function* () {
+                  yield* endSignIn(server);
+                  const liveQuery = yield* liveQueryForThread(providerThread).pipe(Effect.option);
+                  const signIn = Option.isSome(liveQuery)
+                    ? { query: liveQuery.value.query, owned: false }
+                    : { query: yield* openSignInQuery().pipe(Effect.mapError(fail)), owned: true };
+                  // The session may have closed while the CLI launched, after closing its sign-ins.
+                  if (signInsClosed) {
+                    if (signIn.owned) yield* signIn.query.close.pipe(Effect.ignore);
+                    return yield* new ProviderAdapter.ProviderAdapterSessionStoppedError({
+                      driver: CLAUDE_PROVIDER,
+                    });
+                  }
+                  signIns.set(server, signIn);
+                  const authorizationUrl = yield* signIn.query.mcpAuthenticate(server).pipe(
+                    Effect.tapError(() => endSignIn(server)),
+                    Effect.mapError(fail),
+                  );
+                  if (authorizationUrl === null) yield* endSignIn(server);
+                  return { authorizationUrl };
+                }),
               );
-              return { authorizationUrl };
             }),
             complete: Effect.fn("ClaudeAdapterV2.mcpSignIn.complete")(function* ({
               providerThread,
@@ -16284,36 +16358,65 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               callbackUrl,
             }) {
               const fail = (detail: string) => new ProviderMcpSignInError({ server, detail });
-              const liveQuery = yield* liveQueryForThread(providerThread);
-              const statuses = yield* liveQuery.query.mcpServerStatus.pipe(
-                Effect.mapError(() => fail(`Claude couldn't finish the sign-in to ${server}.`)),
+              yield* signInLock.withPermits(1)(
+                Effect.gen(function* () {
+                  const signIn = signIns.get(server);
+                  const liveQuery = Option.getOrUndefined(
+                    yield* liveQueryForThread(providerThread).pipe(Effect.option),
+                  );
+                  // A turn may have replaced the process that holds this sign-in's state.
+                  if (
+                    signIn === undefined ||
+                    (!signIn.owned && signIn.query !== liveQuery?.query)
+                  ) {
+                    return yield* new ProviderAdapter.ProviderAdapterSessionStoppedError({
+                      driver: CLAUDE_PROVIDER,
+                    });
+                  }
+                  const statuses = yield* signIn.query.mcpServerStatus.pipe(
+                    Effect.mapError(() => fail(`Claude couldn't finish the sign-in to ${server}.`)),
+                  );
+                  // A browser on this machine may already have finished it on Claude's own page.
+                  const finishedInBrowser =
+                    statuses.find((status) => status.name === server)?.status === "connected";
+                  if (!finishedInBrowser) {
+                    const pasted = yield* Effect.try({
+                      try: () => pastedUrl(callbackUrl).toString(),
+                      catch: () =>
+                        fail("That isn't an address. Paste the whole address from your browser."),
+                    });
+                    yield* signIn.query
+                      .mcpSubmitOAuthCallbackUrl({ server, callbackUrl: pasted })
+                      .pipe(
+                        Effect.mapError(() =>
+                          fail(
+                            "Claude didn't accept that address. Paste the address your browser went to after you approved, or start again.",
+                          ),
+                        ),
+                      );
+                  }
+                  yield* endSignIn(server);
+                  // A process a turn started meanwhile read its credentials before the sign-in.
+                  // The CLI reconnects after its own callback page, but not after a pasted address.
+                  const reconnect = signIn.owned
+                    ? Option.getOrUndefined(
+                        yield* liveQueryForThread(providerThread).pipe(Effect.option),
+                      )?.query
+                    : finishedInBrowser
+                      ? undefined
+                      : signIn.query;
+                  if (reconnect === undefined) return;
+                  yield* reconnect
+                    .reconnectMcpServer(server)
+                    .pipe(
+                      Effect.mapError(() =>
+                        fail(
+                          `Signed in, but ${server} didn't reconnect. Restart the agent session to use it.`,
+                        ),
+                      ),
+                    );
+                }),
               );
-              // A browser on this machine may already have finished it on Claude's own page.
-              if (statuses.find((status) => status.name === server)?.status === "connected") return;
-              const pasted = yield* Effect.try({
-                try: () => pastedUrl(callbackUrl).toString(),
-                catch: () =>
-                  fail("That isn't an address. Paste the whole address from your browser."),
-              });
-              yield* liveQuery.query
-                .mcpSubmitOAuthCallbackUrl({ server, callbackUrl: pasted })
-                .pipe(
-                  Effect.mapError(() =>
-                    fail(
-                      "Claude didn't accept that address. Paste the address your browser went to after you approved, or start again.",
-                    ),
-                  ),
-                );
-              // The CLI reconnects after its own callback page, but not after a pasted address.
-              yield* liveQuery.query
-                .reconnectMcpServer(server)
-                .pipe(
-                  Effect.mapError(() =>
-                    fail(
-                      `Signed in, but ${server} didn't reconnect. Restart the agent session to use it.`,
-                    ),
-                  ),
-                );
             }),
           },
           stopTask: Effect.fn("ClaudeAdapterV2.stopTask")(function* ({ providerThread, taskId }) {
