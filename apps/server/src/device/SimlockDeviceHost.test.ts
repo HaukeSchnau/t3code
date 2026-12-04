@@ -12,6 +12,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Scope from "effect/Scope";
+import * as Sink from "effect/Sink";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -282,6 +284,68 @@ describe("Simlock device host", () => {
       expect((yield* ready.devices.list).devices.some((device) => device.booted)).toBe(false);
       yield* Scope.close(scope, Exit.void);
       expect(pool.ran("close")).toHaveLength(1);
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  it.effect("wakes the workers for the lease's platform before requesting the lease", () =>
+    Effect.gen(function* () {
+      const pool = yield* fakePool();
+      const wakes: Array<{ readonly argv: ReadonlyArray<string>; readonly leased: boolean }> = [];
+      let wakeExit = 0;
+      const spawner = ChildProcessSpawner.make((command) =>
+        Effect.sync(() => {
+          if (command._tag !== "StandardCommand") throw new Error("Unexpected command");
+          wakes.push({
+            argv: [command.command, ...command.args.map(String)],
+            leased: pool.ran("open").length > 0,
+          });
+          const exitCode = ChildProcessSpawner.ExitCode(wakeExit);
+          return ChildProcessSpawner.makeHandle({
+            pid: ChildProcessSpawner.ProcessId(123),
+            stdout: Stream.empty,
+            stderr: wakeExit
+              ? Stream.make(new TextEncoder().encode("tower did not answer\n"))
+              : Stream.empty,
+            all: Stream.empty,
+            exitCode: Effect.succeed(exitCode),
+            isRunning: Effect.succeed(false),
+            kill: () => Effect.void,
+            stdin: Sink.drain,
+            getInputFd: () => Sink.drain,
+            getOutputFd: () => Stream.empty,
+            unref: Effect.succeed(Effect.void),
+          });
+        }),
+      );
+      const scope = yield* Scope.make();
+      const host = yield* makeHost(
+        pool,
+        config({ wakeCommand: ["fleet-wake", "simlock"] }),
+        scope,
+      ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+      const ready = yield* host.ensureReady(() => Effect.void);
+      const [iPhone, pixel] = (yield* ready.devices.list).devices;
+      expect(wakes).toEqual([]);
+
+      yield* ready.devices.boot(pixel!);
+      expect(wakes).toEqual([{ argv: ["fleet-wake", "simlock", "android"], leased: false }]);
+      expect(pool.ran("open")).toHaveLength(1);
+
+      wakeExit = 1;
+      const failed = yield* ready.devices.boot(iPhone!).pipe(Effect.flip);
+      expect(failed).toMatchObject({
+        _tag: "DeviceHostUnavailableError",
+        reason: "Could not wake this host. The wake command exited with 1.",
+      });
+      // Clients get the summary; the stderr stays in the cause for logs, as on SSH hosts.
+      expect(failed.cause).toMatchObject({
+        step: "waking host",
+        cause: { stderrTail: "tower did not answer" },
+      });
+      expect(wakes.at(-1)?.argv).toEqual(["fleet-wake", "simlock", "ios"]);
+      expect(pool.ran("connect")).toHaveLength(1);
+      expect(pool.ran("open")).toHaveLength(1);
+      yield* Scope.close(scope, Exit.void);
     }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 

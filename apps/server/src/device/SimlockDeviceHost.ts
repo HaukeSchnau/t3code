@@ -26,6 +26,7 @@ import * as Random from "effect/Random";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { truncate } from "@t3tools/shared/String";
 import type { NodeRuntimeUnavailableError } from "@t3tools/shared/nodeRuntime";
@@ -36,6 +37,7 @@ import * as ProcessRunner from "../processRunner.ts";
 import { requireSettingsSecret } from "../secrets/settingsSecretValue.ts";
 import { writeAgentDeviceConfig } from "./AgentDeviceTarget.ts";
 import * as DeviceHost from "./DeviceHost.ts";
+import { wakeDeviceHost, wakeFailureReason } from "./deviceHostWake.ts";
 
 const CATALOG_TTL_MS = 60_000;
 const REQUEST_TIMEOUT = Duration.seconds(15);
@@ -250,6 +252,7 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
   const services = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
   const environment = yield* HostProcess.Environment;
   const secrets = yield* SecretResolver.SecretResolver;
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const hostId = config.id;
   const gateway = config.gatewayUrl.replace(/\/$/, "");
   const agentDeviceUrl = `${gateway}/v1/agent-device`;
@@ -557,6 +560,11 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
     const dir = path.join(hostDir, suffix);
     const configPath = path.join(dir, "agent-device.json");
     const agentToken = yield* currentToken;
+    if (config.wakeCommand)
+      yield* wakeDeviceHost(hostId, [...config.wakeCommand, target.platform]).pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Effect.mapError((error) => unavailable(wakeFailureReason(error) ?? error.message, error)),
+      );
     yield* writeAgentDeviceConfig(configPath, {
       baseUrl: agentDeviceUrl,
       token: agentToken,
