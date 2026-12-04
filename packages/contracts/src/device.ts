@@ -19,6 +19,12 @@ const ConfiguredDeviceHostId = DeviceHostId.check(
   Schema.makeFilter((id) => id !== "local" || "The local host id is reserved."),
 );
 
+/**
+ * Command and arguments the server runs before it uses a host whose machines sleep when idle.
+ * It exits once they can serve, or fails with the reason on stderr.
+ */
+const WakeCommand = Schema.NonEmptyArray(TrimmedNonEmptyString);
+
 export const SshDeviceHostConfig = Schema.Struct({
   // Hosts saved before Expo hosts existed carry no kind.
   kind: Schema.Literal("ssh").pipe(Schema.withDecodingDefaultKey(Effect.succeed("ssh" as const))),
@@ -27,11 +33,8 @@ export const SshDeviceHostConfig = Schema.Struct({
   target: TrimmedNonEmptyString.check(Schema.isPattern(/^[^\s-][^\s]*$/)),
   identityFile: Schema.optional(TrimmedNonEmptyString),
   port: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 65535 }))),
-  /**
-   * Command and arguments the server runs before connecting to a host that sleeps when idle.
-   * It exits once the host answers SSH, or fails with the reason on stderr.
-   */
-  wakeCommand: Schema.optional(Schema.NonEmptyArray(TrimmedNonEmptyString)),
+  /** Runs before connecting to the host; it exits once the host answers SSH. */
+  wakeCommand: Schema.optional(WakeCommand),
 });
 export type SshDeviceHostConfig = typeof SshDeviceHostConfig.Type;
 
@@ -99,6 +102,11 @@ export const SimlockDeviceHostConfig = Schema.Struct({
   maxLeaseMinutes: Schema.Int.check(Schema.isBetween({ minimum: 5, maximum: 240 })).pipe(
     Schema.withDecodingDefaultKey(Effect.succeed(60)),
   ),
+  /**
+   * Runs before each lease request with the lease's platform (`ios` or `android`) appended, so it
+   * can wake only the workers that platform needs; it exits once they serve.
+   */
+  wakeCommand: Schema.optional(WakeCommand),
 });
 export type SimlockDeviceHostConfig = typeof SimlockDeviceHostConfig.Type;
 

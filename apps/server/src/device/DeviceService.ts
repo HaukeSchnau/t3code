@@ -78,6 +78,7 @@ import * as SecretResolverLayer from "../secrets/SecretResolver.ts";
 import { requireSettingsSecret } from "../secrets/settingsSecretValue.ts";
 import * as DeviceHost from "./DeviceHost.ts";
 import * as SshDeviceHost from "./SshDeviceHost.ts";
+import { wakeFailureReason } from "./deviceHostWake.ts";
 import * as EasDeviceHost from "./EasDeviceHost.ts";
 import * as SimlockDeviceHost from "./SimlockDeviceHost.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -88,7 +89,6 @@ import * as LocalDeviceHost from "./LocalDeviceHost.ts";
 export const DEVICE_HUB_ROUTE_PREFIX = "/api/device-hub";
 
 const isSshCommandError = Schema.is(SshCommandError);
-const isWakeCommandError = Schema.is(SshDeviceHost.WakeCommandError);
 
 // Only these lines, printed by the bootstrap script itself, are safe to expose from stderr.
 const sshProbePrerequisites = new Map([
@@ -134,10 +134,8 @@ const sshProbeFailureMessage = (error: DeviceHost.DeviceHostError): string => {
 const isToolchainInstallError = Schema.is(DeviceToolchainInstallError);
 
 const actionableHostFailure = (error: DeviceHost.DeviceHostError): string | undefined => {
-  if (error.step === "waking host")
-    return `Could not wake this host. ${
-      isWakeCommandError(error.cause) ? error.cause.summary : "The wake command failed."
-    }`;
+  const wakeFailure = wakeFailureReason(error);
+  if (wakeFailure) return wakeFailure;
   if (error.step === "probe") return sshProbeFailureMessage(error);
   if (isToolchainInstallError(error.cause) && error.cause.reason === "npm_not_found")
     return error.cause.message;
@@ -782,7 +780,12 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
           }));
         }),
       );
-      if (nextEnabled && nextAgentAccess && input.agentAccessEnabled === true) {
+      if (
+        nextEnabled &&
+        nextAgentAccess &&
+        input.agentAccessEnabled === true &&
+        hosts.has(LOCAL_DEVICE_HOST_ID)
+      ) {
         yield* agentReadinessIfSupported();
       }
       return yield* list;
@@ -1342,6 +1345,9 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
         hosts.has(id) && hosts.get(id) === publishedHosts.get(id);
       yield* publish((state) => ({
         ...state,
+        ...(hosts.has(LOCAL_DEVICE_HOST_ID) || state.hostStatus === "disabled"
+          ? {}
+          : { hostStatus: "idle" as const, hostStatusDetail: undefined }),
         hosts: summaries,
         hostStatuses: Object.fromEntries(
           Object.entries(state.hostStatuses).filter(([id]) => unchanged(id)),
@@ -1365,9 +1371,10 @@ export const make = Effect.gen(function* () {
   const settings = yield* ServerSettings.ServerSettingsService;
   const secrets = yield* SecretResolver.SecretResolver;
   const scope = yield* Scope.Scope;
-  const hosts = new Map<DeviceHostId, DeviceHost.DeviceHost["Service"]>([
-    [localHost.id, localHost],
-  ]);
+  const initialSettings = yield* settings.getSettings;
+  const hosts = new Map<DeviceHostId, DeviceHost.DeviceHost["Service"]>(
+    initialSettings.localDeviceHostEnabled ? [[localHost.id, localHost]] : [],
+  );
   const digest = yield* Digest.Digest;
   const configPath = (hostId: DeviceHostId, deviceId?: DeviceId) =>
     agentDeviceConfigPath(config.stateDir, hostId, path, deviceId).pipe(
@@ -1565,11 +1572,12 @@ export const make = Effect.gen(function* () {
       : JSON.stringify(current) === JSON.stringify(previous);
   const reconcile = Effect.fn("DeviceService.reconcile")(function* (
     configuredHosts: ReadonlyArray<DeviceHostConfig>,
+    localEnabled: boolean,
   ) {
     const next = yield* remoteSshDeviceHosts(configuredHosts).pipe(
       Effect.provide(localTargetContext),
     );
-    const removed = yield* service.withLifecycleLock(
+    const { removed, localRemoved } = yield* service.withLifecycleLock(
       Effect.gen(function* () {
         const removed: Array<{ id: string; scope: Scope.Closeable }> = [];
         for (const [id, previous] of configured) {
@@ -1578,10 +1586,12 @@ export const make = Effect.gen(function* () {
           configured.delete(id);
           removed.push({ id, scope: previous.scope });
         }
-        if (removed.length > 0) yield* service.refreshHosts;
-        return removed;
+        const localRemoved = !localEnabled && hosts.delete(localHost.id);
+        if (removed.length > 0 || localRemoved) yield* service.refreshHosts;
+        return { removed, localRemoved };
       }),
     );
+    if (localRemoved) yield* localHost.stop;
     // Stop old writers before deleting config files or publishing replacements, without blocking healthy hosts.
     yield* Effect.forEach(
       removed,
@@ -1595,6 +1605,14 @@ export const make = Effect.gen(function* () {
     yield* service.withLifecycleLock(
       Effect.gen(function* () {
         let added = false;
+        if (localEnabled && !hosts.has(localHost.id)) {
+          // This machine leads every host list, as it did before it was turned off.
+          const others = [...hosts];
+          hosts.clear();
+          hosts.set(localHost.id, localHost);
+          for (const [id, host] of others) hosts.set(id, host);
+          added = true;
+        }
         for (const host of next) {
           if (configured.has(host.id)) continue;
           added = true;
@@ -1653,7 +1671,7 @@ export const make = Effect.gen(function* () {
           configured.set(host.id, { config: host, scope: hostScope });
         }
         // Refresh again after removed scopes closed so a late status write from an old host cannot linger.
-        if (added || removed.length > 0) yield* service.refreshHosts;
+        if (added || removed.length > 0 || localRemoved) yield* service.refreshHosts;
       }),
     );
   });
@@ -1674,9 +1692,9 @@ export const make = Effect.gen(function* () {
     }
     return hosts;
   };
-  yield* reconcile(configuredHosts(yield* settings.getSettings));
+  yield* reconcile(configuredHosts(initialSettings), initialSettings.localDeviceHostEnabled);
   yield* changes.pipe(
-    Stream.runForEach((value) => reconcile(configuredHosts(value))),
+    Stream.runForEach((value) => reconcile(configuredHosts(value), value.localDeviceHostEnabled)),
     Effect.forkIn(scope),
   );
   yield* Effect.addFinalizer(() =>
