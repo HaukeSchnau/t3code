@@ -1623,6 +1623,11 @@ const make = Effect.gen(function* () {
         return reason;
       };
       let onSettle = false;
+      // Another thread in the workspace that has not settled still uses it.
+      const unsettledPeer = group.some(
+        (member) =>
+          member.id !== thread.id && member.settledAt === null && member.archivedAt === null,
+      );
       yield* Effect.gen(function* () {
         const taskFolder = yield* taskFolders.find(worktreePath);
         // The settle rule needs history that shows what a remote or a merge holds, so it leaves
@@ -1893,7 +1898,10 @@ const make = Effect.gen(function* () {
             removalReason = "pull request was merged";
           }
           // The inspection below keeps a workspace with any change no remote has.
-          if (!eligible && onSettle) eligible = settleRemoval = true;
+          if (!eligible && onSettle) {
+            if (unsettledPeer) return keep(waitForStop("another thread here has not settled"));
+            eligible = settleRemoval = true;
+          }
           if (!eligible && !unchangedApplies) return keep(notDueReason);
           const blocked = yield* blockedSinceCheck();
           if (blocked !== null) return keep(blocked);
@@ -2140,6 +2148,7 @@ const make = Effect.gen(function* () {
                 : "no commits beyond the default branch";
           // Removal keeps the branch, but the settle rule takes only what a remote or a merge has.
           if (!eligible && onSettle) {
+            if (unsettledPeer) return keep(waitForStop("another thread here has not settled"));
             const landed = integrated
               ? remote === null
                 ? "work is on the project branch"
@@ -2228,7 +2237,11 @@ const make = Effect.gen(function* () {
         const inspection = yield* measureWorktree(worktreePath, true);
         if (inspection.reason !== null) return keep(inspection.reason);
         const bytes = inspection.bytes;
-        if (pass.dryRun) return removedInPreview(removalReason, bytes);
+        if (pass.dryRun) {
+          const submodules = yield* submoduleRemoval(worktreePath, rules);
+          if (submodules.reason !== null) return keep(submodules.reason);
+          return removedInPreview(removalReason, bytes);
+        }
         yield* withWorkspaceLease(
           worktreePath,
           Effect.gen(function* () {
@@ -2488,6 +2501,8 @@ const make = Effect.gen(function* () {
       [...pendingSettlements].flatMap(([threadId, readyAt]) => (readyAt <= now ? [threadId] : [])),
     );
 
+  // The last notice per thread, so a recheck that decides the same writes nothing.
+  const notedSettlements = new Map<ThreadId, string>();
   const noteSettleOutcome = Effect.fn("StorageCleanup.noteSettleOutcome")(
     function* (outcome: SettleOutcome) {
       const runId = outcome.thread.latestRunId;
@@ -2511,7 +2526,9 @@ const make = Effect.gen(function* () {
           : entry.outcome === "kept"
             ? {
                 title: "Workspace kept",
-                message: `Kept workspace ${name}. ${entry.reason}. It is at ${at}.`,
+                message: outcome.waiting
+                  ? `Kept workspace ${name} for now. ${entry.reason}. It is at ${at}.`
+                  : `Kept workspace ${name}. ${entry.reason}. It is at ${at}.`,
                 level: "warning" as const,
               }
             : {
@@ -2519,6 +2536,8 @@ const make = Effect.gen(function* () {
                 message: `Could not remove workspace ${name}. ${entry.reason}. It is at ${at}.`,
                 level: "warning" as const,
               };
+      if (notedSettlements.get(threadId) === notice.message) return;
+      notedSettlements.set(threadId, notice.message);
       yield* eventSink.write({
         events: [
           {
@@ -2561,8 +2580,8 @@ const make = Effect.gen(function* () {
       ),
   );
 
-  // Tells the thread what the settle rule decided once nothing it waits on remains. A sweep over
-  // every settlement tells older threads only about removals.
+  // Tells the thread what the settle rule decided, again once something it waited on ends. A sweep
+  // over every settlement tells older threads only about removals.
   const finishSettlements = Effect.fn("StorageCleanup.finishSettlements")(function* (
     checked: ReadonlySet<ThreadId>,
     outcomes: ReadonlyArray<SettleOutcome>,
@@ -2571,12 +2590,12 @@ const make = Effect.gen(function* () {
       outcomes.flatMap((outcome) => (outcome.waiting ? [outcome.settledThreadId] : [])),
     );
     for (const outcome of outcomes) {
-      if (outcome.waiting) continue;
       if (
         pendingSettlements.has(outcome.settledThreadId) ||
         outcome.entries.some((entry) => entry.outcome === "removed")
       )
         yield* noteSettleOutcome(outcome);
+      if (!outcome.waiting) notedSettlements.delete(outcome.thread.id);
     }
     for (const threadId of checked) if (!waiting.has(threadId)) pendingSettlements.delete(threadId);
   });

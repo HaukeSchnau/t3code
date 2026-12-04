@@ -68,10 +68,12 @@ kept.
   changes, even under **Edited tracked files**.
   Scratch folders and task folders have no history that says what landed, so the rule leaves them
   to the others. Every other keep rule still applies: running work, live sessions and terminals,
-  shared workspaces and project checkouts inside them.
+  shared workspaces and project checkouts inside them. A subagent or side chat in the same
+  workspace that has not settled keeps it until it settles too.
 - The decision is a `system_notice` on the thread's latest run, one per run
   (`runSignalTurnItem(runId, "workspace-cleanup")`), so a later decision replaces it. Kept or failed
-  is a warning; removed is info.
+  is a warning; removed is info. A keep that waits on something that ends by itself, such as an open
+  session, says "for now", and the thread is checked again when that ends.
 - Automatic sweeps apply the rule only to queued threads. **Delete now** applies it to every settled
   thread and notes each removal in its thread, but not each keep, which would write into every old
   thread. That keeps the first deploy of the rule from sweeping away the workspaces of every thread
