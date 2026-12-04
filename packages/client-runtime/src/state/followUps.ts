@@ -184,6 +184,9 @@ function followUpContext(followUp: FollowUp): ReadonlyArray<string> {
   return lines;
 }
 
+/** The answer "Do what you recommend" sends to a question whose `next` holds the agent's advice. */
+export const FOLLOW_UP_RECOMMENDATION_ANSWER = "Yes, go with your recommendation.";
+
 /**
  * The first message of a thread that picks a follow-up up; its link names the home. An answer to
  * the follow-up's question comes first, as the user's own words.
