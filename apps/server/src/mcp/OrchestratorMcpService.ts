@@ -327,6 +327,7 @@ function scheduledTaskSummary(task: ScheduledTask, mayRun: boolean): Orchestrato
     ...(task.placement === "auto" ? { placement: task.placement } : {}),
     schedule: task.schedule,
     nextRunAt: task.nextRunAt,
+    ...(task.lastRunAt === null ? {} : { lastRunAt: task.lastRunAt }),
     lastRunStatus: task.lastRunStatus,
     ...(task.lastRunError === null ? {} : { lastRunError: task.lastRunError }),
     ...(task.consecutiveFailures ? { consecutiveFailures: task.consecutiveFailures } : {}),
