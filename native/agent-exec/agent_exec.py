@@ -238,6 +238,18 @@ def thread_slice(record):
     return "app-t3code-agents-t" + (key[1] if key else hashlib.sha256(thread.encode()).hexdigest()[:20]) + ".slice"
 
 
+def stop_thread_on_failure(record):
+    """systemd-run's property for the helpers that hold a thread's network, process namespace and
+    home union. A process keeps the namespaces and mounts it entered, so once a helper fails, as by
+    the OOM killer, the thread's provider and commands keep failing on a dead network (as DNS
+    errors) or home (ENOTCONN) until they exit. Stopping the slice ends them, and the next launch
+    starts the thread whole. A requested stop, such as `retire` or a home remount, succeeds and
+    leaves the slice running."""
+    stop = f"{shutil.which('systemctl')} --user stop --no-block {thread_slice(record)}"
+    # systemd expands `$$` to `$` before /bin/sh reads the script.
+    return f"--property=ExecStopPost=/bin/sh -c '[ \"$$SERVICE_RESULT\" = success ] || exec {stop}'"
+
+
 def in_slice(slice_name):
     """Whether this process already runs in `slice_name`, such as a provider T3 scoped there."""
     try:

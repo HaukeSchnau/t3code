@@ -68,6 +68,7 @@ def ensure(runtime, record):
             "systemd-run", "--user", "--quiet", "--collect", "--unit", unit_name(runtime, record),
             "--slice=" + runtime.thread_slice(record),
             "--property=Type=notify", "--property=TimeoutStartSec=30",
+            runtime.stop_thread_on_failure(record),
             "--setenv=AGENT_EXEC_STATE=" + str(runtime.STATE),
             "--setenv=XDG_RUNTIME_DIR=" + str(mount.parents[2]),
             runtime.LAUNCHER, "home", "--root", record["root"],
@@ -160,8 +161,9 @@ def serve(runtime, record):
             notification.connect("\0" + address[1:] if address.startswith("@") else address)
             notification.sendall(b"READY=1")
         code = child.wait()
-        # libfuse can return a positive status after its signal handler stops the loop.
-        if code != 0 and not stopping:
+        # libfuse can return a positive status after its signal handler stops the loop, and any
+        # status when something else unmounted the union.
+        if not stopping:
             raise RuntimeError(f"The home union exited with status {code}")
     finally:
         if os.path.ismount(mount):
