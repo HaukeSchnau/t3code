@@ -21,6 +21,7 @@ import { extendConnectionAttemptTimeout, keepOutboundFetchOnHttp1 } from "./outb
 import { sharedServerCommandFlags } from "./cli/config.ts";
 import { projectCommand } from "./cli/project.ts";
 import { settingsCommand } from "./cli/settings.ts";
+import { storageCommand } from "./cli/storage.ts";
 import { feedbackCommand } from "./cli/feedback.ts";
 import { threadCommand } from "./cli/thread.ts";
 import { workflowCommand } from "./cli/workflow.ts";
@@ -97,6 +98,8 @@ export const makeCli = ({ cloudEnabled = hasCloudPublicConfig } = {}) =>
       projectCommand,
       // Fork: `t3 settings` (patches/settings-cli.md).
       settingsCommand,
+      // Fork: `t3 storage cleanup` (patches/storage-cleanup.md).
+      storageCommand,
       threadCommand,
       feedbackCommand,
       workflowCommand,

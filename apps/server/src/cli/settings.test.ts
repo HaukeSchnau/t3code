@@ -5,7 +5,7 @@ import * as NodePath from "node:path";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { EnvironmentHttpApi } from "@t3tools/contracts";
+import { EnvironmentHttpApi, type StorageCleanupReport } from "@t3tools/contracts";
 import * as NetService from "@t3tools/shared/Net";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -38,6 +38,7 @@ import {
 import * as ServerSettings from "../serverSettings.ts";
 import * as ServerStatusHttp from "../status/http.ts";
 import * as ReleaseLease from "../status/ReleaseLease.ts";
+import * as StorageCleanup from "../storageCleanup.ts";
 
 const layerCliRuntime = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer);
 const ORIGIN = "http://127.0.0.1:3773";
@@ -97,6 +98,7 @@ class SettingsRoutesApi extends HttpApi.make("environment").add(EnvironmentHttpA
 const serveRoutes = Effect.fn("SettingsCliTest.serveRoutes")(function* (
   baseDir: string,
   drain: Effect.Effect<void> = Effect.void,
+  storageCleanup: Partial<StorageCleanup.StorageCleanup["Service"]> = {},
 ) {
   // The server runtime gives handlers these per request; the test hands them over itself.
   const services = yield* Layer.build(
@@ -104,6 +106,7 @@ const serveRoutes = Effect.fn("SettingsCliTest.serveRoutes")(function* (
       EnvironmentAuth.layer,
       ServerSettings.layer,
       Layer.mock(LocalPlacement.LocalPlacement)({ drain }),
+      Layer.mock(StorageCleanup.StorageCleanup)(storageCleanup),
       ReleaseLease.layer,
     ).pipe(
       // The real identity: tokens the CLI mints name the environment id stored in `baseDir`.
@@ -169,6 +172,67 @@ it.live("reads and patches through the real routes, then revokes the CLI's sessi
 
     const token = server.tokens.at(-1)!;
     assert.equal((yield* server.call("GET", "/api/server/settings", token)).status, 401);
+  }).pipe(Effect.provide(layerTest), Effect.scoped),
+);
+
+it.live("storage cleanup --dry-run lists the server's preview and never runs cleanup", () =>
+  Effect.gen(function* () {
+    const home = yield* makeHome();
+    const runs = yield* Ref.make(0);
+    const entry = {
+      kind: "worktree",
+      projectPath: "/code/app",
+      threadId: null,
+      files: null,
+    } as const;
+    const report: StorageCleanupReport = {
+      trigger: "manual",
+      dryRun: true,
+      startedAt: "2026-12-04T00:00:00.000Z",
+      finishedAt: "2026-12-04T00:00:01.000Z",
+      entries: [
+        {
+          ...entry,
+          outcome: "kept",
+          reason: "Change kxyz is not on a remote bookmark or tag",
+          path: "/ws/unpushed",
+          threadTitle: "Unpushed",
+          bytes: null,
+        },
+        {
+          ...entry,
+          outcome: "removed",
+          reason: "Its changes are on a remote",
+          path: "/ws/landed",
+          threadTitle: "Landed",
+          bytes: 1024,
+        },
+      ],
+      counts: { removed: 1, kept: 1, failed: 0 },
+      omittedCount: 0,
+      bytesFreed: 0,
+    };
+    const server = yield* serveRoutes(home.baseDir, Effect.void, {
+      preview: Effect.succeed(report),
+      runNow: Ref.update(runs, (count) => count + 1).pipe(Effect.as(report)),
+    });
+
+    const listed = yield* runCli([
+      "storage",
+      "cleanup",
+      "--dry-run",
+      "--base-dir",
+      home.baseDir,
+    ]).pipe(Effect.provideService(FetchHttpClient.Fetch, server.fetch));
+    assert.equal(
+      listed.stdout,
+      [
+        "would remove  /ws/landed (Landed): Its changes are on a remote",
+        "would keep  /ws/unpushed (Unpushed): Change kxyz is not on a remote bookmark or tag",
+        "Preview: 1 would be removed, 1 kept, 0 failed. Nothing was changed.",
+      ].join("\n"),
+    );
+    assert.equal(yield* Ref.get(runs), 0);
   }).pipe(Effect.provide(layerTest), Effect.scoped),
 );
 
