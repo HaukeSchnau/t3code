@@ -91,6 +91,14 @@ export function sessionRecycleAt(env: NodeJS.ProcessEnv): number | undefined {
   return Number.isFinite(bytes) && bytes >= 1 ? Math.floor(bytes) : undefined;
 }
 
+/** An OOM score adjustment as `systemctl show` prints it; undefined unless one. */
+export function parseOomScoreAdjust(text: string): number | undefined {
+  const value = text.trim();
+  if (!/^-?\d+$/.test(value)) return undefined;
+  const score = Number(value);
+  return score >= -1000 && score <= 1000 ? score : undefined;
+}
+
 export interface ScopeState {
   readonly loadState: string;
   readonly activeState: string;
@@ -281,6 +289,19 @@ export const make = Effect.gen(function* () {
         expansionProbe._tag === "Some" && expansionProbe.value.code === 0
           ? ["--expand-environment=no"]
           : [];
+      // Agents take the OOM score the user manager gives its units (detached jobs, dev servers,
+      // world helpers), so a full agents slice loses its largest process. On 4 Dec agents at 300
+      // beside units at 800 let a 6 GB tool grow while the kernel killed fifty small helpers.
+      const managerScore = yield* run(systemctl, [
+        "--user",
+        "show",
+        "--property=DefaultOOMScoreAdjust",
+        "--value",
+      ]);
+      const oomScoreAdjust =
+        managerScore._tag === "Some" && managerScore.value.code === 0
+          ? parseOomScoreAdjust(managerScore.value.stdout)
+          : undefined;
       const setProperties = Effect.fn("agentScope.setProperties")(function* (
         slice: string,
         properties: ReadonlyArray<string>,
@@ -373,6 +394,7 @@ export const make = Effect.gen(function* () {
         ...agentMemoryLimits(NodeOS.totalmem(), yield* readHasSwap, hostEnvironment),
         recycleAt,
         oomPolicy: supportsOomPolicy,
+        oomScoreAdjust,
       });
       return {
         systemdRun,
@@ -381,6 +403,7 @@ export const make = Effect.gen(function* () {
         runtimeDir,
         supportsOomPolicy,
         noExpansion,
+        oomScoreAdjust,
         applyMemoryLimits,
         sessionMemoryMax: () => sessionMemoryMax,
         recycleAt,
@@ -738,6 +761,7 @@ export const make = Effect.gen(function* () {
         runtimeDir: scope.runtimeDir,
         slice: slice ?? (survivesRestart === true ? AGENT_SLICE : ownedSlice),
         unit,
+        oomScoreAdjust: scope.oomScoreAdjust,
         // Without an owning thread nothing reads the result, so let systemd
         // unload the unit even when it fails. A session outlives its tools'
         // OOM kills, so the agent sees the killed tool and carries on.
@@ -745,7 +769,12 @@ export const make = Effect.gen(function* () {
           ...SCOPE_OPTIONS,
           ...scope.noExpansion,
           ...(scope.supportsOomPolicy ? ["--property=OOMPolicy=continue"] : []),
-          ...(sharedScope ? [] : [`--property=MemoryMax=${scope.sessionMemoryMax()}`]),
+          // The cap counts RAM only, so without a swap limit a scope grows past it into the
+          // slice's swap. On 4 Dec a Claude session's scope on dev-hauke held 7.7 GB of swap
+          // beside 7.1 GB under its 8 GiB cap, and the slice ran out before the scope did.
+          ...(sharedScope
+            ? []
+            : [`--property=MemoryMax=${scope.sessionMemoryMax()}`, "--property=MemorySwapMax=0"]),
           ...(owned ? [] : ["--collect"]),
         ],
       };

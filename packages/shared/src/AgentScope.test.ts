@@ -30,6 +30,39 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("agentScopeComm
     expect(Number(score)).toBeGreaterThanOrEqual(AGENT_OOM_SCORE_ADJ);
     expect(args).toEqual(["a b", "$HOME"]);
 
+    const scoped = (oomScoreAdjust: number | undefined) => {
+      const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-agent-scoped-"));
+      try {
+        // Stands in for systemd-run, which execs the agent in the same process.
+        const systemdRun = NodePath.join(directory, "systemd-run");
+        NodeFS.writeFileSync(systemdRun, "#!/bin/sh\ncat /proc/self/oom_score_adj\n", {
+          mode: 0o700,
+        });
+        const scopedLaunch = agentScopeCommand({
+          command: "agent",
+          args: [],
+          scope: {
+            systemdRun,
+            slice: "app.slice",
+            unit: "t3code-agent.scope",
+            runtimeDir: directory,
+            options: [],
+            oomScoreAdjust,
+          },
+        });
+        return Number(
+          NodeChildProcess.spawnSync(scopedLaunch.command, [...scopedLaunch.args], {
+            encoding: "utf8",
+          }).stdout.trim(),
+        );
+      } finally {
+        NodeFS.rmSync(directory, { recursive: true, force: true });
+      }
+    };
+    // The user manager's score for its units, or upstream's without one.
+    expect(scoped(900)).toBeGreaterThanOrEqual(900);
+    expect(scoped(undefined)).toBeGreaterThanOrEqual(AGENT_OOM_SCORE_ADJ);
+
     const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-agent-launcher-"));
     try {
       const launcher = NodePath.join(directory, "launch's");
