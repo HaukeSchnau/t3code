@@ -2036,7 +2036,6 @@ export default function ChatView(props: ChatViewProps) {
     environmentId,
     activeProject?.workspaceRoot,
     vcsKind,
-    knownIsGitRepo,
     activeProject?.world,
   );
   // Every thread in a world gets its own thread world (patches/worlds.md).

@@ -1,7 +1,7 @@
 /**
  * Server-managed workspaces in the composer (patches/workspaces.md).
- * jj and directory projects get jj workspaces or copies without Git or a base branch, and an
- * isolated runtime only when chosen. Plain Git projects keep upstream's worktree flow.
+ * jj projects get jj workspaces without a base branch, and an isolated runtime only when chosen.
+ * Git projects and folders without a repository keep upstream's worktree flow.
  */
 import { useAtomValue } from "@effect/atom-react";
 import { useSyncExternalStore } from "react";
@@ -22,14 +22,12 @@ export function useManagedWorkspaces(
   environmentId: EnvironmentId | null,
   projectRoot: string | null | undefined,
   vcsKind: VcsDriverKind | undefined,
-  isRepo: boolean | undefined,
   world?: string | null,
 ): ManagedWorkspacesCapability | null {
   return managedWorkspacesForProject({
     config: useAtomValue(serverEnvironment.configValueAtom(environmentId)),
     projectRoot,
     vcsKind,
-    isRepo,
     world,
   });
 }

@@ -78,7 +78,6 @@ caller and should go:
 - agent-exec's directory projects: the unionfs-fuse overlay (`nix/agent-exec-unionfs-quiet.patch`),
   repository discovery with four-at-a-time cloning, and the `agent-workspace-files@` unit. A thread
   world does the same job per repository, at checkout speed, with nothing to clone.
-- The guarded directory copy in [Workspaces](workspaces.md), whose only large user is the umbrella.
 - The Librarian's `librarian_read_file` fallback through the forges, since every indexed
   repository is then a readable path ([Librarian](librarian.md)).
 
