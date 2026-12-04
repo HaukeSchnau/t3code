@@ -23,6 +23,10 @@ control socket and the rules. In short:
   repositories follow the catalog.
 - `status` reports unpushed work across checkouts, worktree admin dirs and the mirrors'
   `refs/heads`; `teardown` refuses while any of it would be lost.
+- `hold`, `export` and `import` carry a thread's checkouts, with their unpushed commits, jj
+  operation log and ignored files, to another host or into a shelved capsule
+  ([#301](https://git.schnau.dev/schnau/t3code/issues/301)); `teardown` with `moved` then lets the
+  source's copy go.
 - The Linux Release ships the binary (`nix/worldfs.nix`, a payload in `flake.nix`). Infra runs it
   as the `worldfs` user unit and owns the machine cache. The daemon moves to a new Release's
   binary in its own process once no thread runs, so no deploy restarts it.
@@ -74,7 +78,6 @@ caller and should go:
 - agent-exec's directory projects: the unionfs-fuse overlay (`nix/agent-exec-unionfs-quiet.patch`),
   repository discovery with four-at-a-time cloning, and the `agent-workspace-files@` unit. A thread
   world does the same job per repository, at checkout speed, with nothing to clone.
-- The guarded directory copy in [Workspaces](workspaces.md), whose only large user is the umbrella.
 - The Librarian's `librarian_read_file` fallback through the forges, since every indexed
   repository is then a readable path ([Librarian](librarian.md)).
 

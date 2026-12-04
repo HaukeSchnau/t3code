@@ -30,7 +30,6 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import { ManagedWorkspaceError } from "../workspace/WorkspaceCommand.ts";
 import * as ScheduledTaskService from "./ScheduledTaskService.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 
@@ -198,48 +197,6 @@ it.effect("keeps the task list order when a toggle or edit rewrites updated_at",
       const edit = { ...input(older.task.id), requireExisting: true, title: "Edited" };
       yield* service.upsert(yield* decodeUpsertInput({ ...edit, enabled: false }));
       expect(yield* listedIds).toEqual(order);
-    }).pipe(Effect.provide(ScheduledTaskService.layer.pipe(Layer.provide(layerDependencies))));
-  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
-);
-
-it.effect("refuses to save a task whose runs could not get their own workspace", () =>
-  Effect.gen(function* () {
-    const layerDependencies = Layer.mergeAll(
-      NodeCrypto.layer,
-      Scheduler.layer,
-      ManagedPolicy.layerTest(),
-      Layer.mock(ThreadLaunchService.ThreadLaunchService)({
-        checkWorkspaceCopy: () =>
-          Effect.fail(
-            new ManagedWorkspaceError({
-              operation: "DirectoryCopyWorkspaces.checkSize",
-              detail: "The project is 174.1 GiB, more than the 5.0 GiB a workspace copy may use.",
-            }),
-          ),
-      }),
-      Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
-        namedProjectsRoot: "/projects",
-        isScratchProject: () => Effect.succeed(false),
-      }),
-      Layer.mock(ThreadManagementService.ThreadManagementService)({}),
-      Layer.mock(SecretRequests.SecretRequests)({}),
-    );
-    yield* Effect.gen(function* () {
-      const service = yield* ScheduledTaskService.ScheduledTaskService;
-      const input = yield* decodeUpsertInput({
-        title: "Daily check",
-        prompt: "Check the forwarder.",
-        enabled: true,
-        schedule: { type: "fixed_time", timeOfDay: "07:00" },
-        projectId: "project-too-big",
-        workspaceStrategy: { type: "worktree", baseRef: "main", startFromOrigin: true },
-        modelSelection: { instanceId: "codex", model: "gpt-5.4" },
-        runtimeMode: "full-access",
-        interactionMode: "default",
-      });
-      const failure = yield* service.upsert(input).pipe(Effect.flip);
-      expect(failure.message).toContain("174.1 GiB");
-      expect((yield* service.list()).tasks).toEqual([]);
     }).pipe(Effect.provide(ScheduledTaskService.layer.pipe(Layer.provide(layerDependencies))));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );

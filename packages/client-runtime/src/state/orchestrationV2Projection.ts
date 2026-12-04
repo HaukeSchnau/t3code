@@ -336,6 +336,7 @@ export function applyOrchestrationV2ProjectionEvent(
     case "thread.provider-switched":
     case "thread.guest-share-updated":
     case "thread.asks-updated":
+    case "thread.move-updated":
       return { ...base, thread: event.payload };
     // Reordering and PR refreshes keep the orchestrator's activity time, as the server does.
     case "thread.active-reordered":

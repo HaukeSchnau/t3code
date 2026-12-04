@@ -278,6 +278,8 @@ const make = Effect.gen(function* () {
           provider.enabled && provider.installed ? [provider.instanceId] : [],
         ),
         updating: yield* updating,
+        // A world thread can move here from another host (patches/capsules.md).
+        capsules: servesWorlds,
         ...(projectId === undefined ? {} : { projectId }),
       } satisfies PlacementReport;
     },

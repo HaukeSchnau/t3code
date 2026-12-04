@@ -36,6 +36,9 @@ type request struct {
 	registerReq
 	Repo  string `json:"repo"`
 	Force bool   `json:"force"`
+	Held  bool   `json:"held"`
+	Dir   string `json:"dir"` // a capsule's repos directory
+	Moved bool   `json:"moved"`
 }
 
 // startServing accepts connections until the listener closes or reaches
@@ -194,10 +197,37 @@ func (m *machine) call(req request, pid int) (okResult, error) {
 		if err != nil {
 			return nil, err
 		}
-		if err := m.teardown(t); err != nil {
+		if err := m.teardown(t, req.Moved); err != nil {
 			return nil, err
 		}
 		return okResult{"ok": true}, nil
+	case "hold":
+		t, err := m.thread(req.Thread, pid)
+		if err != nil {
+			return nil, err
+		}
+		if err := m.hold(t, req.Held); err != nil {
+			return nil, err
+		}
+		return okResult{"ok": true}, nil
+	case "export", "import":
+		t, err := m.thread(req.Thread, pid)
+		if err != nil {
+			return nil, err
+		}
+		if !filepath.IsAbs(req.Dir) {
+			return nil, apiErr("invalid", "dir must be absolute")
+		}
+		var repos []capsuleResult
+		if req.Method == "export" {
+			repos, err = m.export(t, req.Dir)
+		} else {
+			repos, err = m.importCapsule(t, req.Dir)
+		}
+		if err != nil {
+			return nil, err
+		}
+		return okResult{"ok": true, "repos": repos}, nil
 	case "sync":
 		// A launch calls this from its new namespace before it starts
 		// the command, so a checkout or catalog change that raced the
@@ -287,6 +317,7 @@ func (m *machine) status(t *thread) okResult {
 	}
 	count, bytes := t.usage()
 	refusals := append([]refusal(nil), t.Refusals...)
+	held := t.Held
 	m.mu.Unlock()
 	sort.Slice(items, func(i, j int) bool { return items[i].name < items[j].name })
 	var repos []repoStatus
@@ -310,7 +341,7 @@ func (m *machine) status(t *thread) okResult {
 		repos = append(repos, s)
 	}
 	return okResult{
-		"ok": true, "thread": t.ID, "world": t.World, "path": t.Path,
+		"ok": true, "thread": t.ID, "world": t.World, "path": t.Path, "held": held,
 		"checkedOut": count, "bytes": bytes,
 		"cap":      map[string]any{"free": m.policy.Free, "perMinute": m.policy.PerWindow, "maxRepos": m.policy.MaxRepos, "maxBytes": m.policy.MaxBytes},
 		"repos":    repos,

@@ -287,10 +287,6 @@ export class ThreadLaunchService extends Context.Service<
       | ThreadLaunchNotRepositoryError
       | TaskFolderError
     >;
-    /** Check before a scheduled launch that a directory project can be copied; nobody watches that launch. */
-    readonly checkWorkspaceCopy: (
-      input: Pick<ThreadLaunchInput, "projectId" | "workspaceStrategy">,
-    ) => Effect.Effect<void, ManagedWorkspaceError>;
     /** True only when the project's folder is known not to be a Git repository. */
     readonly isNonGitProject: (projectId: ProjectId) => Effect.Effect<boolean>;
     /**
@@ -650,21 +646,6 @@ const make = Effect.gen(function* () {
     return (yield* git.hasCommit({ cwd, refName: "HEAD" }))
       ? { startRef: "HEAD", baseRefName: "HEAD" }
       : null;
-  });
-
-  const checkWorkspaceCopy: ThreadLaunchService["Service"]["checkWorkspaceCopy"] = Effect.fn(
-    "ThreadLaunchService.checkWorkspaceCopy",
-  )(function* (input) {
-    if (yield* managedFolders.isScratchProject(input.projectId)) return;
-    const project = Option.getOrUndefined(
-      yield* projects.getById(input.projectId).pipe(Effect.orElseSucceed(() => Option.none())),
-    );
-    if (project === undefined) return;
-    yield* managedWorkspaces.checkCopy({
-      projectId: project.id,
-      projectRoot: project.workspaceRoot,
-      strategy: input.workspaceStrategy,
-    });
   });
 
   const worktreeIsShared = Effect.fn("ThreadLaunchService.worktreeIsShared")(function* (
@@ -2181,7 +2162,7 @@ const make = Effect.gen(function* () {
         .getById(input.projectId)
         .pipe(Effect.orElseSucceed(() => Option.none()));
       if (Option.isNone(project)) return strategy;
-      // jj and directory projects get managed workspaces (patches/workspaces.md).
+      // A project that gets a managed workspace keeps the request (patches/workspaces.md).
       const routed = yield* managedWorkspaces
         .launchBackendFor({ projectId: input.projectId, projectRoot: project.value.workspaceRoot })
         .pipe(Effect.orElseSucceed(() => undefined));
@@ -2206,7 +2187,6 @@ const make = Effect.gen(function* () {
   return ThreadLaunchService.of({
     launch,
     checkWorktreeBase,
-    checkWorkspaceCopy,
     isNonGitProject,
     childWorktreeRepositories,
     resolveClientWorkspaceStrategy,

@@ -27,6 +27,7 @@ import * as Schedule from "effect/Schedule";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
+import { shelvedDirFor } from "../capsules/shelvedDir.ts";
 import * as ServerConfig from "../config.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProcessRunner from "../processRunner.ts";
@@ -44,10 +45,12 @@ import { withWorkspaceLease } from "../workspace/workspaceLease.ts";
 import { looseFiles, removeEmptyTree } from "./looseFiles.ts";
 import {
   forgetThreadWorldState,
+  importThreadCapsule,
   keepThreadWorldHomeFile,
   pushThreadWorldNotes,
   registeredThreadKey,
   registerThreadWorld,
+  retireMovedThreadWorld,
   threadSliceUsage,
   threadWorldHomeChanges,
   threadWorldNotesState,
@@ -58,6 +61,7 @@ import {
   threadWorldOf,
   threadWorldRoot,
   worldProjectRoot,
+  worldThreadKey,
   worldThreadSlice,
 } from "./threadWorldPaths.ts";
 import {
@@ -229,11 +233,35 @@ const make = Effect.gen(function* () {
       );
     }
     const world = yield* threadWorld(input.cwd);
-    if (world === undefined || world.thread !== undefined) return;
+    if (world === undefined) return;
+    // A shelved world comes back from its capsule, with its work and home (patches/capsules.md).
+    const shelved = shelvedDirFor(config.baseDir, worldThreadKey(input.threadId));
+    const onShelf = NodeFS.existsSync(NodePath.join(shelved, "world", "registration.json"));
+    if (world.thread !== undefined && !onShelf) return;
     const shell = yield* threads
       .getThreadShell(input.threadId)
       .pipe(Effect.mapError((error) => error.message));
     if (shell === null) return yield* Effect.fail("The thread no longer exists.");
+    if (onShelf) {
+      if (world.thread !== undefined) {
+        // Shelving packed this world but couldn't remove it; nothing ran in it since.
+        yield* retireMovedThreadWorld(world.root).pipe(
+          Effect.provide(context),
+          Effect.mapError(
+            (error) => `The thread's world could not make room for its shelf: ${error.message}`,
+          ),
+        );
+      }
+      yield* Effect.logInfo("Unshelving a thread world", { root: world.root });
+      yield* importThreadCapsule(world.root, shelved, shell.projectId).pipe(
+        Effect.provide(context),
+        Effect.mapError(
+          (error) => `The thread's shelved world could not be unpacked: ${error.message}`,
+        ),
+      );
+      yield* Effect.sync(() => NodeFS.rmSync(shelved, { recursive: true, force: true }));
+      return;
+    }
     yield* Effect.logInfo("Recreating a thread world", { root: world.root });
     yield* registerThreadWorld({
       root: world.root,

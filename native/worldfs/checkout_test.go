@@ -289,16 +289,16 @@ func TestStatusAndTeardown(t *testing.T) {
 	}
 
 	ns.alive = true
-	if err := m.teardown(th); code(err) != "live" {
+	if err := m.teardown(th, false); code(err) != "live" {
 		t.Fatalf("teardown of a live thread: %v", err)
 	}
 	ns.alive = false
-	if err := m.teardown(th); code(err) != "work" || !strings.Contains(err.Error(), "example.com/x/a (1 changed files") {
+	if err := m.teardown(th, false); code(err) != "work" || !strings.Contains(err.Error(), "example.com/x/a (1 changed files") {
 		t.Fatalf("teardown with work: %v", err)
 	}
 	os.Remove(filepath.Join(dir, "dirty.txt"))
 	run(t, dir, "jj", "st") // jj's own commits are on the branch or empty
-	if err := m.teardown(th); err != nil {
+	if err := m.teardown(th, false); err != nil {
 		t.Fatalf("teardown: %v", err)
 	}
 	if ents, _ := os.ReadDir(filepath.Join(w.mirror(a), "worktrees")); len(ents) != 0 {
@@ -419,7 +419,7 @@ func TestResetAwayCommitIsWork(t *testing.T) {
 	if err != nil || wk.Commits != 1 || !wk.lost() {
 		t.Fatalf("work %+v, %v", wk, err)
 	}
-	if err := m.teardown(th); code(err) != "work" {
+	if err := m.teardown(th, false); code(err) != "work" {
 		t.Fatalf("teardown: %v", err)
 	}
 }

@@ -264,3 +264,116 @@ export const threadSliceUsage = Effect.fn("ThreadWorlds.sliceUsage")(function* (
     ...(cpu === undefined ? {} : { cpuSeconds: cpu / 1e9 }),
   } satisfies WorldThreadUsage;
 });
+
+/** What a capsule export found running in the thread, none of which moves (patches/capsules.md). */
+export const CapsuleResidue = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("process"),
+    unit: Schema.String,
+    command: Schema.String,
+    cwd: Schema.optional(Schema.NullOr(Schema.String)),
+    ports: Schema.optional(Schema.Array(Schema.Number)),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("service"),
+    name: Schema.String,
+    command: Schema.optional(Schema.NullOr(Schema.String)),
+    cwd: Schema.optional(Schema.NullOr(Schema.String)),
+    port: Schema.optional(Schema.NullOr(Schema.Number)),
+    url: Schema.optional(Schema.NullOr(Schema.String)),
+  }),
+]);
+export type CapsuleResidue = typeof CapsuleResidue.Type;
+
+const decodeCapsuleExport = Schema.decodeEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      residue: Schema.Array(CapsuleResidue),
+      bytes: Schema.optional(Schema.Record(Schema.String, Schema.Number)),
+    }),
+  ),
+);
+
+/**
+ * `agent-exec capsule-export`: records what runs in the thread, stops it, has worldfs hold it
+ * still, and packs its world and layer into `dir`. It deletes nothing.
+ */
+export const exportThreadCapsule = Effect.fn("ThreadWorlds.capsuleExport")(function* (
+  root: string,
+  dir: string,
+) {
+  const launcher = yield* requireLauncher("ThreadWorlds.capsuleExport");
+  const output = yield* runWorkspaceCommandOrFail({
+    operation: "ThreadWorlds.capsuleExport",
+    command: launcher,
+    args: ["capsule-export", root, "--out", dir],
+    timeout: "20 minutes",
+  });
+  return yield* decodeCapsuleExport(output).pipe(
+    Effect.mapError((cause) =>
+      fail(
+        "ThreadWorlds.capsuleExport",
+        "agent-exec returned an unreadable capsule summary.",
+        cause,
+      ),
+    ),
+  );
+});
+
+/**
+ * `agent-exec capsule-import`: unpacks a capsule's world and layer at `root` and registers it
+ * under this host's project for the world.
+ */
+export const importThreadCapsule = Effect.fn("ThreadWorlds.capsuleImport")(function* (
+  root: string,
+  dir: string,
+  projectId: string,
+) {
+  const launcher = yield* requireLauncher("ThreadWorlds.capsuleImport");
+  const output = yield* runWorkspaceCommandOrFail({
+    operation: "ThreadWorlds.capsuleImport",
+    command: launcher,
+    args: ["capsule-import", root, "--from", dir, "--project-id", projectId],
+    timeout: "20 minutes",
+  });
+  const registration = yield* decodeRegistration(output).pipe(
+    Effect.mapError((cause) =>
+      fail("ThreadWorlds.capsuleImport", "agent-exec returned an unreadable registration.", cause),
+    ),
+  );
+  if (registration.root !== root) {
+    return yield* fail(
+      "ThreadWorlds.capsuleImport",
+      "agent-exec returned another thread world's registration.",
+    );
+  }
+});
+
+/** `agent-exec capsule-release`: an aborted move lets worldfs move the thread's repos again. */
+export const releaseThreadCapsule = Effect.fn("ThreadWorlds.capsuleRelease")(function* (
+  root: string,
+) {
+  const launcher = yield* requireLauncher("ThreadWorlds.capsuleRelease");
+  yield* runWorkspaceCommandOrFail({
+    operation: "ThreadWorlds.capsuleRelease",
+    command: launcher,
+    args: ["capsule-release", root],
+    timeout: "1 minute",
+  });
+});
+
+/**
+ * `agent-exec retire --remove-checkout --moved`: removes a thread world whose work now lives in
+ * a capsule or on another host, home layer included.
+ */
+export const retireMovedThreadWorld = Effect.fn("ThreadWorlds.retireMoved")(function* (
+  root: string,
+) {
+  const launcher = yield* requireLauncher("ThreadWorlds.retireMoved");
+  yield* runWorkspaceCommandOrFail({
+    operation: "ThreadWorlds.retireMoved",
+    command: launcher,
+    args: ["retire", root, "--remove-checkout", "--moved"],
+    timeout: "5 minutes",
+  });
+});

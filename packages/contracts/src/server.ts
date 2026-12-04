@@ -1049,6 +1049,7 @@ export const ServerIdleBusyReason = Schema.Literals([
   "pending-user-input",
   "undelivered-transcript-events",
   "command-in-progress",
+  "background-work",
 ]);
 export type ServerIdleBusyReason = typeof ServerIdleBusyReason.Type;
 

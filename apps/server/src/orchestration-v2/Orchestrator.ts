@@ -19,6 +19,7 @@ import { isCodexOverloadFailure, isMessageFreeTurn } from "@t3tools/shared/codex
 import { threadIssueKeysEqual } from "@t3tools/contracts";
 import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-definitions/registry";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
+import { CapsuleHooks } from "../capsules/CapsuleHooks.ts";
 import {
   normalizeThreadPullRequestKey,
   visibleThreadPullRequests,
@@ -674,6 +675,11 @@ function wakeWorkStartedAt(
 
 const threadPullRequestLinksEqual = Schema.toEquivalence(Schema.NullOr(ThreadLinkedPullRequest));
 
+/** A thread moving to another host, or already moved, starts no run here (patches/capsules.md). */
+function threadMoveHoldsRuns(thread: Pick<OrchestrationV2AppThread, "move">): boolean {
+  return thread.move?.state === "moving" || thread.move?.state === "moved";
+}
+
 /** Unfinished runs (including queued) or open requests block moving a thread to another project. */
 export function threadHasUnfinishedWork(records: {
   readonly runs: ReadonlyArray<{ readonly status: string }>;
@@ -698,6 +704,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.unarchive":
     case "thread.delete":
     case "thread.guest-share.open":
+    case "thread.move.set":
     case "thread.guest-share.redeem":
     case "thread.guest-share.close":
     case "thread.guest-message.submit":
@@ -2705,7 +2712,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         projection.thread.deletedAt !== null ||
         // A thread waiting to move, moving or moved starts nothing more here.
         (projection.thread.handoff !== undefined && projection.thread.handoff.state !== "failed") ||
-        projection.runs.some(isActiveRun)
+        projection.runs.some(isActiveRun) ||
+        threadMoveHoldsRuns(projection.thread)
       ) {
         return;
       }
@@ -4593,6 +4601,31 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           } satisfies PendingOrchestrationEffectV2,
         ]);
   };
+
+  // Fork (patches/capsules.md): ThreadMoves records each step of a move or shelve on the thread.
+  const dispatchThreadMove = Effect.fn("orchestrationV2.dispatch.threadMove")(function* (
+    command: Extract<OrchestrationV2ServerCommand, { readonly type: "thread.move.set" }>,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+  ) {
+    const { thread } = yield* projectionStore
+      .getThreadRecords(command.threadId, [])
+      .pipe(
+        Effect.mapError(
+          (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+        ),
+      );
+    const { move: _previous, ...withoutMove } = thread;
+    yield* emit(
+      events,
+      command,
+    )({
+      type: "thread.move-updated",
+      threadId: command.threadId,
+      providerInstanceId: thread.providerInstanceId,
+      occurredAt: yield* DateTime.now,
+      payload: command.move === null ? withoutMove : { ...thread, move: command.move },
+    });
+  });
 
   const dispatchGuestShare = Effect.fn("orchestrationV2.dispatch.guestShare")(function* (
     command: GuestShareCommand,
@@ -8522,9 +8555,33 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       freshContext,
     );
     const activeRun = projection.runs.find(isActiveRun);
+    if (projection.thread.move?.state === "moved") {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `This thread moved to ${projection.thread.move.label ?? "another host"}. Send the message there.`,
+      });
+    }
     // Messages after failed or stopped worktree setup must wait for a worktree,
     // rather than start in the project checkout.
     const latestRun = latestExecutedRun(projection.runs);
+    // Fork (patches/capsules.md): a message that would start a turn on a host with no room moves
+    // the thread to one that has room. Messages for a moving thread wait, held, and travel with it.
+    const turnMove =
+      activeRun === undefined &&
+      latestRun !== null &&
+      (dispatchMode.type === "start_immediately" || dispatchMode.type === "queue_after_active") &&
+      command.restartContinuationOfRunId === undefined &&
+      command.manualContinuationOfRunId === undefined &&
+      command.steerFollowUpOfRunId === undefined &&
+      projection.thread.move?.state !== "moving"
+        ? yield* (yield* CapsuleHooks).moveForTurn(projection.thread)
+        : undefined;
+    const moveHoldRun =
+      activeRun === undefined &&
+      (projection.thread.move?.state === "moving" || turnMove !== undefined)
+        ? (latestRun ?? undefined)
+        : undefined;
     const worktreeMissingRun =
       activeRun === undefined &&
       (dispatchMode.type === "queue_after_active" || dispatchMode.type === "start_immediately") &&
@@ -8554,7 +8611,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.steerFollowUpOfRunId === undefined
         ? undefined
         : projection.runs.find((run) => run.id === command.steerFollowUpOfRunId);
-    const queueBehindRun = activeRun ?? worktreeMissingRun ?? steerFollowUpSource;
+    const queueBehindRun = activeRun ?? worktreeMissingRun ?? steerFollowUpSource ?? moveHoldRun;
     const pendingMergeBackTransfers = pendingMergeBackTransfersForThread(projection);
     const startsOrQueuesRun =
       dispatchMode.type === "defer_start" ||
@@ -8685,7 +8742,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const attemptId = idAllocator.derive.runAttempt({ runId, attemptOrdinal: 1 });
       const rootNodeId = idAllocator.derive.rootNode({ runId });
       const checkpointScope =
-        queueBehindRun.status === "preparing" || worktreeMissingRun !== undefined
+        queueBehindRun.status === "preparing" ||
+        worktreeMissingRun !== undefined ||
+        moveHoldRun !== undefined
           ? null
           : yield* runtimePolicy.resolve({ thread: projection.thread, modelSelection }).pipe(
               Effect.flatMap((resolvedRuntimePolicy) =>
@@ -8764,6 +8823,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(steerWhenReadyRunId === undefined ? {} : { steerWhenReadyRunId }),
         // A restart cancels its run; nobody knows whether the provider read the steer, so a person decides.
         ...(worktreeMissingRun !== undefined ||
+        moveHoldRun !== undefined ||
         steerFollowUpSource?.status === "cancelled" ||
         (heldRunsToRelease.length === 0 &&
           queueIsHeld &&
@@ -8969,6 +9029,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           reason: queuedRunStop.reason,
           now,
         });
+      }
+      if (turnMove !== undefined) {
+        // Waits for this dispatch's thread lock, so the move starts once the held message is in.
+        yield* (yield* CapsuleHooks)
+          .startMove({ threadId: command.threadId, move: turnMove })
+          .pipe(Effect.forkDetach);
       }
       return;
     }
@@ -17112,6 +17178,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.guest-message.submit":
       case "thread.guest-message.dismiss":
         yield* dispatchGuestShare(command, events, effects);
+        break;
+      case "thread.move.set":
+        yield* dispatchThreadMove(command, events);
         break;
       case "thread.ask.raise":
       case "thread.ask.withdraw":

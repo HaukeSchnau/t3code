@@ -1,9 +1,9 @@
 // @effect-diagnostics nodeBuiltinImport:off -- workspace kinds are recognised from on-disk markers.
 /**
- * The fork's workspaces next to upstream's Git worktrees (patches/workspaces.md). Git projects and
- * plain directories that track Git folders keep upstream's worktrees; jj repositories get a jj
- * workspace and other directories a guarded copy. A launch can opt a jj or directory project into
- * an isolated agent-exec runtime on Linux hosts with the launcher.
+ * The fork's workspaces next to upstream's Git worktrees (patches/workspaces.md). jj repositories
+ * get a jj workspace; Git projects and plain directories keep upstream's worktrees and task
+ * folders. A launch can opt a jj or directory project into an isolated agent-exec runtime on Linux
+ * hosts with the launcher.
  */
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -33,7 +33,6 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
-import { checkDirectoryCopy, createDirectoryCopy } from "./DirectoryCopyWorkspaces.ts";
 import {
   createIsolatedWorkspace,
   deleteIsolatedWorkspace,
@@ -61,7 +60,8 @@ import {
   type WorkspaceNameError,
 } from "./WorkspaceNaming.ts";
 
-type WorkspaceBackend = "git" | "jj" | "directory" | "isolated" | "world";
+/** `git` is upstream's path: Git worktrees, task folders, or upstream's refusal. */
+type WorkspaceBackend = "git" | "jj" | "isolated" | "world";
 
 /** The launch strategy for a new managed workspace, inside `ThreadLaunchService`. */
 export type ManagedWorkspaceStrategy = ManagedWorkspaceLaunchStrategy & {
@@ -116,7 +116,7 @@ export class ManagedWorkspaces extends Context.Service<
     ) => Effect.Effect<WorkspaceBackend>;
     /**
      * The backend a new thread workspace gets, which launches and handoffs share: `backendFor`,
-     * except that a plain directory with a task-folder plan gets upstream's worktrees (`git`).
+     * with the task-folder plan upstream's path (`git`) provisions a plain directory from.
      * Callers provision from the returned plan, so the folders cannot change in between.
      */
     readonly launchBackendFor: (input: {
@@ -148,12 +148,6 @@ export class ManagedWorkspaces extends Context.Service<
       },
       ManagedWorkspaceError | TaskFolderError
     >;
-    /** Fails now when `strategy` would need a directory copy that `create` would refuse. */
-    readonly checkCopy: (input: {
-      readonly projectId: ProjectId;
-      readonly projectRoot: string;
-      readonly strategy: LaunchWorkspaceStrategy;
-    }) => Effect.Effect<void, ManagedWorkspaceError>;
     readonly create: (
       input: CreateManagedWorkspaceInput,
     ) => Effect.Effect<
@@ -236,26 +230,27 @@ const make = Effect.gen(function* () {
     "ManagedWorkspaces.backendFor",
   )(function* (projectRoot, options) {
     if (yield* isWorldProject(projectRoot)) return "world";
-    const kind = findRepositoryMarker(projectRoot)?.kind ?? "directory";
+    const kind = findRepositoryMarker(projectRoot)?.kind;
     if (kind === "git") return kind;
     if (options?.isolated === true) return "isolated";
     // A separate project's workspaces stay inside its environment, like its own threads. An
     // unreadable registry counts as separate, as ProjectExecution does, so nothing lands on the host.
     const separate =
       launcherHost && (yield* isIsolated(projectRoot).pipe(Effect.orElseSucceed(() => true)));
-    return separate ? "isolated" : kind;
+    if (separate) return "isolated";
+    return kind === "jj" ? kind : "git";
   });
 
   const launchBackendFor: ManagedWorkspaces["Service"]["launchBackendFor"] = Effect.fn(
     "ManagedWorkspaces.launchBackendFor",
   )(function* (input) {
     const backend = yield* backendFor(input.projectRoot, { isolated: input.isolated });
-    if (backend !== "git" && backend !== "directory") return { backend, taskPlan: null };
+    if (backend !== "git") return { backend, taskPlan: null };
     const taskPlan = yield* taskFolders.plan({
       projectId: input.projectId,
       repositories: input.repositories,
     });
-    return { backend: taskPlan === null ? backend : "git", taskPlan };
+    return { backend, taskPlan };
   });
 
   const strategyBackend = (input: {
@@ -299,19 +294,28 @@ const make = Effect.gen(function* () {
       );
     }
     if (strategy.type === "worktree") return { strategy: input.strategy, taskPlan };
+    const isRepo = findRepositoryMarker(input.projectRoot) !== null;
+    if (!isRepo && taskPlan === null) {
+      return yield* fail(
+        "ManagedWorkspaces.resolveLaunchStrategy",
+        "This folder is not a Git repository and tracks no Git folders, so a thread can only work in the folder itself.",
+      );
+    }
     const baseRef =
       strategy.baseRef ??
-      (yield* git.localStatus({ cwd: input.projectRoot }).pipe(
-        // `HEAD` starts each repository of a plain folder from its own default branch.
-        Effect.map((status) => (status.isRepo ? (status.refName ?? undefined) : "HEAD")),
-        Effect.mapError((cause) =>
-          fail(
-            "ManagedWorkspaces.resolveLaunchStrategy",
-            "Could not read the current branch.",
-            cause,
-          ),
-        ),
-      ));
+      (isRepo
+        ? yield* git.localStatus({ cwd: input.projectRoot }).pipe(
+            Effect.map((status) => status.refName ?? undefined),
+            Effect.mapError((cause) =>
+              fail(
+                "ManagedWorkspaces.resolveLaunchStrategy",
+                "Could not read the current branch.",
+                cause,
+              ),
+            ),
+          )
+        : // `HEAD` starts each repository of a plain folder from its own default branch.
+          "HEAD");
     if (baseRef === undefined) {
       return yield* fail(
         "ManagedWorkspaces.resolveLaunchStrategy",
@@ -409,27 +413,6 @@ const make = Effect.gen(function* () {
   const workspaceParent = (projectRoot: string) =>
     NodePath.join(workspacesRoot, slug(NodePath.basename(projectRoot)));
 
-  const checkCopy: ManagedWorkspaces["Service"]["checkCopy"] = Effect.fn(
-    "ManagedWorkspaces.checkCopy",
-  )(function* ({ projectId, projectRoot, strategy }) {
-    if (strategy.type !== "worktree" && strategy.type !== "workspace") return;
-    // Only a plain directory can need a copy, so no other backend asks the planner.
-    const isolated = strategy.type === "workspace" && strategy.isolated === true;
-    if ((yield* backendFor(projectRoot, { isolated })) !== "directory") return;
-    const backend = yield* strategyBackend({ projectId, projectRoot, strategy }).pipe(
-      Effect.map((launch) => launch.backend),
-      // A repository choice the plan refuses fails the launch itself, with the plan's reason.
-      Effect.orElseSucceed(() => "git" as const),
-    );
-    if (backend !== "directory") return;
-    yield* checkDirectoryCopy({
-      source: projectRoot,
-      destinationParent: workspaceParent(projectRoot),
-      baseDir: config.baseDir,
-      workspacesRoot,
-    });
-  }, Effect.provide(context));
-
   const create: ManagedWorkspaces["Service"]["create"] = Effect.fn("ManagedWorkspaces.create")(
     function* (input) {
       const backend = yield* backendFor(input.projectRoot, { isolated: input.isolated });
@@ -480,22 +463,15 @@ const make = Effect.gen(function* () {
                   baseRef: input.baseRef,
                   startFromOrigin: input.startFromOrigin,
                 })
-              : backend === "isolated"
-                ? createIsolatedWorkspace({
-                    source: input.projectRoot,
-                    destination: reservation.path,
-                    projectId: input.projectId,
-                    workspaceId: `workspace:${input.threadId}`,
-                    profile: input.profile ?? "familiar",
-                    baseRef: input.baseRef,
-                    startFromOrigin: input.startFromOrigin,
-                  })
-                : createDirectoryCopy({
-                    source: input.projectRoot,
-                    destination: reservation.path,
-                    baseDir: config.baseDir,
-                    workspacesRoot,
-                  });
+              : createIsolatedWorkspace({
+                  source: input.projectRoot,
+                  destination: reservation.path,
+                  projectId: input.projectId,
+                  workspaceId: `workspace:${input.threadId}`,
+                  profile: input.profile ?? "familiar",
+                  baseRef: input.baseRef,
+                  startFromOrigin: input.startFromOrigin,
+                });
           // The reservation means nobody else owns this path, so a failed or
           // cancelled creation can remove whatever it left behind.
           return created.pipe(
@@ -595,7 +571,6 @@ const make = Effect.gen(function* () {
     launchBackendFor,
     isIsolated,
     resolveLaunchStrategy,
-    checkCopy,
     create,
     discard,
     removeWorktree,

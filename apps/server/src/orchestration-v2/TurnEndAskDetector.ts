@@ -74,6 +74,9 @@ export const make = Effect.gen(function* () {
       shell === null ||
       shell.archivedAt !== null ||
       shell.deletedAt !== null ||
+      // Its world is leaving or gone; the ask would land on a thread that lives elsewhere.
+      shell.move?.state === "moving" ||
+      shell.move?.state === "moved" ||
       !isListedThreadLineage(shell.lineage) ||
       isDelegatedAppThread(shell)
     ) {

@@ -853,6 +853,26 @@
       }
     ]
   ],
+  "34f53aad85f106f2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Flyttade en tråd till ", ["count"], " dator"],
+        "other": ["Flyttade trådar till ", ["count"], " datorer"]
+      }
+    ]
+  ],
+  "05c75124fdb7c442": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte flytta en tråd till ", ["count"], " dator"],
+        "other": ["Försökte flytta trådar till ", ["count"], " datorer"]
+      }
+    ]
+  ],
   "98f97807164af43d": [
     [
       "count",
@@ -3603,6 +3623,18 @@
   "cf1deab87ce46a07": "Subagent väntar",
   "d7384fe73b0435f6": "Guest message",
   "e9c5dc4467fed930": "Page",
+  "39e8ab1c82d4e399": "Stoppar dess processer",
+  "847f4a0291aae2a2": "Packar",
+  "05efc0c769b2e1c8": "Kopierar",
+  "00ff059798b15095": ["Kopierar ", ["size"]],
+  "ddffe66d651e0524": "Packar upp",
+  "e454a163872509c0": "Lämnar över",
+  "0c26b99af6c201b2": ["Flyttar till ", ["label"], "…"],
+  "b710e152952deb60": ["Flyttad till ", ["label"]],
+  "9defac5ec52fb613": ["Flytten till ", ["label"], " misslyckades: ", ["error"]],
+  "efbae7687f2f01e1": ["Flytten till ", ["label"], " misslyckades"],
+  "c05b99b779ef7d12": ["Flyttad hit från ", ["label"]],
+  "0d360515a08015a4": "Undanlagd. Den packas upp när du skickar ett meddelande.",
   "0311ad49db915a1c": "Repon",
   "ffb70d35dc17a8fa": "Välj repon",
   "3b547051bce84063": "Inga repon",
@@ -6614,6 +6646,7 @@
   "a9d175e987c826db": "Länka pull request till tråd",
   "521642b9445bb6f1": "Visa länkade objekt",
   "ee6c5844f9bfa854": "Dela med gäst",
+  "73b1134b02efda15": "Fortsätt på en annan dator…",
   "2d3d7b18b952105e": "Starta om agentsessionen",
   "9f8126ae246984b2": "Agentsessionen startas om",
   "d9bbb9ad8b910a4f": "Ditt nästa meddelande startar om agenten. Den här konversationen behålls.",
@@ -8684,7 +8717,6 @@
   "3c857a9759c68dc6": "Genererar om…",
   "a63790d180d14271": "Generera om titel",
   "9d28d58651b90271": "Markera som oläst",
-  "73b1134b02efda15": "Fortsätt på en annan dator…",
   "c3f232dde5df8094": "Visa alla projekt",
   "67e4f470a455ad23": ["Filtrera efter ", ["project"]],
   "be9c6f9e4e9bd781": "Gör om till projekt",
@@ -11008,6 +11040,17 @@
   "70821a606b7a7b4f": "Stoppa hela arbetsflödet",
   "14172f88d51d8511": "Misslyckad",
   "2a61b633ec5035a5": "Inga agenter än",
+  "5ba1a795e4ccbb92": "Det gick inte att flytta tråden.",
+  "934244daef3085bf": "Flytta till en annan värd",
+  "920511d08af933bd": ["Flytta ”", ["title"], "” till en annan värd"],
+  "a40648ae870efeb6": "Den kan inte flyttas nu",
+  "bbed709cf01f1b7a": "Frågar de länkade värdarna…",
+  "6602212c07151dea": "Den här värden har ingen länk med full åtkomst till en annan värd.",
+  "f7841f6f7125a013": "Värd",
+  "77aed8232c9c5cbd": "Startar flytten…",
+  "f111b651ee4fd627": "Move",
+  "79cfa4be82c74c74": ["Flytta till ", ["label"]],
+  "03c4ea74d8dd38f8": "Dess filer, commits, jj-ändringar och ändringar i hemkatalogen följer med; processer som körs, utvecklingsservrar och öppna terminaler stoppas, och node_modules lämnas kvar.",
   "a069b8e067b76254": "Waiting for you",
   "6ef59bb44d349044": "Ny",
   "d61254b4dd60be01": "Seen",

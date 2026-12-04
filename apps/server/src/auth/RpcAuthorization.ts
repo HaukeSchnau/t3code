@@ -243,6 +243,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.vcsJjRunAction]: AuthSourceControlWriteScope,
   [WS_METHODS.vcsJjAssignPaths]: AuthSourceControlWriteScope,
   [WS_METHODS.vcsJjThreadWork]: AuthOrchestrationReadScope,
+  [WS_METHODS.threadMoveTargets]: AuthOrchestrationReadScope,
   [WS_METHODS.gitResolvePullRequest]: AuthOrchestrationReadScope,
   [WS_METHODS.vcsListRefs]: AuthOrchestrationReadScope,
   [WS_METHODS.reviewGetBranchCommits]: AuthFilesystemReadScope,

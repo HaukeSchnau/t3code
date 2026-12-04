@@ -21,6 +21,7 @@ import {
 } from "../../state/entities";
 import { UsageLimitRecoveryCard } from "./UsageLimitRecoveryCard";
 import { PlacementWaitCard } from "./PlacementWaitCard";
+import { ThreadMoveStatus } from "./ThreadMoveStatus";
 import { CodexOverloadRetryCard } from "./CodexOverloadRetryCard";
 import { threadHandoffClosesComposer } from "@t3tools/client-runtime/state/peerLinks";
 import { ThreadHandoffCard } from "./ThreadHandoffCard";
@@ -1919,6 +1920,7 @@ function ThreadDetailBody(
                     >
                       <ThreadHandoffCard thread={props.selectedThread} />
                     </View>
+                    <ThreadMoveStatus move={props.selectedThread.move} />
                     <UsageLimitRecoveryCard
                       key={props.selectedThread.latestRun?.runId}
                       thread={props.selectedThread}

@@ -790,6 +790,56 @@ describe("v2 thread shell lists", () => {
       harness.registry.dispose();
     }
   });
+
+  it("lists a thread that moved to another host only there, and keeps it readable here", () => {
+    const { registry, threads, snapshotAtom } = makeHarness();
+    const moved: OrchestrationV2ThreadShell = {
+      ...v2ThreadShell,
+      id: ThreadId.make("moved"),
+      move: {
+        state: "moved",
+        moveId: "move-1",
+        environmentId: remoteEnvironmentId,
+        label: "srv-1",
+        at: "2026-12-02T10:00:00.000Z",
+      },
+    };
+    const arriving = { ...moved, move: { ...moved.move!, state: "moving" as const } };
+    const setThreads = (list: ReadonlyArray<OrchestrationV2ThreadShell>, sequence: number) =>
+      registry.set(snapshotAtom(environmentId), {
+        ...v2ShellSnapshot,
+        snapshotSequence: sequence,
+        threads: list,
+      });
+    const lists = [
+      threads.quietThreadShellsAtom,
+      threads.visibleThreadShellsAtom,
+      threads.navigationThreadShellsAtom,
+    ];
+    const disposers = [
+      ...lists.map((atom) => registry.mount(atom)),
+      registry.mount(threads.hiddenThreadKeysAtom),
+    ];
+    const listed = () => lists.map((atom) => registry.get(atom).map((thread) => thread.id));
+    try {
+      setThreads([v2ThreadShell, arriving], 1);
+      expect(listed()).toEqual(lists.map(() => [v2ThreadShell.id, moved.id]));
+
+      setThreads([v2ThreadShell, moved], 2);
+      expect(listed()).toEqual(lists.map(() => [v2ThreadShell.id]));
+      expect(
+        registry.get(threads.threadShellAtom({ environmentId, threadId: moved.id }))?.move?.state,
+      ).toBe("moved");
+      const hidden = registry.get(threads.hiddenThreadKeysAtom);
+      expect([...hidden]).toEqual([threadKey({ environmentId, threadId: moved.id })]);
+
+      setThreads([{ ...v2ThreadShell, updatedAt: DateTime.add(v2Now, { seconds: 1 }) }, moved], 3);
+      expect(registry.get(threads.hiddenThreadKeysAtom)).toBe(hidden);
+    } finally {
+      for (const dispose of disposers) dispose();
+      registry.dispose();
+    }
+  });
 });
 
 describe("movedThreadCopyKeys", () => {
