@@ -12,6 +12,7 @@ import * as Base64Url from "effect/encoding/Base64Url";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type {
+  OrchestrationV2DomainEvent,
   OrchestrationV2ThreadShell,
   ProjectId,
   ServerSettings,
@@ -33,6 +34,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
+import * as FiberSet from "effect/FiberSet";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -46,6 +48,7 @@ import { parse as parseYaml } from "yaml";
 import * as ServerConfig from "./config.ts";
 import * as GitManager from "./git/GitManager.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
+import * as EventSink from "./orchestration-v2/EventSink.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import { scratchFolderRoot } from "./project/ManagedProjectFolders.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
@@ -80,6 +83,7 @@ import {
 import * as TaskFolders from "./workspace/TaskFolders.ts";
 import { withWorkspaceLease } from "./workspace/workspaceLease.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { isNetworkPath } from "@t3tools/shared/path";
 
@@ -143,7 +147,8 @@ const worktreeCleanupEnabled = (rules: WorktreeCleanupRules) =>
   rules.worktreeSettledAfterDays !== null ||
   rules.worktreeOnMerge ||
   rules.worktreeOnDelete ||
-  rules.worktreeUnchanged;
+  rules.worktreeUnchanged ||
+  rules.worktreeOnSettle;
 
 function anyWorktreePolicy(
   settings: ServerSettings,
@@ -343,10 +348,35 @@ export function storageCleanupPullRequestMerged(
   );
 }
 
+/**
+ * One pass over thread worktrees. `settled` names the settlements the settle rule covers: every
+ * settled thread in a sweep someone asked for, else the ones settled since this server started that
+ * a pass has not finished with. Automatic sweeps never apply it to older settlements, so the rule
+ * cannot sweep away the workspaces of every thread settled before it existed.
+ */
+type WorktreePass = {
+  /** Nothing changes; `removed` entries name what a cleanup would remove. */
+  readonly dryRun: boolean;
+  readonly settled: "all" | ReadonlySet<ThreadId>;
+  /** Limits the pass to the workspaces the settle rule covers, leaving the rest to sweeps. */
+  readonly onlySettled?: boolean;
+};
+
+/** What the settle rule decided for one thread's workspace. */
+type SettleOutcome = {
+  readonly settledThreadId: ThreadId;
+  readonly thread: OrchestrationV2ThreadShell;
+  readonly entries: ReadonlyArray<StorageCleanupReportEntry>;
+  /** Kept for something that ends by itself, such as an open provider session. */
+  readonly waiting: boolean;
+};
+
 export class StorageCleanup extends Context.Service<
   StorageCleanup,
   {
     readonly runNow: Effect.Effect<StorageCleanupReport, ServerSettingsError>;
+    /** What `runNow` would remove, without changing anything. */
+    readonly preview: Effect.Effect<StorageCleanupReport, ServerSettingsError>;
     readonly latestReport: Effect.Effect<StorageCleanupReport | null>;
     readonly reports: Stream.Stream<StorageCleanupReport | null>;
     readonly drain: Effect.Effect<void>;
@@ -358,6 +388,8 @@ const make = Effect.gen(function* () {
   const settingsService = yield* Settings.ServerSettingsService;
   const projectStore = yield* ProjectStore.ProjectStoreV2;
   const engine = yield* Orchestrator.OrchestratorV2;
+  const eventSink = yield* EventSink.EventSinkV2;
+  const ids = yield* IdAllocator.IdAllocatorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
   const sql = yield* SqlClient.SqlClient;
@@ -1268,14 +1300,32 @@ const make = Effect.gen(function* () {
       );
   });
 
+  const onARemote = Effect.fn("StorageCleanup.onARemote")(function* (cwd: string, commit: string) {
+    const refs = yield* git.execute({
+      operation: "StorageCleanup.onARemote",
+      cwd,
+      args: [
+        "for-each-ref",
+        "--count=1",
+        "--format=%(refname)",
+        "--contains",
+        commit,
+        "refs/remotes",
+      ],
+    });
+    return refs.stdout.trim() !== "";
+  });
+
   const cleanWorktrees = Effect.fn("StorageCleanup.cleanWorktrees")(function* (
     serverSettings: ServerSettings,
     now: number,
     entries: StorageCleanupReportEntry[],
     trigger: StorageCleanupReport["trigger"],
+    pass: WorktreePass,
   ) {
+    const settleOutcomes: SettleOutcome[] = [];
     if (!anyWorktreePolicy(serverSettings, worktreeCleanupEnabled))
-      return { waiting: false, kept: [] };
+      return { waiting: false, kept: [], settleOutcomes };
     let waiting = false;
     const kept: string[] = [];
     const roots: Array<string> = [];
@@ -1365,19 +1415,7 @@ const make = Effect.gen(function* () {
       })).commitSha;
       if (checkout.worktreePath === taskFolder.projectPath)
         return checkoutHead === projectHead ? null : "commit changed since check";
-      const pushed = yield* git.execute({
-        operation: "StorageCleanup.checkoutPushed",
-        cwd: checkout.worktreePath,
-        args: [
-          "for-each-ref",
-          "--count=1",
-          "--format=%(refname)",
-          "--contains",
-          checkoutHead,
-          "refs/remotes",
-        ],
-      });
-      if (pushed.stdout.trim() !== "") return null;
+      if (yield* onARemote(checkout.worktreePath, checkoutHead)) return null;
       const merged = yield* git.execute({
         operation: "StorageCleanup.checkoutMerged",
         cwd: checkout.repositoryPath,
@@ -1523,13 +1561,29 @@ const make = Effect.gen(function* () {
       const group = groups.get(worktreeKey) ?? [];
       // No project threads have no branch; their folders sit directly in the scratch root.
       const scratch = thread.branch === null && isScratchFolder(worktreeKey);
-      const managedRoot = thread.branch === null ? managedWorkspaceRoot(worktreeKey) : null;
+      // A jj workspace thread names a branch once its bookmark is pushed.
+      const managedRoot = managedWorkspaceRoot(worktreeKey);
       const activityAt = Math.max(...group.map(storageCleanupActivityAt));
       const deleted = "workspaceRoot" in thread;
       const settlementChain = deleted
         ? []
         : worktreeSettlementChain(thread, threadsById, now, serverSettings);
       const settledThread = settlementChain.at(-1);
+      const settleRuleApplies =
+        !deleted &&
+        settings.worktreeOnSettle &&
+        settledThread !== undefined &&
+        (pass.settled === "all" || pass.settled.has(settledThread.id));
+      // The settle rule is on by default, so a sweep it does not cover skips the workspace rather
+      // than reporting it kept.
+      if (
+        !settleRuleApplies &&
+        (pass.onlySettled === true ||
+          !worktreeCleanupEnabled({ ...settings, worktreeOnSettle: false }))
+      )
+        continue;
+      const firstEntry = entries.length;
+      let candidateWaiting = false;
       const members = deleted ? [thread, ...group] : group;
       const project = deleted
         ? { workspaceRoot: thread.workspaceRoot }
@@ -1549,13 +1603,39 @@ const make = Effect.gen(function* () {
         if (deleted && settings.worktreeOnDelete) kept.push(worktreePath);
         entries.push({ ...entry, reason: sentence(reason) });
       };
+      const removedInPreview = (
+        reason: string,
+        bytes: number | null,
+        removedPath = worktreePath,
+      ) => {
+        entries.push({
+          ...entry,
+          path: removedPath,
+          outcome: "removed",
+          reason: sentence(reason),
+          bytes,
+        });
+      };
       // Reasons a provider session stop or finished deletion work can clear.
       const waitForStop = (reason: string) => {
         if (deleted && settings.worktreeOnDelete) waiting = true;
+        candidateWaiting = true;
         return reason;
       };
+      let onSettle = false;
       yield* Effect.gen(function* () {
         const taskFolder = yield* taskFolders.find(worktreePath);
+        // The settle rule needs history that shows what a remote or a merge holds, so it leaves
+        // scratch folders and task folders to the other rules.
+        onSettle =
+          settleRuleApplies &&
+          taskFolder === null &&
+          !scratch &&
+          (managedRoot !== null ||
+            (thread.branch !== null && roots.some((root) => inside(root, worktreeKey))));
+        if (pass.onlySettled === true && !onSettle) return;
+        // Set when the settle rule alone makes this workspace removable.
+        let settleRemoval = false;
         // Terminals, sessions and project folders anywhere in a task folder or managed workspace
         // protect all of it.
         const guardedPath = taskFolder?.root ?? managedRoot ?? worktreePath;
@@ -1646,7 +1726,8 @@ const make = Effect.gen(function* () {
               : "no rules apply",
           );
         // Only Git-based rules can make a not-yet-due worktree eligible, so skip Git otherwise.
-        if (!eligible && !unchangedApplies && !settings.worktreeOnMerge) return keep(notDueReason);
+        if (!eligible && !unchangedApplies && !settings.worktreeOnMerge && !onSettle)
+          return keep(notDueReason);
         // Re-read this path's threads and sessions so new activity cancels removal; full per-worktree snapshots take seconds.
         const blockedSinceCheck = Effect.fnUntraced(function* () {
           const latestProjects = yield* projectStore.listShells();
@@ -1763,6 +1844,7 @@ const make = Effect.gen(function* () {
           if (blocked !== null) return keep(blocked);
           const inspection = yield* measureWorktreeBounded(worktreePath, "plain-folder");
           if (inspection.reason !== null) return keep(inspection.reason);
+          if (pass.dryRun) return removedInPreview(removalReason, inspection.bytes);
           return yield* withWorkspaceLease(
             worktreePath,
             Effect.gen(function* () {
@@ -1810,6 +1892,8 @@ const make = Effect.gen(function* () {
             eligible = true;
             removalReason = "pull request was merged";
           }
+          // The inspection below keeps a workspace with any change no remote has.
+          if (!eligible && onSettle) eligible = settleRemoval = true;
           if (!eligible && !unchangedApplies) return keep(notDueReason);
           const blocked = yield* blockedSinceCheck();
           if (blocked !== null) return keep(blocked);
@@ -1825,6 +1909,10 @@ const make = Effect.gen(function* () {
           });
           const inspection = yield* inspect;
           if (inspection.keep !== null) return keep(inspection.keep);
+          if (settleRemoval)
+            removalReason = inspection.unchanged
+              ? "no changes beyond trunk"
+              : "its changes are on a remote";
           const needsUnchanged = !eligible;
           if (needsUnchanged) {
             if (!inspection.unchanged) return keep(notDueReason);
@@ -1837,6 +1925,7 @@ const make = Effect.gen(function* () {
           if (measured.reason !== null) return keep(measured.reason);
           const removedRoot =
             managedWorkspaceRootOf(workspacesRoots, worktreePath, path) ?? managedRoot;
+          if (pass.dryRun) return removedInPreview(removalReason, measured.bytes, removedRoot);
           return yield* withWorkspaceLease(
             worktreePath,
             Effect.gen(function* () {
@@ -1878,6 +1967,8 @@ const make = Effect.gen(function* () {
           taskFolder: TaskFolder,
           projectHead: string | null,
         ) {
+          // Each checkout is inspected as it is removed, which a preview cannot do.
+          if (pass.dryRun) return keep("a preview does not check task folders");
           const blockedTaskFolder = yield* blockedSinceCheck();
           if (blockedTaskFolder !== null) return keep(blockedTaskFolder);
           return yield* withWorkspaceLease(
@@ -1953,7 +2044,7 @@ const make = Effect.gen(function* () {
           return keep("contains a project checkout");
         if (yield* branchChanged(worktreePath, thread.branch)) {
           // A deleted owner cannot follow, so its remaining subagents stay on its branch.
-          if (!deleted) yield* followBranch(worktreePath);
+          if (!deleted && !pass.dryRun) yield* followBranch(worktreePath);
           return keep("repository or branch changed");
         }
         const head = yield* git.resolveCommit({ cwd: worktreePath, revision: "HEAD" });
@@ -1971,7 +2062,7 @@ const make = Effect.gen(function* () {
           let branch: string | null | undefined;
           let defaultRef: string;
           if (remote === null) {
-            if (!unchangedApplies)
+            if (!unchangedApplies && !onSettle)
               return keep(
                 settings.worktreeUnchanged
                   ? notDueReason
@@ -2047,6 +2138,20 @@ const make = Effect.gen(function* () {
               remote === null
                 ? "no commits beyond the project branch"
                 : "no commits beyond the default branch";
+          // Removal keeps the branch, but the settle rule takes only what a remote or a merge has.
+          if (!eligible && onSettle) {
+            const landed = integrated
+              ? remote === null
+                ? "work is on the project branch"
+                : "work is on the default branch"
+              : remote !== null && (yield* onARemote(worktreePath, head.commitSha))
+                ? "its commits are on a remote"
+                : null;
+            if (landed !== null) {
+              eligible = settleRemoval = true;
+              removalReason = landed;
+            }
+          }
           // A subagent's isolated branch ships through its parent's pull request or a direct
           // merge, never a pull request of its own, so a finished one counts once on the default.
           const subagentFinished =
@@ -2106,10 +2211,16 @@ const make = Effect.gen(function* () {
           if (!eligible && remote === null)
             return keep(integrated ? notDueReason : "has commits beyond the project branch");
         }
-        if (!eligible) return keep(notDueReason);
+        if (!eligible)
+          return keep(onSettle ? "has commits that are not pushed or merged" : notDueReason);
         if (taskFolder !== null) return yield* removeTaskFolder(taskFolder, head.commitSha);
+        // The settle rule never deletes uncommitted work, whatever the keep setting says.
+        const rules: WorktreeCleanupRules =
+          settleRemoval && settings.worktreeKeepWhen === "tracked-changes"
+            ? { ...settings, worktreeKeepWhen: "uncommitted-changes" }
+            : settings;
         // A full status walks the whole checkout, so only a removable worktree pays for it.
-        const changes = yield* localChangesReason(worktreePath, settings);
+        const changes = yield* localChangesReason(worktreePath, rules);
         if (changes !== null) return keep(changes);
         const blocked = yield* blockedSinceCheck();
         if (blocked !== null) return keep(blocked);
@@ -2117,6 +2228,7 @@ const make = Effect.gen(function* () {
         const inspection = yield* measureWorktree(worktreePath, true);
         if (inspection.reason !== null) return keep(inspection.reason);
         const bytes = inspection.bytes;
+        if (pass.dryRun) return removedInPreview(removalReason, bytes);
         yield* withWorkspaceLease(
           worktreePath,
           Effect.gen(function* () {
@@ -2131,18 +2243,18 @@ const make = Effect.gen(function* () {
               head.commitSha
             )
               return keep("commit changed since check");
-            const finalChanges = yield* localChangesReason(worktreePath, settings);
+            const finalChanges = yield* localChangesReason(worktreePath, rules);
             if (finalChanges !== null) return keep(finalChanges);
             if (yield* settingsChangedSinceCheck) return keep("settings changed since check");
-            const submodules = yield* submoduleRemoval(worktreePath, settings);
+            const submodules = yield* submoduleRemoval(worktreePath, rules);
             if (submodules.reason !== null) return keep(submodules.reason);
             if (submodules.force) {
-              const changes = yield* localChangesReason(worktreePath, settings);
+              const changes = yield* localChangesReason(worktreePath, rules);
               if (changes !== null) return keep(changes);
             }
             const repository = yield* worktreeRepository(worktreePath);
             // Forced removal already discards local files; do not widen its final-check window.
-            if (settings.worktreeKeepWhen === "tracked-changes" && !submodules.force)
+            if (rules.worktreeKeepWhen === "tracked-changes" && !submodules.force)
               yield* cleanupGit(worktreePath, ["clean", "-ffdx"], "git clean");
             const adminDir = yield* worktreeAdminDir(worktreePath);
             yield* removeLinkedWorktree({
@@ -2176,7 +2288,16 @@ const make = Effect.gen(function* () {
           }),
         ),
       );
+      if (onSettle && !deleted)
+        settleOutcomes.push({
+          settledThreadId: settledThread!.id,
+          thread,
+          entries: entries.slice(firstEntry),
+          waiting: candidateWaiting,
+        });
     }
+    // A preview changes nothing, and a settlement check leaves sweep-wide work to sweeps.
+    if (pass.dryRun || pass.onlySettled === true) return { waiting, kept, settleOutcomes };
     // Records of workspaces no remaining thread can resume in.
     const resumable = new Set(
       snapshot.threads.flatMap((thread) =>
@@ -2198,7 +2319,7 @@ const make = Effect.gen(function* () {
       scratchRoot,
       trigger,
     );
-    return { waiting, kept };
+    return { waiting, kept, settleOutcomes };
   });
 
   const cleanFiles = Effect.fn("StorageCleanup.cleanFiles")(function* (
@@ -2354,24 +2475,140 @@ const make = Effect.gen(function* () {
       );
     }
   });
-  // Only deleted threads' worktrees wait on session stops: any stop while one waits, or a stop inside one kept for another reason.
   // A deletion stays pending until a sweep that started after it finishes.
   let deletedWorktreeWaits = true;
   let keptDeletedWorktrees: ReadonlyArray<string> = [];
   let deletions = 0;
   let sweptDeletions = 0;
+  // Settlements since this server started that the settle rule has not decided yet, with the
+  // time their settle grace ends.
+  const pendingSettlements = new Map<ThreadId, number>();
+  const readySettlements = (now: number) =>
+    new Set(
+      [...pendingSettlements].flatMap(([threadId, readyAt]) => (readyAt <= now ? [threadId] : [])),
+    );
+
+  const noteSettleOutcome = Effect.fn("StorageCleanup.noteSettleOutcome")(
+    function* (outcome: SettleOutcome) {
+      const runId = outcome.thread.latestRunId;
+      const entry =
+        outcome.entries.find((candidate) => candidate.outcome === "failed") ??
+        outcome.entries.find((candidate) => candidate.outcome === "kept") ??
+        outcome.entries[0];
+      if (runId === null || entry === undefined) return;
+      const threadId = outcome.thread.id;
+      const now = yield* DateTime.now;
+      // The notice shows as one truncated line, so the name and reason come before the path.
+      const at = entry.path ?? "";
+      const name = path.basename(at);
+      const notice =
+        entry.outcome === "removed"
+          ? {
+              title: "Workspace removed",
+              message: `Removed workspace ${name}. ${entry.reason}. Continuing the thread brings it back. It was at ${at}.`,
+              level: "info" as const,
+            }
+          : entry.outcome === "kept"
+            ? {
+                title: "Workspace kept",
+                message: `Kept workspace ${name}. ${entry.reason}. It is at ${at}.`,
+                level: "warning" as const,
+              }
+            : {
+                title: "Workspace not removed",
+                message: `Could not remove workspace ${name}. ${entry.reason}. It is at ${at}.`,
+                level: "warning" as const,
+              };
+      yield* eventSink.write({
+        events: [
+          {
+            id: yield* ids.allocate.event({ threadId }),
+            type: "turn-item.updated",
+            threadId,
+            runId,
+            occurredAt: now,
+            payload: {
+              // One notice per run: a later decision for the same settlement replaces it.
+              id: ids.derive.runSignalTurnItem({ runId, signal: "workspace-cleanup" }),
+              threadId,
+              runId,
+              nodeId: null,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              // EventSink allocates the real position, after the run's existing items.
+              ordinal: 0,
+              status: "completed",
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+              type: "system_notice",
+              ...notice,
+            },
+          },
+        ],
+      });
+    },
+    (effect, outcome) =>
+      effect.pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("storage cleanup could not note a workspace decision", {
+            threadId: outcome.thread.id,
+            cause,
+          }),
+        ),
+      ),
+  );
+
+  // Tells the thread what the settle rule decided once nothing it waits on remains. A sweep over
+  // every settlement tells older threads only about removals.
+  const finishSettlements = Effect.fn("StorageCleanup.finishSettlements")(function* (
+    checked: ReadonlySet<ThreadId>,
+    outcomes: ReadonlyArray<SettleOutcome>,
+  ) {
+    const waiting = new Set(
+      outcomes.flatMap((outcome) => (outcome.waiting ? [outcome.settledThreadId] : [])),
+    );
+    for (const outcome of outcomes) {
+      if (outcome.waiting) continue;
+      if (
+        pendingSettlements.has(outcome.settledThreadId) ||
+        outcome.entries.some((entry) => entry.outcome === "removed")
+      )
+        yield* noteSettleOutcome(outcome);
+    }
+    for (const threadId of checked) if (!waiting.has(threadId)) pendingSettlements.delete(threadId);
+  });
+
+  const checkSettlements = Effect.fn("StorageCleanup.checkSettlements")(function* () {
+    const now = yield* Clock.currentTimeMillis;
+    const ready = readySettlements(now);
+    if (ready.size === 0) return;
+    const serverSettings = yield* settingsService.getSettings;
+    const { settleOutcomes } = yield* cleanWorktrees(serverSettings, now, [], "automatic", {
+      dryRun: false,
+      settled: ready,
+      onlySettled: true,
+    });
+    yield* finishSettlements(ready, settleOutcomes);
+  });
+
   const sweep = Effect.fn("StorageCleanup.sweep")(function* (
     trigger: StorageCleanupReport["trigger"],
+    dryRun: boolean,
   ) {
     const deletionsAtStart = deletions;
     const now = yield* Clock.currentTimeMillis;
     const serverSettings = yield* settingsService.getSettings;
     const settings = serverSettings.storageCleanup;
     const entries: StorageCleanupReportEntry[] = [];
-    yield* cleanCheckpointRefs().pipe(
-      Effect.catch((cause) => Effect.logWarning("checkpoint ref cleanup failed", { cause })),
-    );
-    yield* retryLeftovers(entries).pipe(
+    const settled = trigger === "manual" ? ("all" as const) : readySettlements(now);
+    if (!dryRun)
+      yield* cleanCheckpointRefs().pipe(
+        Effect.catch((cause) => Effect.logWarning("checkpoint ref cleanup failed", { cause })),
+      );
+    yield* (dryRun ? Effect.void : retryLeftovers(entries)).pipe(
       Effect.catch((error) =>
         Effect.gen(function* () {
           entries.push({
@@ -2391,7 +2628,10 @@ const make = Effect.gen(function* () {
         }),
       ),
     );
-    const deletedWorktrees = yield* cleanWorktrees(serverSettings, now, entries, trigger).pipe(
+    const deletedWorktrees = yield* cleanWorktrees(serverSettings, now, entries, trigger, {
+      dryRun,
+      settled,
+    }).pipe(
       Effect.catch((error) =>
         Effect.gen(function* () {
           entries.push({
@@ -2406,13 +2646,19 @@ const make = Effect.gen(function* () {
             files: null,
           });
           yield* Effect.logWarning("worktree cleanup failed", { error });
-          return { waiting: true, kept: [] };
+          return { waiting: true, kept: [], settleOutcomes: [] };
         }),
       ),
     );
-    deletedWorktreeWaits = deletedWorktrees.waiting;
-    keptDeletedWorktrees = deletedWorktrees.kept;
-    sweptDeletions = deletionsAtStart;
+    if (!dryRun) {
+      deletedWorktreeWaits = deletedWorktrees.waiting;
+      keptDeletedWorktrees = deletedWorktrees.kept;
+      sweptDeletions = deletionsAtStart;
+      yield* finishSettlements(
+        settled === "all" ? readySettlements(now) : settled,
+        deletedWorktrees.settleOutcomes,
+      );
+    }
     for (const category of [
       {
         kind: "browser-artifacts" as const,
@@ -2429,7 +2675,7 @@ const make = Effect.gen(function* () {
         singularLabel: "rotated log",
       },
     ]) {
-      if (category.days === null) continue;
+      if (category.days === null || dryRun) continue;
       const removed = { files: 0, bytes: 0 };
       yield* cleanFiles(category.root, category.days, now, category.kind === "logs", removed).pipe(
         Effect.map(({ files, bytes }) =>
@@ -2480,8 +2726,9 @@ const make = Effect.gen(function* () {
           : entry.kind === "worktree" && entry.threadId === null
             ? 2
             : 3;
-    const latestReport: StorageCleanupReport = {
+    const report: StorageCleanupReport = {
       trigger,
+      ...(dryRun ? { dryRun } : {}),
       startedAt: DateTime.formatIso(DateTime.makeUnsafe(now)),
       finishedAt: DateTime.formatIso(yield* DateTime.now),
       entries: entries.sort((a, b) => priority(a) - priority(b)).slice(0, REPORT_ENTRY_LIMIT),
@@ -2489,35 +2736,45 @@ const make = Effect.gen(function* () {
       bytesFreed,
       omittedCount: Math.max(0, entries.length - REPORT_ENTRY_LIMIT),
     };
-    yield* SubscriptionRef.set(reportRef, latestReport);
-    return latestReport;
+    if (!dryRun) yield* SubscriptionRef.set(reportRef, report);
+    return report;
   });
+  type Request =
+    | { readonly kind: "automatic" | "settlements" }
+    | {
+        readonly kind: "manual";
+        readonly dryRun: boolean;
+        readonly completion: Deferred.Deferred<StorageCleanupReport, ServerSettingsError>;
+      };
   const automaticSweepQueued = yield* Ref.make(false);
-  const worker = yield* makeDrainableWorker(
-    (completion: Deferred.Deferred<StorageCleanupReport, ServerSettingsError> | undefined) =>
-      (completion === undefined ? Ref.set(automaticSweepQueued, false) : Effect.void).pipe(
-        Effect.andThen(sweep(completion === undefined ? "automatic" : "manual")),
-        Effect.exit,
-        Effect.flatMap((exit) =>
-          completion === undefined
-            ? exit.pipe(
-                Effect.asVoid,
-                Effect.catchCause((cause) =>
-                  Effect.logWarning("storage cleanup failed", { cause }),
-                ),
-              )
-            : Deferred.done(completion, exit).pipe(Effect.asVoid),
+  const settlementCheckQueued = yield* Ref.make(false);
+  const worker = yield* makeDrainableWorker((request: Request) =>
+    request.kind === "manual"
+      ? sweep("manual", request.dryRun).pipe(
+          Effect.exit,
+          Effect.flatMap((exit) => Deferred.done(request.completion, exit)),
+          Effect.asVoid,
+        )
+      : (request.kind === "automatic"
+          ? Ref.set(automaticSweepQueued, false).pipe(Effect.andThen(sweep("automatic", false)))
+          : Ref.set(settlementCheckQueued, false).pipe(Effect.andThen(checkSettlements()))
+        ).pipe(
+          Effect.asVoid,
+          Effect.catchCause((cause) => Effect.logWarning("storage cleanup failed", { cause })),
         ),
-      ),
   );
   const requestSweep = Ref.getAndSet(automaticSweepQueued, true).pipe(
-    Effect.flatMap((queued) => (queued ? Effect.void : worker.enqueue(undefined))),
+    Effect.flatMap((queued) => (queued ? Effect.void : worker.enqueue({ kind: "automatic" }))),
   );
-  const runNow = Effect.gen(function* () {
+  const requestSettlementCheck = Ref.getAndSet(settlementCheckQueued, true).pipe(
+    Effect.flatMap((queued) => (queued ? Effect.void : worker.enqueue({ kind: "settlements" }))),
+  );
+  const run = Effect.fn("StorageCleanup.run")(function* (dryRun: boolean) {
     const completion = yield* Deferred.make<StorageCleanupReport, ServerSettingsError>();
-    yield* worker.enqueue(completion);
+    yield* worker.enqueue({ kind: "manual", dryRun, completion });
     return yield* Deferred.await(completion);
   });
+  const settlementTimers = yield* FiberSet.make<void>();
 
   const start = Effect.fn("StorageCleanup.start")(function* () {
     const changes = yield* settingsService.subscribeChanges;
@@ -2542,31 +2799,58 @@ const make = Effect.gen(function* () {
         return requestSweep;
       }),
     );
-    yield* forkParked(
-      Stream.runForEach(events, (event) => {
-        if (event.type === "thread.deleted") deletions++;
-        else if (
-          event.type !== "provider-session.updated" ||
-          (event.payload.status !== "stopped" && event.payload.status !== "error")
+    // Only deleted threads' worktrees wait on session stops: any stop while one waits, or a stop
+    // inside one kept for another reason.
+    const deletionEvent = (event: OrchestrationV2DomainEvent) => {
+      if (event.type === "thread.deleted") deletions++;
+      else if (
+        event.type !== "provider-session.updated" ||
+        (event.payload.status !== "stopped" && event.payload.status !== "error")
+      )
+        return Effect.void;
+      else if (!deletedWorktreeWaits && deletions === sweptDeletions) {
+        const cwd = pathKey(event.payload.cwd);
+        if (
+          !keptDeletedWorktrees.some(
+            (worktreePath) => pathKey(worktreePath) === cwd || inside(worktreePath, cwd),
+          )
         )
           return Effect.void;
-        else if (!deletedWorktreeWaits && deletions === sweptDeletions) {
-          const cwd = pathKey(event.payload.cwd);
-          if (
-            !keptDeletedWorktrees.some(
-              (worktreePath) => pathKey(worktreePath) === cwd || inside(worktreePath, cwd),
-            )
-          )
-            return Effect.void;
-        }
-        if (event.type === "thread.deleted") return requestSweep;
-        if (!anyWorktreePolicy(lastSettings, (rules) => rules.worktreeOnDelete)) return Effect.void;
-        return event.type === "provider-session.updated" && event.payload.status === "error"
-          ? providerSessions
-              .isLive(event.payload.id)
-              .pipe(Effect.flatMap((live) => (live ? Effect.void : requestSweep)))
-          : requestSweep;
-      }).pipe(
+      }
+      if (event.type === "thread.deleted") return requestSweep;
+      if (!anyWorktreePolicy(lastSettings, (rules) => rules.worktreeOnDelete)) return Effect.void;
+      return event.type === "provider-session.updated" && event.payload.status === "error"
+        ? providerSessions
+            .isLive(event.payload.id)
+            .pipe(Effect.flatMap((live) => (live ? Effect.void : requestSweep)))
+        : requestSweep;
+    };
+    const settlementEvent = (event: OrchestrationV2DomainEvent) => {
+      if (event.type === "thread.settled")
+        return Clock.currentTimeMillis.pipe(
+          Effect.flatMap((now) => {
+            pendingSettlements.set(event.threadId, now + SETTLE_SCRIPT_GRACE_MS);
+            // A little past the grace, which counts from the thread's own update time.
+            return Effect.sleep(SETTLE_SCRIPT_GRACE_MS + 5_000).pipe(
+              Effect.andThen(requestSettlementCheck),
+              FiberSet.run(settlementTimers),
+            );
+          }),
+          Effect.asVoid,
+        );
+      if (event.type === "thread.unsettled" || event.type === "thread.deleted")
+        pendingSettlements.delete(event.threadId);
+      // A live provider session keeps a settled thread's workspace until it stops.
+      return pendingSettlements.size > 0 &&
+        event.type === "provider-session.updated" &&
+        (event.payload.status === "stopped" || event.payload.status === "error")
+        ? requestSettlementCheck
+        : Effect.void;
+    };
+    yield* forkParked(
+      Stream.runForEach(events, (event) =>
+        settlementEvent(event).pipe(Effect.andThen(deletionEvent(event))),
+      ).pipe(
         Effect.catchCause((cause) =>
           Effect.logWarning("Storage cleanup event stream failed", { cause }),
         ),
@@ -2575,7 +2859,8 @@ const make = Effect.gen(function* () {
   });
   yield* start();
   return StorageCleanup.of({
-    runNow,
+    runNow: run(false),
+    preview: run(true),
     latestReport: SubscriptionRef.get(reportRef),
     reports: SubscriptionRef.changes(reportRef),
     drain: worker.drain,

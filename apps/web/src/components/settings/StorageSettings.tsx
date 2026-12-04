@@ -350,7 +350,11 @@ function CleanupResults({
             description={
               <span className="block space-y-2 wrap-anywhere select-text">
                 <span className={`block ${entry.outcome === "failed" ? "text-destructive" : ""}`}>
-                  {entry.reason}
+                  {report.dryRun !== true
+                    ? entry.reason
+                    : entry.outcome === "removed"
+                      ? gt`Would remove: ${{ reason: entry.reason }}`
+                      : gt`Would keep: ${{ reason: entry.reason }}`}
                 </span>
                 <span className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 border-l border-border/60 pl-3">
                   <span>
@@ -445,6 +449,10 @@ function CleanupSection() {
   const nowMs = Date.parse(`${nowMinute}:00.000Z`);
   const { connectedEnvironments } = useSettingsScope();
   const [pending, setPending] = useState(false);
+  const [previewPending, setPreviewPending] = useState(false);
+  const [previews, setPreviews] = useState<
+    ReadonlyArray<{ readonly environmentId: string; readonly report: StorageCleanupReport }>
+  >([]);
   const run = useAtomCommand(serverEnvironment.runStorageCleanup);
   const supported = connectedEnvironments.filter(
     (environment) => environment.serverConfig?.environment.capabilities.storageCleanupRun === true,
@@ -470,7 +478,8 @@ function CleanupSection() {
       rules.worktreeSettledAfterDays !== null ||
       rules.worktreeOnMerge ||
       rules.worktreeOnDelete ||
-      rules.worktreeUnchanged;
+      rules.worktreeUnchanged ||
+      rules.worktreeOnSettle;
     return (
       settings.storageCleanup.browserArtifactsAfterDays !== null ||
       settings.storageCleanup.logsAfterDays !== null ||
@@ -540,6 +549,33 @@ function CleanupSection() {
         }),
     ).finally(() => setPending(false));
   };
+  const previewable = supported.filter(
+    (environment) =>
+      environment.serverConfig?.environment.capabilities.worktreeOnSettle === true &&
+      state.some((entry) => entry.environmentId === environment.environmentId && entry.allowed),
+  );
+  const preview = async () => {
+    if (previewPending) return;
+    setPreviewPending(true);
+    const results = await Promise.all(
+      previewable.map(async (environment) => {
+        const result = await run({
+          environmentId: environment.environmentId,
+          input: { dryRun: true },
+        });
+        if (result._tag === "Success")
+          return { environmentId: environment.environmentId, report: result.value };
+        if (!isAtomCommandInterrupted(result))
+          toastManager.add({
+            type: "error",
+            title: gt`Could not preview cleanup on ${{ label: environment.label }}`,
+            description: String(squashAtomCommandFailure(result)),
+          });
+        return null;
+      }),
+    ).finally(() => setPreviewPending(false));
+    setPreviews(results.filter((result) => result !== null));
+  };
   return (
     <SettingsSection id="storage-cleanup" title={gt`Cleanup`} variant="plain">
       <SettingsGroup>
@@ -563,17 +599,57 @@ function CleanupSection() {
             </span>
           }
           control={
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled={pending || !hasRules || !state.some((entry) => entry.allowed)}
-              onClick={() => void deleteNow()}
-            >
-              {pending ? gt`Deleting…` : gt`Delete now`}
-            </Button>
+            <span className="flex gap-2">
+              {previewable.length > 0 && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={previewPending || !hasRules}
+                  onClick={() => void preview()}
+                >
+                  {previewPending ? gt`Checking…` : gt`Preview`}
+                </Button>
+              )}
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={pending || !hasRules || !state.some((entry) => entry.allowed)}
+                onClick={() => void deleteNow()}
+              >
+                {pending ? gt`Deleting…` : gt`Delete now`}
+              </Button>
+            </span>
           }
         />
       </SettingsGroup>
+      {previews.length > 0 && (
+        <FoldedSettingsSection
+          id="storage-cleanup-preview"
+          title={gt`Preview`}
+          headerPlacement="inside"
+          summary={lastRunSummary(
+            previews.map(({ environmentId, report }) => ({
+              label:
+                summaries.find(({ environment }) => environment.environmentId === environmentId)
+                  ?.label ?? environmentId,
+              counts: gt`${{ removed: report.counts.removed }} would be removed, ${{ kept: report.counts.kept }} kept`,
+            })),
+            connectedEnvironments.length,
+            messages,
+          )}
+        >
+          {previews.map(({ environmentId, report }) => (
+            <CleanupResults
+              key={environmentId}
+              report={report}
+              environmentLabel={
+                summaries.find(({ environment }) => environment.environmentId === environmentId)
+                  ?.label ?? environmentId
+              }
+            />
+          ))}
+        </FoldedSettingsSection>
+      )}
       {summaries.some(({ report }) => report !== null) && (
         <FoldedSettingsSection
           id="storage-cleanup-last-run"
@@ -738,6 +814,26 @@ export function WorktreeCleanupSection({ title }: { title?: string }) {
         )}
         {(!isProjectScope || (!mixedModes && mode === "custom")) && (
           <>
+            {connectedEnvironments.length > 0 &&
+              connectedEnvironments.every(
+                (environment) =>
+                  environment.serverConfig?.environment.capabilities.worktreeOnSettle === true,
+              ) && (
+                <SettingsRow
+                  title={gt`Delete worktrees when their thread settles`}
+                  status={ruleStatus("worktreeOnSettle")}
+                  managedPaths={lockablePath("worktreeOnSettle")}
+                  description={gt`Once their commits are pushed or merged. Uncommitted or unpushed work keeps a worktree, and its thread notes what happened.`}
+                  serverScoped={!isProjectScope}
+                  control={
+                    <Switch
+                      aria-label={gt`Delete worktrees when their thread settles`}
+                      checked={settings.worktreeOnSettle}
+                      onCheckedChange={(worktreeOnSettle) => updateWorktree({ worktreeOnSettle })}
+                    />
+                  }
+                />
+              )}
             <SettingsRow
               title={gt`Delete merged worktrees`}
               status={ruleStatus("worktreeOnMerge")}
