@@ -19,6 +19,7 @@ import {
   FollowUpType,
   FollowUpTypeField,
   type FollowUpChange,
+  type FollowUpCounts,
   type FollowUpSaveInput,
   type FollowUpsSnapshot,
   type FollowUpsSubscribeInput,
@@ -91,6 +92,8 @@ export class FollowUps extends Context.Service<
       id: FollowUpId,
     ) => Effect.Effect<ReadonlyArray<FollowUpChange>, FollowUpError>;
     readonly types: Effect.Effect<ReadonlyArray<FollowUpType>, FollowUpError>;
+    /** Open follow-ups per lane, whatever a search keeps. */
+    readonly counts: Effect.Effect<FollowUpCounts, FollowUpError>;
     /** The home's map of machines and services, null when it has none. */
     readonly map: Effect.Effect<FollowUpMap | null>;
     /** Defines a type and saves a follow-up in one transaction; either may be left out. */
@@ -134,6 +137,7 @@ const Row = Schema.Struct({
   sightings_json: Schema.fromJsonString(Schema.Array(FollowUpSighting)),
   last_activity_at: Schema.NullOr(Schema.String),
   expired_at: Schema.NullOr(Schema.String),
+  news_at: Schema.NullOr(Schema.String),
 });
 const decodeRow = Schema.decodeUnknownEffect(Row);
 
@@ -226,6 +230,7 @@ const fromRow = (row: typeof Row.Type): Stored => ({
   sightings: row.sightings_json,
   lastActivityAt: row.last_activity_at ?? row.created_at,
   expiredAt: row.expired_at,
+  newsAt: row.news_at ?? row.created_at,
 });
 
 const toRow = (followUp: Stored): typeof Row.Type => ({
@@ -258,6 +263,7 @@ const toRow = (followUp: Stored): typeof Row.Type => ({
   sightings_json: followUp.sightings,
   last_activity_at: followUp.lastActivityAt,
   expired_at: followUp.expiredAt,
+  news_at: followUp.newsAt,
 });
 
 const CLOSED_STATUSES: ReadonlySet<FollowUpStatus> = new Set(["done", "dropped", "merged"]);
@@ -566,6 +572,30 @@ const make = Effect.gen(function* () {
     Effect.mapError(failWith("Could not read follow-up types")),
   );
 
+  const counts = Effect.gen(function* () {
+    const nowText = yield* nowIso;
+    // The board's sections: ideas stay ideas, and anything but a check moved to a later date waits
+    // in `later` until it comes back.
+    const rows = yield* sql<{ readonly bucket: keyof FollowUpCounts; readonly count: number }>`
+      SELECT CASE
+          WHEN lane = 'idea' THEN 'idea'
+          WHEN lane IS NOT 'check' AND due_at > ${nowText} AND returned_at IS NULL THEN 'later'
+          ELSE COALESCE(lane, 'unsorted')
+        END AS bucket, COUNT(*) AS count
+      FROM follow_ups WHERE status = 'open' GROUP BY bucket
+    `.pipe(NodeSqliteClient.readOnly);
+    const result: Record<keyof FollowUpCounts, number> = {
+      you: 0,
+      ready: 0,
+      check: 0,
+      idea: 0,
+      unsorted: 0,
+      later: 0,
+    };
+    for (const row of rows) if (row.bucket in result) result[row.bucket] = row.count;
+    return result satisfies FollowUpCounts;
+  }).pipe(Effect.mapError(failWith("Could not count follow-ups")));
+
   const loadFlow = Effect.gen(function* () {
     const weeks = flowWeeks(yield* DateTime.now);
     const since = weeks[0]!;
@@ -649,10 +679,10 @@ const make = Effect.gen(function* () {
         const score = scoreFollowUp(followUp, terms);
         return score > 0 ? [{ followUp, score }] : [];
       });
+      // Latest news first, so a capped read keeps what changed for the user, not what was reworded.
+      const newsOf = (match: FollowUpMatch) => match.followUp.newsAt ?? match.followUp.updatedAt;
       matches.sort(
-        (left, right) =>
-          right.score - left.score ||
-          right.followUp.updatedAt.localeCompare(left.followUp.updatedAt),
+        (left, right) => right.score - left.score || newsOf(right).localeCompare(newsOf(left)),
       );
       return matches.slice(0, input.limit ?? 20);
     },
@@ -854,6 +884,7 @@ const make = Effect.gen(function* () {
       sightings: [],
       lastActivityAt: now,
       expiredAt: null,
+      newsAt: now,
     };
     // A sighting brings back what expiry closed; any other close stays closed.
     const status =
@@ -894,6 +925,13 @@ const make = Effect.gen(function* () {
             (base.expiredAt !== null && input.status !== undefined && base.result === EXPIRY_RESULT)
           ? null
           : base.result;
+    const lane = input.lane === undefined ? base.lane : input.lane;
+    const nextValue = nextStep === undefined ? base.next : nextStep;
+    const isNews =
+      status !== base.status ||
+      lane !== base.lane ||
+      (lane === "you" && nextValue !== base.next) ||
+      sightingNote !== undefined;
     const next: Stored = {
       ...base,
       title: input.title ?? base.title,
@@ -913,9 +951,9 @@ const make = Effect.gen(function* () {
       returnedAt: dueAt !== base.dueAt || status !== "open" ? null : base.returnedAt,
       updatedAt: now,
       closedAt: CLOSED_STATUSES.has(status) ? (base.closedAt ?? now) : null,
-      lane: input.lane === undefined ? base.lane : input.lane,
+      lane,
       summary: summaryText === undefined ? base.summary : summaryText,
-      next: nextStep === undefined ? base.next : nextStep,
+      next: nextValue,
       touches: input.touches === undefined ? base.touches : distinct(input.touches),
       parentId: input.parentId === undefined ? base.parentId : input.parentId,
       dependsOn: input.dependsOn === undefined ? base.dependsOn : distinct(input.dependsOn),
@@ -925,6 +963,7 @@ const make = Effect.gen(function* () {
           ? base.sightings
           : [...base.sightings, { at: now, origin: input.seenAgain.origin, note: sightingNote }],
       expiredAt: input.status === undefined && status === base.status ? base.expiredAt : null,
+      newsAt: isNews ? now : base.newsAt,
     };
     if (status === "picked_up" && next.pickedUpThread === null) {
       return yield* fail("A picked-up follow-up names the thread that picked it up.");
@@ -965,6 +1004,7 @@ const make = Effect.gen(function* () {
           closedAt: now,
           expiredAt: null,
           lastActivityAt: actor.kind === "user" ? now : child.lastActivityAt,
+          newsAt: now,
         };
         yield* write(closed, "update");
         yield* recordChange(childId, actor, describeChanges(child, closed), now);
@@ -1136,7 +1176,7 @@ const make = Effect.gen(function* () {
     yield* sql`
         UPDATE follow_ups SET
           status = 'dropped', result = ${EXPIRY_RESULT}, expired_at = ${nowText},
-          closed_at = ${nowText}, updated_at = ${nowText}, returned_at = NULL
+          closed_at = ${nowText}, updated_at = ${nowText}, returned_at = NULL, news_at = ${nowText}
         WHERE id IN ${sql.in(ids)}
       `;
     yield* Effect.forEach(
@@ -1155,7 +1195,7 @@ const make = Effect.gen(function* () {
     const readVersion = yield* due.version;
     const nowText = DateTime.formatIso(now);
     const returned = yield* sql<{ readonly id: string }>`
-      UPDATE follow_ups SET returned_at = ${nowText}
+      UPDATE follow_ups SET returned_at = ${nowText}, news_at = ${nowText}
       WHERE status = 'open' AND due_at IS NOT NULL AND returned_at IS NULL AND due_at <= ${nowText}
       RETURNING id
     `;
@@ -1203,6 +1243,7 @@ const make = Effect.gen(function* () {
     save,
     history,
     types,
+    counts,
     map,
     apply,
   });

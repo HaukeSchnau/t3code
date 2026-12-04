@@ -56,7 +56,13 @@ clients can show how work connects without asking an agent. The name stays "foll
   before the user has seen lanes in the app.
 - **Short search rows.** Every agent searches before it writes, and whole rows ran 2,760
   characters each. `follow_ups` rows leave out `body`, `fields` and all but the last sighting
-  unless the caller passes `ids` or `full`.
+  unless the caller passes `ids` or `full`. Each result also carries `counts`, the open
+  follow-ups per board section, so a page that reads 100 rows still says 111 when there are 111.
+- **News is not an edit.** `newsAt` moves when a follow-up is written, changes status or lane, gets
+  a new `next` while in lane `you`, is seen again, or comes back on its date. The gardener rewords
+  summaries every night, which moves `updatedAt`, so "new" and "changed" read `newsAt`. Migration
+  150 dates existing rows from what the row itself shows, because the change log never recorded
+  lane or `next` changes as data.
 - **A map of the user's setup.** `T3CODE_FOLLOW_UP_MAP` names a JSON file of machines, services,
   repositories and outside services, which the maintainer's `~/infra` generates. `touches` names
   its nodes; unknown ids stay plain tags. The home re-reads the file on every scheduler tick, so a
@@ -64,7 +70,8 @@ clients can show how work connects without asking an agent. The name stays "foll
   the map with the snapshot and to `follow_ups` with `includeMap`.
 - **A board, not a list.** The Follow-ups page and tab sort open follow-ups by lane from the
   snapshot alone (`followUpBoard.ts` in client-runtime, shared by web and mobile): Needs you as
-  cards with Answer, Snooze 30 days and Drop; Ready to start with parents first, each with its
+  cards with Do what you recommend (when the card has a `next`, it answers "Yes, go with your
+  recommendation."), Answer, Snooze 30 days and Drop, ordered by priority, then date, then oldest; Ready to start with parents first, each with its
   open parts and one Start that hands the thread a brief of the open subtree and marks every
   member picked up; then Unsorted, Picked up, and folded Later and Checks. A question for the user
   gets its card wherever it sits, also when it comes back from a snooze. Ideas and parts moved to a

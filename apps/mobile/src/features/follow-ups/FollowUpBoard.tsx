@@ -9,7 +9,10 @@ import {
   litFollowUpNodes,
   unmappedTouches,
 } from "@t3tools/client-runtime/state/follow-up-board";
-import { isFollowUpClosed } from "@t3tools/client-runtime/state/follow-ups";
+import {
+  FOLLOW_UP_RECOMMENDATION_ANSWER,
+  isFollowUpClosed,
+} from "@t3tools/client-runtime/state/follow-ups";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type {
   EnvironmentId,
@@ -470,6 +473,17 @@ export function NeedsYouCard(props: {
       <Context context={context} followUp={followUp} />
       <Touches context={context} touches={followUp.touches} />
       <View className="flex-row flex-wrap gap-2">
+        {followUp.next !== null ? (
+          <StartThreadButton
+            originProject={originProject}
+            preferredEnvironmentId={followUp.origin?.environmentId ?? null}
+            disabled={!canSave || saving}
+            starting={starting}
+            label={gt("Do what you recommend")}
+            icon="checkmark"
+            onStart={(project) => start(project, { answer: FOLLOW_UP_RECOMMENDATION_ANSWER })}
+          />
+        ) : null}
         <StartThreadButton
           originProject={originProject}
           preferredEnvironmentId={followUp.origin?.environmentId ?? null}
@@ -477,6 +491,7 @@ export function NeedsYouCard(props: {
           starting={starting}
           label={gt("Answer", { $context: "button that answers a follow-up's question" })}
           icon="bubble.left"
+          tone={followUp.next !== null ? "secondary" : "primary"}
           onStart={answer}
         />
         <Button

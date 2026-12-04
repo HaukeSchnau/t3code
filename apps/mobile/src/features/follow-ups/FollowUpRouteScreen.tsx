@@ -659,10 +659,12 @@ export function StartThreadButton(props: {
   /** "Start a thread" unless given. */
   readonly label?: string;
   readonly icon?: AppSymbolName;
+  readonly tone?: "primary" | "secondary";
 }) {
   const gt = useGT();
   const label = props.label ?? gt("Start a thread");
   const icon = props.icon ?? "plus.bubble";
+  const tone = props.tone ?? "primary";
   const projects = useProjects();
   const connected = useAtomValue(connectedEnvironmentIdsAtom);
   const environments = useWorkspaceEnvironments();
@@ -672,7 +674,7 @@ export function StartThreadButton(props: {
       <Button
         label={label}
         icon={icon}
-        tone="primary"
+        tone={tone}
         disabled={props.disabled}
         loading={props.starting}
         onPress={() => props.onStart(originProject)}
@@ -716,7 +718,7 @@ export function StartThreadButton(props: {
       <Button
         label={label}
         icon={icon}
-        tone="primary"
+        tone={tone}
         disabled
         loading={props.starting}
         onPress={noop}
@@ -734,7 +736,7 @@ export function StartThreadButton(props: {
         if (project) props.onStart(project);
       }}
     >
-      <Button label={label} icon={icon} tone="primary" onPress={noop} />
+      <Button label={label} icon={icon} tone={tone} onPress={noop} />
     </Menu>
   );
 }
