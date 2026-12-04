@@ -460,18 +460,20 @@ export const make = Effect.gen(function* () {
   const isDue = (key: string, entries: ReadonlyArray<LinkEntry>, nowMs: number): boolean => {
     if ((failedReads.get(key)?.retryAtMs ?? 0) > nowMs) return false;
     if (requested.has(key)) return true;
-    const active = entries.filter((entry) => isUnsettled(entry.thread));
-    if (active.length === 0) return false;
     const last = lastSyncedAt.get(key);
     const sinceLastMs = last === undefined ? Number.POSITIVE_INFINITY : nowMs - last;
-    if (missing.has(key)) return sinceLastMs >= SLOW_SYNC_INTERVAL_MS;
-    if (retryStacks.has(key) || active.some((entry) => entry.link.snapshot === null)) return true;
     // Merged snapshots without mergedAt cannot settle threads; reread slowly until supplied.
     const isFinal = ({ link: { snapshot } }: LinkEntry) =>
       snapshot?.state === "merged"
         ? snapshot.mergedAt != null
         : snapshot?.state === "closed" &&
           nowMs - Date.parse(snapshot.closedAt ?? "") >= CLOSED_FINAL_AFTER_MS;
+    const active = entries.filter((entry) => isUnsettled(entry.thread));
+    // A settled thread still shows its links, so one that has not ended is read on the slow
+    // cadence; otherwise a pull request merged after its thread settled shows open for good.
+    if (active.length === 0) return sinceLastMs >= SLOW_SYNC_INTERVAL_MS && !entries.every(isFinal);
+    if (missing.has(key)) return sinceLastMs >= SLOW_SYNC_INTERVAL_MS;
+    if (retryStacks.has(key) || active.some((entry) => entry.link.snapshot === null)) return true;
     if (active.every(isFinal)) return false;
     const open = active.filter((entry) => entry.link.snapshot?.state === "open");
     if (open.length > 0) {
@@ -661,6 +663,8 @@ export const make = Effect.gen(function* () {
       if (needsStack) {
         if (fetchedStack === null) {
           retryStacks.add(key);
+          // The host answered; a settled-only group retries on the slow cadence, not each sweep.
+          lastSyncedAt.set(key, nowMs);
           return;
         }
         const fetched = fetchedStack.stack;
@@ -953,7 +957,8 @@ export const make = Effect.gen(function* () {
             // Every reaction skips a running command, so only an ended one forks.
             return active ? Effect.void : inThreadOrder(event.threadId, reaction);
           }
-          // Settled threads are not swept, so read their links once to settle with fresh status.
+          // Settled threads are swept only on the slow cadence, so read their links at once to
+          // settle with fresh status.
           case "thread.settled":
             return inThreadOrder(event.threadId, refreshUnmergedLinks(event.threadId));
           case "run.updated":
