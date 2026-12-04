@@ -5,6 +5,7 @@ import itertools
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import sqlite3
 import subprocess
@@ -295,6 +296,36 @@ class DevenvEnvironmentTests(unittest.TestCase):
         self.assertEqual(result.stderr, "hook-noise\n")
         self.assertEqual(env["HOME"], os.environ["HOME"])
         self.assertNotIn("REMOVED_VALUE", env)
+
+    def test_shells_started_by_a_flake_hook_keep_its_environment(self):
+        # A hook such as `pnpm install` runs lifecycle scripts through /bin/sh, which is the
+        # launcher's shell and enters `activate` again from inside the project.
+        project, cache, stub = self.root / "project", self.root / "cache", self.root / "stub-bin"
+        project.mkdir()
+        stub.mkdir()
+        (project / "flake.nix").write_text("{ }")
+        runs = self.root / "hook-runs"
+        # The count stops a recursing hook after three levels instead of hanging the test.
+        hook = ('echo run >> "$HOOK_RUNS"; [ "$(wc -l < "$HOOK_RUNS")" -lt 3 ] || exit 1\n'
+                '"$LAUNCHER_PYTHON" "$LAUNCHER" activate -- sh -c "echo lifecycle-script"')
+        dev_env = self.root / "dev-env.json"
+        dev_env.write_text(json.dumps({"variables": {"shellHook": {"type": "exported", "value": hook}}}))
+        (stub / "nix").write_text(f"#!/bin/sh\ncat {shlex.quote(str(dev_env))}\n")
+        (stub / "nix").chmod(0o755)
+        env = {name: value for name, value in os.environ.items()
+               if not name.startswith("AGENT_EXEC_") and name != "DEVENV_TASK_OUTPUT_FILE"}
+        env.update({"AGENT_EXEC_ROOT": str(project), "AGENT_EXEC_TOOL_CACHE": str(cache),
+                    "AGENT_EXEC_BASE_PATH": str(stub) + ":" + os.environ["PATH"],
+                    "AGENT_EXEC_REAL_BASH": shutil.which("bash"),
+                    "HOOK_RUNS": str(runs), "LAUNCHER_PYTHON": sys.executable, "LAUNCHER": agent_exec.__file__})
+        result = subprocess.run(
+            [sys.executable, agent_exec.__file__, "activate", "--",
+             "bash", "-c", 'printf "%s" "${AGENT_EXEC_ACTIVATING-unset}"'],
+            env=env, cwd=project, capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(runs.read_text(), "run\n")
+        self.assertEqual(result.stdout, "lifecycle-script\nunset")
 
     def test_claude_env_file_restores_the_path_its_shell_snapshot_replaced(self):
         (self.root / "devenv.nix").touch()
