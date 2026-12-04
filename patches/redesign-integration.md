@@ -110,6 +110,26 @@ UI. Each entry names its commit subject and why it can't go to `main`.
   board, map, flow chart and Graph edges are built on the redesign's `Text`, `Meter`,
   `FloatingToolbar` and surface and type tokens, which `main` lacks. Its server, client-runtime
   and mobile parts went to `main` (#291), where the web page keeps its date-sorted list.
+- `fix: redesign's CI passes after the 3 Dec refresh` (#323): Maria's limit tiles replace the
+  projected bar, so its components have no caller here, while `main` still draws the bar. Its
+  `antigravityUsageLimits.test.ts` fix reached `main` with the upstream sync that brought that test.
+
+## Upstream changes the redesign replaces
+
+A refresh keeps the redesign's file for these, so the next one need not port them again.
+
+- Filled sidebar status icons and the blue Woke button (#55647): the redesign's sidebar row
+  draws its own status icons and a Woke label with Dismiss, so `Icons.tsx` stays Maria's.
+- Pull request rows say what each one waits on (#53307): Maria's `pullRequestRowStatus` orders
+  the same states.
+- A long branch name wraps in the commit dialog (#54801): the redesign's branch Select truncates
+  it.
+- The image gallery cancels unfinished downloads when it advances or closes (#54228): the
+  redesign's thumbnail strip shows full previews of every image, so each one downloads anyway.
+  Hauke chose to keep the previews; the gallery test checks thumbnail navigation instead.
+- The worktree check shows the project in its details (upstream's `check-project` stage): the
+  redesign's setup row has no details pane, so it shows only "Checking project and base branch"
+  and hides Cancel and Work locally until setup starts.
 
 ## Known gaps
 
