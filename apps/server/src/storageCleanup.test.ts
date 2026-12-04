@@ -5195,6 +5195,28 @@ describe("managed workspaces", () => {
       ),
     );
 
+    it.effect("leaves retention rules to the sweep when a thread settles", () =>
+      runCleanupTest(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(NOW_MS);
+          const fixture = yield* cleanupFixture({
+            ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+            worktreeSettledAfterDays: 0,
+          });
+          yield* fixture.fs.writeFileString(`${fixture.worktree}/feature.txt`, "feature\n");
+          yield* fixture.command(fixture.worktree, ["add", "feature.txt"]);
+          yield* fixture.command(fixture.worktree, ["commit", "-m", "feature"]);
+          fixture.setThreads([shell({ branch: "feature", worktreePath: fixture.worktree })]);
+          const publish = yield* eventQueue(fixture);
+          fixture.setThreads([{ ...settledShell(fixture.worktree), branch: "feature" }]);
+          yield* publish(settled);
+          yield* afterGrace(fixture);
+          expect(yield* fixture.fs.exists(`${fixture.worktree}/feature.txt`)).toBe(true);
+          expect(fixture.notices().map((notice) => notice.title)).toEqual(["Workspace kept"]);
+        }),
+      ),
+    );
+
     it.effect("waits for a side chat in the workspace to settle too", () =>
       runCleanupTest(
         Effect.gen(function* () {
