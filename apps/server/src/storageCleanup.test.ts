@@ -5171,7 +5171,9 @@ describe("managed workspaces", () => {
           yield* publish(settled);
           yield* afterGrace(fixture);
           expect(yield* fixture.fs.exists(workspace)).toBe(true);
-          expect(fixture.notices()).toEqual([]);
+          expect(fixture.notices().map((notice) => notice.message)).toEqual([
+            `Kept workspace settled-task for now. Provider session is still open. It is at ${workspace}.`,
+          ]);
           fixture.setOpenSessionCwd(null);
           yield* publish({
             id: EventId.make("event:session:stopped"),
@@ -5182,7 +5184,55 @@ describe("managed workspaces", () => {
           } as unknown as OrchestrationV2DomainEvent);
           yield* fixture.service.drain;
           expect(yield* fixture.fs.exists(workspace)).toBe(false);
-          expect(fixture.notices().map((notice) => notice.title)).toEqual(["Workspace removed"]);
+          // The removal replaces the earlier notice in place.
+          const notices = fixture.notices();
+          expect(notices.map((notice) => notice.title)).toEqual([
+            "Workspace kept",
+            "Workspace removed",
+          ]);
+          expect(new Set(notices.map((notice) => notice.id)).size).toBe(1);
+        }),
+      ),
+    );
+
+    it.effect("waits for a side chat in the workspace to settle too", () =>
+      runCleanupTest(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(NOW_MS);
+          const fixture = yield* cleanupFixture({ ...DEFAULT_SERVER_SETTINGS.storageCleanup });
+          const { workspace, pushFeature } = yield* jjFixture(fixture);
+          yield* pushFeature;
+          const sideChat = (settled: boolean) =>
+            shell({
+              id: ThreadId.make("thread-2"),
+              worktreePath: workspace,
+              status: "completed",
+              lineage: {
+                rootThreadId: ThreadId.make("thread-1"),
+                parentThreadId: ThreadId.make("thread-1"),
+                relationshipToParent: "fork",
+                sideChat: true,
+              },
+              ...(settled
+                ? { settledOverride: "settled" as const, settledAt: at(0), updatedAt: at(0) }
+                : {}),
+            });
+          fixture.setThreads([settledShell(workspace), sideChat(false)]);
+          const publish = yield* eventQueue(fixture);
+          yield* publish(settled);
+          yield* afterGrace(fixture);
+          expect(yield* fixture.fs.exists(workspace)).toBe(true);
+          expect(fixture.notices().map((notice) => notice.message)).toEqual([
+            `Kept workspace settled-task for now. Another thread here has not settled. It is at ${workspace}.`,
+          ]);
+          fixture.setThreads([settledShell(workspace), sideChat(true)]);
+          yield* publish({
+            ...settled,
+            threadId: ThreadId.make("thread-2"),
+          } as OrchestrationV2DomainEvent);
+          yield* afterGrace(fixture);
+          expect(yield* fixture.fs.exists(workspace)).toBe(false);
+          expect(fixture.notices().at(-1)?.title).toBe("Workspace removed");
         }),
       ),
     );
