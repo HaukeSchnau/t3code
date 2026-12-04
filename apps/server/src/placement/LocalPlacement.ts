@@ -3,7 +3,10 @@
  * linked peers, and the threads placed here that wait for room before they start.
  */
 import {
+  type ChatFileAttachment,
+  type ChatImageAttachment,
   CommandId,
+  type OrchestrationMessageContext,
   OrchestrationV2CreationSource,
   PlacementError,
   type PlacementHydrateRequest,
@@ -48,6 +51,7 @@ import * as ReleaseLease from "../status/ReleaseLease.ts";
 import { worldProjectRoot } from "../world/threadWorldPaths.ts";
 import { decodeWorldCatalog, worldsCacheRoot } from "../world/worldCatalog.ts";
 import { isolatedWorkspacesAvailable } from "../workspace/IsolatedWorkspaces.ts";
+import { PlacementNoRoom } from "./PlacementNoRoom.ts";
 import {
   CLONE_BUDGET_BYTES,
   evictClones,
@@ -103,13 +107,20 @@ export class LocalPlacement extends Context.Service<
     readonly drain: Effect.Effect<void>;
     /**
      * Checks a placed launch against this host's load as it is created here, so two deciders
-     * that saw the same last slot do not both start: the later one waits. Holds the slot until
-     * `release`, by which time the launch's run counts as in flight.
+     * that saw the same last slot do not both start. Holds the slot until `release`, by which
+     * time the launch's run counts as in flight. Without room, a launch whose decider can try its
+     * next machine (`bounce`) is refused; an older decider's waits here.
      */
-    readonly admit: (placement: ThreadPlacement) => Effect.Effect<{
-      readonly placement: ThreadPlacement;
-      readonly release: Effect.Effect<void>;
-    }>;
+    readonly admit: (
+      placement: ThreadPlacement,
+      options?: { readonly bounce?: boolean },
+    ) => Effect.Effect<
+      {
+        readonly placement: ThreadPlacement;
+        readonly release: Effect.Effect<void>;
+      },
+      PlacementNoRoom
+    >;
     /** Resolves when the thread may start: room freed up here, or someone said start anyway. */
     readonly awaitRoom: (threadId: ThreadId, since: number) => Effect.Effect<void>;
     /** Starts a waiting thread now, whatever the load. */
@@ -317,21 +328,19 @@ const make = Effect.gen(function* () {
     if (waiter !== undefined) yield* Deferred.succeed(waiter.release, undefined);
   }, Effect.uninterruptible);
 
-  const hasRoom = report().pipe(
-    Effect.map(
-      (load) =>
-        freeAgentSlots({
-          resources: load.resources,
-          runningAgents: load.runningAgents,
-          launchesInFlight: load.launchesInFlight,
-          agentLimit: load.agentLimit,
-          updating: load.updating,
-        }).slots >= 1,
-    ),
+  /** Why this host has no room for one more agent, or null when it has. */
+  const noRoom = report().pipe(
+    Effect.map((load) => {
+      const room = freeAgentSlots(load);
+      return room.slots >= 1 ? null : (room.note ?? "has no room");
+    }),
     Effect.catchDefect((defect) =>
-      Effect.logWarning("Placement could not read this host's load", defect).pipe(Effect.as(false)),
+      Effect.logWarning("Placement could not read this host's load", defect).pipe(
+        Effect.as("could not read its load"),
+      ),
     ),
   );
+  const hasRoom = Effect.map(noRoom, (note) => note === null);
 
   /** Starts the longest-waiting thread whenever there is room for one more agent. */
   const admitNext = Effect.gen(function* () {
@@ -376,23 +385,30 @@ const make = Effect.gen(function* () {
     admission.withPermits(1)(release(threadId));
 
   const admit: LocalPlacement["Service"]["admit"] = Effect.fn("LocalPlacement.admit")(
-    function* (placement) {
+    function* (placement, options) {
       if (placement.waitingSince !== null) return { placement, release: Effect.void };
       return yield* admission.withPermits(1)(
         Effect.gen(function* () {
-          if (yield* hasRoom) {
+          const note = yield* noRoom;
+          if (note === null) {
             yield* Ref.update(admitted, (count) => count + 1);
             return {
               placement,
               release: admission.withPermits(1)(Ref.update(admitted, (count) => count - 1)),
             };
           }
-          const now = DateTime.formatIso(yield* DateTime.now);
+          if (options?.bounce === true) {
+            return yield* new PlacementNoRoom({
+              environmentId: placement.environmentId,
+              label: placement.label,
+              note,
+            });
+          }
           return {
             placement: {
               ...placement,
-              reason: `${placement.label} filled up before the thread arrived`,
-              waitingSince: now,
+              reason: `${placement.label} ${note}`,
+              waitingSince: DateTime.formatIso(yield* DateTime.now),
             },
             release: Effect.void,
           };
@@ -844,5 +860,15 @@ export type PlacementOrigin = typeof PlacementOrigin.Type;
  * tool argument can never claim one.
  */
 export const PlacementStamp = Context.Reference<
-  { readonly placement: ThreadPlacement; readonly origin?: PlacementOrigin } | undefined
+  | {
+      readonly placement: ThreadPlacement;
+      readonly origin?: PlacementOrigin;
+      /** The decider tries its next machine when this one has no room (`PlacementNoRoom`). */
+      readonly bounce?: boolean;
+      /** The first message's uploads the decider sent ahead, stored here as pending uploads. */
+      readonly attachments?: ReadonlyArray<ChatImageAttachment | ChatFileAttachment>;
+      /** The first message's context, whose image and file records name those uploads. */
+      readonly context?: OrchestrationMessageContext;
+    }
+  | undefined
 >("t3/placement/PlacementStamp", { defaultValue: () => undefined });

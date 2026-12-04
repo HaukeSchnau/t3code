@@ -1141,6 +1141,8 @@ export class OrchestratorMcpFailure extends Schema.TaggedError<OrchestratorMcpFa
       "orchestration_error",
       "thread_credential_required",
       "target_required",
+      // A placed launch found no room on arrival; only placement sends one, and tries elsewhere.
+      "placement_full",
     ]),
     message: Schema.String,
   },

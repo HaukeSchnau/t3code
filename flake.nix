@@ -417,6 +417,7 @@
           ''
           + lib.optionalString isLinux ''
             export T3CODE_EXECUTION_LAUNCHER="${lib.getExe agentExec}"
+            export T3CODE_WORLDFS_REVISION="${worldfs.revision}"
           '';
           webAction = pkgs.writeShellApplication {
             name = "t3code-release-web";

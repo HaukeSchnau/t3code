@@ -11,10 +11,15 @@ import * as NodePath from "node:path";
 
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
 import * as Ref from "effect/Ref";
 import * as HttpClient from "effect/http/HttpClient";
+import type * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as UrlParams from "effect/http/UrlParams";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { TestClock } from "effect/testing";
 
@@ -31,10 +36,13 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as WorkspaceEntries from "../workspace/WorkspaceEntries.ts";
 import * as LocalPlacement from "./LocalPlacement.ts";
+import { PlacementNoRoom } from "./PlacementNoRoom.ts";
 import {
   type PeerMatch,
   type PlacementChoice,
   type PlacementRequest,
+  PLACEMENT_ATTACHMENT_PATH,
+  PLACEMENT_LAUNCH_PATH,
   PLACEMENT_REPORT_PATH,
   layer as placementLayer,
   Placement,
@@ -59,12 +67,11 @@ const peerChoice: PlacementChoice = {
   },
 };
 
-const request = (hasAttachments: boolean): PlacementRequest => ({
+const request = (hasContext: boolean): PlacementRequest => ({
   projectId: ProjectId.make("project-here"),
   instanceId: undefined,
   workspaceStrategy: { type: "root" },
-  hasAttachments,
-  hasContext: false,
+  hasContext,
   mayClone: true,
 });
 
@@ -151,7 +158,7 @@ const withPeer = <A, E>(
   body: (
     placement: Placement["Service"],
     peerState: { readonly reportRequests: Ref.Ref<number>; readonly answers: Ref.Ref<boolean> },
-  ) => Effect.Effect<A, E, Layer.Success<typeof placementLayer>>,
+  ) => Effect.Effect<A, E, Layer.Success<typeof placementLayer> | ServerConfig.ServerConfig>,
   {
     // This machine takes no placed work, so a preview lands on the peer while its report is fresh.
     here = loadReport("here", 0),
@@ -161,6 +168,7 @@ const withPeer = <A, E>(
     access = "full-access",
     label = "peer",
     linked = () => true,
+    respond,
   }: {
     readonly here?: PlacementReport;
     readonly environment?: Record<string, string>;
@@ -172,6 +180,8 @@ const withPeer = <A, E>(
     readonly linked?: () => boolean;
     /** The peer answers only while this holds, as a sleeping machine does not. */
     readonly awake?: () => boolean;
+    /** The peer's answer to anything but a load report. */
+    readonly respond?: (request: HttpClientRequest.HttpClientRequest) => Effect.Effect<Response>;
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -192,6 +202,7 @@ const withPeer = <A, E>(
       Layer.mock(PeerLinks.PeerLinks)({
         enabled: Effect.succeed(true),
         stored: Effect.sync(() => (linked() ? [peer] : [])),
+        get: () => Effect.sync(() => (linked() ? Option.some(peer) : Option.none())),
         // A suspended machine already fails here, when its descriptor does not answer.
         resolve: () =>
           awake()
@@ -206,6 +217,9 @@ const withPeer = <A, E>(
           Effect.gen(function* () {
             if (request.url.endsWith(PLACEMENT_REPORT_PATH))
               yield* Ref.update(reportRequests, (n) => n + 1);
+            else if (respond !== undefined) {
+              return HttpClientResponse.fromWeb(request, yield* respond(request));
+            }
             return HttpClientResponse.fromWeb(
               request,
               (yield* Ref.get(answers))
@@ -244,7 +258,6 @@ const scratchLaunch: PlacementRequest = {
   projectId: null,
   instanceId: undefined,
   workspaceStrategy: { type: "root" },
-  hasAttachments: false,
   hasContext: false,
   mayClone: false,
 };
@@ -499,3 +512,203 @@ it.effect("asks a peer for its load only when a decision needs a fresh report", 
     ),
   ),
 );
+
+const roomless = (label: string, weight: number): PlacementReport => ({
+  ...loadReport(label, weight),
+  resources: { ...loadReport(label, weight).resources, availableMemoryBytes: 0 },
+});
+
+it.effect("bounces a launch to the next machine when the chosen one has no room on arrival", () =>
+  withPeer(
+    (placement) =>
+      Effect.gen(function* () {
+        const tried: Array<string> = [];
+        const launched = yield* placement.placeAndLaunch(scratchLaunch, "launch:bounce", (choice) =>
+          Effect.gen(function* () {
+            tried.push(choice._tag);
+            if (choice._tag === "Peer") {
+              return yield* new PlacementNoRoom({
+                environmentId: choice.environmentId,
+                label: choice.placement.label,
+                note: "has 0.8 GiB free",
+              });
+            }
+            return choice;
+          }),
+        );
+        // srv-2 picked srv-1, which had room in its view and none once the thread arrived.
+        assert.deepEqual(tried, ["Peer", "Here"]);
+        assert.equal(launched._tag, "Here");
+        assert.isTrue(launched._tag === "Here" && launched.bounce === true);
+        assert.equal(launched.placement?.reason, "peer has 0.8 GiB free");
+        assert.isNull(launched.placement?.waitingSince ?? null);
+      }),
+    // The peer takes placed work at four times this machine's weight.
+    { here: loadReport("here", 25) },
+  ),
+);
+
+it.effect("sends a retry where the launch went, after the attempt before it ends", () =>
+  withPeer(
+    (placement) =>
+      Effect.gen(function* () {
+        const tried: Array<string> = [];
+        const firstAtPeer = yield* Deferred.make<void>();
+        const refuse = yield* Deferred.make<void>();
+        // The peer refuses the first attempt and has a slot again for any later one.
+        const launch = (attempt: string) => (choice: PlacementChoice) =>
+          Effect.gen(function* () {
+            tried.push(`${attempt} ${choice._tag}`);
+            if (choice._tag === "Peer" && attempt === "first") {
+              yield* Deferred.succeed(firstAtPeer, undefined);
+              yield* Deferred.await(refuse);
+              return yield* new PlacementNoRoom({
+                environmentId: choice.environmentId,
+                label: choice.placement.label,
+                note: "has 0.8 GiB free",
+              });
+            }
+            return choice._tag;
+          });
+        const first = yield* placement
+          .placeAndLaunch(scratchLaunch, "launch:retried", launch("first"))
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(firstAtPeer);
+        const retry = yield* placement
+          .placeAndLaunch(scratchLaunch, "launch:retried", launch("retry"))
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Deferred.succeed(refuse, undefined);
+        assert.equal(yield* Fiber.join(first), "Here");
+        assert.equal(yield* Fiber.join(retry), "Here");
+        assert.deepEqual(tried, ["first Peer", "first Here", "retry Here"]);
+      }),
+    { here: loadReport("here", 25) },
+  ),
+);
+
+it.effect("waits only when no machine has room, and says why", () =>
+  withPeer(
+    (placement) =>
+      Effect.gen(function* () {
+        const launched = yield* placement.placeAndLaunch(scratchLaunch, "launch:full", (choice) =>
+          choice._tag === "Peer"
+            ? Effect.fail(
+                new PlacementNoRoom({
+                  environmentId: choice.environmentId,
+                  label: choice.placement.label,
+                  note: "has 0.8 GiB free",
+                }),
+              )
+            : Effect.succeed(choice),
+        );
+        assert.equal(launched._tag, "Here");
+        const placed = launched._tag === "Here" ? launched.placement : undefined;
+        assert.isNotNull(placed?.waitingSince ?? null);
+        assert.equal(placed?.reason, "no machine has room; here has 0.0 GiB free");
+        assert.equal(
+          placed?.candidates.find((candidate) => candidate.label === "peer")?.note,
+          "has 0.8 GiB free",
+        );
+      }),
+    { here: roomless("here", 100) },
+  ),
+);
+
+it.effect("uploads a launch's attachments to the machine it starts on", () => {
+  const sent: Array<{ readonly upload: unknown; readonly bytes: string }> = [];
+  let launchBody: unknown;
+  const there = "pending-1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f";
+  // A screenshot's provenance can carry a 100 KB app icon, too much for a URL.
+  const source = {
+    kind: "snap-shot" as const,
+    capturedAt: "2026-12-04T12:00:00.000Z",
+    appName: "Safari",
+    windowTitle: "Checkout",
+    appIconDataUrl: `data:image/png;base64,${"A".repeat(30_000)}`,
+  };
+  return withPeer(
+    (placement) =>
+      Effect.gen(function* () {
+        const config = yield* ServerConfig.ServerConfig;
+        NodeFS.mkdirSync(config.attachmentsDir, { recursive: true });
+        const id = "pending-0b8f0c9e-6a1d-4a4e-9d55-3f3f3f3f3f3f";
+        NodeFS.writeFileSync(NodePath.join(config.attachmentsDir, `${id}.png`), "png bytes");
+        const choice = yield* placement.decide(scratchLaunch);
+        assert.equal(choice._tag, "Peer");
+        if (choice._tag !== "Peer") return;
+        const image = {
+          type: "image" as const,
+          id: id as never,
+          name: "shot.png",
+          mimeType: "image/png",
+          sizeBytes: 9,
+          source,
+        };
+        const record = {
+          version: 1 as const,
+          contextId: "image_1" as never,
+          label: "shot.png",
+          kind: "image" as const,
+          attachmentId: id,
+          name: "shot.png",
+          mimeType: "image/png",
+          sizeBytes: 9,
+        };
+        // Only pending uploads go, as a launch here takes only those; nothing is sent first.
+        const claimed = yield* placement
+          .launchOnPeer(
+            choice,
+            { title: "With a screenshot" },
+            { runtimeMode: "full-access", interactionMode: "default" },
+            { attachments: [{ ...image, id: "thread-abc-123" as never }] },
+          )
+          .pipe(Effect.flip);
+        assert.include(claimed.message, "only pending attachment uploads");
+        assert.deepEqual(sent, []);
+
+        const launched = yield* placement.launchOnPeer(
+          choice,
+          { title: "With a screenshot", message: "What is wrong here?" },
+          { runtimeMode: "full-access", interactionMode: "default" },
+          { attachments: [image], context: { version: 1, records: [record] } },
+        );
+        assert.equal(launched.threadId, "thread-there");
+        assert.deepEqual(sent, [
+          {
+            upload: { type: "image", name: "shot.png", mimeType: "image/png", sizeBytes: 9 },
+            bytes: "png bytes",
+          },
+        ]);
+        const body = launchBody as {
+          arguments: Record<string, unknown>;
+          attachments: unknown;
+          context: { records: Array<{ attachmentId: string }> };
+        };
+        assert.deepInclude(body as object, { bounce: true });
+        assert.notProperty(body.arguments, "attachments");
+        assert.deepEqual(body.attachments, [{ ...image, id: there }]);
+        assert.equal(body.context.records[0]?.attachmentId, there);
+      }),
+    {
+      respond: (request) =>
+        Effect.gen(function* () {
+          const url = new URL(request.url);
+          if (url.pathname === PLACEMENT_ATTACHMENT_PATH) {
+            const upload = JSON.parse(
+              Option.getOrElse(UrlParams.getFirst(request.urlParams, "upload"), () => "null"),
+            );
+            const body = request.body;
+            const chunks =
+              body._tag === "Stream" ? yield* Stream.runCollect(Stream.orDie(body.stream)) : [];
+            sent.push({ upload, bytes: Buffer.concat([...chunks]).toString() });
+            return new Response(JSON.stringify({ id: there, name: upload.name }));
+          }
+          if (url.pathname === PLACEMENT_LAUNCH_PATH && request.body._tag === "Uint8Array") {
+            launchBody = JSON.parse(new TextDecoder().decode(request.body.body));
+            return new Response(JSON.stringify({ result: { threadId: "thread-there" } }));
+          }
+          return new Response(null, { status: 404 });
+        }),
+    },
+  );
+});
