@@ -110,6 +110,9 @@ UI. Each entry names its commit subject and why it can't go to `main`.
   board, map, flow chart and Graph edges are built on the redesign's `Text`, `Meter`,
   `FloatingToolbar` and surface and type tokens, which `main` lacks. Its server, client-runtime
   and mobile parts went to `main` (#291), where the web page keeps its date-sorted list.
+- `fix: redesign's CI passes after the 3 Dec refresh` (#323): Maria's limit tiles replace the
+  projected bar, so its components have no caller here, while `main` still draws the bar. Its
+  `antigravityUsageLimits.test.ts` fix reached `main` with the upstream sync that brought that test.
 
 ## Known gaps
 
