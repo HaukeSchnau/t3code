@@ -29,17 +29,21 @@ MacBook and the iPhone without a tap.
   per peer, and keeps tried peers in SecureStore for a day. **Settings → Environments → Linked from
   … → Add to this device** signs in to one linked environment interactively, at an address that
   answers as it.
-- The desktop signs in again to saved environments that rejected its credential
-  (`apps/web/src/desktopSignInRecovery.ts`). Whenever an environment's connection fails,
+- The desktop and the phone sign in again to saved environments that rejected their credential
+  (`apps/web/src/desktopSignInRecovery.ts`, `installSignInRecovery` in
+  `apps/mobile/src/features/connection/oidcSignIn.ts`). Whenever an environment's connection fails,
   `runSignInRecovery` picks the enabled ones blocked on authentication, resolves the sign-in of
   their direct routes the same way, and pairs each through a hidden `prompt=none` window with the
-  expected environment id, which replaces the route's credential. Recovery signs in only at an
+  expected environment id (a silent ephemeral sheet on the phone), which replaces the route's credential. Recovery signs in only at an
   origin the environment is saved at by the person (not a
   learned route), since the environment id a host reports is public. It pairs
   with `savedRouteOnly`, which the registry checks under the environment's lease: an environment
   removed, turned off or without that route by then stays as it is. After an attempt a host is left
-  alone for an hour. A revoked session looks like an expired one to the client, so revoking a
-  desktop on the host does not keep it out while the provider recognizes it.
+  alone for an hour, in memory on the desktop and in SecureStore on the phone, so relaunching the
+  app does not open the sheet again. A revoked session looks like an expired one to the client, so
+  revoking a desktop or phone on the host does not keep it out while the provider recognizes it.
+  iOS keeps the Keychain across a reinstall, so a reinstalled phone starts with the saved
+  environments and their old, often expired, credentials; recovery is what brings them back.
   The desktop still does not fan out to linked environments it has never saved.
 - A removed environment is added again while a connected one links to it. Turning it off keeps it
   saved, so the fan-out leaves it alone; that is the way to keep a linked environment off a device.
@@ -47,14 +51,14 @@ MacBook and the iPhone without a tap.
 ## Upstream touch points
 
 - `packages/client-runtime/src/connection/index.ts` exports it. `EnvironmentRegistry.register`'s
-  `savedRouteOnly` option and the matching `PairingConnectionInput` field exist for the desktop's
-  sign-in recovery.
+  `savedRouteOnly` option and the matching `PairingConnectionInput` field exist for sign-in
+  recovery.
 - `apps/web/src/components/AppSidebarLayout.tsx` runs the fan-out and the desktop's sign-in
   recovery in the app shell, since workspace panes replace the chat route's outlet while a thread
   is open, and holds the fan-out during `/welcome`, which a step would leave.
   `PairingRouteSurface.tsx` continues it, and `apps/web/src/connection/onboarding.ts` has its
   command.
-- `apps/mobile/src/App.tsx` installs it, `LinkedEnvironmentsSection.tsx` has the manual action, and
+- `apps/mobile/src/App.tsx` installs the fan-out and sign-in recovery, `LinkedEnvironmentsSection.tsx` has the manual action, and
   `apps/mobile/src/connection/onboarding.ts` has the commands.
 
 ## Removal

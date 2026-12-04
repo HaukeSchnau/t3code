@@ -49,12 +49,13 @@ sign-in pairs the device the way a pairing link does, so its session shows in
 way. Like a session from a pairing link, it stays valid while the device keeps
 using it and ends after 30 days without use.
 
-When such a server stops accepting the desktop app, for example after 30 days
-away, the app signs in again on its own in a hidden window, as long as the
-provider recognizes the device without asking. If the provider needs your input,
-sign in through **Add environment** with the same host. Revoking the desktop's
-session on the server lets it sign in again the same way; to keep it out, turn the
-environment off on the desktop or stop the provider from accepting the device.
+When such a server stops accepting the desktop or mobile app, for example after 30
+days away or after reinstalling the mobile app, the app signs in again on its own,
+in a hidden window on the desktop and a brief sign-in sheet on mobile, as long as
+the provider recognizes the device without asking. If the provider needs your
+input, sign in through **Add environment** with the same host. Revoking the
+device's session on the server lets it sign in again the same way; to keep it out,
+turn the environment off on that device or stop the provider from accepting it.
 
 Once a browser or the mobile app is connected to one such server, it also signs in
 to the environments that server [links to](#link-another-environment), without a
