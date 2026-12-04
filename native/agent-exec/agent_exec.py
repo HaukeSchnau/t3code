@@ -16,6 +16,7 @@ import json
 import os
 from pathlib import Path
 import re
+import resource
 import shlex
 import shutil
 import socket
@@ -86,6 +87,21 @@ def project_state(record):
 def run(command, **kwargs):
     kwargs.setdefault("timeout", 180)
     return subprocess.run(command, check=True, text=True, **kwargs)
+
+
+def start_union(options, upper, lower, mount):
+    """Starts unionfs serving `lower` at `mount`, with writes going to `upper`.
+
+    unionfs keeps a host file open for every file its clients hold open or mapped, such as each of
+    the thousands of packs in Nix's tarball cache, and systemd starts user units with a soft limit
+    of 1024 open files.
+    """
+    # unionfs uses ':' and '=' as branch delimiters and has no escaping for them.
+    if any(char in str(path) for path in (upper, lower) for char in ":="):
+        raise ValueError(f"unionfs cannot serve {lower} or {upper}: paths cannot contain ':' or '='")
+    _, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    resource.setrlimit(resource.RLIMIT_NOFILE, (hard, hard))
+    return subprocess.Popen(["unionfs", "-f", "-o", options, f"{upper}=RW:{lower}=RO", str(mount)])
 
 
 def stop_unit(unit):

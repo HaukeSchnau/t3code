@@ -90,8 +90,7 @@ For devenv, commit `devenv.nix`, `devenv.yaml`, and `devenv.lock`. The runtime p
 CLI 2.3.1 and runs `tasks run devenv:enterShell --mode all` followed by
 `print-dev-env --json`, then the hook and task exports. This explicit task command
 fails setup reliably; 2.3.1's `devenv shell` convenience command ignores failed
-entry tasks. Setup output is replayed on stderr only when a step fails, times out,
-or is cancelled; successful entries print nothing except hook output and task
+entry tasks. Successful entries print nothing except hook output and task
 messages. A created or updated `devenv.lock` is announced on stderr.
 Native devenv creates a missing lock and reconciles changed declared inputs during
 entry. Review and commit the resulting lock; the adapter does not freeze it.
@@ -103,15 +102,22 @@ Cold devenv setup reports its current phase on stderr every 15 seconds while it
 runs or waits for another entry. Warm entries stay quiet. A setup step stops
 once its processes have used less than 1% of a CPU for 15 minutes, so a first
 install on a busy host keeps going while a hung download or lock still ends; a
-wait for another entry's lock has a 15-minute limit. Stopping prints an exact
-baseline repair command. `--setup-timeout SECONDS` changes both, for example
+wait for another entry's lock has a 15-minute limit. `--setup-timeout SECONDS`
+changes both, for example
 `agent-exec exec --cwd WORKSPACE --setup-timeout 1800 -- bash`, and leaves the
-requested command's runtime alone. Repairing a
-broken definition does not require successful setup. From an agent whose shell
-is blocked, use its editor/file tool to create `.devenv/agent-exec-baseline` at
-the selected environment root. Subsequent commands use baseline tools and print
-a repair-mode notice. Fix the definition, then delete the marker to resume
-normal setup. The marker lives in private, ignored devenv state.
+requested command's runtime alone.
+
+When setup fails or times out, the command still runs, with baseline tools;
+a cancelled setup cancels the command. An agent's shell starts every command in the directory it last
+changed into, so stopping there would leave it unable to run even a `cd` or a
+fix. The command first prints Nix's final error and the path of the full log,
+the tools-cache `error` file; the whole trace is tens of kilobytes, more than
+an agent's tool shows. Shells the command starts keep its baseline environment
+instead of repeating the failed setup. Each new command tries setup again. To
+skip a setup that fails slowly while you fix it, create
+`.devenv/agent-exec-baseline` at the selected environment root. Commands then
+use baseline tools and print a repair-mode notice until you delete the marker.
+The marker lives in private, ignored devenv state.
 
 Devenv evaluation/task state, generated files and sockets stay private in each
 workspace. Plain-directory lower caches are masked at mount and at entry,
@@ -136,8 +142,7 @@ tools, prints Nix's final error, and writes the full log to the tools-cache
 `error` file named in that message. The same inputs are not evaluated again for
 60 seconds, so a broken definition does not cost an evaluation per command;
 edits retry immediately. Devenv reads the working tree directly and needs
-neither behaviour. Failed devenv entry stops the
-requested operation; use the baseline override for recovery. Project tools and
+neither behaviour. Project tools and
 the baseline remain on PATH in either backend, including managed login shells.
 Custom startup files remain user-owned; only the generated startup is upgraded.
 
