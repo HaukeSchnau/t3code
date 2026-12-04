@@ -18,19 +18,12 @@ import {
 } from "@t3tools/shared/usageLimits";
 import { cursorUsageWindowDetails, formatDuration } from "@t3tools/shared/usageLimitsCopy";
 import { msg, part, plural, T, useGT, useMessages, Var } from "gt-react";
-import { Fragment, type ReactNode } from "react";
+import { Fragment } from "react";
 
 import type { MessageResolver } from "~/i18n/messages";
-import { cn } from "../../lib/utils";
 import { providerClients } from "../settings/providerDriverMeta";
 import { AccountChip } from "../usage/UsageLimitsPooled";
-import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
-import {
-  type limitTone,
-  nextPoolReset,
-  otherDriverPools,
-  poolSources,
-} from "./ThreadDetailsUsage.logic";
+import { nextPoolReset, otherDriverPools, poolSources } from "./ThreadDetailsUsage.logic";
 
 /** A limit row's pool, projected at the pace it spends (patches/thread-details-hub-limits.md). */
 export interface LimitForecast {
@@ -123,110 +116,6 @@ export function useOtherDriverLimits(
       };
     }),
   }));
-}
-
-export function OtherDriverLimits({
-  groups,
-  renderRow,
-}: {
-  readonly groups: readonly OtherDriverLimitGroup[];
-  readonly renderRow: (row: OtherDriverLimitRow) => ReactNode;
-}) {
-  return groups.map((group) => (
-    <Fragment key={group.driver}>
-      <DriverCaption driver={group.driver} />
-      {group.rows.map((row) => (
-        <Fragment key={`${row.window.kind}:${row.window.id}`}>{renderRow(row)}</Fragment>
-      ))}
-    </Fragment>
-  ));
-}
-
-/** Names the provider whose limits follow. */
-export function DriverCaption({ driver }: { readonly driver: ProviderDriverKind | undefined }) {
-  if (driver === undefined) return null;
-  const label = providerClients.get(driver)?.label ?? String(driver);
-  return (
-    <div className="col-span-full grid h-7 min-w-0 grid-cols-subgrid items-center gap-x-1.5 text-caption text-muted-foreground select-none">
-      <ProviderInstanceIcon
-        driverKind={driver}
-        displayName={label}
-        className="size-4"
-        iconClassName="size-3.5"
-      />
-      <span className="col-span-2 truncate">{label}</span>
-    </div>
-  );
-}
-
-const DASHES = "repeating-linear-gradient(90deg, currentColor 0 3px, transparent 3px 5px)";
-
-// A slot cut around the notch, as on the Usage page, so it reads apart from a fill's end.
-function notchAt(percent: number) {
-  const at = `clamp(3px, ${percent}%, calc(100% - 3px))`;
-  const [left, right] = [`calc(${at} - 3px)`, `calc(${at} + 3px)`];
-  const [near, far] = ["-1px", "calc(100% + 1px)"];
-  return {
-    left: at,
-    clipPath: `polygon(${near} ${near}, ${left} ${near}, ${left} ${far}, ${right} ${far}, ${right} ${near}, ${far} ${near}, ${far} ${far}, ${near} ${far})`,
-  };
-}
-
-/**
- * The usage bar split by the forecast: solid for room the pace uses, dashed for room that resets
- * unused, amber for room it is short. The notch marks what the pace needs and replaces the pace tick.
- */
-export function ProjectedLimitBar({
-  projection,
-  tone,
-}: {
-  readonly projection: LimitProjection;
-  readonly tone: ReturnType<typeof limitTone>;
-}) {
-  const solid = projection.usePercent;
-  const need = Math.min(100, solid + projection.shortPercent);
-  const notch = notchAt(need);
-  return (
-    <span className="relative h-1 min-w-12 flex-1">
-      <span className="absolute inset-0" style={{ clipPath: notch.clipPath }}>
-        <span className="absolute inset-0 rounded-full bg-muted-foreground/20" />
-        {projection.expiresPercent > 0 ? (
-          <span
-            className="absolute inset-y-0 text-foreground/50"
-            style={{
-              left: `${solid}%`,
-              width: `${projection.expiresPercent}%`,
-              backgroundImage: DASHES,
-            }}
-          />
-        ) : null}
-        {solid > 0 ? (
-          <span
-            className={cn(
-              "absolute inset-y-0 left-0 rounded-full",
-              tone === "error"
-                ? "bg-error"
-                : tone === "warning"
-                  ? "bg-warning"
-                  : "bg-foreground opacity-80",
-            )}
-            style={{ width: `max(${solid}%, 2px)` }}
-          />
-        ) : null}
-        {need > solid ? (
-          <span
-            className="absolute inset-y-0 rounded-full bg-warning opacity-55"
-            style={{ left: `${solid}%`, width: `${need - solid}%` }}
-          />
-        ) : null}
-      </span>
-      <span
-        aria-hidden
-        className="absolute -top-[3px] h-2.5 w-0.5 -translate-x-1/2 rounded-full bg-foreground"
-        style={{ left: notch.left }}
-      />
-    </span>
-  );
 }
 
 /** The forecast in words and a pool's accounts, at the end of a limit row's tooltip. */
