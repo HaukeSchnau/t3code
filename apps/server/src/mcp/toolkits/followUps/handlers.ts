@@ -313,6 +313,7 @@ const search = Effect.fn("FollowUpTools.search")(function* (
     })
     .pipe(Effect.mapError(toFailure));
   const types = yield* followUps.types.pipe(Effect.mapError(toFailure));
+  const counts = yield* followUps.counts.pipe(Effect.mapError(toFailure));
   // Peers get whole rows and shorten them for their agent; peers from before short rows need them.
   const wholeRows = whole || scope.client?.linked === true;
   return {
@@ -321,6 +322,7 @@ const search = Effect.fn("FollowUpTools.search")(function* (
       return linkedTo(scope, scope.environmentId)(wholeRows ? row : shorten(row));
     }),
     types,
+    counts,
     ...(params.includeMap === true ? { map: yield* followUps.map } : {}),
   };
 });

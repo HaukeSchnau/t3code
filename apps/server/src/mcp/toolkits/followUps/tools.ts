@@ -2,6 +2,7 @@ import {
   EnvironmentId,
   FOLLOW_UP_NEXT_MAX_LENGTH,
   FollowUp,
+  FollowUpCounts,
   FollowUpFields,
   FollowUpId,
   FollowUpLane,
@@ -62,12 +63,14 @@ export const FollowUpsResult = Schema.Struct({
   followUps: Schema.Array(FollowUpRow),
   types: Schema.Array(FollowUpType),
   map: Schema.optional(Schema.NullOr(FollowUpMap)),
+  /** Homes from before counts send none. */
+  counts: Schema.optional(FollowUpCounts),
 });
 
 export const FollowUpsTool = Tool.make("follow_ups", {
   ...shared,
   description:
-    "Follow-ups are things worth doing later, kept for the user across threads and machines. Search before you write one, so you update it instead of adding a duplicate. Words in `query` match title, summary, tags, type and body; `ids` reads exact ones. `status` defaults to open and picked_up. Rows leave out `body`, `fields` and all but the last sighting unless you pass `ids` or `full`. `includeMap` adds the map of the user's machines and services that `touches` names. The result also lists the follow-up types agents defined. In your reply, name a follow-up by its `link` verbatim.",
+    "Follow-ups are things worth doing later, kept for the user across threads and machines. Search before you write one, so you update it instead of adding a duplicate. Words in `query` match title, summary, tags, type and body; `ids` reads exact ones. `status` defaults to open and picked_up. Rows leave out `body`, `fields` and all but the last sighting unless you pass `ids` or `full`. `includeMap` adds the map of the user's machines and services that `touches` names. The result also lists the follow-up types agents defined, and `counts`, the open follow-ups per lane whatever the filters and `limit`. In your reply, name a follow-up by its `link` verbatim.",
   parameters: Schema.Struct({
     query: Schema.optional(Schema.String),
     ids: Schema.optional(Schema.Array(FollowUpId)),
