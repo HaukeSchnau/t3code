@@ -12,16 +12,21 @@ import * as ExpoCrypto from "expo-crypto";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import { Atom, AsyncResult } from "effect/reactivity";
 import * as SecureStore from "expo-secure-store";
 import { msg } from "gt-react-native";
 import * as WebBrowser from "expo-web-browser";
 
-import { readOidcSignInOffer, resolvePeerSignIn, runPeerFanOut } from "../../connection/onboarding";
+import {
+  readOidcSignInOffer,
+  resolvePeerSignIn,
+  runPeerFanOut,
+  runSignInRecovery,
+} from "../../connection/onboarding";
 import { m } from "../../i18n/messages";
 import { whenProtectedDataAvailable } from "../../lib/protectedData";
 import { appAtomRegistry } from "../../state/atom-registry";
-import { connectedEnvironmentIdsAtom } from "../../state/presentation";
+import { connectedEnvironmentIdsAtom, environmentSummariesAtom } from "../../state/presentation";
 import { pairEnvironment, type PairingOutcome } from "../../state/use-remote-environment-registry";
 
 function appScheme(): string {
@@ -108,14 +113,18 @@ export async function addLinkedEnvironment(link: PeerLinkSummary): Promise<Pairi
   );
 }
 
-const triedKey = "t3code.peer-fan-out-tried.v1";
+const fanOutTriedKey = "t3code.peer-fan-out-tried.v1";
 // A phone the provider does not recognize silently tries again the next day, not on every launch.
-const RETRY_MS = 24 * 60 * 60 * 1000;
+const FAN_OUT_RETRY_MS = 24 * 60 * 60 * 1000;
+const recoveryTriedKey = "t3code.sign-in-recovery-tried.v1";
+// After a silent attempt, a host that rejected this phone is left alone for an hour, however often
+// it fails meanwhile.
+const RECOVERY_RETRY_MS = 60 * 60 * 1000;
 
-async function readTried(): Promise<Record<string, number>> {
+async function readTried(key: string): Promise<Record<string, number>> {
   try {
     await whenProtectedDataAvailable();
-    const raw = await SecureStore.getItemAsync(triedKey);
+    const raw = await SecureStore.getItemAsync(key);
     const value: unknown = raw === null ? {} : JSON.parse(raw);
     return typeof value === "object" && value !== null ? (value as Record<string, number>) : {};
   } catch {
@@ -123,9 +132,34 @@ async function readTried(): Promise<Record<string, number>> {
   }
 }
 
-async function recordAttempt(environmentId: EnvironmentId): Promise<void> {
-  const tried = { ...(await readTried()), [environmentId]: Date.now() };
-  await SecureStore.setItemAsync(triedKey, JSON.stringify(tried)).catch(() => {});
+async function triedWithin(key: string, ms: number): Promise<ReadonlySet<EnvironmentId>> {
+  const now = Date.now();
+  return new Set(
+    Object.entries(await readTried(key))
+      .filter(([, triedAt]) => now - triedAt < ms)
+      .map(([environmentId]) => environmentId as EnvironmentId),
+  );
+}
+
+async function writeAttempt(key: string, environmentId: EnvironmentId): Promise<void> {
+  const tried = { ...(await readTried(key)), [environmentId]: Date.now() };
+  await SecureStore.setItemAsync(key, JSON.stringify(tried)).catch(() => {});
+}
+
+function recordAttempt(key: string) {
+  return (peer: PeerFanOut.PeerSignIn) =>
+    Effect.promise(() => writeAttempt(key, peer.environmentId));
+}
+
+// Without a browser no sheet can open, so the run ends instead of using up peers.
+function signInSilently(peer: PeerFanOut.PeerSignIn) {
+  return Effect.promise(() =>
+    signInWithOidc(peer.origin, { prompt: "none" }).then((result): PeerFanOut.PeerSignInResult =>
+      result._tag === "Failed" && result.error === OIDC_BROWSER_UNAVAILABLE
+        ? { _tag: "Cancelled" }
+        : result,
+    ),
+  );
 }
 
 /**
@@ -146,29 +180,14 @@ export function installPeerFanOut(): () => void {
     running = true;
     lastRun = key;
     try {
-      const tried = await readTried();
-      const now = Date.now();
       await runAtomCommand(
         appAtomRegistry,
         runPeerFanOut,
         {
           connected,
-          skip: new Set(
-            Object.entries(tried)
-              .filter(([, triedAt]) => now - triedAt < RETRY_MS)
-              .map(([environmentId]) => environmentId as EnvironmentId),
-          ),
-          // Without a browser no sheet can open, so the run ends instead of using up peers.
-          signIn: (peer) =>
-            Effect.promise(() =>
-              signInWithOidc(peer.origin, { prompt: "none" }).then(
-                (result): PeerFanOut.PeerSignInResult =>
-                  result._tag === "Failed" && result.error === OIDC_BROWSER_UNAVAILABLE
-                    ? { _tag: "Cancelled" }
-                    : result,
-              ),
-            ),
-          recordAttempt: (peer) => Effect.promise(() => recordAttempt(peer.environmentId)),
+          skip: await triedWithin(fanOutTriedKey, FAN_OUT_RETRY_MS),
+          signIn: signInSilently,
+          recordAttempt: recordAttempt(fanOutTriedKey),
         },
         { reportFailure: false },
       );
@@ -180,6 +199,59 @@ export function installPeerFanOut(): () => void {
   };
 
   const unsubscribe = appAtomRegistry.subscribe(connectedEnvironmentIdsAtom, () => void run(), {
+    immediate: true,
+  });
+  return () => {
+    disposed = true;
+    unsubscribe();
+  };
+}
+
+const failedEnvironmentsKeyAtom = Atom.make((get) =>
+  get(environmentSummariesAtom)
+    .filter((environment) => environment.connectionState === "error")
+    .map((environment) => environment.environmentId)
+    .join(","),
+);
+
+/**
+ * Signs the phone in again, in a silent sheet, to saved environments whose host rejected its
+ * credential. A session that expired, after 30 days away or across a reinstall that kept the
+ * Keychain, then comes back without a pairing code while the host's provider recognizes the phone.
+ * App-lifetime; one run at a time.
+ */
+export function installSignInRecovery(): () => void {
+  let running = false;
+  let again = false;
+  let disposed = false;
+
+  const run = async () => {
+    if (disposed || appAtomRegistry.get(failedEnvironmentsKeyAtom) === "") return;
+    // A host that fails during a run gets the next one.
+    if (running) {
+      again = true;
+      return;
+    }
+    running = true;
+    again = false;
+    try {
+      await runAtomCommand(
+        appAtomRegistry,
+        runSignInRecovery,
+        {
+          skip: await triedWithin(recoveryTriedKey, RECOVERY_RETRY_MS),
+          signIn: signInSilently,
+          recordAttempt: recordAttempt(recoveryTriedKey),
+        },
+        { reportFailure: false },
+      );
+    } finally {
+      running = false;
+    }
+    if (again) void run();
+  };
+
+  const unsubscribe = appAtomRegistry.subscribe(failedEnvironmentsKeyAtom, () => void run(), {
     immediate: true,
   });
   return () => {
