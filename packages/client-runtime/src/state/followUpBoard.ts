@@ -145,10 +145,7 @@ function unblockCount(index: Index, ids: ReadonlySet<FollowUpId>): number {
   return reached.size;
 }
 
-/**
- * Most urgent first; within a priority, dated before undated by date, then startable before
- * blocked, then what unblocks most.
- */
+/** Most urgent first; within a priority, startable before blocked, then what unblocks most. */
 function compareWork(index: Index) {
   const unblocks = new Map<FollowUpId, number>();
   const unblocksOf = (followUp: FollowUp) => {
@@ -160,7 +157,6 @@ function compareWork(index: Index) {
   };
   return (left: FollowUp, right: FollowUp) =>
     priorityRank(left.priority) - priorityRank(right.priority) ||
-    compareDue(left, right) ||
     Number(left.blocked) - Number(right.blocked) ||
     unblocksOf(right) - unblocksOf(left) ||
     right.createdAt.localeCompare(left.createdAt);
