@@ -59,6 +59,7 @@ import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.t
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ManagedWorkspaces from "../workspace/ManagedWorkspaces.ts";
 import * as LocalPlacement from "../placement/LocalPlacement.ts";
+import { PlacementNoRoom } from "../placement/PlacementNoRoom.ts";
 import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ScheduledTasks from "../scheduledTasks/ScheduledTaskService.ts";
@@ -1396,6 +1397,120 @@ it.effect("waits when a retried launch finds no room that its first attempt had"
       yield* Deferred.await(entered);
       const shell = yield* threads.getThreadShell(retried.threadId);
       assert.equal(shell?.placement?.waitingSince, decidedAt);
+    }).pipe(Effect.provide(harness.layer));
+  });
+});
+
+it.effect("replays a retry that arrives while its first attempt is still starting here", () => {
+  return Effect.gen(function* () {
+    const bounces: Array<boolean | undefined> = [];
+    const firstAdmitting = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    const harness = makeHarness({
+      localPlacement: {
+        // The first attempt holds the last slot; a check while it does finds no room.
+        admit: (placement, options) =>
+          Effect.gen(function* () {
+            bounces.push(options?.bounce);
+            if (bounces.length === 1) {
+              yield* Deferred.succeed(firstAdmitting, undefined);
+              yield* Deferred.await(release);
+              return { placement, release: Effect.void };
+            }
+            if (options?.bounce === true) {
+              return yield* new PlacementNoRoom({
+                environmentId: EnvironmentId.make("dev-hauke"),
+                label: "dev-hauke",
+                note: "at its limit of 2 agents",
+              });
+            }
+            return { placement, release: Effect.void };
+          }),
+      },
+    });
+    return yield* Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const input = {
+        ...launchInput({
+          command: "command:launch:answer-lost",
+          thread: "thread:launch:answer-lost",
+          message: "Build the feature",
+          workspace: worktreeStrategy,
+        }),
+        placement: {
+          decidedBy: { environmentId: EnvironmentId.make("srv-1"), label: "srv-1" },
+          environmentId: EnvironmentId.make("dev-hauke"),
+          label: "dev-hauke",
+          reason: "1 free agent slot",
+          candidates: [],
+          decidedAt: "2026-12-04T12:00:00.000Z",
+          waitingSince: null,
+        },
+        placementBounces: true,
+      };
+      // Its decider lost the answer to the first attempt and sent the launch again.
+      const first = yield* launches.launch(input).pipe(Effect.forkChild);
+      yield* Deferred.await(firstAdmitting);
+      const retry = yield* launches
+        .launch(input)
+        .pipe(Effect.exit, Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.succeed(release, undefined);
+      const started = yield* Fiber.join(first);
+      const retried = yield* Fiber.join(retry);
+      assert.isTrue(Exit.isSuccess(retried));
+      assert.equal(Exit.isSuccess(retried) ? retried.value.threadId : null, started.threadId);
+      assert.deepEqual(bounces, [true, false]);
+    }).pipe(Effect.provide(harness.layer));
+  });
+});
+
+it.effect("refuses a delayed attempt of a launch it refused, which started elsewhere", () => {
+  return Effect.gen(function* () {
+    let admissions = 0;
+    const harness = makeHarness({
+      localPlacement: {
+        // Full for the first attempt; a slot frees up before the delayed one arrives.
+        admit: (placement, options) =>
+          Effect.suspend(() => {
+            admissions += 1;
+            return admissions === 1 && options?.bounce === true
+              ? Effect.fail(
+                  new PlacementNoRoom({
+                    environmentId: EnvironmentId.make("dev-hauke"),
+                    label: "dev-hauke",
+                    note: "at its limit of 2 agents",
+                  }),
+                )
+              : Effect.succeed({ placement, release: Effect.void });
+          }),
+      },
+    });
+    return yield* Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const input = {
+        ...launchInput({
+          command: "command:launch:delayed",
+          thread: "thread:launch:delayed",
+          message: "Build the feature",
+          workspace: worktreeStrategy,
+        }),
+        placement: {
+          decidedBy: { environmentId: EnvironmentId.make("srv-1"), label: "srv-1" },
+          environmentId: EnvironmentId.make("dev-hauke"),
+          label: "dev-hauke",
+          reason: "1 free agent slot",
+          candidates: [],
+          decidedAt: "2026-12-06T12:00:00.000Z",
+          waitingSince: null,
+        },
+        placementBounces: true,
+      };
+      assert.isTrue(Exit.isFailure(yield* launches.launch(input).pipe(Effect.exit)));
+      // The decider started it on another machine; the original request arrives late.
+      assert.isTrue(Exit.isFailure(yield* launches.launch(input).pipe(Effect.exit)));
+      assert.equal(admissions, 1);
+      assert.isNull(yield* threads.getThreadShell(ThreadId.make("thread:launch:delayed")));
     }).pipe(Effect.provide(harness.layer));
   });
 });

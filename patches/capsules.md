@@ -54,8 +54,14 @@ with a card the user accepts, while capsules let an agent move its own world thr
   so an agent's request card or a client without the split can't send one down the git path
   (`ThreadHandoff.ts`, `IN_A_WORLD`). Agents move world threads with `t3_thread_move` (after the
   caller's turn, with an optional continuation that starts the next turn there), and placement moves
-  one at turn start when this host has no room and another has (`CapsuleHooks.ts`). A thread that
-  arrived or failed to move in the last ten minutes stays (`moveSettling`).
+  one at turn start when the turn would otherwise wait here and another host has room
+  (`CapsuleHooks.ts`, `turnMove.ts`; #190, 4 Dec): its provider session is gone and this host has
+  no room for a new agent, or the host is past its memory-pressure limit or draining for a release.
+  On a host that is only full, a turn in a live session costs nothing more, so it stays; memory
+  pressure or an update moves it anyway. A thread in its first ten
+  minutes never moves by itself: on 4 Dec one moved two minutes after its first turn and lost the
+  `node_modules` it had installed. One that arrived or failed to move in the last ten minutes
+  stays too (`moveSettling`).
 - **Shelving** reuses the same export with the capsule kept under `~/.t3/capsules/shelved/<key>`;
   `ThreadWorlds.ensure` unpacks it before the next turn's provider starts. Shelving holds the
   workspace lease turn startup takes, and once the shelf is recorded it wins over whatever a failed

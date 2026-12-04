@@ -963,6 +963,7 @@ export type SidebarThreadStatus =
   | "input"
   | "request"
   | "preparing"
+  | "room"
   | "working"
   | "waiting"
   | "failed"
@@ -984,7 +985,12 @@ export function shouldRecedeSidebarThread(input: {
   ) {
     return false;
   }
-  if (input.status === "preparing" || input.status === "working" || input.status === "waiting") {
+  if (
+    input.status === "preparing" ||
+    input.status === "room" ||
+    input.status === "working" ||
+    input.status === "waiting"
+  ) {
     return true;
   }
   if (input.status === "ready" || input.status === "approval") {
@@ -1007,6 +1013,7 @@ type SidebarThreadStatusInput = Pick<
   | "remoteWorking"
 > & {
   readonly pendingBackgroundTasks?: SidebarThreadSummary["pendingBackgroundTasks"];
+  readonly placement?: SidebarThreadSummary["placement"];
 };
 
 export function resolveSidebarThreadStatus(thread: SidebarThreadStatusInput): SidebarThreadStatus {
@@ -1031,7 +1038,8 @@ export function resolveSidebarThreadStatus(thread: SidebarThreadStatusInput): Si
     return "waiting";
   }
   if (thread.runtime?.status === "preparing") {
-    return "preparing";
+    // A placed thread waits for a free agent slot here, and Start anyway can end the wait.
+    return thread.placement?.waitingSince != null ? "room" : "preparing";
   }
   if (
     thread.runtime !== null &&
@@ -1071,6 +1079,7 @@ export function resolveWindowTitleThreadStatus(
     case "input":
       return resolve(THREAD_STATUS_TEXT.input);
     case "preparing":
+    case "room":
     case "working":
       return resolve(THREAD_STATUS_TEXT.working);
     case "waiting":
@@ -1103,7 +1112,9 @@ export function resolveSidebarFolderDot(
     (thread) => resolveSidebarRowStatus(thread) === "ready" && hasUnseenCompletion(thread),
   );
   if (hasUnread) return "unread";
-  if (statuses.has("working") || statuses.has("preparing")) return "working";
+  if (statuses.has("working") || statuses.has("preparing") || statuses.has("room")) {
+    return "working";
+  }
   return null;
 }
 

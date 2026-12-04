@@ -42,9 +42,8 @@ export function resolveNewTaskPlacement(input: {
   /** A local task in another worktree of the repository runs in that machine's folder. */
   readonly worktreePath: string | null;
   readonly launchesHere: boolean;
-  /** What the server keeps on the draft's machine: attachments, context, a local base commit. */
+  /** What the server keeps on the draft's machine: context, a local base commit. */
   readonly server: {
-    readonly hasAttachments: boolean;
     readonly hasContext: boolean;
     readonly branchesFromLocalCommit: boolean;
   };
@@ -52,11 +51,11 @@ export function resolveNewTaskPlacement(input: {
   const { data, isPending, error } = input.preview;
   // An unanswered preview (loading, or offline) keeps Auto; only "no machine takes it" drops it.
   const available = data === null ? isPending || error !== null : data.preview !== null;
-  const { hasAttachments, hasContext, branchesFromLocalCommit } = input.server;
+  const { hasContext, branchesFromLocalCommit } = input.server;
   return {
     available,
     automatic: available && input.environmentSelection !== "manual" && input.worktreePath === null,
-    staysHere: input.launchesHere || hasAttachments || hasContext || branchesFromLocalCommit,
+    staysHere: input.launchesHere || hasContext || branchesFromLocalCommit,
     preview: data?.preview ?? null,
   };
 }

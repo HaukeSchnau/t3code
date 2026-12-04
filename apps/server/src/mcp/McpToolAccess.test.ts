@@ -530,10 +530,11 @@ it.effect.each([
       Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
       Layer.provide(
         Layer.mock(Placement.Placement)({
-          decide: () =>
+          // Placement's loop around one decision; a machine that has no room never refuses here.
+          placeAndLaunch: (_request, _key, launch) =>
             Ref.update(decided, (count) => count + 1).pipe(
-              Effect.as({ _tag: "Here", placement: undefined } as const),
-            ),
+              Effect.andThen(launch({ _tag: "Here", placement: undefined })),
+            ) as never,
         }),
       ),
     );
@@ -583,7 +584,7 @@ it.effect.each([
       Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
       Layer.provide(
         Layer.mock(Placement.Placement)({
-          decide: () => Effect.succeed(choice as never),
+          placeAndLaunch: (_request, _key, launch) => launch(choice as never) as never,
           prepareTarget: () => Effect.succeed({ projectId: ProjectId.make("project-there") }),
           runIsLive: () => Effect.succeed(true),
           abandon: () => Effect.void,
@@ -626,10 +627,11 @@ it.effect("starts a launch that placement already sent here without placing it a
       Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
       Layer.provide(
         Layer.mock(Placement.Placement)({
-          decide: () =>
+          // Placement's loop around one decision; a machine that has no room never refuses here.
+          placeAndLaunch: (_request, _key, launch) =>
             Ref.update(decided, (count) => count + 1).pipe(
-              Effect.as({ _tag: "Here", placement: undefined } as const),
-            ),
+              Effect.andThen(launch({ _tag: "Here", placement: undefined })),
+            ) as never,
         }),
       ),
     );

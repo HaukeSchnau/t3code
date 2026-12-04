@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 
-import { moveBlocker, moveSettling } from "./moveGate.ts";
+import { moveBlocker, moveSettling, threadRunsWork } from "./moveGate.ts";
 
 describe("moveSettling", () => {
   const at = "2026-12-04T10:38:35.000Z";
@@ -118,5 +118,20 @@ describe("moveBlocker", () => {
     expect(moveBlocker(records({ thread: { ...thread, move: { state: "shelved" } } }))).toBe(
       "it is shelved until its next message",
     );
+  });
+});
+
+describe("threadRunsWork", () => {
+  it("counts what runs in the world, not where the thread may go", () => {
+    // A finished delegated task never moves, and still runs nothing that holds worldfs back.
+    const finishedChild = records({
+      thread: { ...thread, lineage: { parentThreadId: "p", relationshipToParent: "subagent" } },
+    });
+    expect(moveBlocker(finishedChild)).toMatch(/delegated task/);
+    expect(threadRunsWork(finishedChild)).toBe(false);
+    expect(threadRunsWork(records({ runs: [{ status: "running" }] }))).toBe(true);
+    expect(
+      threadRunsWork(records({ thread: { ...thread, move: { state: "moving", moveId: "m1" } } })),
+    ).toBe(true);
   });
 });

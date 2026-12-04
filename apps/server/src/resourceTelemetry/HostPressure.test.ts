@@ -67,6 +67,25 @@ describe("readAgentSlice", () => {
     return root;
   };
 
+  it.effect("reads how long the agents wait for CPU, which CI in other slices barely adds to", () =>
+    Effect.gen(function* () {
+      // srv-2 on 4 Dec: load 28.7 on 12 CPUs from Calder CI, while agents waited 2.5% of the time.
+      const root = withSlice(
+        {
+          "memory.current": "1073741824\n",
+          "cpu.pressure":
+            "some avg10=2.43 avg60=2.57 avg300=6.94 total=47483396632\n" +
+            "full avg10=0.00 avg60=0.00 avg300=0.00 total=0\n",
+        },
+        [],
+      );
+      expect((yield* readAgentSlice(root))?.cpuPressure).toEqual({
+        someAvg10: 2.43,
+        someAvg60: 2.57,
+      });
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("counts agent scopes in the slice and its per-server slices", () =>
     Effect.gen(function* () {
       const root = withSlice({ "memory.current": "12530712576\n", "memory.max": "29280190464\n" }, [

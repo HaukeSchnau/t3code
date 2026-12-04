@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
+/** A PSI file's `some` line, as /proc/pressure/memory or a cgroup's cpu.pressure has it. */
 export function parseMemoryPressure(text: string): HostResourcesSnapshot["memoryPressure"] {
   const match = /^some avg10=(\d+(?:\.\d+)?) avg60=(\d+(?:\.\d+)?) /m.exec(text);
   if (!match) return undefined;
@@ -99,11 +100,13 @@ export const readAgentSlice = Effect.fn("HostPressure.readAgentSlice")(function*
   // builds or runs browser tests, which its slice's peak remembers along with its dev servers.
   const sortedPeaks = threadPeaks.toSorted((left, right) => left - right);
   const threadPeak = sortedPeaks[Math.ceil(sortedPeaks.length * 0.75) - 1];
+  const cpuPressure = parseMemoryPressure(yield* read("cpu.pressure"));
   return {
     running,
     memoryCurrentBytes: Number(current),
     ...(/^\d+$/.test(max) ? { memoryMaxBytes: Number(max) } : {}),
     ...(budget === undefined ? {} : { budget }),
     ...(threadPeak === undefined ? {} : { threadPeakBytes: threadPeak }),
+    ...(cpuPressure === undefined ? {} : { cpuPressure }),
   } satisfies HostResourcesSnapshot["agents"];
 });

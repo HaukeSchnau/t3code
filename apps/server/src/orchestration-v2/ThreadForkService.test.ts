@@ -191,6 +191,37 @@ it.effect("resets a fork's pin, snooze, settle and delegation state but keeps it
   }),
 );
 
+it.effect("starts a fork with no placement or move of its own", () =>
+  Effect.gen(function* () {
+    const sourceRun = makeSourceRun("completed");
+    const result = yield* planFork(sourceRun, {
+      ...makeSourceProjection(sourceRun),
+      thread: {
+        ...makeSourceThread(),
+        placement: {
+          decidedBy: { environmentId: EnvironmentId.make("srv-2"), label: "srv-2" },
+          environmentId: EnvironmentId.make("tower"),
+          label: "tower",
+          reason: "srv-1 at 77% memory pressure",
+          candidates: [],
+          decidedAt: "2026-11-26T08:15:12.818Z",
+          waitingSince: null,
+        },
+        move: {
+          state: "arrived",
+          moveId: "move-1",
+          environmentId: EnvironmentId.make("srv-1"),
+          label: "srv-1",
+          at: "2026-11-26T08:20:00.000Z",
+        },
+      },
+    });
+
+    assert.isUndefined(result.targetThread.placement);
+    assert.isUndefined(result.targetThread.move);
+  }),
+);
+
 it.effect("starts a fork without the source thread's pending title regeneration", () =>
   Effect.gen(function* () {
     const sourceRun = makeSourceRun("completed");
