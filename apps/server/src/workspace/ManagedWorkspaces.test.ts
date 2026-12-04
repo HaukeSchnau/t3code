@@ -336,7 +336,7 @@ describe("ManagedWorkspaces", () => {
         (yield* workspaces.launchBackendFor({ projectId, projectRoot: folder })).backend,
         "git",
       );
-      // jj projects and explicit isolation keep their managed workspaces.
+      // jj projects keep their jj workspaces.
       assert.deepEqual(
         (yield* workspaces.resolveLaunchStrategy({
           projectId,
@@ -345,15 +345,10 @@ describe("ManagedWorkspaces", () => {
         })).strategy,
         { type: "workspace", baseRef: "main" },
       );
-      assert.equal(
-        (yield* workspaces.launchBackendFor({ projectId, projectRoot: folder, isolated: true }))
-          .backend,
-        "isolated",
-      );
     }).pipe(Effect.provide(test.layer));
   });
 
-  it.effect("isolates only launches that opt in, through the launcher", () => {
+  it.effect("creates no isolated workspaces and retires those from earlier versions", () => {
     const state = tempDir("t3-agent-exec-state-");
     const log = NodePath.join(state, "calls.log");
     const launcher = NodePath.join(state, "agent-exec");
@@ -361,133 +356,57 @@ describe("ManagedWorkspaces", () => {
       launcher,
       `#!/usr/bin/env node
 const fs = require("node:fs");
-const path = require("node:path");
-const crypto = require("node:crypto");
-const args = process.argv.slice(2);
-fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(args) + "\\n");
-const recordPath = (root) => path.join(${JSON.stringify(state)}, "projects",
-  crypto.createHash("sha256").update(root).digest("hex").slice(0, 20) + ".json");
-if (args[0] === "fork") {
-  const [, , destination] = args;
-  const option = (name) => args[args.indexOf(name) + 1];
-  fs.mkdirSync(destination, { recursive: true });
-  const record = { version: 1, root: destination, projectId: option("--project-id"),
-    workspace: { id: option("--workspace-id"), ready: true, visibleRoot: "/home/agent/" + option("--name") } };
-  fs.mkdirSync(path.dirname(recordPath(destination)), { recursive: true });
-  fs.writeFileSync(recordPath(destination), JSON.stringify(record));
-  console.log(JSON.stringify(record));
-} else if (args[0] === "retire") {
-  fs.rmSync(args[1], { recursive: true, force: true });
-  fs.rmSync(recordPath(args[1]), { force: true });
-  console.log(JSON.stringify({ root: args[1], retained: false }));
-}
+fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(process.argv.slice(2)) + "\\n");
+if (process.argv[2] === "retire") fs.rmSync(process.argv[3], { recursive: true, force: true });
 `,
       { mode: 0o755 },
     );
+    const register = (root: string, record: object) => {
+      const path = NodePath.join(
+        state,
+        "projects",
+        `${NodeCrypto.createHash("sha256").update(root).digest("hex").slice(0, 20)}.json`,
+      );
+      NodeFS.mkdirSync(NodePath.dirname(path), { recursive: true });
+      NodeFS.writeFileSync(path, JSON.stringify({ version: 1, root, ...record }));
+    };
     const test = harness({
       environment: { T3CODE_EXECUTION_LAUNCHER: launcher, AGENT_EXEC_STATE: state },
     });
     return Effect.gen(function* () {
       const workspaces = yield* ManagedWorkspaces.ManagedWorkspaces;
-      const project = directoryProject();
-      const jj = jjProject();
-      assert.equal(yield* workspaces.backendFor(project), "git");
-      assert.equal(yield* workspaces.backendFor(jj), "jj");
-      assert.equal(yield* workspaces.backendFor(project, { isolated: true }), "isolated");
-      assert.deepEqual(
-        (yield* workspaces.resolveLaunchStrategy({
-          projectId,
-          projectRoot: jj,
-          strategy: { type: "workspace", profile: "minimal" },
-        })).strategy,
-        { type: "workspace", baseRef: undefined },
-      );
-      assert.deepEqual(
-        (yield* workspaces.resolveLaunchStrategy({
-          projectId,
-          projectRoot: project,
-          strategy: { type: "workspace", isolated: true, profile: "minimal" },
-        })).strategy,
-        { type: "workspace", baseRef: undefined, isolated: true, profile: "minimal" },
-      );
-      const plain = yield* create(jj, "thread:host");
-      assert.equal(plain.backend, "jj");
-      assert.isFalse(yield* workspaces.isIsolated(plain.worktreePath));
-      // A separate project's registration has no workspace record; its workspaces stay isolated.
+      // A separate project's threads stay registered; its new workspaces are plain jj workspaces.
       const separate = jjProject();
-      const separateRecord = NodePath.join(
-        state,
-        "projects",
-        `${NodeCrypto.createHash("sha256").update(separate).digest("hex").slice(0, 20)}.json`,
-      );
-      NodeFS.mkdirSync(NodePath.dirname(separateRecord), { recursive: true });
-      NodeFS.writeFileSync(separateRecord, JSON.stringify({ version: 1, root: separate }));
-      assert.equal(yield* workspaces.backendFor(separate), "isolated");
+      register(separate, {});
       assert.isTrue(yield* workspaces.isIsolated(separate));
+      const created = yield* create(separate, "thread:separate");
+      assert.equal(created.backend, "jj");
+      assert.isFalse(yield* workspaces.isIsolated(created.worktreePath));
 
-      // Git projects keep upstream's worktrees even where the launcher exists.
-      const gitProject = tempDir("t3-git-project-");
-      run("git", ["init", "-q"], gitProject);
-      assert.equal(yield* workspaces.backendFor(gitProject, { isolated: true }), "git");
-      const worktree = { type: "worktree", baseRef: "main" } as const;
-      assert.equal(
-        (yield* workspaces.resolveLaunchStrategy({
-          projectId,
-          projectRoot: gitProject,
-          strategy: worktree,
-        })).strategy,
-        worktree,
-      );
-      const refused = yield* Effect.flip(
-        workspaces.resolveLaunchStrategy({
-          projectId,
-          projectRoot: gitProject,
-          strategy: { type: "workspace", isolated: true },
-        }),
-      );
-      assert.include(refused.message, "Git projects get worktrees");
-
-      const created = yield* workspaces.create({
-        projectId,
-        projectRoot: project,
-        threadId: ThreadId.make("thread:isolated"),
-        title: "Draft the release notes",
-        isolated: true,
-        profile: "minimal",
-      });
-      const destination = NodePath.join(
+      const isolated = NodePath.join(
         test.baseDir,
         "workspaces",
         "notes",
         "draft-the-release-notes",
       );
-      assert.deepEqual(created, { worktreePath: destination, backend: "isolated" });
-      assert.isTrue(yield* workspaces.isIsolated(NodePath.join(destination, "drafts")));
-
-      yield* workspaces.removeWorktree({ cwd: project, path: destination });
-      assert.isFalse(NodeFS.existsSync(destination));
-      const calls = NodeFS.readFileSync(log, "utf8")
-        .trim()
-        .split("\n")
-        .map((line) => JSON.parse(line) as ReadonlyArray<string>);
-      assert.deepEqual(calls, [
-        [
-          "fork",
-          project,
-          destination,
-          "--name",
-          "notes",
-          "--revision",
-          "@",
-          "--profile",
-          "minimal",
-          "--workspace-id",
-          "workspace:thread:isolated",
-          "--project-id",
-          projectId,
-        ],
-        ["retire", destination, "--remove-checkout"],
-      ]);
+      NodeFS.mkdirSync(NodePath.join(isolated, "drafts"), { recursive: true });
+      register(isolated, {
+        workspace: {
+          id: "workspace:thread:isolated",
+          ready: true,
+          visibleRoot: "/home/agent/notes",
+        },
+      });
+      assert.isTrue(yield* workspaces.isIsolated(NodePath.join(isolated, "drafts")));
+      yield* workspaces.removeWorktree({ cwd: "/unused", path: isolated });
+      assert.isFalse(NodeFS.existsSync(isolated));
+      assert.deepEqual(
+        NodeFS.readFileSync(log, "utf8")
+          .trim()
+          .split("\n")
+          .map((line) => JSON.parse(line) as ReadonlyArray<string>),
+        [["retire", isolated, "--remove-checkout"]],
+      );
     }).pipe(Effect.provide(test.layer));
   });
 });

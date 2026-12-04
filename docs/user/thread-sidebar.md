@@ -20,9 +20,7 @@ otherwise its threads work in the folder. On mobile, tap the workspace control t
 There, to continue where other threads already work, pick their workspace from the list. Settled
 and archived threads keep their workspaces; search or **Show settled** finds them. Settling never
 deletes files. When you delete a workspace's last thread, T3 Code asks whether to delete the
-workspace too, and refuses while an active or running thread still uses it. On hosts with
-separate environments, **New isolated workspace** creates a clean room instead; see
-[Separate project environments](./separate-projects.md).
+workspace too, and refuses while an active or running thread still uses it.
 
 ### Start without a project
 
