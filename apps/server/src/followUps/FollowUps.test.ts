@@ -9,6 +9,7 @@ import {
   type FollowUpOrigin,
   ThreadId,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -578,7 +579,8 @@ describe("FollowUps", () => {
   it.effect("marks news apart from rewording, and counts open follow-ups per lane", () =>
     withFollowUps(({ followUps, runDueScan }) =>
       Effect.gen(function* () {
-        const at = (hour: number) => new Date(Date.UTC(2026, 11, 1, hour)).toISOString();
+        const at = (hour: number) =>
+          DateTime.formatIso(DateTime.makeUnsafe(Date.UTC(2026, 11, 1, hour)));
         yield* TestClock.setTime(Date.parse(at(0)));
         const question = yield* followUps.save(
           { ...explained, title: "Pick a backup provider", lane: "you" },
