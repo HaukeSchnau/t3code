@@ -67,9 +67,27 @@ the project, and never waits for room.
   it reports `canClone`. Before the launch, the decider sends `POST /mcp/placement/hydrate` with
   the repository's remote and the source project's git-ignored env files (`.env`, `.env.*`,
   `.envrc`, `.dev.vars`, 1 MiB each). The host clones from the forge into
-  `<baseDir>/placement/repos/<repository>`, with `--reference-if-able` to the worlds mirror in
-  `/var/lib/worlds/*/catalog.json` when one has the repository, so only refs and the objects the mirror lacks travel. It registers
-  the clone as an ordinary project, which later launches find warm. One clone runs at a time.
+  `<baseDir>/placement/repos/<repository>` with upstream's `cloneRepository`, whose server-only
+  `reference` option borrows the objects of the worlds mirror that a catalog in the worldfs
+  daemon's cache lists (`stats` names the cache; `/var/lib/worlds` when the daemon doesn't answer),
+  so only refs and the objects the mirror lacks travel. Upstream's `ProjectCloneTracker` does not
+  fit: it registers the project first, clones in place and shows progress on every client, while
+  placement stages the clone beside its place and registers it once it is whole. The clone becomes
+  a hidden project, archived in its first write: project pickers leave it out, its threads still
+  show with the repository's other copies, and later launches find it warm. One clone runs at a
+  time.
+  - Room: once a host's clones take more than 30 GB together, an hourly sweep
+    (`placement/PlacementClones.ts`, first at least an hour after the server starts) removes the
+    hidden ones whose threads were active least recently until the rest fit. A clone stays while a
+    thread holds it or was active in the last 6 hours (`busyReason`, as for thread worlds), while it
+    has changes or commits no remote has (`threadWorldNotesState`), while tracked files are flagged
+    so that git status skips them, while linked worktrees of it remain, and for an hour after
+    placement offered it as warm, longer than a launch's retries reuse that decision. The last check
+    and the removal hold placement's clone lock and a reservation that turn starts in the clone wait
+    on. Its project goes too, unless threads remain: then it stays, archived, with their
+    transcripts, placement passes over it while its folder is missing, and the next clone of the
+    repository reuses it. Clones made before they were hidden were archived once; a clone someone
+    unarchives is theirs, which placement still uses but never removes.
   - Who may clone: the user's own launches from a session that may write source control (as for
     cloning here), and agents at full access and default interaction (as for `t3_project_clone`),
     over a full-access link with Linked environments on. Before every hydrate
@@ -196,9 +214,12 @@ the project, and never waits for room.
   file inside a folder that is ignored as a whole (such as a git-ignored `config/`) is not copied.
 - A worktree thread on a clone has no env files, like any new worktree: they sit in the clone's
   checkout, and worktree creation checks out tracked files only.
-- A clone made for placement is a normal project, not a hidden one, and nothing evicts it yet.
-  A clone that borrows a mirror's objects breaks if the mirror prunes them; infra keeps the
+- A clone that borrows a mirror's objects breaks if the mirror prunes them; infra keeps the
   mirrors with `gc.auto=0`.
+- Ignored files go with a removed clone, as storage cleanup's default does for worktrees: build
+  output, and env files the next clone copies again. A settled thread on a removed clone keeps its
+  transcript, but its diffs and checkpoints lived in the clone; it can continue once placement
+  clones the repository there again.
 - The cloning host needs read access to the forge; the worlds mirror only lends objects.
 
 ## Removal
@@ -212,8 +233,10 @@ service when upstream places new threads across connected environments on the se
 `Placement.test.ts`, `HostPressure.test.ts`, shared `placement.test.ts`, the load balancing cases
 in client-runtime `projectGrouping.test.ts`, the placement case in shared `serverSettings.test.ts`,
 the waiting case in `ThreadLaunchService.test.ts`, the drain cases in `LocalPlacement.test.ts`, the
-`idle --drain` case in `cli/settings.test.ts`, mobile `new-task-placement.test.ts`, and the Auto
-task cases in mobile `threadOutboxDelivery.permissions.test.ts` and `threadOutboxDelivery.test.ts`.
+`idle --drain` case in `cli/settings.test.ts`, mobile `new-task-placement.test.ts`, the Auto
+task cases in mobile `threadOutboxDelivery.permissions.test.ts` and `threadOutboxDelivery.test.ts`,
+`PlacementClones.test.ts`, the hidden clone cases in `LocalPlacement.test.ts`, the daemon case in
+`worldCatalog.test.ts`, and worldfs `TestStatsNamesTheCache`.
 Delegated tasks: "where a delegated task runs" in `OrchestratorMcpService.test.ts`, the worktree
 case in `RemoteDelegation.test.ts`, the commit bases in `ThreadLaunchService.test.ts` and
 `JjWorkspaces.test.ts`, and the eval cases `tt-host-bound-delegate-names-here` and
