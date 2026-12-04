@@ -57,7 +57,8 @@ sweep the rule does not cover skips a workspace when no other rule is on, rather
 kept.
 
 - A `thread.settled` event queues the thread. About a minute later, after the settle-script grace,
-  cleanup checks that thread's workspace alone under the worktree rules plus this one. A provider
+  cleanup checks that thread's workspace alone under this rule only; the retention rules wait for
+  the next sweep, so a settlement never removes anything this rule would keep. A provider
   session stopping and each hourly sweep check the queued threads again, so a workspace kept only
   until something stops goes once it has. The queue lives in memory; after a restart, those threads
   wait for **Delete now** or the other rules.
