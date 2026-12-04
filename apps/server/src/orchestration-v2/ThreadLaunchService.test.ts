@@ -246,7 +246,6 @@ function makeHarness(options: HarnessOptions = {}) {
               )
             : Effect.succeed({ strategy: input.strategy, taskPlan: null }),
         isWorldProject: () => Effect.succeed(false),
-        checkCopy: () => Effect.void,
         ...options.managedWorkspaces,
       });
     }),
@@ -1205,7 +1204,13 @@ it.effect("a rejected initial message leaves no title change and no new thread",
 // Stands `projectId` in for a plain folder, not a Git repository, so Git fails
 // there with the error a real one raises. It is the Scratch project unless
 // `scratch` is false.
-function scratchHarness({ scratch = true }: { readonly scratch?: boolean } = {}) {
+function scratchHarness({
+  scratch = true,
+  managedWorkspaces,
+}: {
+  readonly scratch?: boolean;
+  readonly managedWorkspaces?: HarnessOptions["managedWorkspaces"];
+} = {}) {
   const claimed: Array<ThreadId> = [];
   const scratchRoot = project.workspaceRoot;
   const notARepository = (operation: string, cwd: string) =>
@@ -1227,6 +1232,7 @@ function scratchHarness({ scratch = true }: { readonly scratch?: boolean } = {})
         }),
     }),
     git: { repositoryRoot: (cwd) => Effect.succeed(cwd === scratchRoot ? null : cwd) },
+    ...(managedWorkspaces === undefined ? {} : { managedWorkspaces }),
     // The other project is a repository Git cannot read, which must not count as none.
     isGitRepository: (cwd) =>
       cwd === scratchRoot
@@ -1625,7 +1631,7 @@ it.effect("launches a worktree request for Scratch at the root, in its own folde
 });
 
 it.effect.each([true, false])(
-  "stores a Scratch scheduled task at the root and keeps worktrees elsewhere (Scratch: %s)",
+  "stores a non-Git scheduled task at the root and keeps worktrees elsewhere (Scratch: %s)",
   (scratch) => {
     const harness = scratchHarness({ scratch });
     return Effect.gen(function* () {
@@ -1633,12 +1639,48 @@ it.effect.each([true, false])(
       const plain = yield* tasks.upsert(
         scheduledTaskInput("scheduled-task:plain-upsert", projectId),
       );
-      // A folder without Git keeps its worktree, which launches as a managed workspace.
-      assert.deepEqual(plain.task.workspaceStrategy, scratch ? { type: "root" } : worktreeStrategy);
+      assert.deepEqual(plain.task.workspaceStrategy, { type: "root" });
+      // Outside Scratch a repository selection stays, so one the folder lost fails visibly.
+      const chosen = { ...worktreeStrategy, repositories: [{ path: "/repo/api" }] };
+      const selected = yield* tasks.upsert({
+        ...scheduledTaskInput("scheduled-task:selected-upsert", projectId),
+        workspaceStrategy: chosen,
+      });
+      assert.deepEqual(selected.task.workspaceStrategy, scratch ? { type: "root" } : chosen);
       const git = yield* tasks.upsert(
         scheduledTaskInput("scheduled-task:git-upsert", otherProjectId),
       );
       assert.deepEqual(git.task.workspaceStrategy, worktreeStrategy);
+    }).pipe(Effect.provide(harness.layer));
+  },
+);
+
+// jj projects, worlds and task folders get workspaces without Git (patches/workspaces.md).
+it.effect.each([
+  { backend: "jj", taskPlan: null },
+  {
+    backend: "git",
+    taskPlan: {
+      projectId,
+      projectRoot: "/repo",
+      projectIsRepository: false,
+      anchor: "/repo",
+      repositories: [{ name: "api", path: "/repo/api" }],
+      trackedRepositories: ["/repo/api"],
+      laysOutFolder: false,
+    },
+  },
+] as const)(
+  "keeps a non-Git scheduled task's worktree where it gets a workspace (%o)",
+  (launch) => {
+    const harness = scratchHarness({
+      scratch: false,
+      managedWorkspaces: { launchBackendFor: () => Effect.succeed(launch) },
+    });
+    return Effect.gen(function* () {
+      const tasks = yield* ScheduledTasks.ScheduledTaskService;
+      const saved = yield* tasks.upsert(scheduledTaskInput("scheduled-task:managed", projectId));
+      assert.deepEqual(saved.task.workspaceStrategy, worktreeStrategy);
     }).pipe(Effect.provide(harness.layer));
   },
 );
@@ -3499,7 +3541,6 @@ it.effect("shared intake preserves durable attachment bytes after a lost launch 
             ),
           ),
         checkWorktreeBase: launches.checkWorktreeBase,
-        checkWorkspaceCopy: launches.checkWorkspaceCopy,
         isNonGitProject: launches.isNonGitProject,
         childWorktreeRepositories: launches.childWorktreeRepositories,
         resolveClientWorkspaceStrategy: launches.resolveClientWorkspaceStrategy,
@@ -4767,7 +4808,7 @@ it.effect.each(["origin/master", ":/initial"])(
   "refuses a worktree in a non-Git project before checking base %s",
   (baseRef) =>
     Effect.gen(function* () {
-      let backend: "git" | "directory" = "git";
+      let backend: "git" | "jj" = "git";
       const harness = makeHarness({
         git: { repositoryRoot: () => Effect.succeed(null) },
         managedWorkspaces: {
@@ -4794,8 +4835,8 @@ it.effect.each(["origin/master", ":/initial"])(
           projectId,
           workspaceStrategy: { type: "existing_worktree", worktreePath: "/existing-worktree" },
         });
-        // A folder without Git gets a managed workspace instead (patches/workspaces.md).
-        backend = "directory";
+        // A jj project without Git gets a jj workspace instead (patches/workspaces.md).
+        backend = "jj";
         yield* launches.checkWorktreeBase({ projectId, workspaceStrategy });
       }).pipe(Effect.provide(harness.layer));
     }),
@@ -4830,13 +4871,13 @@ it.effect("runs a person's worktree request in a plain folder with nothing to ch
   }),
 );
 
-// patches/workspaces.md: a jj or directory project gets a managed workspace, not its own folder.
+// patches/workspaces.md: a jj project gets a managed workspace, not its own folder.
 it.effect("keeps a person's worktree request in a folder that gets a managed workspace", () =>
   Effect.gen(function* () {
     const harness = makeHarness({
       isGitRepository: () => Effect.succeed(false),
       managedWorkspaces: {
-        launchBackendFor: () => Effect.succeed({ backend: "directory", taskPlan: null }),
+        launchBackendFor: () => Effect.succeed({ backend: "jj", taskPlan: null }),
       },
     });
     yield* Effect.gen(function* () {

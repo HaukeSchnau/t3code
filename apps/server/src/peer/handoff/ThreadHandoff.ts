@@ -42,6 +42,8 @@ import { forkParked } from "../../serverActivation.ts";
 import * as PeerForwarding from "../PeerForwarding.ts";
 import * as PeerLinks from "../PeerLinks.ts";
 import * as HandoffGit from "./HandoffGit.ts";
+import * as ServerConfig from "../../config.ts";
+import { isInWorlds } from "../../world/threadWorldPaths.ts";
 
 /** What the thread there starts with, unless the move names its own. */
 const DEFAULT_CONTINUATION =
@@ -113,11 +115,17 @@ const STILL_FENCED =
 const SUBAGENTS_STILL_WORK =
   "Background subagents are still working in this thread. Move it once they finish, or stop them.";
 
+// Fork (patches/capsules.md): a thread in a world moves with its world, home and session as a
+// capsule, which a git handoff can't carry.
+const IN_A_WORLD =
+  "This thread runs in a world, so it moves as a capsule: use t3_thread_move, or Continue on another machine in its menu.";
+
 const fromRemote = (cause: OrchestratorMcpFailure) =>
   new ThreadHandoffError({ reason: "failed", message: cause.message, cause });
 
 const make = Effect.gen(function* () {
   const handoffs = yield* Scope.Scope;
+  const config = yield* ServerConfig.ServerConfig;
   const threads = yield* ThreadManagement.ThreadManagementService;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const projects = yield* ProjectService.ProjectService;
@@ -131,6 +139,21 @@ const make = Effect.gen(function* () {
   const hereId = yield* ServerEnvironment.ServerEnvironment.pipe(
     Effect.flatMap((environment) => environment.getEnvironmentId),
   );
+
+  // Fork (patches/capsules.md): checks the directory the pack step would bundle.
+  const inAWorld = (thread: {
+    readonly worktreePath: string | null;
+    readonly projectId: ProjectId;
+  }) =>
+    thread.worktreePath !== null
+      ? Effect.succeed(isInWorlds(config.baseDir, thread.worktreePath))
+      : projects.getById(thread.projectId).pipe(
+          Effect.map(
+            (project) =>
+              Option.isSome(project) && isInWorlds(config.baseDir, project.value.workspaceRoot),
+          ),
+          Effect.orElseSucceed(() => false),
+        );
 
   /** The thread's agent, acting on its own behalf there through the link. */
   const scopeFor = (thread: {
@@ -644,6 +667,9 @@ const make = Effect.gen(function* () {
         .getThreadRecords(threadId, ["runs"], { messageRoles: [] })
         .pipe(Effect.mapError(notFound));
       const thread = records.thread;
+      if (yield* inAWorld(thread)) {
+        return yield* new ThreadHandoffError({ reason: "refused", message: IN_A_WORLD });
+      }
       if (thread.archivedAt !== null) {
         return yield* new ThreadHandoffError({
           reason: "refused",
@@ -712,6 +738,9 @@ const make = Effect.gen(function* () {
         .getThreadRecords(input.threadId, ["runs"])
         .pipe(Effect.mapError(notFound));
       const thread = records.thread;
+      if (yield* inAWorld(thread)) {
+        return yield* new ThreadHandoffError({ reason: "refused", message: IN_A_WORLD });
+      }
       if (thread.archivedAt !== null) {
         return yield* new ThreadHandoffError({
           reason: "refused",

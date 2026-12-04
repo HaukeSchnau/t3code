@@ -1,0 +1,67 @@
+import type { OrchestrationV2Run, OrchestrationV2ThreadProjection } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+
+import type { CapsuleResidue } from "../world/ThreadWorldLauncher.ts";
+
+const MAX_ENTRIES = 10;
+
+function residueLine(entry: CapsuleResidue): string {
+  if (entry.kind === "service") {
+    const where = entry.url ? ` (was ${entry.url})` : entry.port ? ` (port ${entry.port})` : "";
+    return `- service \`${entry.name}\`${where}`;
+  }
+  const ports = entry.ports && entry.ports.length > 0 ? ` (port ${entry.ports.join(", ")})` : "";
+  const cwd = entry.cwd ? ` in ${entry.cwd}` : "";
+  return `- \`${entry.command}\`${cwd}${ports}`;
+}
+
+/**
+ * What the agent reads first on the new host (patches/capsules.md): where it runs now, that its
+ * files came along, and what was stopped and stayed behind.
+ */
+export function moveNoteText(input: {
+  readonly from: string;
+  readonly to: string;
+  readonly at: DateTime.Utc;
+  readonly reason: string | undefined;
+  readonly residue: ReadonlyArray<CapsuleResidue>;
+  readonly closedTerminals: number;
+}): string {
+  const time = DateTime.formatIso(input.at).slice(11, 16);
+  const lines = [
+    `Note: this thread moved from ${input.from} to ${input.to} at ${time} UTC${input.reason ? ` (${input.reason})` : ""}. Your files, commits, jj changes and home changes are at the same paths. node_modules and build output stayed behind, so install again before you build.`,
+  ];
+  const stopped = input.residue.slice(0, MAX_ENTRIES).map(residueLine);
+  if (input.residue.length > MAX_ENTRIES) {
+    stopped.push(`- and ${input.residue.length - MAX_ENTRIES} more`);
+  }
+  if (input.closedTerminals > 0) {
+    stopped.push("- the thread's terminals, one of them with a command still running");
+  }
+  if (stopped.length > 0) {
+    lines.push(
+      `These were stopped and did not move; start again what you still need:\n${stopped.join("\n")}`,
+    );
+  }
+  lines.push(
+    `Anything you changed outside your files and home (Docker, system services, other hosts) is still on ${input.from} or wherever you changed it.`,
+  );
+  return lines.join("\n\n");
+}
+
+/** The move note for this run: only the first run that starts after the thread arrived reads it. */
+export function pendingMoveNote(
+  projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs">,
+  run: Pick<OrchestrationV2Run, "id">,
+): string {
+  const move = projection.thread.move;
+  if (move?.state !== "arrived" || move.note === undefined) return "";
+  const arrivedMs = Date.parse(move.at);
+  const told = projection.runs.some(
+    (other) =>
+      other.id !== run.id &&
+      other.startedAt !== null &&
+      DateTime.toEpochMillis(other.startedAt) > arrivedMs,
+  );
+  return told ? "" : move.note;
+}

@@ -1681,6 +1681,7 @@ export default function ChatView(props: ChatViewProps) {
     activePendingApproval: activePendingApproval?.requestId ?? null,
     activePendingUserInput: activePendingUserInput?.requestId ?? null,
     threadError,
+    threadMoving: activeThreadShell?.move?.state === "moving",
   });
   const optimisticCompactionMessage = optimisticUserMessages.at(-1);
   const latestServerUserItem = serverVisibleTurnItems.findLast(
@@ -2035,7 +2036,6 @@ export default function ChatView(props: ChatViewProps) {
     environmentId,
     activeProject?.workspaceRoot,
     vcsKind,
-    knownIsGitRepo,
     activeProject?.world,
   );
   // Every thread in a world gets its own thread world (patches/worlds.md).
@@ -3811,6 +3811,7 @@ export default function ChatView(props: ChatViewProps) {
               activeThreadTitle={activeThread.title}
               activeThreadLinkOrigin={activeThreadShell?.linkOrigin?.label ?? null}
               activeThreadPlacement={activeThreadShell?.placement ?? null}
+              activeThreadMove={activeThreadShell?.move ?? null}
               activeProject={activeProject ?? null}
               parentThreadLink={headerParentThreadLink}
               onOpenThread={onOpenRelatedThreadStable}

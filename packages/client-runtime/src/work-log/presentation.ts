@@ -846,6 +846,7 @@ function summaryActionPriority(action: ToolGroupAction | T3McpToolSummaryAction)
     case "question-respond":
     case "worktree-handoff":
     case "home-file-keep":
+    case "thread-move":
     case "project-create":
     case "project-update":
     case "project-delete":

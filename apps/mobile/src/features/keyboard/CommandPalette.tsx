@@ -462,18 +462,20 @@ export function CommandPalette(props: {
           run: () => navigation.navigate("ThreadGuestShare", activeThreadRef),
         });
       }
+      // Fork (patches/capsules.md): a thread in a world moves as a capsule, any other by handoff.
+      const threadInWorld = activeProject?.world != null;
       if (
-        canMoveThreads &&
         activeThread != null &&
-        threadCanStartHandoff(activeThread.handoff) &&
-        threadRuntimeCanArchive(activeThread.runtime)
+        threadRuntimeCanArchive(activeThread.runtime) &&
+        (threadInWorld || (canMoveThreads && threadCanStartHandoff(activeThread.handoff)))
       ) {
         actions.push({
           key: "continueElsewhere",
           kind: "action",
           title: gt`Continue on another machine`,
           searchTerms: ["continue", "move", "hand off", "handoff", "machine", "environment"],
-          run: () => navigation.navigate("ThreadHandoff", activeThreadRef),
+          run: () =>
+            navigation.navigate(threadInWorld ? "ThreadMove" : "ThreadHandoff", activeThreadRef),
         });
       }
     }

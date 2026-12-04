@@ -828,6 +828,26 @@
       }
     ]
   ],
+  "34f53aad85f106f2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Moved a thread to ", ["count"], " machine"],
+        "other": ["Moved threads to ", ["count"], " machines"]
+      }
+    ]
+  ],
+  "05c75124fdb7c442": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to move a thread to ", ["count"], " machine"],
+        "other": ["Tried to move threads to ", ["count"], " machines"]
+      }
+    ]
+  ],
   "98f97807164af43d": [
     [
       "count",
@@ -3547,6 +3567,18 @@
   "cf1deab87ce46a07": "Subagent waiting",
   "d7384fe73b0435f6": "Guest message",
   "e9c5dc4467fed930": "Page",
+  "39e8ab1c82d4e399": "Stopping its processes",
+  "847f4a0291aae2a2": "Packing",
+  "05efc0c769b2e1c8": "Copying",
+  "00ff059798b15095": ["Copying ", ["size"]],
+  "ddffe66d651e0524": "Unpacking",
+  "e454a163872509c0": "Handing over",
+  "0c26b99af6c201b2": ["Moving to ", ["label"], "…"],
+  "b710e152952deb60": ["Moved to ", ["label"]],
+  "9defac5ec52fb613": ["Move to ", ["label"], " failed: ", ["error"]],
+  "efbae7687f2f01e1": ["Move to ", ["label"], " failed"],
+  "c05b99b779ef7d12": ["Moved here from ", ["label"]],
+  "0d360515a08015a4": "Shelved. It unpacks when you send a message.",
   "0311ad49db915a1c": "Repositories",
   "ffb70d35dc17a8fa": "Choose repositories",
   "3b547051bce84063": "No repositories",
@@ -11548,6 +11580,7 @@
   "a2483d0e976c9588": [["kind"], ". Copy this thread's version into the host's home"],
   "9bfb06fb47f757bb": ["and ", ["count"], " more"],
   "f23b280dea4f4130": "World",
+  "03f87597b7c94633": "Move to…",
   "4d34f483f0ff8309": "Checked out, every remote has it",
   "adc4d1864766abf7": "Checkout refused",
   "8731715f1dd2fde8": "Detached HEAD",
@@ -11662,6 +11695,15 @@
   "b3aaece85b792759": "Markdown image",
   "9fe86c1eda93d28b": ["Image unavailable. ", ["detail"]],
   "280c97ea2a4db41e": "Loading image…",
+  "934244daef3085bf": "Move to another host",
+  "370fe2ec570cf7c3": ["It can't move now: ", ["reason"]],
+  "bbed709cf01f1b7a": "Asking the linked hosts…",
+  "6602212c07151dea": "This host has no full-access link to another host.",
+  "f7841f6f7125a013": "Host",
+  "77aed8232c9c5cbd": "Starting the move…",
+  "f111b651ee4fd627": "Move",
+  "79cfa4be82c74c74": ["Move to ", ["label"]],
+  "03c4ea74d8dd38f8": "Its files, commits, jj changes and home changes go along; running processes, dev servers and open terminals stop, and node_modules stays behind.",
   "ed052a9db03205a9": [["appName"], ", Threads"],
   "5576fbfe6ee82d77": "Loading threads…",
   "234faf7d865dd9e7": "Couldn't search thread messages",

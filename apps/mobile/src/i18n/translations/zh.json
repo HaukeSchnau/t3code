@@ -731,6 +731,24 @@
       }
     ]
   ],
+  "34f53aad85f106f2": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["已将会话移至 ", ["count"], " 台机器"]
+      }
+    ]
+  ],
+  "05c75124fdb7c442": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["尝试将会话移至 ", ["count"], " 台机器"]
+      }
+    ]
+  ],
   "98f97807164af43d": [
     [
       "count",
@@ -3133,6 +3151,18 @@
   "cf1deab87ce46a07": "Subagent waiting",
   "d7384fe73b0435f6": "Guest message",
   "e9c5dc4467fed930": "Page",
+  "39e8ab1c82d4e399": "正在停止其进程",
+  "847f4a0291aae2a2": "正在打包",
+  "05efc0c769b2e1c8": "正在复制",
+  "00ff059798b15095": ["正在复制 ", ["size"]],
+  "ddffe66d651e0524": "正在解包",
+  "e454a163872509c0": "正在交接",
+  "0c26b99af6c201b2": ["正在移至 ", ["label"], "…"],
+  "b710e152952deb60": ["已移至 ", ["label"]],
+  "9defac5ec52fb613": ["移至 ", ["label"], " 失败：", ["error"]],
+  "efbae7687f2f01e1": ["移至 ", ["label"], " 失败"],
+  "c05b99b779ef7d12": ["已从 ", ["label"], " 移至此处"],
+  "0d360515a08015a4": "已搁置。发送消息时会自动解包。",
   "0311ad49db915a1c": "仓库",
   "ffb70d35dc17a8fa": "选择仓库",
   "3b547051bce84063": "无仓库",
@@ -10743,6 +10773,7 @@
   "a2483d0e976c9588": [["kind"], ". Copy this thread's version into the host's home"],
   "9bfb06fb47f757bb": ["and ", ["count"], " more"],
   "f23b280dea4f4130": "World",
+  "03f87597b7c94633": "移至…",
   "4d34f483f0ff8309": "Checked out, every remote has it",
   "adc4d1864766abf7": "Checkout refused",
   "8731715f1dd2fde8": "分离的 HEAD",
@@ -10853,6 +10884,15 @@
   "b3aaece85b792759": "Markdown 图片",
   "9fe86c1eda93d28b": ["图片不可用。", ["detail"]],
   "280c97ea2a4db41e": "正在加载图片…",
+  "934244daef3085bf": "移至另一台主机",
+  "370fe2ec570cf7c3": ["现在无法移动：", ["reason"]],
+  "bbed709cf01f1b7a": "正在询问关联的主机…",
+  "6602212c07151dea": "此主机没有到其他主机的完全访问关联。",
+  "f7841f6f7125a013": "主机",
+  "77aed8232c9c5cbd": "正在开始移动…",
+  "f111b651ee4fd627": "移动",
+  "79cfa4be82c74c74": ["移至 ", ["label"]],
+  "03c4ea74d8dd38f8": "其文件、提交、jj 变更和主目录变更会一并移动；正在运行的进程、开发服务器和打开的终端会停止，node_modules 会留在原处。",
   "ed052a9db03205a9": [["appName"], "，会话"],
   "5576fbfe6ee82d77": "正在加载会话…",
   "234faf7d865dd9e7": "无法搜索会话消息",

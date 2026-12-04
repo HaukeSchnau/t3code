@@ -89,6 +89,23 @@ func (w *testWorld) addRepo(t *testing.T, name string) {
 	write(t, filepath.Join(src, "NOTES.md"), "one\ntwo\nthree\nfour\n")
 	run(t, src, "git", "commit", "-q", "-am", "rename notes")
 	w.src[name] = src
+	w.addMirror(t, name)
+}
+
+// twin is a second machine cache made from the same forge, as another
+// host's would be.
+func (w *testWorld) twin(t *testing.T) *testWorld {
+	t.Helper()
+	w2 := &testWorld{cache: t.TempDir(), src: w.src}
+	for n := range w.src {
+		w2.addMirror(t, n)
+	}
+	w2.writeCatalog(t)
+	return w2
+}
+
+func (w *testWorld) addMirror(t *testing.T, name string) {
+	t.Helper()
 	m := w.mirror(name)
 	run(t, "", "git", "init", "-q", "--bare", m)
 	for _, kv := range [][2]string{

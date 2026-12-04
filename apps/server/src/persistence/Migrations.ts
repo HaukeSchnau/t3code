@@ -9,6 +9,7 @@ import {
   DATABASE_MIGRATIONS_FINISHED_MESSAGE,
   DATABASE_MIGRATIONS_STARTED_MESSAGE,
 } from "@t3tools/shared/databaseMigrationLog";
+import { reconcileCapsuleMovesId } from "./reconcileCapsuleMovesId.ts";
 import { reconcileV2PreviewMigration } from "./reconcileV2PreviewMigration.ts";
 
 import Migration0001 from "./Migrations/001_OrchestrationEvents.ts";
@@ -173,6 +174,7 @@ import Migration0159 from "./Migrations/122_WorkflowOpenedRunReceipts.ts";
 import Migration0160 from "./Migrations/123_WorkflowRunTagIndex.ts";
 import Migration0161 from "./Migrations/124_PullRequestThreadIndex.ts";
 import Migration0162 from "./Migrations/125_WorkflowRunReferenceLookup.ts";
+import Migration0163 from "./Migrations/163_CapsuleMoves.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -345,6 +347,7 @@ const migrationEntries = [
   [160, "WorkflowRunTagIndex", Migration0160],
   [161, "PullRequestThreadIndex", Migration0161],
   [162, "WorkflowRunReferenceLookup", Migration0162],
+  [163, "CapsuleMoves", Migration0163],
 ] as const;
 
 export const ORCHESTRATION_V2_MIGRATION_ID = 78;
@@ -440,6 +443,7 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
   // The reconcile takes the write lock; CLI startup must not contend with the server for a no-op.
   const previewMigrations = includesV2 && hasPending ? yield* reconcileV2PreviewMigration() : [];
   if (includesV2) {
+    if (hasPending) yield* reconcileCapsuleMovesId();
     yield* assertV2MigrationsCanRun(toMigrationInclusive);
   }
   const sql = yield* SqlClient.SqlClient;

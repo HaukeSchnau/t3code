@@ -419,6 +419,10 @@
       "types": "./src/state/placementWait.ts",
       "default": "./src/state/placementWait.ts"
     },
+    "./state/thread-moves": {
+      "types": "./src/state/threadMoves.ts",
+      "default": "./src/state/threadMoves.ts"
+    },
     "./state/shell": {
       "types": "./src/state/shell.ts",
       "default": "./src/state/shell.ts"

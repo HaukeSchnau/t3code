@@ -828,6 +828,26 @@
       }
     ]
   ],
+  "34f53aad85f106f2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Moved a thread to ", ["count"], " machine"],
+        "other": ["Moved threads to ", ["count"], " machines"]
+      }
+    ]
+  ],
+  "05c75124fdb7c442": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to move a thread to ", ["count"], " machine"],
+        "other": ["Tried to move threads to ", ["count"], " machines"]
+      }
+    ]
+  ],
   "98f97807164af43d": [
     [
       "count",
@@ -3547,6 +3567,18 @@
   "cf1deab87ce46a07": "Subagent waiting",
   "d7384fe73b0435f6": "Guest message",
   "e9c5dc4467fed930": "Page",
+  "39e8ab1c82d4e399": "Stopping its processes",
+  "847f4a0291aae2a2": "Packing",
+  "05efc0c769b2e1c8": "Copying",
+  "00ff059798b15095": ["Copying ", ["size"]],
+  "ddffe66d651e0524": "Unpacking",
+  "e454a163872509c0": "Handing over",
+  "0c26b99af6c201b2": ["Moving to ", ["label"], "…"],
+  "b710e152952deb60": ["Moved to ", ["label"]],
+  "9defac5ec52fb613": ["Move to ", ["label"], " failed: ", ["error"]],
+  "efbae7687f2f01e1": ["Move to ", ["label"], " failed"],
+  "c05b99b779ef7d12": ["Moved here from ", ["label"]],
+  "0d360515a08015a4": "Shelved. It unpacks when you send a message.",
   "0311ad49db915a1c": "Repositories",
   "ffb70d35dc17a8fa": "Choose repositories",
   "3b547051bce84063": "No repositories",
@@ -6541,6 +6573,7 @@
   "a9d175e987c826db": "Link pull request to thread",
   "521642b9445bb6f1": "Show linked items",
   "ee6c5844f9bfa854": "Share with guest",
+  "73b1134b02efda15": "Continue on another machine…",
   "2d3d7b18b952105e": "Restart agent session",
   "9f8126ae246984b2": "Agent session will restart",
   "d9bbb9ad8b910a4f": "Your next message restarts the agent. This conversation is kept.",
@@ -8588,7 +8621,6 @@
   "3c857a9759c68dc6": "Regenerating…",
   "a63790d180d14271": "Regenerate title",
   "9d28d58651b90271": "Mark unread",
-  "73b1134b02efda15": "Continue on another machine…",
   "c3f232dde5df8094": "Show all projects",
   "67e4f470a455ad23": ["Filter by ", ["project"]],
   "be9c6f9e4e9bd781": "Turn into project",
@@ -10886,6 +10918,17 @@
   "70821a606b7a7b4f": "Stop entire workflow",
   "14172f88d51d8511": "Failed",
   "2a61b633ec5035a5": "No agents yet",
+  "5ba1a795e4ccbb92": "Could not move the thread.",
+  "934244daef3085bf": "Move to another host",
+  "920511d08af933bd": ["Move \"", ["title"], "\" to another host"],
+  "a40648ae870efeb6": "It can't move now",
+  "bbed709cf01f1b7a": "Asking the linked hosts…",
+  "6602212c07151dea": "This host has no full-access link to another host.",
+  "f7841f6f7125a013": "Host",
+  "77aed8232c9c5cbd": "Starting the move…",
+  "f111b651ee4fd627": "Move",
+  "79cfa4be82c74c74": ["Move to ", ["label"]],
+  "03c4ea74d8dd38f8": "Its files, commits, jj changes and home changes go along; running processes, dev servers and open terminals stop, and node_modules stays behind.",
   "a069b8e067b76254": "Waiting for you",
   "6ef59bb44d349044": "New",
   "d61254b4dd60be01": "Seen",

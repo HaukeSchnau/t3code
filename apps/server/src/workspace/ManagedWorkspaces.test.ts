@@ -24,7 +24,6 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
-import { copyOnWriteKind, fullCopyFallbackAllowed } from "./DirectoryCopyWorkspaces.ts";
 import * as ManagedWorkspaces from "./ManagedWorkspaces.ts";
 import * as TaskFolders from "./TaskFolders.ts";
 
@@ -93,13 +92,13 @@ function harness(
   const threads: Array<OrchestrationV2ThreadShell> = [];
   const removeWorktree = vi.fn(() => Effect.void);
   const plan = vi.fn(() => Effect.succeed(options.taskFolderPlan ?? null));
-  const localStatus = (input: { readonly cwd: string }) => {
+  const localStatus = vi.fn((input: { readonly cwd: string }) => {
     const isRepo = NodeFS.existsSync(NodePath.join(input.cwd, ".git"));
     return Effect.succeed({
       isRepo,
       refName: isRepo ? "main" : null,
     } as unknown as VcsStatusLocalResult);
-  };
+  });
   const layer = ManagedWorkspaces.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -140,7 +139,7 @@ function harness(
       ),
     ),
   );
-  return { baseDir, threads, removeWorktree, plan, layer };
+  return { baseDir, threads, removeWorktree, localStatus, layer };
 }
 
 const create = (projectRoot: string, threadId: string) =>
@@ -210,124 +209,11 @@ describe("ManagedWorkspaces", () => {
     }).pipe(Effect.provide(test.layer));
   });
 
-  it.effect("copies directory projects and refuses sensitive sources", () => {
-    const test = harness();
-    return Effect.gen(function* () {
-      const project = directoryProject();
-      const created = yield* create(project, "thread:copy");
-      assert.equal(created.backend, "directory");
-      assert.equal(
-        NodeFS.readFileSync(NodePath.join(created.worktreePath, "drafts", "plan.md"), "utf8"),
-        "plan\n",
-      );
-
-      const refused = yield* Effect.flip(create(test.baseDir, "thread:copy-base"));
-      assert.equal(refused._tag, "ManagedWorkspaceError");
-      assert.isFalse(
-        NodeFS.existsSync(
-          NodePath.join(test.baseDir, "workspaces", NodePath.basename(test.baseDir)),
-        ),
-      );
-
-      // A scheduled task saves only when its runs could get a workspace.
-      const workspaces = yield* ManagedWorkspaces.ManagedWorkspaces;
-      const strategy = { type: "worktree", baseRef: "main" } as const;
-      const locked = tempDir("t3-dir-locked-");
-      NodeFS.chmodSync(locked, 0o000);
-      yield* Effect.gen(function* () {
-        for (const projectRoot of [
-          test.baseDir,
-          NodePath.join(project, "missing"),
-          NodePath.join(locked, "notes"),
-        ]) {
-          const unusable = yield* Effect.flip(
-            workspaces.checkCopy({ projectId, projectRoot, strategy }),
-          );
-          assert.equal(unusable._tag, "ManagedWorkspaceError");
-        }
-      }).pipe(Effect.ensuring(Effect.sync(() => NodeFS.chmodSync(locked, 0o700))));
-    }).pipe(Effect.provide(test.layer));
-  });
-
-  it.effect("limits full copies by size; copy-on-write clones are exempt", () => {
-    const test = harness({ environment: { T3CODE_DIRECTORY_COPY_MAX_BYTES: "1" } });
-    return Effect.gen(function* () {
-      const project = directoryProject();
-      const clone = copyOnWriteKind({
-        platform: "linux",
-        sourceDevice: NodeFS.statSync(project).dev,
-        destinationDevice: NodeFS.statSync(test.baseDir).dev,
-        sourceFileSystem: Number(NodeFS.statfsSync(project).type) >>> 0,
-        destinationFileSystem: Number(NodeFS.statfsSync(test.baseDir).type) >>> 0,
-      });
-      const workspaces = yield* ManagedWorkspaces.ManagedWorkspaces;
-      const check = (strategy: Parameters<typeof workspaces.checkCopy>[0]["strategy"]) =>
-        Effect.exit(workspaces.checkCopy({ projectId, projectRoot: project, strategy }));
-      const expected = clone === null ? "Failure" : "Success";
-      assert.equal((yield* check({ type: "worktree", baseRef: "main" }))._tag, expected);
-      assert.equal((yield* check({ type: "root" }))._tag, "Success");
-      const result = yield* Effect.exit(create(project, "thread:copy-limit"));
-      assert.equal(result._tag, expected);
-    }).pipe(Effect.provide(test.layer));
-  });
-
-  it("recognises copy-on-write filesystems and refuses unsafe full-copy fallbacks", () => {
-    const btrfs = 0x9123683e;
-    const facts = { sourceDevice: 1, destinationDevice: 2 };
-    assert.equal(
-      copyOnWriteKind({
-        platform: "linux",
-        ...facts,
-        sourceFileSystem: btrfs,
-        destinationFileSystem: btrfs,
-      }),
-      "btrfs-reflink",
-    );
-    assert.isNull(
-      copyOnWriteKind({
-        platform: "linux",
-        ...facts,
-        sourceFileSystem: 1,
-        destinationFileSystem: btrfs,
-      }),
-    );
-    assert.isNull(
-      copyOnWriteKind({
-        platform: "darwin",
-        ...facts,
-        sourceFileSystem: 26,
-        destinationFileSystem: 26,
-      }),
-    );
-    const gib = 1024 ** 3;
-    assert.isFalse(
-      fullCopyFallbackAllowed({
-        sourceBytes: 6 * gib,
-        maxSourceBytes: 5 * gib,
-        availableBytes: 100 * gib,
-      }),
-    );
-    assert.isFalse(
-      fullCopyFallbackAllowed({
-        sourceBytes: 3 * gib,
-        maxSourceBytes: 5 * gib,
-        availableBytes: 3 * gib,
-      }),
-    );
-    assert.isTrue(
-      fullCopyFallbackAllowed({
-        sourceBytes: gib,
-        maxSourceBytes: 5 * gib,
-        availableBytes: 10 * gib,
-      }),
-    );
-  });
-
   it.effect("refuses to delete a workspace an active or running thread uses", () => {
     const test = harness();
     return Effect.gen(function* () {
       const workspaces = yield* ManagedWorkspaces.ManagedWorkspaces;
-      const created = yield* create(directoryProject(), "thread:guard");
+      const created = yield* create(jjProject(), "thread:guard");
       const remove = workspaces.removeWorktree({ cwd: "/unused", path: created.worktreePath });
 
       test.threads.push(shell(created.worktreePath));
@@ -335,7 +221,7 @@ describe("ManagedWorkspaces", () => {
 
       test.threads.splice(0, 1, shell(created.worktreePath, { settledOverride: "settled" }));
       test.threads.push(
-        shell(NodePath.join(created.worktreePath, "drafts"), {
+        shell(NodePath.join(created.worktreePath, "docs"), {
           archivedAt: DateTime.makeUnsafe("2026-10-01T00:00:00.000Z"),
           activityRunStatus: "running",
         }),
@@ -355,13 +241,16 @@ describe("ManagedWorkspaces", () => {
       const workspaces = yield* ManagedWorkspaces.ManagedWorkspaces;
       const project = tempDir("t3-git-project-");
       run("git", ["init", "-q"], project);
-      // A Git project never needs a copy, so a scheduled task's save does not plan its folders.
-      yield* workspaces.checkCopy({
-        projectId,
-        projectRoot: project,
-        strategy: { type: "worktree", baseRef: "main" },
-      });
-      assert.equal(test.plan.mock.calls.length, 0);
+      // A given base needs no status read, which fails while another process holds the index.
+      assert.deepEqual(
+        (yield* workspaces.resolveLaunchStrategy({
+          projectId,
+          projectRoot: project,
+          strategy: { type: "workspace", baseRef: "release" },
+        })).strategy,
+        { type: "worktree", baseRef: "release" },
+      );
+      assert.equal(test.localStatus.mock.calls.length, 0);
       assert.deepEqual(
         (yield* workspaces.resolveLaunchStrategy({
           projectId,
@@ -381,6 +270,28 @@ describe("ManagedWorkspaces", () => {
       );
       yield* workspaces.removeWorktree({ cwd: project, path: "/elsewhere/feature" });
       assert.equal(test.removeWorktree.mock.calls.length, 1);
+    }).pipe(Effect.provide(test.layer));
+  });
+
+  it.effect("leaves a plain folder without task folders to upstream", () => {
+    const test = harness();
+    return Effect.gen(function* () {
+      const workspaces = yield* ManagedWorkspaces.ManagedWorkspaces;
+      const folder = directoryProject();
+      assert.deepEqual(yield* workspaces.launchBackendFor({ projectId, projectRoot: folder }), {
+        backend: "git",
+        taskPlan: null,
+      });
+      // A `workspace` launch from an older client fails before Git is asked for a worktree.
+      const refused = yield* Effect.flip(
+        workspaces.resolveLaunchStrategy({
+          projectId,
+          projectRoot: folder,
+          strategy: { type: "workspace" },
+        }),
+      );
+      assert.include(refused.message, "not a Git repository");
+      assert.isFalse(NodeFS.existsSync(NodePath.join(test.baseDir, "workspaces")));
     }).pipe(Effect.provide(test.layer));
   });
 
@@ -479,13 +390,14 @@ if (args[0] === "fork") {
     return Effect.gen(function* () {
       const workspaces = yield* ManagedWorkspaces.ManagedWorkspaces;
       const project = directoryProject();
-      assert.equal(yield* workspaces.backendFor(project), "directory");
-      assert.equal(yield* workspaces.backendFor(jjProject()), "jj");
+      const jj = jjProject();
+      assert.equal(yield* workspaces.backendFor(project), "git");
+      assert.equal(yield* workspaces.backendFor(jj), "jj");
       assert.equal(yield* workspaces.backendFor(project, { isolated: true }), "isolated");
       assert.deepEqual(
         (yield* workspaces.resolveLaunchStrategy({
           projectId,
-          projectRoot: project,
+          projectRoot: jj,
           strategy: { type: "workspace", profile: "minimal" },
         })).strategy,
         { type: "workspace", baseRef: undefined },
@@ -498,8 +410,8 @@ if (args[0] === "fork") {
         })).strategy,
         { type: "workspace", baseRef: undefined, isolated: true, profile: "minimal" },
       );
-      const plain = yield* create(project, "thread:host");
-      assert.equal(plain.backend, "directory");
+      const plain = yield* create(jj, "thread:host");
+      assert.equal(plain.backend, "jj");
       assert.isFalse(yield* workspaces.isIsolated(plain.worktreePath));
       // A separate project's registration has no workspace record; its workspaces stay isolated.
       const separate = jjProject();

@@ -1456,7 +1456,7 @@ describe("PullRequestSyncReactor", () => {
     }),
   );
 
-  it.effect("reads a settled thread's links once when it settles, then until unsettled", () =>
+  it.effect("reads a settled thread's unfinished links on the slow cadence", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(Date.parse(NOW));
       const fixture = yield* makeHarness({
@@ -1466,16 +1466,24 @@ describe("PullRequestSyncReactor", () => {
             settledAt: "2026-08-21T00:00:00.000Z",
             pullRequests: [
               makeLink(5, { state: "open" }),
-              makeLink(6, { state: "closed" }),
+              makeLink(6, { state: "closed", closedAt: "2026-08-20T00:00:00.000Z" }),
               makeLink(7),
             ],
           }),
         ]),
       });
+      const reads = Ref.getAndSet(fixture.summaryCalls, []).pipe(
+        Effect.map((calls) => calls.map((call) => call.number).toSorted()),
+      );
 
       yield* Effect.gen(function* () {
         const reactor = yield* startAndSweep(fixture);
-        assert.deepStrictEqual(yield* Ref.get(fixture.summaryCalls), []);
+        // A pull request merged after its thread settled must not show open for good.
+        assert.deepStrictEqual(yield* reads, [5, 7]);
+        yield* sweepFor(fixture, reactor, 14);
+        assert.deepStrictEqual(yield* reads, []);
+        yield* sweepAgain(fixture, reactor);
+        assert.deepStrictEqual(yield* reads, [5, 7]);
 
         const threadId = ThreadId.make("settled");
         const at = DateTime.makeUnsafe(NOW);
@@ -1511,12 +1519,7 @@ describe("PullRequestSyncReactor", () => {
         yield* Queue.take(fixture.snapshotReads);
         yield* Queue.take(fixture.snapshotReads);
         yield* reactor.drain;
-        assert.deepStrictEqual(
-          (yield* Ref.getAndSet(fixture.summaryCalls, [])).map((call) => call.number).toSorted(),
-          [5, 6],
-        );
-        for (let index = 0; index < 15; index += 1) yield* sweepAgain(fixture, reactor);
-        assert.deepStrictEqual(yield* Ref.get(fixture.summaryCalls), []);
+        assert.deepStrictEqual(yield* reads, [5, 6]);
 
         yield* Ref.update(fixture.snapshots, (snapshot) => ({
           ...snapshot,
@@ -1527,10 +1530,7 @@ describe("PullRequestSyncReactor", () => {
           })),
         }));
         yield* sweepAgain(fixture, reactor);
-        assert.deepStrictEqual(
-          (yield* Ref.get(fixture.summaryCalls)).map((call) => call.number).toSorted(),
-          [5, 6, 7],
-        );
+        assert.deepStrictEqual(yield* reads, [7]);
       }).pipe(Effect.provide(fixture.layer));
     }),
   );

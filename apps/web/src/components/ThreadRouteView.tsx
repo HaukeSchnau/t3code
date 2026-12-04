@@ -1,5 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
-import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
+import {
+  parseScopedThreadKey,
+  scopedThreadKey,
+  scopeThreadRef,
+} from "@t3tools/client-runtime/environment";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import { visibilityParentKey } from "@t3tools/client-runtime/state/threads";
 import type { ScopedThreadRef } from "@t3tools/contracts";
@@ -14,6 +18,7 @@ import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
 import { SidebarInset } from "./ui/sidebar";
 import { useComposerDraftStore } from "../composerDraftStore";
+import { linkedThreadRouteParams } from "../linkedThreadSurface";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
 import {
   useEnvironmentThreadRefs,
@@ -23,6 +28,7 @@ import {
 import { environmentUnreachableAtom } from "../state/presentation";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useEnvironmentShellStatus } from "../state/shell";
+import { useMovedThreadFollow } from "../state/threadMoves";
 import { environmentThreadShells, threadFamilies, useEnvironmentThread } from "../state/threads";
 import {
   buildThreadRouteParams,
@@ -127,7 +133,12 @@ export function ThreadRouteView({
   );
   const hidingAnywhere = useAnyEnvironmentHiding();
   const draftRedirectShell = useQuietThreadShell(draftRedirect ?? null);
-  const hiddenByTagFilter = serverThreadRef !== null && hiddenKeys.has(threadKey(serverThreadRef));
+  // A thread that moved away is hidden from lists, but stays open here until it can follow.
+  const movedFollow = useMovedThreadFollow(serverThreadShell);
+  const hiddenByTagFilter =
+    serverThreadRef !== null &&
+    serverThreadShell?.move?.state !== "moved" &&
+    hiddenKeys.has(threadKey(serverThreadRef));
   // Cached detail can predate a tag or an archive, so while hiding an off-shell thread opens only
   // as the child of a loaded, visible parent (lineage never changes); anything else stays closed.
   const offShellBlocked =
@@ -232,6 +243,25 @@ export function ThreadRouteView({
         routeKind="server"
       />
     );
+  }
+
+  if (redirect === null && movedFollow !== null) {
+    redirect =
+      movedFollow.kind === "direct" ? (
+        <Navigate
+          to="/$environmentId/$threadId"
+          params={buildThreadRouteParams(
+            scopeThreadRef(movedFollow.environmentId, movedFollow.threadId),
+          )}
+          replace
+        />
+      ) : (
+        <Navigate
+          to="/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId"
+          params={linkedThreadRouteParams(movedFollow)}
+          replace
+        />
+      );
   }
 
   return (

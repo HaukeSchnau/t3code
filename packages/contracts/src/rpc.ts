@@ -552,6 +552,13 @@ import {
 } from "./sourceControl.ts";
 import { VcsError } from "./vcs.ts";
 import { WorldHomeFileError, WorldKeepHomeFileInput } from "./world.ts";
+import {
+  ThreadMoveError,
+  ThreadMoveInput,
+  ThreadMoveResult,
+  ThreadMoveTargetsInput,
+  ThreadMoveTargetsResult,
+} from "./capsules.ts";
 import { Project, ProjectMutation, ProjectMutationError } from "./project.ts";
 
 export const WS_METHODS = {
@@ -634,6 +641,8 @@ export const WS_METHODS = {
   vcsJjAssignPaths: "vcs.jj.assignPaths",
   vcsJjThreadWork: "vcs.jj.threadWork",
   worldKeepHomeFile: "world.keepHomeFile",
+  threadMove: "thread.move",
+  threadMoveTargets: "thread.moveTargets",
 
   gitRunStackedAction: "git.runStackedAction",
   gitResolvePullRequest: "git.resolvePullRequest",
@@ -2218,6 +2227,18 @@ const WsWorldKeepHomeFileRpc = Rpc.make(WS_METHODS.worldKeepHomeFile, {
   error: Schema.Union([WorldHomeFileError, EnvironmentAuthorizationError]),
 });
 
+const WsThreadMoveRpc = Rpc.make(WS_METHODS.threadMove, {
+  payload: ThreadMoveInput,
+  success: ThreadMoveResult,
+  error: Schema.Union([ThreadMoveError, EnvironmentAuthorizationError]),
+});
+
+const WsThreadMoveTargetsRpc = Rpc.make(WS_METHODS.threadMoveTargets, {
+  payload: ThreadMoveTargetsInput,
+  success: ThreadMoveTargetsResult,
+  error: Schema.Union([ThreadMoveError, EnvironmentAuthorizationError]),
+});
+
 const WsReviewGetBranchCommitsRpc = Rpc.make(WS_METHODS.reviewGetBranchCommits, {
   payload: ReviewBranchCommitsInput,
   success: ReviewBranchCommitsResult,
@@ -2797,6 +2818,8 @@ export const ForkWsRpcGroup = RpcGroup.make(
   WsVcsJjAssignPathsRpc,
   WsVcsJjThreadWorkRpc,
   WsWorldKeepHomeFileRpc,
+  WsThreadMoveRpc,
+  WsThreadMoveTargetsRpc,
   WsHtmlRenderMarkSeenRpc,
   WsHtmlRenderListPagesRpc,
   WsHtmlRenderSubscribePageChangesRpc,

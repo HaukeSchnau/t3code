@@ -22,6 +22,7 @@ export function useLocalDispatchState(input: {
   activePendingApproval: RuntimeRequestId | null;
   activePendingUserInput: RuntimeRequestId | null;
   threadError: string | null | undefined;
+  threadMoving: boolean;
 }) {
   const [localDispatch, setLocalDispatch] = useState<LocalDispatchSnapshot | null>(null);
 
@@ -38,6 +39,7 @@ export function useLocalDispatchState(input: {
     hasPendingApproval: input.activePendingApproval !== null,
     hasPendingUserInput: input.activePendingUserInput !== null,
     threadError: input.threadError,
+    threadMoving: input.threadMoving,
   });
   const activeLocalDispatch = serverAcknowledgedLocalDispatch ? null : localDispatch;
   const beginLocalDispatch = (options?: {

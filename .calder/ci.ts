@@ -634,10 +634,11 @@ const apps = (promote: Step.Any) => {
 
 export default Project.standard({
   flake,
-  // Production runs main until the redesign bookmark is refreshed onto the 2 Dec upstream sync, whose
-  // translation rewrite Maria's stack lacks. Switch back to "redesign" here and in fleet's
-  // legacy/hosts/srv-2/calder.nix when it is.
-  defaultBranch: "main",
+  // Production runs the redesign bookmark: main plus Maria's redesign stack, refreshed by the weekly
+  // upstream sync (.agents/skills/upstream-sync). Pull requests to main keep their checks; a push to
+  // main runs nothing. Back to main, here and in fleet's legacy/hosts/srv-2/calder.nix, once upstream
+  // lands the redesign.
+  defaultBranch: "redesign",
   // Every fleet host gets the Release built for its system: srv-1 and srv-2, dev-hauke and the
   // tower, and m1.
   releaseSystems: ["aarch64-linux", "x86_64-linux", "aarch64-darwin"],
