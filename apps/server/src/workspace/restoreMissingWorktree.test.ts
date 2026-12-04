@@ -25,12 +25,23 @@ const projectId = ProjectId.make("project:app");
 let projectRoot = "";
 
 it.effect.each([
-  { name: "its name is free", nameTaken: false, symlinked: false },
-  { name: "another project's workspace took its name", nameTaken: true, symlinked: false },
-  { name: "the workspaces folder is a symlink", nameTaken: false, symlinked: true },
+  { name: "its name is free", nameTaken: false, symlinked: false, branch: null },
+  {
+    name: "another project's workspace took its name",
+    nameTaken: true,
+    symlinked: false,
+    branch: null,
+  },
+  { name: "the workspaces folder is a symlink", nameTaken: false, symlinked: true, branch: null },
+  {
+    name: "its thread names its pushed bookmark",
+    nameTaken: false,
+    symlinked: false,
+    branch: "feature",
+  },
 ])(
   "recreates a jj workspace storage cleanup removed, on its commit, when $name",
-  ({ nameTaken, symlinked }) =>
+  ({ nameTaken, symlinked, branch }) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const config = yield* ServerConfig.ServerConfig;
@@ -80,7 +91,7 @@ it.effect.each([
         id: ThreadId.make("thread:settled"),
         projectId,
         worktreePath: root,
-        branch: null,
+        branch,
       });
 
       expect(result).toEqual({

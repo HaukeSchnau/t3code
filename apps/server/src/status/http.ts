@@ -28,6 +28,7 @@ import * as LocalPlacement from "../placement/LocalPlacement.ts";
 import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
 import { getRunningToolCalls, getServerIdleStatus } from "./IdleStatus.ts";
 import * as ReleaseLease from "./ReleaseLease.ts";
+import * as StorageCleanup from "../storageCleanup.ts";
 
 /**
  * The updater's check before a release restart (patches/release-lease.md). The lease closes the
@@ -161,6 +162,21 @@ export const layer = HttpApiBuilder.group(
               ServerSettingsError: rejected,
               SettingsDocumentError: rejected,
             }),
+          );
+        }),
+      )
+      .handle(
+        "storageCleanup",
+        Effect.fn("environment.server.storageCleanup")(function* (args) {
+          yield* annotateEnvironmentRequest(args.endpoint.name);
+          const dryRun = args.payload.dryRun === true;
+          // The same scope as the clients' Delete now; a preview only reads.
+          yield* requireEnvironmentScope(
+            dryRun ? AuthOrchestrationReadScope : AuthSettingsWriteScope,
+          );
+          const storageCleanup = yield* StorageCleanup.StorageCleanup;
+          return yield* (dryRun ? storageCleanup.preview : storageCleanup.runNow).pipe(
+            Effect.catchTags({ ServerSettingsError: rejected }),
           );
         }),
       );

@@ -42,6 +42,8 @@ import * as ProjectionStore from "./orchestration-v2/ProjectionStore.ts";
 import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
+import * as EventSink from "./orchestration-v2/EventSink.ts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ThreadManagement from "./orchestration-v2/ThreadManagementService.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import { CodexProviderCapabilitiesV2 } from "./orchestration-v2/Adapters/CodexAdapterV2.ts";
@@ -388,6 +390,7 @@ const cleanupFixture = (
       remove: () => Effect.succeed({ removed: [], kept: [] }),
     };
     let events: Stream.Stream<OrchestrationV2DomainEvent> = Stream.empty;
+    const written: OrchestrationV2DomainEvent[] = [];
     const activated = yield* Deferred.make<void>();
     const context = yield* Layer.build(StorageCleanup.layer).pipe(
       Effect.provideService(GitVcsDriver.GitVcsDriver, {
@@ -492,6 +495,19 @@ const cleanupFixture = (
       Effect.provideService(Orchestrator.OrchestratorV2, {
         streamDomainEvents: Stream.suspend(() => events),
       } as unknown as Orchestrator.OrchestratorV2["Service"]),
+      Effect.provideService(EventSink.EventSinkV2, {
+        write: (input: { readonly events: ReadonlyArray<OrchestrationV2DomainEvent> }) =>
+          Effect.sync(() => {
+            written.push(...input.events);
+            return [];
+          }),
+      } as unknown as EventSink.EventSinkV2["Service"]),
+      Effect.provideService(IdAllocator.IdAllocatorV2, {
+        allocate: {
+          event: () => Effect.sync(() => EventId.make(`event:written:${written.length}`)),
+        },
+        derive: IdAllocator.derive,
+      } as unknown as IdAllocator.IdAllocatorV2["Service"]),
       Effect.provideService(
         SqlClient.SqlClient,
         sqlOverride ??
@@ -666,6 +682,20 @@ const cleanupFixture = (
         events = domainEvents;
         return Deferred.succeed(activated, undefined);
       },
+      /** The system notices the service wrote into threads. */
+      notices: () =>
+        written.flatMap((event) =>
+          event.type === "turn-item.updated" && event.payload.type === "system_notice"
+            ? [
+                {
+                  threadId: event.threadId,
+                  id: event.payload.id,
+                  title: event.payload.title,
+                  message: event.payload.message,
+                },
+              ]
+            : [],
+        ),
     };
   });
 const pausedMeasurementFixture = (storageCleanup?: StorageCleanupSettings) =>
@@ -1578,6 +1608,7 @@ describe("subagent worktree ownership", () => {
       const fixture = yield* cleanupFixture({
         ...DEFAULT_SERVER_SETTINGS.storageCleanup,
         worktreeSettledAfterDays: scenario === "immediate" ? 0 : 8,
+        worktreeOnSettle: false,
       });
       const root = shell({
         settledAt:
@@ -1826,6 +1857,7 @@ describe("subagent worktree ownership", () => {
           ...DEFAULT_SERVER_SETTINGS.storageCleanup,
           worktreeSettledAfterDays: scenario === "recent-inactive" ? null : 8,
           worktreeAfterDays: scenario === "recent-inactive" ? 8 : null,
+          worktreeOnSettle: false,
         },
       });
       const root = shell({
@@ -4976,6 +5008,215 @@ describe("managed workspaces", () => {
     ),
   );
 
+  describe("when a thread settles", () => {
+    const settledShell = (workspace: string) =>
+      shell({
+        worktreePath: workspace,
+        status: "completed",
+        latestRunId: RunId.make("run-1"),
+        settledOverride: "settled",
+        settledAt: at(0),
+        updatedAt: at(0),
+      });
+    // Publishes events one at a time, each handled before the next.
+    const eventQueue = Effect.fn("test.eventQueue")(function* (
+      fixture: Effect.Success<ReturnType<typeof cleanupFixture>>,
+    ) {
+      const events = yield* Queue.unbounded<{
+        readonly event: OrchestrationV2DomainEvent;
+        readonly processed: Deferred.Deferred<void>;
+      }>();
+      yield* fixture.activate(
+        Stream.fromQueue(events).pipe(
+          Stream.flatMap(({ event, processed }) =>
+            Stream.succeed(event).pipe(
+              Stream.concat(
+                Stream.fromEffect(Deferred.succeed(processed, undefined)).pipe(Stream.drain),
+              ),
+            ),
+          ),
+        ),
+      );
+      // The startup sweep runs first.
+      yield* fixture.service.reports.pipe(
+        Stream.filter((report) => report !== null),
+        Stream.take(1),
+        Stream.runDrain,
+      );
+      return Effect.fn("test.publish")(function* (event: OrchestrationV2DomainEvent) {
+        const processed = yield* Deferred.make<void>();
+        yield* Queue.offer(events, { event, processed });
+        yield* Deferred.await(processed);
+      });
+    });
+    const settled = {
+      id: EventId.make("event:settled"),
+      type: "thread.settled",
+      threadId: ThreadId.make("thread-1"),
+      occurredAt: at(0),
+      payload: {},
+    } as unknown as OrchestrationV2DomainEvent;
+    // Past the settle grace, then until the check has run.
+    const afterGrace = (fixture: Effect.Success<ReturnType<typeof cleanupFixture>>) =>
+      TestClock.adjust("70 seconds").pipe(
+        Effect.andThen(Effect.yieldNow),
+        Effect.andThen(fixture.service.drain),
+      );
+
+    it.effect("removes the workspace once a remote has its work, and says so in the thread", () =>
+      runCleanupTest(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(NOW_MS);
+          const fixture = yield* cleanupFixture({ ...DEFAULT_SERVER_SETTINGS.storageCleanup });
+          const { workspace, pushFeature, workspaceNames } = yield* jjFixture(fixture);
+          yield* pushFeature;
+          fixture.setThreads([settledShell(workspace)]);
+          const publish = yield* eventQueue(fixture);
+          expect(yield* fixture.fs.exists(workspace)).toBe(true);
+          yield* publish(settled);
+          yield* afterGrace(fixture);
+          expect(yield* fixture.fs.exists(workspace)).toBe(false);
+          expect((yield* workspaceNames).split("\n")).toEqual(["default"]);
+          expect(fixture.notices()).toEqual([
+            {
+              threadId: ThreadId.make("thread-1"),
+              id: IdAllocator.derive.runSignalTurnItem({
+                runId: RunId.make("run-1"),
+                signal: "workspace-cleanup",
+              }),
+              title: "Workspace removed",
+              message: `Removed workspace settled-task. Its changes are on a remote. Continuing the thread brings it back. It was at ${workspace}.`,
+            },
+          ]);
+        }),
+      ),
+    );
+
+    it.effect("keeps a workspace with work no remote has, and says why in the thread", () =>
+      runCleanupTest(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(NOW_MS);
+          const fixture = yield* cleanupFixture({ ...DEFAULT_SERVER_SETTINGS.storageCleanup });
+          const { workspace, pushFeature } = yield* jjFixture(fixture);
+          yield* pushFeature;
+          yield* fixture.fs.writeFileString(`${workspace}/draft.txt`, "draft\n");
+          fixture.setThreads([settledShell(workspace)]);
+          const publish = yield* eventQueue(fixture);
+          yield* publish(settled);
+          yield* afterGrace(fixture);
+          expect(yield* fixture.fs.readFileString(`${workspace}/draft.txt`)).toBe("draft\n");
+          expect(fixture.notices()).toEqual([
+            expect.objectContaining({
+              title: "Workspace kept",
+              message: expect.stringMatching(
+                new RegExp(
+                  `^Kept workspace settled-task\\. Change [a-z]+ is not on a remote bookmark or tag\\. It is at ${workspace}\\.$`,
+                ),
+              ),
+            }),
+          ]);
+        }),
+      ),
+    );
+
+    it.effect("inspects a workspace as jj when its thread names its pushed bookmark", () =>
+      runCleanupTest(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(NOW_MS);
+          const fixture = yield* cleanupFixture({ ...DEFAULT_SERVER_SETTINGS.storageCleanup });
+          const { workspace, pushFeature } = yield* jjFixture(fixture);
+          yield* pushFeature;
+          fixture.setThreads([{ ...settledShell(workspace), branch: "feature" }]);
+          const publish = yield* eventQueue(fixture);
+          yield* publish(settled);
+          yield* afterGrace(fixture);
+          expect(yield* fixture.fs.exists(workspace)).toBe(false);
+          expect(fixture.notices().map((notice) => notice.title)).toEqual(["Workspace removed"]);
+        }),
+      ),
+    );
+
+    it.effect("never touches a checkout made by hand, even with its work on a remote", () =>
+      runCleanupTest(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(NOW_MS);
+          const fixture = yield* cleanupFixture({ ...DEFAULT_SERVER_SETTINGS.storageCleanup });
+          const { jj, repo } = yield* jjFixture(fixture);
+          const byHand = `${repo}-by-hand`;
+          yield* jj(repo, "workspace", "add", "--name", "by-hand", byHand);
+          yield* fixture.fs.writeFileString(`${byHand}/feature.txt`, "feature\n");
+          yield* jj(byHand, "commit", "-m", "feature");
+          yield* jj(byHand, "bookmark", "create", "by-hand", "-r", "@-");
+          yield* jj(byHand, "git", "push", "--bookmark", "by-hand");
+          fixture.setThreads([settledShell(byHand)]);
+          const publish = yield* eventQueue(fixture);
+          yield* publish(settled);
+          yield* afterGrace(fixture);
+          expect(yield* fixture.fs.exists(`${byHand}/feature.txt`)).toBe(true);
+          expect(fixture.notices()).toEqual([]);
+        }),
+      ),
+    );
+
+    it.effect("waits for the thread's provider session to stop", () =>
+      runCleanupTest(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(NOW_MS);
+          const fixture = yield* cleanupFixture({ ...DEFAULT_SERVER_SETTINGS.storageCleanup });
+          const { workspace, pushFeature } = yield* jjFixture(fixture);
+          yield* pushFeature;
+          fixture.setThreads([settledShell(workspace)]);
+          fixture.setOpenSessionCwd(workspace);
+          const publish = yield* eventQueue(fixture);
+          yield* publish(settled);
+          yield* afterGrace(fixture);
+          expect(yield* fixture.fs.exists(workspace)).toBe(true);
+          expect(fixture.notices()).toEqual([]);
+          fixture.setOpenSessionCwd(null);
+          yield* publish({
+            id: EventId.make("event:session:stopped"),
+            type: "provider-session.updated",
+            threadId: ThreadId.make("thread-1"),
+            occurredAt: at(0),
+            payload: { status: "stopped", cwd: workspace },
+          } as unknown as OrchestrationV2DomainEvent);
+          yield* fixture.service.drain;
+          expect(yield* fixture.fs.exists(workspace)).toBe(false);
+          expect(fixture.notices().map((notice) => notice.title)).toEqual(["Workspace removed"]);
+        }),
+      ),
+    );
+
+    it.effect(
+      "leaves threads settled before to cleanup someone runs, after a preview lists them",
+      () =>
+        runCleanupTest(
+          Effect.gen(function* () {
+            yield* TestClock.setTime(NOW_MS);
+            const fixture = yield* cleanupFixture({ ...DEFAULT_SERVER_SETTINGS.storageCleanup });
+            const { workspace, pushFeature } = yield* jjFixture(fixture);
+            yield* pushFeature;
+            fixture.setThreads([settledShell(workspace)]);
+            yield* eventQueue(fixture);
+            // The startup sweep skips a settlement from before the server started.
+            expect(outcomes((yield* fixture.service.latestReport)!)).toEqual([]);
+            yield* TestClock.adjust("70 seconds");
+            const preview = yield* fixture.service.preview;
+            expect(preview.dryRun).toBe(true);
+            expect(outcomes(preview)).toEqual([
+              { path: workspace, outcome: "removed", reason: "Its changes are on a remote" },
+            ]);
+            expect(yield* fixture.fs.exists(workspace)).toBe(true);
+            expect(fixture.notices()).toEqual([]);
+            const report = yield* fixture.service.runNow;
+            expect(outcomes(report)).toEqual(outcomes(preview));
+            expect(yield* fixture.fs.exists(workspace)).toBe(false);
+            expect(fixture.notices().map((notice) => notice.title)).toEqual(["Workspace removed"]);
+          }),
+        ),
+    );
+  });
+
   it("counts pull requests as merged only once none is open and one merged", () => {
     const link = (state: "open" | "closed" | "merged" | null, source = "agent") => ({
       pullRequests: [
@@ -4994,4 +5235,44 @@ describe("managed workspaces", () => {
       storageCleanupPullRequestsMerged([link("merged"), link("open", "stack-dismissed")]),
     ).toBe(true);
   });
+});
+
+describe("settle rule for Git worktrees", () => {
+  it.effect.each([
+    { name: "has nothing beyond the default branch", commit: false, removed: true },
+    { name: "has a commit no remote or merge has", commit: true, removed: false },
+  ])("handles a settled thread's worktree that $name", ({ commit, removed }) =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_MS);
+        const fixture = yield* cleanupFixture({ ...DEFAULT_SERVER_SETTINGS.storageCleanup });
+        if (commit) {
+          yield* fixture.fs.writeFileString(`${fixture.worktree}/feature.txt`, "feature\n");
+          yield* fixture.command(fixture.worktree, ["add", "feature.txt"]);
+          yield* fixture.command(fixture.worktree, ["commit", "-m", "feature"]);
+        }
+        fixture.setThreads([
+          shell({
+            branch: "feature",
+            worktreePath: fixture.worktree,
+            status: "completed",
+            settledOverride: "settled",
+            settledAt: at(-DAY_MS),
+            updatedAt: at(-DAY_MS),
+          }),
+        ]);
+        const report = yield* fixture.service.runNow;
+        expect(
+          report.entries
+            .filter((entry) => entry.threadId !== null)
+            .map(({ outcome, reason }) => ({ outcome, reason })),
+        ).toEqual([
+          removed
+            ? { outcome: "removed", reason: "Work is on the project branch" }
+            : { outcome: "kept", reason: "Has commits beyond the project branch" },
+        ]);
+        expect(yield* fixture.fs.exists(fixture.worktree)).toBe(!removed);
+      }),
+    ),
+  );
 });

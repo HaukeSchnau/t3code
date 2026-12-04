@@ -49,6 +49,7 @@ vi.mock(import("./SettingsScopeContext"), async (original) => ({
             storageCleanup: true,
             storageCleanupRun: true,
             settledWorktreeCleanup: true,
+            worktreeOnSettle: true,
           },
         },
       },
@@ -109,6 +110,7 @@ function setup() {
       worktreeOnMerge: false,
       worktreeOnDelete: false,
       worktreeUnchanged: false,
+      worktreeOnSettle: false,
       browserArtifactsAfterDays: null,
       logsAfterDays: null,
       reclaimDatabaseOnStart: false,
@@ -162,6 +164,49 @@ it("keeps cleanup disabled when settled retention and all other rules are off", 
   expect(button.disabled).toBe(true);
   await act(async () => button.click());
   expect(state.run).not.toHaveBeenCalled();
+});
+
+it("previews cleanup on every machine without running it", async () => {
+  setup();
+  state.settings = {
+    ...state.settings,
+    storageCleanup: { ...state.settings.storageCleanup, worktreeOnSettle: true },
+  };
+  state.targets = state.targets.map((target) => ({ ...target, settings: state.settings }));
+  const report: StorageCleanupReport = {
+    trigger: "manual",
+    dryRun: true,
+    startedAt: "2026-12-04T00:00:00.000Z",
+    finishedAt: "2026-12-04T00:00:01.000Z",
+    entries: [
+      {
+        kind: "worktree",
+        outcome: "removed",
+        reason: "Its changes are on a remote",
+        path: "/ws/landed",
+        projectPath: "/code/app",
+        threadId: null,
+        threadTitle: "Landed",
+        bytes: 1024,
+        files: null,
+      },
+    ],
+    counts: { removed: 1, kept: 0, failed: 0 },
+    omittedCount: 0,
+    bytesFreed: 0,
+  };
+  state.run.mockResolvedValue({ _tag: "Success", value: report });
+  await using screen = await render(panel());
+
+  await userEvent.click(screen.getByRole("button", { name: "Preview", exact: true }));
+  expect(state.run.mock.calls.map(([request]) => request)).toEqual([
+    { environmentId: "env-a", input: { dryRun: true } },
+    { environmentId: "env-b", input: { dryRun: true } },
+  ]);
+  await userEvent.click(screen.getByText("1 would be removed, 0 kept on every machine"));
+  await expect
+    .poll(() => screen.container.textContent)
+    .toContain("Would remove: Its changes are on a remote");
 });
 
 const rule = "Delete old browser artifacts";
