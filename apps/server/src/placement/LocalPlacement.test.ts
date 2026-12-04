@@ -524,3 +524,34 @@ it.effect("copies only new, ignored env files into a clone, never over its track
     }).pipe(Effect.scoped),
   ),
 );
+
+it.effect("refuses a placed launch without room when its decider can try another machine", () =>
+  withPlacement({}, (placement) =>
+    Effect.gen(function* () {
+      // The host's one agent slot is taken.
+      yield* insertRun("thread-busy", 1, "running");
+      const placed = {
+        decidedBy: { environmentId: EnvironmentId.make("srv-2"), label: "srv-2" },
+        environmentId: EnvironmentId.make("env-here"),
+        label: "here",
+        reason: "2 free agent slots",
+        candidates: [],
+        decidedAt: "2026-12-04T12:00:00.000Z",
+        waitingSince: null,
+      };
+      const refused = yield* placement.admit(placed, { bounce: true }).pipe(Effect.flip);
+      assert.deepInclude(refused, {
+        _tag: "PlacementNoRoom",
+        label: "here",
+        note: "at its limit of 1 agents",
+      });
+      // A decider from before bouncing gets the old answer, with the cause as the reason.
+      const waits = yield* placement.admit(placed);
+      assert.equal(waits.placement.reason, "here at its limit of 1 agents");
+      assert.isNotNull(waits.placement.waitingSince);
+      // A launch that waits because no machine had room is never refused.
+      const waiting = { ...placed, waitingSince: "2026-12-04T12:00:00.000Z" };
+      assert.deepEqual((yield* placement.admit(waiting, { bounce: true })).placement, waiting);
+    }),
+  ),
+);

@@ -173,6 +173,28 @@ describe("layoutThreadListV2RowMenuActions", () => {
 });
 
 describe("resolveThreadListV2Status", () => {
+  it("shows a placed thread that waits for a free agent slot as waiting for room", () => {
+    const preparing = presentThreadShell(
+      environmentId,
+      makeRawThreadShell({
+        status: "preparing",
+        activeRunId: RunId.make("run-placed"),
+        latestRunId: RunId.make("run-placed"),
+      }),
+    );
+    const placement = {
+      decidedBy: { environmentId, label: "srv-2" },
+      environmentId,
+      label: "srv-2",
+      reason: "no machine has room; srv-2 at 100% CPU",
+      candidates: [],
+      decidedAt: "2026-12-04T14:42:00.000Z",
+      waitingSince: "2026-12-04T14:42:00.000Z",
+    };
+    expect(resolveThreadListV2Status({ ...preparing, placement })).toBe("room");
+    expect(resolveThreadListV2Status(preparing)).toBe("working");
+  });
+
   it.each(["preparing", "queued", "starting", "running", "waiting"] as const)(
     "qualifies a cached %s runtime while reconnecting",
     (status) => {

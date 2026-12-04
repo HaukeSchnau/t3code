@@ -5,6 +5,9 @@ import {
   ATTACHMENT_UPLOAD_URL_TTL_MS,
   type AttachmentCreateUploadUrlInput,
   AttachmentUploadSigningKeyError,
+  ChatAttachmentId,
+  type ChatFileAttachment,
+  type ChatImageAttachment,
 } from "@t3tools/contracts";
 import { isSvgAttachment } from "@t3tools/shared/image";
 import * as Clock from "effect/Clock";
@@ -64,25 +67,27 @@ function decodeClaims(encodedPayload: string): AttachmentUploadClaims | null {
   }
 }
 
+const sweepPendingUploads = Effect.fn("AttachmentUpload.sweepPending")(function* (
+  attachmentsDir: string,
+  nowMs: number,
+) {
+  const previousSweep = lastPendingSweepByDirectory.get(attachmentsDir);
+  if (previousSweep !== undefined && nowMs - previousSweep < PENDING_ATTACHMENT_SWEEP_INTERVAL_MS) {
+    return;
+  }
+  lastPendingSweepByDirectory.set(attachmentsDir, nowMs);
+  const swept = sweepStalePendingAttachments({ attachmentsDir, nowMs });
+  if (swept.deleted > 0) {
+    yield* Effect.logInfo("Removed expired attachment uploads.", { deleted: swept.deleted });
+  }
+});
+
 export const issueAttachmentUploadUrl = Effect.fn("AttachmentUpload.issueUrl")(function* (
   input: AttachmentCreateUploadUrlInput,
 ) {
   const config = yield* ServerConfig.ServerConfig;
   const nowMs = yield* Clock.currentTimeMillis;
-  const previousSweep = lastPendingSweepByDirectory.get(config.attachmentsDir);
-  if (
-    previousSweep === undefined ||
-    nowMs - previousSweep >= PENDING_ATTACHMENT_SWEEP_INTERVAL_MS
-  ) {
-    lastPendingSweepByDirectory.set(config.attachmentsDir, nowMs);
-    const swept = sweepStalePendingAttachments({
-      attachmentsDir: config.attachmentsDir,
-      nowMs,
-    });
-    if (swept.deleted > 0) {
-      yield* Effect.logInfo("Removed expired attachment uploads.", { deleted: swept.deleted });
-    }
-  }
+  yield* sweepPendingUploads(config.attachmentsDir, nowMs);
 
   const attachmentType = input.type ?? "image";
   const name =
@@ -265,6 +270,44 @@ export const storeAttachmentUpload = Effect.fn("AttachmentUpload.store")(functio
       fileSystem.remove(partPath, { force: true }).pipe(Effect.orElseSucceed(() => undefined)),
     ),
   );
+});
+
+/**
+ * Stores an attachment another environment's placement sent with a launch as a new pending
+ * upload here, as if it came through an upload URL, and names it for the launch.
+ */
+export const storeForwardedAttachment = Effect.fn("AttachmentUpload.storeForwarded")(function* (
+  upload: Pick<
+    ChatImageAttachment | ChatFileAttachment,
+    "type" | "name" | "mimeType" | "sizeBytes"
+  >,
+  body: HttpServerRequest.HttpServerRequest["stream"],
+) {
+  const config = yield* ServerConfig.ServerConfig;
+  const nowMs = yield* Clock.currentTimeMillis;
+  yield* sweepPendingUploads(config.attachmentsDir, nowMs);
+  const name =
+    upload.type === "file" && isSvgAttachment(upload) && !/\.svg$/i.test(upload.name)
+      ? `${upload.name}.svg`
+      : upload.name;
+  const attachmentId = createPendingAttachmentId(
+    upload.type === "file" ? attachmentFileExtension(name) : undefined,
+  );
+  const stored = yield* storeAttachmentUpload(
+    {
+      version: 1,
+      kind: "attachment-upload",
+      type: upload.type,
+      attachmentId,
+      name,
+      mimeType: upload.mimeType,
+      sizeBytes: upload.sizeBytes,
+      expiresAt: nowMs + ATTACHMENT_UPLOAD_URL_TTL_MS,
+    },
+    body,
+  );
+  if (!stored.ok) return { ok: false, status: stored.status, detail: stored.detail } as const;
+  return { ok: true, stored: { id: ChatAttachmentId.make(attachmentId), name } } as const;
 });
 
 export const deletePendingAttachment = Effect.fn("AttachmentUpload.deletePending")(function* (

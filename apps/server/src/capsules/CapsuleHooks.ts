@@ -8,15 +8,16 @@ export interface TurnMove {
 }
 
 /**
- * What message dispatch asks before it starts a turn (patches/capsules.md): whether this host has
- * no room and another one does, so the thread moves there and the message starts its turn there.
+ * What message dispatch asks before it starts a turn (patches/capsules.md): whether the turn would
+ * wait here and another host has room, so the thread moves there and the message starts its turn
+ * there.
  * The defaults never move, so hosts and tests without capsules never notice.
  */
 export const CapsuleHooks = Context.Reference<{
   readonly moveForTurn: (
     thread: Pick<
       OrchestrationV2AppThread,
-      "id" | "projectId" | "worktreePath" | "providerInstanceId" | "move"
+      "id" | "projectId" | "worktreePath" | "providerInstanceId" | "move" | "createdAt"
     >,
   ) => Effect.Effect<TurnMove | undefined>;
   /** Starts the move after the message is held; a failed move releases the message here. */
