@@ -152,8 +152,8 @@ export const FollowUp = Schema.Struct({
 export type FollowUp = typeof FollowUp.Type;
 
 /**
- * Open follow-ups per lane, as the board sorts them: `later` holds the ones moved to a later date,
- * `unsorted` the ones without a lane.
+ * Open follow-ups per lane, without picked-up ones: `later` holds those moved to a later date
+ * (checks stay in `check`), `unsorted` those without a lane.
  */
 export const FollowUpCounts = Schema.Struct({
   you: NonNegativeInt,

@@ -574,8 +574,8 @@ const make = Effect.gen(function* () {
 
   const counts = Effect.gen(function* () {
     const nowText = yield* nowIso;
-    // The board's sections: ideas stay ideas, and anything but a check moved to a later date waits
-    // in `later` until it comes back.
+    // Ideas stay ideas, and anything but a check moved to a later date waits in `later` until it
+    // comes back.
     const rows = yield* sql<{ readonly bucket: keyof FollowUpCounts; readonly count: number }>`
       SELECT CASE
           WHEN lane = 'idea' THEN 'idea'
