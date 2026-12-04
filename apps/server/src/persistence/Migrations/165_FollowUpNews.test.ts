@@ -41,6 +41,7 @@ layer("165_FollowUpNews", (it) => {
         });
         yield* row("fu-e-picked-up", { status: "picked_up" });
         yield* row("fu-f-lane", {});
+        yield* row("fu-g-renamed", {});
         const change = (followUpId: string, at: string, summary: string) =>
           sql`INSERT INTO follow_up_changes ${sql.insert({
             follow_up_id: followUpId,
@@ -54,7 +55,10 @@ layer("165_FollowUpNews", (it) => {
           "open → picked up in thread t-1",
         );
         yield* change("fu-e-picked-up", "2026-11-20T00:00:00.000Z", "changed summary");
-        yield* change("fu-f-lane", "2026-11-09T00:00:00.000Z", "changed lane, summary, next step");
+        yield* change("fu-f-lane", "2026-11-09T00:00:00.000Z", "changed body, lane, summary");
+        // Titles are free text and may hold the same words as a status or lane change.
+        yield* change("fu-g-renamed", "2026-11-21T00:00:00.000Z", 'renamed from "A → B"');
+        yield* change("fu-g-renamed", "2026-11-22T00:00:00.000Z", 'renamed from "changed lane"');
         yield* runMigrations({ toMigrationInclusive: 165 });
 
         const rows = yield* sql<{ readonly news_at: string }>`
@@ -69,6 +73,7 @@ layer("165_FollowUpNews", (it) => {
             "2026-11-07T00:00:00.000Z",
             "2026-11-08T00:00:00.000Z",
             "2026-11-09T00:00:00.000Z",
+            "2026-11-01T00:00:00.000Z",
           ],
         );
       }),
