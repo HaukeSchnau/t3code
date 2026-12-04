@@ -14,7 +14,6 @@ from pathlib import Path
 import shutil
 import signal
 import socket
-import subprocess
 import tempfile
 import time
 
@@ -134,10 +133,7 @@ def serve(runtime, record):
     mount = mount_point(runtime, record)
     clear_dead_mount(runtime, mount)
     mount.mkdir(parents=True, exist_ok=True)
-    # unionfs uses ':' and '=' as branch delimiters and has no escaping for them.
-    if any(char in str(path) for path in (layer, host_home) for char in ":="):
-        raise ValueError("A thread's home paths cannot contain ':' or '='")
-    child = subprocess.Popen(["unionfs", "-f", "-o", OPTIONS, f"{layer}=RW:{host_home}=RO", str(mount)])
+    child = runtime.start_union(OPTIONS, layer, host_home, mount)
     stopping = False
 
     def stop(signum, frame):

@@ -7,7 +7,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import shlex
+import re
 import signal
 import sqlite3
 import subprocess
@@ -61,14 +61,24 @@ def seed_evaluation_cache(root, env):
     return database, snapshot
 
 
-def repair_command(root, env):
-    marker = root / ".devenv/agent-exec-baseline"
-    if env.get("AGENT_EXEC_HOST_ROOT") and env.get("AGENT_EXEC_ROOT"):
-        root = Path(env["AGENT_EXEC_HOST_ROOT"]) / root.relative_to(env["AGENT_EXEC_ROOT"])
-    return (f"agent-exec exec --cwd {shlex.quote(str(root))} --environment baseline -- bash"
-            + "\nIf shell entry itself is blocked, use an editor/file tool to create "
-            + str(marker)
-            + ". Shells will skip project setup until you delete that file.")
+def skip_hint(root):
+    return (f"To skip project setup until you fix it, create {root / '.devenv/agent-exec-baseline'}"
+            + " and delete it afterwards.")
+
+
+def final_error(output, count=6):
+    """Nix's last `error:` paragraph, or the output's last lines, without terminal colours."""
+    lines = [line.strip() for line in re.sub(r"\x1b\[[0-9;]*m", "", output).splitlines() if line.strip()]
+    errors = [index for index, line in enumerate(lines) if line.startswith("error:")]
+    return lines[errors[-1]:][:count] if errors else lines[-count:]
+
+
+def visible_path(path):
+    """Where commands find a tool-cache file: the cache is also mounted at ~/.local/state/agent-environment."""
+    cache = os.environ.get("AGENT_EXEC_TOOL_CACHE")
+    if cache and path.is_relative_to(cache):
+        return Path("~/.local/state/agent-environment") / path.relative_to(cache)
+    return path
 
 
 def wait_interval(start, timeout, phase):
@@ -111,7 +121,7 @@ def tree_cpu_seconds(root):
 
 
 def run_native(command, root, env, timeout, phase):
-    """Keep JSON on stdout private; show setup output only when the step fails or is stopped.
+    """Keep JSON and setup output private; a stopped step's exception carries the output as `setup_output`.
 
     The step stops once its processes have used less than PROGRESS_CPU_SHARE of a CPU
     over the last `timeout` seconds, so an install on a busy host keeps going while a
@@ -126,8 +136,6 @@ def run_native(command, root, env, timeout, phase):
         while True:
             try:
                 stdout, stderr = child.communicate(timeout=min(PROGRESS_INTERVAL, timeout))
-                if child.returncode:
-                    report_setup_output(stderr)
                 return subprocess.CompletedProcess(command, child.returncode, stdout, stderr)
             except subprocess.TimeoutExpired:
                 now = time.monotonic()
@@ -140,7 +148,7 @@ def run_native(command, root, env, timeout, phase):
                 if now - then >= timeout and checks[-1][1] - used < (now - then) * PROGRESS_CPU_SHARE:
                     raise TimeoutError(f"{phase} made no progress for {timeout:g}s")
                 print(f"agent-exec: {phase} ({now - start:.0f}s elapsed)", file=sys.stderr, flush=True)
-    except BaseException:
+    except BaseException as error:
         # The native task runner can have package-manager children holding pipes.
         # Cancel the whole setup group before releasing the workspace entry lock.
         try:
@@ -152,15 +160,8 @@ def run_native(command, root, env, timeout, phase):
         except subprocess.TimeoutExpired:
             os.killpg(child.pid, signal.SIGKILL)
             _, stderr = child.communicate()
-        report_setup_output(stderr)
+        error.setup_output = stderr
         raise
-
-
-def report_setup_output(stderr):
-    """Warm entries stay quiet; a failed or stopped step replays what devenv printed."""
-    if stderr:
-        sys.stderr.write(stderr if stderr.endswith("\n") else stderr + "\n")
-        sys.stderr.flush()
 
 
 def acquire_entry_lock(lock, timeout):
@@ -211,14 +212,14 @@ def evaluate(root, cache, env):
         os.environ["AGENT_EXEC_DEVENV"], "--no-tui", "--no-reload",
     ]
     activation_env = {**env, "AGENT_EXEC_ACTIVATING": str(root)}
+    log = cache / "error"
 
     def native(phase, *arguments):
         result = run_native([*command, *arguments], root, activation_env, timeout, phase)
         if result.returncode:
-            raise ValueError(
-                f"devenv {' '.join(arguments)} failed with status {result.returncode}; "
-                "see the setup output above"
-            )
+            failure = ValueError(f"devenv {' '.join(arguments)} failed with status {result.returncode}")
+            failure.setup_output = result.stderr
+            raise failure
         return json.loads(result.stdout)
 
     cache.mkdir(parents=True, exist_ok=True)
@@ -227,6 +228,11 @@ def evaluate(root, cache, env):
     with (cache / "devenv-entry.lock").open("w") as lock:
         try:
             acquire_entry_lock(lock, timeout)
+        except TimeoutError as error:
+            # The log belongs to the setup that holds the lock.
+            raise ValueError(f"{error}; retry with --setup-timeout SECONDS for a larger budget\n"
+                             + skip_hint(root)) from error
+        try:
             evaluation_cache = seed_evaluation_cache(root, env)
             # `devenv shell` deliberately ignores failed entry tasks in 2.3.1.
             # The public task command provides a strict exit status and exports.
@@ -236,13 +242,19 @@ def evaluate(root, cache, env):
             if evaluation_cache:
                 snapshot_evaluation_cache(*evaluation_cache)
         except (ValueError, TimeoutError, subprocess.TimeoutExpired) as error:
-            message = str(error)
-            if isinstance(error, TimeoutError):
-                message += "; retry with --setup-timeout SECONDS for a larger budget"
-            message += "\nOpen the baseline repair shell without running project setup:\n" + repair_command(root, env)
-            (cache / "error").write_text(message + "\n")
+            # The whole output of a failed evaluation is tens of kilobytes of trace, more than
+            # an agent's tool shows, so the command prints Nix's final error and the log's path.
+            output = getattr(error, "setup_output", "")
+            message = "\n".join([
+                str(error) + ("; retry with --setup-timeout SECONDS for a larger budget"
+                              if isinstance(error, TimeoutError) else ""),
+                *("  " + line for line in final_error(output)),
+                *([f"Full log: {visible_path(log)}"] if output else []),
+                skip_hint(root),
+            ])
+            log.write_text(message + "\n\n" + output)
             raise ValueError(message) from error
-        (cache / "error").unlink(missing_ok=True)
+        log.unlink(missing_ok=True)
     lock_after = lock_file.read_bytes() if lock_file.is_file() else None
     if lock_after != lock_before:
         print("agent-exec: devenv.lock " + ("created" if lock_before is None else "updated")
