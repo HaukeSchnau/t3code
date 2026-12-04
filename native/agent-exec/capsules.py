@@ -157,6 +157,8 @@ def export(runtime, record, out):
         raise ValueError("This thread world isn't registered with worldfs")
     if any(os.path.lexists(out / name) for name in ("residue.json", "world", "layer")):
         raise ValueError(f"{out} already holds a capsule")
+    # Before the stop, so a daemon that can't hold leaves the thread running.
+    hold(world, True)
     found = residue(runtime, record)
     out.mkdir(parents=True, exist_ok=True)
     runtime.write_text(out / "residue.json", json.dumps(found) + "\n")
@@ -166,7 +168,6 @@ def export(runtime, record, out):
     sizes = {}
     # A notes push from T3 runs outside the thread's processes, so the stop misses it.
     with worlds.notes_lock(runtime, root):
-        worlds.call({"method": "hold", "thread": world["thread"], "held": True})
         worlds.call({"method": "export", "thread": world["thread"], "dir": str(out / "world/repos")})
         checkouts, views = worlds.repo_dirs(world)
         sizes["root"] = pack(root, out / "world/root.tar", checkouts | views)
@@ -178,9 +179,29 @@ def export(runtime, record, out):
     return {"residue": found, "bytes": sizes}
 
 
+def hold_world(runtime, record):
+    """Has worldfs hold the thread before T3 stops anything, so a daemon that can't hold refuses
+    while the thread's session and terminals still run."""
+    hold(record["world"], True)
+    return {"root": record["root"], "held": True}
+
+
 def release(runtime, record):
-    worlds.call({"method": "hold", "thread": record["world"]["thread"], "held": False})
+    hold(record["world"], False)
     return {"root": record["root"], "held": False}
+
+
+def hold(world, held):
+    """Has worldfs freeze or release the thread's checkouts. A daemon from before capsules knows no
+    hold, so it never held the thread; it upgrades itself once none of its threads runs."""
+    try:
+        worlds.call({"method": "hold", "thread": world["thread"], "held": held})
+    except worlds.Refused as error:
+        if error.code != "invalid" or str(error) != 'unknown method "hold"':
+            raise
+        if held:
+            raise ValueError("worldfs on this host can't hold a thread yet: it upgrades to a release "
+                             "that can once none of its threads runs") from error
 
 
 def import_world(runtime, root, source, project_id=None):
