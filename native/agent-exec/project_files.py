@@ -7,7 +7,6 @@ from pathlib import Path
 import shutil
 import signal
 import socket
-import subprocess
 import time
 import uuid
 
@@ -67,14 +66,9 @@ def serve(runtime, record):
     upper = runtime.project_state(record) / "files"
     upper.mkdir(exist_ok=True)
     isolate_devenv_directories(source, upper)
-    # unionfs uses ':' and '=' as branch delimiters and has no escaping for them.
-    if any(char in str(path) for path in (source, upper) for char in ":="):
-        raise ValueError("Directory workspace paths cannot contain ':' or '='")
-    child = subprocess.Popen([
-        "unionfs", "-f", "-o",
-        "cow,hide_meta_files,auto_cache,attr_timeout=0,entry_timeout=0,statfs_omit_ro",
-        f"{upper}=RW:{source}=RO", str(root),
-    ])
+    child = runtime.start_union(
+        "cow,hide_meta_files,auto_cache,attr_timeout=0,entry_timeout=0,statfs_omit_ro", upper, source, root,
+    )
 
     stopping = False
 
