@@ -137,6 +137,11 @@ export const FollowUp = Schema.Struct({
   lastActivityAt: since(Schema.NullOr(IsoDateTime), null),
   /** Set when expiry dropped it; a sighting then reopens it. */
   expiredAt: since(Schema.NullOr(IsoDateTime), null),
+  /**
+   * The last change worth telling the user: written, a new status or lane, a new `next` in lane
+   * `you`, a sighting, or its date came. Rewording leaves it alone, unlike `updatedAt`.
+   */
+  newsAt: since(Schema.NullOr(IsoDateTime), null),
   /** Derived: follow-ups that depend on this one. */
   blocks: since(Schema.Array(FollowUpId), []),
   /** Derived: a dependency is still open or picked up. */
@@ -145,6 +150,20 @@ export const FollowUp = Schema.Struct({
   childCounts: since(FollowUpChildCounts, { open: 0, total: 0 }),
 });
 export type FollowUp = typeof FollowUp.Type;
+
+/**
+ * Open follow-ups per lane, without picked-up ones: `later` holds those moved to a later date
+ * (checks stay in `check`), `unsorted` those without a lane.
+ */
+export const FollowUpCounts = Schema.Struct({
+  you: NonNegativeInt,
+  ready: NonNegativeInt,
+  check: NonNegativeInt,
+  idea: NonNegativeInt,
+  unsorted: NonNegativeInt,
+  later: NonNegativeInt,
+});
+export type FollowUpCounts = typeof FollowUpCounts.Type;
 
 export const FollowUpTypeField = Schema.Struct({
   name: TrimmedNonEmptyString,

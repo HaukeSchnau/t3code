@@ -82,6 +82,7 @@ describe("createLinkedFollowUpAtomFamily", () => {
     sightings: [],
     lastActivityAt: null,
     expiredAt: null,
+    newsAt: null,
     blocks: [],
     blocked: false,
     childCounts: { open: 0, total: 0 },
