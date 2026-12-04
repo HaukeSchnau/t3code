@@ -19,8 +19,8 @@ export class ForgeRawFileError extends Schema.TaggedError<ForgeRawFileError>()(
   }
 }
 
-const decodeTeaLogins = Schema.decodeOption(
-  Schema.fromJsonString(Schema.Array(Schema.Struct({ name: Schema.String, url: Schema.String }))),
+const decodeGtAccounts = Schema.decodeOption(
+  Schema.fromJsonString(Schema.Array(Schema.Struct({ host: Schema.String }))),
 );
 
 /** Reads one file at a commit through the forge CLI this host is already signed in to. */
@@ -51,18 +51,25 @@ const make = Effect.gen(function* () {
     const result = yield* runner
       .run({ command, args, maxOutputBytes: MAX_FILE_BYTES, timeout: "60 seconds" })
       .pipe(Effect.mapError((cause) => new ForgeRawFileError({ host, command, cause })));
-    if (result.code !== 0) return yield* new ForgeRawFileError({ host, command });
+    if (result.code !== 0) {
+      // gt exits non-zero on an HTTP error; --include wrote the status line to stderr.
+      const status = Number(/^HTTP\/\S+ (\d{3})/m.exec(result.stderr)?.[1]);
+      return yield* new ForgeRawFileError({
+        host,
+        command,
+        ...(status ? { httpStatus: status } : {}),
+      });
+    }
     return result;
   });
 
-  const teaLogin = Effect.fn("ForgeRawFile.teaLogin")(function* (host: string) {
-    const result = yield* run(host, "tea", ["logins", "list", "--output", "json"]).pipe(
-      Effect.option,
-    );
+  /** The instance URL of a gt login on `host`, when gt has one. */
+  const gtInstance = Effect.fn("ForgeRawFile.gtInstance")(function* (host: string) {
+    const result = yield* run(host, "gt", ["auth", "status", "--json", "host"]).pipe(Effect.option);
     if (result._tag === "None") return undefined;
-    const logins = decodeTeaLogins(result.value.stdout);
-    if (logins._tag === "None") return undefined;
-    return logins.value.find((login) => URL.parse(login.url)?.host === host);
+    const accounts = decodeGtAccounts(result.value.stdout);
+    if (accounts._tag === "None") return undefined;
+    return accounts.value.find((account) => URL.parse(account.host)?.host === host)?.host;
   });
 
   const read: ForgeRawFile["Service"]["read"] = Effect.fn("ForgeRawFile.read")(function* (input) {
@@ -78,24 +85,16 @@ const make = Effect.gen(function* () {
       ]);
       return result.stdout;
     }
-    const login = yield* teaLogin(host);
-    if (login !== undefined) {
-      const base = login.url.replace(/\/+$/, "");
-      const result = yield* run(host, "tea", [
+    const instance = yield* gtInstance(host);
+    if (instance !== undefined) {
+      const base = instance.replace(/\/+$/, "");
+      const result = yield* run(host, "gt", [
         "api",
         "--include",
-        "--login",
-        login.name,
+        "--host",
+        base,
         `${base}/api/v1/repos/${project}/raw/${encodePath(input.path)}?ref=${encodeURIComponent(input.ref)}`,
       ]);
-      // tea exits zero on HTTP errors; --include writes the status line to stderr.
-      const status = Number(/^HTTP\/\S+ (\d{3})/m.exec(result.stderr)?.[1]);
-      if (!status || status >= 400)
-        return yield* new ForgeRawFileError({
-          host,
-          command: "tea",
-          ...(status ? { httpStatus: status } : {}),
-        });
       return result.stdout;
     }
     const result = yield* run(host, "glab", [
