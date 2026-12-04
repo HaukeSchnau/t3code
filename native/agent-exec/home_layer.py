@@ -7,6 +7,7 @@ each launch's mount namespace would need its own overlay over one shared upper.
 """
 
 import contextlib
+import errno
 import json
 import os
 from pathlib import Path
@@ -112,6 +113,16 @@ def merge_into(source, target):
         source.rmdir()
 
 
+def clear_dead_mount(runtime, mount):
+    """A union killed without unmounting, as by the OOM killer, leaves its FUSE mount behind, and
+    every later access to it fails with ENOTCONN until it is unmounted."""
+    try:
+        os.lstat(mount)
+    except OSError as error:
+        if error.errno == errno.ENOTCONN:
+            runtime.run(["fusermount3", "-u", "-z", str(mount)], timeout=15)
+
+
 def serve(runtime, record):
     """Mounts the thread's home union and supervises its FUSE process; unmounts on shutdown."""
     host_home = Path(record["home"])
@@ -121,6 +132,7 @@ def serve(runtime, record):
         hide(layer, relative)
     migrate_legacy_codex(runtime, record, layer)
     mount = mount_point(runtime, record)
+    clear_dead_mount(runtime, mount)
     mount.mkdir(parents=True, exist_ok=True)
     # unionfs uses ':' and '=' as branch delimiters and has no escaping for them.
     if any(char in str(path) for path in (layer, host_home) for char in ":="):
