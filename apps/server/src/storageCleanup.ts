@@ -1553,7 +1553,20 @@ const make = Effect.gen(function* () {
       ...deletedThreads.filter((_thread, index) => !groups.has(deletedKeys[index]!)),
     ];
     for (const thread of candidates) {
-      const settings = resolveWorktreeCleanup(serverSettings, thread.projectId);
+      const configured = resolveWorktreeCleanup(serverSettings, thread.projectId);
+      // A check right after a settlement removes only under the settle rule's own guarantees; the
+      // retention rules wait for the next sweep.
+      const settings: WorktreeCleanupRules =
+        pass.onlySettled === true
+          ? {
+              ...configured,
+              worktreeAfterDays: null,
+              worktreeSettledAfterDays: null,
+              worktreeOnMerge: false,
+              worktreeOnDelete: false,
+              worktreeUnchanged: false,
+            }
+          : configured;
       if (!worktreeCleanupEnabled(settings)) continue;
       const worktreePath = path.resolve(thread.worktreePath!);
       const worktreeKey = yield* canonical(worktreePath);
@@ -1782,6 +1795,7 @@ const make = Effect.gen(function* () {
                 previous === undefined ||
                 shell.branch !== thread.branch ||
                 !Equal.equals(shell.settledAt, previous.settledAt) ||
+                !Equal.equals(shell.archivedAt, previous.archivedAt) ||
                 (shell.settledAt !== null && !Equal.equals(shell.updatedAt, previous.updatedAt)) ||
                 !storageCleanupThreadIdle(shell, now, serverSettings) ||
                 latestKeys[index] !== worktreeKey ||
@@ -1835,9 +1849,10 @@ const make = Effect.gen(function* () {
           return (
             currentSettings.autoResumeLimitedThreads !== serverSettings.autoResumeLimitedThreads ||
             currentSettings.snoozeLimitedThreads !== serverSettings.snoozeLimitedThreads ||
-            Object.keys(settings).some(
+            Object.keys(configured).some(
               (key) =>
-                current[key as keyof typeof settings] !== settings[key as keyof typeof settings],
+                current[key as keyof typeof configured] !==
+                configured[key as keyof typeof configured],
             )
           );
         });
@@ -2501,7 +2516,7 @@ const make = Effect.gen(function* () {
       [...pendingSettlements].flatMap(([threadId, readyAt]) => (readyAt <= now ? [threadId] : [])),
     );
 
-  // The last notice per thread, so a recheck that decides the same writes nothing.
+  // The last notice written per thread, so a recheck that decides the same writes nothing.
   const notedSettlements = new Map<ThreadId, string>();
   const noteSettleOutcome = Effect.fn("StorageCleanup.noteSettleOutcome")(
     function* (outcome: SettleOutcome) {
@@ -2536,8 +2551,8 @@ const make = Effect.gen(function* () {
                 message: `Could not remove workspace ${name}. ${entry.reason}. It is at ${at}.`,
                 level: "warning" as const,
               };
-      if (notedSettlements.get(threadId) === notice.message) return;
-      notedSettlements.set(threadId, notice.message);
+      const noted = `${runId}\n${notice.message}`;
+      if (notedSettlements.get(threadId) === noted) return;
       yield* eventSink.write({
         events: [
           {
@@ -2568,6 +2583,7 @@ const make = Effect.gen(function* () {
           },
         ],
       });
+      notedSettlements.set(threadId, noted);
     },
     (effect, outcome) =>
       effect.pipe(
@@ -2857,8 +2873,10 @@ const make = Effect.gen(function* () {
           }),
           Effect.asVoid,
         );
-      if (event.type === "thread.unsettled" || event.type === "thread.deleted")
+      if (event.type === "thread.unsettled" || event.type === "thread.deleted") {
         pendingSettlements.delete(event.threadId);
+        notedSettlements.delete(event.threadId);
+      }
       // A live provider session keeps a settled thread's workspace until it stops.
       return pendingSettlements.size > 0 &&
         event.type === "provider-session.updated" &&
