@@ -6776,7 +6776,6 @@
   "a9d175e987c826db": "Pull Request mit Thread verknüpfen",
   "521642b9445bb6f1": "Verknüpfte Elemente anzeigen",
   "ee6c5844f9bfa854": "Mit Gast teilen",
-  "73b1134b02efda15": "Auf einem anderen Rechner fortsetzen…",
   "2d3d7b18b952105e": "Agentensitzung neu starten",
   "9f8126ae246984b2": "Die Agentensitzung wird neu gestartet",
   "d9bbb9ad8b910a4f": "Deine nächste Nachricht startet den Agenten neu. Diese Unterhaltung bleibt erhalten.",
@@ -8825,6 +8824,7 @@
   "3c857a9759c68dc6": "Wird neu erzeugt…",
   "a63790d180d14271": "Titel neu erzeugen",
   "9d28d58651b90271": "Als ungelesen markieren",
+  "73b1134b02efda15": "Auf einem anderen Rechner fortsetzen…",
   "c3f232dde5df8094": "Alle Projekte anzeigen",
   "67e4f470a455ad23": ["Nach ", ["project"], " filtern"],
   "be9c6f9e4e9bd781": "In Projekt umwandeln",
@@ -10757,8 +10757,10 @@
   "8dc01c69f37e07bb": "Branch wiederherstellen",
   "b2ca78e944d7f42b": "Automatisierung konnte nicht aktualisiert werden",
   "31e1de387cb2bfdf": "Automatisierung konnte nicht ausgeführt werden",
-  "78807d2cfb173b59": "Automatisierungen",
+  "aa667d176a876e3e": "Was diesen Thread weckt",
   "3077560fdab78024": "Geplante Aufgaben verwalten",
+  "4ed29971f15b9b69": "Weckt den Agenten bei einer Neuigkeit oder zur Frist",
+  "c5b275a11e22c8d0": "Weckt den Agenten, wenn es fertig ist",
   "381a989d1c911bf6": [["title"], " bearbeiten"],
   "c45431083208136c": [["title"], " jetzt ausführen"],
   "f5c63577e3b049cb": [["title"], " pausieren"],
@@ -10772,8 +10774,17 @@
   ],
   "768f1e16f55ea307": "pausiert",
   "ac242b57dbfa5259": "Geplante Aufgaben verwalten",
+  "a90dfbab875b15ae": "T3-Nachfrage",
+  "6ac8469f644343c4": [
+    "Bleibt der Thread still, ",
+    {
+      "t": "ScheduledRelativeLabel",
+      "i": 1
+    }
+  ],
   "d93c0db04f4c8e46": "Automatisierung bearbeiten",
   "3fe420ed9b5bdb75": "Jetzt ausführen",
+  "c87cedfabf238748": "Nichts weckt diesen Thread. Er ruht, bis du darin schreibst.",
   "8fb82cd39825c13e": [
     "Automatisierungen konnten nicht geladen werden: ",
     {
