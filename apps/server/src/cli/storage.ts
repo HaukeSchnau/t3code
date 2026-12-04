@@ -10,9 +10,11 @@ import * as Option from "effect/Option";
 import * as References from "effect/References";
 import * as Schema from "effect/Schema";
 import { Command, Flag, GlobalFlag } from "effect/cli";
+import { FetchHttpClient } from "effect/http";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../config.ts";
+import { untimedFetchInit } from "../outboundHttp.ts";
 import { readLiveServerRuntimeState } from "../serverRuntimeState.ts";
 import { authLocationFlags, resolveCliAuthConfig } from "./config.ts";
 import { serverClient } from "./runningServer.ts";
@@ -82,7 +84,9 @@ const cleanupCommand = Command.make("cleanup", {
           flags.dryRun ? AuthOrchestrationReadScope : AuthSettingsWriteScope,
         ]).pipe(
           Effect.flatMap((client) =>
-            client.server.storageCleanup({ headers: {}, payload: { dryRun: flags.dryRun } }),
+            client.server
+              .storageCleanup({ headers: {}, payload: { dryRun: flags.dryRun } })
+              .pipe(Effect.provideService(FetchHttpClient.RequestInit, untimedFetchInit())),
           ),
           Effect.scoped,
           Effect.mapError(
