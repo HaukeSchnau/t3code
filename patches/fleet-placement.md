@@ -35,6 +35,11 @@ the project, and never waits for room.
   already waiting count against every bound, so a burst spreads. A machine at PSI 20 or a macOS
   level above normal gets no work, and pressure below that scales its score down linearly. The
   1.4 GiB and 20 come from the srv-2 incident above.
+- CPU counts what agents compete with: where the host reports the agents slice's CPU PSI
+  (`agents.cpuPressure`), agents that wait for a CPU 20% of the time fill the host and less scales
+  its score, and the load average no longer counts. On 4 Dec Calder CI held srv-2's load at 28.7
+  on 12 CPUs, so the load average kept a thread waiting from 14:42, while its agents waited for a
+  CPU 2.5% of the time. Hosts that don't report it are measured by the load average as before.
 - Each server stores `placementWeight` in its settings: null until set, 0 for Manual only, and
   25, 50 or 100 to take balanced work. The web settings section writes it per machine. The web
   client migrates a browser whose upstream switch was on once per machine, with
@@ -58,8 +63,14 @@ the project, and never waits for room.
   project of the same `repositoryIdentity.canonicalKey` or one that may clone it (cold hosts,
   below), and scratch goes anywhere. Peers are asked
   for their matching project with the report request (`match`), cached for a minute. A thread with
-  attachments, composer context, an existing worktree or a local base commit stays here, and its
-  placement says why. A peer whose link here only reads, or allows less than the runtime
+  composer context that refers to this machine (a terminal, the preview; not the image and file
+  records that name its attachments), an existing worktree or a local base commit stays here, and
+  its placement says why. Attachments go along: the decider streams each pending upload to the
+  chosen machine (`POST /mcp/placement/attachment`, from a linked machine only, stored there as a
+  new pending upload; the URL names only type, name, MIME type and size), and the launch carries
+  them, with their screenshot provenance and the context records that name them, beside the
+  `t3_thread_launch` arguments, whose schema an agent reads and which has neither. On 1 to 4 Dec five of six threads that waited for room did so only because an attachment
+  kept them on the machine that received the upload, for up to 1 h 43 min. A peer whose link here only reads, or allows less than the runtime
   mode a launch asks for, is passed over: it would refuse the launch. Launches this environment sent count against their machine for 20 seconds.
   A retried launch reuses its first decision for 30 minutes. That decision lives in memory, so a
   retry after a restart can pick another machine and start the thread twice.
@@ -96,12 +107,26 @@ the project, and never waits for room.
     a failed clone.
   - Placement requests never follow redirects. A remote's query or fragment is dropped, as the
     repository identity drops it, so the host clones the remote without it.
-- **Waiting (decision 1).** When no machine has room, the thread goes to the machine it prefers by
-  weight and warmth, behind the fewest waiting threads, with `placement.waitingSince` set.
+- **Waiting.** When no machine has room, the thread goes to the machine it prefers by weight and
+  warmth, behind the fewest waiting threads, with `placement.waitingSince` set.
   `ThreadLaunchService` holds that run's workspace preparation on `LocalPlacement.awaitRoom` until
   the machine has a free slot (checked every 3 seconds, oldest first) or someone calls
   `placement.startNow`. Either ends the wait with `thread.metadata.update { placementWaitEnded }`.
   Stopping the run (the composer's stop, or archiving) cancels the wait.
+- **Bouncing.** The chosen machine admits a placed launch as it creates the thread
+  (`LocalPlacement.admit`). Without room it refuses (`PlacementNoRoom`, carried in
+  `ThreadLaunchError` as `admit-placement` and over the link as the `placement_full` failure),
+  and the decider decides again with that machine counted as full and its reason as its note
+  (`Placement.placeAndLaunch`). So a thread waits only once no machine has room, on the best one,
+  and its reason names the real cause. This replaced #190's decision 1 on 4 Dec: srv-2 had picked
+  srv-1, which had two slots in srv-2's view and none on arrival, and the thread waited there. A
+  launch that already waits is never refused, nor is the retry of one a machine accepted. Both
+  sides run attempts of one launch in turn, or a slot that freed between two checks could start
+  the thread on two machines. The decider sends a later attempt where the earlier one went; the
+  machine makes a retry wait for an attempt still starting there (its decider lost the answer),
+  then replays it by its receipt.
+  A decider from before bouncing sends no `bounce`, and its launch waits where it arrived, with the
+  cause as its reason.
 - **Waking.** A machine that suspends when idle (tower) does not answer its load report, so
   placement passed it over. `T3CODE_PLACEMENT_WAKE`, host configuration rather than a setting a
   client could write, maps a linked environment id to the argv that wakes it; fleet sets
@@ -151,7 +176,11 @@ the project, and never waits for room.
   link's credential and stamps the decision through `PlacementStamp`, so no tool argument can
   claim a placement, and a stamped launch is never placed again.
 - **Thread record.** `thread.placement` (`ThreadPlacement` in `packages/contracts/src/placement.ts`)
-  stores who decided, where, why, every candidate's score and note, and the wait.
+  stores who decided, where, why, every candidate's score and note, and the wait. Only a thread
+  placement placed has one: subagent, delegated-task and forked threads start beside their parent
+  without one (`makeSubagentChildThread`, `ThreadForkService`), as they do without its `move`.
+  Before 4 Dec they copied the parent's, and 89 threads on tower showed "srv-1 at 75 to 81% memory
+  pressure" from one morning's decisions.
 
 ### Clients
 
@@ -168,8 +197,10 @@ the project, and never waits for room.
   memory); a replay after a restart can start the thread a second time. A follow-up queued during
   the launch goes to the thread wherever it started (`placedDraftThreadRef`). The header's `ThreadPlacementChip` shows where and why with
   every candidate; `placementWaitBannerItem` shows the wait with Start anyway and Cancel (the
-  run's stop). Settings → Load balancing edits each machine's weight and agent limit.
-- Mobile shows the reason in the thread header and the wait in `PlacementWaitCard`. A new task's
+  run's stop), and the sidebar row reads "Waiting for room" instead of "Setting up".
+  Settings → Load balancing edits each machine's weight and agent limit.
+- Mobile shows the reason in the thread header, the wait in `PlacementWaitCard` and "Waiting for
+  room" on the thread's row. A new task's
   machine picker offers Auto by the web composer's rules (`new-task-placement.ts`): on until the
   user picks a machine or a branch, labelled from `placement.preview`. The outbox launches it with
   `placement: "auto"` (`QueuedThreadCreation.placement`), and its resend after a lost reply reuses
@@ -209,9 +240,10 @@ service when upstream places new threads across connected environments on the se
 
 ## Verification
 
-`Placement.test.ts`, `HostPressure.test.ts`, shared `placement.test.ts`, the load balancing cases
-in client-runtime `projectGrouping.test.ts`, the placement case in shared `serverSettings.test.ts`,
-the waiting case in `ThreadLaunchService.test.ts`, the drain cases in `LocalPlacement.test.ts`, the
+`Placement.test.ts` (bouncing, the wait when nothing has room, attachments sent along),
+`HostPressure.test.ts`, shared `placement.test.ts`, the load balancing cases in client-runtime
+`projectGrouping.test.ts`, the placement case in shared `serverSettings.test.ts`, the waiting case in
+`ThreadLaunchService.test.ts`, the drain and admission cases in `LocalPlacement.test.ts`, the
 `idle --drain` case in `cli/settings.test.ts`, mobile `new-task-placement.test.ts`, and the Auto
 task cases in mobile `threadOutboxDelivery.permissions.test.ts` and `threadOutboxDelivery.test.ts`.
 Delegated tasks: "where a delegated task runs" in `OrchestratorMcpService.test.ts`, the worktree

@@ -1163,6 +1163,8 @@ def main():
     capsule_export = sub.add_parser("capsule-export", help="Stop a thread world and pack it into a capsule, to move or shelve it")
     capsule_export.add_argument("root")
     capsule_export.add_argument("--out", required=True, help="The capsule directory")
+    capsule_hold = sub.add_parser("capsule-hold", help="Have worldfs hold a thread world before T3 stops it for a capsule")
+    capsule_hold.add_argument("root")
     capsule_release = sub.add_parser("capsule-release", help="Let a thread world whose capsule went nowhere run here again")
     capsule_release.add_argument("root")
     capsule_import = sub.add_parser("capsule-import", help="Unpack a capsule into a thread world at the root it left")
@@ -1265,6 +1267,8 @@ def main():
         print(json.dumps(worlds.push_notes(runtime, world_record(args.root))))
     elif args.operation == "capsule-export":
         print(json.dumps(capsules.export(runtime, world_record(args.root), args.out)))
+    elif args.operation == "capsule-hold":
+        print(json.dumps(capsules.hold_world(runtime, world_record(args.root))))
     elif args.operation == "capsule-release":
         print(json.dumps(capsules.release(runtime, world_record(args.root))))
     elif args.operation == "capsule-import":

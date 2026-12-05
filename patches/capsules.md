@@ -54,8 +54,13 @@ with a card the user accepts, while capsules let an agent move its own world thr
   so an agent's request card or a client without the split can't send one down the git path
   (`ThreadHandoff.ts`, `IN_A_WORLD`). Agents move world threads with `t3_thread_move` (after the
   caller's turn, with an optional continuation that starts the next turn there), and placement moves
-  one at turn start when this host has no room and another has (`CapsuleHooks.ts`). A thread that
-  arrived in the last ten minutes doesn't move again.
+  one at turn start when the turn would otherwise wait here and another host has room
+  (`CapsuleHooks.ts`, `turnMove.ts`; #190, 4 Dec): its provider session is gone and this host has
+  no room for a new agent, or the host is past its memory-pressure limit or draining for a release.
+  A turn in a live session costs the host nothing more, so it stays. A thread in its first ten
+  minutes never moves by itself: on 4 Dec one moved two minutes after its first turn and lost the
+  `node_modules` it had installed. One that arrived or failed to move in the last ten minutes
+  stays too (`moveSettling`).
 - **Shelving** reuses the same export with the capsule kept under `~/.t3/capsules/shelved/<key>`;
   `ThreadWorlds.ensure` unpacks it before the next turn's provider starts. Shelving holds the
   workspace lease turn startup takes, and once the shelf is recorded it wins over whatever a failed
@@ -64,7 +69,11 @@ with a card the user accepts, while capsules let an agent move its own world thr
   dies on a blobless mirror, and runs one `jj git import` that abandons nothing after an import, so
   jj doesn't drop the base of the thread's work when the target's branches differ. **agent-exec**
   (`native/agent-exec/capsules.py`) records the residue, stops the thread and packs and restores the
-  layer and the world repo clone.
+  layer and the world repo clone. T3 has it ask worldfs to hold the thread (`capsule-hold`) before
+  the session and terminals stop: a daemon that runs on from before capsules knows no `hold` and
+  upgrades itself only once none of its threads runs (`native/worldfs/upgrade.go`), so on a busy
+  host the move is refused with the thread still running, and the abort's release has nothing to
+  lift.
 - **Clients** follow a moved thread to its new host, leave moved threads out of lists, and show the
   move's state on the thread (`packages/client-runtime/src/state/threadMoves.ts`, web
   `ThreadMoveDialog.tsx` and `ThreadMoveChip.tsx`, mobile `ThreadMoveSheet.tsx` and

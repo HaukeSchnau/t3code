@@ -141,6 +141,11 @@ export interface ThreadLaunchInput {
   /** Where placement put the thread; one that waits for room starts once there is some. */
   readonly placement?: ThreadPlacement;
   /**
+   * Placement tries its next machine when this one has no room: the launch fails with
+   * `PlacementNoRoom` instead of waiting here.
+   */
+  readonly placementBounces?: boolean;
+  /**
    * Completed when the launch's background workspace preparation ends: fails with its error or
    * its cancellation, and succeeds at once when nothing is left to prepare.
    */
@@ -197,6 +202,8 @@ export class ThreadLaunchError extends Schema.TaggedError<ThreadLaunchError>()(
       "dispatch-message",
       "release-run",
       "fail-run",
+      // This machine has no room for a placed launch; its cause is the `PlacementNoRoom`.
+      "admit-placement",
     ]),
     commandId: CommandId,
     projectId: ProjectId,
@@ -2023,9 +2030,14 @@ const make = Effect.gen(function* () {
     });
   });
 
+  // Placed launches being admitted or created here, by command, done once their attempt ends.
+  const placedLaunches = new Map<CommandId, Deferred.Deferred<void>>();
+
   /**
    * A placed launch takes its slot as it is created here, so two deciders that saw the same last
-   * slot do not both start; one without a first message has no run to hold, so never waits.
+   * slot do not both start. A retry of an accepted launch replays it, so it is never refused for
+   * room. Attempts of one launch take turns: a decider that lost the answer to one retries while
+   * it may still be starting here, and the retry must find its receipt, not bounce elsewhere.
    */
   const launch: ThreadLaunchService["Service"]["launch"] = Effect.fn("ThreadLaunchService.launch")(
     function* (request) {
@@ -2037,9 +2049,30 @@ const make = Effect.gen(function* () {
           placement: { ...placement, waitingSince: null },
         });
       }
-      const admitted = yield* localPlacement.value.admit(placement);
-      return yield* launchAdmitted({ ...request, placement: admitted.placement }).pipe(
-        Effect.ensuring(admitted.release),
+      for (;;) {
+        const earlier = placedLaunches.get(request.commandId);
+        if (earlier === undefined) break;
+        yield* Deferred.await(earlier);
+      }
+      const done = Deferred.makeUnsafe<void>();
+      placedLaunches.set(request.commandId, done);
+      return yield* Effect.gen(function* () {
+        const bounce =
+          request.placementBounces === true &&
+          Option.isNone(yield* readReceipt(request, request.commandId));
+        const admitted = yield* localPlacement.value
+          .admit(placement, { bounce })
+          .pipe(Effect.mapError(mapError(request, "admit-placement")));
+        return yield* launchAdmitted({ ...request, placement: admitted.placement }).pipe(
+          Effect.ensuring(admitted.release),
+        );
+      }).pipe(
+        Effect.ensuring(
+          Effect.suspend(() => {
+            placedLaunches.delete(request.commandId);
+            return Deferred.succeed(done, undefined);
+          }),
+        ),
       );
     },
     // The message commits a preparing run that only this call schedules, so a

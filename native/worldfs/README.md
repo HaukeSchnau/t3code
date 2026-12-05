@@ -79,6 +79,7 @@ caller inside a thread (any mount namespace but the daemon's) may only use `chec
 | `import`   | `thread`, `dir`                                                                                                                                          | `repos`. Recreates an export's repos in a registered thread that holds none of them. Codes: `unknown-repo`, `branch-clash`, `missing-objects`, `invalid`.                                  |
 | `sync`     | `thread`                                                                                                                                                 | Applies checkouts and catalog moves to every live namespace of the thread. A launch calls it from its new namespace before it starts the command, so nothing that raced `binds` is missed. |
 | `stats`    |                                                                                                                                                          | `revision`, a pending `upgrade` (`revision`, `since`, `waitingFor`), repos, threads, RSS, OS threads, fds.                                                                                 |
+| `upgrade`  | `idle` (threads T3 vouches run nothing)                                                                                                                  | The pending `upgrade` as it stood. A pending upgrade no longer waits on those threads' live namespaces and starts right after the answer (see Upgrades). Host only.                        |
 
 A repo lands at `<path>/<dir><rest>` for the longest matching `layout` prefix, else at
 `<path>/<forge path>`.
@@ -136,6 +137,14 @@ The daemon waits until no thread has a live mount namespace and none called `reg
 in the last minute. A restart detaches every live namespace's views until the new daemon rebinds
 them, and a file a process holds open in a view stays dead. A thread without a live namespace has
 nothing to lose: its next launch gets its binds from the new daemon.
+
+A process left running in a thread keeps its namespace live for as long as it runs: a dev server
+held tower's daemon on the old build for more than a day in December, and the T3 release that
+called it used a method the old build lacked. So T3 vouches, with `upgrade`, for the threads the
+upgrade waits on whose world runs no turn, background work, provider session or open terminal; T3
+asks again every minute while an upgrade waits. A vouch counts only for the attempt that request
+starts, and not for a thread launched since. Its remaining processes, such as that dev server in a
+checkout, keep running across the restart.
 
 Then it stops accepting connections, waits for the requests and jj inits in flight, and executes
 the command in its own process, passing the control socket's listener in `WORLDFS_LISTEN_FD`.

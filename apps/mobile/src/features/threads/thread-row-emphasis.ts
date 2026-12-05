@@ -4,5 +4,8 @@ export function shouldRecedeThreadRow(input: {
   readonly status: ThreadListV2Status;
   readonly selected: boolean;
 }): boolean {
-  return !input.selected && (input.status === "working" || input.status === "waiting");
+  return (
+    !input.selected &&
+    (input.status === "working" || input.status === "waiting" || input.status === "room")
+  );
 }

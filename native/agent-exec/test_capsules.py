@@ -234,6 +234,30 @@ class CapsuleTests(WorldTestCase):
         self.assertFalse((root / "Repos/x/a").exists())
         self.assertFalse((root / "Repos/x/b").exists())
 
+    def test_a_worldfs_that_cannot_hold_yet_refuses_before_the_thread_stops(self):
+        record = self.create()
+        root = Path(record["root"])
+        # A daemon from before capsules: it upgrades itself only once none of its threads runs.
+        self.daemon.refusals["hold"] = ("invalid", 'unknown method "hold"')
+        # T3 asks first, before it stops the thread's provider session and terminals.
+        with patch.object(sys, "argv", ["agent-exec", "capsule-hold", str(root)]), \
+                self.assertRaisesRegex(ValueError, "worldfs on this host can't hold a thread yet"):
+            runtime.main()
+        capsule = self.base / "capsule"
+        with self.assertRaisesRegex(ValueError, "worldfs on this host can't hold a thread yet"):
+            capsules.export(runtime, record, capsule)
+        self.assertEqual(self.stopped, [])
+        self.assertFalse(capsule.exists())
+        # It never held the thread, so the abort's release has nothing to lift.
+        self.assertEqual(self.agent_exec("capsule-release", str(root)), {"root": str(root), "held": False})
+        # Any other refusal is a real one.
+        self.daemon.refusals["hold"] = ("invalid", 'unknown method "hold" (from a newer client)')
+        with self.assertRaises(worlds.Refused):
+            self.agent_exec("capsule-release", str(root))
+        del self.daemon.refusals["hold"]
+        self.assertEqual(self.agent_exec("capsule-hold", str(root)), {"root": str(root), "held": True})
+        self.assertEqual(self.daemon.requests[-1], {"method": "hold", "thread": "t3-a", "held": True})
+
     def test_a_failed_import_undoes_all_of_it(self):
         record = self.create()
         root, state = Path(record["root"]), runtime.project_state(record)
