@@ -887,6 +887,7 @@ export const OrchestratorMcpScheduledTask = Schema.Struct({
   placement: Schema.optional(ScheduledTaskPlacement),
   schedule: ScheduledTaskSchedule,
   nextRunAt: Schema.NullOr(IsoDateTime),
+  lastRunAt: Schema.optional(IsoDateTime),
   lastRunStatus: ScheduledTaskRunStatus,
   lastRunError: Schema.optional(Schema.String),
   consecutiveFailures: Schema.optional(Schema.Int).annotate({

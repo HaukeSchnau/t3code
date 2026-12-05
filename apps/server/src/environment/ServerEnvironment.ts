@@ -2,9 +2,11 @@ import {
   EnvironmentId,
   ORCHESTRATION_PROTOCOL_VERSION,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+  safePublicMcpUrl,
   type ExecutionEnvironmentDescriptor,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
@@ -185,6 +187,8 @@ const makeIdentity = Effect.gen(function* () {
   });
 });
 
+const PUBLIC_MCP_URL_ENV = "T3CODE_PUBLIC_MCP_URL";
+
 /** @public */
 export const make = Effect.gen(function* () {
   const path = yield* Path.Path;
@@ -210,6 +214,18 @@ export const make = Effect.gen(function* () {
     serverConfig.desktopAppUpdate === true &&
     serverConfig.desktopTelemetryControlFd !== undefined;
 
+  const configuredPublicMcpUrl = (yield* Config.String(PUBLIC_MCP_URL_ENV).pipe(
+    Config.withDefault(""),
+    Effect.orElseSucceed(() => ""),
+  )).trim();
+  const publicMcpUrl =
+    configuredPublicMcpUrl === "" ? undefined : safePublicMcpUrl(configuredPublicMcpUrl);
+  if (configuredPublicMcpUrl !== "" && publicMcpUrl === undefined) {
+    yield* Effect.logWarning(
+      `${PUBLIC_MCP_URL_ENV} must be an https URL of /mcp on a plain DNS name; ignoring it.`,
+    );
+  }
+
   const databaseMigration = databaseMigrationHead(serverConfig.dbPath);
   const descriptor: ExecutionEnvironmentDescriptor = {
     environmentId,
@@ -222,6 +238,7 @@ export const make = Effect.gen(function* () {
     serverVersion: packageJson.version,
     orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
     ...(databaseMigration === undefined ? {} : { databaseMigration }),
+    ...(publicMcpUrl === undefined ? {} : { publicMcpUrl }),
     capabilities: {
       repositoryIdentity: true,
       connectionProbe: true,

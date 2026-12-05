@@ -23,6 +23,12 @@ export interface ProcessRunInput {
   readonly args: ReadonlyArray<string>;
   readonly cwd?: string | undefined;
   readonly spawnCwd?: string | undefined;
+  /**
+   * `project` (the default) runs a command whose cwd lies in a project environment inside that
+   * environment. `host` always runs it on this machine, for T3's own tools: inside an
+   * environment, their writes to the home directory never reach the server.
+   */
+  readonly execution?: "project" | "host" | undefined;
   readonly timeout?: Duration.Input | undefined;
   readonly env?: NodeJS.ProcessEnv | undefined;
   readonly stdin?: string | undefined;
@@ -400,14 +406,17 @@ const runProcessCore = Effect.fn("processRunner.runProcessCore")(function* (
 export const make = Effect.fn("ProcessRunner.make")(function* () {
   const underlying = yield* ChildProcessSpawner.ChildProcessSpawner;
   const environment = yield* HostProcess.Environment;
-  const spawner = ChildProcessSpawner.make((command) =>
+  const projectSpawner = ChildProcessSpawner.make((command) =>
     resolveProjectExecution(command, environment).pipe(
       Effect.flatMap((resolved) => underlying.spawn(resolved)),
     ),
   );
 
   const run: ProcessRunner["Service"]["run"] = (input) =>
-    finalizeRunProcess(runProcessCore(spawner, input), input);
+    finalizeRunProcess(
+      runProcessCore(input.execution === "host" ? underlying : projectSpawner, input),
+      input,
+    );
 
   return ProcessRunner.of({
     run,

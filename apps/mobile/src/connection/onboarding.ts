@@ -60,6 +60,14 @@ export const runPeerFanOut = createRuntimeCommand(connectionAtomRuntime, {
     PeerFanOut.runPeerFanOut(input),
 });
 
+export const runSignInRecovery = createRuntimeCommand(connectionAtomRuntime, {
+  label: "mobile:connection:run-sign-in-recovery",
+  scheduler: onboardingScheduler,
+  concurrency: { mode: "singleFlight", key: () => "sign-in-recovery" },
+  execute: (input: Parameters<typeof PeerFanOut.runSignInRecovery<never>>[0]) =>
+    PeerFanOut.runSignInRecovery(input),
+});
+
 export const resolvePeerSignIn = createRuntimeCommand(connectionAtomRuntime, {
   label: "mobile:connection:resolve-peer-sign-in",
   scheduler: onboardingScheduler,

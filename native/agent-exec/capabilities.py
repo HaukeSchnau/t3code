@@ -28,6 +28,7 @@ COMMANDS = (
     "bitwarden-agent-health",
     "slackcli",
     "gh",
+    "gt",
     "tea",
     "agent-browser",
     "agent-browser-personal",

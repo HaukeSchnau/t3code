@@ -16,6 +16,7 @@ import json
 import os
 from pathlib import Path
 import re
+import resource
 import shlex
 import shutil
 import socket
@@ -86,6 +87,21 @@ def project_state(record):
 def run(command, **kwargs):
     kwargs.setdefault("timeout", 180)
     return subprocess.run(command, check=True, text=True, **kwargs)
+
+
+def start_union(options, upper, lower, mount):
+    """Starts unionfs serving `lower` at `mount`, with writes going to `upper`.
+
+    unionfs keeps a host file open for every file its clients hold open or mapped, such as each of
+    the thousands of packs in Nix's tarball cache, and systemd starts user units with a soft limit
+    of 1024 open files.
+    """
+    # unionfs uses ':' and '=' as branch delimiters and has no escaping for them.
+    if any(char in str(path) for path in (upper, lower) for char in ":="):
+        raise ValueError(f"unionfs cannot serve {lower} or {upper}: paths cannot contain ':' or '='")
+    _, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    resource.setrlimit(resource.RLIMIT_NOFILE, (hard, hard))
+    return subprocess.Popen(["unionfs", "-f", "-o", options, f"{upper}=RW:{lower}=RO", str(mount)])
 
 
 def stop_unit(unit):
@@ -530,7 +546,7 @@ def launch(record, cwd, command, *, project=None):
         + "Network and the tools selected for this environment are available. Use agent-service for project previews; "
         'it runs services in this same environment. For infrastructure or tooling problems, start a T3 thread in the infra project '
         "with the problem and evidence, then watch that thread so its answer wakes you. "
-        "Account commands (gog, himalaya, bw-personal, bw-work, slackcli, gh, tea) run through the host bridge with native authentication and standard input/output. Use project paths or /tmp for file exchange. "
+        "Account commands (gog, himalaya, bw-personal, bw-work, slackcli, gh, gt, tea) run through the host bridge with native authentication and standard input/output. Use project paths or /tmp for file exchange. "
         "agent-browser is a fresh project browser. For existing account logins or passkeys, use agent-browser-personal or agent-browser-buildlinx explicitly; bitwarden-browser-ui-personal and bitwarden-browser-ui-work control their Bitwarden passkey popups. "
         "play-console-browser drives the persistent Google Play Console browser signed in to the Urbs developer account; use it for console-only steps such as creating apps. "
         "asc (App Store Connect) and gplay (Google Play Console) run through the bridge with the Urbs UG store credentials; the app-stores skill covers them. "
@@ -1147,6 +1163,8 @@ def main():
     capsule_export = sub.add_parser("capsule-export", help="Stop a thread world and pack it into a capsule, to move or shelve it")
     capsule_export.add_argument("root")
     capsule_export.add_argument("--out", required=True, help="The capsule directory")
+    capsule_hold = sub.add_parser("capsule-hold", help="Have worldfs hold a thread world before T3 stops it for a capsule")
+    capsule_hold.add_argument("root")
     capsule_release = sub.add_parser("capsule-release", help="Let a thread world whose capsule went nowhere run here again")
     capsule_release.add_argument("root")
     capsule_import = sub.add_parser("capsule-import", help="Unpack a capsule into a thread world at the root it left")
@@ -1249,6 +1267,8 @@ def main():
         print(json.dumps(worlds.push_notes(runtime, world_record(args.root))))
     elif args.operation == "capsule-export":
         print(json.dumps(capsules.export(runtime, world_record(args.root), args.out)))
+    elif args.operation == "capsule-hold":
+        print(json.dumps(capsules.hold_world(runtime, world_record(args.root))))
     elif args.operation == "capsule-release":
         print(json.dumps(capsules.release(runtime, world_record(args.root))))
     elif args.operation == "capsule-import":
