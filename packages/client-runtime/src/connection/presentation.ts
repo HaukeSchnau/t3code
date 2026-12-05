@@ -152,15 +152,17 @@ export function connectionStatusTitle(
 }
 
 /**
- * The T3 Connect address wins whenever it is known: it works for agents anywhere, while the
- * connected route is often a LAN or loopback address. SSH routes ride a local forward that
- * disappears with the client, so they have no stable address.
+ * The public address the server names (`publicMcpUrl`) wins, then the T3 Connect address: both
+ * work for agents anywhere, while the connected route is often a LAN or loopback address. SSH
+ * routes ride a local forward that disappears with the client, so they have no stable address.
  */
 export function environmentMcpUrl(input: {
   readonly entry: ConnectionCatalogEntry;
+  readonly publicMcpUrl?: string | undefined;
   readonly relayHttpBaseUrl?: string | undefined;
   readonly connectedTarget?: ConnectionTarget | null | undefined;
 }): string | null {
+  if (input.publicMcpUrl !== undefined) return input.publicMcpUrl;
   const relayMcpUrl = input.relayHttpBaseUrl ? mcpUrlFromBase(input.relayHttpBaseUrl) : null;
   if (relayMcpUrl !== null) return relayMcpUrl;
   const connectedRouteId = input.connectedTarget ? connectionRouteId(input.connectedTarget) : null;
