@@ -132,6 +132,16 @@ export const HostResourcesSnapshot = Schema.Struct({
        * commands and dev servers needs at its worst. Absent while no thread has a slice.
        */
       threadPeakBytes: Schema.optionalKey(NonNegativeInt),
+      /**
+       * PSI `some` of the slice's CPU: how often an agent waits for a CPU, in percent. Load
+       * other slices add, such as CI's, shows here only as far as agents compete with it.
+       */
+      cpuPressure: Schema.optionalKey(
+        Schema.Struct({
+          someAvg10: Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 100 })),
+          someAvg60: Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 100 })),
+        }),
+      ),
     }),
   ),
   /** Absent from older servers. */

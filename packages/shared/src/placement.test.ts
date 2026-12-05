@@ -6,7 +6,7 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { decidePlacement, type PlacementOption } from "./placement.ts";
+import { decidePlacement, type PlacementOption, refersToThisMachine } from "./placement.ts";
 
 const GiB = 1024 ** 3;
 const now = 1_000_000;
@@ -226,9 +226,60 @@ describe("decidePlacement", () => {
     });
   });
 
+  it("passes over a machine that refused the launch on arrival, and waits there only when none has room", () => {
+    // srv-2 picked srv-1, which had two slots in srv-2's view, and srv-1 was full on arrival.
+    const refusedSrv1 = option("srv-1", {}, { refused: "has 0.8 GiB free" });
+    const smaller = option("tower", { weight: 25 });
+    const decision = decidePlacement([refusedSrv1, smaller], now);
+    expect(decision).toMatchObject({ wait: false, chosen: { label: "tower" } });
+    expect(decision?.reason).toBe("srv-1 has 0.8 GiB free");
+    const full = option("tower", { weight: 25, agentLimit: 1, runningAgents: 1 });
+    expect(decidePlacement([refusedSrv1, full], now)).toMatchObject({
+      wait: true,
+      chosen: { label: "srv-1" },
+      reason: "no machine has room; srv-1 has 0.8 GiB free",
+    });
+  });
+
+  it("measures CPU by how long agents wait for it, not by the load CI adds", () => {
+    // srv-2 on 4 Dec: Calder CI put the load at 28.7 on 12 CPUs; its agents waited 2.5% of the time.
+    const ciBusy = (someAvg10: number) =>
+      option("srv-2", {
+        resources: {
+          ...idle,
+          cpuCount: 12,
+          loadAverage: 28.7,
+          agents: {
+            running: 1,
+            memoryCurrentBytes: GiB,
+            cpuPressure: { someAvg10, someAvg60: someAvg10 },
+          },
+        },
+      });
+    expect(decidePlacement([ciBusy(2.5)], now)).toMatchObject({
+      wait: false,
+      chosen: { label: "srv-2" },
+    });
+    // Agents that do wait for CPU fill the host however the load reads.
+    const decision = decidePlacement([ciBusy(31)], now);
+    expect(decision?.wait).toBe(true);
+    expect(decision?.candidates[0]?.note).toBe("at 31% CPU pressure");
+    // A host that reports no agent CPU pressure is measured by its load, as before.
+    const loadOnly = option("srv-1", { resources: { ...idle, cpuCount: 6, loadAverage: 8 } });
+    expect(decidePlacement([loadOnly], now)?.candidates[0]?.note).toBe("at 100% CPU");
+  });
+
   it("prefers a warm machine over a cold one with the same room", () => {
     const warm = option("dev-hauke");
     const cold = option("srv-2", {}, { warmth: 0.5 });
     expect(decidePlacement([cold, warm], now)?.chosen.label).toBe("dev-hauke");
+  });
+});
+
+describe("refersToThisMachine", () => {
+  it("keeps a launch here for context that refers to this machine, not for its attachments", () => {
+    // Composers add an image or file record beside each attachment; the attachment goes along.
+    expect(refersToThisMachine([{ kind: "image" }, { kind: "file" }])).toBe(false);
+    expect(refersToThisMachine([{ kind: "image" }, { kind: "terminal" }])).toBe(true);
   });
 });

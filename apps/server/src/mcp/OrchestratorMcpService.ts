@@ -1721,7 +1721,6 @@ const make = Effect.gen(function* () {
             base === undefined
               ? { type: "root" }
               : { type: "worktree", baseRef: base.commitSha, startFromOrigin: published },
-          hasAttachments: false,
           hasContext: false,
           mayClone: Placement.limitsMayClone(parent.thread),
           // The child keeps the mode it would run with here, so a link that allows less is passed over.

@@ -74,8 +74,27 @@ func (m *machine) releaseRevision() (string, error) {
 	return m.releaseRev, nil
 }
 
-// busyThreads lists the threads with a live namespace or a launch underway.
-func (m *machine) busyThreads() []string {
+// vouch is the host T3's word, given at a time, that these threads' live
+// namespaces run nothing that reads views: no turn, provider or terminal, only
+// processes such as a dev server in a checkout, which a restart leaves running.
+// It holds only for the upgrade attempt it asks for (ctl "upgrade"): a thread
+// can start work right after.
+type vouch struct {
+	at      time.Time
+	threads map[string]bool
+}
+
+func vouchFor(threads []string) vouch {
+	v := vouch{at: time.Now(), threads: map[string]bool{}}
+	for _, id := range threads {
+		v.threads[id] = true
+	}
+	return v
+}
+
+// busyThreads lists the threads with a live namespace or a launch underway,
+// except live namespaces T3 vouched for since the thread's last launch.
+func (m *machine) busyThreads(v vouch) []string {
 	type candidate struct {
 		id       string
 		key      uint64
@@ -89,7 +108,8 @@ func (m *machine) busyThreads() []string {
 	m.mu.Unlock()
 	var busy []string
 	for _, c := range all {
-		if time.Since(c.launched) < launchGrace || (c.key != 0 && m.ns.live(c.key)) {
+		idle := v.threads[c.id] && v.at.After(c.launched)
+		if time.Since(c.launched) < launchGrace || (c.key != 0 && !idle && m.ns.live(c.key)) {
 			busy = append(busy, c.id)
 		}
 	}
@@ -99,7 +119,7 @@ func (m *machine) busyThreads() []string {
 
 // followRelease upgrades the daemon to the release command's revision once
 // no thread is busy. The catalog poll calls it, so no refresh runs at once.
-func (m *machine) followRelease() {
+func (m *machine) followRelease(v vouch) {
 	rev, err := m.releaseRevision()
 	if err != nil {
 		if err.Error() != m.releaseErr {
@@ -115,20 +135,26 @@ func (m *machine) followRelease() {
 		m.mu.Unlock()
 		return
 	}
-	busy := m.busyThreads()
+	busy := m.busyThreads(v)
 	m.mu.Lock()
 	if m.upgrade == nil || m.upgrade.Revision != rev {
 		m.upgrade = &pendingUpgrade{Revision: rev, Since: time.Now().UTC().Truncate(time.Second)}
 		log.Printf("UPGRADE pending: %s ships revision %s, this daemon runs %s", m.release, rev, revision)
 	}
-	m.upgrade.WaitingFor = busy
 	m.mu.Unlock()
+	m.waitFor(v, busy)
 	if len(busy) == 0 {
-		m.reexec(rev)
+		m.reexec(rev, v)
 	}
 }
 
-func (m *machine) waitFor(busy []string) {
+// waitFor publishes the threads the upgrade waits on. A vouch holds only for
+// one attempt, so after a failed one the threads it covered are listed again,
+// for T3 to vouch for all its idle threads at once next time.
+func (m *machine) waitFor(v vouch, busy []string) {
+	if len(v.threads) > 0 && len(busy) > 0 {
+		busy = m.busyThreads(vouch{})
+	}
 	m.mu.Lock()
 	if m.upgrade != nil {
 		m.upgrade.WaitingFor = busy
@@ -139,7 +165,7 @@ func (m *machine) waitFor(busy []string) {
 // reexec stops taking requests, waits for those in flight and for jj, and
 // executes the release command with the listener. If a thread became busy
 // meanwhile or the exec fails, the daemon serves on.
-func (m *machine) reexec(rev string) {
+func (m *machine) reexec(rev string, v vouch) {
 	_ = m.listener.SetDeadline(time.Now())
 	<-m.serving
 	m.handlers.Wait()
@@ -148,8 +174,8 @@ func (m *machine) reexec(rev string) {
 		_ = m.listener.SetDeadline(time.Time{})
 		m.startServing()
 	}
-	if busy := m.busyThreads(); len(busy) > 0 {
-		m.waitFor(busy)
+	if busy := m.busyThreads(v); len(busy) > 0 {
+		m.waitFor(v, busy)
 		resume()
 		return
 	}

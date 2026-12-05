@@ -173,6 +173,15 @@ const STATUS_PILL_BY_KIND: Record<
     tintClassName: "accent-adaptive-sky-600-400",
     fillClassName: "bg-adaptive-sky-500-a12-a16",
   },
+  room: {
+    label: msg({
+      context: "thread status, placed thread waits for a free agent slot",
+    })`Waiting for room`,
+    symbol: "clock",
+    textClassName: "text-foreground-muted",
+    tintClassName: "accent-foreground-muted",
+    fillClassName: "bg-subtle",
+  },
   // Runtime "idle": the agent stopped with background tasks still open.
   waiting: {
     label: msg({ context: "thread status, agent stopped with background tasks open" })`Monitoring`,

@@ -3,6 +3,9 @@
  * request exactly as `/mcp` does, so a link reaches them with its own credential and limits.
  */
 import {
+  ChatFileAttachment,
+  ChatImageAttachment,
+  OrchestrationMessageContext,
   type PlacementError,
   PlacementHydrateRequest,
   type PlacementHydrateResult,
@@ -17,15 +20,19 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import { McpSchema } from "effect/ai";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 
+import { storeForwardedAttachment } from "../assets/AttachmentUpload.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as McpToolDirectory from "../mcp/McpToolDirectory.ts";
 import * as LocalPlacement from "./LocalPlacement.ts";
 import {
+  ForwardedUpload,
   HYDRATE_TIMEOUT_MS,
+  PLACEMENT_ATTACHMENT_PATH,
   PLACEMENT_HYDRATE_PATH,
   PLACEMENT_LAUNCH_PATH,
   PLACEMENT_REPORT_PATH,
@@ -39,8 +46,16 @@ const decodeLaunchRequest = Schema.decodeUnknownEffect(
     arguments: Schema.Record(Schema.String, Schema.Unknown),
     placement: ThreadPlacement,
     origin: Schema.optional(LocalPlacement.PlacementOrigin),
+    /** The decider tries its next machine when this one has no room; older ones don't send it. */
+    bounce: Schema.optional(Schema.Boolean),
+    /** The first message's uploads, sent ahead to the attachment route. */
+    attachments: Schema.optional(
+      Schema.Array(Schema.Union([ChatImageAttachment, ChatFileAttachment])),
+    ),
+    context: Schema.optional(OrchestrationMessageContext),
   }),
 );
+const decodeUpload = Schema.decodeUnknownOption(Schema.fromJsonString(ForwardedUpload));
 
 const noStore = { "cache-control": "no-store" };
 // Well inside a relay's idle limit and the sender's per-request timeout.
@@ -113,6 +128,11 @@ export const layer = Layer.unwrap(
           Effect.provideService(LocalPlacement.PlacementStamp, {
             placement: input.value.placement,
             ...(input.value.origin === undefined ? {} : { origin: input.value.origin }),
+            ...(input.value.bounce === true ? { bounce: true } : {}),
+            ...(input.value.attachments === undefined
+              ? {}
+              : { attachments: input.value.attachments }),
+            ...(input.value.context === undefined ? {} : { context: input.value.context }),
           }),
           Effect.result,
         );
@@ -135,6 +155,37 @@ export const layer = Layer.unwrap(
             : { result: result.structuredContent },
           { headers: noStore },
         );
+      }).pipe(Effect.orDie),
+    );
+
+    // An attachment of a launch placed here, sent ahead of the launch that names it.
+    const attachment = HttpRouter.add(
+      "POST",
+      PLACEMENT_ATTACHMENT_PATH,
+      Effect.gen(function* () {
+        const request = yield* HttpServerRequest.HttpServerRequest;
+        const admitted = yield* authenticate(request);
+        if (HttpServerResponse.isHttpServerResponse(admitted)) return admitted;
+        // Only a linked machine's placement sends one, over a link that may start threads here.
+        if (admitted.client?.linked !== true || admitted.client.access === "read-only") {
+          return HttpServerResponse.jsonUnsafe(
+            { error: "Only a link that may start threads here sends attachments." },
+            { status: 403, headers: noStore },
+          );
+        }
+        const described = decodeUpload(
+          new URL(request.url, "http://placement").searchParams.get("upload") ?? "",
+        );
+        if (Option.isNone(described)) return badRequest;
+        // Keep the request stream in the route scope until the upload is stored.
+        const bodyPull = yield* Stream.toPull(request.stream);
+        const stored = yield* storeForwardedAttachment(
+          described.value,
+          Stream.fromPull(Effect.succeed(bodyPull)),
+        );
+        return stored.ok
+          ? HttpServerResponse.jsonUnsafe(stored.stored, { headers: noStore })
+          : HttpServerResponse.text(stored.detail, { status: stored.status, headers: noStore });
       }).pipe(Effect.orDie),
     );
 
@@ -219,6 +270,6 @@ export const layer = Layer.unwrap(
       }).pipe(Effect.orDie),
     );
 
-    return Layer.mergeAll(report, launch, hydrate);
+    return Layer.mergeAll(report, launch, attachment, hydrate);
   }),
 );
