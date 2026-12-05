@@ -35,7 +35,7 @@ search.
   every search excludes those exact bodies.
 - **Reads fall back to the forge.** `librarian_read_file` reads the file through zoekt's `Whole`
   option. For files zoekt marked `NOT-INDEXED` other than binaries, it reads the indexed commit from
-  the forge with the CLI the host is already signed in to: `gh` for github.com, `tea` when a tea
+  the forge with the CLI the host is already signed in to: `gh` for github.com, `gt` when a gt
   login matches the host, `glab` otherwise.
 - **One world down is not an error** when searching or listing all worlds: the result lists
   `unreachableWorlds`, and a read still resolves against the worlds that answered.

@@ -25,9 +25,9 @@ reaches every orchestration and preview tool over the `t3-code` MCP endpoint. Fi
 by an environment path resolve through `projectHostPath` in `WorkspaceFileSystem` and
 `AssetAccess` before T3 reads them.
 
-Isolated workspaces, which a launch requests for a jj or directory project on a launcher host, are registrations too. `workspace/IsolatedWorkspaces.ts` runs
-`agent-exec fork` and `retire --remove-checkout` from `/`, because provisioning is a host
-operation even when the source project is itself registered; see
+Isolated workspaces that earlier versions created are registrations too. Deleting one runs
+`agent-exec retire --remove-checkout` from `/` (`workspace/IsolatedWorkspaces.ts`), because
+removal is a host operation even when the workspace's source project is itself registered; see
 [workspaces](../../patches/workspaces.md).
 
 `ProviderSessionManager` admits only the Codex and Claude drivers in registered directories, since

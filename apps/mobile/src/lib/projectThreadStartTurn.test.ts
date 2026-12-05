@@ -134,12 +134,13 @@ describe("managed workspace bootstrap", () => {
       startFromOrigin: false,
       worktreeBranchName: "t3code/0a1b2c3d",
     };
+    // Messages queued by older builds still carry `isolated` and `profile`; they launch plain.
     const input = buildProjectThreadStartTurnInput({
       ...spec,
-      managedWorkspace: { profile: "minimal" },
+      managedWorkspace: { isolated: true, profile: "minimal" },
     });
+    expect(input.bootstrap?.prepareWorkspace).toEqual({});
     expect(input.bootstrap).toMatchObject({
-      prepareWorkspace: { profile: "minimal" },
       runSetupScript: true,
     });
     expect(input.bootstrap).not.toHaveProperty("prepareWorktree");

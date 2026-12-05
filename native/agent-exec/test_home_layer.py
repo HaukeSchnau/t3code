@@ -1,3 +1,4 @@
+import errno
 import json
 import os
 from pathlib import Path
@@ -152,6 +153,24 @@ class ThreadEnvironmentTests(unittest.TestCase):
         self.assertEqual((self.layer / ".codex/sessions/2026/11/old.jsonl").read_text(), "old session")
         self.assertEqual((self.layer / ".codex/sessions/2026/11/both.jsonl").read_text(), "layer copy")
         self.assertEqual((legacy / "sessions/2026/11/both.jsonl").read_text(), "legacy copy")
+
+    def test_a_union_killed_without_unmounting_is_unmounted_before_the_next_mount(self):
+        mount = self.base / "mount"
+        mount.mkdir()
+        lstat = os.lstat
+
+        def dead(path, *args, **kwargs):
+            if Path(path) == mount:
+                raise OSError(errno.ENOTCONN, "Transport endpoint is not connected", str(path))
+            return lstat(path, *args, **kwargs)
+
+        with patch.object(runtime, "run") as run, patch("os.lstat", side_effect=dead):
+            home_layer.clear_dead_mount(runtime, mount)
+        run.assert_called_once_with(["fusermount3", "-u", "-z", str(mount)], timeout=15)
+        with patch.object(runtime, "run") as run:
+            home_layer.clear_dead_mount(runtime, mount)
+            home_layer.clear_dead_mount(runtime, self.base / "missing")
+        run.assert_not_called()
 
     def test_localhost_resolves_to_ipv4_only_and_dns_goes_through_pasta(self):
         hosts = self.base / "hosts"
