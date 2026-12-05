@@ -291,6 +291,16 @@ class ProjectEnvironmentTests(unittest.TestCase):
         runtime.write_symlink(link, current)
         self.assertEqual(link.readlink(), current)
 
+    def test_unions_start_with_the_hard_open_file_limit(self):
+        # Through a thread's home, Nix holds every pack of its tarball cache open, thousands of them.
+        soft, hard = runtime.resource.getrlimit(runtime.resource.RLIMIT_NOFILE)
+        self.addCleanup(runtime.resource.setrlimit, runtime.resource.RLIMIT_NOFILE, (soft, hard))
+        runtime.resource.setrlimit(runtime.resource.RLIMIT_NOFILE, (min(1024, hard), hard))
+        with patch.object(runtime.subprocess, "Popen",
+                          side_effect=lambda _: runtime.resource.getrlimit(runtime.resource.RLIMIT_NOFILE)):
+            limit = runtime.start_union("cow", self.base / "layer", self.base / "home", self.base / "mount")
+        self.assertEqual(limit, (hard, hard))
+
 
 if __name__ == "__main__":
     unittest.main()
