@@ -348,6 +348,17 @@ export const importThreadCapsule = Effect.fn("ThreadWorlds.capsuleImport")(funct
   }
 });
 
+/** `agent-exec capsule-hold`: worldfs holds the thread before anything stops it. */
+export const holdThreadCapsule = Effect.fn("ThreadWorlds.capsuleHold")(function* (root: string) {
+  const launcher = yield* requireLauncher("ThreadWorlds.capsuleHold");
+  yield* runWorkspaceCommandOrFail({
+    operation: "ThreadWorlds.capsuleHold",
+    command: launcher,
+    args: ["capsule-hold", root],
+    timeout: "1 minute",
+  });
+});
+
 /** `agent-exec capsule-release`: an aborted move lets worldfs move the thread's repos again. */
 export const releaseThreadCapsule = Effect.fn("ThreadWorlds.capsuleRelease")(function* (
   root: string,
