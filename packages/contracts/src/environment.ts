@@ -250,9 +250,23 @@ export const ExecutionEnvironmentDescriptor = Schema.Struct({
   orchestrationProtocolVersion: Schema.optionalKey(Schema.Int),
   /** Highest migration this server's database holds; absent on older servers. */
   databaseMigration: Schema.optionalKey(Schema.Int),
+  /** The https `/mcp` address hosted agents reach without T3 Connect (`T3CODE_PUBLIC_MCP_URL`). */
+  publicMcpUrl: Schema.optionalKey(TrimmedNonEmptyString),
   capabilities: ExecutionEnvironmentCapabilities,
 });
 export type ExecutionEnvironmentDescriptor = typeof ExecutionEnvironmentDescriptor.Type;
+
+// Clients paste the address into shell commands, so only plain DNS names pass. A last label that
+// starts with a letter keeps IP literals out, hexadecimal ones too.
+const SAFE_PUBLIC_MCP_URL =
+  /^https:\/\/[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z][A-Za-z0-9-]*(:[0-9]{1,5})?\/mcp$/;
+
+/** A `publicMcpUrl` that is an https `/mcp` address on a plain DNS name, else undefined. */
+export function safePublicMcpUrl(value: string | undefined): string | undefined {
+  return value !== undefined && SAFE_PUBLIC_MCP_URL.test(value) && URL.canParse(value)
+    ? value
+    : undefined;
+}
 
 export const RepositoryIdentityLocator = Schema.Struct({
   source: Schema.Literal("git-remote"),

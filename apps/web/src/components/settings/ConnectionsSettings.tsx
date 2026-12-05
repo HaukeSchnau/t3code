@@ -23,6 +23,7 @@ import {
   type DesktopWslState,
   EnvironmentId,
   resolveEnvironmentMachineKind,
+  safePublicMcpUrl,
 } from "@t3tools/contracts";
 import {
   isAtomCommandInterrupted,
@@ -1406,7 +1407,10 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
               />
             ) : null}
             {isPrimaryAccess && accessEnvironment ? (
-              <LocalEnvironmentMcpUrlRow entry={accessEnvironment.entry} />
+              <LocalEnvironmentMcpUrlRow
+                entry={accessEnvironment.entry}
+                publicMcpUrl={safePublicMcpUrl(accessServerConfig?.environment.publicMcpUrl)}
+              />
             ) : null}
             {accessServerConfig?.environment.capabilities.previewTunnelSetting ? (
               <SettingsRow
