@@ -17,7 +17,11 @@ import {
   unmappedTouches,
   type FollowUpMapLayout,
 } from "@t3tools/client-runtime/state/follow-up-board";
-import { groupFollowUps, isFollowUpClosed } from "@t3tools/client-runtime/state/follow-ups";
+import {
+  FOLLOW_UP_RECOMMENDATION_ANSWER,
+  groupFollowUps,
+  isFollowUpClosed,
+} from "@t3tools/client-runtime/state/follow-ups";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -430,13 +434,13 @@ function NeedsYouCard(props: { readonly context: BoardContext; readonly followUp
   const nowMs = useNowMs();
   const disabled = busy || starting || !canSave;
   const openParts = countOpenDescendants(context.followUps, followUp);
-  const start = async (project: EnvironmentProject) => {
+  const start = async (project: EnvironmentProject, text: string) => {
     setStarting(true);
     await startThread({
       homeEnvironmentId: context.homeEnvironmentId,
       followUp,
       project,
-      answer,
+      answer: text,
     });
     setStarting(false);
   };
@@ -496,7 +500,7 @@ function NeedsYouCard(props: { readonly context: BoardContext; readonly followUp
               followUp={followUp}
               disabled={disabled || answer.trim() === ""}
               label={gt`Start a thread with this answer`}
-              onStart={(project) => void start(project)}
+              onStart={(project) => void start(project, answer)}
             />
             <Button size="sm" variant="ghost" onClick={() => setAnswering(false)}>
               <XIcon />
@@ -506,7 +510,20 @@ function NeedsYouCard(props: { readonly context: BoardContext; readonly followUp
         </form>
       ) : (
         <div className="flex flex-wrap items-center gap-2">
-          <Button size="sm" disabled={disabled} onClick={() => setAnswering(true)}>
+          {followUp.next !== null ? (
+            <StartButton
+              followUp={followUp}
+              disabled={disabled}
+              label={gt`Do what you recommend`}
+              onStart={(project) => void start(project, FOLLOW_UP_RECOMMENDATION_ANSWER)}
+            />
+          ) : null}
+          <Button
+            size="sm"
+            variant={followUp.next !== null ? "secondary" : "default"}
+            disabled={disabled}
+            onClick={() => setAnswering(true)}
+          >
             <MessageSquareReplyIcon />
             <T context="verb, answers the follow-up's question">Answer</T>
           </Button>
