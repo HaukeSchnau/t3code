@@ -8,8 +8,9 @@ another app (MCP)" wizard says T3 Connect is not available, and Copy MCP URL off
 address, which a hosted agent can't reach. The server's OAuth already works on any https name,
 since it takes its issuer from the request.
 
-`T3CODE_PUBLIC_MCP_URL` names that address: an https URL whose path is `/mcp`, else the server
-ignores it with a warning. The server publishes it as `publicMcpUrl` in its environment descriptor
+`T3CODE_PUBLIC_MCP_URL` names that address: an https URL of `/mcp` on a plain DNS name, since the
+wizard puts it into shell commands, else the server ignores it with a warning. Clients check it
+again with the same `safePublicMcpUrl`. The server publishes it as `publicMcpUrl` in its environment descriptor
 (`packages/contracts/src/environment.ts`). Copy MCP URL (`environmentMcpUrl` in
 `packages/client-runtime`), Sharing & access's MCP URL row, and the wizard prefer it over T3
 Connect. The wizard then opens without T3 Connect and offers the access levels with a sign-in code,

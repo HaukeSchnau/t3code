@@ -15,6 +15,7 @@ import {
   connectReachabilityHelpUrl,
   formatConnectReachable,
   resolveEnvironmentMachineKind,
+  safePublicMcpUrl,
 } from "@t3tools/contracts";
 import {
   connectionRoutes,
@@ -234,7 +235,7 @@ export function SavedBackendListRow({
   const connectedTarget = isConnected && prepared._tag === "Some" ? prepared.value.target : null;
   const mcpUrl = environmentMcpUrl({
     entry: environment.entry,
-    publicMcpUrl: environment.serverConfig?.environment.publicMcpUrl,
+    publicMcpUrl: safePublicMcpUrl(environment.serverConfig?.environment.publicMcpUrl),
     relayHttpBaseUrl: discoveredRelayHttpBaseUrl ?? lastRelayHttpBaseUrl,
     connectedTarget,
   });
