@@ -44,11 +44,23 @@ plus the fork lockfile checks.
 - Server-test temporary files live below T3 Code's persistent CI cache. The worker's private `/tmp`
   is intentionally small and cannot hold concurrent copies of realistic workspaces.
 - `.calder/ci.ts` runs the QA tools directly, one step each: `vp check` for formatting and linting,
-  `knip:check`, the generated GraphQL drift checks (`graphql`), `build:desktop` with the preload
+  split in two (next bullet), `knip:check`, the generated GraphQL drift checks (`graphql`), `build:desktop` with the preload
   verifier and upstream's built web client boot check (`desktop-build`), `cargo fmt --check` and `cargo test` of the three Rust crates upstream
   checks (`rust`), `lint:mobile`, the `.github/scripts` tests, upstream's PR-asset rejection, seven
   typecheck groups, a test step for each package with a sizeable suite, one for the small packages,
   one for the repository scripts, the release smoke, and the fork and deploy lockfile checks.
+- `static` runs `vp check` on every file but `apps/web/src/components/ChatView.tsx`, with two lint
+  threads, and `lint-chat-view` lints that file alone with the same config. oxlint's React Compiler
+  rules need about 6.2 GiB for ChatView's single 4,250-line component, because the compiler's
+  async-callable inference keeps a state per basic block, while no other file takes 2 GiB. Whole, the
+  step held up to 6.8 GiB, more than the tower's or srv-2's CI jobs hold, and crawled into its 30-minute
+  timeout there. Split, `static` peaks at 2.7 to 3.1 GiB and runs anywhere. `lint-chat-view` runs only when
+  ChatView or the lint config changed, and Calder sends it to an agent with room for it. Upstream runs the
+  whole `vp check` on 8-vCPU runners with room for it. Splitting the component in the fork would
+  conflict with nearly every sync: upstream changed ChatView in 106 commits in the 30 days to 5 Dec.
+  Turning the compiler rules off for ChatView, as #354 did, dropped their coverage of the most-edited
+  component, and Hauke chose to keep it. Remove the split once oxlint lints ChatView in under about
+  3 GiB.
 - `desktop-launch` runs upstream's desktop launch check (`scripts/smoke-desktop-app.ts`) on m1,
   because npm's Electron doesn't run on NixOS. It packages an unsigned macOS app (`--target dir`)
   and launches it in m1's GUI session, where the Calder agent runs, against
