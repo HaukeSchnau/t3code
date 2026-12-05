@@ -1377,6 +1377,140 @@ describe("ClaudeAdapterV2 session permissions", () => {
   });
 });
 
+describe("ClaudeAdapterV2 MCP sign-in", () => {
+  const openSignInSession = Effect.fn("openSignInSession")(function* (
+    calls: Array<string>,
+    launched: Effect.Effect<void> = Effect.void,
+  ) {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const idAllocator = yield* IdAllocator.IdAllocatorV2;
+    const attachmentsDir = yield* fileSystem.makeTempDirectoryScoped({
+      prefix: "t3-claude-mcp-sign-in-",
+    });
+    const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
+      instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+      settings: DEFAULT_CLAUDE_SETTINGS,
+      environment: {},
+      attachmentsDir,
+      fileSystem,
+      path: yield* Path.Path,
+      random: yield* SecureRandom.SecureRandom,
+      idAllocator,
+      queryRunner: {
+        allocateSessionId: Effect.succeed("native-thread-claude-mcp-sign-in"),
+        open: (input) =>
+          launched.pipe(
+            Effect.andThen(
+              Effect.sync((): ClaudeAdapterV2.ClaudeAgentSdkQuerySession => {
+                calls.push(`open ${input.options.cwd}`);
+                return {
+                  messages: Stream.never,
+                  offer: () => Effect.die("a sign-in process takes no prompt"),
+                  setModel: () => Effect.void,
+                  applyFlagSettings: () => Effect.void,
+                  setPermissionMode: () => Effect.void,
+                  renameSession: () => Effect.void,
+                  backgroundTasks: () => Effect.succeed(false),
+                  mcpServerStatus: Effect.succeed([
+                    { name: "projector", status: "needs-auth" } as ClaudeSdk.McpServerStatus,
+                  ]),
+                  readMcpResource: () => Effect.die("unexpected MCP resource read"),
+                  callMcpTool: () => Effect.die("unexpected MCP tool call"),
+                  mcpAuthenticate: (server) =>
+                    Effect.sync(() => {
+                      calls.push(`authenticate ${server}`);
+                      return "https://id.example/authorize";
+                    }),
+                  mcpSubmitOAuthCallbackUrl: ({ server, callbackUrl }) =>
+                    Effect.sync(() => calls.push(`callback ${server} ${callbackUrl}`)),
+                  reconnectMcpServer: () => Effect.die("no thread process to reconnect"),
+                  listPermissionRules: Effect.die("unexpected permission rules read"),
+                  getContextUsage: contextUsageUnsupported,
+                  stopTask: () => Effect.void,
+                  interrupt: Effect.void,
+                  close: Effect.sync(() => calls.push("close")),
+                };
+              }),
+            ),
+          ),
+        forkSession: () => Effect.die("unused"),
+        subagentLaunchToolUseId: () => Effect.succeed(null),
+        subagentModel: () => Effect.succeed(null),
+        assertComplete: Effect.void,
+      },
+    });
+    const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      cwd: "/workspace",
+    });
+    const threadId = ThreadId.make("thread-claude-mcp-sign-in");
+    const runtime = yield* adapter.openSession({
+      threadId,
+      providerSessionId: ProviderSessionId.make("provider-session-claude-mcp-sign-in"),
+      modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+      runtimePolicy,
+    });
+    const providerThread = yield* runtime.ensureThread({
+      threadId,
+      modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+      runtimePolicy,
+    });
+    return { signIn: runtime.mcpSignIn!, providerThread };
+  });
+  const layer = Layer.mergeAll(
+    IdAllocator.layer,
+    McpProviderSessions.layer,
+    NodeServices.layer,
+    NodeCrypto.layer,
+  );
+
+  it.effect("signs an MCP server in through a process of its own when the thread has none", () =>
+    Effect.gen(function* () {
+      const calls: Array<string> = [];
+      const { signIn, providerThread } = yield* openSignInSession(calls);
+
+      assert.deepEqual(yield* signIn.start({ providerThread, server: "projector" }), {
+        authorizationUrl: "https://id.example/authorize",
+      });
+      yield* signIn.complete({
+        providerThread,
+        server: "projector",
+        callbackUrl: "http://localhost:4567/callback?code=c&state=s",
+      });
+      assert.deepEqual(calls, [
+        "open /workspace",
+        "authenticate projector",
+        "callback projector http://localhost:4567/callback?code=c&state=s",
+        "close",
+      ]);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("closes a sign-in process that launched after its session closed", () =>
+    Effect.gen(function* () {
+      const calls: Array<string> = [];
+      const launching = yield* Deferred.make<void>();
+      const launch = yield* Deferred.make<void>();
+      const session = yield* Scope.make();
+      const { signIn, providerThread } = yield* openSignInSession(
+        calls,
+        Deferred.succeed(launching, undefined).pipe(Effect.andThen(Deferred.await(launch))),
+      ).pipe(Scope.provide(session));
+
+      const start = yield* signIn
+        .start({ providerThread, server: "projector" })
+        .pipe(Effect.exit, Effect.forkChild);
+      yield* Deferred.await(launching);
+      yield* Scope.close(session, Exit.void);
+      yield* Deferred.succeed(launch, undefined);
+
+      assert.isTrue(Exit.isFailure(yield* Fiber.join(start)));
+      assert.deepEqual(calls, ["open /workspace", "close"]);
+    }).pipe(Effect.provide(layer)),
+  );
+});
+
 describe("ClaudeAdapterV2 Auto-accept edits", () => {
   it.effect("asks before a command instead of allowing it", () =>
     Effect.gen(function* () {

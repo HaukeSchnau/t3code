@@ -532,6 +532,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
     readonly scopeCloseReached?: Deferred.Deferred<void>;
     readonly scopeCloseGate?: Deferred.Deferred<void>;
     readonly eventStreamsEnded?: Queue.Queue<ProviderSessionId>;
+    readonly mcpSignInStart?: Effect.Effect<void>;
   } = {},
 ) {
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
@@ -651,6 +652,13 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
             : {
                 hasPendingBackgroundWorkForThread: () => options.hasPendingBackgroundWorkForThread!,
               }),
+          mcpSignIn: {
+            start: () =>
+              (options.mcpSignInStart ?? Effect.void).pipe(
+                Effect.as({ authorizationUrl: "https://auth.example/authorize" }),
+              ),
+            complete: () => Effect.void,
+          },
           ensureThread: () => unimplemented("ensureThread unused in test"),
           resumeThread: (threadInput) =>
             Ref.update(state, (current) => ({
@@ -743,6 +751,7 @@ function layerTest(input: {
   readonly serverSettingsLayer?: ReturnType<typeof ServerSettings.layerTest>;
   readonly projectServiceLayer?: Layer.Layer<ProjectService.ProjectService>;
   readonly installationGateLayer?: Layer.Layer<ProviderInstallationGate.ProviderInstallationGate>;
+  readonly mcpSignInStart?: Effect.Effect<void>;
 }) {
   const layerConfiguredEventSink =
     input.flakyReleaseWrites !== undefined
@@ -788,6 +797,7 @@ function layerTest(input: {
         : { hangSessionScopeClose: input.hangSessionScopeClose }),
       ...(input.startTurn === undefined ? {} : { startTurn: input.startTurn }),
       ...(input.interruptTurn === undefined ? {} : { interruptTurn: input.interruptTurn }),
+      ...(input.mcpSignInStart === undefined ? {} : { mcpSignInStart: input.mcpSignInStart }),
       ...(input.beforeUnload === undefined ? {} : { beforeUnload: input.beforeUnload }),
       ...(input.unloads === undefined ? {} : { unloads: input.unloads }),
       ...(input.archive === undefined ? {} : { archive: input.archive }),
@@ -2096,6 +2106,52 @@ it.effect("ProviderSessionManagerV2 keeps a reused session through a slow memory
         }),
       ),
       Effect.provideService(AgentScope, agentScope),
+    );
+  }),
+);
+
+it.effect("ProviderSessionManagerV2 keeps an idle session open while an MCP sign-in waits", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread-provider-session-manager-mcp-sign-in");
+      yield* eventSink.write({
+        events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+      });
+      const providerSessionId = idAllocator.derive.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+      });
+      const open = manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+      const signIn = {
+        providerThread: makeProviderThread({ idAllocator, threadId, providerSessionId, now }),
+        server: "projector",
+      };
+
+      const finished = (yield* open).mcpSignIn!;
+      const started = yield* finished.start(signIn).pipe(Effect.forkChild);
+      yield* TestClock.adjust("2 minutes");
+      yield* Fiber.join(started);
+      yield* TestClock.adjust("10 minutes");
+      assert.isTrue(yield* manager.isLive(providerSessionId));
+      yield* finished.complete({ ...signIn, callbackUrl: "http://localhost/" });
+      yield* TestClock.adjust("2 seconds");
+      assert.isFalse(yield* manager.isLive(providerSessionId));
+
+      const slowStart = yield* (yield* open).mcpSignIn!.start(signIn).pipe(Effect.forkChild);
+      yield* TestClock.adjust("1 minute");
+      assert.isTrue(yield* manager.isLive(providerSessionId));
+      yield* TestClock.adjust("1 minute");
+      yield* Fiber.join(slowStart);
+      yield* TestClock.adjust("16 minutes");
+      assert.isFalse(yield* manager.isLive(providerSessionId));
+    }).pipe(
+      Effect.provide(
+        layerTest({ state, idleTimeoutMs: 1_000, mcpSignInStart: Effect.sleep("2 minutes") }),
+      ),
     );
   }),
 );
