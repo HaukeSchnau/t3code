@@ -93,7 +93,10 @@ export interface AgentDeviceBinding extends AgentDaemonEndpoint {
   readonly session?: string;
   /** agent-device state holding that session's connection. */
   readonly stateDir?: string;
-  /** agent-device accepts installs into the session only from the directory that opened it. */
+  /**
+   * agent-device accepts installs into the session only from the directory that opened it, at the
+   * path the agent sees it.
+   */
   readonly installDirectory?: string;
 }
 

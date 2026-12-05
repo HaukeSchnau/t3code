@@ -1,6 +1,7 @@
-// @effect-diagnostics nodeBuiltinImport:off - Tests kill the server or its helper and watch commands through a FIFO.
+// @effect-diagnostics nodeBuiltinImport:off - Tests kill the server or its helper, watch commands through a FIFO, and register projects by the launcher's SHA-256 contract.
 import { isWindowsCommandNotFound } from "@t3tools/provider-core/server/snapshotProbe";
 import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -280,6 +281,41 @@ describe("runProcess", () => {
       expect(result.stdoutTruncated).toBe(true);
       expect(result.stderrTruncated).toBe(false);
     }),
+  );
+
+  it.effect("runs a project's command in its environment unless the caller asks for the host", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+      const state = `${root}/agent-exec`;
+      const id = NodeCrypto.createHash("sha256").update(root).digest("hex").slice(0, 20);
+      yield* fs.makeDirectory(`${state}/projects`, { recursive: true });
+      yield* fs.writeFileString(`${state}/projects/${id}.json`, JSON.stringify({ root }));
+      const spawned: Array<ReadonlyArray<string>> = [];
+      const run = runWith(
+        makeSpawner((command) =>
+          Effect.sync(() => {
+            spawned.push([command.command, ...command.args]);
+            return makeHandle({});
+          }),
+        ),
+      );
+
+      yield* Effect.all([
+        run({ command: "agent-device", args: ["open"], cwd: root }),
+        run({ command: "agent-device", args: ["open"], cwd: root, execution: "host" }),
+      ]).pipe(
+        Effect.provideService(HostProcess.Platform, "linux"),
+        Effect.provideService(HostProcess.Environment, {
+          AGENT_EXEC_STATE: state,
+          T3CODE_EXECUTION_LAUNCHER: "/bin/agent-exec",
+        }),
+      );
+      expect(spawned).toEqual([
+        ["/bin/agent-exec", "auto", "--cwd", root, "--", "agent-device", "open"],
+        ["agent-device", "open"],
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   it.effect("writes stdin before waiting for exit", () =>

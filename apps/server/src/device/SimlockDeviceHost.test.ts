@@ -1,3 +1,5 @@
+// @effect-diagnostics nodeBuiltinImport:off -- project registrations use the launcher's SHA-256 contract.
+import * as NodeCrypto from "node:crypto";
 import { describe, expect, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { SecretProviderId, type SimlockDeviceHostConfig } from "@t3tools/contracts";
@@ -69,7 +71,11 @@ const fakePool = (
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const requests: Array<string> = [];
-    const commands: Array<{ readonly args: ReadonlyArray<string>; readonly cwd?: string }> = [];
+    const commands: Array<{
+      readonly args: ReadonlyArray<string>;
+      readonly cwd?: string;
+      readonly execution?: ProcessRunner.ProcessRunInput["execution"];
+    }> = [];
     let leases = 0;
     let renewStatus = 200;
     let statusCode = 200;
@@ -106,7 +112,11 @@ const fakePool = (
       run: (input) =>
         Effect.gen(function* () {
           const args = input.args.slice(1);
-          commands.push({ args, ...(input.cwd ? { cwd: input.cwd } : {}) });
+          commands.push({
+            args,
+            ...(input.cwd ? { cwd: input.cwd } : {}),
+            ...(input.execution ? { execution: input.execution } : {}),
+          });
           const command = args[0];
           const session = args[args.indexOf("--session") + 1]!;
           const configFile = args[args.indexOf("--config") + 1]!;
@@ -157,6 +167,7 @@ const fakePool = (
       http,
       runner,
       requests,
+      commands,
       ran,
       endLeases: () => {
         renewStatus = 404;
@@ -284,6 +295,48 @@ describe("Simlock device host", () => {
       expect((yield* ready.devices.list).devices.some((device) => device.booted)).toBe(false);
       yield* Scope.close(scope, Exit.void);
       expect(pool.ran("close")).toHaveLength(1);
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  // Inside a thread's environment, agent-device would record the lease in the thread's own home.
+  it.effect("drives a world thread's lease from the host and names the folder its agent sees", () =>
+    Effect.gen(function* () {
+      const pool = yield* fakePool();
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const base = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+      const thread = path.join(base, "worlds", "schnau", "t3-thread");
+      const state = path.join(base, "agent-exec");
+      const id = NodeCrypto.createHash("sha256").update(thread).digest("hex").slice(0, 20);
+      yield* fs.makeDirectory(thread, { recursive: true });
+      yield* fs.makeDirectory(path.join(state, "projects"), { recursive: true });
+      // agent-exec shows each thread of a world at the world's own path.
+      yield* fs.writeFileString(
+        path.join(state, "projects", `${id}.json`),
+        JSON.stringify({ root: thread, workspace: { visibleRoot: "/home/agent/Schnau" } }),
+      );
+      const scope = yield* Scope.make();
+      const host = yield* makeHost(pool, config(), scope).pipe(
+        Effect.provideService(HostProcess.Environment, {
+          AGENT_EXEC_STATE: state,
+          T3CODE_EXECUTION_LAUNCHER: "/bin/agent-exec",
+        }),
+      );
+      const ready = yield* host.ensureReady(() => Effect.void);
+      const [device] = (yield* ready.devices.list).devices;
+
+      const leaseId = yield* ready.devices.boot(device!, { workspaceRoot: thread });
+      expect(pool.ran("open")[0]?.cwd).toBe(thread);
+      expect(yield* ready.devices.agentEndpoint!(leaseId)).toMatchObject({
+        installDirectory: "/home/agent/Schnau",
+      });
+      yield* ready.devices.shutdown({ id: leaseId, platform: device!.platform });
+      expect(pool.commands.map(({ args, execution }) => [args[0], execution])).toEqual([
+        ["connect", "host"],
+        ["open", "host"],
+        ["close", "host"],
+      ]);
+      yield* Scope.close(scope, Exit.void);
     }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 
