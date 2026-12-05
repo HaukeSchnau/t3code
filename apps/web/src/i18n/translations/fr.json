@@ -11175,8 +11175,10 @@
   "8dc01c69f37e07bb": "Restaurer la branche",
   "b2ca78e944d7f42b": "Impossible de mettre à jour l’automatisation",
   "31e1de387cb2bfdf": "Impossible d’exécuter l’automatisation",
-  "78807d2cfb173b59": "Automatisations",
+  "aa667d176a876e3e": "Ce qui réveille ce fil",
   "3077560fdab78024": "Gérer les tâches planifiées",
+  "4ed29971f15b9b69": "Réveille l’agent à une nouvelle ou à son échéance",
+  "c5b275a11e22c8d0": "Réveille l’agent quand cela se termine",
   "381a989d1c911bf6": ["Modifier ", ["title"]],
   "8b287f411af695f6": "En pause",
   "446048ff8d2ee16f": "En cours",
@@ -11194,6 +11196,15 @@
       "i": 2
     }
   ],
+  "a90dfbab875b15ae": "Relance de T3",
+  "6ac8469f644343c4": [
+    "Si le fil reste calme, ",
+    {
+      "t": "ScheduledRelativeLabel",
+      "i": 1
+    }
+  ],
+  "c87cedfabf238748": "Rien ne réveillera ce fil. Il reste inactif jusqu’à ce que vous y écriviez.",
   "8fb82cd39825c13e": [
     "Impossible de charger les automatisations : ",
     {
@@ -12456,6 +12467,7 @@
   "ae019410a77801db": "Tâches de l’agent",
   "8adb8d5bf0dd8021": "Charge de la machine",
   "65ffeb57c792abf4": "Lignée et discussions annexes",
+  "78807d2cfb173b59": "Automatisations",
   "ff1d3e2ced05bf8b": "Compactage de la conversation",
   "daf30a4074558767": "Compactée",
   "f9268689bff3ae95": "Impossible de compacter",

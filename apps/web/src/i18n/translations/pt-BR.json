@@ -11139,8 +11139,10 @@
   "8dc01c69f37e07bb": "Restaurar branch",
   "b2ca78e944d7f42b": "Não foi possível atualizar a automação",
   "31e1de387cb2bfdf": "Não foi possível executar a automação",
-  "78807d2cfb173b59": "Automações",
+  "aa667d176a876e3e": "O que desperta esta conversa",
   "3077560fdab78024": "Gerenciar tarefas agendadas",
+  "4ed29971f15b9b69": "Desperta o agente com uma novidade ou no prazo",
+  "c5b275a11e22c8d0": "Desperta o agente quando terminar",
   "381a989d1c911bf6": ["Editar ", ["title"]],
   "8b287f411af695f6": "Pausada",
   "446048ff8d2ee16f": "Em execução",
@@ -11158,6 +11160,15 @@
       "i": 2
     }
   ],
+  "a90dfbab875b15ae": "Verificação do T3",
+  "6ac8469f644343c4": [
+    "Se a conversa continuar quieta, ",
+    {
+      "t": "ScheduledRelativeLabel",
+      "i": 1
+    }
+  ],
+  "c87cedfabf238748": "Nada vai despertar esta conversa. Ela fica parada até você escrever nela.",
   "8fb82cd39825c13e": [
     "Não foi possível carregar as automações: ",
     {
@@ -12411,6 +12422,7 @@
   "ae019410a77801db": "Tarefas do agente",
   "8adb8d5bf0dd8021": "Carga da máquina",
   "65ffeb57c792abf4": "Linhagem e conversas paralelas",
+  "78807d2cfb173b59": "Automações",
   "ff1d3e2ced05bf8b": "Compactando a conversa",
   "daf30a4074558767": "Compactada",
   "f9268689bff3ae95": "Não foi possível compactar",

@@ -11203,8 +11203,10 @@
   "8dc01c69f37e07bb": "Branch wiederherstellen",
   "b2ca78e944d7f42b": "Automatisierung konnte nicht aktualisiert werden",
   "31e1de387cb2bfdf": "Automatisierung konnte nicht ausgeführt werden",
-  "78807d2cfb173b59": "Automatisierungen",
+  "aa667d176a876e3e": "Was diesen Thread weckt",
   "3077560fdab78024": "Geplante Aufgaben verwalten",
+  "4ed29971f15b9b69": "Weckt den Agenten bei einer Neuigkeit oder zur Frist",
+  "c5b275a11e22c8d0": "Weckt den Agenten, wenn es fertig ist",
   "381a989d1c911bf6": [["title"], " bearbeiten"],
   "8b287f411af695f6": "Pausiert",
   "446048ff8d2ee16f": "Läuft",
@@ -11222,6 +11224,15 @@
       "i": 2
     }
   ],
+  "a90dfbab875b15ae": "T3-Nachfrage",
+  "6ac8469f644343c4": [
+    "Bleibt der Thread still, ",
+    {
+      "t": "ScheduledRelativeLabel",
+      "i": 1
+    }
+  ],
+  "c87cedfabf238748": "Nichts weckt diesen Thread. Er ruht, bis du darin schreibst.",
   "8fb82cd39825c13e": [
     "Automatisierungen konnten nicht geladen werden: ",
     {
@@ -12507,6 +12518,7 @@
   "ae019410a77801db": "Aufgaben des Agenten",
   "8adb8d5bf0dd8021": "Rechnerauslastung",
   "65ffeb57c792abf4": "Herkunft und Nebenchats",
+  "78807d2cfb173b59": "Automatisierungen",
   "ff1d3e2ced05bf8b": "Unterhaltung wird komprimiert",
   "daf30a4074558767": "Komprimiert",
   "f9268689bff3ae95": "Komprimieren fehlgeschlagen",
