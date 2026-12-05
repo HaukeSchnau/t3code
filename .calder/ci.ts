@@ -53,7 +53,11 @@ const lintChatView = Task.make("lint-chat-view", {
       "oxlint-plugin-t3code",
       "tsconfig.base.json",
       "apps/web/tsconfig.json",
+      // @shadcn/lint reads these: the stylesheet for known classes, the primitives for no-restyle.
+      "apps/web/components.json",
+      "apps/web/src/index.css",
     ),
+    Files.glob("apps/web/src/components/ui/**"),
     Files.imports("vite.config.ts"),
   ),
   run: cmd`vp lint ${chatView}`,
