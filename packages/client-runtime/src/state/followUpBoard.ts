@@ -162,11 +162,23 @@ function compareWork(index: Index) {
     right.createdAt.localeCompare(left.createdAt);
 }
 
-function compareDate(left: FollowUp, right: FollowUp) {
+/** Questions: most urgent first, then dated ones by date, then the oldest. */
+function compareQuestions(left: FollowUp, right: FollowUp) {
+  return (
+    priorityRank(left.priority) - priorityRank(right.priority) ||
+    compareDue(left, right) ||
+    left.createdAt.localeCompare(right.createdAt)
+  );
+}
+
+/** Dated ones first, soonest first. */
+function compareDue(left: FollowUp, right: FollowUp) {
   if (left.dueAt !== null && right.dueAt !== null) return left.dueAt.localeCompare(right.dueAt);
-  if (left.dueAt !== null) return -1;
-  if (right.dueAt !== null) return 1;
-  return right.createdAt.localeCompare(left.createdAt);
+  return Number(left.dueAt === null) - Number(right.dueAt === null);
+}
+
+function compareDate(left: FollowUp, right: FollowUp) {
+  return compareDue(left, right) || right.createdAt.localeCompare(left.createdAt);
 }
 
 const newestFirst =
@@ -276,7 +288,7 @@ export function buildFollowUpBoard(
     .sort(newestFirst((f) => f.returnedAt));
   const needsYou = active
     .filter((f) => f.status === "open" && f.lane === "you" && !isLater(f, nowMs) && shown(f))
-    .sort(order);
+    .sort(compareQuestions);
 
   const readyGroups: Array<FollowUpGroup> = [];
   const ready: Array<FollowUp> = [];
