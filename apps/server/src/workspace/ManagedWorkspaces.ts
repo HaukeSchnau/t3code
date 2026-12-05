@@ -2,8 +2,7 @@
 /**
  * The fork's workspaces next to upstream's Git worktrees (patches/workspaces.md). jj repositories
  * get a jj workspace; Git projects and plain directories keep upstream's worktrees and task
- * folders. A launch can opt a jj or directory project into an isolated agent-exec runtime on Linux
- * hosts with the launcher.
+ * folders. Isolated workspaces from earlier versions keep resuming and are retired on deletion.
  */
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -19,7 +18,6 @@ import {
   type VcsRemoveWorktreeInput,
 } from "@t3tools/contracts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -34,10 +32,8 @@ import * as ProcessRunner from "../processRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import {
-  createIsolatedWorkspace,
   deleteIsolatedWorkspace,
   findIsolatedWorkspace,
-  isolatedWorkspacesAvailable,
   isRegistered,
 } from "./IsolatedWorkspaces.ts";
 import { findRepositoryMarker } from "../vcs/RepositoryMarker.ts";
@@ -61,7 +57,7 @@ import {
 } from "./WorkspaceNaming.ts";
 
 /** `git` is upstream's path: Git worktrees, task folders, or upstream's refusal. */
-type WorkspaceBackend = "git" | "jj" | "isolated" | "world";
+type WorkspaceBackend = "git" | "jj" | "world";
 
 /** The launch strategy for a new managed workspace, inside `ThreadLaunchService`. */
 export type ManagedWorkspaceStrategy = ManagedWorkspaceLaunchStrategy & {
@@ -103,17 +99,12 @@ export interface CreateManagedWorkspaceInput {
   };
   readonly baseRef?: string | undefined;
   readonly startFromOrigin?: boolean | undefined;
-  readonly isolated?: boolean | undefined;
-  readonly profile?: ManagedWorkspaceLaunchStrategy["profile"];
 }
 
 export class ManagedWorkspaces extends Context.Service<
   ManagedWorkspaces,
   {
-    readonly backendFor: (
-      projectRoot: string,
-      options?: { readonly isolated?: boolean | undefined },
-    ) => Effect.Effect<WorkspaceBackend>;
+    readonly backendFor: (projectRoot: string) => Effect.Effect<WorkspaceBackend>;
     /**
      * The backend a new thread workspace gets, which launches and handoffs share: `backendFor`,
      * with the task-folder plan upstream's path (`git`) provisions a plain directory from.
@@ -122,7 +113,6 @@ export class ManagedWorkspaces extends Context.Service<
     readonly launchBackendFor: (input: {
       readonly projectId: ProjectId;
       readonly projectRoot: string;
-      readonly isolated?: boolean | undefined;
       readonly repositories?: ReadonlyArray<{ readonly path: string }> | undefined;
     }) => Effect.Effect<LaunchBackend, TaskFolderError>;
     /** Whether threads in the project at `projectRoot` each get their own thread world. */
@@ -202,10 +192,6 @@ const make = Effect.gen(function* () {
   const textGeneration = yield* TextGeneration.TextGeneration;
   const sql = yield* SqlClient.SqlClient;
   const context = yield* Effect.context<ProcessRunner.ProcessRunner>();
-  const launcherHost = isolatedWorkspacesAvailable(
-    yield* HostProcess.Platform,
-    yield* HostProcess.Environment,
-  );
   const workspacesRoot = NodePath.join(config.baseDir, "workspaces");
 
   const fail = (operation: string, detail: string, cause?: unknown) =>
@@ -228,23 +214,15 @@ const make = Effect.gen(function* () {
 
   const backendFor: ManagedWorkspaces["Service"]["backendFor"] = Effect.fn(
     "ManagedWorkspaces.backendFor",
-  )(function* (projectRoot, options) {
+  )(function* (projectRoot) {
     if (yield* isWorldProject(projectRoot)) return "world";
-    const kind = findRepositoryMarker(projectRoot)?.kind;
-    if (kind === "git") return kind;
-    if (options?.isolated === true) return "isolated";
-    // A separate project's workspaces stay inside its environment, like its own threads. An
-    // unreadable registry counts as separate, as ProjectExecution does, so nothing lands on the host.
-    const separate =
-      launcherHost && (yield* isIsolated(projectRoot).pipe(Effect.orElseSucceed(() => true)));
-    if (separate) return "isolated";
-    return kind === "jj" ? kind : "git";
+    return findRepositoryMarker(projectRoot)?.kind === "jj" ? "jj" : "git";
   });
 
   const launchBackendFor: ManagedWorkspaces["Service"]["launchBackendFor"] = Effect.fn(
     "ManagedWorkspaces.launchBackendFor",
   )(function* (input) {
-    const backend = yield* backendFor(input.projectRoot, { isolated: input.isolated });
+    const backend = yield* backendFor(input.projectRoot);
     if (backend !== "git") return { backend, taskPlan: null };
     const taskPlan = yield* taskFolders.plan({
       projectId: input.projectId,
@@ -261,7 +239,6 @@ const make = Effect.gen(function* () {
     launchBackendFor({
       projectId: input.projectId,
       projectRoot: input.projectRoot,
-      isolated: input.strategy.type === "workspace" && input.strategy.isolated === true,
       repositories: input.strategy.type === "worktree" ? input.strategy.repositories : undefined,
     });
 
@@ -271,7 +248,6 @@ const make = Effect.gen(function* () {
     const strategy: LaunchWorkspaceStrategy = input.strategy;
     if (strategy.type !== "worktree" && strategy.type !== "workspace")
       return { strategy: input.strategy, taskPlan: null };
-    const isolated = strategy.type === "workspace" && strategy.isolated === true;
     const { backend, taskPlan } = yield* strategyBackend({ ...input, strategy });
     if (backend !== "git") {
       return {
@@ -281,17 +257,9 @@ const make = Effect.gen(function* () {
           ...(strategy.startFromOrigin === undefined
             ? {}
             : { startFromOrigin: strategy.startFromOrigin }),
-          ...(isolated ? { isolated: true } : {}),
-          ...(isolated && strategy.profile !== undefined ? { profile: strategy.profile } : {}),
         } satisfies ManagedWorkspaceStrategy,
         taskPlan: null,
       };
-    }
-    if (isolated) {
-      return yield* fail(
-        "ManagedWorkspaces.resolveLaunchStrategy",
-        "Isolated workspaces are for jj and non-Git projects. Git projects get worktrees.",
-      );
     }
     if (strategy.type === "worktree") return { strategy: input.strategy, taskPlan };
     const isRepo = findRepositoryMarker(input.projectRoot) !== null;
@@ -415,7 +383,7 @@ const make = Effect.gen(function* () {
 
   const create: ManagedWorkspaces["Service"]["create"] = Effect.fn("ManagedWorkspaces.create")(
     function* (input) {
-      const backend = yield* backendFor(input.projectRoot, { isolated: input.isolated });
+      const backend = yield* backendFor(input.projectRoot);
       if (backend === "git") {
         return yield* fail("ManagedWorkspaces.create", "Git projects use worktrees.");
       }
@@ -440,10 +408,9 @@ const make = Effect.gen(function* () {
       }
       const seed = yield* nameSeed(input);
       const marker = findRepositoryMarker(input.projectRoot);
-      const unavailableNames =
-        backend === "jj" && marker !== null
-          ? new Set((yield* listJjWorkspaces(marker.root)).map((entry) => entry.name))
-          : new Set<string>();
+      const unavailableNames = new Set(
+        marker === null ? [] : (yield* listJjWorkspaces(marker.root)).map((entry) => entry.name),
+      );
       const worktreePath = yield* withWorkspaceReservation(
         {
           parentPath: workspaceParent(input.projectRoot),
@@ -452,34 +419,21 @@ const make = Effect.gen(function* () {
           unavailableNames,
           unavailablePaths: yield* referencedPaths,
         },
-        (reservation) => {
-          const created =
-            backend === "jj"
-              ? createJjWorkspace({
-                  projectRoot: input.projectRoot,
-                  destination: reservation.path,
-                  name: reservation.name,
-                  description: `wip: ${seed || reservation.name}`,
-                  baseRef: input.baseRef,
-                  startFromOrigin: input.startFromOrigin,
-                })
-              : createIsolatedWorkspace({
-                  source: input.projectRoot,
-                  destination: reservation.path,
-                  projectId: input.projectId,
-                  workspaceId: `workspace:${input.threadId}`,
-                  profile: input.profile ?? "familiar",
-                  baseRef: input.baseRef,
-                  startFromOrigin: input.startFromOrigin,
-                });
-          // The reservation means nobody else owns this path, so a failed or
-          // cancelled creation can remove whatever it left behind.
-          return created.pipe(
+        (reservation) =>
+          createJjWorkspace({
+            projectRoot: input.projectRoot,
+            destination: reservation.path,
+            name: reservation.name,
+            description: `wip: ${seed || reservation.name}`,
+            baseRef: input.baseRef,
+            startFromOrigin: input.startFromOrigin,
+          }).pipe(
+            // The reservation means nobody else owns this path, so a failed or
+            // cancelled creation can remove whatever it left behind.
             Effect.onError(() =>
               deleteManaged(reservation.path, input.projectRoot).pipe(Effect.ignore),
             ),
-          );
-        },
+          ),
       );
       return { worktreePath, backend };
     },

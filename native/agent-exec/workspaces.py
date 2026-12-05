@@ -1,12 +1,10 @@
-"""Opt-in independent jj workspaces, private networking, and pinned tool profiles."""
+"""Isolated workspaces' private networking, processes and pinned tool profiles."""
 
 import contextlib
 import hashlib
 import json
 import os
 from pathlib import Path
-import project_files
-import re
 import shlex
 import shutil
 import select
@@ -20,221 +18,6 @@ import tomllib
 import tool_environments
 import devenv_environment
 import uuid
-
-
-def jj(root, *args, snapshot=False):
-    command = ["jj", "--no-pager", "--color=never", "--repository", str(root)]
-    if not snapshot:
-        command += ["--ignore-working-copy"]
-    result = subprocess.run(
-        [
-            *command,
-            "--config",
-            "git.abandon-unreachable-commits=false",
-            "--config",
-            "revsets.short-prefixes=all()",
-            *args,
-        ],
-        text=True,
-        capture_output=True,
-        timeout=180,
-    )
-    if result.returncode:
-        raise ValueError(result.stderr.strip())
-    return result.stdout.strip()
-
-
-def git(root, *args):
-    result = subprocess.run(
-        ["git", "-C", str(root), *args],
-        text=True,
-        capture_output=True,
-        timeout=180,
-    )
-    if result.returncode:
-        raise ValueError(result.stderr.strip())
-    return result.stdout.strip()
-
-
-def uses_jj(root):
-    return subprocess.run(
-        ["jj", "--ignore-working-copy", "--repository", str(root), "root"],
-        capture_output=True,
-        timeout=30,
-    ).returncode == 0
-
-
-@contextlib.contextmanager
-def exported_revision(source, revision):
-    # A private temporary ref transports the selected immutable snapshot. It
-    # does not edit/rebase the source working copy or move its existing bookmarks.
-    source_uses_jj = uses_jj(source)
-    commit = (
-        jj(source, "log", "-r", revision, "--no-graph", "-T", "commit_id", snapshot=True)
-        if source_uses_jj
-        else git(source, "rev-parse", "--verify", "--end-of-options", revision + "^{commit}")
-    )
-    if not re.fullmatch(r"[0-9a-f]{40,64}", commit):
-        raise ValueError("Choose exactly one source revision")
-    bookmark = "agent-transfer-" + uuid.uuid4().hex
-    if source_uses_jj:
-        jj(source, "bookmark", "create", bookmark, "-r", commit)
-        jj(source, "git", "export")
-    else:
-        git(source, "update-ref", "refs/heads/" + bookmark, commit)
-    try:
-        yield bookmark, commit
-    finally:
-        if source_uses_jj:
-            jj(source, "bookmark", "delete", bookmark)
-            jj(source, "git", "export")
-        else:
-            git(source, "update-ref", "-d", "refs/heads/" + bookmark, commit)
-
-
-def repository_directory(source):
-    # A jj workspace may store its Git repository outside its checkout.
-    return jj(source, "git", "root") if uses_jj(source) else git(source, "rev-parse", "--absolute-git-dir")
-
-
-def inherit_remotes(source, destination):
-    """Copy remote endpoints/refspecs, never source hooks or other repository config."""
-    result = subprocess.run(
-        ["git", "--git-dir", repository_directory(source), "config", "--null",
-         "--get-regexp", r"^remote\..*\.(url|pushurl|fetch|push|tagopt)$"],
-        capture_output=True, text=True, timeout=30,
-    )
-    if result.returncode not in (0, 1):
-        raise ValueError(result.stderr.strip())
-    existing = set(git(destination, "remote").splitlines())
-    for entry in result.stdout.split("\0"):
-        if not entry:
-            continue
-        key, value = entry.split("\n", 1)
-        name, field = key[len("remote."):].rsplit(".", 1)
-        # Repairs may add missing remotes but must preserve workspace overrides.
-        if name in existing:
-            continue
-        if field in ("url", "pushurl") and not re.match(r"[a-zA-Z][a-zA-Z0-9+.-]*:|[^/]+:", value):
-            value = str((Path(source) / value).resolve())
-        git(destination, "config", "--local", "--add", key, value)
-
-
-def fork_repository(source, destination, revision):
-    with exported_revision(source, revision) as (bookmark, commit):
-        cloned = subprocess.run(
-            [
-                "jj", "--config", "revsets.short-prefixes=all()", "git", "clone",
-                "--colocate", "--remote", "seed", "--branch", bookmark,
-                repository_directory(source), str(destination),
-            ],
-            capture_output=True, text=True, timeout=180,
-        )
-        if cloned.returncode:
-            raise ValueError(f"Could not fork repository {source}: {cloned.stderr.strip()}")
-        jj(destination, "bookmark", "create", "main", "-r", commit)
-        jj(destination, "git", "remote", "remove", "seed")
-    inherit_remotes(source, destination)
-    jj(destination, "config", "set", "--repo", "git.write-change-id-header", "true")
-    return commit
-
-
-def fork(runtime, source, destination, name, revision, profile, *, workspace_id=None, project_id=None):
-    import fcntl
-
-    locks = runtime.STATE / "provision-locks"
-    locks.mkdir(parents=True, exist_ok=True)
-    with (locks / runtime.identity(Path(destination).expanduser().resolve())).open("w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        return prepare_fork(runtime, source, destination, name, revision, profile,
-                            workspace_id=workspace_id, project_id=project_id)
-
-
-def prepare_fork(runtime, source, destination, name, revision, profile, *, workspace_id=None, project_id=None):
-    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}", name):
-        raise ValueError("Use a short project name without directory separators")
-    source, destination = (
-        Path(source).resolve(),
-        Path(destination).expanduser().resolve(),
-    )
-    existing = runtime.lookup(destination)
-    if workspace_id and existing and existing["root"] == str(destination):
-        workspace = existing.get("workspace", {})
-        if (
-            workspace.get("id") == workspace_id
-            and workspace.get("name") == name
-            and workspace.get("sourceRoot") == str(source)
-            and workspace.get("requestedRevision") == revision
-            and workspace.get("profile") == profile
-            and existing.get("projectId") == project_id
-        ):
-            if not destination.is_dir():
-                raise ValueError("The registered workspace directory is missing")
-            if workspace.get("ready", True):
-                project_files.ensure(runtime, existing)
-                return existing
-            return finish_directory_fork(runtime, existing)
-        raise ValueError("Workspace registration does not match this creation request")
-    if destination.exists():
-        raise ValueError(
-            "The destination must not exist; existing projects are never replaced"
-        )
-    if existing:
-        raise ValueError("The destination is already inside a separate environment")
-    baseline = os.environ.get("AGENT_EXEC_BASE_PROFILE")
-    if not baseline or not Path(baseline).is_dir():
-        raise ValueError("This launcher does not include the Nix baseline profile")
-    source_record = runtime.lookup(source)
-    if source_record:
-        project_files.ensure(runtime, source_record)
-    if not source.is_dir():
-        raise ValueError("The source project must be an existing directory")
-    is_repository = uses_jj(source) or subprocess.run(
-        ["git", "-C", str(source), "rev-parse", "--git-dir"],
-        capture_output=True, timeout=30,
-    ).returncode == 0
-    if not is_repository:
-        if source in {Path("/"), Path.home(), runtime.STATE} or destination.is_relative_to(source):
-            raise ValueError("Choose a project directory outside the managed workspace storage")
-        if revision not in ("@", "HEAD"):
-            raise ValueError("Directory projects use each repository's current revision")
-        discovered = project_files.repositories(source)
-        commit = None
-        destination.mkdir(parents=True)
-    else:
-        discovered = []
-        commit = fork_repository(source, destination, revision)
-    record = {
-        "version": 1,
-        "root": str(destination),
-        "home": str(Path.home()),
-        "infra": str(Path.home() / "infra"),
-        "projectId": project_id,
-        "workspace": {
-            "id": workspace_id,
-            "name": name,
-            "profile": profile,
-            "baseProfile": baseline,
-            "visibleRoot": str(Path.home() / name),
-            "sourceRevision": commit,
-            "sourceRoot": str(source),
-            "requestedRevision": revision,
-            "layout": "repository" if is_repository else "directory",
-            "ready": is_repository,
-            "sharedPackageStore": True,
-            "stableRuntimePath": True,
-            "repositories": [
-                {"path": path, "sourceRevision": None} for path in discovered
-            ],
-        },
-    }
-    prepare_private_state(runtime, record, profile, baseline)
-    runtime.record_path(destination).parent.mkdir(parents=True, exist_ok=True)
-    runtime.write_text(runtime.record_path(destination), json.dumps(record) + "\n")
-    if not is_repository:
-        return finish_directory_fork(runtime, record)
-    finish_legacy_configuration(runtime, record)
-    return record
 
 
 def prepare_private_state(runtime, record, profile, baseline):
@@ -255,58 +38,6 @@ def prepare_private_state(runtime, record, profile, baseline):
     if not (state / "base-profile").is_symlink():
         (state / "base-profile").symlink_to(baseline)
     pin_profile(state, baseline)
-
-
-def finish_legacy_configuration(runtime, record):
-    # T3-owned workspaces keep the source project's configuration unchanged.
-    if record["workspace"]["id"] is None:
-        t3_file = Path(record["root"]) / "t3.json"
-        t3_config = json.loads(t3_file.read_text()) if t3_file.exists() else {}
-        t3_config["defaultThreadEnvMode"] = "local"
-        runtime.write_text(t3_file, json.dumps(t3_config, indent=2) + "\n")
-
-
-def finish_directory_fork(runtime, record):
-    from concurrent.futures import ThreadPoolExecutor
-    import threading
-
-    state = runtime.project_state(record)
-    upper = state / "files"
-    upper.mkdir(exist_ok=True)
-    staging = state / "repository-staging"
-    staging.mkdir(exist_ok=True)
-    revisions = state / "repository-revisions"
-    revisions.mkdir(exist_ok=True)
-    workspace = record["workspace"]
-    save_lock = threading.Lock()
-
-    def prepare(repository):
-        relative = repository["path"]
-        project_files.mask_repository(upper, relative)
-        checkout = upper / relative
-        marker = revisions / runtime.identity(relative)
-        if not checkout.exists() or not marker.exists():
-            source = Path(workspace["sourceRoot"]) / relative
-            temporary = staging / runtime.identity(relative)
-            if temporary.exists():
-                shutil.rmtree(temporary)
-            revision = "@" if uses_jj(source) else "HEAD"
-            commit = fork_repository(source, temporary, revision)
-            runtime.write_text(marker, commit)
-            checkout.parent.mkdir(parents=True, exist_ok=True)
-            temporary.rename(checkout)
-        with save_lock:
-            repository["sourceRevision"] = marker.read_text()
-            runtime.write_text(runtime.record_path(record["root"]), json.dumps(record) + "\n")
-
-    # Bound process and disk pressure even when a project contains hundreds of repos.
-    with ThreadPoolExecutor(max_workers=4) as executor:
-        list(executor.map(prepare, workspace["repositories"]))
-    workspace["ready"] = True
-    runtime.write_text(runtime.record_path(record["root"]), json.dumps(record) + "\n")
-    project_files.ensure(runtime, record)
-    finish_legacy_configuration(runtime, record)
-    return record
 
 
 def pin_profile(state, baseline):
@@ -337,30 +68,6 @@ def provider_config(source, destination):
         output.write(tomli_w.dumps(config))
         temporary = Path(output.name)
     temporary.replace(destination)
-
-
-def collect(source, destination, revision):
-    with exported_revision(source, revision) as (bookmark, commit):
-        incoming = "incoming/" + uuid.uuid4().hex[:12]
-        if not uses_jj(destination):
-            git(
-                destination, "fetch", "--no-tags", "--no-write-fetch-head",
-                repository_directory(source),
-                "refs/heads/" + bookmark + ":refs/heads/" + incoming,
-            )
-            return {"bookmark": incoming, "commit": commit, "change": None}
-        remote = "transfer-" + uuid.uuid4().hex
-        jj(destination, "git", "remote", "add", remote, repository_directory(source))
-        try:
-            jj(destination, "git", "fetch", "--remote", remote, "--branch", bookmark)
-            jj(destination, "bookmark", "create", incoming, "-r", commit)
-        finally:
-            jj(destination, "git", "remote", "remove", remote)
-    return {
-        "bookmark": incoming,
-        "commit": commit,
-        "change": jj(destination, "log", "-r", commit, "--no-graph", "-T", "change_id"),
-    }
 
 
 def visible_root(record):
@@ -688,6 +395,9 @@ def keeps_caller_environment(environment, cwd):
     # They already have the environment supplied by devenv's task runner.
     if environment.get("AGENT_EXEC_ACTIVATING") or environment.get("DEVENV_TASK_OUTPUT_FILE"):
         return True
+    # A command that runs after its setup failed doesn't repeat that setup for every shell it starts.
+    if environment.get("AGENT_EXEC_SETUP_FAILED"):
+        return True
     # A tool that clears the environment, such as Vite+ for a cached task,
     # keeps PATH but drops the launcher's variables.
     if "AGENT_EXEC_ROOT" not in environment:
@@ -743,7 +453,16 @@ def activate(command):
                 [os.environ["AGENT_EXEC_LAUNCHER"], "request", "environment-root", str(root)],
                 env=env, check=True, timeout=30,
             )
-        current_environment, task_exports = devenv_environment.evaluate(root, cache, env)
+        try:
+            current_environment, task_exports = devenv_environment.evaluate(root, cache, env)
+        except ValueError as error:
+            # An agent's shell keeps starting in the directory it last changed into, so stopping
+            # here would leave it unable to run anything, even a `cd` out or a fix.
+            print(f"agent-exec: {error}\nagent-exec: this command runs with baseline tools only.",
+                  file=sys.stderr, flush=True)
+            backend = "baseline"
+            env["AGENT_EXEC_SETUP_FAILED"] = str(root)
+    if backend == "devenv":
         for name, value in current_environment.get("variables", {}).items():
             if value.get("type") == "exported" and environment_variable(name):
                 env[name] = value["value"]
@@ -882,22 +601,23 @@ def activate(command):
             "export " + name + "=" + shlex.quote(value)
             for name, value in task_exports.items() if environment_variable(name)
         )
-        env["AGENT_EXEC_ACTIVATING"] = str(root)
         hook = (
             "cd " + shlex.quote(str(root)) + "\n{\n" + hook + "\n} >&2\n"
             + exports + "\ncd " + shlex.quote(str(cwd))
             + '\nexport PATH="/run/agent-exec-bin:$PATH":' + shlex.quote(base_path)
             + '\nexport AGENT_EXEC_ENVIRONMENT_PATH="$PATH"'
             + ("\nexport PATH=" + shlex.quote(os.pathsep.join(additions)) + ':"$PATH"' if additions else "")
-            + "\nunset AGENT_EXEC_ACTIVATING"
         )
     if hook:
+        # Shells the hook starts, such as a package manager's lifecycle scripts,
+        # keep its environment instead of activating again and rerunning the hook.
+        env["AGENT_EXEC_ACTIVATING"] = str(root)
         command = [
             os.environ["AGENT_EXEC_REAL_BASH"],
             "--noprofile",
             "--norc",
             "-c",
-            hook + '\nexport AGENT_EXEC_PATH="$PATH"\nexec "$@"',
+            hook + '\nunset AGENT_EXEC_ACTIVATING\nexport AGENT_EXEC_PATH="$PATH"\nexec "$@"',
             "agent-environment",
             *command,
         ]
@@ -924,19 +644,14 @@ def recent_failure(cache, key):
 
 def environment_failure(root, cache, stderr):
     """Summarize a failed evaluation with Nix's final error and the full log's visible path."""
-    lines = [line.strip() for line in stderr.splitlines() if line.strip()]
-    errors = [index for index, line in enumerate(lines) if line.startswith("error:")]
-    summary = lines[errors[-1]:][:6] if errors else lines[-6:]
+    summary = devenv_environment.final_error(stderr)
     if "is not tracked by Git" in stderr and tool_environments.colocated_jj_repository(root):
         summary.append("In this jj repository, run `jj st` instead to track new files; it reports why a snapshot fails.")
-    # The tool cache is also mounted at ~/.local/state/agent-environment.
-    visible = Path("~/.local/state/agent-environment") / (cache / "error").relative_to(
-        os.environ["AGENT_EXEC_TOOL_CACHE"]
-    )
     return "\n".join([
         "agent-exec: project environment could not be rebuilt; using previous tools.",
         *("  " + line for line in summary),
-        f"Full log: {visible}. Retrying after {FAILURE_RETRY_SECONDS} s or when project files change.",
+        f"Full log: {devenv_environment.visible_path(cache / 'error')}."
+        f" Retrying after {FAILURE_RETRY_SECONDS} s or when project files change.",
     ])
 
 

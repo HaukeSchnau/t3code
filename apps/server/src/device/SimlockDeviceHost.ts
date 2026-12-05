@@ -26,6 +26,7 @@ import * as Random from "effect/Random";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { truncate } from "@t3tools/shared/String";
 import type { NodeRuntimeUnavailableError } from "@t3tools/shared/nodeRuntime";
@@ -33,9 +34,11 @@ import type { NodeRuntimeUnavailableError } from "@t3tools/shared/nodeRuntime";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import { resolveSeparateProjectProvider } from "../project/ProjectExecution.ts";
 import { requireSettingsSecret } from "../secrets/settingsSecretValue.ts";
 import { writeAgentDeviceConfig } from "./AgentDeviceTarget.ts";
 import * as DeviceHost from "./DeviceHost.ts";
+import { wakeDeviceHost, wakeFailureReason } from "./deviceHostWake.ts";
 
 const CATALOG_TTL_MS = 60_000;
 const REQUEST_TIMEOUT = Duration.seconds(15);
@@ -250,6 +253,7 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
   const services = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
   const environment = yield* HostProcess.Environment;
   const secrets = yield* SecretResolver.SecretResolver;
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const hostId = config.id;
   const gateway = config.gatewayUrl.replace(/\/$/, "");
   const agentDeviceUrl = `${gateway}/v1/agent-device`;
@@ -344,6 +348,7 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
           "--json",
         ],
         env: agentEnvironment,
+        execution: "host",
         ...(options.cwd ? { cwd: options.cwd } : {}),
         timeout: options.timeout ?? COMMAND_TIMEOUT,
       })
@@ -557,6 +562,11 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
     const dir = path.join(hostDir, suffix);
     const configPath = path.join(dir, "agent-device.json");
     const agentToken = yield* currentToken;
+    if (config.wakeCommand)
+      yield* wakeDeviceHost(hostId, [...config.wakeCommand, target.platform]).pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Effect.mapError((error) => unavailable(wakeFailureReason(error) ?? error.message, error)),
+      );
     yield* writeAgentDeviceConfig(configPath, {
       baseUrl: agentDeviceUrl,
       token: agentToken,
@@ -565,10 +575,15 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
       Effect.provide(services),
       Effect.mapError((cause) => unavailable("Could not write the agent-device config.", cause)),
     );
-    // agent-device ties installs to the directory that opened the session.
-    const installDirectory = context?.workspaceRoot
+    // agent-device ties installs to the directory that opened the session. The open runs on the
+    // host, and an agent in a project environment, such as a world, may see that directory elsewhere.
+    const openDirectory = context?.workspaceRoot
       ? yield* fs.realPath(context.workspaceRoot).pipe(Effect.orElseSucceed(() => dir))
       : dir;
+    const installDirectory = yield* resolveSeparateProjectProvider(openDirectory, environment).pipe(
+      Effect.map((project) => project?.cwd ?? openDirectory),
+      Effect.orElseSucceed(() => openDirectory),
+    );
     const pending = { session, configPath };
     const stopsAtOpen = stops;
     return yield* Effect.gen(function* () {
@@ -583,7 +598,7 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
           target.model,
           ...(target.osVersion === undefined ? [] : ["--physical", "--os", target.osVersion]),
         ],
-        { cwd: installDirectory, timeout: OPEN_TIMEOUT },
+        { cwd: openDirectory, timeout: OPEN_TIMEOUT },
       );
       const record = yield* fs
         .readFileString(path.join(dir, "remote-connections", `${session}.json`))
