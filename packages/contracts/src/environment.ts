@@ -256,10 +256,10 @@ export const ExecutionEnvironmentDescriptor = Schema.Struct({
 });
 export type ExecutionEnvironmentDescriptor = typeof ExecutionEnvironmentDescriptor.Type;
 
-// Clients paste the address into shell commands, so only plain DNS names pass. A letter in the
-// last label keeps IP literals out.
+// Clients paste the address into shell commands, so only plain DNS names pass. A last label that
+// starts with a letter keeps IP literals out, hexadecimal ones too.
 const SAFE_PUBLIC_MCP_URL =
-  /^https:\/\/[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z0-9-]*[A-Za-z][A-Za-z0-9-]*(:[0-9]{1,5})?\/mcp$/;
+  /^https:\/\/[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z][A-Za-z0-9-]*(:[0-9]{1,5})?\/mcp$/;
 
 /** A `publicMcpUrl` that is an https `/mcp` address on a plain DNS name, else undefined. */
 export function safePublicMcpUrl(value: string | undefined): string | undefined {
