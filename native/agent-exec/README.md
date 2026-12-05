@@ -12,7 +12,7 @@ The launcher hands every `--setenv` to Bubblewrap through `--args` on a memfd, n
 
 Codex keeps its sessions in the thread's home layer, with its native auth file bind-mounted writable. Verified against `rust-v0.153.4`'s `FileAuthStorage::save`, which updates the file in place. Login/logout or storage-format changes need outside help and a runtime review. Claude's configuration directory supports native atomic credential replacement; existing non-configuration entries and known runtime directories are masked with project-private storage. Account tools keep their configuration, secrets, refresh tokens, and keyrings on the host. There is no separate list of mail/vault/forge secret mounts to maintain. Git and Jujutsu stay local to the project, with normal Git/SSH configuration and GitHub credential helpers routed through `gh`. An available SSH agent socket is forwarded. Connection multiplexing sockets configured under `~/.ssh` are disabled inside the environment, because that directory is read-only there.
 
-Native account commands include `gog`, `himalaya`, `personal-email-health`, `bw-personal`, `bw-work`, `bitwarden-agent-health`, `slackcli`, `gh`, `tea`, and the store CLIs `asc` and `gplay`. They keep their CLI arguments, stdin/stdout/stderr, exit status, cancellation, and interactive terminal behavior. A Unix socket passes the standard file descriptors to the host worker. Interactive calls with all three descriptors attached to a terminal get a controlling PTY with window-size forwarding. Mixed terminal/redirection calls retain their separate descriptors but do not get a new controlling terminal.
+Native account commands include `gog`, `himalaya`, `personal-email-health`, `bw-personal`, `bw-work`, `bitwarden-agent-health`, `slackcli`, `gh`, `gt`, `tea`, and the store CLIs `asc` and `gplay`. They keep their CLI arguments, stdin/stdout/stderr, exit status, cancellation, and interactive terminal behavior. A Unix socket passes the standard file descriptors to the host worker. Interactive calls with all three descriptors attached to a terminal get a controlling PTY with window-size forwarding. Mixed terminal/redirection calls retain their separate descriptors but do not get a new controlling terminal.
 
 `agent-device` uses the launching T3 environment's generated launcher under `userdata/device/bin`. Call `device_open` first and retain its `--config` and `--session` arguments. The host executes the command with access to T3's SSH forwards; project paths, `/tmp`, and published artifacts use the same file exchange mounts as account commands. `agent-exec` writes the capability wrapper to that path in the home layer on every launch. Unlike mounts, this reaches provider processes started before a runtime update. `help`, `--help` and `-h` calls need no device flags; the host still validates `--config` for everything else. The bridge does not fall back to a global device CLI. It runs in the host network namespace, so `agent-device cdp` without `--url` probes host loopback. Device reservations and human takeover remain responsibilities of T3 and the device host.
 
@@ -90,8 +90,7 @@ For devenv, commit `devenv.nix`, `devenv.yaml`, and `devenv.lock`. The runtime p
 CLI 2.3.1 and runs `tasks run devenv:enterShell --mode all` followed by
 `print-dev-env --json`, then the hook and task exports. This explicit task command
 fails setup reliably; 2.3.1's `devenv shell` convenience command ignores failed
-entry tasks. Setup output is replayed on stderr only when a step fails, times out,
-or is cancelled; successful entries print nothing except hook output and task
+entry tasks. Successful entries print nothing except hook output and task
 messages. A created or updated `devenv.lock` is announced on stderr.
 Native devenv creates a missing lock and reconciles changed declared inputs during
 entry. Review and commit the resulting lock; the adapter does not freeze it.
@@ -103,15 +102,22 @@ Cold devenv setup reports its current phase on stderr every 15 seconds while it
 runs or waits for another entry. Warm entries stay quiet. A setup step stops
 once its processes have used less than 1% of a CPU for 15 minutes, so a first
 install on a busy host keeps going while a hung download or lock still ends; a
-wait for another entry's lock has a 15-minute limit. Stopping prints an exact
-baseline repair command. `--setup-timeout SECONDS` changes both, for example
+wait for another entry's lock has a 15-minute limit. `--setup-timeout SECONDS`
+changes both, for example
 `agent-exec exec --cwd WORKSPACE --setup-timeout 1800 -- bash`, and leaves the
-requested command's runtime alone. Repairing a
-broken definition does not require successful setup. From an agent whose shell
-is blocked, use its editor/file tool to create `.devenv/agent-exec-baseline` at
-the selected environment root. Subsequent commands use baseline tools and print
-a repair-mode notice. Fix the definition, then delete the marker to resume
-normal setup. The marker lives in private, ignored devenv state.
+requested command's runtime alone.
+
+When setup fails or times out, the command still runs, with baseline tools;
+a cancelled setup cancels the command. An agent's shell starts every command in the directory it last
+changed into, so stopping there would leave it unable to run even a `cd` or a
+fix. The command first prints Nix's final error and the path of the full log,
+the tools-cache `error` file; the whole trace is tens of kilobytes, more than
+an agent's tool shows. Shells the command starts keep its baseline environment
+instead of repeating the failed setup. Each new command tries setup again. To
+skip a setup that fails slowly while you fix it, create
+`.devenv/agent-exec-baseline` at the selected environment root. Commands then
+use baseline tools and print a repair-mode notice until you delete the marker.
+The marker lives in private, ignored devenv state.
 
 Devenv evaluation/task state, generated files and sockets stay private in each
 workspace. Plain-directory lower caches are masked at mount and at entry,
@@ -136,8 +142,7 @@ tools, prints Nix's final error, and writes the full log to the tools-cache
 `error` file named in that message. The same inputs are not evaluated again for
 60 seconds, so a broken definition does not cost an evaluation per command;
 edits retry immediately. Devenv reads the working tree directly and needs
-neither behaviour. Failed devenv entry stops the
-requested operation; use the baseline override for recovery. Project tools and
+neither behaviour. Project tools and
 the baseline remain on PATH in either backend, including managed login shells.
 Custom startup files remain user-owned; only the generated startup is upgraded.
 

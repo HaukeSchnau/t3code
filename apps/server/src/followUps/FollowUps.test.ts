@@ -9,6 +9,7 @@ import {
   type FollowUpOrigin,
   ThreadId,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -571,6 +572,79 @@ describe("FollowUps", () => {
           agent,
         );
         assert.strictEqual(confirmed.status, "dropped");
+      }),
+    ),
+  );
+
+  it.effect("marks news apart from rewording, and counts open follow-ups per lane", () =>
+    withFollowUps(({ followUps, runDueScan }) =>
+      Effect.gen(function* () {
+        const at = (hour: number) =>
+          DateTime.formatIso(DateTime.makeUnsafe(Date.UTC(2026, 11, 1, hour)));
+        yield* TestClock.setTime(Date.parse(at(0)));
+        const question = yield* followUps.save(
+          { ...explained, title: "Pick a backup provider", lane: "you" },
+          agent,
+        );
+        const work = yield* followUps.save({ ...explained, title: "Tidy the build cache" }, agent);
+        const dated = yield* followUps.save(
+          { ...explained, title: "Renew the domain", dueAt: at(5) },
+          agent,
+        );
+        assert.strictEqual(question.newsAt, at(0));
+
+        yield* TestClock.setTime(Date.parse(at(1)));
+        const reworded = yield* followUps.save(
+          { id: question.id, summary: "Clearer words.", priority: "high" },
+          agent,
+        );
+        assert.strictEqual(reworded.newsAt, at(0));
+        assert.strictEqual(reworded.updatedAt, at(1));
+        const workNext = yield* followUps.save({ id: work.id, next: "Another step." }, agent);
+        assert.strictEqual(workNext.newsAt, at(0));
+
+        yield* TestClock.setTime(Date.parse(at(2)));
+        const asked = yield* followUps.save(
+          { id: question.id, next: "B2 or S3? I'd take B2." },
+          agent,
+        );
+        assert.strictEqual(asked.newsAt, at(2));
+        const moved = yield* followUps.save({ id: work.id, lane: "you" }, agent);
+        assert.strictEqual(moved.newsAt, at(2));
+
+        yield* TestClock.setTime(Date.parse(at(6)));
+        yield* runDueScan;
+        const returned = (yield* followUps.snapshot({})).followUps.find(
+          (followUp) => followUp.id === dated.id,
+        );
+        assert.strictEqual(returned?.newsAt, at(6));
+        // A read without words lists the latest news first, not the latest rewording.
+        yield* followUps.save({ id: work.id, summary: "Reworded again." }, agent);
+        assert.deepEqual(
+          (yield* followUps.search({ limit: 1 })).map((match) => match.followUp.id),
+          [dated.id],
+        );
+
+        yield* followUps.save(
+          { ...explained, title: "Snoozed question", lane: "you", dueAt: at(30) },
+          agent,
+        );
+        yield* followUps.save(
+          { ...explained, title: "Once the mirror is back", lane: "check", dueAt: at(30) },
+          agent,
+        );
+        yield* followUps.save({ ...explained, title: "A second runner", lane: "idea" }, agent);
+        yield* followUps.save({ title: "Written by hand" }, user);
+        const closed = yield* followUps.save({ ...explained, title: "Already done" }, agent);
+        yield* followUps.save({ id: closed.id, status: "done", result: "Done." }, agent);
+        assert.deepEqual(yield* followUps.counts, {
+          you: 2,
+          ready: 1,
+          check: 1,
+          idea: 1,
+          unsorted: 1,
+          later: 1,
+        });
       }),
     ),
   );

@@ -202,6 +202,50 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
     }),
   );
   it.effect.each([
+    { configured: "https://mcp.example.test/mcp", published: "https://mcp.example.test/mcp" },
+    { configured: " https://mcp.example.test/mcp ", published: "https://mcp.example.test/mcp" },
+    { configured: "http://mcp.example.test/mcp", published: undefined },
+    { configured: "https://mcp.example.test/", published: undefined },
+    { configured: "https://mcp.example.test/mcp?x=1", published: undefined },
+    { configured: "not a url", published: undefined },
+    { configured: "https://mcp.example.test/mcp?", published: undefined },
+    { configured: "https://mcp.example.test/mcp#", published: undefined },
+    {
+      configured: "https://mcp.example.test:8443/mcp",
+      published: "https://mcp.example.test:8443/mcp",
+    },
+    { configured: "https://mcp.example.test$(id)/mcp", published: undefined },
+    { configured: "https://mcp.example.test/MCP", published: undefined },
+    { configured: "https://mcp.example.test:65536/mcp", published: undefined },
+    { configured: "https://example.123/mcp", published: undefined },
+    { configured: "https://127.0.0.1/mcp", published: undefined },
+    { configured: "https://127.0.0.0x1/mcp", published: undefined },
+  ])(
+    "publishes the public MCP URL $configured only when it is an https /mcp URL on a plain DNS name",
+    (row) =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const baseDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-server-environment-public-mcp-test-",
+        });
+        const descriptor = yield* Effect.gen(function* () {
+          const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
+          return yield* serverEnvironment.getDescriptor;
+        }).pipe(
+          Effect.provide(
+            layerServerEnvironment(baseDir).pipe(
+              Layer.provide(
+                ConfigProvider.layer(
+                  ConfigProvider.fromEnv({ env: { T3CODE_PUBLIC_MCP_URL: row.configured } }),
+                ),
+              ),
+            ),
+          ),
+        );
+        expect(descriptor.publicMcpUrl).toBe(row.published);
+      }),
+  );
+  it.effect.each([
     { platform: "darwin", architecture: "arm64", supported: true },
     { platform: "linux", architecture: "x64", supported: true },
     { platform: "linux", architecture: "x64", libc: "musl", supported: false },
