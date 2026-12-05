@@ -4,7 +4,6 @@ import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import {
   CheckIcon,
   ChevronDownIcon,
-  FlaskConicalIcon,
   FolderGit2Icon,
   FolderGitIcon,
   FolderIcon,
@@ -13,11 +12,6 @@ import { T, useGT, plural, part } from "gt-react";
 import { memo, type ReactNode, useState } from "react";
 
 import { useArchivedThreadSnapshots } from "../lib/archivedThreadsState";
-import {
-  setIsolatedWorkspaceChoice,
-  useIsolatedWorkspaceChoice,
-  useWorkspaceProfile,
-} from "../lib/managedWorkspaces";
 import { useThreadShellsForProjectRefs } from "../state/entities";
 import type { EnvMode } from "./BranchToolbar.logic";
 import { ComposerContextLabel } from "./ComposerContextLabel";
@@ -26,14 +20,12 @@ import { useComposerMenuProps } from "./chat/composerEventScope";
 import { Checkbox } from "./ui/checkbox";
 import { Input } from "./ui/input";
 import { Popover, PopoverPopup, PopoverTrigger } from "./ui/popover";
-import { Radio, RadioGroup } from "./ui/radio-group";
 
 const EMPTY_ENVIRONMENT_IDS: ReadonlyArray<EnvironmentId> = [];
 
 interface ManagedWorkspaceSelectorProps {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
-  readonly isolated: boolean;
   readonly forceNewWorktree: boolean;
   readonly envLocked: boolean;
   readonly effectiveEnvMode: EnvMode;
@@ -83,8 +75,6 @@ export const ManagedWorkspaceSelector = memo(function ManagedWorkspaceSelector(
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [showSettled, setShowSettled] = useState(false);
-  const [profile, setProfile] = useWorkspaceProfile();
-  const isolatedChoice = useIsolatedWorkspaceChoice() && props.isolated;
   const projectRefs = open ? [scopeProjectRef(props.environmentId, props.projectId)] : [];
   const threads = useThreadShellsForProjectRefs(projectRefs);
   const archiveEnvironmentIds =
@@ -106,17 +96,9 @@ export const ManagedWorkspaceSelector = memo(function ManagedWorkspaceSelector(
     : props.activeWorktreePath
       ? workspaceLabel(props.activeWorktreePath)
       : isNew
-        ? isolatedChoice
-          ? gt`New isolated workspace`
-          : gt`New workspace`
+        ? gt`New workspace`
         : gt`Project checkout`;
-  const Icon = props.activeWorktreePath
-    ? FolderGitIcon
-    : isNew
-      ? isolatedChoice
-        ? FlaskConicalIcon
-        : FolderGit2Icon
-      : FolderIcon;
+  const Icon = props.activeWorktreePath ? FolderGitIcon : isNew ? FolderGit2Icon : FolderIcon;
   const content = (
     <>
       <Icon className="size-3 shrink-0" />
@@ -135,8 +117,7 @@ export const ManagedWorkspaceSelector = memo(function ManagedWorkspaceSelector(
     );
   }
 
-  const choose = (action: () => void, isolated = false) => {
-    setIsolatedWorkspaceChoice(isolated);
+  const choose = (action: () => void) => {
     action();
     setOpen(false);
   };
@@ -166,18 +147,9 @@ export const ManagedWorkspaceSelector = memo(function ManagedWorkspaceSelector(
           icon={<FolderGit2Icon className="size-4 shrink-0" />}
           title={gt`New workspace`}
           detail={gt`A separate copy for this task`}
-          selected={isNew && !isolatedChoice}
+          selected={isNew}
           onSelect={() => choose(() => props.onEnvModeChange("worktree"))}
         />
-        {props.isolated ? (
-          <Row
-            icon={<FlaskConicalIcon className="size-4 shrink-0" />}
-            title={gt`New isolated workspace`}
-            detail={gt`A clean room that can't see your other projects`}
-            selected={isNew && isolatedChoice}
-            onSelect={() => choose(() => props.onEnvModeChange("worktree"), true)}
-          />
-        ) : null}
         <Row
           icon={<FolderIcon className="size-4 shrink-0" />}
           title={gt`Project checkout`}
@@ -240,36 +212,6 @@ export const ManagedWorkspaceSelector = memo(function ManagedWorkspaceSelector(
               <T>Show settled</T>
             </label>
           </>
-        ) : null}
-        {isolatedChoice && isNew ? (
-          <details className="mt-1 border-t px-2 pt-1.5 text-xs">
-            <summary className="cursor-pointer text-muted-foreground">
-              <T>Clean room setup</T>
-            </summary>
-            <div className="py-2">
-              <RadioGroup
-                aria-label={gt`Agent setup`}
-                value={profile}
-                onValueChange={(value) => setProfile(value === "minimal" ? "minimal" : "familiar")}
-              >
-                {(["familiar", "minimal"] as const).map((value) => (
-                  <label key={value} className="flex items-start gap-2">
-                    <Radio value={value} className="mt-0.5" />
-                    <span>
-                      {value === "familiar"
-                        ? gt({ context: "clean room agent setup" })`Familiar`
-                        : gt({ context: "clean room agent setup" })`Minimal`}
-                      <span className="block text-muted-foreground">
-                        {value === "familiar"
-                          ? gt`Keeps your global instructions and skills`
-                          : gt`Starts with the project's own instructions and tools`}
-                      </span>
-                    </span>
-                  </label>
-                ))}
-              </RadioGroup>
-            </div>
-          </details>
         ) : null}
       </PopoverPopup>
     </Popover>
