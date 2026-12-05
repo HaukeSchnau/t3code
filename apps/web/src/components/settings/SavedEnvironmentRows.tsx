@@ -234,6 +234,7 @@ export function SavedBackendListRow({
   const connectedTarget = isConnected && prepared._tag === "Some" ? prepared.value.target : null;
   const mcpUrl = environmentMcpUrl({
     entry: environment.entry,
+    publicMcpUrl: environment.serverConfig?.environment.publicMcpUrl,
     relayHttpBaseUrl: discoveredRelayHttpBaseUrl ?? lastRelayHttpBaseUrl,
     connectedTarget,
   });
@@ -496,7 +497,13 @@ export function SavedBackendListRow({
 }
 
 /** Copying the host's own MCP address, for hosted agents or agents on this machine. */
-export function LocalEnvironmentMcpUrlRow({ entry }: { readonly entry: ConnectionCatalogEntry }) {
+export function LocalEnvironmentMcpUrlRow({
+  entry,
+  publicMcpUrl,
+}: {
+  readonly entry: ConnectionCatalogEntry;
+  readonly publicMcpUrl: string | undefined;
+}) {
   const cloudLink = usePrimaryCloudLinkState();
   const setting = useSearchableSetting();
   const gt = useGT();
@@ -506,10 +513,11 @@ export function LocalEnvironmentMcpUrlRow({ entry }: { readonly entry: Connectio
     tunnelHostname: cloudLink.data?.tunnelHostname,
     relayEndpoint: undefined,
   });
-  const mcpUrl = tunnelMcpUrl ?? localEnvironmentMcpUrl({ entry });
+  const mcpUrl = publicMcpUrl ?? tunnelMcpUrl ?? localEnvironmentMcpUrl({ entry });
   if (mcpUrl === null) return null;
-  const tunnelAvailable = tunnelMcpUrl !== null;
-  const tunnelReachability = tunnelAvailable ? cloudLink.data?.reachability : undefined;
+  const hostedAgentUrl = publicMcpUrl !== undefined || tunnelMcpUrl !== null;
+  const tunnelReachability =
+    publicMcpUrl === undefined && tunnelMcpUrl !== null ? cloudLink.data?.reachability : undefined;
   const loopback = isLoopbackHostname(new URL(mcpUrl).hostname);
   return (
     <SettingsRow
@@ -519,7 +527,7 @@ export function LocalEnvironmentMcpUrlRow({ entry }: { readonly entry: Connectio
           ? gt`Tunnel connected. Give this URL to a hosted agent, such as ChatGPT: ${{ url: mcpUrl }}`
           : tunnelReachability?.status === "unreachable"
             ? gt`T3 Connect is unreachable right now, so a hosted agent can use this URL after the tunnel recovers: ${{ url: mcpUrl }}`
-            : tunnelAvailable
+            : hostedAgentUrl
               ? gt`Give this URL to a hosted agent, such as ChatGPT: ${{ url: mcpUrl }}`
               : loopback
                 ? gt`Give this URL to an agent running on this machine: ${{ url: mcpUrl }}`

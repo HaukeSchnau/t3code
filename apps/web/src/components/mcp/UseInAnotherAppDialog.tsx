@@ -87,11 +87,26 @@ function UseInAnotherAppDialog({ requested }: { readonly requested: EnvironmentI
   const { environment, label } = useAccessEnvironment(requested);
   const gt = useGT();
   const title = `${gt`Use T3 Code in another app (MCP)`} · ${label ?? "T3 Code"}`;
+  const publicMcpUrl = environment?.serverConfig?.environment.publicMcpUrl;
   return (
     <Dialog open onOpenChange={(open) => (open ? undefined : close())}>
       <WizardPopup>
-        {environment !== null && hasCloudPublicConfig() ? (
-          <Wizard key={environment.environmentId} environment={environment} title={title} />
+        {environment !== null && publicMcpUrl !== undefined ? (
+          // Approval happens on the environment's own page there, so it takes a code.
+          <Wizard
+            key={environment.environmentId}
+            environment={environment}
+            title={title}
+            mcpUrl={publicMcpUrl}
+            gateScreen={null}
+            hostedApproval={false}
+          />
+        ) : environment !== null && hasCloudPublicConfig() ? (
+          <T3ConnectWizard
+            key={environment.environmentId}
+            environment={environment}
+            title={title}
+          />
         ) : (
           <>
             <WizardHeader title={title} />
@@ -120,25 +135,48 @@ const HOSTED_APPROVAL_STEPS = [STEPS[0], STEPS[2]] as const;
 type Step = 0 | 1 | 2;
 type Choice = McpApp | "other";
 
-function Wizard({
+function T3ConnectWizard({
   environment,
   title,
 }: {
   readonly environment: EnvironmentPresentation;
   readonly title: string;
 }) {
+  const gate = useGate(environment);
+  return (
+    <Wizard
+      environment={environment}
+      title={title}
+      mcpUrl={gate.gate.kind === "open" ? gate.gate.mcpUrl : null}
+      gateScreen={<GateScreen environment={environment} gate={gate} />}
+      // The level is picked on the sign-in page, so the wizard neither asks for it nor needs a code.
+      hostedApproval={environment.serverConfig?.environment.capabilities.mcpHostedApproval === true}
+    />
+  );
+}
+
+function Wizard({
+  environment,
+  title,
+  mcpUrl,
+  gateScreen,
+  hostedApproval,
+}: {
+  readonly environment: EnvironmentPresentation;
+  readonly title: string;
+  /** Null until the gate opens. */
+  readonly mcpUrl: string | null;
+  readonly gateScreen: ReactNode;
+  readonly hostedApproval: boolean;
+}) {
   const gt = useGT();
   const m = useMessages();
-  const gate = useGate(environment);
   const levels = useGrantableLevels(environment);
   const [step, setStep] = useState<Step>(0);
   const [choice, setChoice] = useState<Choice | null>(null);
   const [picked, setPicked] = useState<AuthMcpClientAccess | null>(null);
   const access = picked ?? DEFAULT_LEVELS.find((level) => levels.get(level) === undefined) ?? null;
-  const open = gate.gate.kind === "open";
-  // The level is picked on the sign-in page, so the wizard neither asks for it nor needs a code.
-  const hostedApproval =
-    environment.serverConfig?.environment.capabilities.mcpHostedApproval === true;
+  const open = mcpUrl !== null;
   const steps = hostedApproval ? HOSTED_APPROVAL_STEPS : STEPS;
   const shownStep = hostedApproval && step === 2 ? 1 : step;
   const next = () => setStep(step === 0 ? (hostedApproval ? 2 : 1) : 2);
@@ -159,8 +197,8 @@ function Wizard({
         ) : null}
       </WizardHeader>
       <WizardPanel>
-        {gate.gate.kind !== "open" ? (
-          <GateScreen environment={environment} gate={gate} />
+        {mcpUrl === null ? (
+          gateScreen
         ) : step === 0 ? (
           <AppStep choice={choice} onChoose={setChoice} />
         ) : step === 1 ? (
@@ -189,7 +227,7 @@ function Wizard({
         ) : choice !== null && (hostedApproval || access !== null) ? (
           <ConnectStep
             environment={environment}
-            mcpUrl={gate.gate.mcpUrl}
+            mcpUrl={mcpUrl}
             choice={choice}
             access={hostedApproval ? null : access}
           />

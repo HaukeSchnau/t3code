@@ -95,6 +95,14 @@ describe("connection presentation", () => {
         relayHttpBaseUrl: "https://tunnel.example.test",
       }),
     ).toBe("https://tunnel.example.test/mcp");
+    expect(
+      environmentMcpUrl({
+        entry,
+        connectedTarget: lan.target,
+        publicMcpUrl: "https://mcp.example.test/mcp",
+        relayHttpBaseUrl: "https://tunnel.example.test",
+      }),
+    ).toBe("https://mcp.example.test/mcp");
   });
 
   // regression: #16909 Copy MCP URL falls back to an alternate route when the relay route has no address
