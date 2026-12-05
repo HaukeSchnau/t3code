@@ -97,6 +97,12 @@ const DEFAULT_IDLE_TIMEOUT_MS = 2 * 60 * 1000;
 // Without native resume, a released session comes back as a summary of the thread, so it stays longer.
 const NO_NATIVE_RESUME_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 const DEFAULT_MAX_IDLE_PIN_MS = 4 * 60 * 60 * 1000;
+// The agent keeps a started sign-in's OAuth state in its process while the user approves it.
+const MCP_SIGN_IN_HOLD_MS = 15 * 60 * 1000;
+const mcpSignInKey = (input: {
+  readonly providerThread: OrchestrationV2ProviderThread;
+  readonly server: string;
+}) => `${input.providerThread.id}\u0000${input.server}`;
 const RELEASE_SCOPE_CLOSE_TIMEOUT_MS = 30 * 1000;
 /** Past adapters' own 10 s stop fallbacks, so they settle first when the provider answers at all. */
 export const PROVIDER_INTERRUPT_TIMEOUT_MS = 15 * 1000;
@@ -369,8 +375,15 @@ interface LiveSessionEntry {
   readonly busyTurns: ReadonlySet<string>;
   readonly idleFiber: Fiber.Fiber<void, never> | null;
   readonly pinnedSinceMs: number | null;
+  /** When each started MCP sign-in, keyed by thread and server, stops keeping the session open. */
+  readonly mcpSignInHolds: ReadonlyMap<string, McpSignInHold>;
   /** Keyed by native thread: a fresh session leaves the replaced one to unload on its own timer. */
   readonly idleThreadUnloads: ReadonlyMap<ProviderThreadId, IdleThreadUnload>;
+}
+
+interface McpSignInHold {
+  readonly attempt: number;
+  readonly untilMs: number;
 }
 
 interface IdleThreadUnload {
@@ -1789,7 +1802,9 @@ export const layerWithOptions = (
           }
           // Capture runtime identity before yielding; replacements can reuse the session id.
           const probedRuntime = entry.runtime;
+          const checkedAtMs = yield* Clock.currentTimeMillis;
           const hasPendingWork =
+            [...entry.mcpSignInHolds.values()].some((hold) => hold.untilMs > checkedAtMs) ||
             (probedRuntime.hasPendingBackgroundWork === undefined
               ? false
               : yield* probedRuntime.hasPendingBackgroundWork.pipe(
@@ -1929,6 +1944,48 @@ export const layerWithOptions = (
         withActivityError(
           providerSessionId,
           scheduleIdleReleaseInternal(providerSessionId, options),
+        );
+
+      let lastMcpSignInAttempt = 0;
+      const updateMcpSignInHolds = (
+        providerSessionId: ProviderSessionId,
+        update: (holds: Map<string, McpSignInHold>) => boolean,
+      ) =>
+        Ref.update(sessions, (current) => {
+          const key = sessionKey(providerSessionId);
+          const entry = current.get(key);
+          if (entry === undefined) return current;
+          const holds = new Map(entry.mcpSignInHolds);
+          if (!update(holds)) return current;
+          const updated = new Map(current);
+          updated.set(key, { ...entry, mcpSignInHolds: holds });
+          return updated;
+        });
+      /** Succeeds with the attempt, so a superseded attempt's failure leaves its successor held. */
+      const holdForMcpSignIn = Effect.fn("ProviderSessionManager.holdForMcpSignIn")(function* (
+        providerSessionId: ProviderSessionId,
+        signIn: string,
+      ) {
+        const hold = {
+          attempt: ++lastMcpSignInAttempt,
+          untilMs: (yield* Clock.currentTimeMillis) + MCP_SIGN_IN_HOLD_MS,
+        };
+        yield* updateMcpSignInHolds(providerSessionId, (holds) => {
+          holds.set(signIn, hold);
+          return true;
+        });
+        return hold.attempt;
+      });
+      const releaseMcpSignIn = (
+        providerSessionId: ProviderSessionId,
+        signIn: string,
+        attempt?: number,
+      ) =>
+        updateMcpSignInHolds(
+          providerSessionId,
+          (holds) =>
+            (attempt === undefined || holds.get(signIn)?.attempt === attempt) &&
+            holds.delete(signIn),
         );
 
       const attachThread = (input: {
@@ -2719,6 +2776,7 @@ export const layerWithOptions = (
       ): ProviderAdapter.ProviderAdapterV2SessionRuntime => {
         const providerSessionId = runtime.providerSessionId;
         const subscribeEvents = makeEventSubscription(eventSubscribers);
+        const mcpSignIn = runtime.mcpSignIn;
         const turnMetrics = (operation: string, model?: string) =>
           withMetrics({
             counter: providerTurnsTotal,
@@ -2959,6 +3017,31 @@ export const layerWithOptions = (
                       turnMetrics("compact", input.modelSelection.model),
                     ),
                   ),
+              }),
+          ...(mcpSignIn === undefined
+            ? {}
+            : {
+                mcpSignIn: {
+                  // Held from the start: a slow agent launch can outlast the idle timeout.
+                  start: (input) =>
+                    holdForMcpSignIn(providerSessionId, mcpSignInKey(input)).pipe(
+                      Effect.flatMap((attempt) =>
+                        observeActivity(providerSessionId, touchActivity(providerSessionId)).pipe(
+                          Effect.andThen(mcpSignIn.start(input)),
+                          Effect.onExit((exit) =>
+                            Exit.isSuccess(exit) && exit.value.authorizationUrl !== null
+                              ? Effect.void
+                              : releaseMcpSignIn(providerSessionId, mcpSignInKey(input), attempt),
+                          ),
+                        ),
+                      ),
+                    ),
+                  complete: (input) =>
+                    observeActivity(providerSessionId, touchActivity(providerSessionId)).pipe(
+                      Effect.andThen(mcpSignIn.complete(input)),
+                      Effect.tap(() => releaseMcpSignIn(providerSessionId, mcpSignInKey(input))),
+                    ),
+                },
               }),
           steerTurn: (input) =>
             observeActivity(providerSessionId, touchActivity(providerSessionId)).pipe(
@@ -3669,6 +3752,7 @@ export const layerWithOptions = (
                 busyTurns: new Set(),
                 idleFiber: null,
                 pinnedSinceMs: null,
+                mcpSignInHolds: new Map(),
                 idleThreadUnloads: new Map(),
               };
               // Publish the entry and its generation in one step, so an interruption cannot leave a
