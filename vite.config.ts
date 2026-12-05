@@ -64,31 +64,6 @@ const RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS = {
     "Pick a glyph by meaning from PullRequestGlyph in apps/web/src/components/pullRequest/pullRequestIcons.tsx so every surface draws the same pull request the same way.",
 };
 
-// oxlint runs its React Compiler pass on every file when any of these rules is on in the base
-// config, even where an override turns them off. ChatView's 4,200-line component needs 6.2 GB
-// and a minute in that pass (oxlint 1.94 to 1.96), more than a CI job holds, so the rules are on
-// only in an override that skips it. Remove once oxlint handles ChatView or it is split up.
-const REACT_COMPILER_SKIPPED_FILES = ["apps/web/src/components/ChatView.tsx"];
-const REACT_COMPILER_RULES = {
-  "react/capitalized-calls": "error",
-  "react/error-boundaries": "warn",
-  "react/exhaustive-effect-dependencies": "error",
-  "react/globals": "warn",
-  "react/hooks": "warn",
-  "react/immutability": "error",
-  "react/incompatible-library": "warn",
-  "react/memo-dependencies": "error",
-  "react/no-deriving-state-in-effects": "warn",
-  "react/preserve-manual-memoization": "warn",
-  "react/purity": "error",
-  "react/refs": "error",
-  "react/set-state-in-effect": "error",
-  "react/set-state-in-render": "warn",
-  "react/static-components": "error",
-  "react/use-memo": "warn",
-  "react/void-use-memo": "warn",
-} as const;
-
 // Vite+ supports remote configuration before its published types include it.
 const cacheUrl = remoteCacheUrl(import.meta.dirname);
 const taskCacheConfig = {
@@ -184,11 +159,18 @@ export default defineConfig({
       "unicorn/prefer-array-find": "off",
       "unicorn/no-new-array": "off",
       "unicorn/no-array-reverse": "off",
-      ...Object.fromEntries(Object.keys(REACT_COMPILER_RULES).map((rule) => [rule, "off"])),
       "react/no-object-type-as-default-prop": "off",
       "react/jsx-no-constructed-context-values": "off",
+      "react/memo-dependencies": "error",
+      "react/purity": "error",
+      "react/refs": "error",
+      "react/exhaustive-effect-dependencies": "error",
+      "react/set-state-in-effect": "error",
+      "react/immutability": "error",
       "react/no-array-index-key": "error",
       "react/no-unstable-nested-components": "error",
+      "react/static-components": "error",
+      "react/capitalized-calls": "error",
       "typescript/no-extraneous-class": "error",
       "eslint/no-empty-pattern": "error",
       "eslint/no-new": "error",
@@ -252,11 +234,6 @@ export default defineConfig({
       "t3code/require-suppression-reason": "error",
     },
     overrides: [
-      {
-        files: ["**/*"],
-        excludeFiles: REACT_COMPILER_SKIPPED_FILES,
-        rules: REACT_COMPILER_RULES,
-      },
       {
         files: [
           "**/*.{test,spec,testkit}.{ts,tsx}",
@@ -544,7 +521,6 @@ export default defineConfig({
       {
         // React Compiler owns memoization; upstream rules do not ban redundant useMemo/useCallback.
         files: ["apps/web/src/**/*.{ts,tsx}"],
-        excludeFiles: REACT_COMPILER_SKIPPED_FILES,
         rules: {
           "react/exhaustive-effect-dependencies": "error",
           "react/globals": "error",
@@ -620,6 +596,32 @@ export default defineConfig({
         ],
         rules: {
           "t3code/no-mobile-uniwind-theme-escape-hatches": ["error", { allowUniwindTheme: true }],
+        },
+      },
+      {
+        // oxlint 1.94 to 1.96 needs 6.2 GB and a minute for React Compiler analysis of ChatView's
+        // 4,200-line component, more than a CI job holds. Analysis runs while any compiler rule is
+        // on for the file. Remove once oxlint handles ChatView or it is split up.
+        files: ["apps/web/src/components/ChatView.tsx"],
+        rules: {
+          "react/capitalized-calls": "off",
+          "react/error-boundaries": "off",
+          "react/exhaustive-effect-dependencies": "off",
+          "react/globals": "off",
+          "react/hooks": "off",
+          "react/immutability": "off",
+          "react/incompatible-library": "off",
+          "react/memo-dependencies": "off",
+          "react/no-deriving-state-in-effects": "off",
+          "react/preserve-manual-memoization": "off",
+          "react/purity": "off",
+          "react/refs": "off",
+          "react/set-state-in-effect": "off",
+          "react/set-state-in-render": "off",
+          "react/static-components": "off",
+          "react/unsupported-syntax": "off",
+          "react/use-memo": "off",
+          "react/void-use-memo": "off",
         },
       },
     ],
