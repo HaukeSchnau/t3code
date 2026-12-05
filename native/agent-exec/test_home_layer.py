@@ -2,6 +2,7 @@ import errno
 import json
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -171,6 +172,21 @@ class ThreadEnvironmentTests(unittest.TestCase):
             home_layer.clear_dead_mount(runtime, mount)
             home_layer.clear_dead_mount(runtime, self.base / "missing")
         run.assert_not_called()
+
+    def test_a_failed_namespace_helper_stops_its_thread_and_a_requested_stop_does_not(self):
+        calls = self.base / "calls"
+        systemctl = self.base / "systemctl"
+        systemctl.write_text(f'#!/bin/sh\necho "$@" >> {calls}\n')
+        systemctl.chmod(0o755)
+        with patch.object(runtime.shutil, "which", return_value=str(systemctl)):
+            prop = runtime.stop_thread_on_failure(self.record)
+        command = shlex.split(prop.removeprefix("--property=ExecStopPost="))
+        # What systemd runs: `$$` in a unit's command line is a literal `$`.
+        command = [part.replace("$$", "$") for part in command]
+        for result in ["success", "oom-kill", "signal", "exit-code"]:
+            subprocess.run(command, env={"SERVICE_RESULT": result}, check=True)
+        stop = "--user stop --no-block app-t3code-agents-t0123456789abcdef0123.slice\n"
+        self.assertEqual(calls.read_text(), stop * 3)
 
     def test_localhost_resolves_to_ipv4_only_and_dns_goes_through_pasta(self):
         hosts = self.base / "hosts"
