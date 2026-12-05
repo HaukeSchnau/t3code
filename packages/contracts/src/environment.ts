@@ -261,6 +261,14 @@ export const ExecutionEnvironmentDescriptor = Schema.Struct({
 });
 export type ExecutionEnvironmentDescriptor = typeof ExecutionEnvironmentDescriptor.Type;
 
+// Clients paste the address into shell commands, so only plain DNS names pass.
+const SAFE_PUBLIC_MCP_URL = /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)+(:[0-9]{1,5})?\/mcp$/i;
+
+/** A `publicMcpUrl` that is an https `/mcp` address on a plain DNS name, else undefined. */
+export function safePublicMcpUrl(value: string | undefined): string | undefined {
+  return value !== undefined && SAFE_PUBLIC_MCP_URL.test(value) ? value : undefined;
+}
+
 export const RepositoryIdentityLocator = Schema.Struct({
   source: Schema.Literal("git-remote"),
   remoteName: GitRefName,

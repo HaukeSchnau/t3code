@@ -2,6 +2,7 @@ import {
   EnvironmentId,
   ORCHESTRATION_PROTOCOL_VERSION,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+  safePublicMcpUrl,
   type ExecutionEnvironmentDescriptor,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -187,23 +188,6 @@ const makeIdentity = Effect.gen(function* () {
 
 const PUBLIC_MCP_URL_ENV = "T3CODE_PUBLIC_MCP_URL";
 
-/** The configured public MCP address when it is an https URL of `/mcp`, the only one agents use. */
-function parsePublicMcpUrl(value: string): string | undefined {
-  try {
-    const url = new URL(value);
-    return url.protocol === "https:" &&
-      url.pathname === "/mcp" &&
-      url.search === "" &&
-      url.hash === "" &&
-      url.username === "" &&
-      url.password === ""
-      ? url.href
-      : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 /** @public */
 export const make = Effect.gen(function* () {
   const path = yield* Path.Path;
@@ -234,10 +218,10 @@ export const make = Effect.gen(function* () {
     Effect.orElseSucceed(() => ""),
   )).trim();
   const publicMcpUrl =
-    configuredPublicMcpUrl === "" ? undefined : parsePublicMcpUrl(configuredPublicMcpUrl);
+    configuredPublicMcpUrl === "" ? undefined : safePublicMcpUrl(configuredPublicMcpUrl);
   if (configuredPublicMcpUrl !== "" && publicMcpUrl === undefined) {
     yield* Effect.logWarning(
-      `${PUBLIC_MCP_URL_ENV} must be an https URL ending in /mcp; ignoring it.`,
+      `${PUBLIC_MCP_URL_ENV} must be an https URL of /mcp on a plain DNS name; ignoring it.`,
     );
   }
 

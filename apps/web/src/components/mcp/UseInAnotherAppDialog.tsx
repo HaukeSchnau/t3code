@@ -13,6 +13,7 @@ import {
   type EnvironmentConnectReachability,
   type EnvironmentId,
   mcpClientScopes,
+  safePublicMcpUrl,
   sessionGrantsScope,
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
@@ -87,7 +88,7 @@ function UseInAnotherAppDialog({ requested }: { readonly requested: EnvironmentI
   const { environment, label } = useAccessEnvironment(requested);
   const gt = useGT();
   const title = `${gt`Use T3 Code in another app (MCP)`} (${label ?? "T3 Code"})`;
-  const publicMcpUrl = environment?.serverConfig?.environment.publicMcpUrl;
+  const publicMcpUrl = safePublicMcpUrl(environment?.serverConfig?.environment.publicMcpUrl);
   return (
     <Dialog open onOpenChange={(open) => (open ? undefined : close())}>
       <WizardPopup>
