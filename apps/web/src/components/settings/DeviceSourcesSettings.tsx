@@ -44,6 +44,7 @@ import {
   newEasDeviceHost,
   updateEasDeviceHosts,
 } from "./easDeviceHostsSettings.logic";
+import { ScopedSwitch } from "./ScopedSwitch";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { SettingsSection } from "./settingsLayout";
 import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
@@ -56,6 +57,7 @@ import {
   type SimlockTokenEntry,
 } from "./simlockDeviceHostsSettings.logic";
 import { useHostConnectionChecks } from "./useHostConnectionChecks";
+import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 
 const deviceHostStatesAtom = environmentAtomList("web-device-host-states", (environmentId) =>
   deviceEnvironment.state({ environmentId, input: {} }),
@@ -168,6 +170,8 @@ export function DeviceSourcesSettings(props: {
   const projectScope = scope.kind === "project" || scope.kind === "checkout";
   const update = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
   const list = useAtomCommand(deviceEnvironment.list, { reportFailure: false });
+  const localEnabled = useScopedSettings((settings) => settings.localDeviceHostEnabled);
+  const updateScopedSettings = useUpdateScopedSettings();
   const [editing, setEditing] = useState<Editing | null>(null);
   const [busy, setBusy] = useState(false);
   const label = (environment: (typeof environments)[number]) =>
@@ -401,6 +405,8 @@ export function DeviceSourcesSettings(props: {
         ? gt`Simulators and emulators installed on each environment's own machine.`
         : gt`Simulators and emulators installed on this environment's machine.`,
     environments: active.map((member) => {
+      if (member.settings?.localDeviceHostEnabled === false)
+        return { environmentId: member.environmentId, label: member.label, added: false };
       const local = member.state?.hosts.find((host) => host.kind === "local");
       const status = local
         ? hostStatus(member.state, local.id, m)
@@ -422,6 +428,17 @@ export function DeviceSourcesSettings(props: {
             : status,
       };
     }),
+    actions: (
+      <ScopedSwitch
+        settingKeys={["localDeviceHostEnabled"]}
+        checked={localEnabled}
+        disabled={disabled}
+        aria-label={gt`Local simulators`}
+        onCheckedChange={(checked) =>
+          updateScopedSettings({ localDeviceHostEnabled: Boolean(checked) })
+        }
+      />
+    ),
   });
 
   const grouped = groupDeviceHosts(
