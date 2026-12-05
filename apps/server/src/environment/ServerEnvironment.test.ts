@@ -215,6 +215,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
       published: "https://mcp.example.test:8443/mcp",
     },
     { configured: "https://mcp.example.test$(id)/mcp", published: undefined },
+    { configured: "https://mcp.example.test/MCP", published: undefined },
+    { configured: "https://mcp.example.test:65536/mcp", published: undefined },
+    { configured: "https://example.123/mcp", published: undefined },
   ])(
     "publishes the public MCP URL $configured only when it is an https /mcp URL on a plain DNS name",
     (row) =>
