@@ -689,6 +689,32 @@ export default defineConfig({
           "t3code/no-mobile-uniwind-theme-escape-hatches": ["error", { allowUniwindTheme: true }],
         },
       },
+      {
+        // oxlint 1.94 to 1.96 needs 6.2 GB and a minute for React Compiler analysis of ChatView's
+        // 4,200-line component, more than a CI job holds. Analysis runs while any compiler rule is
+        // on for the file. Remove once oxlint handles ChatView or it is split up.
+        files: ["apps/web/src/components/ChatView.tsx"],
+        rules: {
+          "react/capitalized-calls": "off",
+          "react/error-boundaries": "off",
+          "react/exhaustive-effect-dependencies": "off",
+          "react/globals": "off",
+          "react/hooks": "off",
+          "react/immutability": "off",
+          "react/incompatible-library": "off",
+          "react/memo-dependencies": "off",
+          "react/no-deriving-state-in-effects": "off",
+          "react/preserve-manual-memoization": "off",
+          "react/purity": "off",
+          "react/refs": "off",
+          "react/set-state-in-effect": "off",
+          "react/set-state-in-render": "off",
+          "react/static-components": "off",
+          "react/unsupported-syntax": "off",
+          "react/use-memo": "off",
+          "react/void-use-memo": "off",
+        },
+      },
       // Design-system debt: each file's count must equal its ceiling. `vp run lint:ceilings`
       // lowers them after a fix; never raise one or add a file to pass lint.
       ...generatedCeilings("t3code/no-styled-raw-controls"),
