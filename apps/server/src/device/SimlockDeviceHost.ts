@@ -34,6 +34,7 @@ import type { NodeRuntimeUnavailableError } from "@t3tools/shared/nodeRuntime";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import { resolveSeparateProjectProvider } from "../project/ProjectExecution.ts";
 import { requireSettingsSecret } from "../secrets/settingsSecretValue.ts";
 import { writeAgentDeviceConfig } from "./AgentDeviceTarget.ts";
 import * as DeviceHost from "./DeviceHost.ts";
@@ -347,6 +348,7 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
           "--json",
         ],
         env: agentEnvironment,
+        execution: "host",
         ...(options.cwd ? { cwd: options.cwd } : {}),
         timeout: options.timeout ?? COMMAND_TIMEOUT,
       })
@@ -573,10 +575,15 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
       Effect.provide(services),
       Effect.mapError((cause) => unavailable("Could not write the agent-device config.", cause)),
     );
-    // agent-device ties installs to the directory that opened the session.
-    const installDirectory = context?.workspaceRoot
+    // agent-device ties installs to the directory that opened the session. The open runs on the
+    // host, and an agent in a project environment, such as a world, may see that directory elsewhere.
+    const openDirectory = context?.workspaceRoot
       ? yield* fs.realPath(context.workspaceRoot).pipe(Effect.orElseSucceed(() => dir))
       : dir;
+    const installDirectory = yield* resolveSeparateProjectProvider(openDirectory, environment).pipe(
+      Effect.map((project) => project?.cwd ?? openDirectory),
+      Effect.orElseSucceed(() => openDirectory),
+    );
     const pending = { session, configPath };
     const stopsAtOpen = stops;
     return yield* Effect.gen(function* () {
@@ -591,7 +598,7 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
           target.model,
           ...(target.osVersion === undefined ? [] : ["--physical", "--os", target.osVersion]),
         ],
-        { cwd: installDirectory, timeout: OPEN_TIMEOUT },
+        { cwd: openDirectory, timeout: OPEN_TIMEOUT },
       );
       const record = yield* fs
         .readFileString(path.join(dir, "remote-connections", `${session}.json`))
