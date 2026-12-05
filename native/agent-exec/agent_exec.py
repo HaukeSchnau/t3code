@@ -530,7 +530,7 @@ def launch(record, cwd, command, *, project=None):
         + "Network and the tools selected for this environment are available. Use agent-service for project previews; "
         'it runs services in this same environment. For infrastructure or tooling problems, start a T3 thread in the infra project '
         "with the problem and evidence, then watch that thread so its answer wakes you. "
-        "Account commands (gog, himalaya, bw-personal, bw-work, slackcli, gh, tea) run through the host bridge with native authentication and standard input/output. Use project paths or /tmp for file exchange. "
+        "Account commands (gog, himalaya, bw-personal, bw-work, slackcli, gh, gt, tea) run through the host bridge with native authentication and standard input/output. Use project paths or /tmp for file exchange. "
         "agent-browser is a fresh project browser. For existing account logins or passkeys, use agent-browser-personal or agent-browser-buildlinx explicitly; bitwarden-browser-ui-personal and bitwarden-browser-ui-work control their Bitwarden passkey popups. "
         "play-console-browser drives the persistent Google Play Console browser signed in to the Urbs developer account; use it for console-only steps such as creating apps. "
         "asc (App Store Connect) and gplay (Google Play Console) run through the bridge with the Urbs UG store credentials; the app-stores skill covers them. "
