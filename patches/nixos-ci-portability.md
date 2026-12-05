@@ -31,7 +31,8 @@ that is a set of separate programs, dash as `/bin/sh`, x86-64 or Apple silicon, 
   `apps/server/src/cloud/RelayClientLedger.test.ts`: Linux runs the macOS `ps` path only
   where `/bin/ps` exists.
 - `apps/server/src/provider/antigravityUsageLimits.test.ts`: the fake `agy` reads its token with the
-  shell's `read` instead of `cat`, because the probe runs it with `PATH=/usr/bin:/bin`.
+  shell's `read` instead of `cat`. The test gives the probe `PATH=/usr/bin:/bin`, which holds no `cat`
+  on NixOS.
 - `apps/server/src/peer/PeerLinks.test.ts`: the two tests that reach a peer as `localhost.` skip under
   Calder (`CALDER=1`). The peer MCP client resolves that name with the system resolver, and NixOS reaches
   glibc's `myhostname` and `resolve` modules only through nscd, which Calder's job sandbox lacks, so
