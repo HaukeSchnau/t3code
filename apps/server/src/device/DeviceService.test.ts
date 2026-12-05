@@ -9,6 +9,7 @@ import {
   ThreadId,
   type DeviceSummary,
   type ServerSettings as Settings,
+  type ServerSettingsPatch,
   type SshDeviceHostConfig,
 } from "@t3tools/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -1875,7 +1876,7 @@ it.effect("failed manual installation leaves lifecycle state unchanged and can b
   }),
 );
 
-it.effect("reconciles SSH host settings without publishing no-op changes", () =>
+it.effect("reconciles device host settings without publishing no-op changes", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-device-reconcile-" });
@@ -1883,6 +1884,7 @@ it.effect("reconciles SSH host settings without publishing no-op changes", () =>
     // Each change is acknowledged after reconciliation consumed it, so no-ops are observable.
     const changes = yield* Queue.unbounded<{ value: Settings; done: Deferred.Deferred<void> }>();
     const removedFiles: string[] = [];
+    let localStops = 0;
     const localHost: DeviceHost.DeviceHost["Service"] = {
       id: LOCAL_DEVICE_HOST_ID,
       label: "This machine",
@@ -1898,7 +1900,7 @@ it.effect("reconciles SSH host settings without publishing no-op changes", () =>
       current: Effect.succeed(null),
       ensureReady: () => Effect.die("Unexpected device launch"),
       ensureAgentReady: () => Effect.die("Unexpected agent launch"),
-      stop: Effect.void,
+      stop: Effect.sync(() => void localStops++),
       stopAgent: Effect.void,
     };
     const service = yield* DeviceService.make.pipe(
@@ -1952,8 +1954,8 @@ it.effect("reconciles SSH host settings without publishing no-op changes", () =>
       ),
       Effect.provide(Layer.mergeAll(ServerConfig.layerTest(baseDir, baseDir), NetService.layer)),
     );
-    const update = Effect.fnUntraced(function* (deviceHosts: ReadonlyArray<SshDeviceHostConfig>) {
-      const value = yield* settings.updateSettings({ deviceHosts: [...deviceHosts] });
+    const update = Effect.fnUntraced(function* (patch: ServerSettingsPatch) {
+      const value = yield* settings.updateSettings(patch);
       const done = yield* Deferred.make<void>();
       yield* Queue.offer(changes, { value, done });
       yield* Deferred.await(done);
@@ -1961,7 +1963,7 @@ it.effect("reconciles SSH host settings without publishing no-op changes", () =>
     });
 
     const initial = yield* service.state;
-    expect(yield* update([])).toEqual(initial);
+    expect(yield* update({ deviceHosts: [] })).toEqual(initial);
 
     const host: SshDeviceHostConfig = {
       kind: "ssh",
@@ -1969,20 +1971,33 @@ it.effect("reconciles SSH host settings without publishing no-op changes", () =>
       label: "Remote",
       target: "remote-fixture",
     };
-    const added = yield* update([host]);
+    const added = yield* update({ deviceHosts: [host] });
     expect(added.hosts.map((entry) => entry.id)).toEqual([LOCAL_DEVICE_HOST_ID, host.id]);
-    expect(yield* update([{ ...host }])).toEqual(added);
+    expect(yield* update({ deviceHosts: [{ ...host }] })).toEqual(added);
     expect(removedFiles).toHaveLength(0);
 
     // A new wake command replaces the host, which removes its old config file.
-    yield* update([{ ...host, wakeCommand: ["fleet-wake", "remote"] }]);
+    yield* update({ deviceHosts: [{ ...host, wakeCommand: ["fleet-wake", "remote"] }] });
     expect(removedFiles).toHaveLength(1);
 
     yield* service.setHostStatus(host.id, { status: "failed", detail: "stale" });
-    const removed = yield* update([]);
+    const removed = yield* update({ deviceHosts: [] });
     expect(removed.hosts.map((entry) => entry.id)).toEqual([LOCAL_DEVICE_HOST_ID]);
     expect(removed.hostStatuses[host.id]).toBeUndefined();
     expect(removedFiles).toHaveLength(2);
+
+    // Off, this machine is no device host at all and its helpers stop; on, it leads the list again.
+    yield* update({ deviceHosts: [host] });
+    yield* service.setHostStatus(LOCAL_DEVICE_HOST_ID, { status: "failed", detail: "stale" });
+    const localOff = yield* update({ localDeviceHostEnabled: false });
+    expect(localOff.hosts.map((entry) => entry.id)).toEqual([host.id]);
+    expect(localOff).toMatchObject({ hostStatus: "idle", hostStatusDetail: undefined });
+    expect(localOff.hostStatuses[LOCAL_DEVICE_HOST_ID]).toBeUndefined();
+    expect(localStops).toBe(1);
+    expect(yield* update({ deviceHosts: [host] })).toEqual(localOff);
+    expect(localStops).toBe(1);
+    const localOn = yield* update({ localDeviceHostEnabled: true });
+    expect(localOn.hosts.map((entry) => entry.id)).toEqual([LOCAL_DEVICE_HOST_ID, host.id]);
   }).pipe(
     Effect.scoped,
     Effect.provide(
