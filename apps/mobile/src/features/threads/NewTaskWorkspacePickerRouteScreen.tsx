@@ -1,20 +1,17 @@
-import { useAtomValue } from "@effect/atom-react";
 import { projectWorkspaceGroups } from "@t3tools/client-runtime/state/workspaces";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useNavigation } from "@react-navigation/native";
 import { useGT, plural, part } from "gt-react-native";
 import { useMemo, useState } from "react";
-import { Pressable, ScrollView, TextInput, View } from "react-native";
+import { ScrollView, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppBar } from "../../components/ui/AppBar";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ScreenContent } from "../../components/ui/ScreenContent";
-import { appAtomRegistry } from "../../state/atom-registry";
 import { useThreadShells } from "../../state/entities";
 import { updateComposerDraftSettings } from "../../state/use-composer-drafts";
 import { useArchivedThreadSnapshots } from "../archive/useArchivedThreadSnapshots";
-import { workspaceIsolatedAtom, workspaceProfileAtom } from "./managed-workspaces";
 import { SelectionRow } from "../../components/ui/SelectionRow";
 import { PickerSurface, ToggleRow } from "./NewTaskContextPickerScreens";
 import { useNewTaskFlow } from "./new-task-flow-provider";
@@ -32,12 +29,8 @@ export function NewTaskWorkspacePickerRouteScreen() {
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const project = flow.selectedProject;
-  const managed = flow.managedWorkspaces;
-  const profile = useAtomValue(workspaceProfileAtom);
-  const isolated = useAtomValue(workspaceIsolatedAtom) && managed?.isolated === true;
   const [query, setQuery] = useState("");
   const [showSettled, setShowSettled] = useState(false);
-  const [advanced, setAdvanced] = useState(false);
   const threads = useThreadShells();
   const archiveEnvironmentIds = useMemo(
     () =>
@@ -62,7 +55,6 @@ export function NewTaskWorkspacePickerRouteScreen() {
   );
 
   const selectWorkspace = (path: string, branch: string | null) => {
-    appAtomRegistry.set(workspaceIsolatedAtom, false);
     if (flow.draftKey !== null) {
       updateComposerDraftSettings(flow.draftKey, {
         workspaceSelection: {
@@ -94,30 +86,16 @@ export function NewTaskWorkspacePickerRouteScreen() {
             <SelectionRow
               title={gt`New workspace`}
               subtitle={gt`A separate copy for this task`}
-              selected={isNew && !isolated}
+              selected={isNew}
               onPress={() => {
-                appAtomRegistry.set(workspaceIsolatedAtom, false);
                 flow.setWorkspaceMode("worktree");
                 navigation.goBack();
               }}
             />
-            {managed?.isolated ? (
-              <SelectionRow
-                title={gt`New isolated workspace`}
-                subtitle={gt`A clean room that can't see your other projects`}
-                selected={isNew && isolated}
-                onPress={() => {
-                  appAtomRegistry.set(workspaceIsolatedAtom, true);
-                  flow.setWorkspaceMode("worktree");
-                  navigation.goBack();
-                }}
-              />
-            ) : null}
             <SelectionRow
               title={gt`Project checkout`}
               selected={!isNew && flow.selectedWorktreePath === null}
               onPress={() => {
-                appAtomRegistry.set(workspaceIsolatedAtom, false);
                 if (flow.draftKey !== null) {
                   updateComposerDraftSettings(flow.draftKey, {
                     workspaceSelection: {
@@ -174,41 +152,6 @@ export function NewTaskWorkspacePickerRouteScreen() {
               onValueChange={setShowSettled}
             />
           </PickerSurface>
-          {isNew && isolated ? (
-            <>
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => setAdvanced(!advanced)}
-                className="px-4 py-2"
-              >
-                <Text className="text-sm text-foreground-muted">
-                  {advanced ? gt`Hide clean room setup` : gt`Clean room setup`}
-                </Text>
-              </Pressable>
-              {advanced ? (
-                <PickerSurface>
-                  {(["familiar", "minimal"] as const).map((value) => (
-                    <SelectionRow
-                      key={value}
-                      title={
-                        value === "familiar"
-                          ? gt({ context: "clean room setup profile" })`Familiar`
-                          : gt({ context: "clean room setup profile" })`Minimal`
-                      }
-                      subtitle={
-                        value === "familiar"
-                          ? gt`Keeps your global instructions and skills`
-                          : gt`Starts with the project's own instructions and tools`
-                      }
-                      selected={profile === value}
-                      onPress={() => appAtomRegistry.set(workspaceProfileAtom, value)}
-                      isLast={value === "minimal"}
-                    />
-                  ))}
-                </PickerSurface>
-              ) : null}
-            </>
-          ) : null}
         </ScrollView>
       </ScreenContent>
     </View>

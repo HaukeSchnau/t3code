@@ -1,22 +1,11 @@
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { projectWorkspaceGroups, workspaceLabel } from "@t3tools/client-runtime/state/workspaces";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
-import {
-  ChevronDownIcon,
-  FlaskConicalIcon,
-  FolderGit2Icon,
-  FolderGitIcon,
-  FolderIcon,
-} from "lucide-react";
+import { ChevronDownIcon, FolderGit2Icon, FolderGitIcon, FolderIcon } from "lucide-react";
 import { T, useGT, plural, part } from "gt-react";
 import { memo, useState } from "react";
 
 import { useArchivedThreadSnapshots } from "../lib/archivedThreadsState";
-import {
-  setIsolatedWorkspaceChoice,
-  useIsolatedWorkspaceChoice,
-  useWorkspaceProfile,
-} from "../lib/managedWorkspaces";
 import { useThreadShellsForProjectRefs } from "../state/entities";
 import type { EnvMode } from "./BranchToolbar.logic";
 import { ComposerContextLabel } from "./ComposerContextLabel";
@@ -44,7 +33,6 @@ const EMPTY_ENVIRONMENT_IDS: ReadonlyArray<EnvironmentId> = [];
 interface ManagedWorkspaceSelectorProps {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
-  readonly isolated: boolean;
   readonly forceNewWorktree: boolean;
   readonly envLocked: boolean;
   readonly effectiveEnvMode: EnvMode;
@@ -69,8 +57,6 @@ export const ManagedWorkspaceSelector = memo(function ManagedWorkspaceSelector(
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [showSettled, setShowSettled] = useState(false);
-  const [profile, setProfile] = useWorkspaceProfile();
-  const isolatedChoice = useIsolatedWorkspaceChoice() && props.isolated;
   const projectRefs = open ? [scopeProjectRef(props.environmentId, props.projectId)] : [];
   const threads = useThreadShellsForProjectRefs(projectRefs);
   const archiveEnvironmentIds =
@@ -92,17 +78,9 @@ export const ManagedWorkspaceSelector = memo(function ManagedWorkspaceSelector(
     : props.activeWorktreePath
       ? workspaceLabel(props.activeWorktreePath)
       : isNew
-        ? isolatedChoice
-          ? gt`New isolated workspace`
-          : gt`New workspace`
+        ? gt`New workspace`
         : gt`Project checkout`;
-  const Icon = props.activeWorktreePath
-    ? FolderGitIcon
-    : isNew
-      ? isolatedChoice
-        ? FlaskConicalIcon
-        : FolderGit2Icon
-      : FolderIcon;
+  const Icon = props.activeWorktreePath ? FolderGitIcon : isNew ? FolderGit2Icon : FolderIcon;
   const icon = <Icon aria-hidden className="size-3 shrink-0" />;
 
   if (props.envLocked || props.forceNewWorktree) {
@@ -126,15 +104,8 @@ export const ManagedWorkspaceSelector = memo(function ManagedWorkspaceSelector(
     );
   }
 
-  const mode = isNew
-    ? isolatedChoice
-      ? "isolated"
-      : "new"
-    : props.activeWorktreePath === null
-      ? "checkout"
-      : "";
+  const mode = isNew ? "new" : props.activeWorktreePath === null ? "checkout" : "";
   const chooseMode = (value: string) => {
-    setIsolatedWorkspaceChoice(value === "isolated");
     if (value !== "checkout") props.onEnvModeChange("worktree");
     else if (props.onSelectWorkspace !== undefined) props.onSelectWorkspace(null);
     else props.onEnvModeChange("local");
@@ -142,7 +113,6 @@ export const ManagedWorkspaceSelector = memo(function ManagedWorkspaceSelector(
   const chooseWorkspace = (path: string) => {
     const workspace = workspaces.find((candidate) => candidate.path === path);
     if (!workspace) return;
-    setIsolatedWorkspaceChoice(false);
     props.onSelectWorkspace?.({ path: workspace.path, branch: workspace.branch });
   };
   return (
@@ -191,15 +161,6 @@ export const ManagedWorkspaceSelector = memo(function ManagedWorkspaceSelector(
                 {gt`A separate copy for this task`}
               </span>
             </MenuRadioItem>
-            {props.isolated ? (
-              <MenuRadioItem value="isolated" closeOnClick>
-                <FlaskConicalIcon className="size-4 shrink-0 text-muted-foreground" />
-                <span className="shrink-0">{gt`New isolated workspace`}</span>
-                <span className="min-w-0 truncate text-meta text-dim-foreground">
-                  {gt`A clean room that can't see your other projects`}
-                </span>
-              </MenuRadioItem>
-            ) : null}
             <MenuRadioItem value="checkout" closeOnClick>
               <FolderIcon className="size-4 shrink-0 text-muted-foreground" />
               <span className="shrink-0">{gt`Project checkout`}</span>
@@ -260,36 +221,6 @@ export const ManagedWorkspaceSelector = memo(function ManagedWorkspaceSelector(
             >
               <T>Show settled</T>
             </MenuCheckboxItem>
-          </>
-        ) : null}
-        {isolatedChoice && isNew ? (
-          <>
-            <MenuSeparator />
-            <MenuGroup>
-              <MenuGroupLabel>
-                <T>Clean room setup</T>
-              </MenuGroupLabel>
-              <MenuRadioGroup
-                aria-label={gt`Agent setup`}
-                value={profile}
-                onValueChange={(value) => setProfile(value === "minimal" ? "minimal" : "familiar")}
-              >
-                {(["familiar", "minimal"] as const).map((value) => (
-                  <MenuRadioItem key={value} value={value} closeOnClick={false}>
-                    <span className="shrink-0">
-                      {value === "familiar"
-                        ? gt({ context: "clean room agent setup" })`Familiar`
-                        : gt({ context: "clean room agent setup" })`Minimal`}
-                    </span>
-                    <span className="min-w-0 truncate text-meta text-dim-foreground">
-                      {value === "familiar"
-                        ? gt`Keeps your global instructions and skills`
-                        : gt`Starts with the project's own instructions and tools`}
-                    </span>
-                  </MenuRadioItem>
-                ))}
-              </MenuRadioGroup>
-            </MenuGroup>
           </>
         ) : null}
       </MenuPopup>

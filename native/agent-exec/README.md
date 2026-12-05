@@ -2,7 +2,7 @@
 
 Linux filesystem environments for T3 workspaces. T3's Linux Release ships it (`nix/agent-exec.nix`) and sets `T3CODE_EXECUTION_LAUNCHER` to it, so T3 always calls the agent-exec it was released with. Its mounts, file publishing and account adapters are policy for Hauke's NixOS hosts. Those hosts provide FUSE, the `agent-workspace-files@` user unit and an `agent-exec` command that runs the active Release's copy.
 
-T3 invokes `fork SOURCE DEST --workspace-id ID --project-id ID --profile familiar|minimal` through its existing workspace service when a launch opts into an isolated workspace, and `auto --cwd CWD -- COMMAND...` for registered workspace processes. A workspace owns files and runtime state; several threads can use it. `create ROOT --project-id ID` remains available for legacy separate projects. `exec` requires a registration; `inspect ROOT` reports it.
+T3 no longer creates isolated workspaces or separate projects. It runs the agent-exec registrations earlier versions created, and new thread worlds, with `auto --cwd CWD -- COMMAND...`, and deletes a workspace with `retire ROOT --remove-checkout`. A workspace owns files and runtime state; several threads can use it. `exec` requires a registration; `inspect ROOT` reports it.
 
 State lives below `~/.local/state/agent-exec`: `projects` contains version-1 registry records, and `environments` contains each environment's home layer (`home`), provider state, and bridge sockets. Registration is outside the agent-visible filesystem and survives T3 restarts. T3 reads the records in `apps/server/src/project/SeparateProjectRegistry.ts`.
 
@@ -12,7 +12,7 @@ The launcher hands every `--setenv` to Bubblewrap through `--args` on a memfd, n
 
 Codex keeps its sessions in the thread's home layer, with its native auth file bind-mounted writable. Verified against `rust-v0.153.4`'s `FileAuthStorage::save`, which updates the file in place. Login/logout or storage-format changes need outside help and a runtime review. Claude's configuration directory supports native atomic credential replacement; existing non-configuration entries and known runtime directories are masked with project-private storage. Account tools keep their configuration, secrets, refresh tokens, and keyrings on the host. There is no separate list of mail/vault/forge secret mounts to maintain. Git and Jujutsu stay local to the project, with normal Git/SSH configuration and GitHub credential helpers routed through `gh`. An available SSH agent socket is forwarded. Connection multiplexing sockets configured under `~/.ssh` are disabled inside the environment, because that directory is read-only there.
 
-Native account commands include `gog`, `himalaya`, `personal-email-health`, `bw-personal`, `bw-work`, `bitwarden-agent-health`, `slackcli`, `gh`, `tea`, and the store CLIs `asc` and `gplay`. They keep their CLI arguments, stdin/stdout/stderr, exit status, cancellation, and interactive terminal behavior. A Unix socket passes the standard file descriptors to the host worker. Interactive calls with all three descriptors attached to a terminal get a controlling PTY with window-size forwarding. Mixed terminal/redirection calls retain their separate descriptors but do not get a new controlling terminal.
+Native account commands include `gog`, `himalaya`, `personal-email-health`, `bw-personal`, `bw-work`, `bitwarden-agent-health`, `slackcli`, `gh`, `gt`, `tea`, and the store CLIs `asc` and `gplay`. They keep their CLI arguments, stdin/stdout/stderr, exit status, cancellation, and interactive terminal behavior. A Unix socket passes the standard file descriptors to the host worker. Interactive calls with all three descriptors attached to a terminal get a controlling PTY with window-size forwarding. Mixed terminal/redirection calls retain their separate descriptors but do not get a new controlling terminal.
 
 `agent-device` uses the launching T3 environment's generated launcher under `userdata/device/bin`. Call `device_open` first and retain its `--config` and `--session` arguments. The host executes the command with access to T3's SSH forwards; project paths, `/tmp`, and published artifacts use the same file exchange mounts as account commands. `agent-exec` writes the capability wrapper to that path in the home layer on every launch. Unlike mounts, this reaches provider processes started before a runtime update. `help`, `--help` and `-h` calls need no device flags; the host still validates `--config` for everything else. The bridge does not fall back to a global device CLI. It runs in the host network namespace, so `agent-device cdp` without `--url` probes host loopback. Device reservations and human takeover remain responsibilities of T3 and the device host.
 
@@ -50,23 +50,21 @@ The host's `/srv/agent-share` is the environment's, at the same path and Tailnet
 
 After connecting to srv-2, run `agent-exec exec --cwd /absolute/project/path -- bash`. The host command runs the active Release's copy, the one T3 providers and terminals use. Reopen an existing terminal or provider process after a runtime update to pick up mount and wrapper changes.
 
-## Independent workspaces
+## Isolated workspaces
 
-`fork` creates a separate colocated jj repository at a selected revision. It removes the temporary source transport remote, inherits the source's configured fetch/push remotes, shares no mutable repository state, and appears inside as `~/<name>`. Remote URLs and refspecs are copied; hooks and unrelated repository configuration are not. Relative local remote paths are resolved against the source checkout. Both Git repositories and shared jj workspaces can be sources. The source is snapshotted once for the requested export; a temporary transport ref is removed afterward. The destination gets its own working-copy change. `collect` imports a selected snapshot behind an `incoming/*` bookmark without editing or rebasing the destination working copy. Git destinations receive an incoming branch with the same guarantee. Integration remains an explicit VCS operation. A matching workspace id and request reuse the existing checkout, including unfinished edits, after a lost acknowledgement.
+Earlier versions created isolated workspaces with `fork`: a colocated jj repository at a selected revision, inside as `~/<name>`, or for a plain directory a directory view. Their registrations still route commands, and `retire` stops them.
 
 ```sh
-agent-exec fork /host/source /host/new-workspace --name my-project --revision @ --profile minimal
-agent-exec exec --cwd /host/new-workspace -- bash
-agent-exec collect /host/new-workspace /host/integration --revision @
-agent-exec inspect /host/new-workspace
-agent-exec retire /host/new-workspace
+agent-exec exec --cwd /host/workspace -- bash
+agent-exec inspect /host/workspace
+agent-exec retire /host/workspace
 ```
 
 The `minimal` profile omits global instructions and skills. `familiar` snapshots the current global instructions and exposes normal skills/plugins. Both pin the same small Nix baseline and keep native account commands available through the bridge. The host's system/profile bin directories are absent; its nix-ld loader at `/lib` and `/lib64` and the libraries `programs.nix-ld.libraries` declares are present, so prebuilt binaries such as npm's native packages run as they do on the host. Provider binaries, jj convenience commands and `residential-egress` are selected explicitly. `residential-egress run -- COMMAND` runs the command in the environment; bridged browser commands carry its proxy variables to the host browsers. Provider configuration omits unrelated project registrations. Account capabilities and familiar-profile skills remain host-managed, not frozen copies of credentials. This is context isolation, not a security boundary.
 
-Directory projects use the same private runtime. A userspace union filesystem reads ordinary files from the source and copies individual files into private storage when written. Untouched files can reflect later source changes; this is not a snapshot. The source must remain available. This works on XFS without filesystem snapshots or recursive file copying. Repository discovery walks to any depth, skips dependency/provider caches and directory symlinks, and stops at each Git/jj boundary. Each discovered repository gets an independent checkout, including sources whose metadata lives outside their working tree. Source-only ignored files inside those repositories are hidden. Cloning runs four repositories at a time, so projects with many repositories still have a provisioning cost. `collect` operates on a selected repository path inside the directory project.
+A directory view uses the same private runtime. A userspace union filesystem reads ordinary files from the source and copies individual files into private storage when written. Untouched files can reflect later source changes; this is not a snapshot. The source must remain available. Each repository inside it has an independent checkout, and source-only ignored files inside those repositories are hidden.
 
-The directory mount is owned by an `agent-workspace-files@` user service. It survives provider retirement and returns after login or reboot, keeping retained files available to editors and T3. Explicit `retire ROOT --remove-checkout` removes it and its private writes; deletion refuses a source still used by another directory workspace.
+The directory mount is owned by an `agent-workspace-files@` user service, which runs `filesystem --id ID`. It survives provider retirement and returns after login or reboot, keeping retained files available to editors and T3. Explicit `retire ROOT --remove-checkout` removes it and its private writes; deletion refuses a source still used by another directory workspace.
 
 The launcher selects the nearest `devenv.nix` or `flake.nix` between the command
 and workspace root. Devenv takes precedence when both occur together, so the
@@ -90,8 +88,7 @@ For devenv, commit `devenv.nix`, `devenv.yaml`, and `devenv.lock`. The runtime p
 CLI 2.3.1 and runs `tasks run devenv:enterShell --mode all` followed by
 `print-dev-env --json`, then the hook and task exports. This explicit task command
 fails setup reliably; 2.3.1's `devenv shell` convenience command ignores failed
-entry tasks. Setup output is replayed on stderr only when a step fails, times out,
-or is cancelled; successful entries print nothing except hook output and task
+entry tasks. Successful entries print nothing except hook output and task
 messages. A created or updated `devenv.lock` is announced on stderr.
 Native devenv creates a missing lock and reconciles changed declared inputs during
 entry. Review and commit the resulting lock; the adapter does not freeze it.
@@ -103,15 +100,22 @@ Cold devenv setup reports its current phase on stderr every 15 seconds while it
 runs or waits for another entry. Warm entries stay quiet. A setup step stops
 once its processes have used less than 1% of a CPU for 15 minutes, so a first
 install on a busy host keeps going while a hung download or lock still ends; a
-wait for another entry's lock has a 15-minute limit. Stopping prints an exact
-baseline repair command. `--setup-timeout SECONDS` changes both, for example
+wait for another entry's lock has a 15-minute limit. `--setup-timeout SECONDS`
+changes both, for example
 `agent-exec exec --cwd WORKSPACE --setup-timeout 1800 -- bash`, and leaves the
-requested command's runtime alone. Repairing a
-broken definition does not require successful setup. From an agent whose shell
-is blocked, use its editor/file tool to create `.devenv/agent-exec-baseline` at
-the selected environment root. Subsequent commands use baseline tools and print
-a repair-mode notice. Fix the definition, then delete the marker to resume
-normal setup. The marker lives in private, ignored devenv state.
+requested command's runtime alone.
+
+When setup fails or times out, the command still runs, with baseline tools;
+a cancelled setup cancels the command. An agent's shell starts every command in the directory it last
+changed into, so stopping there would leave it unable to run even a `cd` or a
+fix. The command first prints Nix's final error and the path of the full log,
+the tools-cache `error` file; the whole trace is tens of kilobytes, more than
+an agent's tool shows. Shells the command starts keep its baseline environment
+instead of repeating the failed setup. Each new command tries setup again. To
+skip a setup that fails slowly while you fix it, create
+`.devenv/agent-exec-baseline` at the selected environment root. Commands then
+use baseline tools and print a repair-mode notice until you delete the marker.
+The marker lives in private, ignored devenv state.
 
 Devenv evaluation/task state, generated files and sockets stay private in each
 workspace. Plain-directory lower caches are masked at mount and at entry,
@@ -136,8 +140,7 @@ tools, prints Nix's final error, and writes the full log to the tools-cache
 `error` file named in that message. The same inputs are not evaluated again for
 60 seconds, so a broken definition does not cost an evaluation per command;
 edits retry immediately. Devenv reads the working tree directly and needs
-neither behaviour. Failed devenv entry stops the
-requested operation; use the baseline override for recovery. Project tools and
+neither behaviour. Project tools and
 the baseline remain on PATH in either backend, including managed login shells.
 Custom startup files remain user-owned; only the generated startup is upgraded.
 
@@ -151,6 +154,6 @@ Commands share the host's PID namespace: `systemd-run --user` refuses to talk to
 
 Everything a thread runs sits in its slice under T3's agents slice, `app-t3code-agents-t<key>.slice` (`thread_slice`): its provider (T3 scopes it there), each command, its dev servers, and the home union, pasta and namespace holder. T3 sets the limits and shows the usage on the thread. `retire` unpublishes and stops registered services, the bridge, and that slice. It retains the checkout, home layer, profile, registration and changes; entering again starts it again. T3 hides workspaces after their last thread settles or archives, but keeps the files and runtime registration. Searching or showing settled workspaces finds them again. Preview leases run independently. Explicit workspace deletion retires the runtime before removing the checkout and refuses active or running member threads.
 
-Choose a new workspace in T3, or have an agent launch a thread into one. Linux servers with the configured launcher select this runtime automatically. Advanced setup chooses Familiar (the default) or Minimal. Existing workspaces can be selected in the composer. T3-owned forks preserve the source `t3.json`; legacy CLI experiment forks still set local thread defaults. T3 keeps host workspace identity while provider protocol cwd and file references use namespace paths. Media/editor reads resolve through that workspace's registration, including `/tmp` and publication files. This also repairs private scratch-image reads for existing separate projects. SSH uses the same `agent-exec exec` entry point.
+Existing workspaces can be selected in the composer. T3 keeps host workspace identity while provider protocol cwd and file references use namespace paths. Media/editor reads resolve through that workspace's registration, including `/tmp` and publication files. This also repairs private scratch-image reads for existing separate projects. SSH uses the same `agent-exec exec` entry point.
 
-The focused derivation checks include real jj fork/collection with unfinished destination work, path separation, and environment refresh/failure behaviour: `nix build .#agent-exec`.
+The focused derivation checks include path separation, checkout removal, thread worlds, and environment refresh/failure behaviour: `nix build .#agent-exec`.

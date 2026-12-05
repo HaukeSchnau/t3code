@@ -17,8 +17,11 @@ The follow-ups page sorts open follow-ups by who moves them next:
 
 - **Needs you** shows each follow-up only you can move as a card: what it's about in plain words,
   the question with the agent's recommendation, the thread it came from and what it connects to.
-  **Answer** starts a thread with your answer as its first message. **Snooze 30 days** moves it
-  under **Later** and brings it back here a month later, and **Drop** closes it.
+  **Do what you recommend** accepts the agent's recommendation and starts a thread on it, and
+  **Answer** starts a thread with your own answer as its first message. Urgent questions come
+  first, then high ones. Within a priority, questions whose date came lead, earliest date first,
+  and the rest follow, oldest first. **Snooze 30 days** moves it under **Later** and brings it
+  back here a month later, and **Drop** closes it.
 - **Ready to start** lists work an agent can do once you start it. A follow-up with parts shows how
   many are done and lists the open ones; **Start a thread** hands one thread the parent and its
   open parts. Questions stay yours to answer, and parts another thread took stay with it. Work

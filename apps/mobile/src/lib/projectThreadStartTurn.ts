@@ -8,7 +8,6 @@ import {
   type ProjectId,
   type ProviderInteractionMode,
   type RuntimeMode,
-  type WorkspaceProfile,
 } from "@t3tools/contracts";
 import {
   deriveThreadTitleSeed,
@@ -43,9 +42,7 @@ export interface ProjectThreadStartTurnSpec {
   readonly worktreeRepositories?: ReadonlyArray<string>;
   readonly worktreeBranchName: string;
   /** Fork: a new server-managed workspace instead of a Git worktree (patches/workspaces.md). */
-  readonly managedWorkspace?:
-    | { readonly isolated?: boolean; readonly profile?: WorkspaceProfile }
-    | undefined;
+  readonly managedWorkspace?: {} | undefined;
   /** The server's placement picks the machine (patches/fleet-placement.md). */
   readonly placement?: "auto";
 }
@@ -60,7 +57,6 @@ export function buildProjectThreadStartTurnInput(spec: ProjectThreadStartTurnSpe
       ? {
           ...(spec.branch === null ? {} : { baseRef: spec.branch }),
           ...(spec.startFromOrigin ? { startFromOrigin: true } : {}),
-          ...spec.managedWorkspace,
         }
       : undefined;
   const isWorktree = spec.workspaceMode === "worktree" && managedWorkspace === undefined;

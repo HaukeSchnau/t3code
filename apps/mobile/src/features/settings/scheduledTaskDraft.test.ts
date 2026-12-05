@@ -19,15 +19,15 @@ import {
   workspaceStrategyFromDraft,
 } from "./scheduledTaskDraft";
 
-const isolatedTask: ScheduledTask = {
-  id: ScheduledTaskId.make("isolated-task"),
+const workspaceTask: ScheduledTask = {
+  id: ScheduledTaskId.make("workspace-task"),
   title: "Review issues",
   prompt: "Review open issues",
   enabled: true,
   schedule: { type: "interval", everyMs: 60_000 },
   projectId: ProjectId.make("project"),
   threadId: null,
-  workspaceStrategy: { type: "workspace", baseRef: "main", isolated: true },
+  workspaceStrategy: { type: "workspace", baseRef: "main" },
   modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
   runtimeMode: "full-access",
   interactionMode: "default",
@@ -43,9 +43,9 @@ const isolatedTask: ScheduledTask = {
 };
 
 describe("workspaceStrategyFromDraft", () => {
-  it("drops a managed workspace's isolation when the task moves to another project", () => {
-    const draft = editDraft(isolatedTask);
-    expect(workspaceStrategyFromDraft(draft)).toMatchObject({ isolated: true });
+  it("saves a managed workspace as a new worktree when the task moves to another project", () => {
+    const draft = editDraft(workspaceTask);
+    expect(workspaceStrategyFromDraft(draft)).toEqual(workspaceTask.workspaceStrategy);
     const moved = changeDraftProject(draft, ProjectId.make("project:other"));
     expect(workspaceStrategyFromDraft(moved)).toEqual({
       type: "worktree",
