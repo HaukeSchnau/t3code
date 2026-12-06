@@ -29,7 +29,6 @@ import * as ProcessRunner from "../processRunner.ts";
 import { isSpeechPlatformSupported } from "../speech/platform.ts";
 import { resolveServerEnvironmentLabel } from "./ServerEnvironmentLabel.ts";
 import { detectServerEnvironmentMachineKind } from "./ServerEnvironmentMachine.ts";
-import { managedWorkspacesCapability } from "../workspace/IsolatedWorkspaces.ts";
 
 export class ServerEnvironmentIdPersistenceError extends Schema.TaggedError<ServerEnvironmentIdPersistenceError>()(
   "ServerEnvironmentIdPersistenceError",
@@ -298,7 +297,7 @@ export const make = Effect.gen(function* () {
       previewTunnelSetting: true,
       environmentIcon: true,
       projectCloneTracking: true,
-      managedWorkspaces: managedWorkspacesCapability(hostPlatform, yield* HostProcess.Environment),
+      managedWorkspaces: { isolated: false },
       projectOrganization: true,
       ignoredFileListing: true,
       ignoredFileSearch: true,

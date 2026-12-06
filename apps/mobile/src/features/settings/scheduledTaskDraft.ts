@@ -344,7 +344,7 @@ export function workspaceStrategyFromDraft(
       startFromOrigin: draft.startFromOrigin,
       checkoutPath: draft.checkoutPath,
     },
-    // Isolation belongs to the task's project kind; another project gets the server's default.
+    // Another project gets the server's default backend for its kind.
     draft.task && draft.task.projectId === draft.projectId ? draft.task.workspaceStrategy : null,
   );
 }

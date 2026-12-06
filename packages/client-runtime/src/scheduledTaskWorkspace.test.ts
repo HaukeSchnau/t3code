@@ -8,8 +8,8 @@ import {
 
 describe("scheduledTaskWorkspaceStrategy", () => {
   it.each<ScheduledTask["workspaceStrategy"]>([
-    { type: "workspace", isolated: true, profile: "minimal" },
-    { type: "workspace", baseRef: "release", startFromOrigin: true, isolated: false },
+    { type: "workspace" },
+    { type: "workspace", baseRef: "release", startFromOrigin: true },
     { type: "worktree", baseRef: "release" },
     { type: "root", branch: "feature" },
     { type: "existing_worktree", worktreePath: "/tmp/checkout", branch: "feature" },
@@ -19,8 +19,8 @@ describe("scheduledTaskWorkspaceStrategy", () => {
     );
   });
 
-  it("keeps a managed workspace's isolation when only the base changes", () => {
-    const saved = { type: "workspace", isolated: true, profile: "familiar" } as const;
+  it("keeps a managed workspace when only the base changes", () => {
+    const saved = { type: "workspace" } as const;
     expect(
       scheduledTaskWorkspaceStrategy(
         { ...scheduledTaskWorkspaceChoice(saved), baseRef: "release" },
@@ -30,7 +30,7 @@ describe("scheduledTaskWorkspaceStrategy", () => {
   });
 
   it("follows a changed workspace choice", () => {
-    const saved = { type: "workspace", isolated: true } as const;
+    const saved = { type: "workspace" } as const;
     expect(
       scheduledTaskWorkspaceStrategy(
         { ...scheduledTaskWorkspaceChoice(saved), mode: "root" },

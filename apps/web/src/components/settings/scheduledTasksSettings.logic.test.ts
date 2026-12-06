@@ -174,20 +174,20 @@ describe("editing scheduled task branch settings", () => {
     expect(draft.startFromOrigin).toBe(false);
   });
 
-  it("drops a managed workspace's isolation when the task moves to another project", () => {
-    const isolated = taskToDraft({
+  it("saves a managed workspace as a new worktree when the task moves to another project", () => {
+    const managed = taskToDraft({
       ...legacyTask,
-      workspaceStrategy: { type: "workspace", baseRef: "main", isolated: true },
+      workspaceStrategy: { type: "workspace", baseRef: "main" },
     });
-    expect(workspaceStrategyFromDraft(isolated)).toMatchObject({ isolated: true });
-    const moved = changeDraftProject(isolated, "project:other");
+    expect(workspaceStrategyFromDraft(managed)).toEqual({ type: "workspace", baseRef: "main" });
+    const moved = changeDraftProject(managed, "project:other");
     expect(workspaceStrategyFromDraft(moved)).toEqual({
       type: "worktree",
       baseRef: "main",
       startFromOrigin: false,
     });
-    const back = changeDraftProject(moved, isolated.projectId);
-    expect(workspaceStrategyFromDraft(back)).toMatchObject({ isolated: true });
+    const back = changeDraftProject(moved, managed.projectId);
+    expect(workspaceStrategyFromDraft(back)).toEqual({ type: "workspace", baseRef: "main" });
   });
 
   it("leaves the base automatic when a task without a worktree switches to one", () => {
