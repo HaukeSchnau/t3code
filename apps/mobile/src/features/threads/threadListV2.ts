@@ -78,6 +78,7 @@ export type ThreadListV2Status =
   | "approval"
   | "input"
   | "request"
+  | "room"
   | "working"
   | "waiting"
   | "failed"
@@ -325,7 +326,8 @@ export function resolveThreadListV2Status(
     | "connectionPhase"
     | "pendingBackgroundTasks"
     | "remoteWorking"
-  >,
+  > &
+    Partial<Pick<EnvironmentThreadShell, "placement">>,
 ): ThreadListV2Status {
   if (thread.hasPendingApprovals || thread.pendingSubagentRequest === "approval") {
     return "approval";
@@ -346,6 +348,10 @@ export function resolveThreadListV2Status(
   if (connectionStatus !== null) return connectionStatus;
   if (thread.runtime?.status === "running" && thread.blockedOnThreadWait === true) {
     return "waiting";
+  }
+  // A placed thread waits for a free agent slot, and Start anyway can end the wait.
+  if (thread.runtime?.status === "preparing" && thread.placement?.waitingSince != null) {
+    return "room";
   }
   if (
     thread.runtime !== null &&

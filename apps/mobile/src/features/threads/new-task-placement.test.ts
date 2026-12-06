@@ -24,7 +24,7 @@ const draft = {
   environmentSelection: undefined,
   worktreePath: null,
   launchesHere: false,
-  server: { hasAttachments: false, hasContext: false, branchesFromLocalCommit: false },
+  server: { hasContext: false, branchesFromLocalCommit: false },
 } as const;
 
 describe("resolveNewTaskPlacement", () => {
@@ -65,7 +65,7 @@ describe("resolveNewTaskPlacement", () => {
   it("says when the task stays on its machine, for the client's reasons and the server's", () => {
     expect(resolveNewTaskPlacement(draft).staysHere).toBe(false);
     expect(resolveNewTaskPlacement({ ...draft, launchesHere: true }).staysHere).toBe(true);
-    for (const reason of ["hasAttachments", "hasContext", "branchesFromLocalCommit"] as const) {
+    for (const reason of ["hasContext", "branchesFromLocalCommit"] as const) {
       expect(
         resolveNewTaskPlacement({ ...draft, server: { ...draft.server, [reason]: true } })
           .staysHere,

@@ -861,6 +861,19 @@ export default function ChatView(props: ChatViewProps) {
     const draft = store.getComposerDraft(composerDraftTarget);
     return draft ? composerDraftHasUserContent({ ...draft, prompt: "" }) : false;
   });
+  // Attachments travel with a placed launch; context the message refers to keeps it here.
+  const composerHasContext = useComposerDraftStore((store) => {
+    const draft = store.getComposerDraft(composerDraftTarget);
+    return draft
+      ? composerDraftHasUserContent({
+          ...draft,
+          prompt: "",
+          images: [],
+          files: [],
+          persistedAttachments: [],
+        })
+      : false;
+  });
   const setComposerDraftPrompt = useComposerDraftStore((store) => store.setPrompt);
   const setDraftThreadContext = useComposerDraftStore((store) => store.setDraftThreadContext);
   const composerImagesRef = useRef<ComposerImageAttachment[]>([]);
@@ -1695,7 +1708,7 @@ export default function ChatView(props: ChatViewProps) {
     isTriagePrompt(store.getComposerDraft(composerDraftTarget)?.prompt ?? ""),
   );
   const placementStaysHere =
-    composerHasNonPromptContent ||
+    composerHasContext ||
     composerIsTriage ||
     worktreeRepositories !== undefined ||
     checkoutPullRequestUrlToLink(draftThread) !== null ||

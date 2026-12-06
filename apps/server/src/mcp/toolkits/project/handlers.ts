@@ -22,6 +22,7 @@ import { outputRequestProblem } from "../../../orchestration-v2/runOutput.ts";
 import * as ThreadImportService from "../../../orchestration-v2/ThreadImportService.ts";
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
 import * as LocalPlacement from "../../../placement/LocalPlacement.ts";
+import { PlacementNoRoom } from "../../../placement/PlacementNoRoom.ts";
 import * as HandoffImport from "../../../peer/handoff/HandoffImport.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
 import * as Claims from "../../../orchestration-v2/AttachmentClaims.ts";
@@ -225,6 +226,8 @@ const withSavedProjectSettingsAfterCreate = withSavedProjectSettings.pipe(
   Effect.orElseSucceed(() => (project: ProjectRecord) => project),
 );
 
+const isPlacementNoRoom = Schema.is(PlacementNoRoom);
+
 export const layer = McpToolAccess.toLayer(ProjectToolkit, {
   t3_thread_launch: McpToolAccess.startsThreads(
     (input) => input,
@@ -242,7 +245,9 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             : yield* launchCommandId(scope.requestNamespace, input.clientRequestId);
         const threadId = ThreadId.make(commandId);
         const messageId = MessageId.make(commandId);
-        const attachments = input.attachments ?? [];
+        const stamp = yield* LocalPlacement.PlacementStamp;
+        // A placed launch's uploads travel beside the tool's arguments (Placement.launchOnPeer).
+        const attachments = stamp?.attachments ?? input.attachments ?? [];
         if (input.generateTitle === true && !input.message?.trim() && attachments.length === 0)
           return yield* new OrchestratorMcpFailure({
             code: "invalid_request",
@@ -253,7 +258,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             ? null
             : outputRequestProblem(input.outputSchema, {
                 text: input.message ?? "",
-                attachments: input.attachments,
+                attachments,
               });
         if (schemaProblem !== null || (input.outputSchema !== undefined && !input.message?.trim()))
           return yield* new OrchestratorMcpFailure({
@@ -481,7 +486,6 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             )?.supportedRuntimeModes,
           });
         }
-        const stamp = yield* LocalPlacement.PlacementStamp;
         const placement = stamp?.placement;
         const result = yield* ThreadMessageIntake.launchThread({
           commandId,
@@ -505,6 +509,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
                   ...(caller === undefined ? {} : { senderThreadId: caller.id }),
                   text: input.message ?? "",
                   attachments,
+                  ...(stamp?.context === undefined ? {} : { context: stamp.context }),
                   ...(input.outputSchema === undefined ? {} : { outputSchema: input.outputSchema }),
                 },
               }),
@@ -522,8 +527,16 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             ? {}
             : { workflowRun: input.workflowRun }),
           ...(placement === undefined ? {} : { placement }),
+          ...(stamp?.bounce === true ? { placementBounces: true } : {}),
         }).pipe(
           Effect.mapError((error) => {
+            // Its decider reads the note and tries its next machine.
+            if (error._tag === "ThreadLaunchError" && isPlacementNoRoom(error.cause)) {
+              return new OrchestratorMcpFailure({
+                code: "placement_full",
+                message: error.cause.note,
+              });
+            }
             if (error._tag === "AttachmentClaimError") {
               return new OrchestratorMcpFailure({
                 code: "orchestration_error",
