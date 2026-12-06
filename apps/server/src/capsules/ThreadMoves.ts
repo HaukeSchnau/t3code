@@ -60,6 +60,7 @@ import {
   CapsuleResidue,
   exportThreadCapsule,
   importThreadCapsule,
+  holdThreadCapsule,
   releaseThreadCapsule,
   retireMovedThreadWorld,
 } from "../world/ThreadWorldLauncher.ts";
@@ -71,7 +72,7 @@ import {
 } from "../world/threadWorldPaths.ts";
 import { type CapsuleRecord, exportThreadRecord, importThreadRecord } from "./CapsuleRecord.ts";
 import { CapsuleHooks, type TurnMove } from "./CapsuleHooks.ts";
-import { moveBlocker } from "./moveGate.ts";
+import { moveBlocker, moveSettling } from "./moveGate.ts";
 import { shelvedDirFor } from "./shelvedDir.ts";
 import { moveNoteText } from "./moveNote.ts";
 
@@ -613,6 +614,11 @@ const make = Effect.gen(function* () {
     yield* step(row, "stop");
     const blocked = yield* blocker(threadId, row.move_id);
     if (blocked !== undefined) return yield* fail(`The thread can't move now: ${blocked}.`);
+    // A worldfs that can't hold refuses here, before the session and terminals stop.
+    yield* holdThreadCapsule(world.root).pipe(
+      Effect.provide(processContext),
+      Effect.mapError((error) => fail(error.message)),
+    );
     const closedTerminals = yield* stopThread(threadId);
 
     yield* step(row, "pack");
@@ -1239,10 +1245,12 @@ const make = Effect.gen(function* () {
       const { thread } = yield* records(threadId);
       const world = yield* worldOf(thread.worktreePath);
       const dir = shelvedDir(worldThreadKey(threadId));
+      // Any end before the shelf is recorded, a defect or an interrupt included, releases the hold.
       const undoPack = releaseThreadCapsule(world.root).pipe(
         Effect.provide(processContext),
-        Effect.ignore,
         Effect.andThen(removeDir(dir)),
+        Effect.exit,
+        Effect.asVoid,
       );
       // Turn startup takes the same lease and unpacks a shelf before it starts, so no turn runs
       // in a world while it is packed or removed.
@@ -1253,21 +1261,37 @@ const make = Effect.gen(function* () {
           if (blocked !== undefined) {
             return yield* fail(`The thread can't be shelved now: ${blocked}.`);
           }
-          yield* stopThread(threadId);
-          yield* removeDir(dir);
-          yield* makeDir(dir);
-          const packed = yield* exportThreadCapsule(world.root, dir).pipe(
-            Effect.provide(processContext),
-            Effect.mapError((error) => fail(error.message)),
-            Effect.tapError(() => undoPack),
+          // Only the packing is interruptible: once the shelf is recorded, nothing may undo it.
+          const bytes = yield* Effect.uninterruptibleMask((restore) =>
+            Effect.gen(function* () {
+              const packed = yield* restore(
+                Effect.gen(function* () {
+                  yield* holdThreadCapsule(world.root).pipe(
+                    Effect.provide(processContext),
+                    Effect.mapError((error) => fail(error.message)),
+                  );
+                  yield* stopThread(threadId);
+                  yield* removeDir(dir);
+                  yield* makeDir(dir);
+                  return yield* exportThreadCapsule(world.root, dir).pipe(
+                    Effect.provide(processContext),
+                    Effect.mapError((error) => fail(error.message)),
+                  );
+                }),
+              ).pipe(Effect.onError(() => undoPack));
+              const total = Object.values(packed.bytes ?? {}).reduce(
+                (sum, value) => sum + value,
+                0,
+              );
+              yield* recordMove(threadId, {
+                state: "shelved",
+                moveId: yield* randomUuidV4,
+                bytes: total,
+                at: yield* now,
+              }).pipe(Effect.onError(() => undoPack));
+              return total;
+            }),
           );
-          const bytes = Object.values(packed.bytes ?? {}).reduce((sum, value) => sum + value, 0);
-          yield* recordMove(threadId, {
-            state: "shelved",
-            moveId: yield* randomUuidV4,
-            bytes,
-            at: yield* now,
-          }).pipe(Effect.tapError(() => undoPack));
           // From here the shelf is the thread's newest copy, whatever a failed retire leaves.
           yield* retireMovedThreadWorld(world.root).pipe(
             Effect.provide(processContext),
@@ -1348,9 +1372,6 @@ const make = Effect.gen(function* () {
 
 export const layer = Layer.effect(ThreadMoves, make).pipe(Layer.provide(ProcessRunner.layer));
 
-// A thread that just arrived stays a while, so two full hosts never pass it back and forth.
-const ARRIVAL_SETTLE_MS = 10 * 60_000;
-
 /** Moves a world thread at turn start when this host has no room and another has (decision 2). */
 export const layerHooks = Layer.effect(
   CapsuleHooks,
@@ -1368,13 +1389,7 @@ export const layerHooks = Layer.effect(
       if (thread.worktreePath === null || !isInWorlds(config.baseDir, thread.worktreePath)) {
         return undefined;
       }
-      const nowMs = yield* Clock.currentTimeMillis;
-      if (
-        thread.move?.state === "arrived" &&
-        nowMs - Date.parse(thread.move.at) < ARRIVAL_SETTLE_MS
-      ) {
-        return undefined;
-      }
+      if (moveSettling(thread.move, yield* Clock.currentTimeMillis)) return undefined;
       const report = yield* local.report();
       const room = freeAgentSlots({
         resources: report.resources,
