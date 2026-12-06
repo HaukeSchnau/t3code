@@ -688,6 +688,9 @@ def keeps_caller_environment(environment, cwd):
     # They already have the environment supplied by devenv's task runner.
     if environment.get("AGENT_EXEC_ACTIVATING") or environment.get("DEVENV_TASK_OUTPUT_FILE"):
         return True
+    # A command that runs after its setup failed doesn't repeat that setup for every shell it starts.
+    if environment.get("AGENT_EXEC_SETUP_FAILED"):
+        return True
     # A tool that clears the environment, such as Vite+ for a cached task,
     # keeps PATH but drops the launcher's variables.
     if "AGENT_EXEC_ROOT" not in environment:
@@ -743,7 +746,16 @@ def activate(command):
                 [os.environ["AGENT_EXEC_LAUNCHER"], "request", "environment-root", str(root)],
                 env=env, check=True, timeout=30,
             )
-        current_environment, task_exports = devenv_environment.evaluate(root, cache, env)
+        try:
+            current_environment, task_exports = devenv_environment.evaluate(root, cache, env)
+        except ValueError as error:
+            # An agent's shell keeps starting in the directory it last changed into, so stopping
+            # here would leave it unable to run anything, even a `cd` out or a fix.
+            print(f"agent-exec: {error}\nagent-exec: this command runs with baseline tools only.",
+                  file=sys.stderr, flush=True)
+            backend = "baseline"
+            env["AGENT_EXEC_SETUP_FAILED"] = str(root)
+    if backend == "devenv":
         for name, value in current_environment.get("variables", {}).items():
             if value.get("type") == "exported" and environment_variable(name):
                 env[name] = value["value"]
@@ -882,22 +894,23 @@ def activate(command):
             "export " + name + "=" + shlex.quote(value)
             for name, value in task_exports.items() if environment_variable(name)
         )
-        env["AGENT_EXEC_ACTIVATING"] = str(root)
         hook = (
             "cd " + shlex.quote(str(root)) + "\n{\n" + hook + "\n} >&2\n"
             + exports + "\ncd " + shlex.quote(str(cwd))
             + '\nexport PATH="/run/agent-exec-bin:$PATH":' + shlex.quote(base_path)
             + '\nexport AGENT_EXEC_ENVIRONMENT_PATH="$PATH"'
             + ("\nexport PATH=" + shlex.quote(os.pathsep.join(additions)) + ':"$PATH"' if additions else "")
-            + "\nunset AGENT_EXEC_ACTIVATING"
         )
     if hook:
+        # Shells the hook starts, such as a package manager's lifecycle scripts,
+        # keep its environment instead of activating again and rerunning the hook.
+        env["AGENT_EXEC_ACTIVATING"] = str(root)
         command = [
             os.environ["AGENT_EXEC_REAL_BASH"],
             "--noprofile",
             "--norc",
             "-c",
-            hook + '\nexport AGENT_EXEC_PATH="$PATH"\nexec "$@"',
+            hook + '\nunset AGENT_EXEC_ACTIVATING\nexport AGENT_EXEC_PATH="$PATH"\nexec "$@"',
             "agent-environment",
             *command,
         ]
@@ -924,19 +937,14 @@ def recent_failure(cache, key):
 
 def environment_failure(root, cache, stderr):
     """Summarize a failed evaluation with Nix's final error and the full log's visible path."""
-    lines = [line.strip() for line in stderr.splitlines() if line.strip()]
-    errors = [index for index, line in enumerate(lines) if line.startswith("error:")]
-    summary = lines[errors[-1]:][:6] if errors else lines[-6:]
+    summary = devenv_environment.final_error(stderr)
     if "is not tracked by Git" in stderr and tool_environments.colocated_jj_repository(root):
         summary.append("In this jj repository, run `jj st` instead to track new files; it reports why a snapshot fails.")
-    # The tool cache is also mounted at ~/.local/state/agent-environment.
-    visible = Path("~/.local/state/agent-environment") / (cache / "error").relative_to(
-        os.environ["AGENT_EXEC_TOOL_CACHE"]
-    )
     return "\n".join([
         "agent-exec: project environment could not be rebuilt; using previous tools.",
         *("  " + line for line in summary),
-        f"Full log: {visible}. Retrying after {FAILURE_RETRY_SECONDS} s or when project files change.",
+        f"Full log: {devenv_environment.visible_path(cache / 'error')}."
+        f" Retrying after {FAILURE_RETRY_SECONDS} s or when project files change.",
     ])
 
 

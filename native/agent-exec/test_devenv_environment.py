@@ -5,6 +5,7 @@ import itertools
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import sqlite3
 import subprocess
@@ -81,15 +82,31 @@ class DevenvEnvironmentTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "No flake environment"):
             select(self.root, nested, "flake")
 
-    def test_native_setup_failure_cannot_read_or_execute_an_environment(self):
+    def test_failed_setup_shows_nixs_final_error_and_keeps_the_whole_output(self):
         (self.root / "devenv.lock").write_text("{}")
-        with patch.dict(os.environ, {"AGENT_EXEC_DEVENV": "/pinned/devenv", "AGENT_EXEC_BWRAP": "/pinned/bwrap"}), patch.object(devenv_environment, "run_native") as native:
-            native.return_value = subprocess.CompletedProcess([], 1, "")
-            with self.assertRaisesRegex(ValueError, "failed with status 1"):
-                devenv_environment.evaluate(self.root, self.root / "cache", {})
+        cache = self.root / "cache"
+        # devenv prefixes each line of Nix's trace with a coloured marker.
+        trace = ("\x1b[31m \x1b[0m    error: an inner frame's error\n"
+                 + "\x1b[31m \x1b[0m    … while evaluating a frame\n" * 500
+                 + "\x1b[31m \x1b[0m    error: looking up directory '/source/pkgs/by-name/qe': object not found\n")
+
+        def fail(command, *_):
+            return subprocess.CompletedProcess(command, 1, "", trace)
+
+        with patch.dict(os.environ, {"AGENT_EXEC_DEVENV": "/pinned/devenv", "AGENT_EXEC_BWRAP": "/pinned/bwrap",
+                                     "AGENT_EXEC_TOOL_CACHE": str(self.root)}), \
+                patch.object(devenv_environment, "run_native", side_effect=fail) as native, \
+                self.assertRaises(ValueError) as failed:
+            devenv_environment.evaluate(self.root, cache, {})
         self.assertEqual(native.call_count, 1)
         self.assertIn("devenv:enterShell", native.call_args.args[0])
-        self.assertIn(devenv_environment.repair_command(self.root, {}), (self.root / "cache/error").read_text())
+        self.assertEqual(str(failed.exception).splitlines(), [
+            "devenv tasks run devenv:enterShell --mode all failed with status 1",
+            "  error: looking up directory '/source/pkgs/by-name/qe': object not found",
+            "Full log: ~/.local/state/agent-environment/cache/error",
+            devenv_environment.skip_hint(self.root),
+        ])
+        self.assertEqual((cache / "error").read_text(), str(failed.exception) + "\n\n" + trace)
 
     def test_native_evaluation_follows_setup_and_allows_native_lock_creation(self):
         lock = self.root / "devenv.lock"
@@ -132,17 +149,31 @@ class DevenvEnvironmentTests(unittest.TestCase):
         self.assertIn("running setup", diagnostic.getvalue())
         self.assertNotIn("ready", diagnostic.getvalue())
 
-    def test_setup_output_is_shown_only_when_the_step_fails_or_is_stopped(self):
+    def test_setup_output_stays_private_and_a_stopped_step_carries_it(self):
         script = 'import sys; print("Running devenv:enterShell", file=sys.stderr); print("{}"); sys.exit(int(sys.argv[1]))'
-        for status, expected in [(0, ""), (1, "Running devenv:enterShell\n")]:
+        for status in [0, 1]:
             with self.progressing(), contextlib.redirect_stderr(io.StringIO()) as diagnostic:
                 result = devenv_environment.run_native([sys.executable, "-c", script, str(status)], self.root, dict(os.environ), 2, "running setup")
-            self.assertEqual((result.returncode, diagnostic.getvalue()), (status, expected))
-            self.assertEqual(result.stdout, "{}\n")
+            self.assertEqual((result.returncode, result.stdout, result.stderr, diagnostic.getvalue()),
+                             (status, "{}\n", "Running devenv:enterShell\n", ""))
         slow = [sys.executable, "-c", 'import sys, time; print("pnpm install in progress", file=sys.stderr, flush=True); time.sleep(30)']
-        with contextlib.redirect_stderr(io.StringIO()) as diagnostic, self.assertRaises(TimeoutError):
+        with contextlib.redirect_stderr(io.StringIO()) as diagnostic, self.assertRaises(TimeoutError) as stopped:
             devenv_environment.run_native(slow, self.root, dict(os.environ), 0.3, "running setup")
-        self.assertIn("pnpm install in progress", diagnostic.getvalue())
+        self.assertEqual(stopped.exception.setup_output, "pnpm install in progress\n")
+        self.assertNotIn("pnpm install in progress", diagnostic.getvalue())
+
+    def test_a_setup_that_times_out_waiting_leaves_the_running_setups_log_alone(self):
+        cache = self.root / "cache"
+        cache.mkdir()
+        (cache / "error").write_text("the running setup's log")
+        with (cache / "devenv-entry.lock").open("w") as owner, \
+                patch.dict(os.environ, {"AGENT_EXEC_DEVENV": "/pinned/devenv", "AGENT_EXEC_BWRAP": "/pinned/bwrap"}), \
+                patch.object(devenv_environment, "run_native") as native, contextlib.redirect_stderr(io.StringIO()), \
+                self.assertRaisesRegex(ValueError, "waiting for another workspace setup timed out"):
+            fcntl.flock(owner, fcntl.LOCK_EX)
+            devenv_environment.evaluate(self.root, cache, {"AGENT_EXEC_SETUP_TIMEOUT": "1"})
+        native.assert_not_called()
+        self.assertEqual((cache / "error").read_text(), "the running setup's log")
 
     def test_setup_timeout_stops_child_processes_holding_stdout(self):
         marker = self.root / "child.pid"
@@ -219,21 +250,13 @@ class DevenvEnvironmentTests(unittest.TestCase):
             fcntl.flock(owner, fcntl.LOCK_UN)
             devenv_environment.acquire_entry_lock(waiter, 0.15)
 
-    def test_timeout_provides_exact_repair_command_and_larger_budget_hint(self):
+    def test_timeout_suggests_a_larger_budget_and_skipping_setup(self):
         (self.root / "devenv.lock").write_text("{}")
         with patch.dict(os.environ, {"AGENT_EXEC_DEVENV": "/pinned/devenv", "AGENT_EXEC_BWRAP": "/pinned/bwrap"}), patch.object(devenv_environment, "run_native", side_effect=TimeoutError("running setup timed out after 900s")):
             with self.assertRaises(ValueError) as failed:
                 devenv_environment.evaluate(self.root, self.root / "cache", {})
         self.assertIn("--setup-timeout SECONDS", str(failed.exception))
-        self.assertIn(devenv_environment.repair_command(self.root, {}), str(failed.exception))
-
-    def test_nested_repair_command_uses_the_registered_host_path(self):
-        command = devenv_environment.repair_command(Path("/home/user/project/packages/app"), {
-            "AGENT_EXEC_ROOT": "/home/user/project",
-            "AGENT_EXEC_HOST_ROOT": "/home/user/workspaces/my project",
-        })
-        self.assertTrue(command.startswith("agent-exec exec --cwd '/home/user/workspaces/my project/packages/app' --environment baseline -- bash\n"))
-        self.assertIn("/home/user/project/packages/app/.devenv/agent-exec-baseline", command)
+        self.assertIn(devenv_environment.skip_hint(self.root), str(failed.exception))
 
     def test_shells_keep_the_environment_their_caller_set_up(self):
         project = {"PATH": "/project/bin", "AGENT_EXEC_REAL_BASH": "/real/bash"}
@@ -243,6 +266,8 @@ class DevenvEnvironmentTests(unittest.TestCase):
             # check:changed resolves dependencies in a /tmp copy of the manifests.
             ("outside the workspace", {**project, "AGENT_EXEC_ROOT": str(self.root),
                                        "AGENT_EXEC_ENVIRONMENT_PATH": "/project/bin"}, Path("/tmp/copy")),
+            ("after its setup failed", {**project, "AGENT_EXEC_ROOT": str(self.root),
+                                        "AGENT_EXEC_SETUP_FAILED": str(self.root)}, self.root),
         ]:
             with self.subTest(case), patch.dict(os.environ, environment, clear=True), \
                     patch.object(Path, "cwd", return_value=cwd), \
@@ -250,7 +275,7 @@ class DevenvEnvironmentTests(unittest.TestCase):
                 workspaces.activate(["sh", "-c", "tsc"])
             execute.assert_called_once_with("/real/bash", ["/real/bash", "-c", "tsc"], environment)
 
-    def test_editor_repair_marker_bypasses_broken_setup_until_removed(self):
+    def test_broken_setup_runs_commands_with_baseline_tools_and_the_marker_skips_it(self):
         (self.root / "devenv.nix").write_text("invalid Nix")
         marker = self.root / ".devenv/agent-exec-baseline"
         marker.parent.mkdir()
@@ -263,8 +288,12 @@ class DevenvEnvironmentTests(unittest.TestCase):
             self.assertIn("baseline repair mode", diagnostic.getvalue())
             self.assertEqual(execute.call_args.args[2]["PATH"], os.environ["PATH"])
             marker.unlink()
-            with self.assertRaisesRegex(ValueError, "broken setup"):
-                workspaces.activate(["bash", "-c", "echo normal"])
+            workspaces.activate(["bash", "-c", "echo normal"])
+            evaluate.assert_called_once()
+            self.assertIn("agent-exec: broken setup\nagent-exec: this command runs with baseline tools only.\n",
+                          diagnostic.getvalue())
+            env = execute.call_args.args[2]
+            self.assertEqual((env["PATH"], env["AGENT_EXEC_SETUP_FAILED"]), (os.environ["PATH"], str(self.root)))
 
     def test_hook_and_task_exports_preserve_protocol_cwd_and_local_path(self):
         (self.root / "devenv.nix").touch()
@@ -295,6 +324,36 @@ class DevenvEnvironmentTests(unittest.TestCase):
         self.assertEqual(result.stderr, "hook-noise\n")
         self.assertEqual(env["HOME"], os.environ["HOME"])
         self.assertNotIn("REMOVED_VALUE", env)
+
+    def test_shells_started_by_a_flake_hook_keep_its_environment(self):
+        # A hook such as `pnpm install` runs lifecycle scripts through /bin/sh, which is the
+        # launcher's shell and enters `activate` again from inside the project.
+        project, cache, stub = self.root / "project", self.root / "cache", self.root / "stub-bin"
+        project.mkdir()
+        stub.mkdir()
+        (project / "flake.nix").write_text("{ }")
+        runs = self.root / "hook-runs"
+        # The count stops a recursing hook after three levels instead of hanging the test.
+        hook = ('echo run >> "$HOOK_RUNS"; [ "$(wc -l < "$HOOK_RUNS")" -lt 3 ] || exit 1\n'
+                '"$LAUNCHER_PYTHON" "$LAUNCHER" activate -- sh -c "echo lifecycle-script"')
+        dev_env = self.root / "dev-env.json"
+        dev_env.write_text(json.dumps({"variables": {"shellHook": {"type": "exported", "value": hook}}}))
+        (stub / "nix").write_text(f"#!/bin/sh\ncat {shlex.quote(str(dev_env))}\n")
+        (stub / "nix").chmod(0o755)
+        env = {name: value for name, value in os.environ.items()
+               if not name.startswith("AGENT_EXEC_") and name != "DEVENV_TASK_OUTPUT_FILE"}
+        env.update({"AGENT_EXEC_ROOT": str(project), "AGENT_EXEC_TOOL_CACHE": str(cache),
+                    "AGENT_EXEC_BASE_PATH": str(stub) + ":" + os.environ["PATH"],
+                    "AGENT_EXEC_REAL_BASH": shutil.which("bash"),
+                    "HOOK_RUNS": str(runs), "LAUNCHER_PYTHON": sys.executable, "LAUNCHER": agent_exec.__file__})
+        result = subprocess.run(
+            [sys.executable, agent_exec.__file__, "activate", "--",
+             "bash", "-c", 'printf "%s" "${AGENT_EXEC_ACTIVATING-unset}"'],
+            env=env, cwd=project, capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(runs.read_text(), "run\n")
+        self.assertEqual(result.stdout, "lifecycle-script\nunset")
 
     def test_claude_env_file_restores_the_path_its_shell_snapshot_replaced(self):
         (self.root / "devenv.nix").touch()
