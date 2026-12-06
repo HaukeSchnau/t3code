@@ -6750,7 +6750,6 @@
   "a9d175e987c826db": "Associer une pull request au fil",
   "521642b9445bb6f1": "Afficher les éléments associés",
   "ee6c5844f9bfa854": "Partager avec un invité",
-  "73b1134b02efda15": "Continuer sur une autre machine…",
   "2d3d7b18b952105e": "Redémarrer la session de l’agent",
   "9f8126ae246984b2": "La session de l’agent va redémarrer",
   "d9bbb9ad8b910a4f": "Votre prochain message redémarre l’agent. Cette conversation est conservée.",
@@ -8818,6 +8817,7 @@
   "3c857a9759c68dc6": "Régénération…",
   "a63790d180d14271": "Régénérer le titre",
   "9d28d58651b90271": "Marquer comme non lu",
+  "73b1134b02efda15": "Continuer sur une autre machine…",
   "c3f232dde5df8094": "Afficher tous les projets",
   "67e4f470a455ad23": ["Filtrer par ", ["project"]],
   "be9c6f9e4e9bd781": "Transformer en projet",
@@ -10723,8 +10723,10 @@
   "8dc01c69f37e07bb": "Restaurer la branche",
   "b2ca78e944d7f42b": "Impossible de mettre à jour l’automatisation",
   "31e1de387cb2bfdf": "Impossible d’exécuter l’automatisation",
-  "78807d2cfb173b59": "Automatisations",
+  "aa667d176a876e3e": "Ce qui réveille ce fil",
   "3077560fdab78024": "Gérer les tâches planifiées",
+  "4ed29971f15b9b69": "Réveille l’agent à une nouvelle ou à son échéance",
+  "c5b275a11e22c8d0": "Réveille l’agent quand cela se termine",
   "381a989d1c911bf6": ["Modifier ", ["title"]],
   "c45431083208136c": ["Exécuter ", ["title"], " maintenant"],
   "f5c63577e3b049cb": ["Mettre ", ["title"], " en pause"],
@@ -10738,8 +10740,17 @@
   ],
   "768f1e16f55ea307": "en pause",
   "ac242b57dbfa5259": "Gérer les tâches planifiées",
+  "a90dfbab875b15ae": "Relance de T3",
+  "6ac8469f644343c4": [
+    "Si le fil reste calme, ",
+    {
+      "t": "ScheduledRelativeLabel",
+      "i": 1
+    }
+  ],
   "d93c0db04f4c8e46": "Modifier l’automatisation",
   "3fe420ed9b5bdb75": "Exécuter maintenant",
+  "c87cedfabf238748": "Rien ne réveillera ce fil. Il reste inactif jusqu’à ce que vous y écriviez.",
   "8fb82cd39825c13e": [
     "Impossible de charger les automatisations : ",
     {
