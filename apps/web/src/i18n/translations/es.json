@@ -11098,8 +11098,10 @@
   "8dc01c69f37e07bb": "Restaurar rama",
   "b2ca78e944d7f42b": "No se pudo actualizar la automatización",
   "31e1de387cb2bfdf": "No se pudo ejecutar la automatización",
-  "78807d2cfb173b59": "Automatizaciones",
+  "aa667d176a876e3e": "Qué despierta este hilo",
   "3077560fdab78024": "Gestionar tareas programadas",
+  "4ed29971f15b9b69": "Despierta al agente con una novedad o al vencer su plazo",
+  "c5b275a11e22c8d0": "Despierta al agente cuando termina",
   "381a989d1c911bf6": ["Editar ", ["title"]],
   "8b287f411af695f6": "En pausa",
   "446048ff8d2ee16f": "En ejecución",
@@ -11117,6 +11119,15 @@
       "i": 2
     }
   ],
+  "a90dfbab875b15ae": "Revisión de T3",
+  "6ac8469f644343c4": [
+    "Si el hilo sigue en silencio, ",
+    {
+      "t": "ScheduledRelativeLabel",
+      "i": 1
+    }
+  ],
+  "c87cedfabf238748": "Nada despertará este hilo. Seguirá inactivo hasta que escribas en él.",
   "8fb82cd39825c13e": [
     "No se pudieron cargar las automatizaciones: ",
     {
@@ -12371,6 +12382,7 @@
   "ae019410a77801db": "Tareas del agente",
   "8adb8d5bf0dd8021": "Carga del equipo",
   "65ffeb57c792abf4": "Linaje y chats laterales",
+  "78807d2cfb173b59": "Automatizaciones",
   "ff1d3e2ced05bf8b": "Compactando la conversación",
   "daf30a4074558767": "Compactada",
   "f9268689bff3ae95": "No se pudo compactar",

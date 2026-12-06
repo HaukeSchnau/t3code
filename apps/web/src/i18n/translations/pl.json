@@ -12085,8 +12085,10 @@
   "8dc01c69f37e07bb": "Przywróć gałąź",
   "b2ca78e944d7f42b": "Nie udało się zaktualizować automatyzacji",
   "31e1de387cb2bfdf": "Nie udało się uruchomić automatyzacji",
-  "78807d2cfb173b59": "Automatyzacje",
+  "aa667d176a876e3e": "Co budzi ten wątek",
   "3077560fdab78024": "Zarządzaj zaplanowanymi zadaniami",
+  "4ed29971f15b9b69": "Budzi agenta przy aktualizacji lub w terminie",
+  "c5b275a11e22c8d0": "Budzi agenta, gdy się zakończy",
   "381a989d1c911bf6": ["Edytuj ", ["title"]],
   "8b287f411af695f6": "Wstrzymana",
   "446048ff8d2ee16f": "Działa",
@@ -12104,6 +12106,15 @@
       "i": 2
     }
   ],
+  "a90dfbab875b15ae": "Sprawdzenie przez T3",
+  "6ac8469f644343c4": [
+    "Jeśli wątek pozostanie cichy, ",
+    {
+      "t": "ScheduledRelativeLabel",
+      "i": 1
+    }
+  ],
+  "c87cedfabf238748": "Nic nie obudzi tego wątku. Pozostanie bezczynny, dopóki w nim nie napiszesz.",
   "8fb82cd39825c13e": [
     "Nie udało się wczytać automatyzacji: ",
     {
@@ -13416,6 +13427,7 @@
   "ae019410a77801db": "Zadania agenta",
   "8adb8d5bf0dd8021": "Obciążenie maszyny",
   "65ffeb57c792abf4": "Pochodzenie i czaty poboczne",
+  "78807d2cfb173b59": "Automatyzacje",
   "ff1d3e2ced05bf8b": "Kompaktowanie rozmowy",
   "daf30a4074558767": "Skompaktowano",
   "f9268689bff3ae95": "Nie udało się skompaktować",

@@ -10929,8 +10929,10 @@
   "8dc01c69f37e07bb": "Restore branch",
   "b2ca78e944d7f42b": "Could not update automation",
   "31e1de387cb2bfdf": "Could not run automation",
-  "78807d2cfb173b59": "Automations",
+  "aa667d176a876e3e": "Wakes this thread",
   "3077560fdab78024": "Manage scheduled tasks",
+  "4ed29971f15b9b69": "Wakes the agent on an update or at its deadline",
+  "c5b275a11e22c8d0": "Wakes the agent when it finishes",
   "381a989d1c911bf6": ["Edit ", ["title"]],
   "8b287f411af695f6": "Paused",
   "446048ff8d2ee16f": "Running",
@@ -10948,6 +10950,15 @@
       "i": 2
     }
   ],
+  "a90dfbab875b15ae": "T3 check-in",
+  "6ac8469f644343c4": [
+    "If the thread stays quiet, ",
+    {
+      "t": "ScheduledRelativeLabel",
+      "i": 1
+    }
+  ],
+  "c87cedfabf238748": "Nothing will wake this thread. It stays idle until you write in it.",
   "8fb82cd39825c13e": [
     "Could not load automations: ",
     {
@@ -12198,6 +12209,7 @@
   "ae019410a77801db": "Agent tasks",
   "8adb8d5bf0dd8021": "Machine load",
   "65ffeb57c792abf4": "Lineage and side chats",
+  "78807d2cfb173b59": "Automations",
   "ff1d3e2ced05bf8b": "Compacting the conversation",
   "daf30a4074558767": "Compacted",
   "f9268689bff3ae95": "Couldn't compact",
