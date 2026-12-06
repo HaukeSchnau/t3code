@@ -27,12 +27,40 @@ const deps = ["web", "server", "runtime"].map((part) =>
   Nix.build(Flake.select(flake.packages.t3code, `pnpmDeps.${part}`), { name: `deps-${part}` }),
 );
 
-const check = Task.make("static", { shell, setup: install, run: cmd`vp check` }).pipe(
-  Step.timeout("30 minutes"),
-);
-
 /** A command line of several steps. */
 const sh = (script: string, ...args: ReadonlyArray<string>) => cmd`bash -c ${script} sh ${args}`;
+
+/**
+ * oxlint's React Compiler rules need 6.3 GiB for ChatView's 4,250-line component, no other file 2 GiB, so
+ * ChatView lints in a step of its own, which Calder gives an agent with room for it, and `static` fits the
+ * tower's 4.5 GiB (patches/fast-project-qa.md).
+ */
+const chatView = "apps/web/src/components/ChatView.tsx";
+
+const check = Task.make("static", {
+  shell,
+  setup: install,
+  run: sh('vp check --no-lint && vp lint --threads=2 --ignore-pattern="$1"', chatView),
+}).pipe(Step.timeout("30 minutes"));
+
+const lintChatView = Task.make("lint-chat-view", {
+  shell,
+  setup: install,
+  inputs: Files.union(
+    Files.of(
+      chatView,
+      "oxlint-plugin-t3code",
+      "tsconfig.base.json",
+      "apps/web/tsconfig.json",
+      // @shadcn/lint reads these: the stylesheet for known classes, the primitives for no-restyle.
+      "apps/web/components.json",
+      "apps/web/src/index.css",
+    ),
+    Files.glob("apps/web/src/components/ui/**"),
+    Files.imports("vite.config.ts"),
+  ),
+  run: cmd`vp lint ${chatView}`,
+}).pipe(Step.timeout("15 minutes"));
 
 /** Unused files, dependencies and exports. */
 const knip = Task.make("knip", {
@@ -645,6 +673,7 @@ export default Project.standard({
   checks: [
     ...deps,
     check,
+    lintChatView,
     knip,
     graphql,
     desktopBuild,
