@@ -89,7 +89,7 @@ import {
 } from "./orchestrationV2.ts";
 import { Project, ProjectMutation, ProjectSnapshot } from "./project.ts";
 import { ServerIdleStatus, ServerReleaseLease, ServerReleaseLeaseRequest } from "./server.ts";
-import { ServerSettingsPatch } from "./settings.ts";
+import { ServerSettingsPatch, StorageCleanupReport } from "./settings.ts";
 import {
   ServerSettingsApplyInput,
   ServerSettingsSnapshot,
@@ -948,6 +948,19 @@ class EnvironmentServerHttpApi extends HttpApiGroup.make("server")
       headers: OptionalBearerHeaders,
       payload: ServerSettingsApplyInput,
       success: ServerSettingsUpdateResult,
+      error: [
+        EnvironmentHttpBadRequestError,
+        EnvironmentScopeRequiredError,
+        EnvironmentInternalError,
+      ],
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    // Fork: `t3 storage cleanup` (patches/storage-cleanup.md).
+    HttpApiEndpoint.post("storageCleanup", "/api/server/storage-cleanup", {
+      headers: OptionalBearerHeaders,
+      payload: Schema.Struct({ dryRun: Schema.optionalKey(Schema.Boolean) }),
+      success: StorageCleanupReport,
       error: [
         EnvironmentHttpBadRequestError,
         EnvironmentScopeRequiredError,
