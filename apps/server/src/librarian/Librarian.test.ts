@@ -5,6 +5,7 @@ import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
+import * as ServerSettings from "../serverSettings.ts";
 import * as ForgeRawFile from "./ForgeRawFile.ts";
 import * as Librarian from "./Librarian.ts";
 
@@ -52,13 +53,25 @@ const zoekt = (files: Record<string, string>) =>
     }),
   );
 
+/** The `worlds` setting with each world's Librarian at `url`. */
+const worldSettings = (worlds: ReadonlyArray<{ world: string; url: string }>) =>
+  Object.fromEntries(
+    worlds.map(({ world, url }) => [
+      world,
+      { title: world, path: `/worlds/${world}`, mounts: [], librarianUrl: url },
+    ]),
+  );
+
 const run = <A, E>(
   files: Record<string, string>,
-  use: (librarian: Librarian.Librarian["Service"]) => Effect.Effect<A, E>,
+  use: (
+    librarian: Librarian.Librarian["Service"],
+  ) => Effect.Effect<A, E, ServerSettings.ServerSettingsService>,
   worlds = [{ world: "acme", url: "http://index:6070/" }],
 ) => {
   const forgeReads: Array<{ repo: string; ref: string; path: string }> = [];
   const layer = Layer.mergeAll(
+    ServerSettings.layerTest({ worlds: worldSettings(worlds) }),
     Layer.succeed(HttpClient.HttpClient, zoekt(files)),
     Layer.succeed(
       ForgeRawFile.ForgeRawFile,
@@ -70,7 +83,7 @@ const run = <A, E>(
       }),
     ),
   );
-  return Librarian.make(worlds).pipe(
+  return Librarian.make.pipe(
     Effect.flatMap(use),
     Effect.provide(layer),
     Effect.map((value) => ({ value, forgeReads })),
@@ -152,6 +165,26 @@ describe("Librarian.readFile", () => {
 });
 
 describe("Librarian requests", () => {
+  it.effect("reach the index the settings name at the time of the call", () =>
+    Effect.gen(function* () {
+      const listed = yield* run(
+        {},
+        (librarian) =>
+          Effect.gen(function* () {
+            const settings = yield* ServerSettings.ServerSettingsService;
+            const before = yield* librarian.listRepos({}).pipe(Effect.flip);
+            yield* settings.updateSettings({
+              worlds: worldSettings([{ world: "acme", url: "http://index:6070" }]),
+            });
+            return { before, after: yield* librarian.listRepos({}) };
+          }),
+        [{ world: "acme", url: "http://down:6070" }],
+      );
+      expect(listed.value.before).toMatchObject({ _tag: "LibrarianUnavailableError" });
+      expect(listed.value.after).toEqual({ worlds: [{ world: "acme", repos: [REPO] }] });
+    }),
+  );
+
   it.effect("give up on a world that stalls after its headers", () =>
     Effect.gen(function* () {
       const fiber = yield* run({}, (librarian) => librarian.listRepos({}).pipe(Effect.flip), [

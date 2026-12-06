@@ -316,7 +316,7 @@ After the change, the first reference to a file is an absolute link. The remaini
 
 ## Librarian cases
 
-`cases/librarian.ndjson` checks the Librarian tools, which T3 lists only on hosts with `T3CODE_LIBRARIAN_WORLDS`; the eval always lists them. The `bad` case asks about a repository the thread has not checked out, which agents answered by grepping reference clones or cloning ([#191](https://git.schnau.dev/schnau/t3code/issues/191), "Spike: how agents search"). The guard reads a search hit by the path the search printed, since no local path exists. The control searches the thread's own uncommitted work, which the index does not hold.
+`cases/librarian.ndjson` checks the Librarian tools, which T3 lists only where a world in settings has a `librarianUrl`; the eval always lists them. The `bad` case asks about a repository the thread has not checked out, which agents answered by grepping reference clones or cloning ([#191](https://git.schnau.dev/schnau/t3code/issues/191), "Spike: how agents search"). The guard reads a search hit by the path the search printed, since no local path exists. The control searches the thread's own uncommitted work, which the index does not hold.
 
 On 2026-11-23, without the toolkit the `bad` case failed 2/2 samples on Sonnet 5.5. With it, all three cases passed 3/3 on Sonnet 5.5 ($0.30) and Opus 5.5 ($0.46).
 

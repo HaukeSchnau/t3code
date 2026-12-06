@@ -172,6 +172,8 @@ export interface McpInvocationScope {
   readonly forge?: boolean;
   /** Set from `t3-tool-exposure` when an ACP client defers optional T3 MCP tools. */
   readonly toolExposure?: McpToolExposureMode | undefined;
+  /** False while no world in settings names a Librarian; `/mcp` reads it per request. */
+  readonly librarian?: boolean;
 }
 
 /**
@@ -280,6 +282,13 @@ export const hiddenWithoutForge = (): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
   return scope?.forge !== false;
+};
+
+/** `McpSchema.EnabledWhen` for the Librarian tools, hidden where no world has an index. */
+export const hiddenWithoutLibrarian = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return scope?.librarian !== false;
 };
 
 export type McpCapabilityError<C extends McpCapability> = C extends "preview"
