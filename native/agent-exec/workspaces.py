@@ -894,22 +894,23 @@ def activate(command):
             "export " + name + "=" + shlex.quote(value)
             for name, value in task_exports.items() if environment_variable(name)
         )
-        env["AGENT_EXEC_ACTIVATING"] = str(root)
         hook = (
             "cd " + shlex.quote(str(root)) + "\n{\n" + hook + "\n} >&2\n"
             + exports + "\ncd " + shlex.quote(str(cwd))
             + '\nexport PATH="/run/agent-exec-bin:$PATH":' + shlex.quote(base_path)
             + '\nexport AGENT_EXEC_ENVIRONMENT_PATH="$PATH"'
             + ("\nexport PATH=" + shlex.quote(os.pathsep.join(additions)) + ':"$PATH"' if additions else "")
-            + "\nunset AGENT_EXEC_ACTIVATING"
         )
     if hook:
+        # Shells the hook starts, such as a package manager's lifecycle scripts,
+        # keep its environment instead of activating again and rerunning the hook.
+        env["AGENT_EXEC_ACTIVATING"] = str(root)
         command = [
             os.environ["AGENT_EXEC_REAL_BASH"],
             "--noprofile",
             "--norc",
             "-c",
-            hook + '\nexport AGENT_EXEC_PATH="$PATH"\nexec "$@"',
+            hook + '\nunset AGENT_EXEC_ACTIVATING\nexport AGENT_EXEC_PATH="$PATH"\nexec "$@"',
             "agent-environment",
             *command,
         ]
