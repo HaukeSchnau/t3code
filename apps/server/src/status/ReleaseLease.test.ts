@@ -65,20 +65,28 @@ it.effect("restarts a busy host once the release has waited its hours", () =>
   }),
 );
 
-it.effect("tells the next start that the server stopped under a lease", () =>
-  Effect.gen(function* () {
-    const lease = yield* ReleaseLease.ReleaseLease;
-    yield* lease.markRestart;
-    assert.isFalse(yield* lease.restartMarked);
-    yield* lease.grant(undefined);
-    yield* lease.markRestart;
-    // The mark stays until a startup recovered from the restart.
-    assert.isTrue(yield* lease.restartMarked);
-    assert.isTrue(yield* lease.restartMarked);
-    yield* lease.clearRestart;
-    assert.isFalse(yield* lease.restartMarked);
-    yield* lease.clearRestart;
-  }).pipe(Effect.provide(layer())),
+it.effect(
+  "tells the next start that the server stopped under a lease, and whether it was forced",
+  () =>
+    Effect.gen(function* () {
+      const lease = yield* ReleaseLease.ReleaseLease;
+      yield* lease.markRestart;
+      assert.isUndefined(yield* lease.restartMarked);
+      const { leaseId } = yield* lease.grant(undefined);
+      yield* lease.markRestart;
+      // The mark stays until a startup recovered from the restart.
+      assert.equal(yield* lease.restartMarked, "idle");
+      assert.equal(yield* lease.restartMarked, "idle");
+      yield* lease.clearRestart;
+      assert.isUndefined(yield* lease.restartMarked);
+      yield* lease.clearRestart;
+
+      // The updater renews the lease of a release that waited past its time.
+      yield* lease.grant(leaseId, true);
+      yield* lease.markRestart;
+      assert.equal(yield* lease.restartMarked, "forced");
+      yield* lease.clearRestart;
+    }).pipe(Effect.provide(layer())),
 );
 
 it.effect("grants a lease only once turn-start claims in flight have finished", () =>

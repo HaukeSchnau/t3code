@@ -2,6 +2,8 @@ import type { ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
+import { waitedOnWorlds } from "../world/worldfsRelease.ts";
+
 /**
  * The worlds a pending worldfs upgrade waits on that T3 can vouch for, by the daemon's key: those
  * where no thread that shares the world, as a fork shares its parent's, runs anything.
@@ -13,10 +15,8 @@ export const idleWorldKeys = Effect.fn("ThreadMoves.idleWorldKeys")(function* <E
   runs: (threadId: ThreadId) => Effect.Effect<boolean, E, R>,
 ) {
   const idle: Array<string> = [];
-  for (const [root, users] of usersByRoot) {
-    const key = yield* keyOf(root);
-    if (key === undefined || !waitingFor.has(key)) continue;
-    if (Option.isNone(yield* Effect.findFirst(users, runs))) idle.push(key);
+  for (const world of yield* waitedOnWorlds(waitingFor, usersByRoot, keyOf)) {
+    if (Option.isNone(yield* Effect.findFirst(world.users, runs))) idle.push(world.key);
   }
   return idle;
 });

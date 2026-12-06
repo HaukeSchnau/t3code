@@ -32,6 +32,7 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as ReleaseLease from "../status/ReleaseLease.ts";
+import { WorldThreadHooks } from "../world/WorldThreadHooks.ts";
 
 const threadId = ThreadId.make("thread:restart");
 const runId = RunId.make("run:restart");
@@ -1647,7 +1648,7 @@ it.effect.each([
                 reconcileAfterProcessLoss: Effect.succeed({ requeued: 0, cancelled: 0 }),
               }),
               Layer.mock(ReleaseLease.ReleaseLease)({
-                restartMarked: Effect.succeed(leased),
+                restartMarked: Effect.succeed(leased ? "idle" : undefined),
                 clearRestart: Effect.void,
               }),
             ),
@@ -1672,5 +1673,127 @@ it.effect.each([
         );
         assert.lengthOf(held, leased ? 0 : 1);
       }
+    }),
+);
+
+it.effect.each([
+  ["forced", "startup", true],
+  ["idle", "startup", false],
+  ["forced", "shutdown", false],
+] as const)(
+  "a %s release restart's %s pass stops the worlds worldfs waits on: %s",
+  ([marked, trigger, stops]) =>
+    Effect.gen(function* () {
+      const base = makeProjection();
+      // An idle thread whose dev server kept its world live: runtime recovery skips it.
+      const projection = {
+        ...base,
+        runs: [{ ...base.runs[0]!, status: "completed", startedAt: now, completedAt: now }],
+        providerTurns: [{ ...base.providerTurns[0]!, status: "completed" }],
+      } as unknown as OrchestrationV2ThreadProjection;
+      // A prompt the lease held is the newest run, so recovery's own read leaves out the last
+      // started one, which the note goes on.
+      const recoveryProjection = {
+        ...projection,
+        runs: [
+          {
+            ...base.runs[0]!,
+            id: RunId.make("run:held"),
+            ordinal: 2,
+            status: "queued",
+            startedAt: null,
+            completedAt: null,
+          },
+        ],
+      } as unknown as OrchestrationV2ThreadProjection;
+      let asked = 0;
+      const written: Array<Parameters<EventSink.EventSinkV2["Service"]["write"]>[0]> = [];
+      const recovery = yield* ProviderRuntimeRecovery.make.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            ServerSettings.layerTest({}),
+            Layer.mock(ProjectionStore.ProjectionStoreV2)({
+              getRecoveryThreadIds: () => Effect.succeed([]),
+              getRuntimeRecoveryProjection: () => Effect.succeed(recoveryProjection),
+              getThreadRecords: () =>
+                Effect.succeed({ thread: projection.thread, runs: projection.runs } as never),
+            }),
+            Layer.mock(EventSink.EventSinkV2)({
+              write: (input) =>
+                Effect.sync(() => {
+                  written.push(input);
+                  return [];
+                }),
+            }),
+            IdAllocator.layer,
+            Layer.mock(EffectWorker.OrchestrationEffectWorkerV2)({}),
+            Layer.mock(EffectOutbox.EffectOutboxV2)({
+              reconcileAfterProcessLoss: Effect.succeed({ requeued: 0, cancelled: 0 }),
+            }),
+            Layer.mock(ReleaseLease.ReleaseLease)({
+              restartMarked: Effect.succeed(marked),
+              clearRestart: Effect.void,
+            }),
+          ),
+        ),
+      );
+      yield* recovery.reconcile(trigger).pipe(
+        Effect.provide(
+          Layer.mock(WorldThreadHooks)({
+            followRelease: (record) =>
+              Effect.suspend(() => {
+                asked += 1;
+                return record(threadId, [
+                  {
+                    kind: "process" as const,
+                    unit: "agent-command-1.scope",
+                    command: "pnpm dev",
+                    cwd: "/home/agent/World/Repos/t3code",
+                    ports: [5173],
+                    thread: threadId,
+                  },
+                  {
+                    kind: "service" as const,
+                    name: "preview",
+                    url: "https://preview.example.dev",
+                  },
+                ]);
+              }),
+          }),
+        ),
+      );
+      assert.equal(asked, stops ? 1 : 0);
+      // Shells wake no one: the agent reads them on its next turn, as it does a dev server's.
+      assert.deepEqual(
+        written
+          .flatMap((write) => write.events)
+          .flatMap((event) =>
+            event.type === "run.background-work-cancelled"
+              ? [
+                  {
+                    runId: event.runId,
+                    work: event.payload.restartCancelledBackgroundWork.map(({ kind, label }) => ({
+                      kind,
+                      label,
+                    })),
+                  },
+                ]
+              : [],
+          ),
+        stops
+          ? [
+              {
+                runId,
+                work: [
+                  {
+                    kind: "shell",
+                    label: "`pnpm dev` in /home/agent/World/Repos/t3code (port 5173)",
+                  },
+                  { kind: "shell", label: "service `preview` (was https://preview.example.dev)" },
+                ],
+              },
+            ]
+          : [],
+      );
     }),
 );
