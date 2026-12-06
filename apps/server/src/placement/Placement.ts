@@ -5,6 +5,10 @@
  */
 import {
   type AuthMcpClientAccess,
+  ChatAttachment,
+  ChatAttachmentId,
+  ChatFileAttachment,
+  ChatImageAttachment,
   CommandId,
   type EnvironmentId,
   type PlacementCandidate,
@@ -21,10 +25,16 @@ import {
   repositoryGroupingKeyOf,
   RunId,
   ThreadId,
+  type OrchestrationMessageContext,
   ThreadPlacement,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
-import { decidePlacement, type PlacementOption } from "@t3tools/shared/placement";
+import { remapComposerContextAttachments } from "@t3tools/shared/composerContextReferences";
+import {
+  decidePlacement,
+  type PlacementOption,
+  refersToThisMachine,
+} from "@t3tools/shared/placement";
 import { runtimeModeRank } from "../mcp/delegatedTaskModes.ts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -45,6 +55,7 @@ import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import * as Struct from "effect/Struct";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as Scope from "effect/Scope";
@@ -52,8 +63,10 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
+import { resolveAttachmentPathById } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
+import { attachmentIsPendingUpload } from "../orchestration-v2/AttachmentClaims.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadMessageIntake from "../orchestration-v2/ThreadMessageIntake.ts";
@@ -66,10 +79,12 @@ import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as WorkspaceEntries from "../workspace/WorkspaceEntries.ts";
 import * as LocalPlacement from "./LocalPlacement.ts";
+import { PlacementNoRoom } from "./PlacementNoRoom.ts";
 
 export const PLACEMENT_REPORT_PATH = "/mcp/placement/report";
 export const PLACEMENT_LAUNCH_PATH = "/mcp/placement/launch";
 export const PLACEMENT_HYDRATE_PATH = "/mcp/placement/hydrate";
+export const PLACEMENT_ATTACHMENT_PATH = "/mcp/placement/attachment";
 
 // A decision asks a peer for its load again once its report is older than this.
 const REPORT_REFRESH_MS = 5_000;
@@ -78,6 +93,8 @@ const REPORT_TIMEOUT = Duration.seconds(3);
 const MATCH_TIMEOUT = Duration.seconds(10);
 // A launch there checks its base and records the thread before it answers.
 const LAUNCH_TIMEOUT = Duration.seconds(60);
+// One attachment of up to 50 MB, streamed to the machine the launch goes to.
+const ATTACHMENT_TIMEOUT = Duration.minutes(5);
 // How long a peer's project for a repository or world is trusted before asking again.
 const MATCH_TTL_MS = 60_000;
 // A launch sent to a peer counts against it until its reports have had time to show it.
@@ -102,7 +119,6 @@ export interface PlacementRequest {
   /** Machines without this provider instance are left out; any machine when absent. */
   readonly instanceId: ProviderInstanceId | undefined;
   readonly workspaceStrategy: ThreadLaunch.ThreadLaunchWorkspaceStrategy;
-  readonly hasAttachments: boolean;
   readonly hasContext: boolean;
   /**
    * Whether the launch may make a peer clone a repository, which adds a project there: only a
@@ -116,6 +132,10 @@ export interface PlacementRequest {
    * right before a wake starts. Absent: no wake.
    */
   readonly mayWake?: Effect.Effect<boolean> | undefined;
+  /** Machines that refused this launch on arrival, with why; they count as full for it. */
+  readonly refused?: ReadonlyMap<EnvironmentId, string> | undefined;
+  /** Machines that can't take this launch at all, with why; it doesn't wait there either. */
+  readonly excluded?: ReadonlyMap<EnvironmentId, string> | undefined;
 }
 
 type ModeLimits = {
@@ -128,7 +148,12 @@ export const limitsMayClone = (limits: ModeLimits) =>
   limits.runtimeMode === "full-access" && limits.interactionMode === "default";
 
 export type PlacementChoice =
-  | { readonly _tag: "Here"; readonly placement: ThreadPlacement | undefined }
+  | {
+      readonly _tag: "Here";
+      readonly placement: ThreadPlacement | undefined;
+      /** Placement chose this machine over others, so a full one sends the launch back. */
+      readonly bounce?: boolean;
+    }
   | {
       readonly _tag: "Peer";
       readonly environmentId: EnvironmentId;
@@ -168,8 +193,36 @@ const decodeLaunchedPlacement = Schema.decodeUnknownOption(
 );
 // A refusal there arrives as the tool's JSON failure; the message is what the caller needs.
 const decodeRefusal = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Struct({ message: Schema.String })),
+  Schema.fromJsonString(
+    Schema.Struct({ code: Schema.optional(Schema.String), message: Schema.String }),
+  ),
 );
+/**
+ * What an upload's URL names, which stays small: an image's screenshot provenance can run to
+ * tens of kilobytes, so it goes in the launch instead.
+ */
+export const ForwardedUpload = Schema.Union([
+  ChatImageAttachment.mapFields(Struct.omit(["id", "source"])),
+  ChatFileAttachment.mapFields(Struct.omit(["id", "source"])),
+]);
+const encodeUpload = Schema.encodeSync(Schema.fromJsonString(ForwardedUpload));
+/** The pending upload the peer stored, which the launch names in place of this machine's. */
+export const ForwardedUploadStored = Schema.Struct({ id: ChatAttachmentId, name: Schema.String });
+const decodeUploadStored = Schema.decodeUnknownEffect(ForwardedUploadStored);
+/**
+ * Whether a first message needs this machine: context that refers to it, or attachments a thread
+ * here already holds. Only uploads no thread has claimed yet go along to another machine.
+ */
+export const messageNeedsThisMachine = (message: {
+  readonly context?: { readonly records: ReadonlyArray<{ readonly kind: string }> } | undefined;
+  readonly attachments: ReadonlyArray<ChatAttachment>;
+}) =>
+  refersToThisMachine(message.context?.records ?? []) ||
+  message.attachments.some((attachment) => !attachmentIsPendingUpload(attachment));
+const forwardable = (
+  attachment: ChatAttachment,
+): attachment is ChatImageAttachment | ChatFileAttachment =>
+  attachment.type === "image" || attachment.type === "file";
 
 export class Placement extends Context.Service<
   Placement,
@@ -205,12 +258,31 @@ export class Placement extends Context.Service<
         readonly runtimeMode: RuntimeMode;
         readonly interactionMode: ProviderInteractionMode;
       },
-      origin?: LocalPlacement.PlacementOrigin,
-      /** The modes a clone there is asked for with; the launch's own by default. */
-      cloneLimits?: ModeLimits,
-      /** Checked once the peer's link resolves, right before the launch is sent. */
-      beforeSend?: Effect.Effect<void, PlacementError>,
-    ) => Effect.Effect<{ readonly threadId: ThreadId; readonly result: unknown }, PlacementError>;
+      options?: {
+        readonly origin?: LocalPlacement.PlacementOrigin;
+        /** The modes a clone there is asked for with; the launch's own by default. */
+        readonly cloneLimits?: ModeLimits;
+        /** Checked once the peer's link resolves, right before anything is sent. */
+        readonly beforeSend?: Effect.Effect<void, PlacementError>;
+        /** Uploads here that the launch's first message carries; they go there with it. */
+        readonly attachments?: ReadonlyArray<ChatAttachment>;
+        /** The first message's context, whose image and file records name those uploads. */
+        readonly context?: OrchestrationMessageContext;
+      },
+    ) => Effect.Effect<
+      { readonly threadId: ThreadId; readonly result: unknown },
+      PlacementError | PlacementNoRoom
+    >;
+    /**
+     * Decides and launches, trying the next machine whenever the chosen one has no room once the
+     * launch arrives (schnau/t3code#190, 2026-12-04). A thread waits only when no machine has
+     * room, on the best one, which never refuses a waiting launch.
+     */
+    readonly placeAndLaunch: <A, E, R>(
+      request: PlacementRequest,
+      key: string | undefined,
+      launch: (choice: PlacementChoice) => Effect.Effect<A, E, R>,
+    ) => Effect.Effect<A, Exclude<E, PlacementNoRoom> | PlacementError, R>;
     /** An auto launch from a client or a scheduled task: here, or on the peer placement picks. */
     readonly launch: (
       input: ThreadLaunch.ThreadLaunchInput,
@@ -282,9 +354,8 @@ export function withoutCredentials(remoteUrl: string): string {
 /** A repository key every peer may see: a key the resolver fell back to from a URL may not be. */
 export const shareableRepositoryKey = (key: string) => (/[@?#]|:\/\//.test(key) ? null : key);
 
-/** Why a launch must stay on this machine, if it must. */
+/** Why a launch must stay on this machine, if it must. Attachments go along with a launch. */
 function staysHere(request: PlacementRequest): string | null {
-  if (request.hasAttachments) return "its attachments are on this machine";
   if (request.hasContext) return "its message refers to this machine";
   const strategy = request.workspaceStrategy;
   if (strategy.type === "existing_worktree") return "it continues an existing worktree";
@@ -297,6 +368,18 @@ function staysHere(request: PlacementRequest): string | null {
   }
   return null;
 }
+
+const isNoRoom = Schema.is(PlacementNoRoom);
+
+/** Whether the machine a choice launches on already refused this launch for room. */
+const refusedChoice = (choice: PlacementChoice, request: PlacementRequest) => {
+  const environmentId =
+    choice._tag === "Peer" ? choice.environmentId : choice.placement?.environmentId;
+  return (
+    environmentId !== undefined &&
+    (request.refused?.has(environmentId) === true || request.excluded?.has(environmentId) === true)
+  );
+};
 
 /** A peer's project for a repository folder, as of the probe numbered `askedAt`. */
 export interface PeerMatch {
@@ -345,6 +428,7 @@ const make = Effect.gen(function* () {
   const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
   const identities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
   const path = yield* Path.Path;
+  const config = yield* ServerConfig.ServerConfig;
   const intakeContext = yield* Effect.context<
     | ThreadManagement.ThreadManagementService
     | ThreadLaunch.ThreadLaunchService
@@ -636,6 +720,7 @@ const make = Effect.gen(function* () {
     now: number,
     cloneSource: { readonly title: string; readonly root: string } | undefined,
     runtimeMode: RuntimeMode | undefined,
+    refused: string | undefined,
   ) {
     let report = state.report;
     let receivedAt = state.receivedAt;
@@ -719,6 +804,7 @@ const make = Effect.gen(function* () {
       receivedAt,
       sentLaunches: sentLaunches(environmentId, now),
       warmth,
+      refused,
     };
     return {
       option,
@@ -778,6 +864,7 @@ const make = Effect.gen(function* () {
           : match.kind === "world" && !self.worlds.includes(match.world)
             ? { unavailable: `does not serve the ${match.world} world` }
             : 1,
+      refused: request.refused?.get(self.environmentId),
     };
     const enabled = yield* links.enabled;
     if (enabled) yield* readRoster;
@@ -794,7 +881,20 @@ const make = Effect.gen(function* () {
           // Without a source no peer is a cold candidate.
           request.mayClone ? cloneSource : undefined,
           request.runtimeMode,
-        ).pipe(Effect.map((found) => ({ environmentId, ...found }))),
+          request.refused?.get(environmentId),
+        ).pipe(
+          Effect.map((found) => {
+            const excluded = request.excluded?.get(environmentId);
+            return {
+              environmentId,
+              ...found,
+              option:
+                excluded === undefined
+                  ? found.option
+                  : { ...found.option, warmth: { unavailable: excluded } },
+            };
+          }),
+        ),
       { concurrency: "unbounded" },
     );
     const targets = new Map(
@@ -962,7 +1062,7 @@ const make = Effect.gen(function* () {
     const { chosen, reason, wait, candidates } = decided.decision;
     const placement = placementOf(decided, chosen, reason, wait, candidates);
     if (chosen.environmentId === decided.self.environmentId) {
-      return { _tag: "Here", placement } as const;
+      return { _tag: "Here", placement, bounce: true } as const;
     }
     const target = decided.targets.get(chosen.environmentId);
     if (target === undefined) {
@@ -1002,7 +1102,9 @@ const make = Effect.gen(function* () {
       if (key === undefined) return yield* decideNow(request);
       const now = yield* Clock.currentTimeMillis;
       for (const [stale, entry] of decisions) {
-        if (now - entry.at > DECISION_TTL_MS) decisions.delete(stale);
+        // Another launch still being attempted keeps its decision; its window starts when it ends.
+        const kept = stale !== key && launching.has(stale);
+        if (now - entry.at > DECISION_TTL_MS && !kept) decisions.delete(stale);
       }
       // Looked up and, when missing, published as pending in one step with no yield between, or
       // two attempts with one key could both decide. An interruption cannot split it either.
@@ -1033,7 +1135,12 @@ const make = Effect.gen(function* () {
       // A first attempt that failed or was interrupted left nothing to reuse: decide again.
       const reused = yield* Deferred.await(known.choice).pipe(Effect.exit);
       // So did one whose clone failed: nothing launched there, so another machine may take it.
-      if (Exit.isSuccess(reused) && !failedClones.has(reused.value)) {
+      // And one whose machine refused the launch for room: nothing started there either.
+      if (
+        Exit.isSuccess(reused) &&
+        !failedClones.has(reused.value) &&
+        !refusedChoice(reused.value, request)
+      ) {
         const refusal = retryRefusal(reused.value, request);
         return refusal === null ? reused.value : yield* failure(refusal);
       }
@@ -1041,6 +1148,147 @@ const make = Effect.gen(function* () {
       return yield* decide(request, key);
     },
   );
+
+  // Attempts of one launch under way, by key, done once the attempt ends.
+  const launching = new Map<string, Deferred.Deferred<void>>();
+
+  const placeAndLaunch: Placement["Service"]["placeAndLaunch"] = Effect.fn(
+    "Placement.placeAndLaunch",
+  )(function* <A, E, R>(
+    request: PlacementRequest,
+    key: string | undefined,
+    launch: (choice: PlacementChoice) => Effect.Effect<A, E, R>,
+  ) {
+    if (key === undefined) return yield* bounceAlong(request, undefined, launch);
+    // Attempts of one launch take turns, and a later one goes where the earlier one went. Two at
+    // once would share a choice and be checked there apart: one refused, the other started there
+    // once a slot freed, while the first starts elsewhere. Claimed and released uninterrupted.
+    return yield* Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        for (;;) {
+          const earlier = launching.get(key);
+          if (earlier === undefined) break;
+          yield* restore(Deferred.await(earlier));
+        }
+        const done = Deferred.makeUnsafe<void>();
+        launching.set(key, done);
+        return yield* restore(bounceAlong(request, key, launch)).pipe(
+          Effect.ensuring(
+            Effect.flatMap(Clock.currentTimeMillis, (now) =>
+              Effect.suspend(() => {
+                // A retry reuses the decision for a while after this attempt ended, however long
+                // its clone or uploads took.
+                const decided = decisions.get(key);
+                if (decided !== undefined && decided.at !== Number.POSITIVE_INFINITY) {
+                  decisions.set(key, { ...decided, at: now });
+                }
+                launching.delete(key);
+                return Deferred.succeed(done, undefined);
+              }),
+            ),
+          ),
+        );
+      }),
+    );
+  });
+
+  const bounceAlong = Effect.fn("Placement.bounceAlong")(function* <A, E, R>(
+    request: PlacementRequest,
+    key: string | undefined,
+    launch: (choice: PlacementChoice) => Effect.Effect<A, E, R>,
+  ) {
+    let refused = new Map(request.refused ?? []);
+    let excluded = new Map(request.excluded ?? []);
+    for (;;) {
+      const choice = yield* decide({ ...request, refused, excluded }, key);
+      const outcome = yield* Effect.result(launch(choice));
+      if (Result.isSuccess(outcome)) return outcome.success;
+      const error = outcome.failure;
+      // Narrowing a type parameter by a guard leaves it whole.
+      if (!isNoRoom(error)) return yield* Effect.fail(error as Exclude<E, PlacementNoRoom>);
+      if (choice._tag === "Peer") yield* abandon(choice);
+      yield* Effect.logInfo("placement.bounced", {
+        environmentId: error.environmentId,
+        note: error.note,
+      });
+      // Each refusal rules out one more machine, and a waiting launch is never refused, so
+      // the loop ends; a machine that refuses twice would have been asked to make it wait.
+      if (refused.has(error.environmentId) || excluded.has(error.environmentId)) {
+        return yield* failure(error.message);
+      }
+      if (error.canWait === false)
+        excluded = new Map(excluded).set(error.environmentId, error.note);
+      else refused = new Map(refused).set(error.environmentId, error.note);
+    }
+  });
+
+  /** Every attachment, streamed one by one to the peer, as new uploads there. */
+  const forwardAttachments = Effect.fn("Placement.forwardAttachments")(function* (
+    choice: Extract<PlacementChoice, { _tag: "Peer" }>,
+    link: Effect.Success<ReturnType<typeof resolve>>,
+    attachments: ReadonlyArray<ChatAttachment>,
+    /** Checked before each upload, so one that starts after the caller stopped asking doesn't. */
+    stillSending: Effect.Effect<void, PlacementError>,
+  ) {
+    // As a launch here takes them: only uploads no thread has claimed yet, each once.
+    if (attachments.some((attachment) => !attachmentIsPendingUpload(attachment))) {
+      return yield* failure("A new thread accepts only pending attachment uploads.");
+    }
+    if (new Set(attachments.map((attachment) => attachment.id)).size !== attachments.length) {
+      return yield* failure("A message names the same attachment twice.");
+    }
+    return yield* Effect.forEach(attachments, (attachment) =>
+      Effect.gen(function* () {
+        if (!forwardable(attachment)) {
+          return yield* failure(`Attachment '${attachment.name}' cannot go to another machine.`);
+        }
+        const { id: _id, source: _source, ...upload } = attachment;
+        const file = resolveAttachmentPathById({
+          attachmentsDir: config.attachmentsDir,
+          attachmentId: attachment.id,
+        });
+        const size = file === null ? undefined : yield* fs.stat(file).pipe(Effect.option);
+        if (file === null || size === undefined || Option.isNone(size)) {
+          return yield* failure(`Attachment '${attachment.name}' is no longer on this machine.`);
+        }
+        yield* stillSending;
+        const request = HttpClientRequest.post(`${link.url}${PLACEMENT_ATTACHMENT_PATH}`).pipe(
+          HttpClientRequest.setHeaders({ authorization: `Bearer ${link.token}` }),
+          HttpClientRequest.setUrlParam("upload", encodeUpload(upload)),
+          HttpClientRequest.bodyStream(fs.stream(file), {
+            contentType: "application/octet-stream",
+            contentLength: Number(size.value.size),
+          }),
+        );
+        const response = yield* httpClient.execute(request).pipe(
+          Effect.timeout(ATTACHMENT_TIMEOUT),
+          Effect.mapError(() => silent(`${link.link.label} did not take '${attachment.name}'.`)),
+        );
+        // A peer from before attachments went along has no such route: the next machine may.
+        if (response.status === 404) {
+          return yield* new PlacementNoRoom({
+            environmentId: choice.environmentId,
+            label: choice.placement.label,
+            note: "takes no attachments until it updates",
+            canWait: false,
+          });
+        }
+        if (response.status !== 200) {
+          return yield* failure(
+            `${link.link.label} refused '${attachment.name}' with HTTP ${response.status}.`,
+          );
+        }
+        const stored = yield* response.json.pipe(
+          Effect.timeout(ATTACHMENT_TIMEOUT),
+          Effect.flatMap(decodeUploadStored),
+          Effect.mapError(() =>
+            failure(`${link.link.label} answered in an unexpected shape for '${attachment.name}'.`),
+          ),
+        );
+        return { ...attachment, id: stored.id, name: stored.name };
+      }),
+    );
+  });
 
   const recordCloneFailure = (environmentId: EnvironmentId, repository: string) =>
     Clock.currentTimeMillis.pipe(
@@ -1233,23 +1481,39 @@ const make = Effect.gen(function* () {
   );
 
   const launchOnPeer: Placement["Service"]["launchOnPeer"] = Effect.fn("Placement.launchOnPeer")(
-    function* (choice, args, limits, origin, cloneLimits, beforeSend) {
-      const target = yield* prepareTarget(choice, Effect.succeed(cloneLimits ?? limits));
+    function* (choice, args, limits, options) {
+      const target = yield* prepareTarget(choice, Effect.succeed(options?.cloneLimits ?? limits));
       const placement = yield* encodePlacement(choice.placement).pipe(
         Effect.mapError(() => failure("Could not encode the placement.")),
       );
+      const link = yield* resolve(choice.environmentId);
+      // Files and the launch go out only over the link as stored, and once the caller still asks.
+      const stillSending = (options?.beforeSend ?? Effect.void).pipe(
+        Effect.andThen(confirmLink(link)),
+      );
+      const attachments = options?.attachments ?? [];
+      const forwarded =
+        attachments.length === 0
+          ? []
+          : yield* forwardAttachments(choice, link, attachments, stillSending);
+      const context = remapComposerContextAttachments(options?.context, attachments, forwarded);
       const body = yield* post(
-        choice.environmentId,
+        link,
         PLACEMENT_LAUNCH_PATH,
         {
           arguments: { ...args, ...target },
+          // Beside the tool's arguments, whose schema an agent reads: it caps attachments for
+          // agents and has no screenshot provenance or context records.
+          ...(forwarded.length === 0 ? {} : { attachments: forwarded }),
+          ...(context === undefined ? {} : { context }),
           placement,
-          ...(origin === undefined ? {} : { origin }),
+          // This decider tries its next machine when that one has no room on arrival.
+          bounce: true,
+          ...(options?.origin === undefined ? {} : { origin: options.origin }),
         },
         LAUNCH_TIMEOUT,
         limits,
-        // The launch goes out only over the link as stored, and once the caller still asks.
-        (link) => (beforeSend ?? Effect.void).pipe(Effect.andThen(confirmLink(link))),
+        () => stillSending,
       );
       const decoded = yield* decodeLaunchResult(body).pipe(
         Effect.mapError(() =>
@@ -1258,6 +1522,13 @@ const make = Effect.gen(function* () {
       );
       if (decoded.result === undefined) {
         const refusal = decoded.error === undefined ? undefined : decodeRefusal(decoded.error);
+        if (refusal?._tag === "Some" && refusal.value.code === "placement_full") {
+          return yield* new PlacementNoRoom({
+            environmentId: choice.environmentId,
+            label: choice.placement.label,
+            note: refusal.value.message,
+          });
+        }
         return yield* failure(
           refusal?._tag === "Some"
             ? refusal.value.message
@@ -1280,77 +1551,113 @@ const make = Effect.gen(function* () {
       // The user may add a project anywhere; an agent's scheduled launch only within its modes.
       const userLaunch = input.createdBy === "user";
       const mayClone = options?.mayClone ?? (userLaunch || limitsMayClone(input));
-      // Filling a draft thread that exists here keeps it here.
-      const choice: PlacementChoice =
-        input.reuseExistingThread === true
-          ? { _tag: "Here", placement: undefined }
-          : yield* decide(
-              {
-                projectId: input.projectId,
-                instanceId: input.modelSelection.instanceId,
-                workspaceStrategy: input.workspaceStrategy,
-                hasAttachments: (input.initialMessage?.attachments.length ?? 0) > 0,
-                hasContext: (input.initialMessage?.context?.records.length ?? 0) > 0,
-                mayClone,
-                runtimeMode: input.runtimeMode,
-                // The user's own launch, or a task they scheduled.
-                mayWake: Effect.succeed(true),
-              },
-              `launch:${input.commandId}`,
-            );
-      // A retry reuses its first decision, which may be a clone this session may not start.
-      // The reservation stays with the attempt that may clone, which may still be running.
-      if (choice._tag === "Peer" && "clone" in choice.target && !mayClone) {
-        return yield* failure("Starting it there needs a clone this session may not make.");
-      }
-      if (choice._tag === "Here") {
-        const launched = yield* ThreadMessageIntake.launchThread({
+      const launchHere = (choice: Extract<PlacementChoice, { _tag: "Here" }>) =>
+        ThreadMessageIntake.launchThread({
           ...input,
           ...(choice.placement === undefined ? {} : { placement: choice.placement }),
-        }).pipe(Effect.provide(intakeContext));
-        // As stored: admission here may have made it wait.
-        const placement = launched.projection.thread.placement;
-        return {
-          environmentId: placement?.environmentId ?? (yield* local.report()).environmentId,
-          threadId: launched.threadId,
-          placement,
-        };
+          ...(choice.bounce === true ? { placementBounces: true } : {}),
+        }).pipe(
+          Effect.provide(intakeContext),
+          Effect.flatMap((launched) =>
+            Effect.gen(function* () {
+              // As stored: admission here may have made it wait.
+              const placement = launched.projection.thread.placement;
+              return {
+                environmentId: placement?.environmentId ?? (yield* local.report()).environmentId,
+                threadId: launched.threadId,
+                placement,
+              };
+            }),
+          ),
+        );
+      // Filling a draft thread that exists here keeps it here.
+      if (input.reuseExistingThread === true) {
+        return yield* launchHere({ _tag: "Here", placement: undefined });
       }
-      const { threadId, result } = yield* launchOnPeer(
-        choice,
+      return yield* placeAndLaunch(
         {
-          title: input.title,
-          modelSelection: input.modelSelection,
+          projectId: input.projectId,
+          instanceId: input.modelSelection.instanceId,
+          workspaceStrategy: input.workspaceStrategy,
+          hasContext:
+            input.initialMessage !== undefined && messageNeedsThisMachine(input.initialMessage),
+          mayClone,
           runtimeMode: input.runtimeMode,
-          interactionMode: input.interactionMode,
-          ...("scratch" in choice.target ? {} : { workspaceStrategy: input.workspaceStrategy }),
-          ...(input.initialMessage === undefined ? {} : { message: input.initialMessage.text }),
-          clientRequestId: input.commandId,
+          // The user's own launch, or a task they scheduled.
+          mayWake: Effect.succeed(true),
         },
-        { runtimeMode: input.runtimeMode, interactionMode: input.interactionMode },
-        {
-          creationSource: input.creationSource,
-          ...(input.generateTitle === undefined ? {} : { generateTitle: input.generateTitle }),
-        },
-        mayClone && userLaunch
-          ? { runtimeMode: "full-access", interactionMode: "default" }
-          : undefined,
-      );
-      // Its workspace is prepared there; nothing here waits on it.
-      if (input.preparation !== undefined) yield* Deferred.succeed(input.preparation, undefined);
-      // The peer's admission may have made it wait; its answer says so.
-      const stored = decodeLaunchedPlacement(result);
-      const placement: ThreadPlacement =
-        stored._tag === "Some" && stored.value.placement !== undefined
-          ? {
-              ...choice.placement,
-              reason: stored.value.placement.reason,
-              waitingSince: stored.value.placement.waitingForRoom
-                ? (choice.placement.waitingSince ?? DateTime.formatIso(yield* DateTime.now))
-                : null,
+        `launch:${input.commandId}`,
+        (choice) =>
+          Effect.gen(function* () {
+            if (choice._tag === "Here") {
+              return yield* launchHere(choice).pipe(
+                // This machine filled up since placement chose it: placement tries the next one.
+                Effect.catchIf(
+                  (error) => error._tag === "ThreadLaunchError" && isNoRoom(error.cause),
+                  (error) => Effect.fail(error.cause as PlacementNoRoom),
+                ),
+              );
             }
-          : choice.placement;
-      return { environmentId: choice.environmentId, threadId, placement };
+            // A retry reuses its first decision, which may be a clone this session may not start.
+            // The reservation stays with the attempt that may clone, which may still be running.
+            if ("clone" in choice.target && !mayClone) {
+              return yield* failure("Starting it there needs a clone this session may not make.");
+            }
+            const { threadId, result } = yield* launchOnPeer(
+              choice,
+              {
+                title: input.title,
+                modelSelection: input.modelSelection,
+                runtimeMode: input.runtimeMode,
+                interactionMode: input.interactionMode,
+                ...("scratch" in choice.target
+                  ? {}
+                  : { workspaceStrategy: input.workspaceStrategy }),
+                ...(input.initialMessage === undefined
+                  ? {}
+                  : { message: input.initialMessage.text }),
+                clientRequestId: input.commandId,
+              },
+              { runtimeMode: input.runtimeMode, interactionMode: input.interactionMode },
+              {
+                origin: {
+                  creationSource: input.creationSource,
+                  ...(input.generateTitle === undefined
+                    ? {}
+                    : { generateTitle: input.generateTitle }),
+                },
+                ...(mayClone && userLaunch
+                  ? { cloneLimits: { runtimeMode: "full-access", interactionMode: "default" } }
+                  : {}),
+                ...(input.initialMessage === undefined
+                  ? {}
+                  : {
+                      attachments: input.initialMessage.attachments,
+                      ...(input.initialMessage.context === undefined
+                        ? {}
+                        : { context: input.initialMessage.context }),
+                    }),
+              },
+            );
+            // Its workspace is prepared there; nothing here waits on it.
+            if (input.preparation !== undefined) {
+              yield* Deferred.succeed(input.preparation, undefined);
+            }
+            // The peer's admission may have made it wait; its answer says so.
+            const stored = decodeLaunchedPlacement(result);
+            const placement: ThreadPlacement =
+              stored._tag === "Some" && stored.value.placement !== undefined
+                ? {
+                    ...choice.placement,
+                    reason: stored.value.placement.reason,
+                    waitingSince: stored.value.placement.waitingForRoom
+                      ? (choice.placement.waitingSince ?? DateTime.formatIso(yield* DateTime.now))
+                      : null,
+                  }
+                : choice.placement;
+            return { environmentId: choice.environmentId, threadId, placement };
+          }),
+      );
     },
   );
 
@@ -1394,6 +1701,7 @@ const make = Effect.gen(function* () {
     abandon,
     prepareTarget,
     launchOnPeer,
+    placeAndLaunch,
     launch,
     start,
   });

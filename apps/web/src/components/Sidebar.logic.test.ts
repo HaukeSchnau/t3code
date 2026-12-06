@@ -241,6 +241,28 @@ describe("resolveSidebarThreadStatus", () => {
 
   const idle = { hasPendingApprovals: false, hasPendingUserInput: false, runtime: null };
 
+  it("shows a placed thread that waits for room as waiting for room, not as setting up", () => {
+    // srv-2 on 4 Dec: "Setting up 24m" hid that the thread waited and could start anyway.
+    const preparing = { ...runtime, status: "preparing" as const, activeRunId: "run-1" as never };
+    const placement = {
+      decidedBy: { environmentId: "srv-2" as never, label: "srv-2" },
+      environmentId: "srv-2" as never,
+      label: "srv-2",
+      reason: "no machine has room; srv-2 at 100% CPU",
+      candidates: [],
+      decidedAt: "2026-12-04T14:42:00.000Z",
+      waitingSince: "2026-12-04T14:42:00.000Z",
+    };
+    expect(resolveSidebarThreadStatus({ ...idle, runtime: preparing, placement })).toBe("room");
+    expect(
+      resolveSidebarThreadStatus({
+        ...idle,
+        runtime: preparing,
+        placement: { ...placement, waitingSince: null },
+      }),
+    ).toBe("preparing");
+  });
+
   it("prioritizes awaiting input over a running runtime, below approval", () => {
     expect(
       resolveSidebarThreadStatus({

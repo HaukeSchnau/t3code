@@ -23,6 +23,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { threadContextsOutsideEnvironment } from "@t3tools/shared/composerContextReferences";
+import { refersToThisMachine } from "@t3tools/shared/placement";
 import { isTriagePrompt, replaceTriagePlaybookLink } from "@t3tools/shared/triagePrompt";
 import * as Arr from "effect/Array";
 import { pipe } from "effect/Function";
@@ -610,8 +611,7 @@ export function NewTaskFlowProvider(
       worktreePath: selection.mode === "local" ? selection.worktreePath : null,
       launchesHere,
       server: {
-        hasAttachments: draft.attachments.length > 0,
-        hasContext: (draft.context?.records.length ?? 0) > 0,
+        hasContext: refersToThisMachine(draft.context?.records ?? []),
         branchesFromLocalCommit:
           selection.mode === "worktree" && !(selection.startFromOrigin ?? startFromOrigin),
       },

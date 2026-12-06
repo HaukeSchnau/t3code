@@ -29,7 +29,19 @@ control socket and the rules. In short:
   source's copy go.
 - The Linux Release ships the binary (`nix/worldfs.nix`, a payload in `flake.nix`). Infra runs it
   as the `worldfs` user unit and owns the machine cache. The daemon moves to a new Release's
-  binary in its own process once no thread runs, so no deploy restarts it.
+  binary in its own process once no thread runs, so no deploy restarts it. A process left in a
+  thread, such as a dev server, keeps that thread running in the daemon's eyes, so T3 vouches for
+  worlds where no thread that shares them runs anything of its own, no open terminal included
+  (`upgrade`, `vouchIdleThreads` in `apps/server/src/capsules/ThreadMoves.ts`). A vouch counts
+  only for the upgrade attempt it asks for, and only for threads launched before T3 began to
+  check (`since`).
+- A daemon behind its Release still serves capsules as long as it knows their methods. Both hosts
+  ask, without changing anything, before the source records a move and before the target accepts
+  it (`worldfsCannotMove` in `world/worldfsRelease.ts`: an import of a thread it doesn't have answers
+  `unknown-thread` from a daemon that can import), and a move or shelve asks it to `hold` the thread
+  before anything stops (#328). On 4 Dec a move failed with
+  `agent-exec: unknown method "hold"` from a daemon twelve hours behind its T3. agent-exec itself
+  is never stale; T3 runs its own Release's copy for every call.
 
 agent-exec runs each thread's agent inside its world (`native/agent-exec/worlds.py`):
 
