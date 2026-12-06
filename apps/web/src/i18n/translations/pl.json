@@ -7425,7 +7425,6 @@
   "a9d175e987c826db": "Powiąż pull request z wątkiem",
   "521642b9445bb6f1": "Pokaż powiązane elementy",
   "ee6c5844f9bfa854": "Udostępnij gościowi",
-  "73b1134b02efda15": "Kontynuuj na innym komputerze…",
   "2d3d7b18b952105e": "Uruchom ponownie sesję agenta",
   "9f8126ae246984b2": "Sesja agenta zostanie uruchomiona ponownie",
   "d9bbb9ad8b910a4f": "Twoja następna wiadomość zrestartuje agenta. Ta rozmowa zostanie zachowana.",
@@ -9652,6 +9651,7 @@
   "3c857a9759c68dc6": "Ponowne generowanie…",
   "a63790d180d14271": "Wygeneruj ponownie tytuł",
   "9d28d58651b90271": "Oznacz jako nieprzeczytane",
+  "73b1134b02efda15": "Kontynuuj na innym komputerze…",
   "c3f232dde5df8094": "Pokaż wszystkie projekty",
   "67e4f470a455ad23": ["Filtruj według ", ["project"]],
   "be9c6f9e4e9bd781": "Przekształć w projekt",
@@ -11617,8 +11617,10 @@
   "8dc01c69f37e07bb": "Przywróć gałąź",
   "b2ca78e944d7f42b": "Nie udało się zaktualizować automatyzacji",
   "31e1de387cb2bfdf": "Nie udało się uruchomić automatyzacji",
-  "78807d2cfb173b59": "Automatyzacje",
+  "aa667d176a876e3e": "Co budzi ten wątek",
   "3077560fdab78024": "Zarządzaj zaplanowanymi zadaniami",
+  "4ed29971f15b9b69": "Budzi agenta przy aktualizacji lub w terminie",
+  "c5b275a11e22c8d0": "Budzi agenta, gdy się zakończy",
   "381a989d1c911bf6": ["Edytuj ", ["title"]],
   "c45431083208136c": ["Uruchom ", ["title"], " teraz"],
   "f5c63577e3b049cb": ["Wstrzymaj ", ["title"]],
@@ -11632,8 +11634,17 @@
   ],
   "768f1e16f55ea307": "wstrzymane",
   "ac242b57dbfa5259": "Zarządzaj zaplanowanymi zadaniami",
+  "a90dfbab875b15ae": "Sprawdzenie przez T3",
+  "6ac8469f644343c4": [
+    "Jeśli wątek pozostanie cichy, ",
+    {
+      "t": "ScheduledRelativeLabel",
+      "i": 1
+    }
+  ],
   "d93c0db04f4c8e46": "Edytuj automatyzację",
   "3fe420ed9b5bdb75": "Uruchom teraz",
+  "c87cedfabf238748": "Nic nie obudzi tego wątku. Pozostanie bezczynny, dopóki w nim nie napiszesz.",
   "8fb82cd39825c13e": [
     "Nie udało się wczytać automatyzacji: ",
     {

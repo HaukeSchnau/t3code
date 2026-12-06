@@ -6702,7 +6702,6 @@
   "a9d175e987c826db": "Vincular una pull request al hilo",
   "521642b9445bb6f1": "Mostrar elementos vinculados",
   "ee6c5844f9bfa854": "Compartir con un invitado",
-  "73b1134b02efda15": "Continuar en otra máquina…",
   "2d3d7b18b952105e": "Reiniciar sesión del agente",
   "9f8126ae246984b2": "La sesión del agente se reiniciará",
   "d9bbb9ad8b910a4f": "Tu próximo mensaje reinicia el agente. Esta conversación se conserva.",
@@ -8763,6 +8762,7 @@
   "3c857a9759c68dc6": "Regenerando…",
   "a63790d180d14271": "Regenerar título",
   "9d28d58651b90271": "Marcar como no leído",
+  "73b1134b02efda15": "Continuar en otra máquina…",
   "c3f232dde5df8094": "Mostrar todos los proyectos",
   "67e4f470a455ad23": ["Filtrar por ", ["project"]],
   "be9c6f9e4e9bd781": "Convertir en proyecto",
@@ -10638,8 +10638,10 @@
   "8dc01c69f37e07bb": "Restaurar rama",
   "b2ca78e944d7f42b": "No se pudo actualizar la automatización",
   "31e1de387cb2bfdf": "No se pudo ejecutar la automatización",
-  "78807d2cfb173b59": "Automatizaciones",
+  "aa667d176a876e3e": "Qué despierta este hilo",
   "3077560fdab78024": "Gestionar tareas programadas",
+  "4ed29971f15b9b69": "Despierta al agente con una novedad o al vencer su plazo",
+  "c5b275a11e22c8d0": "Despierta al agente cuando termina",
   "381a989d1c911bf6": ["Editar ", ["title"]],
   "c45431083208136c": ["Ejecutar ", ["title"], " ahora"],
   "f5c63577e3b049cb": ["Pausar ", ["title"]],
@@ -10653,8 +10655,17 @@
   ],
   "768f1e16f55ea307": "en pausa",
   "ac242b57dbfa5259": "Gestionar tareas programadas",
+  "a90dfbab875b15ae": "Revisión de T3",
+  "6ac8469f644343c4": [
+    "Si el hilo sigue en silencio, ",
+    {
+      "t": "ScheduledRelativeLabel",
+      "i": 1
+    }
+  ],
   "d93c0db04f4c8e46": "Editar automatización",
   "3fe420ed9b5bdb75": "Ejecutar ahora",
+  "c87cedfabf238748": "Nada despertará este hilo. Seguirá inactivo hasta que escribas en él.",
   "8fb82cd39825c13e": [
     "No se pudieron cargar las automatizaciones: ",
     {

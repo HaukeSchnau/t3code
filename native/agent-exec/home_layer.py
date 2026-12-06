@@ -7,6 +7,7 @@ each launch's mount namespace would need its own overlay over one shared upper.
 """
 
 import contextlib
+import errno
 import json
 import os
 from pathlib import Path
@@ -66,6 +67,7 @@ def ensure(runtime, record):
             "systemd-run", "--user", "--quiet", "--collect", "--unit", unit_name(runtime, record),
             "--slice=" + runtime.thread_slice(record),
             "--property=Type=notify", "--property=TimeoutStartSec=30",
+            runtime.stop_thread_on_failure(record),
             "--setenv=AGENT_EXEC_STATE=" + str(runtime.STATE),
             "--setenv=XDG_RUNTIME_DIR=" + str(mount.parents[2]),
             runtime.LAUNCHER, "home", "--root", record["root"],
@@ -111,6 +113,16 @@ def merge_into(source, target):
         source.rmdir()
 
 
+def clear_dead_mount(runtime, mount):
+    """A union killed without unmounting, as by the OOM killer, leaves its FUSE mount behind, and
+    every later access to it fails with ENOTCONN until it is unmounted."""
+    try:
+        os.lstat(mount)
+    except OSError as error:
+        if error.errno == errno.ENOTCONN:
+            runtime.run(["fusermount3", "-u", "-z", str(mount)], timeout=15)
+
+
 def serve(runtime, record):
     """Mounts the thread's home union and supervises its FUSE process; unmounts on shutdown."""
     host_home = Path(record["home"])
@@ -120,6 +132,7 @@ def serve(runtime, record):
         hide(layer, relative)
     migrate_legacy_codex(runtime, record, layer)
     mount = mount_point(runtime, record)
+    clear_dead_mount(runtime, mount)
     mount.mkdir(parents=True, exist_ok=True)
     child = runtime.start_union(OPTIONS, layer, host_home, mount)
     stopping = False
@@ -144,8 +157,9 @@ def serve(runtime, record):
             notification.connect("\0" + address[1:] if address.startswith("@") else address)
             notification.sendall(b"READY=1")
         code = child.wait()
-        # libfuse can return a positive status after its signal handler stops the loop.
-        if code != 0 and not stopping:
+        # libfuse can return a positive status after its signal handler stops the loop, and any
+        # status when something else unmounted the union.
+        if not stopping:
             raise RuntimeError(f"The home union exited with status {code}")
     finally:
         if os.path.ismount(mount):

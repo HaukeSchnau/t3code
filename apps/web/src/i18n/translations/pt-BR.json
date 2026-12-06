@@ -6709,7 +6709,6 @@
   "a9d175e987c826db": "Vincular pull request à thread",
   "521642b9445bb6f1": "Mostrar itens vinculados",
   "ee6c5844f9bfa854": "Compartilhar com convidado",
-  "73b1134b02efda15": "Continuar em outra máquina…",
   "2d3d7b18b952105e": "Reiniciar a sessão do agente",
   "9f8126ae246984b2": "A sessão do agente será reiniciada",
   "d9bbb9ad8b910a4f": "Sua próxima mensagem reinicia o agente. Esta conversa é mantida.",
@@ -8791,6 +8790,7 @@
   "3c857a9759c68dc6": "Gerando novamente…",
   "a63790d180d14271": "Gerar título novamente",
   "9d28d58651b90271": "Marcar como não lida",
+  "73b1134b02efda15": "Continuar em outra máquina…",
   "c3f232dde5df8094": "Mostrar todos os projetos",
   "67e4f470a455ad23": ["Filtrar por ", ["project"]],
   "be9c6f9e4e9bd781": "Transformar em projeto",
@@ -10679,8 +10679,10 @@
   "8dc01c69f37e07bb": "Restaurar branch",
   "b2ca78e944d7f42b": "Não foi possível atualizar a automação",
   "31e1de387cb2bfdf": "Não foi possível executar a automação",
-  "78807d2cfb173b59": "Automações",
+  "aa667d176a876e3e": "O que desperta esta conversa",
   "3077560fdab78024": "Gerenciar tarefas agendadas",
+  "4ed29971f15b9b69": "Desperta o agente com uma novidade ou no prazo",
+  "c5b275a11e22c8d0": "Desperta o agente quando terminar",
   "381a989d1c911bf6": ["Editar ", ["title"]],
   "c45431083208136c": ["Executar ", ["title"], " agora"],
   "f5c63577e3b049cb": ["Pausar ", ["title"]],
@@ -10694,8 +10696,17 @@
   ],
   "768f1e16f55ea307": "pausada",
   "ac242b57dbfa5259": "Gerenciar tarefas agendadas",
+  "a90dfbab875b15ae": "Verificação do T3",
+  "6ac8469f644343c4": [
+    "Se a conversa continuar quieta, ",
+    {
+      "t": "ScheduledRelativeLabel",
+      "i": 1
+    }
+  ],
   "d93c0db04f4c8e46": "Editar automação",
   "3fe420ed9b5bdb75": "Executar agora",
+  "c87cedfabf238748": "Nada vai despertar esta conversa. Ela fica parada até você escrever nela.",
   "8fb82cd39825c13e": [
     "Não foi possível carregar as automações: ",
     {

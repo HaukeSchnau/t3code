@@ -4,7 +4,17 @@ import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages, Var } from "gt-react";
 import type { MessageResolver } from "~/i18n/messages";
-import { CalendarClockIcon, PencilIcon, PlayIcon, Settings2Icon } from "lucide-react";
+import {
+  AlarmClockIcon,
+  CalendarClockIcon,
+  CircleDashedIcon,
+  EyeIcon,
+  MoonIcon,
+  PencilIcon,
+  PlayIcon,
+  Settings2Icon,
+  TerminalIcon,
+} from "lucide-react";
 import { useState } from "react";
 import {
   AuthOrchestrationOperateScope,
@@ -35,6 +45,10 @@ import {
   THREAD_DETAILS_PANEL_ROW_CONTENT_CLASS,
 } from "./threadDetailsPanelStyles";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { presentPendingBackgroundWork } from "@t3tools/client-runtime/state/thread-execution";
+import { useQuietThreadShell } from "../../state/entities";
+import { nothingWakesThread } from "./threadWakes.logic";
 
 const STATUS_DOT_CLASS: Record<ScheduledTask["lastRunStatus"], string> = {
   never: "bg-muted-foreground/40",
@@ -96,11 +110,23 @@ export function ThreadAutomationsPanel(props: {
   const m = useMessages();
   const [busyTaskId, setBusyTaskId] = useState<string | null>(null);
 
+  const shell = useQuietThreadShell(scopeThreadRef(props.environmentId, props.threadId));
+
   const boundTasks = (tasksQuery.data?.tasks ?? []).filter(
     (task) => task.threadId === props.threadId,
   );
+  const waits = presentPendingBackgroundWork(shell?.pendingBackgroundTasks ?? [], m)?.items ?? [];
+  const checkInAt = shell?.waitCheckInAt ?? null;
+  // Before the tasks load, a bound automation may still come.
+  const nothingWakes = tasksQuery.isSuccess && nothingWakesThread(shell, boundTasks);
 
-  if (tasksQuery.error === null && boundTasks.length === 0) return null;
+  if (
+    tasksQuery.error === null &&
+    waits.length + boundTasks.length === 0 &&
+    checkInAt === null &&
+    !nothingWakes
+  )
+    return null;
 
   const reportFailure = (title: string, error: unknown) => {
     toastManager.add(
@@ -149,7 +175,7 @@ export function ThreadAutomationsPanel(props: {
   return (
     <ThreadDetailsSection
       headingId="thread-details-automations-heading"
-      title={gt`Automations`}
+      title={gt`Wakes this thread`}
       data-thread-automations-panel
       actions={
         <SharedTooltipTrigger
@@ -178,6 +204,53 @@ export function ThreadAutomationsPanel(props: {
       }
     >
       <ul className="m-0 max-h-[13.5rem] list-none overflow-y-auto p-0">
+        {waits.map((wait) => (
+          <li
+            key={wait.taskId}
+            className={cn(
+              "flex items-center rounded-lg py-1.5",
+              THREAD_DETAILS_PANEL_ROW_CONTENT_CLASS,
+            )}
+          >
+            {wait.kind === "subagent" ? (
+              <CircleDashedIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} />
+            ) : wait.kind === "monitor" ? (
+              <EyeIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} />
+            ) : (
+              <TerminalIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} />
+            )}
+            <div className="min-w-0 flex-1">
+              <span className="block truncate text-sm font-medium text-foreground/80">
+                {wait.label}
+              </span>
+              <p className="truncate text-2xs text-muted-foreground">
+                {wait.kind === "monitor"
+                  ? gt`Wakes the agent on an update or at its deadline`
+                  : gt`Wakes the agent when it finishes`}
+              </p>
+            </div>
+          </li>
+        ))}
+        {checkInAt === null ? null : (
+          <li
+            className={cn(
+              "flex items-center rounded-lg py-1.5",
+              THREAD_DETAILS_PANEL_ROW_CONTENT_CLASS,
+            )}
+          >
+            <AlarmClockIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} />
+            <div className="min-w-0 flex-1">
+              <span className="block truncate text-sm font-medium text-foreground/80">
+                <T>T3 check-in</T>
+              </span>
+              <p className="truncate text-2xs text-muted-foreground">
+                <T>
+                  If the thread stays quiet, <ScheduledRelativeLabel value={checkInAt} />
+                </T>
+              </p>
+            </div>
+          </li>
+        )}
         {boundTasks.map((task) => (
           <li
             key={task.id}
@@ -275,6 +348,12 @@ export function ThreadAutomationsPanel(props: {
           </li>
         ))}
       </ul>
+      {nothingWakes ? (
+        <p className="flex items-center gap-2 px-2.5 py-1.5 text-2xs text-muted-foreground">
+          <MoonIcon className="size-3.5 shrink-0" />
+          <T>Nothing will wake this thread. It stays idle until you write in it.</T>
+        </p>
+      ) : null}
       {/* Kept last: the details card treats a section whose last child is empty as empty. */}
       {tasksQuery.error !== null ? (
         <p className="px-2.5 py-1.5 text-2xs text-destructive">

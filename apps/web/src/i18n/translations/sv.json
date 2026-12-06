@@ -6646,7 +6646,6 @@
   "a9d175e987c826db": "Länka pull request till tråd",
   "521642b9445bb6f1": "Visa länkade objekt",
   "ee6c5844f9bfa854": "Dela med gäst",
-  "73b1134b02efda15": "Fortsätt på en annan dator…",
   "2d3d7b18b952105e": "Starta om agentsessionen",
   "9f8126ae246984b2": "Agentsessionen startas om",
   "d9bbb9ad8b910a4f": "Ditt nästa meddelande startar om agenten. Den här konversationen behålls.",
@@ -8709,6 +8708,7 @@
   "3c857a9759c68dc6": "Genererar om…",
   "a63790d180d14271": "Generera om titel",
   "9d28d58651b90271": "Markera som oläst",
+  "73b1134b02efda15": "Fortsätt på en annan dator…",
   "c3f232dde5df8094": "Visa alla projekt",
   "67e4f470a455ad23": ["Filtrera efter ", ["project"]],
   "be9c6f9e4e9bd781": "Gör om till projekt",
@@ -10603,8 +10603,10 @@
   "8dc01c69f37e07bb": "Återställ gren",
   "b2ca78e944d7f42b": "Kunde inte uppdatera automatiseringen",
   "31e1de387cb2bfdf": "Kunde inte köra automatiseringen",
-  "78807d2cfb173b59": "Automatiseringar",
+  "aa667d176a876e3e": "Det som väcker tråden",
   "3077560fdab78024": "Hantera schemalagda uppgifter",
+  "4ed29971f15b9b69": "Väcker agenten vid en uppdatering eller vid sin tidsgräns",
+  "c5b275a11e22c8d0": "Väcker agenten när det är klart",
   "381a989d1c911bf6": ["Redigera ", ["title"]],
   "c45431083208136c": ["Kör ", ["title"], " nu"],
   "f5c63577e3b049cb": ["Pausa ", ["title"]],
@@ -10618,8 +10620,17 @@
   ],
   "768f1e16f55ea307": "pausad",
   "ac242b57dbfa5259": "Hantera schemalagda uppgifter",
+  "a90dfbab875b15ae": "T3-avstämning",
+  "6ac8469f644343c4": [
+    "Om tråden förblir tyst, ",
+    {
+      "t": "ScheduledRelativeLabel",
+      "i": 1
+    }
+  ],
   "d93c0db04f4c8e46": "Redigera automatisering",
   "3fe420ed9b5bdb75": "Kör nu",
+  "c87cedfabf238748": "Inget kommer att väcka den här tråden. Den står still tills du skriver i den.",
   "8fb82cd39825c13e": [
     "Kunde inte läsa in automatiseringar: ",
     {

@@ -6573,7 +6573,6 @@
   "a9d175e987c826db": "Link pull request to thread",
   "521642b9445bb6f1": "Show linked items",
   "ee6c5844f9bfa854": "Share with guest",
-  "73b1134b02efda15": "Continue on another machine…",
   "2d3d7b18b952105e": "Restart agent session",
   "9f8126ae246984b2": "Agent session will restart",
   "d9bbb9ad8b910a4f": "Your next message restarts the agent. This conversation is kept.",
@@ -8613,6 +8612,7 @@
   "3c857a9759c68dc6": "Regenerating…",
   "a63790d180d14271": "Regenerate title",
   "9d28d58651b90271": "Mark unread",
+  "73b1134b02efda15": "Continue on another machine…",
   "c3f232dde5df8094": "Show all projects",
   "67e4f470a455ad23": ["Filter by ", ["project"]],
   "be9c6f9e4e9bd781": "Turn into project",
@@ -10481,8 +10481,10 @@
   "8dc01c69f37e07bb": "Restore branch",
   "b2ca78e944d7f42b": "Could not update automation",
   "31e1de387cb2bfdf": "Could not run automation",
-  "78807d2cfb173b59": "Automations",
+  "aa667d176a876e3e": "Wakes this thread",
   "3077560fdab78024": "Manage scheduled tasks",
+  "4ed29971f15b9b69": "Wakes the agent on an update or at its deadline",
+  "c5b275a11e22c8d0": "Wakes the agent when it finishes",
   "381a989d1c911bf6": ["Edit ", ["title"]],
   "c45431083208136c": ["Run ", ["title"], " now"],
   "f5c63577e3b049cb": ["Pause ", ["title"]],
@@ -10496,8 +10498,17 @@
   ],
   "768f1e16f55ea307": "paused",
   "ac242b57dbfa5259": "Manage scheduled tasks",
+  "a90dfbab875b15ae": "T3 check-in",
+  "6ac8469f644343c4": [
+    "If the thread stays quiet, ",
+    {
+      "t": "ScheduledRelativeLabel",
+      "i": 1
+    }
+  ],
   "d93c0db04f4c8e46": "Edit automation",
   "3fe420ed9b5bdb75": "Run now",
+  "c87cedfabf238748": "Nothing will wake this thread. It stays idle until you write in it.",
   "8fb82cd39825c13e": [
     "Could not load automations: ",
     {

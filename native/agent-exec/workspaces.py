@@ -175,6 +175,7 @@ def ensure_network(runtime, record):
                     "--property=TimeoutStartSec=30",
                     "--property=MemoryMax=256M",
                     "--property=TasksMax=32",
+                    runtime.stop_thread_on_failure(record),
                     "--setenv=AGENT_EXEC_STATE=" + str(runtime.STATE),
                     runtime.LAUNCHER,
                     "network",
@@ -247,12 +248,14 @@ def network(runtime, record):
                 "\0" + address_env[1:] if address_env.startswith("@") else address_env
             )
             notification.sendall(b"READY=1")
-        # pasta exits with the namespace's holder, and the network with either.
+        # pasta exits with the namespace's holder, and the network with either. A requested stop
+        # kills this process by SIGTERM first, so getting past the wait is always a failure.
         watched = os.pidfd_open(pasta)
         try:
             select.select([watched], [], [])
         finally:
             os.close(watched)
+        raise RuntimeError("pasta exited, and with it the thread's network")
     finally:
         if pasta is not None:
             with contextlib.suppress(ProcessLookupError):
@@ -309,6 +312,7 @@ def ensure_process_namespace(runtime, record):
                 "--property=Type=notify", "--property=TimeoutStartSec=20",
                 "--property=BindsTo=" + network_unit(runtime, record) + ".service",
                 "--property=After=" + network_unit(runtime, record) + ".service",
+                runtime.stop_thread_on_failure(record),
                 "--setenv=AGENT_EXEC_STATE=" + str(runtime.STATE),
                 runtime.LAUNCHER, "process-namespace", "--root", record["root"],
             ])
@@ -320,8 +324,11 @@ def process_namespace(runtime, record):
     entered = ensure_network(runtime, record)
     network_userns = os.readlink(entered[1].removeprefix("--user="))
     holder = subprocess.Popen([*entered, "unshare", "--user", "--map-current-user", "sleep", "infinity"])
+    stopping = False
 
     def stop(signum, frame):
+        nonlocal stopping
+        stopping = True
         if holder.poll() is None:
             holder.send_signal(signum)
 
@@ -352,6 +359,8 @@ def process_namespace(runtime, record):
             notification.connect("\0" + address[1:] if address.startswith("@") else address)
             notification.sendall(b"READY=1")
         holder.wait()
+        if not stopping:
+            raise RuntimeError("The holder of the thread's user namespace exited")
     finally:
         if holder.poll() is None:
             holder.terminate()
@@ -601,22 +610,23 @@ def activate(command):
             "export " + name + "=" + shlex.quote(value)
             for name, value in task_exports.items() if environment_variable(name)
         )
-        env["AGENT_EXEC_ACTIVATING"] = str(root)
         hook = (
             "cd " + shlex.quote(str(root)) + "\n{\n" + hook + "\n} >&2\n"
             + exports + "\ncd " + shlex.quote(str(cwd))
             + '\nexport PATH="/run/agent-exec-bin:$PATH":' + shlex.quote(base_path)
             + '\nexport AGENT_EXEC_ENVIRONMENT_PATH="$PATH"'
             + ("\nexport PATH=" + shlex.quote(os.pathsep.join(additions)) + ':"$PATH"' if additions else "")
-            + "\nunset AGENT_EXEC_ACTIVATING"
         )
     if hook:
+        # Shells the hook starts, such as a package manager's lifecycle scripts,
+        # keep its environment instead of activating again and rerunning the hook.
+        env["AGENT_EXEC_ACTIVATING"] = str(root)
         command = [
             os.environ["AGENT_EXEC_REAL_BASH"],
             "--noprofile",
             "--norc",
             "-c",
-            hook + '\nexport AGENT_EXEC_PATH="$PATH"\nexec "$@"',
+            hook + '\nunset AGENT_EXEC_ACTIVATING\nexport AGENT_EXEC_PATH="$PATH"\nexec "$@"',
             "agent-environment",
             *command,
         ]
