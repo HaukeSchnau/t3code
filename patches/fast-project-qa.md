@@ -51,14 +51,14 @@ plus the fork lockfile checks.
   one for the repository scripts, the release smoke, and the fork and deploy lockfile checks.
 - `static` runs `vp check` on every file but `apps/web/src/components/ChatView.tsx`, with two lint
   threads, and `lint-chat-view` lints that file alone with the same config. oxlint's React Compiler
-  rules need about 6.2 GiB for ChatView's single 4,250-line component, because the compiler's
+  rules need about 6.3 GiB for ChatView's single 4,250-line component, because the compiler's
   async-callable inference keeps a state per basic block, while no other file takes 2 GiB. Whole, the
-  step held up to 6.8 GiB, more than the tower's or srv-2's CI jobs hold, and crawled into its 30-minute
-  timeout there. Split, `static` peaks at 2.7 to 3.1 GiB and runs anywhere. `lint-chat-view` runs only when
+  step held up to 8.4 GiB, more than the tower's or srv-2's CI jobs hold, and crawled into its 30-minute
+  timeout there. Split, `static` peaks at 2.5 GiB and runs anywhere. `lint-chat-view` runs only when
   ChatView or the lint config changed, and Calder sends it to an agent with room for it. Upstream runs the
   whole `vp check` on 8-vCPU runners with room for it. Splitting the component in the fork would
   conflict with nearly every sync: upstream changed ChatView in 106 commits in the 30 days to 5 Dec.
-  Turning the compiler rules off for ChatView, as #354 did, dropped their coverage of the most-edited
+  Turning the compiler rules off for ChatView, as #354 and #358 did, dropped their coverage of the most-edited
   component, and Hauke chose to keep it. Remove the split once oxlint lints ChatView in under about
   3 GiB.
 - `desktop-launch` runs upstream's desktop launch check (`scripts/smoke-desktop-app.ts`) on m1,

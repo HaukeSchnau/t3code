@@ -31,7 +31,7 @@ const deps = ["web", "server", "runtime"].map((part) =>
 const sh = (script: string, ...args: ReadonlyArray<string>) => cmd`bash -c ${script} sh ${args}`;
 
 /**
- * oxlint's React Compiler rules need 6.2 GiB for ChatView's 4,250-line component, no other file 2 GiB, so
+ * oxlint's React Compiler rules need 6.3 GiB for ChatView's 4,250-line component, no other file 2 GiB, so
  * ChatView lints in a step of its own, which Calder gives an agent with room for it, and `static` fits the
  * tower's 4.5 GiB (patches/fast-project-qa.md).
  */
