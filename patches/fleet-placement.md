@@ -36,11 +36,10 @@ the project, and never waits for room.
   level above normal gets no work, and pressure below that scales its score down linearly. The
   1.4 GiB and 20 come from the srv-2 incident above.
 - Each server stores `placementWeight` in its settings: null until set, 0 for Manual only, and
-  25, 50 or 100 to take balanced work. The web settings section writes it per machine. The web
-  client migrates a browser whose upstream switch was on once per machine, with
-  `migratePlacementWeight`, which the server applies only while `placementWeight` is still null.
-  Upstream's `loadBalancingEnabled` and `loadBalancingWeights` client settings stay in the schema so
-  old values still decode, and nothing reads them except the migration.
+  25, 50 or 100 to take balanced work. Fleet declares each host's weight with its other host facts
+  and applies it as a setting; the web settings section edits it per machine. Upstream's
+  `loadBalancingEnabled` and `loadBalancingWeights` client settings stay in the schema, unread, so
+  old values still decode and upstream syncs don't conflict there.
 
 ### Placement service (phase 2)
 
@@ -230,11 +229,10 @@ service when upstream places new threads across connected environments on the se
 
 ## Verification
 
-`Placement.test.ts`, `HostPressure.test.ts`, shared `placement.test.ts`, the load balancing cases
-in client-runtime `projectGrouping.test.ts`, the placement case in shared `serverSettings.test.ts`,
-the waiting case in `ThreadLaunchService.test.ts`, the drain cases in `LocalPlacement.test.ts`, the
-`idle --drain` case in `cli/settings.test.ts`, mobile `new-task-placement.test.ts`, the Auto
-task cases in mobile `threadOutboxDelivery.permissions.test.ts` and `threadOutboxDelivery.test.ts`,
+`Placement.test.ts`, `HostPressure.test.ts`, shared `placement.test.ts`, the waiting case in
+`ThreadLaunchService.test.ts`, the drain cases in `LocalPlacement.test.ts`, the `idle --drain` case
+in `cli/settings.test.ts`, mobile `new-task-placement.test.ts`, the Auto task cases in mobile
+`threadOutboxDelivery.permissions.test.ts` and `threadOutboxDelivery.test.ts`,
 `PlacementClones.test.ts`, the hidden clone cases in `LocalPlacement.test.ts`, the daemon case in
 `worldCatalog.test.ts`, and worldfs `TestStatsNamesTheCache`.
 Delegated tasks: "where a delegated task runs" in `OrchestratorMcpService.test.ts`, the worktree
