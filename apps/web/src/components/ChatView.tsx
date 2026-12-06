@@ -2854,7 +2854,7 @@ export default function ChatView(props: ChatViewProps) {
     composerExpandedHeightRef.current = 0;
     publishComposerOverlayHeightStable(composerOverlayElement.getBoundingClientRect().height);
   }, [
-    // A thread switch or a composer mount/unmount must re-measure the overlay for the new timeline.
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- A thread switch or a composer mount/unmount must re-measure the overlay for the new timeline.
     activeThreadKey,
     composerMounted,
     composerOverlayElement,
@@ -2886,7 +2886,7 @@ export default function ChatView(props: ChatViewProps) {
     composerOverlayElement,
     isDraftHeroState,
     publishComposerOverlayHeightStable,
-    // The scroll-to-bottom button changes the overlay's height without resizing the observed node first.
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- The scroll-to-bottom button changes the overlay's height without resizing the observed node first.
     showScrollToBottom,
   ]);
   const openPanelPullRequestUrl = useOpenPanelPullRequestUrl(activeThreadRef);
