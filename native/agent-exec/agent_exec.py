@@ -215,6 +215,18 @@ def thread_slice(record):
     return "app-t3code-agents-t" + (key[1] if key else hashlib.sha256(thread.encode()).hexdigest()[:20]) + ".slice"
 
 
+def stop_thread_on_failure(record):
+    """systemd-run's property for the helpers that hold a thread's network, process namespace and
+    home union. A process keeps the namespaces and mounts it entered, so once a helper fails, as by
+    the OOM killer, the thread's provider and commands keep failing on a dead network (as DNS
+    errors) or home (ENOTCONN) until they exit. Stopping the slice ends them, and the next launch
+    starts the thread whole. A requested stop, such as `retire` or a home remount, succeeds and
+    leaves the slice running."""
+    stop = f"{shutil.which('systemctl')} --user stop --no-block {thread_slice(record)}"
+    # systemd expands `$$` to `$` before /bin/sh reads the script.
+    return f"--property=ExecStopPost=/bin/sh -c '[ \"$$SERVICE_RESULT\" = success ] || exec {stop}'"
+
+
 def in_slice(slice_name):
     """Whether this process already runs in `slice_name`, such as a provider T3 scoped there."""
     try:
@@ -1111,6 +1123,8 @@ def main():
     capsule_export = sub.add_parser("capsule-export", help="Stop a thread world and pack it into a capsule, to move or shelve it")
     capsule_export.add_argument("root")
     capsule_export.add_argument("--out", required=True, help="The capsule directory")
+    capsule_hold = sub.add_parser("capsule-hold", help="Have worldfs hold a thread world before T3 stops it for a capsule")
+    capsule_hold.add_argument("root")
     capsule_release = sub.add_parser("capsule-release", help="Let a thread world whose capsule went nowhere run here again")
     capsule_release.add_argument("root")
     capsule_import = sub.add_parser("capsule-import", help="Unpack a capsule into a thread world at the root it left")
@@ -1191,6 +1205,8 @@ def main():
         print(json.dumps(worlds.push_notes(runtime, world_record(args.root))))
     elif args.operation == "capsule-export":
         print(json.dumps(capsules.export(runtime, world_record(args.root), args.out)))
+    elif args.operation == "capsule-hold":
+        print(json.dumps(capsules.hold_world(runtime, world_record(args.root))))
     elif args.operation == "capsule-release":
         print(json.dumps(capsules.release(runtime, world_record(args.root))))
     elif args.operation == "capsule-import":
