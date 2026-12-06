@@ -66,6 +66,16 @@ def process(pid):
     return (start, pid, argv, cwd) if argv else None
 
 
+def thread_of(pid):
+    """The T3 thread a process runs for, which T3 names in its agents' and terminals' environment."""
+    with contextlib.suppress(OSError):
+        for entry in Path(f"/proc/{pid}/environ").read_bytes().split(b"\0"):
+            name, _, value = entry.partition(b"=")
+            if name == b"T3CODE_THREAD_ID" and value:
+                return os.fsdecode(value)
+    return None
+
+
 def listening_ports(pid):
     """The TCP ports the process listens on, in its own network namespace."""
     sockets = set()
@@ -111,10 +121,12 @@ def residue(runtime, record):
         if not running:
             continue
         # bwrap starts each command in the thread's namespaces and waits for it.
-        _, _, argv, cwd = next((entry for entry in running if Path(entry[2][0]).name != "bwrap"), running[0])
+        _, pid, argv, cwd = next((entry for entry in running if Path(entry[2][0]).name != "bwrap"), running[0])
         ports = set().union(*(listening_ports(entry[1]) for entry in running))
+        thread = thread_of(pid)
         found.append({"kind": "process", "unit": unit, "command": shlex.join(argv),
-                      "cwd": visible(record, cwd), "ports": sorted(ports)})
+                      "cwd": visible(record, cwd), "ports": sorted(ports),
+                      **({"thread": thread} if thread else {})})
     for file in runtime.service_files(record):
         metadata = json.loads(file.read_text())
         command = metadata.get("command", [])
@@ -159,10 +171,9 @@ def export(runtime, record, out):
         raise ValueError(f"{out} already holds a capsule")
     # Before the stop, so a daemon that can't hold leaves the thread running.
     hold(world, True)
-    found = residue(runtime, record)
+    found = stop(runtime, record)
     out.mkdir(parents=True, exist_ok=True)
     runtime.write_text(out / "residue.json", json.dumps(found) + "\n")
-    runtime.retire(record)
     (out / "world/repos").mkdir(parents=True)
     (out / "layer").mkdir()
     sizes = {}
@@ -177,6 +188,14 @@ def export(runtime, record, out):
     sizes["tmp"] = pack(state / "tmp", out / "layer/tmp.tar", {"runtime"})
     runtime.write_text(out / "world/registration.json", json.dumps(record) + "\n")
     return {"residue": found, "bytes": sizes}
+
+
+def stop(runtime, record):
+    """Stops everything the thread world runs, as `retire` does, keeping its files, and returns what
+    ran. T3's forced release restart runs it alone, so worldfs can follow its release."""
+    found = residue(runtime, record)
+    runtime.retire(record)
+    return found
 
 
 def hold_world(runtime, record):

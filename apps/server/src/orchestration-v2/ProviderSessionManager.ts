@@ -291,6 +291,11 @@ export interface ProviderSessionManagerV2Shape {
     ProviderSessionManagerV2Error
   >;
   readonly isLive: (providerSessionId: ProviderSessionId) => Effect.Effect<boolean>;
+  /**
+   * Live, or `open` or a release holds or waits for its lock: `open` starts the provider, in a
+   * thread world too, before it publishes the session.
+   */
+  readonly isLiveOrOpening: (providerSessionId: ProviderSessionId) => Effect.Effect<boolean>;
   readonly close: (
     providerSessionId: ProviderSessionId,
   ) => Effect.Effect<void, ProviderSessionManagerV2Error>;
@@ -3801,6 +3806,13 @@ export const layerWithOptions = (
         isLive: (providerSessionId) =>
           Ref.get(sessions).pipe(
             Effect.map((current) => current.has(sessionKey(providerSessionId))),
+          ),
+        isLiveOrOpening: (providerSessionId) =>
+          Effect.zipWith(
+            Ref.get(sessions),
+            sessionOpen.activeKeys,
+            (current, locked) =>
+              current.has(sessionKey(providerSessionId)) || locked.includes(providerSessionId),
           ),
         get: Effect.fn("ProviderSessionManager.get")(
           function* (providerSessionId) {

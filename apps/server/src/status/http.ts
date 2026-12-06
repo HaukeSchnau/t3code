@@ -40,7 +40,7 @@ const releaseLease = Effect.fn("environment.server.releaseLease.acquire")(functi
 ) {
   const lease = yield* ReleaseLease.ReleaseLease;
   const forced = yield* lease.forced(request.waitingSince);
-  const granted = yield* lease.grant(request.leaseId);
+  const granted = yield* lease.grant(request.leaseId, forced);
   // Waits until launches placement already admitted have recorded their runs.
   yield* (yield* LocalPlacement.LocalPlacement).drain;
   let status = yield* getServerIdleStatus({ askingIsIdle: true });

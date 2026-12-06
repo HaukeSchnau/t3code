@@ -2,7 +2,9 @@ package main
 
 import (
 	"bufio"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -155,4 +157,81 @@ func TestUpgradeGoesAheadForThreadsT3VouchesAreIdle(t *testing.T) {
 	if execs != 1 {
 		t.Fatalf("with both vouched: %d execs", execs)
 	}
+}
+
+// At T3's forced release restart the daemon may not have polled since the
+// Release moved, so `upgrade` checks before it answers.
+func TestUpgradeAnswersWithWhatTheUpgradeWaitsOnNow(t *testing.T) {
+	w := newTestWorld(t, "example.com/x/a")
+	m, ns := newTestMachine(t, w, defaultPolicy)
+	m.hostMnt = mntnsOf(os.Getpid())
+	registerThread(t, m, "t1", 101)
+	m.mu.Lock()
+	for _, th := range m.threads {
+		th.launched = time.Now().Add(-launchGrace)
+	}
+	m.mu.Unlock()
+	m.release = filepath.Join(t.TempDir(), "worldfs")
+	write(t, m.release, "#!/bin/sh\necho next\n")
+	if err := os.Chmod(m.release, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	l, err := listen(m.socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	m.listener = l
+	m.peerTimeout = 100 * time.Millisecond
+	m.startServing()
+	execs := make(chan string, 1)
+	m.exec = func(path string, argv, env []string) error {
+		execs <- path
+		return errors.New("no exec in tests")
+	}
+	upgrade := func(body string) pendingUpgrade {
+		t.Helper()
+		var res struct {
+			OK      bool           `json:"ok"`
+			Upgrade pendingUpgrade `json:"upgrade"`
+		}
+		if err := json.Unmarshal([]byte(ctl(t, m.socket, body)), &res); err != nil || !res.OK {
+			t.Fatalf("%s: %+v, %v", body, res, err)
+		}
+		return res.Upgrade
+	}
+
+	// No poll ran since the Release moved, and a dev server keeps t1 live.
+	ns.alive = true
+	if u := upgrade(`{"method":"upgrade"}`); u.Revision != "next" || !slices.Equal(u.WaitingFor, []string{"t1"}) {
+		t.Fatalf("before any poll: %+v", u)
+	}
+	// T3 stopped t1's world and vouches for it: nothing holds the upgrade.
+	since := time.Now().UnixMilli()
+	if u := upgrade(fmt.Sprintf(`{"method":"upgrade","idle":["t1"],"since":%d}`, since)); len(u.WaitingFor) != 0 {
+		t.Fatalf("after the vouch: %+v", u)
+	}
+	select {
+	case path := <-execs:
+		if path != m.release {
+			t.Fatalf("exec %s", path)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the vouched upgrade never executed the release")
+	}
+}
+
+func ctl(t *testing.T, socket, body string) string {
+	t.Helper()
+	c, err := net.Dial("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	c.Write([]byte(body + "\n"))
+	line, err := bufio.NewReader(c).ReadString('\n')
+	if err != nil {
+		t.Fatal(err)
+	}
+	return line
 }

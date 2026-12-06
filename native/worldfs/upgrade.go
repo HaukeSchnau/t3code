@@ -122,22 +122,31 @@ func (m *machine) busyThreads(v vouch) []string {
 // followRelease upgrades the daemon to the release command's revision once
 // no thread is busy. The catalog poll calls it, so no refresh runs at once.
 func (m *machine) followRelease(v vouch) {
+	if rev, busy := m.checkRelease(v); rev != "" && len(busy) == 0 {
+		m.reexec(rev, v)
+	}
+}
+
+// checkRelease publishes the upgrade the release command's revision asks for
+// and the threads it waits on, and returns them; rev is "" without one. The
+// caller holds m.periodic.
+func (m *machine) checkRelease(v vouch) (rev string, busy []string) {
 	rev, err := m.releaseRevision()
 	if err != nil {
 		if err.Error() != m.releaseErr {
 			log.Printf("release: %v", err)
 		}
 		m.releaseErr = err.Error()
-		return
+		return "", nil
 	}
 	m.releaseErr = ""
 	if rev == "" || rev == revision {
 		m.mu.Lock()
 		m.upgrade = nil
 		m.mu.Unlock()
-		return
+		return "", nil
 	}
-	busy := m.busyThreads(v)
+	busy = m.busyThreads(v)
 	m.mu.Lock()
 	if m.upgrade == nil || m.upgrade.Revision != rev {
 		m.upgrade = &pendingUpgrade{Revision: rev, Since: time.Now().UTC().Truncate(time.Second)}
@@ -145,9 +154,7 @@ func (m *machine) followRelease(v vouch) {
 	}
 	m.mu.Unlock()
 	m.waitFor(v, busy)
-	if len(busy) == 0 {
-		m.reexec(rev, v)
-	}
+	return rev, busy
 }
 
 // waitFor publishes the threads the upgrade waits on. A vouch holds only for

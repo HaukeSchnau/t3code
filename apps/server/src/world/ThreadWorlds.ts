@@ -51,6 +51,7 @@ import {
   registeredThreadKey,
   registerThreadWorld,
   retireMovedThreadWorld,
+  stopThreadWorld,
   threadSliceUsage,
   threadWorldHomeChanges,
   threadWorldNotesState,
@@ -71,6 +72,7 @@ import {
   worldDirectories,
 } from "./worldHook.ts";
 import { worldfsRequest, worldfsSocketPath } from "./WorldfsClient.ts";
+import { stopWorldsForRelease, worldUsers } from "./worldfsRelease.ts";
 import {
   decodeDaemonThreadStatus,
   emptyWorldThreadStatus,
@@ -361,6 +363,28 @@ const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => undefined),
     );
 
+  const followRelease = Effect.gen(function* () {
+    if (!available) return new Map();
+    return yield* stopWorldsForRelease({
+      usersByRoot: worldUsers(
+        config.baseDir,
+        yield* threads.getThreadWorktreePaths({ includeArchived: true }),
+      ),
+      keyOf: (root) =>
+        registeredThreadKey(root).pipe(
+          Effect.provide(context),
+          Effect.orElseSucceed(() => undefined),
+        ),
+      stop: (root) => stopThreadWorld(root).pipe(Effect.provide(context)),
+    });
+  }).pipe(
+    Effect.catchCause((cause) =>
+      Effect.logWarning("Could not stop thread worlds for worldfs's release", { cause }).pipe(
+        Effect.as(new Map()),
+      ),
+    ),
+  );
+
   return {
     available,
     status,
@@ -371,6 +395,7 @@ const make = Effect.gen(function* () {
     keepHomeFile,
     threadWorld,
     turnEnded,
+    followRelease,
   };
 });
 
@@ -386,6 +411,7 @@ export const layer = Layer.effect(
       turnEnded: worlds.turnEnded,
       keepHomeFile: ({ cwd, path }: { readonly cwd: string; readonly path: string }) =>
         worlds.keepHomeFile(cwd, path).pipe(Effect.mapError((error) => error.message)),
+      followRelease: worlds.followRelease,
     })),
   ),
 ).pipe(Layer.provide(ProcessRunner.layer));

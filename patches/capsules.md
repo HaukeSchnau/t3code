@@ -70,11 +70,12 @@ with a card the user accepts, while capsules let an agent move its own world thr
   dies on a blobless mirror, and runs one `jj git import` that abandons nothing after an import, so
   jj doesn't drop the base of the thread's work when the target's branches differ. **agent-exec**
   (`native/agent-exec/capsules.py`) records the residue, stops the thread and packs and restores the
-  layer and the world repo clone. T3 has it ask worldfs to hold the thread (`capsule-hold`) before
-  the session and terminals stop: a daemon that runs on from before capsules knows no `hold` and
-  upgrades itself only once none of its threads runs (`native/worldfs/upgrade.go`), so on a busy
-  host the move is refused with the thread still running, and the abort's release has nothing to
-  lift.
+  layer and the world repo clone; T3's forced release restart runs the residue and stop alone
+  (`world-stop`, patches/worldfs.md). T3 has it ask worldfs to hold the thread (`capsule-hold`)
+  before the session and terminals stop: a daemon that runs on from before capsules knows no
+  `hold` and upgrades itself only once none of its threads runs or at T3's next forced release
+  restart (`native/worldfs/upgrade.go`), so on a busy host the move is refused with the thread
+  still running, and the abort's release has nothing to lift.
 - **Clients** follow a moved thread to its new host, leave moved threads out of lists, and show the
   move's state on the thread (`packages/client-runtime/src/state/threadMoves.ts`, web
   `ThreadMoveDialog.tsx` and `ThreadMoveChip.tsx`, mobile `ThreadMoveSheet.tsx` and

@@ -247,17 +247,25 @@ func (m *machine) call(req request, pid int) (okResult, error) {
 	case "stats":
 		return m.stats(), nil
 	case "upgrade":
-		// The host's T3 vouches for its idle threads; an upgrade those threads
-		// held off starts now. It runs outside this request, which it waits for.
+		// The host's T3 asks what the upgrade waits on now, not as of the last
+		// poll, and vouches for its idle threads. An upgrade that waits on
+		// nothing stops accepting before the answer, so whatever T3 launches
+		// after it waits for the new daemon. The exec runs outside this
+		// request, which it waits for.
 		if len(req.Idle) > 0 && req.Since <= 0 {
 			return nil, apiErr("invalid", "a vouch needs since, when T3 began to check")
 		}
 		v := vouchFor(req.Idle, time.UnixMilli(req.Since))
-		go func() {
-			m.periodic.Lock()
-			defer m.periodic.Unlock()
-			m.followRelease(v)
-		}()
+		m.periodic.Lock()
+		if rev, busy := m.checkRelease(v); rev != "" && len(busy) == 0 {
+			_ = m.listener.SetDeadline(time.Now())
+			go func() {
+				defer m.periodic.Unlock()
+				m.reexec(rev, v)
+			}()
+		} else {
+			m.periodic.Unlock()
+		}
 		res := okResult{"ok": true}
 		m.mu.Lock()
 		if m.upgrade != nil {
