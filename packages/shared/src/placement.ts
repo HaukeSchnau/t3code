@@ -27,6 +27,12 @@ export interface AgentLoad {
   readonly agentLimit?: number | null;
   /** A T3 release waits for the host to go idle; it has no room until the release lands. */
   readonly updating?: boolean | undefined;
+  /**
+   * What the thread being placed needs at its worst with its delegated tasks, from its project's
+   * history. A host admits it by this when it is less than the host's own measure, never by more,
+   * and ranks hosts by how many such threads fit.
+   */
+  readonly threadMemoryBytes?: number | undefined;
 }
 
 /**
@@ -37,7 +43,7 @@ export const refersToThisMachine = (records: ReadonlyArray<{ readonly kind: stri
   records.some((record) => record.kind !== "image" && record.kind !== "file");
 
 /** Why the host is past its memory-pressure limit, where its running agents risk being killed. */
-export function memoryPressureNote(resources: HostResourcesSnapshot): string | null {
+function memoryPressureNote(resources: HostResourcesSnapshot): string | null {
   const { memoryPressure, memoryPressureLevel } = resources;
   const pressure = memoryPressure
     ? Math.max(memoryPressure.someAvg10, memoryPressure.someAvg60)
@@ -107,8 +113,21 @@ export function freeAgentSlots(load: AgentLoad): {
     // An agent's average now hides its peaks; a thread's slice remembers them.
     agentMemory = Math.max(agentMemory, agents.threadPeakBytes ?? 0);
   }
-  const memorySlots = Math.floor(memoryRoom / agentMemory) - inFlight;
-  if (memorySlots < 1) return none(`has ${(Math.max(0, memoryRoom) / GiB).toFixed(1)} GiB free`);
+  // A project whose threads need less than the host's heaviest is sized by its own: on 6 Dec tower
+  // showed 3.9 GiB free and no slot. One that needs more still gets in where the host's own
+  // measure admits it, and ranks by its own size below.
+  const threadMemory =
+    load.threadMemoryBytes === undefined
+      ? agentMemory
+      : Math.max(AGENT_MEMORY_BYTES, load.threadMemoryBytes);
+  const admitMemory = Math.min(agentMemory, threadMemory);
+  // Launches on their way are sized by the host's own measure; their projects aren't known here.
+  const roomLeft = memoryRoom - inFlight * agentMemory;
+  const memorySlots = Math.floor(roomLeft / admitMemory);
+  if (memorySlots < 1) {
+    const free = (Math.max(0, memoryRoom) / GiB).toFixed(1);
+    return none(`has ${free} GiB free for agents, ${(admitMemory / GiB).toFixed(1)} per thread`);
+  }
   const cpuSlots = resources.cpuCount * (1 - cpuBusy) - inFlight;
   if (cpuSlots < 1) return none("has no idle cores");
   const limitSlots =
@@ -118,7 +137,13 @@ export function freeAgentSlots(load: AgentLoad): {
     memoryPressurePercent / MEMORY_PRESSURE_LIMIT,
     (agentCpuPressure ?? 0) / CPU_PRESSURE_LIMIT,
   );
-  return { slots, preference: slots * (1 - strain), note: null };
+  // How many threads like this one fit. Above zero wherever one more fits, so it ranks admissible
+  // hosts without ruling one out.
+  const fits =
+    load.threadMemoryBytes === undefined
+      ? slots
+      : Math.min(roomLeft / threadMemory, cpuSlots, limitSlots);
+  return { slots, preference: fits * (1 - strain), note: null };
 }
 
 export interface PlacementOption {
@@ -170,6 +195,8 @@ export interface PlacementDecision {
 export function decidePlacement(
   options: ReadonlyArray<PlacementOption>,
   now: number,
+  /** What the thread needs with its delegated tasks, when its project's history says. */
+  threadMemoryBytes?: number,
 ): PlacementDecision | null {
   const scored = options.map((option) => {
     const { report } = option;
@@ -229,6 +256,7 @@ export function decidePlacement(
             launchesInFlight: report.launchesInFlight + report.waiting + option.sentLaunches,
             agentLimit: report.agentLimit,
             updating: report.updating,
+            threadMemoryBytes,
           })
         : { slots: 0, preference: 0, note: option.refused };
     const score = weight * preference * option.warmth;

@@ -177,6 +177,7 @@ import Migration0162 from "./Migrations/125_WorkflowRunReferenceLookup.ts";
 import Migration0163 from "./Migrations/163_CapsuleMoves.ts";
 import Migration0164 from "./Migrations/126_ScheduledTaskPendingOutcome.ts";
 import Migration0165 from "./Migrations/165_FollowUpNews.ts";
+import Migration0166 from "./Migrations/166_PlacementFamilyPeaks.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -353,6 +354,7 @@ const migrationEntries = [
   // Upstream id 126, after fork 163.
   [164, "ScheduledTaskPendingOutcome", Migration0164],
   [165, "FollowUpNews", Migration0165],
+  [166, "PlacementFamilyPeaks", Migration0166],
 ] as const;
 
 export const ORCHESTRATION_V2_MIGRATION_ID = 78;
