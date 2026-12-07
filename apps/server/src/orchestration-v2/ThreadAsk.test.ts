@@ -11,11 +11,13 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   RuntimeRequestId,
+  ScheduledTaskId,
   ThreadAskId,
   ThreadId,
   TurnItemId,
   type OrchestrationMessageContext,
   type OrchestrationV2ConversationMessage,
+  type OrchestrationV2Notification,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -103,10 +105,12 @@ const send = (
   id: string,
   options: {
     readonly createdBy?: "user" | "agent";
-    readonly creationSource?: "web" | "mcp";
+    readonly creationSource?: "web" | "mcp" | "server" | "provider";
     readonly queued?: boolean;
     readonly text?: string;
     readonly context?: OrchestrationMessageContext;
+    readonly scheduledTaskId?: ScheduledTaskId;
+    readonly notification?: OrchestrationV2Notification;
   } = {},
 ) =>
   orchestrator.dispatch({
@@ -116,6 +120,8 @@ const send = (
     messageId: MessageId.make(id),
     text: options.text ?? `Message ${id}`,
     ...(options.context === undefined ? {} : { context: options.context }),
+    ...(options.scheduledTaskId === undefined ? {} : { scheduledTaskId: options.scheduledTaskId }),
+    ...(options.notification === undefined ? {} : { notification: options.notification }),
     attachments: [],
     dispatchMode: options.queued ? { type: "queue_after_active" } : { type: "defer_start" },
     createdBy: options.createdBy ?? "user",
@@ -418,7 +424,7 @@ it.effect("No reply needed and settling end asks; a new ask unsettles the thread
 );
 
 it.effect(
-  "a run the user started, or a failure, returns the thread; other work leaves a settled thread settled",
+  "a run the user started, or a failure, returns the thread; other work brings a settled thread back quietly",
   () =>
     Effect.gen(function* () {
       const orchestrator = yield* setup;
@@ -471,11 +477,41 @@ it.effect(
         commandId: CommandId.make("settle"),
         threadId,
       });
-      // A wake or another agent's message runs on a settled thread without bringing it back.
+      // A wake or another agent's message brings a settled thread back, but its run does not
+      // return it to the top of the inbox.
       yield* send(orchestrator, "wake", { createdBy: "agent", creationSource: "mcp" });
-      assert.equal((yield* thread).settledOverride, "settled");
+      assert.isNull((yield* thread).settledOverride);
       yield* end("wake", "completed");
       assert.equal((yield* thread).returnedAt, mine);
+
+      for (const [id, origin] of [
+        ["scheduled", { scheduledTaskId: ScheduledTaskId.make("task:nightly") }],
+        [
+          "background",
+          {
+            queued: true,
+            notification: {
+              source: { kind: "background_task" },
+              outcome: "completed",
+              summary: "Build finished",
+            },
+          },
+        ],
+      ] as const) {
+        yield* orchestrator.dispatch({
+          type: "thread.settle",
+          commandId: CommandId.make(`settle-before:${id}`),
+          threadId,
+        });
+        yield* send(orchestrator, id, {
+          createdBy: "agent",
+          creationSource: "server",
+          ...origin,
+        });
+        assert.isNull((yield* thread).settledOverride, id);
+        yield* end(id, "completed");
+        assert.equal((yield* thread).returnedAt, mine, id);
+      }
 
       yield* send(orchestrator, "watcher", { createdBy: "agent", creationSource: "mcp" });
       const failed = yield* end("watcher", "failed");
