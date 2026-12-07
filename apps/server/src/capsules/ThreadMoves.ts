@@ -81,6 +81,7 @@ import {
   FULL_CHECKS_BEFORE_MOVE,
   REBALANCE_INTERVAL,
   rebalanceCandidates,
+  sharesWorld,
 } from "./rebalance.ts";
 import { shelvedDirFor } from "./shelvedDir.ts";
 import { worldfsRequest, worldfsSocketPath } from "../world/WorldfsClient.ts";
@@ -1465,6 +1466,7 @@ export const layerRebalance = Layer.effectDiscard(
     const local = yield* LocalPlacement.LocalPlacement;
     const placement = yield* Placement.Placement;
     const threads = yield* ThreadManagement.ThreadManagementService;
+    const terminals = yield* TerminalManager.TerminalManager;
     const self = yield* (yield* ServerEnvironment.ServerEnvironment).getEnvironmentId;
     const sql = yield* SqlClient.SqlClient;
     const fullChecks = yield* Ref.make(0);
@@ -1513,10 +1515,24 @@ export const layerRebalance = Layer.effectDiscard(
         threads
           .getThreadRecords(threadId, ["runs"])
           .pipe(Effect.map(({ runs }) => runs.some((run) => run.status === "queued")));
+      // The move stops what runs in the world: another thread's turns, such as a side chat's parent's,
+      // or a program the user left running in the thread's terminal.
+      const inUse = Effect.fn("ThreadMoves.rebalanceInUse")(
+        function* (shell: (typeof candidates)[number]) {
+          const root = shell.worktreePath;
+          if (root === null || (yield* terminals.hasActiveSubprocess({ threadId: shell.id }))) {
+            return true;
+          }
+          const sharing = yield* threads.getShellSnapshot({ worktreePath: root });
+          return sharesWorld(shell, sharing.threads);
+        },
+        Effect.orElseSucceed(() => true),
+      );
       let probed = 0;
       for (const shell of candidates) {
         if (probed >= CANDIDATES_PER_CHECK) return;
         if ((yield* queued(shell.id)) || (yield* movedRecently(shell.id))) continue;
+        if (yield* inUse(shell)) continue;
         probed++;
         yield* Ref.update(asked, (ids) => new Set(ids).add(shell.id));
         // Hosts that take moved threads of its world over a full-access link.
