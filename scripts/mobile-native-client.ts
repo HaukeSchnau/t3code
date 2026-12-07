@@ -733,16 +733,22 @@ export const reusedDerivedData = Effect.fn("nativeClient.reusedDerivedData")(fun
  * project has slots of its own, and the checkout's path stays the same, so Xcode rebuilds only what
  * changed. Elsewhere, a temporary directory per build.
  */
+const iosSimulatorBuild = { scheme: "T3CodeDev", configuration: "Debug", arch: "arm64" } as const;
+
 const derivedData = Effect.gen(function* () {
+  const temporary = Effect.flatMap(FileSystem.FileSystem, (fs) =>
+    fs.makeTempDirectoryScoped({ prefix: "t3-native-client-" }),
+  );
   const cache = (yield* HostProcess.Environment).CI_CACHE_ROOT;
-  if (!cache) {
-    return yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped({
-      prefix: "t3-native-client-",
-    });
-  }
-  const xcode = /Build version (\S+)/.exec(yield* command("xcodebuild", ["-version"]))?.[1];
+  if (!cache) return yield* temporary;
+  const xcode = /Build version (\S+)/.exec(
+    yield* command("xcrun", ["xcodebuild", "-version"]),
+  )?.[1];
   const sdk = yield* command("xcrun", ["--sdk", "iphonesimulator", "--show-sdk-build-version"]);
-  return yield* reusedDerivedData(cache, `T3CodeDev-Debug-arm64-${xcode}-${sdk}`);
+  // Without both build numbers the key can't tell toolchains apart, so the build starts clean.
+  if (!xcode || !sdk) return yield* temporary;
+  const { scheme, configuration, arch } = iosSimulatorBuild;
+  return yield* reusedDerivedData(cache, `${scheme}-${configuration}-${arch}-${xcode}-${sdk}`);
 });
 
 const build = Effect.fn("nativeClient.build")(function* (
@@ -785,21 +791,25 @@ const build = Effect.fn("nativeClient.build")(function* (
           "-workspace",
           path.join(mobile, "ios/T3CodeDev.xcworkspace"),
           "-scheme",
-          "T3CodeDev",
+          iosSimulatorBuild.scheme,
           "-configuration",
-          "Debug",
+          iosSimulatorBuild.configuration,
           "-destination",
           "generic/platform=iOS Simulator",
           "-derivedDataPath",
           output,
-          "ARCHS=arm64",
+          `ARCHS=${iosSimulatorBuild.arch}`,
           "ONLY_ACTIVE_ARCH=NO",
           "build",
         ],
         true,
       );
       yield* command("ditto", [
-        path.join(output, "Build/Products/Debug-iphonesimulator", artifactNames.ios),
+        path.join(
+          output,
+          `Build/Products/${iosSimulatorBuild.configuration}-iphonesimulator`,
+          artifactNames.ios,
+        ),
         path.join(staging, artifactNames.ios),
       ]);
     } else {
