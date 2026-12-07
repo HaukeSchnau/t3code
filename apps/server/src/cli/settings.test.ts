@@ -27,7 +27,7 @@ import { cli } from "../binCli.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import * as LocalPlacement from "../placement/LocalPlacement.ts";
+import * as Placement from "../placement/Placement.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { acquireServerOwnership } from "../serverOwnership.ts";
@@ -103,7 +103,7 @@ const serveRoutes = Effect.fn("SettingsCliTest.serveRoutes")(function* (
     Layer.mergeAll(
       EnvironmentAuth.layer,
       ServerSettings.layer,
-      Layer.mock(LocalPlacement.LocalPlacement)({ drain }),
+      Layer.mock(Placement.Placement)({ drain }),
       ReleaseLease.layer,
     ).pipe(
       // The real identity: tokens the CLI mints name the environment id stored in `baseDir`.

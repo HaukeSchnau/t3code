@@ -27,6 +27,7 @@ import {
 } from "@t3tools/contracts";
 import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { freeAgentSlots } from "@t3tools/shared/placement";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -34,6 +35,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -72,13 +74,18 @@ import {
   worldThreadKey,
 } from "../world/threadWorldPaths.ts";
 import { type CapsuleRecord, exportThreadRecord, importThreadRecord } from "./CapsuleRecord.ts";
-import { CapsuleHooks, type TurnMove } from "./CapsuleHooks.ts";
-import { moveBlocker, moveSettling, threadRunsWork } from "./moveGate.ts";
+import { moveBlocker, threadRunsWork } from "./moveGate.ts";
+import {
+  AFTER_MOVE_MS,
+  CANDIDATES_PER_CHECK,
+  FULL_CHECKS_BEFORE_MOVE,
+  REBALANCE_INTERVAL,
+  rebalanceCandidates,
+} from "./rebalance.ts";
 import { shelvedDirFor } from "./shelvedDir.ts";
 import { worldfsRequest, worldfsSocketPath } from "../world/WorldfsClient.ts";
 import { worldfsCannotMove, worldfsStats } from "../world/worldfsRelease.ts";
 import { moveNoteText } from "./moveNote.ts";
-import { turnMoveReason } from "./turnMove.ts";
 import { idleWorldKeys } from "./vouch.ts";
 
 export const CAPSULE_OFFER_PATH = "/mcp/capsule/offer";
@@ -89,7 +96,7 @@ export const CAPSULE_DISCARD_PATH = "/mcp/capsule/discard";
 
 const CALL_TIMEOUT = Duration.seconds(30);
 // The capsule body itself: about 200 MB for a t3code thread world without node_modules.
-const UPLOAD_TIMEOUT = Duration.minutes(30);
+export const UPLOAD_TIMEOUT = Duration.minutes(30);
 const UNPACK_POLL = Duration.seconds(3);
 const UNPACK_DEADLINE_MS = 30 * 60_000;
 const RETRY_INTERVAL = "30 seconds";
@@ -1447,91 +1454,117 @@ const make = Effect.gen(function* () {
 export const layer = Layer.effect(ThreadMoves, make).pipe(Layer.provide(ProcessRunner.layer));
 
 /**
- * Moves a world thread at turn start when the turn would otherwise wait here and another host has
- * room (decision 2; `turnMoveReason`).
+ * Moves idle world threads off a host that stays full (patches/capsules.md), so their next turns run
+ * where there is room. A message that arrives during such a move waits and goes along, as with any
+ * move; the threads it picks have been quiet for an hour.
  */
-export const layerHooks = Layer.effect(
-  CapsuleHooks,
+export const layerRebalance = Layer.effectDiscard(
   Effect.gen(function* () {
     const config = yield* ServerConfig.ServerConfig;
     const moves = yield* ThreadMoves;
     const local = yield* LocalPlacement.LocalPlacement;
     const placement = yield* Placement.Placement;
     const threads = yield* ThreadManagement.ThreadManagementService;
-    const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const self = yield* (yield* ServerEnvironment.ServerEnvironment).getEnvironmentId;
+    const sql = yield* SqlClient.SqlClient;
+    const fullChecks = yield* Ref.make(0);
+    // Threads a check while this host stays full already asked about, so the next check asks others.
+    const asked = yield* Ref.make<ReadonlySet<ThreadId>>(new Set());
 
-    const moveForTurn = Effect.fn("CapsuleHooks.moveForTurn")(function* (
-      thread: Parameters<(typeof CapsuleHooks.Service)["moveForTurn"]>[0],
-    ) {
-      if (thread.worktreePath === null || !isInWorlds(config.baseDir, thread.worktreePath)) {
-        return undefined;
+    /** Why this host has no room for one more agent, a release drain aside; else undefined. */
+    const hostFull = local.report().pipe(
+      Effect.map((report) => {
+        const room = freeAgentSlots({ ...report, updating: false });
+        return room.slots < 1
+          ? `${report.label} stayed full (${room.note ?? "no room"})`
+          : undefined;
+      }),
+    );
+
+    const rebalance = Effect.gen(function* () {
+      const full = yield* hostFull;
+      if (full === undefined) {
+        yield* Ref.set(asked, new Set());
+        return yield* Ref.set(fullChecks, 0);
       }
-      if (moveSettling(thread.move, yield* Clock.currentTimeMillis)) return undefined;
-      const { providerSessions } = yield* threads.getThreadRecords(thread.id, ["providerSessions"]);
-      // Only a session of the turn's provider serves it; another one starts a new session.
-      let sessionLive = false;
-      for (const session of providerSessions) {
-        if (session.providerInstanceId !== thread.providerInstanceId) continue;
-        if (yield* sessions.isLive(session.id)) sessionLive = true;
+      if ((yield* Ref.updateAndGet(fullChecks, (count) => count + 1)) < FULL_CHECKS_BEFORE_MOVE) {
+        return;
       }
-      const report = yield* local.report();
-      const reason = turnMoveReason({
-        now: yield* Clock.currentTimeMillis,
-        label: report.label,
-        createdAt: DateTime.toEpochMillis(thread.createdAt),
-        sessionLive,
-        load: report,
-      });
-      if (reason === undefined) return undefined;
-      const preview = yield* placement
-        .preview({
-          projectId: thread.projectId,
-          instanceId: thread.providerInstanceId,
-          workspaceStrategy: { type: "root" },
-          hasContext: false,
-          mayClone: false,
-        })
-        .pipe(Effect.orElseSucceed(() => null));
-      if (preview === null || preview.wait || preview.environmentId === self) return undefined;
-      return { environmentId: preview.environmentId, reason } satisfies TurnMove;
-    });
-
-    const releaseHeld = Effect.fn("CapsuleHooks.releaseHeld")(function* (threadId: ThreadId) {
-      yield* threads.dispatch({
-        type: "queue.resume",
-        commandId: CommandId.make(yield* randomUuidV4),
-        threadId,
-      });
-    });
-
-    return {
-      moveForTurn: Effect.fn("CapsuleHooks.moveForTurnBounded")(
-        moveForTurn,
-        // A message never waits long on the question; without an answer it starts here.
-        Effect.timeoutOption("5 seconds"),
-        Effect.map(Option.getOrUndefined),
-        Effect.catchCause(() => Effect.undefined),
-      ),
-      startMove: Effect.fn("CapsuleHooks.startMove")(
-        function* (input: { readonly threadId: ThreadId; readonly move: TurnMove }) {
-          yield* moves.move({
-            threadId: input.threadId,
-            environmentId: input.move.environmentId,
-            reason: input.move.reason,
-          });
-        },
-        // The message waits held; one that can't move runs here after all.
-        (effect, input) =>
-          effect.pipe(
-            Effect.catch((error) =>
-              Effect.logInfo("A thread stays here for its turn", {
-                threadId: input.threadId,
-                reason: error.message,
-              }).pipe(Effect.andThen(releaseHeld(input.threadId)), Effect.ignore),
+      const nowMs = yield* Clock.currentTimeMillis;
+      const snapshot = yield* threads.getShellSnapshot({ unsettledOnly: true });
+      const all = rebalanceCandidates(snapshot.threads, nowMs, (worktreePath) =>
+        isInWorlds(config.baseDir, worktreePath),
+      );
+      const before = yield* Ref.get(asked);
+      const unasked = all.filter((shell) => !before.has(shell.id));
+      // Every thread had its turn: start over.
+      if (unasked.length === 0) yield* Ref.set(asked, new Set());
+      const candidates = unasked.length === 0 ? all : unasked;
+      // The thread's own move record fades from it an hour after a later run starts; its rows don't.
+      const movedRecently = (threadId: ThreadId) =>
+        sql<{ readonly at: string | null }>`
+          SELECT MAX(updated_at) AS at FROM capsule_moves WHERE thread_id = ${threadId}
+        `.pipe(
+          Effect.map(([row]) => row?.at != null && nowMs - Date.parse(row.at) < AFTER_MOVE_MS),
+          Effect.orElseSucceed(() => true),
+        );
+      // A move resumes the thread's queue, which would start runs the user held with Stop.
+      const queued = (threadId: ThreadId) =>
+        threads
+          .getThreadRecords(threadId, ["runs"])
+          .pipe(Effect.map(({ runs }) => runs.some((run) => run.status === "queued")));
+      let probed = 0;
+      for (const shell of candidates) {
+        if (probed >= CANDIDATES_PER_CHECK) return;
+        if ((yield* queued(shell.id)) || (yield* movedRecently(shell.id))) continue;
+        probed++;
+        yield* Ref.update(asked, (ids) => new Set(ids).add(shell.id));
+        // Hosts that take moved threads of its world over a full-access link.
+        const targets = yield* moves.targets(shell.id);
+        if (targets.blocked !== null || !targets.targets.some((target) => target.admissible)) {
+          continue;
+        }
+        const preview = yield* placement
+          .preview({
+            projectId: shell.projectId,
+            instanceId: shell.providerInstanceId,
+            workspaceStrategy: { type: "root" },
+            hasContext: false,
+            mayClone: false,
+            runtimeMode: "full-access",
+            // This host is full by its own measure, though this thread's project may fit here.
+            refused: new Map([[self, full]]),
+            excluded: new Map(
+              targets.targets.flatMap((target) =>
+                target.admissible ? [] : [[target.environmentId, target.note ?? "takes no moves"]],
+              ),
             ),
-          ),
+          })
+          .pipe(Effect.orElseSucceed(() => null));
+        if (preview === null || preview.wait || preview.environmentId === self) continue;
+        if (!targets.targets.some((target) => target.environmentId === preview.environmentId)) {
+          continue;
+        }
+        // The user may have queued and held a message while the hosts were asked.
+        if (yield* queued(shell.id)) continue;
+        const moved = yield* moves
+          .move({ threadId: shell.id, environmentId: preview.environmentId, reason: full })
+          .pipe(Effect.option);
+        if (Option.isSome(moved)) {
+          yield* Effect.logInfo("Moving an idle thread off a full host", {
+            threadId: shell.id,
+            to: preview.label,
+          });
+          yield* Ref.set(asked, new Set());
+          return yield* Ref.set(fullChecks, 0);
+        }
+      }
+    }).pipe(Effect.catchCause((cause) => Effect.logWarning("Rebalance check failed", { cause })));
+
+    yield* forkParked(
+      Effect.sleep(REBALANCE_INTERVAL).pipe(
+        Effect.andThen(rebalance.pipe(Effect.repeat(Schedule.spaced(REBALANCE_INTERVAL)))),
       ),
-    };
+    );
   }),
 );

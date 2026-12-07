@@ -1,23 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 
-import { moveBlocker, moveSettling, threadRunsWork } from "./moveGate.ts";
-
-describe("moveSettling", () => {
-  const at = "2026-12-04T10:38:35.000Z";
-  const move = (state: "arrived" | "failed" | "moved") => ({ state, moveId: "m1", at });
-  const minutesLater = (minutes: number) => Date.parse(at) + minutes * 60_000;
-
-  it("keeps a thread whose move just failed here, then lets placement try again", () => {
-    expect(moveSettling(move("failed"), minutesLater(1))).toBe(true);
-    expect(moveSettling(move("failed"), minutesLater(11))).toBe(false);
-  });
-
-  it("keeps a thread that just arrived", () => {
-    expect(moveSettling(move("arrived"), minutesLater(9))).toBe(true);
-    expect(moveSettling(move("moved"), minutesLater(1))).toBe(false);
-    expect(moveSettling(undefined, minutesLater(1))).toBe(false);
-  });
-});
+import { moveBlocker, threadRunsWork } from "./moveGate.ts";
 
 type Records = Parameters<typeof moveBlocker>[0];
 

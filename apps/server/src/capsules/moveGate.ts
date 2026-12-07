@@ -1,16 +1,4 @@
-import type { OrchestrationV2ThreadProjection, ThreadMove } from "@t3tools/contracts";
-
-const SETTLE_MS = 10 * 60_000;
-
-/**
- * Whether a full host leaves the thread where it is at turn start: one that just arrived stays,
- * so two full hosts never pass it back and forth, and one whose move just failed stays, so a host
- * that can't move threads yet isn't tried again at every message.
- */
-export function moveSettling(move: ThreadMove | undefined, nowMs: number): boolean {
-  if (move?.state !== "arrived" && move?.state !== "failed") return false;
-  return nowMs - Date.parse(move.at) < SETTLE_MS;
-}
+import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts";
 
 type GateRecords = Pick<
   OrchestrationV2ThreadProjection,

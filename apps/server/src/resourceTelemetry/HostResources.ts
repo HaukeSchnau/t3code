@@ -17,6 +17,7 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
@@ -30,6 +31,8 @@ import {
   parseMemoryPressure,
   parseSwap,
   readAgentSlice,
+  readThreadSlices,
+  type ThreadSliceMemory,
 } from "./HostPressure.ts";
 import * as NativeTelemetryClient from "./NativeTelemetryClient.ts";
 
@@ -41,6 +44,8 @@ export class HostResources extends Context.Service<
     readonly pressure: Stream.Stream<HostPressure>;
     /** The latest pressure, sampling once when nobody listens. */
     readonly readPressure: Effect.Effect<HostPressure>;
+    /** Each thread's own slice's memory, on Linux hosts whose agents run in slices. */
+    readonly threadSlices: Effect.Effect<ReadonlyArray<ThreadSliceMemory>>;
   }
 >()("t3/resourceTelemetry/HostResources") {}
 
@@ -739,7 +744,24 @@ const make = Effect.fn("makeHostResources")(function* () {
   const readPressure = Stream.runHead(pressure).pipe(
     Effect.map((latest) => (latest._tag === "Some" ? latest.value : CALM_HOST_PRESSURE)),
   );
-  return HostResources.of({ read: Cache.get(cache, "host"), pressure, readPressure });
+  const sliceContext = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
+  const threadSlices =
+    platform === "linux"
+      ? resolveAgentSlice.pipe(
+          Effect.flatMap((directory) =>
+            directory === undefined
+              ? Effect.succeed([])
+              : readThreadSlices(directory).pipe(Effect.provideContext(sliceContext)),
+          ),
+          Effect.orElseSucceed((): ReadonlyArray<ThreadSliceMemory> => []),
+        )
+      : Effect.succeed([]);
+  return HostResources.of({
+    read: Cache.get(cache, "host"),
+    pressure,
+    readPressure,
+    threadSlices,
+  });
 });
 
 export const layer = Layer.effect(HostResources, make());

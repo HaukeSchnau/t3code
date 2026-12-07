@@ -176,6 +176,7 @@ import Migration0161 from "./Migrations/124_PullRequestThreadIndex.ts";
 import Migration0162 from "./Migrations/125_WorkflowRunReferenceLookup.ts";
 import Migration0163 from "./Migrations/163_CapsuleMoves.ts";
 import Migration0165 from "./Migrations/165_FollowUpNews.ts";
+import Migration0166 from "./Migrations/166_PlacementFamilyPeaks.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -352,6 +353,7 @@ const migrationEntries = [
   // redesign's id, so a host that switches bookmarks never runs it twice. 164 is redesign's upstream
   // ScheduledTaskPendingOutcome; a sync that brings it here must not reuse 164 (skippedV2Migrations).
   [165, "FollowUpNews", Migration0165],
+  [166, "PlacementFamilyPeaks", Migration0166],
 ] as const;
 
 export const ORCHESTRATION_V2_MIGRATION_ID = 78;

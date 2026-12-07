@@ -24,7 +24,7 @@ import {
   patchStoredSettings,
   readSettingsSnapshot,
 } from "../settingsAccess.ts";
-import * as LocalPlacement from "../placement/LocalPlacement.ts";
+import * as Placement from "../placement/Placement.ts";
 import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
 import { getRunningToolCalls, getServerIdleStatus } from "./IdleStatus.ts";
 import * as ReleaseLease from "./ReleaseLease.ts";
@@ -42,7 +42,7 @@ const releaseLease = Effect.fn("environment.server.releaseLease.acquire")(functi
   const forced = yield* lease.forced(request.waitingSince);
   const granted = yield* lease.grant(request.leaseId);
   // Waits until launches placement already admitted have recorded their runs.
-  yield* (yield* LocalPlacement.LocalPlacement).drain;
+  yield* (yield* Placement.Placement).drain;
   let status = yield* getServerIdleStatus({ askingIsIdle: true });
   // A turn that waits on its user's answer may still run a tool beside the question.
   if (
@@ -111,7 +111,7 @@ export const layer = HttpApiBuilder.group(
         Effect.fn("environment.server.drain")(function* (args) {
           yield* annotateEnvironmentRequest(args.endpoint.name);
           yield* requireEnvironmentScope(AuthEnvironmentMaintainScope);
-          yield* (yield* LocalPlacement.LocalPlacement).drain;
+          yield* (yield* Placement.Placement).drain;
         }),
       )
       .handle(

@@ -51,6 +51,7 @@ import {
   retryRefusal,
   shareableRepositoryKey,
   withoutCredentials,
+  drainsFirst,
 } from "./Placement.ts";
 
 const peerChoice: PlacementChoice = {
@@ -621,7 +622,10 @@ it.effect("waits only when no machine has room, and says why", () =>
         assert.equal(launched._tag, "Here");
         const placed = launched._tag === "Here" ? launched.placement : undefined;
         assert.isNotNull(placed?.waitingSince ?? null);
-        assert.equal(placed?.reason, "no machine has room; here has 0.0 GiB free");
+        assert.equal(
+          placed?.reason,
+          "no machine has room; here has 0.0 GiB free for agents, 1.4 per thread",
+        );
         assert.equal(
           placed?.candidates.find((candidate) => candidate.label === "peer")?.note,
           "has 0.8 GiB free",
@@ -817,4 +821,25 @@ it.effect("uploads a launch's attachments to the machine it starts on", () => {
         }),
     },
   );
+});
+
+it("lets the host that began draining first drain alone, the lower id on a tie", () => {
+  const peer = (id: string, since: number) => ({
+    environmentId: EnvironmentId.make(id),
+    label: id,
+    since,
+  });
+  const here = EnvironmentId.make("env-b");
+  // Nobody else drains: this host may.
+  assert.isUndefined(drainsFirst({ environmentId: here, since: undefined }, []));
+  // A peer drains already: this host leaves it alone.
+  assert.equal(
+    drainsFirst({ environmentId: here, since: undefined }, [peer("env-c", 5)])?.label,
+    "env-c",
+  );
+  // Both drain: the one that began first goes on, the other gives way.
+  assert.equal(drainsFirst({ environmentId: here, since: 10 }, [peer("env-c", 5)])?.label, "env-c");
+  assert.isUndefined(drainsFirst({ environmentId: here, since: 5 }, [peer("env-c", 10)]));
+  assert.equal(drainsFirst({ environmentId: here, since: 5 }, [peer("env-a", 5)])?.label, "env-a");
+  assert.isUndefined(drainsFirst({ environmentId: here, since: 5 }, [peer("env-c", 5)]));
 });

@@ -298,8 +298,40 @@ export class Placement extends Context.Service<
     >;
     /** Resumes the threads that waited for room when the server stopped. */
     readonly start: () => Effect.Effect<void, never, Scope.Scope>;
+    /**
+     * A release waits for this host to go idle: drains it (`LocalPlacement.drain`) unless a linked
+     * host began draining first, which this host then leaves to drain alone.
+     */
+    readonly drain: Effect.Effect<void>;
   }
 >()("t3/placement/Placement") {}
+
+/** A host and when its release drain began. */
+export interface Draining {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+  readonly since: number;
+}
+
+/**
+ * The linked host that drains before this one, if any (patches/fleet-placement.md): releases
+ * reach every host at once, and on 1 to 5 Dec all four drained together, so placement had nowhere
+ * to send a thread. The earliest drain goes first; the lower environment id breaks a tie.
+ */
+export function drainsFirst(
+  self: { readonly environmentId: EnvironmentId; readonly since: number | undefined },
+  peers: ReadonlyArray<Draining>,
+): Draining | undefined {
+  const [first] = peers.toSorted(
+    (left, right) =>
+      left.since - right.since || left.environmentId.localeCompare(right.environmentId),
+  );
+  if (first === undefined || self.since === undefined) return first;
+  return first.since < self.since ||
+    (first.since === self.since && first.environmentId.localeCompare(self.environmentId) < 0)
+    ? first
+    : undefined;
+}
 
 interface PeerState {
   readonly label: string;
@@ -387,6 +419,8 @@ export interface PeerMatch {
   /** When the answer arrived; the cache entry is fresh for a minute after. */
   readonly at: number;
   readonly askedAt: number;
+  /** What that project's threads there needed at their worst (`projectPeakBytes`). */
+  readonly peakBytes?: number | undefined;
 }
 
 /** Records a probe's answer, unless the entry holds the answer to a probe that asked later. */
@@ -610,6 +644,7 @@ const make = Effect.gen(function* () {
     if (key !== undefined && report.projectId !== undefined) {
       recordMatch(matches, key, {
         projectId: report.projectId,
+        peakBytes: report.projectPeakBytes,
         at: receivedAt,
         askedAt,
       });
@@ -668,6 +703,47 @@ const make = Effect.gen(function* () {
   );
 
   const start: Placement["Service"]["start"] = () => forkParked(resumeWaiting);
+
+  const drain: Placement["Service"]["drain"] = Effect.gen(function* () {
+    const since = yield* local.drainingSince;
+    const peerReports = (yield* links.enabled.pipe(Effect.orElseSucceed(() => false)))
+      ? yield* readRoster.pipe(
+          Effect.andThen(Ref.get(peers)),
+          Effect.flatMap((known) =>
+            Effect.forEach(
+              [...known.entries()],
+              ([environmentId, state]) =>
+                probe(environmentId, state.label).pipe(
+                  Effect.option,
+                  Effect.map(Option.getOrUndefined),
+                ),
+              { concurrency: "unbounded" },
+            ),
+          ),
+        )
+      : [];
+    const draining = peerReports.flatMap((report) =>
+      report?.drainingSince === undefined
+        ? []
+        : [
+            {
+              environmentId: report.environmentId,
+              label: report.label,
+              since: Date.parse(report.drainingSince),
+            },
+          ],
+    );
+    const first = drainsFirst(
+      { environmentId: (yield* local.report()).environmentId, since },
+      draining,
+    );
+    if (first === undefined) return yield* local.drain();
+    yield* Effect.logInfo("A T3 release waits here while another host drains for its own", {
+      drainingFirst: first.label,
+    });
+    yield* local.endDrain;
+    yield* local.drain({ start: false });
+  }).pipe(Effect.withSpan("Placement.drain"));
 
   const sentLaunches = (environmentId: EnvironmentId, now: number) => {
     const recent = (sent.get(environmentId) ?? []).filter(
@@ -850,6 +926,7 @@ const make = Effect.gen(function* () {
         targets: new Map(),
         asleep: [],
         unplaceable: undefined,
+        threadMemoryBytes: undefined,
       };
     }
     const selfOption: PlacementOption = {
@@ -902,10 +979,24 @@ const make = Effect.gen(function* () {
         entry.target === null ? [] : [[entry.environmentId, entry.target] as const],
       ),
     );
+    // What this project's threads needed, here or on a peer that ran them: the most any says,
+    // from answers as fresh as the project matches placement trusts.
+    const askedAt = yield* Clock.currentTimeMillis;
+    const peaks = [
+      request.projectId === null ? undefined : yield* local.projectPeakBytes(request.projectId),
+      ...peerEntries.map(([environmentId]) => {
+        const known = matches.get(`${environmentId} ${matchKey(match)}`);
+        return known !== undefined && askedAt - known.at < MATCH_TTL_MS
+          ? known.peakBytes
+          : undefined;
+      }),
+    ].filter((peak) => peak !== undefined);
+    const threadMemoryBytes = peaks.length === 0 ? undefined : Math.max(...peaks);
     // Scored after the probes, so a slow probe's fresh report never reads as from the future.
     const decision = decidePlacement(
       [selfOption, ...peerOptions.map((entry) => entry.option)],
       yield* Clock.currentTimeMillis,
+      threadMemoryBytes,
     );
     // Nobody placed it, and this host cannot run it either; a launch may wake a machine first.
     const unplaceable =
@@ -920,7 +1011,17 @@ const make = Effect.gen(function* () {
     const asleep = peerOptions.flatMap((entry) =>
       entry.reachable || entry.linkRefuses ? [] : [entry.environmentId],
     );
-    return { decision, self, decidedAt, decidedBy, stays: null, targets, asleep, unplaceable };
+    return {
+      decision,
+      self,
+      decidedAt,
+      decidedBy,
+      stays: null,
+      targets,
+      asleep,
+      unplaceable,
+      threadMemoryBytes,
+    };
   });
 
   const placementOf = (
@@ -937,6 +1038,9 @@ const make = Effect.gen(function* () {
     candidates: [...candidates],
     decidedAt: DateTime.formatIso(decided.decidedAt),
     waitingSince: wait ? DateTime.formatIso(decided.decidedAt) : null,
+    ...(decided.threadMemoryBytes === undefined
+      ? {}
+      : { threadMemoryBytes: decided.threadMemoryBytes }),
   });
 
   const preview: Placement["Service"]["preview"] = Effect.fn("Placement.preview")(
@@ -1704,6 +1808,7 @@ const make = Effect.gen(function* () {
     placeAndLaunch,
     launch,
     start,
+    drain,
   });
 });
 
