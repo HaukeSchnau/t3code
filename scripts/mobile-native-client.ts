@@ -727,14 +727,14 @@ export const reusedDerivedData = Effect.fn("nativeClient.reusedDerivedData")(fun
   return path.join(parent, key);
 });
 
+const iosSimulatorBuild = { scheme: "T3CodeDev", configuration: "Debug", arch: "arm64" } as const;
+
 /**
  * Where the iOS simulator build keeps its DerivedData. A Calder job reuses its slot's cache
  * (CI_CACHE_ROOT), keyed by Xcode and SDK build: one job at a time holds a slot, each trust pool and
  * project has slots of its own, and the checkout's path stays the same, so Xcode rebuilds only what
  * changed. Elsewhere, a temporary directory per build.
  */
-const iosSimulatorBuild = { scheme: "T3CodeDev", configuration: "Debug", arch: "arm64" } as const;
-
 const derivedData = Effect.gen(function* () {
   const temporary = Effect.flatMap(FileSystem.FileSystem, (fs) =>
     fs.makeTempDirectoryScoped({ prefix: "t3-native-client-" }),
