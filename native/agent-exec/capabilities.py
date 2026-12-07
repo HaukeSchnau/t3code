@@ -17,20 +17,20 @@ import threading
 import tty
 from pathlib import Path
 
-# The OOM score a host command runs at, as the host's unit for the bridge gives it, such as the score the
-# host gives its agents' commands. The bridge itself stays below it, since every command of the thread
-# needs it, and the commands it runs would otherwise keep the bridge's lower score and outlive the
-# agents' own when the host runs out of memory.
+# The OOM score a host command runs at: the host's unit for the bridge names it, such as the score the
+# host gives its agents' commands, else T3's agents' own (AGENT_OOM_SCORE_ADJ in
+# packages/shared/src/AgentScope.ts). The bridge itself stays below it, since every command of the
+# thread needs it, and the commands it runs would otherwise keep the bridge's lower score and outlive
+# the agents' own when the host runs out of memory. A bridge keeps the environment it started with.
 COMMAND_OOM_SCORE = "AGENT_EXEC_COMMAND_OOM_SCORE_ADJ"
+DEFAULT_COMMAND_OOM_SCORE = "300"
 
 
 def launched(command, interactive=False):
     """The argv that runs `command` at the host's command OOM score, on its own terminal when interactive."""
-    score = os.environ.get(COMMAND_OOM_SCORE, "")
+    score = os.environ.get(COMMAND_OOM_SCORE) or DEFAULT_COMMAND_OOM_SCORE
     if not (score.lstrip("-").isdigit() and -1000 <= int(score) <= 1000):
-        score = ""
-    if not score and not interactive:
-        return command
+        score = DEFAULT_COMMAND_OOM_SCORE
     return [sys.executable, __file__, "exec", "tty" if interactive else "-", score, *command]
 
 

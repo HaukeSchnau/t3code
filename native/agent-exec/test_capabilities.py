@@ -98,10 +98,15 @@ class TransportTests(unittest.TestCase):
             result, out, _ = self.invoke(script)
         self.assertEqual(result, {"code": 0})
         self.assertEqual(out.decode().strip(), score)
-        # Without the setting, a command keeps the bridge's score.
-        with patch.dict(os.environ, {capabilities.COMMAND_OOM_SCORE: ""}):
+        # A bridge that started before its unit named a score runs its commands at T3's agents' own.
+        default = str(min(1000, own + 100))
+        with (
+            patch.dict(os.environ, {capabilities.COMMAND_OOM_SCORE: ""}),
+            patch.object(capabilities, "DEFAULT_COMMAND_OOM_SCORE", default),
+        ):
             _, out, _ = self.invoke(script)
-        self.assertEqual(out.decode().strip(), str(own))
+        self.assertEqual(out.decode().strip(), default)
+        self.assertEqual(capabilities.DEFAULT_COMMAND_OOM_SCORE, "300")
 
     def test_cancellation_terminates_native_process(self):
         result, _, _ = self.invoke(
