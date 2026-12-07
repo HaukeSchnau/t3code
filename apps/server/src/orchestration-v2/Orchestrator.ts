@@ -19,7 +19,6 @@ import { isCodexOverloadFailure, isMessageFreeTurn } from "@t3tools/shared/codex
 import { threadIssueKeysEqual } from "@t3tools/contracts";
 import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-definitions/registry";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
-import { CapsuleHooks } from "../capsules/CapsuleHooks.ts";
 import {
   normalizeThreadPullRequestKey,
   visibleThreadPullRequests,
@@ -8706,25 +8705,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // Messages after failed or stopped worktree setup must wait for a worktree,
     // rather than start in the project checkout.
     const latestRun = latestExecutedRun(projection.runs);
-    // Fork (patches/capsules.md): a message that would start a turn on a host with no room moves
-    // the thread to one that has room. Messages for a moving thread wait, held, and travel with it.
-    const turnMove =
-      activeRun === undefined &&
-      latestRun !== null &&
-      (dispatchMode.type === "start_immediately" || dispatchMode.type === "queue_after_active") &&
-      command.restartContinuationOfRunId === undefined &&
-      command.manualContinuationOfRunId === undefined &&
-      command.steerFollowUpOfRunId === undefined &&
-      projection.thread.move?.state !== "moving"
-        ? yield* (yield* CapsuleHooks).moveForTurn({
-            ...projection.thread,
-            // The turn's provider, which this message may switch to.
-            providerInstanceId: modelSelection.instanceId,
-          })
-        : undefined;
+    // Fork (patches/capsules.md): a message for a moving thread waits, held, and travels with it.
     const moveHoldRun =
-      activeRun === undefined &&
-      (projection.thread.move?.state === "moving" || turnMove !== undefined)
+      activeRun === undefined && projection.thread.move?.state === "moving"
         ? (latestRun ?? undefined)
         : undefined;
     const worktreeMissingRun =
@@ -9175,12 +9158,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           reason: queuedRunStop.reason,
           now,
         });
-      }
-      if (turnMove !== undefined) {
-        // Waits for this dispatch's thread lock, so the move starts once the held message is in.
-        yield* (yield* CapsuleHooks)
-          .startMove({ threadId: command.threadId, move: turnMove })
-          .pipe(Effect.forkDetach);
       }
       return;
     }

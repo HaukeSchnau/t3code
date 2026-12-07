@@ -35,6 +35,17 @@ the project, and never waits for room.
   already waiting count against every bound, so a burst spreads. A machine at PSI 20 or a macOS
   level above normal gets no work, and pressure below that scales its score down linearly. The
   1.4 GiB and 20 come from the srv-2 incident above.
+- A thread is sized by its project as well (`placement/familyPeaks.ts`): each host samples its
+  threads' slices every minute and keeps, per thread with the delegated tasks it started, the most
+  they held at once (`placement_family_peaks`, migration 166). A report for a `match` carries the
+  75th percentile of that project's last 14 days there (`projectPeakBytes`, from three threads),
+  and the decider takes the most it or any peer knows. A host admits the thread by that size when
+  it is less than the host's own measure, never by more, so it never makes a thread wait, and hosts
+  rank by how many such threads fit. The decision carries it (`ThreadPlacement.threadMemoryBytes`)
+  so the chosen host admits by the same measure. On 6 Dec tower showed 3.9 GiB free and no slot,
+  because every project there was sized by its heaviest threads. The note on a full host names both
+  numbers ("has 3.9 GiB free for agents, 4.5 per thread"): the room is the agents' budget fleet
+  sets, not the host's free memory.
 - CPU counts what agents compete with: where the host reports the agents slice's CPU PSI
   (`agents.cpuPressure`), agents that wait for a CPU 20% of the time fill the host and less scales
   its score, and the load average no longer counts. On 4 Dec Calder CI held srv-2's load at 28.7
@@ -179,6 +190,13 @@ the project, and never waits for room.
   and the restart could cut it off. A thread waiting for room survives a restart, so the idle check
   does not count it as busy, and it starts once the release has landed. Running threads and
   launches sent there explicitly still run.
+  Linked hosts drain one at a time (`Placement.drain`): before it drains, a host asks its peers for
+  their reports, and while one drains (`drainingSince`) it starts no drain of its own and ends one
+  that began later; the earliest goes on, the lower environment id on a tie. A release reaches
+  every host together, and from 1 to 5 Dec 19 of dev-hauke's decisions found all four hosts
+  updating, so a thread had nowhere to go and one waited 6.6 hours. The next host drains once the
+  first has restarted or reached its hour; a peer that doesn't answer, such as tower asleep, doesn't
+  count.
 - **Launching.** Clients call `placement.launch` with the ordinary launch input and open the thread
   it returns on its environment. `t3_thread_launch` places a thread when it names `"auto"`, and
   when an agent thread here names no machine (`McpToolAccess.routed`, `placement/autoLaunch.ts`):
@@ -265,8 +283,8 @@ service when upstream places new threads across connected environments on the se
 
 ## Verification
 
-`Placement.test.ts` (bouncing, the wait when nothing has room, attachments sent along),
-`HostPressure.test.ts`, shared `placement.test.ts`, the waiting case in
+`Placement.test.ts` (bouncing, the wait when nothing has room, attachments sent along, which
+host drains first), `HostPressure.test.ts`, `familyPeaks.test.ts`, shared `placement.test.ts`, the waiting case in
 `ThreadLaunchService.test.ts`, the drain and admission cases in `LocalPlacement.test.ts`, the `idle --drain` case
 in `cli/settings.test.ts`, mobile `new-task-placement.test.ts`, the Auto task cases in mobile
 `threadOutboxDelivery.permissions.test.ts` and `threadOutboxDelivery.test.ts`,

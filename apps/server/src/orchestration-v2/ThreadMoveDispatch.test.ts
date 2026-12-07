@@ -10,12 +10,10 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import { CapsuleHooks, type TurnMove } from "../capsules/CapsuleHooks.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -97,25 +95,6 @@ const runStatuses = Effect.gen(function* () {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   return (yield* projections.getThreadProjection(threadId)).runs.map((run) => run.status);
 });
-
-it.effect("a message on a host with no room waits behind the last turn and moves the thread", () =>
-  Effect.gen(function* () {
-    yield* setup;
-    const started = yield* Deferred.make<{
-      readonly threadId: ThreadId;
-      readonly move: TurnMove;
-    }>();
-    const move: TurnMove = { environmentId: roomy, reason: "tower had no room" };
-    yield* send("second", "start_immediately").pipe(
-      Effect.provideService(CapsuleHooks, {
-        moveForTurn: () => Effect.succeed(move),
-        startMove: (input) => Deferred.succeed(started, input),
-      }),
-    );
-    assert.deepEqual(yield* Deferred.await(started), { threadId, move });
-    assert.deepEqual(yield* runStatuses, ["completed", "queued"]);
-  }).pipe(Effect.provide(layerTest)),
-);
 
 it.effect("a moving thread holds a message, and a moved one refuses it", () =>
   Effect.gen(function* () {
