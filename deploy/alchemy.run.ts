@@ -12,8 +12,8 @@ export default Alchemy.Stack(
   "T3Code",
   {
     providers: Layer.mergeAll(Fleet.providers(), Cloudflare.providers()),
-    // The fleet's state store. Only Alchemy beta.85 or newer may use it:
-    // older versions can replace its key.
+    // The fleet's state store, shared by every repo that deploys with Alchemy. It runs v9, which
+    // only beta.88 or newer reads; whichever repo deploys a newer Alchemy first migrates it.
     state: Cloudflare.state({ workerName: "alchemy-state-store-fleet" }),
   },
   Effect.gen(function* () {
