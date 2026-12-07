@@ -841,11 +841,14 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
      shadow fading away from the seam. Inline, so the offsets resolve on the
      element. below: the context strip under the composer (1rem seam, faint
      white fill). above: an attached banner over it (its tint on top). */
-  --animate-skeleton: skeleton 2.4s infinite;
-  /* Duty-cycled indicator animations: long holds with stepped ramps, so the
-     compositor updates discrete frames instead of every vsync. */
-  --animate-status-pulse: status-pulse 2s infinite;
-  --animate-status-ping: status-ping 2s infinite;
+  /* Looping animations draw every frame, stepped or not, so they pause while
+     the window is in the background (`trackWindowAnimationState`). */
+  --animate-skeleton: skeleton 2.4s infinite var(--window-animation-state, running);
+  --animate-status-pulse: status-pulse 2s infinite var(--window-animation-state, running);
+  --animate-status-ping: status-ping 2s infinite var(--window-animation-state, running);
+  --animate-spin: spin 1s linear infinite var(--window-animation-state, running);
+  --animate-pulse: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite
+    var(--window-animation-state, running);
   /* Stash pulses hold a highlight for 1.2s; the row then eases back over 200ms, the count snaps.
      The row alternates two identical keyframes so each stash restarts it without a remount. */
   --animate-stash-pulse-row: stash-pulse-row 1400ms;

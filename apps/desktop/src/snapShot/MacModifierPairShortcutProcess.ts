@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- This macOS platform boundary spawns the native modifier-key poller with Node.
+// @effect-diagnostics nodeBuiltinImport:off -- This macOS platform boundary spawns the native modifier-key watcher with Node.
 
 import * as NodeChildProcess from "node:child_process";
 
@@ -12,30 +12,36 @@ const MAC_MODIFIER_PAIR_DEVICE_MASKS: Record<SnapShotModifier, readonly [number,
 };
 
 // CoreGraphics registers osascript as a foreground app; go background-only first to avoid a Dock tile.
-// A key typed since the pair was last fully up means the overlap came from typing (rolled Shifts
-// for consecutive capitals, or a lost key-up), not a deliberate press, so it does not trigger.
-const POLLER_SCRIPT = `
+// A global flagsChanged monitor needs no permission grant and sleeps between modifier changes. A key
+// typed after the pair left fully up means the overlap came from typing (rolled Shifts for capitals,
+// or a lost key-up), not a deliberate press. Stdin closing means T3 is gone.
+const WATCHER_SCRIPT = `
 ObjC.import("AppKit");
 $.NSApplication.sharedApplication.setActivationPolicy($.NSApplicationActivationPolicyProhibited);
 ObjC.import("CoreGraphics");
-ObjC.import("unistd");
+ObjC.import("stdlib");
 function run(argv) {
   const left = Number(argv[0]);
   const right = Number(argv[1]);
   const both = left | right;
   const keyDowns = () => $.CGEventSourceCounterForEventType(0, $.kCGEventKeyDown);
+  const input = $.NSFileHandle.fileHandleWithStandardInput;
+  $.NSNotificationCenter.defaultCenter.addObserverForNameObjectQueueUsingBlock(
+    $.NSFileHandleDataAvailableNotification, input, $.NSOperationQueue.mainQueue, () => $.exit(0));
+  input.waitForDataInBackgroundAndNotify;
   let active = false;
+  let up = (Number($.CGEventSourceFlagsState(0)) & both) === 0;
   let idleKeyDowns = keyDowns();
-  console.log("ready");
-  while ($.getppid() !== 1) {
-    const flags = $.CGEventSourceFlagsState(0);
+  $.NSEvent.addGlobalMonitorForEventsMatchingMaskHandler($.NSEventMaskFlagsChanged, (event) => {
+    const flags = Number(event.modifierFlags);
+    if (up) idleKeyDowns = keyDowns();
     const pressed = (flags & both) === both;
     if (pressed && !active && keyDowns() === idleKeyDowns) console.log("trigger");
     active = pressed;
-    if ((flags & both) === 0) idleKeyDowns = keyDowns();
-    delay(0.05);
-  }
-  return "orphaned";
+    up = (flags & both) === 0;
+  });
+  console.log("ready");
+  $.NSApplication.sharedApplication.run;
 }`;
 
 export function startMacModifierPairShortcutProcess(
@@ -44,10 +50,10 @@ export function startMacModifierPairShortcutProcess(
   onFailure: (error: Error) => void,
 ): Promise<() => void> {
   const [left, right] = MAC_MODIFIER_PAIR_DEVICE_MASKS[modifier];
-  const poller = NodeChildProcess.spawn(
+  const watcher = NodeChildProcess.spawn(
     "/usr/bin/osascript",
-    ["-l", "JavaScript", "-e", POLLER_SCRIPT, String(left), String(right)],
-    { stdio: ["ignore", "ignore", "pipe"] },
+    ["-l", "JavaScript", "-e", WATCHER_SCRIPT, String(left), String(right)],
+    { stdio: ["pipe", "ignore", "pipe"] },
   );
 
   return new Promise((resolve, reject) => {
@@ -57,7 +63,7 @@ export function startMacModifierPairShortcutProcess(
     const stop = () => {
       if (stopped) return;
       stopped = true;
-      poller.kill();
+      watcher.kill();
     };
     const fail = (error: Error) => {
       if (stopped) return;
@@ -71,7 +77,7 @@ export function startMacModifierPairShortcutProcess(
       reject(error);
     };
 
-    poller.stderr.on("data", (chunk: Buffer) => {
+    watcher.stderr.on("data", (chunk: Buffer) => {
       buffered += chunk.toString();
       const lines = buffered.split("\n");
       buffered = lines.pop() ?? "";
@@ -88,10 +94,10 @@ export function startMacModifierPairShortcutProcess(
         } catch {}
       }
     });
-    poller.once("error", (error) => {
+    watcher.once("error", (error) => {
       fail(error);
     });
-    poller.once("exit", (code) => {
+    watcher.once("exit", (code) => {
       fail(new Error(`Snapshot shortcut helper exited with code ${code}`));
     });
   });
