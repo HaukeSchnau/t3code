@@ -75,7 +75,7 @@ export function agentMemoryLimits(totalBytes: number, hasSwap: boolean, env: Nod
  * 7.7 GB of swap beside 7.1 GB under its 8 GiB cap, and the slice ran out before the scope did. A
  * host that leaves sessions uncapped (`infinity`) gets neither limit, so a session may swap too.
  */
-export function sessionCap(max: number | string): ReadonlyArray<string> {
+function sessionCap(max: number | string): ReadonlyArray<string> {
   return max === "infinity" ? [] : [`--property=MemoryMax=${max}`, "--property=MemorySwapMax=0"];
 }
 

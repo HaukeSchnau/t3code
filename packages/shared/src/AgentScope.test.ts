@@ -105,7 +105,7 @@ describe("agentScopeLauncherScript", () => {
   });
 });
 
-describe("agentToolScopeScript", () => {
+describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("agentToolScopeScript", () => {
   /** The memory properties the script hands systemd-run for a session capped at `max`. */
   const memoryProperties = (max: string) => {
     const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-tool-scope-"));
@@ -125,6 +125,8 @@ describe("agentToolScopeScript", () => {
         T3CODE_AGENT_TOOL_MEMORY_MAX: max,
       },
     });
+    expect(child.error).toBeUndefined();
+    expect(child.status).toBe(0);
     return child.stdout.split("\n").filter((arg) => /^--property=Memory/.test(arg));
   };
 

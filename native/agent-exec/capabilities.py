@@ -28,10 +28,14 @@ DEFAULT_COMMAND_OOM_SCORE = "300"
 
 def launched(command, interactive=False):
     """The argv that runs `command` at the host's command OOM score, on its own terminal when interactive."""
-    score = os.environ.get(COMMAND_OOM_SCORE) or DEFAULT_COMMAND_OOM_SCORE
-    if not (score.lstrip("-").isdigit() and -1000 <= int(score) <= 1000):
-        score = DEFAULT_COMMAND_OOM_SCORE
-    return [sys.executable, __file__, "exec", "tty" if interactive else "-", score, *command]
+    try:
+        score = int(os.environ.get(COMMAND_OOM_SCORE) or DEFAULT_COMMAND_OOM_SCORE)
+    except ValueError:
+        score = int(DEFAULT_COMMAND_OOM_SCORE)
+    if not -1000 <= score <= 1000:
+        score = int(DEFAULT_COMMAND_OOM_SCORE)
+    # -E: the wrapper needs only the standard library, so a caller's PYTHONHOME cannot stop it.
+    return [sys.executable, "-E", __file__, "exec", "tty" if interactive else "-", str(score), *command]
 
 
 COMMANDS = (
