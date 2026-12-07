@@ -173,6 +173,57 @@ describe("decidePlacement", () => {
     expect(decidePlacement([reading(5 * GiB)], now)?.wait).toBe(true);
   });
 
+  it("sends a heavy project's thread where its memory fits, a light one where cores are free", () => {
+    // Many cores but little memory, against few cores and plenty of memory.
+    const cores = option("cores", { resources: { ...idle, availableMemoryBytes: 6 * GiB } });
+    const memory = option("memory", {
+      resources: { ...idle, cpuCount: 4, availableMemoryBytes: 20 * GiB },
+    });
+    expect(decidePlacement([cores, memory], now)?.chosen.label).toBe("cores");
+    expect(decidePlacement([cores, memory], now, 5 * GiB)?.chosen.label).toBe("memory");
+  });
+
+  it("admits a light project's thread where the host's heaviest threads leave no slot", () => {
+    // tower on 6 Dec: 3.9 GiB left for agents, whose heaviest threads peaked at 4.5.
+    const tower = option("tower", {
+      resources: {
+        ...idle,
+        agents: {
+          running: 1,
+          memoryCurrentBytes: 1.1 * GiB,
+          memoryMaxBytes: 5 * GiB,
+          threadPeakBytes: 4.5 * GiB,
+        },
+      },
+    });
+    expect(decidePlacement([tower], now)?.wait).toBe(true);
+    expect(decidePlacement([tower], now, 1.5 * GiB)?.wait).toBe(false);
+  });
+
+  it("counts launches on their way at the host's own size, not the new thread's", () => {
+    // 5.8 GiB left and one launch on its way, on a host whose threads peak at 4.5 GiB.
+    const busy = option("busy", {
+      launchesInFlight: 1,
+      resources: {
+        ...idle,
+        agents: {
+          running: 1,
+          memoryCurrentBytes: 1 * GiB,
+          memoryMaxBytes: 6.8 * GiB,
+          threadPeakBytes: 4.5 * GiB,
+        },
+      },
+    });
+    expect(decidePlacement([busy], now, 1.5 * GiB)?.wait).toBe(true);
+  });
+
+  it("never makes a thread wait for what its project needed before", () => {
+    const small = option("small", { resources: { ...idle, availableMemoryBytes: 2 * GiB } });
+    const decision = decidePlacement([small], now, 8 * GiB);
+    expect(decision?.wait).toBe(false);
+    expect(decision?.chosen.label).toBe("small");
+  });
+
   it("counts room left in the budget a host sets above the agents slice", () => {
     // srv-2 on 1 Dec: an unlimited T3 slice inside a full 5 GiB user.slice, with 14 GiB available.
     const budgetFull = option("srv-2", {
@@ -189,7 +240,7 @@ describe("decidePlacement", () => {
     const decision = decidePlacement([budgetFull, option("dev-hauke")], now);
     expect(decision?.chosen.label).toBe("dev-hauke");
     expect(decision?.candidates.find((candidate) => candidate.label === "srv-2")).toMatchObject({
-      note: "has 0.2 GiB free",
+      note: "has 0.2 GiB free for agents, 1.4 per thread",
       agentMemory: { usedBytes: 4.8 * GiB, limitBytes: 5 * GiB },
     });
   });

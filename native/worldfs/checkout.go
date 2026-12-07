@@ -322,7 +322,7 @@ func (m *machine) initJJ(t *thread, r *repo, dir string, ready chan struct{}) {
 	// init that never finished.
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "jj", "git", "init", "--colocate")
+	cmd := exec.CommandContext(ctx, "jj", "--config", jjNoSigning, "git", "init", "--colocate")
 	cmd.Dir = dir
 	if out, err := cmd.CombinedOutput(); err != nil {
 		log.Printf("jj %s in %s: %v %s", r.name, t.ID, err, out)

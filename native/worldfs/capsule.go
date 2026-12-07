@@ -273,7 +273,7 @@ func jjHeads(c *capsuleRepo, dir string) ([]string, error) {
 }
 
 func jjText(dir string, args ...string) (string, error) {
-	cmd := exec.Command("jj", append([]string{"--color=never", "-R", dir}, args...)...)
+	cmd := exec.Command("jj", append([]string{"--color=never", "--config", jjNoSigning, "-R", dir}, args...)...)
 	cmd.Env = append(os.Environ(), noLazyFetch...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -647,7 +647,7 @@ func (m *machine) importRepo(t *thread, r *repo, c capsuleRepo, dir string, tips
 		}
 		if !fetched {
 			fetched = true
-			if _, err := runGit(r.mirror, nil, "fetch", "-q", "--no-write-fetch-head", "origin"); err != nil {
+			if _, err := runGit(r.mirror, originFetchEnv(m.cache, r.world, r.mirror), "fetch", "-q", "--no-write-fetch-head", "origin"); err != nil {
 				return apiErr("missing-objects", "fetching origin: %v", err)
 			}
 		}
@@ -699,7 +699,7 @@ func (m *machine) importRepo(t *thread, r *repo, c capsuleRepo, dir string, tips
 		return apiErr("missing-objects", "%s: %v", short(c.Version), err)
 	}
 	if c.Phase == "out" {
-		if err := fetchBlobs(r.mirror, files...); err != nil {
+		if err := fetchBlobs(r.mirror, originFetchEnv(m.cache, r.world, r.mirror), files...); err != nil {
 			return apiErr("missing-objects", "%v", err)
 		}
 	}
@@ -796,7 +796,7 @@ func (m *machine) importRepo(t *thread, r *repo, c capsuleRepo, dir string, tips
 
 // fetchBlobs fetches the blobs of the commits' trees that the blobless
 // mirror lacks, in one request, as infra's sync does for a catalog commit.
-func fetchBlobs(mirror string, commits ...string) error {
+func fetchBlobs(mirror string, env []string, commits ...string) error {
 	out, err := runGit(mirror, nil, append([]string{"rev-list", "--objects", "--no-walk", "--missing=print"}, commits...)...)
 	if err != nil {
 		return err
@@ -810,7 +810,7 @@ func fetchBlobs(mirror string, commits ...string) error {
 	if len(missing) == 0 {
 		return nil
 	}
-	cmd := gitCmd(mirror, nil, "-c", "fetch.negotiationAlgorithm=noop", "fetch", "-q", "--no-tags",
+	cmd := gitCmd(mirror, env, "-c", "fetch.negotiationAlgorithm=noop", "fetch", "-q", "--no-tags",
 		"--no-write-fetch-head", "--recurse-submodules=no", "--filter=blob:none", "--stdin", "origin")
 	cmd.Stdin = strings.NewReader(strings.Join(missing, "\n") + "\n")
 	if b, err := cmd.CombinedOutput(); err != nil {
