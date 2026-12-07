@@ -8025,6 +8025,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ) ||
         projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
+        projection.thread.settledOverride === "settled" ||
         projection.thread.providerInstanceId !== source.providerInstanceId ||
         projection.runs.some(
           (run) =>
@@ -8051,19 +8052,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
 
     // The service checked idleness before this command; a run or a delegated result that landed
-    // since makes the thread busy, and that turn refreshes the cache anyway.
+    // since makes the thread busy, and that turn refreshes the cache anyway. A settle that landed
+    // since skips compaction, which would otherwise bring the thread back.
     if (
       command.idleCompaction === "beforeCacheExpires" &&
-      projection.runs.some(
-        (run) =>
-          run.status === "queued" ||
-          isActiveRun(run) ||
-          (run.delegatedCompletion?.disposition === "open" &&
-            run.delegatedCompletion.delivery !== null &&
-            !projection.messages.some(
-              (message) => message.id === run.delegatedCompletion?.delivery?.messageId,
-            )),
-      )
+      (projection.thread.settledOverride === "settled" ||
+        projection.runs.some(
+          (run) =>
+            run.status === "queued" ||
+            isActiveRun(run) ||
+            (run.delegatedCompletion?.disposition === "open" &&
+              run.delegatedCompletion.delivery !== null &&
+              !projection.messages.some(
+                (message) => message.id === run.delegatedCompletion?.delivery?.messageId,
+              )),
+        ))
     ) {
       yield* emit(
         events,

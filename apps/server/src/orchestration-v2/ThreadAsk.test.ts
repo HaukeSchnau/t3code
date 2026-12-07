@@ -5,6 +5,7 @@ import {
   CommandId,
   ComposerContextId,
   EventId,
+  IDLE_COMPACTION_TEXT,
   MessageId,
   NodeId,
   ProjectId,
@@ -485,10 +486,19 @@ it.effect(
       assert.equal((yield* thread).returnedAt, mine);
 
       for (const [id, origin] of [
-        ["scheduled", { scheduledTaskId: ScheduledTaskId.make("task:nightly") }],
+        [
+          "scheduled",
+          {
+            createdBy: "user",
+            creationSource: "web",
+            scheduledTaskId: ScheduledTaskId.make("task:nightly"),
+          },
+        ],
         [
           "background",
           {
+            createdBy: "agent",
+            creationSource: "server",
             queued: true,
             notification: {
               source: { kind: "background_task" },
@@ -503,15 +513,31 @@ it.effect(
           commandId: CommandId.make(`settle-before:${id}`),
           threadId,
         });
-        yield* send(orchestrator, id, {
-          createdBy: "agent",
-          creationSource: "server",
-          ...origin,
-        });
+        yield* send(orchestrator, id, origin);
         assert.isNull((yield* thread).settledOverride, id);
         yield* end(id, "completed");
         assert.equal((yield* thread).returnedAt, mine, id);
       }
+
+      // T3's own compaction that lands after a settle leaves the thread settled.
+      yield* orchestrator.dispatch({
+        type: "thread.settle",
+        commandId: CommandId.make("settle-before:compact"),
+        threadId,
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("compact"),
+        threadId,
+        messageId: MessageId.make("compact"),
+        text: IDLE_COMPACTION_TEXT,
+        attachments: [],
+        createdBy: "agent",
+        creationSource: "server",
+        idleCompaction: "beforeCacheExpires",
+        dispatchMode: { type: "start_immediately" },
+      });
+      assert.equal((yield* thread).settledOverride, "settled");
 
       yield* send(orchestrator, "watcher", { createdBy: "agent", creationSource: "mcp" });
       const failed = yield* end("watcher", "failed");

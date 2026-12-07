@@ -64,8 +64,8 @@ a guest's message, and when a run fails. A finished turn notifies you only when 
 right away. If it turns out to end on a question, the question takes the finished notification's
 place without a second sound. Turns that a wake, a watcher, another agent or a scheduled task
 started end quietly, unless they end on a question. They leave the thread where it was in the list.
-If you settled the thread, any of them brings it back to the top of the list without a sound, so
-you see what happened next. A snoozed thread notifies you only of what wakes it.
+If you settled the thread, any of them brings it back without a sound, so you see what happened
+next. A snoozed thread notifies you only of what wakes it.
 
 An hour after an agent started waiting on you, you get one reminder, and at 7 pm in the server's
 time zone one notification says how many threads still need you. Each browser shows each
