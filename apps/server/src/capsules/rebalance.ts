@@ -75,3 +75,13 @@ export function rebalanceCandidates<Shell extends RebalanceShell>(
     })
     .toSorted((left, right) => (completedMs(right) ?? 0) - (completedMs(left) ?? 0));
 }
+
+type WorldShell = Pick<RebalanceShell, "id" | "worktreePath">;
+
+/**
+ * Whether another thread works in the shell's world, such as a side chat and its parent, which a
+ * move would stop too. `sharing` is the snapshot for the world's path, which adds the threads its
+ * threads were forked from wherever those run.
+ */
+export const sharesWorld = (shell: WorldShell, sharing: ReadonlyArray<WorldShell>) =>
+  sharing.some((other) => other.id !== shell.id && other.worktreePath === shell.worktreePath);
