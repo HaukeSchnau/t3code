@@ -12,9 +12,9 @@ export type DictationKeyLine =
   | { readonly type: "key" | "up" | "escape" };
 
 // A global flagsChanged monitor needs no Input Monitoring or Accessibility grant, so the watcher
-// sleeps until a modifier changes. Key-down monitors would need one, so chord keys and Escape are
-// scanned every 30 ms, only while the key is held or Escape is watched. Arrow keys raise Fn with
-// the keypad bit. Stdin closing means T3 is gone.
+// sleeps until a modifier changes. Key-down monitors would need one, so chords come from the key-down
+// counter and key scans at press, release and every 30 ms while held, which also catch a release
+// lost across lock or sleep. Arrow keys raise Fn with the keypad bit. Stdin closing means T3 is gone.
 const WATCHER_SCRIPT = `
 ObjC.import("AppKit");
 $.NSApplication.sharedApplication.setActivationPolicy($.NSApplicationActivationPolicyProhibited);
@@ -25,25 +25,43 @@ function run(argv) {
   const FN = 0x800000, KEYPAD = 0x200000, SHIFT = 0x20000, CONTROL = 0x40000;
   const bit = trigger === "fn" ? FN : trigger === "right-option" ? 0x40 : 0x10;
   const modifiers = (flags) => ((flags & SHIFT) ? "s" : "") + ((flags & CONTROL) ? "c" : "") || "-";
-  let down = false, sent = "", chord = false, escape = false, watchEscape = false, timer = null;
+  const keyDowns = () => $.CGEventSourceCounterForEventType(0, $.kCGEventKeyDown);
+  let down = false, sent = "", chord = false, pressKeyDowns = 0, missedRelease = 0;
+  let escape = false, watchEscape = false, timer = null;
   const workspace = $.NSWorkspace.sharedWorkspace;
-  const scan = () => {
-    for (let code = 0; down && !chord && code < 128; code++) {
-      if (code >= 54 && code <= 63) continue;
-      if ($.CGEventSourceKeyState(0, code)) {
+  const scanChord = () => {
+    if (chord) return;
+    chord = keyDowns() !== pressKeyDowns;
+    for (let code = 0; !chord && code < 128; code++) {
+      if (code < 54 || code > 63) chord = $.CGEventSourceKeyState(0, code);
+    }
+    if (chord) console.log("key");
+  };
+  const release = () => {
+    scanChord();
+    down = false;
+    console.log("up");
+  };
+  const tick = () => {
+    if (down) {
+      missedRelease = (Number($.CGEventSourceFlagsState(0)) & bit) === 0 ? missedRelease + 1 : 0;
+      if (missedRelease < 2) scanChord();
+      else {
+        if (!chord) console.log("key");
         chord = true;
-        console.log("key");
+        release();
       }
     }
     const esc = $.CGEventSourceKeyState(0, 53);
     if (esc && !escape) console.log("escape");
     escape = esc;
+    schedule();
   };
   const schedule = () => {
     if (down || watchEscape) {
       if (timer) return;
       escape = $.CGEventSourceKeyState(0, 53);
-      timer = $.NSTimer.scheduledTimerWithTimeIntervalRepeatsBlock(0.03, true, scan);
+      timer = $.NSTimer.scheduledTimerWithTimeIntervalRepeatsBlock(0.03, true, tick);
     } else if (timer) {
       timer.invalidate;
       timer = null;
@@ -52,9 +70,9 @@ function run(argv) {
   const input = $.NSFileHandle.fileHandleWithStandardInput;
   $.NSNotificationCenter.defaultCenter.addObserverForNameObjectQueueUsingBlock(
     $.NSFileHandleDataAvailableNotification, input, $.NSOperationQueue.mainQueue, () => {
-      const lines = $.NSString.alloc.initWithDataEncoding(input.availableData, $.NSUTF8StringEncoding).js;
-      if (lines === "") $.exit(0);
-      watchEscape = lines.trim().split("\\n").pop() === "escape on";
+      const states = $.NSString.alloc.initWithDataEncoding(input.availableData, $.NSUTF8StringEncoding).js;
+      if (states === "") $.exit(0);
+      watchEscape = states[states.length - 1] === "1";
       schedule();
       input.waitForDataInBackgroundAndNotify;
     });
@@ -67,15 +85,17 @@ function run(argv) {
       if (!down) {
         down = true;
         chord = false;
+        missedRelease = 0;
+        pressKeyDowns = keyDowns();
         sent = current;
         console.log("down " + workspace.frontmostApplication.processIdentifier + " " + current);
+        scanChord();
       } else if (current !== sent) {
         sent = current;
         console.log("modifiers " + current);
       }
     } else if (down) {
-      down = false;
-      console.log("up");
+      release();
     }
     schedule();
   });
@@ -136,7 +156,7 @@ export function startMacDictationKeyProcess(
       watcher.kill();
     };
     const watchEscape = (watch: boolean) => {
-      if (!stopped) watcher.stdin.write(watch ? "escape on\n" : "escape off\n");
+      if (!stopped) watcher.stdin.write(watch ? "1" : "0");
     };
     const fail = (error: Error) => {
       if (stopped) return;

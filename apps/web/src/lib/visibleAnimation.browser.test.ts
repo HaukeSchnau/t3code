@@ -1,30 +1,51 @@
+import "~/index.css";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { observeVisibleAnimation, trackWindowAnimationState } from "./visibleAnimation";
 
-describe("observeVisibleAnimation", () => {
-  // An on-screen element's state resolves through the root's, so focus needs no per-element work.
-  it("runs only while on screen and the window is visible and focused", async () => {
+describe("trackWindowAnimationState", () => {
+  // Looping animations draw every frame, so indicators pause while the window is in the background.
+  it("runs indicators only while the window is visible and focused", async () => {
     let focused = true;
+    let visibility: DocumentVisibilityState = "visible";
     using _focus = vi.spyOn(document, "hasFocus").mockImplementation(() => focused);
-    using _visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    using _visibility = vi
+      .spyOn(document, "visibilityState", "get")
+      .mockImplementation(() => visibility);
     using cleanup = new DisposableStack();
     cleanup.defer(trackWindowAnimationState());
-    const element = document.createElement("div");
-    element.style.height = "10px";
-    document.body.append(element);
-    cleanup.defer(() => element.remove());
-    const stopObserving = observeVisibleAnimation(element);
+    const pulse = document.createElement("span");
+    pulse.className = "motion-safe:animate-status-pulse";
+    const shine = document.createElement("span");
+    shine.className = "live-tool-shine";
+    shine.textContent = "Running";
+    document.body.append(pulse, shine);
+    cleanup.defer(() => {
+      pulse.remove();
+      shine.remove();
+    });
+    const stopObserving = observeVisibleAnimation(shine);
     if (stopObserving) cleanup.defer(stopObserving);
-    const state = () =>
-      getComputedStyle(element).getPropertyValue("--visible-animation-state").trim();
+    const states = () =>
+      [pulse, shine].map((element) => {
+        const style = getComputedStyle(element);
+        return `${style.animationName} ${style.animationPlayState}`;
+      });
+    const running = ["status-pulse running", "live-tool-shine running"];
+    const paused = ["status-pulse paused", "live-tool-shine paused"];
 
-    await vi.waitFor(() => expect(state()).toBe("running"));
+    await vi.waitFor(() => expect(states()).toEqual(running));
     focused = false;
     window.dispatchEvent(new Event("blur"));
-    expect(state()).toBe("paused");
+    expect(states()).toEqual(paused);
     focused = true;
     window.dispatchEvent(new Event("focus"));
-    expect(state()).toBe("running");
+    expect(states()).toEqual(running);
+    visibility = "hidden";
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(states()).toEqual(paused);
+    visibility = "visible";
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(states()).toEqual(running);
   });
 });

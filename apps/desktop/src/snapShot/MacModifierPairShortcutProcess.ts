@@ -13,8 +13,8 @@ const MAC_MODIFIER_PAIR_DEVICE_MASKS: Record<SnapShotModifier, readonly [number,
 
 // CoreGraphics registers osascript as a foreground app; go background-only first to avoid a Dock tile.
 // A global flagsChanged monitor needs no permission grant and sleeps between modifier changes. A key
-// typed after the pair left fully up means the overlap came from typing (rolled Shifts for capitals,
-// or a lost key-up), not a deliberate press. Stdin closing means T3 is gone.
+// typed after the pair left fully up, or still held, means the overlap came from typing (rolled
+// Shifts for capitals, or a lost key-up), not a deliberate press. Stdin closing means T3 is gone.
 const WATCHER_SCRIPT = `
 ObjC.import("AppKit");
 $.NSApplication.sharedApplication.setActivationPolicy($.NSApplicationActivationPolicyProhibited);
@@ -25,6 +25,12 @@ function run(argv) {
   const right = Number(argv[1]);
   const both = left | right;
   const keyDowns = () => $.CGEventSourceCounterForEventType(0, $.kCGEventKeyDown);
+  const keyHeld = () => {
+    for (let code = 0; code < 128; code++) {
+      if ((code < 54 || code > 63) && $.CGEventSourceKeyState(0, code)) return true;
+    }
+    return false;
+  };
   const input = $.NSFileHandle.fileHandleWithStandardInput;
   $.NSNotificationCenter.defaultCenter.addObserverForNameObjectQueueUsingBlock(
     $.NSFileHandleDataAvailableNotification, input, $.NSOperationQueue.mainQueue, () => $.exit(0));
@@ -36,7 +42,7 @@ function run(argv) {
     const flags = Number(event.modifierFlags);
     if (up) idleKeyDowns = keyDowns();
     const pressed = (flags & both) === both;
-    if (pressed && !active && keyDowns() === idleKeyDowns) console.log("trigger");
+    if (pressed && !active && keyDowns() === idleKeyDowns && !keyHeld()) console.log("trigger");
     active = pressed;
     up = (flags & both) === 0;
   });

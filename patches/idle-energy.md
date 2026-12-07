@@ -12,8 +12,9 @@ polled `CGEventSourceFlagsState` from `osascript` every 50 ms for the app's whol
 CPU and 168 wakeups/s on an M1. The fork's dictation key watcher (`patches/global-dictation.md`)
 polled the same way. Both now run an `osascript` global `flagsChanged` monitor and sleep until a
 modifier changes. The pair watcher keeps upstream's typing guard: it compares the key-down counter
-with its value when the pair last left fully up. Stdin is a pipe from T3, so a watcher exits when
-it closes instead of polling `getppid()`.
+with its value when the pair last left fully up. A late Left Shift callback can count the first
+typed letter in that value, so the pair also does not fire while a non-modifier key is held. Stdin
+is a pipe from T3, so a watcher exits when it closes instead of polling `getppid()`.
 
 On macOS 27, a process with neither Input Monitoring nor Accessibility receives global
 `flagsChanged` events, including the left/right device bits and Fn, even while another app holds

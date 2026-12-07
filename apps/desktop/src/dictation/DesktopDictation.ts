@@ -57,6 +57,8 @@ class DesktopDictationKeyError extends Schema.TaggedError<DesktopDictationKeyErr
 }
 const NO_WINDOW_MESSAGE = "Open T3 Code's window to dictate in other apps.";
 
+type DictationPillOwner = Pick<Electron.WebContents, "once" | "removeListener">;
+
 type Press = {
   readonly id: number;
   readonly target: "t3" | "app";
@@ -76,7 +78,11 @@ export class DesktopDictation extends Context.Service<
     readonly deliver: (
       request: DesktopDictationDeliverRequest,
     ) => Effect.Effect<DesktopDictationDelivery>;
-    readonly setPill: (pill: DesktopDictationPill | null) => Effect.Effect<void>;
+    /** The pill and its Escape watch end when `owner` navigates away, crashes or closes. */
+    readonly setPill: (
+      pill: DesktopDictationPill | null,
+      owner: DictationPillOwner,
+    ) => Effect.Effect<void>;
     readonly requestAccessibility: Effect.Effect<void>;
   }
 >()("@t3tools/desktop/dictation/DesktopDictation") {}
@@ -96,6 +102,8 @@ const make = Effect.gen(function* () {
   let watcher: DictationKeyWatcher | null = null;
   // Escape cancels the recording the pill shows; inside T3 the renderer's own keys handle it.
   let watchingEscape = false;
+  let pillOwner: { readonly renderer: DictationPillOwner; readonly detach: () => void } | null =
+    null;
   let listening = false;
   let message: string | null = null;
   let press = IDLE_DICTATION_PRESS;
@@ -234,6 +242,39 @@ const make = Effect.gen(function* () {
     listening = true;
   }, configureLock.withPermits(1));
 
+  const showPill = (next: DesktopDictationPill | null) => {
+    if (next) pill?.show(next);
+    else pill?.hide();
+    const recording = next?.kind === "listening" || next?.kind === "working";
+    if (recording === watchingEscape) return;
+    watchingEscape = recording;
+    watcher?.watchEscape(recording);
+  };
+
+  // Only the renderer that showed the pill clears it, so its reload, crash or close must.
+  const followPillOwner = (renderer: DictationPillOwner | null) => {
+    if (pillOwner?.renderer === renderer) return;
+    pillOwner?.detach();
+    pillOwner = null;
+    if (renderer === null) return;
+    const abandon = () => {
+      pillOwner?.detach();
+      pillOwner = null;
+      showPill(null);
+    };
+    renderer.once("did-navigate", abandon);
+    renderer.once("render-process-gone", abandon);
+    renderer.once("destroyed", abandon);
+    pillOwner = {
+      renderer,
+      detach: () => {
+        renderer.removeListener("did-navigate", abandon);
+        renderer.removeListener("render-process-gone", abandon);
+        renderer.removeListener("destroyed", abandon);
+      },
+    };
+  };
+
   yield* Effect.addFinalizer(() =>
     Effect.sync(() => {
       stop();
@@ -294,14 +335,10 @@ const make = Effect.gen(function* () {
       );
       yield* permissions.showHelper("accessibility", owner);
     }).pipe(Effect.withSpan("desktop.dictation.requestAccessibility")),
-    setPill: Effect.fn("desktop.dictation.setPill")(function (next) {
+    setPill: Effect.fn("desktop.dictation.setPill")(function (next, owner) {
       return Effect.sync(() => {
-        if (next) pill?.show(next);
-        else pill?.hide();
-        const recording = next?.kind === "listening" || next?.kind === "working";
-        if (recording === watchingEscape) return;
-        watchingEscape = recording;
-        watcher?.watchEscape(recording);
+        showPill(next);
+        followPillOwner(next === null ? null : owner);
       });
     }),
   });
