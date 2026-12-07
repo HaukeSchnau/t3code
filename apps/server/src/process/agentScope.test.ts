@@ -785,6 +785,18 @@ describe("AgentScope service", () => {
     ),
   );
 
+  it.effect("leaves sessions and their tools uncapped where the host says `infinity`", () =>
+    withFakeSystemd(
+      ({ scope }) =>
+        Effect.gen(function* () {
+          const agent = yield* scope.wrap({ command: "agent", args: [], name: "t", threadId: "a" });
+          expect(agent.args.filter((arg) => /^--property=Memory(Swap)?Max=/.test(arg))).toEqual([]);
+          expect(agent.tools?.env.T3CODE_AGENT_TOOL_MEMORY_MAX).toBe("infinity");
+        }),
+      { env: { T3CODE_AGENT_SESSION_MEMORY_MAX: "infinity" } },
+    ),
+  );
+
   it.effect("reports what a session's scope holds against half its memory cap", () =>
     withFakeSystemd(({ scope, units, cgroupRoot }) =>
       Effect.gen(function* () {

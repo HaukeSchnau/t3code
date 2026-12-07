@@ -155,7 +155,8 @@ export function agentScopeLauncherScript(launch: AgentScopeCommand): string {
 /**
  * Starts `$1` in a scope beside the agent's, so a runaway dev server, typecheck or test run dies
  * at its own cap instead of filling the session's scope or the slice. The scope is bound to the
- * session's, which stops it with the session, and is named after it for a forced kill.
+ * session's, which stops it with the session, and is named after it for a forced kill. Where the
+ * host leaves sessions uncapped (`infinity`), the tool's scope has no cap either.
  */
 export function agentToolScopeScript(input: {
   readonly systemdRun: string;
@@ -175,6 +176,7 @@ export function agentToolScopeScript(input: {
     "unset T3CODE_AGENT_SCOPE T3CODE_AGENT_SLICE T3CODE_AGENT_TOOL_MEMORY_MAX",
     '[ "${CLAUDE_CODE_SHELL_PREFIX-}" != "$0" ] || unset CLAUDE_CODE_SHELL_PREFIX',
     '[ -n "$scope" ] || exec "$shell" -c "$1"',
+    'cap=; [ "$max" = infinity ] || cap=1',
     // A background job can outlive this PID, so the name takes a random part too, never 8 hex
     // digits at the end, which HostPressure counts as an agent.
     'id=$(od -An -N4 -tu4 /dev/urandom 2>/dev/null | tr -d " ")',
@@ -182,7 +184,7 @@ export function agentToolScopeScript(input: {
     `exec ${quoteShell(input.systemdRun)} --user --scope --quiet --collect ${options} \\`,
     '  --description="T3 Code agent tool" --slice="$slice" --unit="${scope%.scope}-tool-$$-r$id.scope" \\',
     '  --property=BindsTo="$scope" --property=After="$scope" \\',
-    '  --property=MemoryMax="$max" --property=MemorySwapMax=0 \\',
+    '  ${cap:+--property=MemoryMax="$max" --property=MemorySwapMax=0} \\',
     '  -- "$shell" -c "$1"',
     "",
   ].join("\n");
