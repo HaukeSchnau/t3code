@@ -17,6 +17,23 @@ import threading
 import tty
 from pathlib import Path
 
+# The OOM score a host command runs at, as the host's unit for the bridge gives it, such as the score the
+# host gives its agents' commands. The bridge itself stays below it, since every command of the thread
+# needs it, and the commands it runs would otherwise keep the bridge's lower score and outlive the
+# agents' own when the host runs out of memory.
+COMMAND_OOM_SCORE = "AGENT_EXEC_COMMAND_OOM_SCORE_ADJ"
+
+
+def launched(command, interactive=False):
+    """The argv that runs `command` at the host's command OOM score, on its own terminal when interactive."""
+    score = os.environ.get(COMMAND_OOM_SCORE, "")
+    if not (score.lstrip("-").isdigit() and -1000 <= int(score) <= 1000):
+        score = ""
+    if not score and not interactive:
+        return command
+    return [sys.executable, __file__, "exec", "tty" if interactive else "-", score, *command]
+
+
 COMMANDS = (
     "project",
     "chat-export",
@@ -311,7 +328,7 @@ def serve_call(connection, runtime, record, state, share):
             fcntl.ioctl(slave, termios.TIOCSWINSZ, bytes(request["winsize"]))
             try:
                 process = subprocess.Popen(
-                    [sys.executable, __file__, "tty-exec", *command],
+                    launched(command, interactive=True),
                     stdin=slave,
                     stdout=slave,
                     stderr=slave,
@@ -323,7 +340,7 @@ def serve_call(connection, runtime, record, state, share):
                 os.close(slave)
         else:
             process = subprocess.Popen(
-                command,
+                launched(command),
                 stdin=fds[0],
                 stdout=fds[1],
                 stderr=fds[2],
@@ -466,6 +483,13 @@ def call(command, argv):
                 signal.signal(signum, handler)
 
 
-if __name__ == "__main__" and sys.argv[1:2] == ["tty-exec"]:
-    fcntl.ioctl(0, termios.TIOCSCTTY, 0)
-    os.execvpe(sys.argv[2], sys.argv[2:], os.environ)
+if __name__ == "__main__" and sys.argv[1:2] == ["exec"]:
+    terminal, score, *argv = sys.argv[2:]
+    if terminal == "tty":
+        fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+    if score:
+        try:
+            Path("/proc/self/oom_score_adj").write_text(score)
+        except OSError:
+            pass
+    os.execvpe(argv[0], argv, os.environ)

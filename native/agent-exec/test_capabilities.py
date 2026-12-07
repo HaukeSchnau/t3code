@@ -89,6 +89,20 @@ class TransportTests(unittest.TestCase):
         self.assertEqual(out, bytes(range(256)) * 1024)
         self.assertEqual(err, b"error\x00")
 
+    def test_host_command_runs_at_the_hosts_command_oom_score(self):
+        own = int(Path("/proc/self/oom_score_adj").read_text())
+        # A score above the bridge's own, which an unprivileged process may always raise its score to.
+        score = str(min(1000, own + 200))
+        script = "import sys; sys.stdout.write(open('/proc/self/oom_score_adj').read())"
+        with patch.dict(os.environ, {capabilities.COMMAND_OOM_SCORE: score}):
+            result, out, _ = self.invoke(script)
+        self.assertEqual(result, {"code": 0})
+        self.assertEqual(out.decode().strip(), score)
+        # Without the setting, a command keeps the bridge's score.
+        with patch.dict(os.environ, {capabilities.COMMAND_OOM_SCORE: ""}):
+            _, out, _ = self.invoke(script)
+        self.assertEqual(out.decode().strip(), str(own))
+
     def test_cancellation_terminates_native_process(self):
         result, _, _ = self.invoke(
             "import time; time.sleep(60)", signal_after_start=signal.SIGTERM
