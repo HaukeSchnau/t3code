@@ -496,4 +496,8 @@ if __name__ == "__main__" and sys.argv[1:2] == ["exec"]:
             Path("/proc/self/oom_score_adj").write_text(score)
         except OSError:
             pass
+    # Python starts with these ignored and exec keeps that; subprocess restores them for its commands.
+    for name in ("SIGPIPE", "SIGXFZ", "SIGXFSZ"):
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), signal.SIG_DFL)
     os.execvpe(argv[0], argv, os.environ)
