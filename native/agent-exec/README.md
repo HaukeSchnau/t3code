@@ -18,7 +18,7 @@ Native account commands include `gog`, `himalaya`, `personal-email-health`, `bw-
 
 File exchange uses canonical project paths, shared `/tmp`, the host's `/srv/agent-share`, and project-scoped Bitwarden attachment staging. Put uploads and downloaded files there. Files in the home layer are not automatically translated into the account tool's host home. Host account tools deliberately retain normal host access; this is not a security boundary. Native secret refresh remains the tool's responsibility.
 
-A transient user-systemd bridge starts on demand, uses readiness notification, and is replaced when the launcher version changes. It provides:
+A transient user-systemd bridge starts on demand, uses readiness notification, and is replaced when the launcher version changes. Every command it runs on the host starts at the OOM score `AGENT_EXEC_COMMAND_OOM_SCORE_ADJ` names, which the host gives the bridge's unit, or else at T3's agents' 300, while the bridge itself, which every command of the thread needs, keeps the unit's lower score. It provides:
 
 - `agent-service`: project-scoped names, finite logs/status, list, publication, and service processes that re-enter the project environment. `--help` describes the supported project commands.
 - `chat-export`: the host share-link exporter, with output files exchanged through the project and scratch mounts.
