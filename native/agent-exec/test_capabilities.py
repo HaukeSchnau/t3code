@@ -18,7 +18,7 @@ import capabilities
 
 
 class TransportTests(unittest.TestCase):
-    def invoke(self, script, data=b"", signal_after_start=None, initial_signal=None):
+    def invoke(self, script, data=b"", signal_after_start=None, initial_signal=None, command=None):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
             with (
@@ -36,7 +36,7 @@ class TransportTests(unittest.TestCase):
                     capabilities,
                     "command_context",
                     return_value=(
-                        [sys.executable, "-c", script],
+                        command or [sys.executable, "-c", script],
                         base,
                         dict(os.environ),
                     ),
@@ -110,6 +110,13 @@ class TransportTests(unittest.TestCase):
             self.assertEqual(result, {"code": 0})
             self.assertEqual(out.decode().strip(), default)
         self.assertEqual(capabilities.DEFAULT_COMMAND_OOM_SCORE, "300")
+
+    def test_host_command_gets_default_sigpipe(self):
+        # A Python process ignores SIGPIPE itself, so grep reports what the command inherits.
+        result, out, _ = self.invoke("", command=["grep", "SigIgn", "/proc/self/status"])
+        self.assertEqual(result, {"code": 0})
+        ignored = int(out.decode().split()[1], 16)
+        self.assertFalse(ignored & (1 << (signal.SIGPIPE - 1)))
 
     def test_cancellation_terminates_native_process(self):
         result, _, _ = self.invoke(
