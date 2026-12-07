@@ -449,6 +449,13 @@ describe("resolveAutoSettlementAt", () => {
         thread: { ...woken, latestResumingMessageAt: at(-30 * 60 * 1_000) },
       }),
     ).toBeNull();
+    // A wake that brought the settled thread back after the merge resumed it too.
+    expect(
+      ThreadSettlementService.resolveAutoSettlementAt({
+        ...input,
+        thread: { ...woken, unsettledAt: at(-30 * 60 * 1_000) },
+      }),
+    ).toBeNull();
   });
 
   it("does not settle on pull requests that were already merged when linked", () => {
