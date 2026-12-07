@@ -265,9 +265,13 @@ prose asks waited over two hours or never got a reply.
 - The inbox orders by `returnedAt`, which the server keeps on the thread: a run the user started
   ending, a run failing (`thread.return`, dispatched by the needs-you service when it sees the
   run end) or an ask being raised advances it, besides the user's own messages and unsettling.
-  Quiet runs leave it alone, and they no longer unsettle a settled thread; an ask or a failure
-  still does, unless the user settled the thread after the failure. Threads without
-  `returnedAt` (older servers, history from before it) keep the previous rule.
+  Quiet runs leave it alone. Any message still unsettles a settled thread when it is dispatched,
+  so background work brings a settled thread back without notifying; a failure also does, unless
+  the user settled the thread after it. Coming back counts as resuming the thread, so a pull
+  request that finished before it does not settle it again, though upstream's auto-settle counts
+  only user and agent messages. Idle compaction or a restart continuation that lands after a
+  settle is skipped, since it would bring the thread back. Threads without `returnedAt` (older servers, history from before
+  it) keep the previous rule.
 - The count of threads in Needs you is state, not unread notifications. Web shows it in the tab
   title ("(2) T3 Code") and the favicon badge, desktop on the dock or taskbar icon (focusing the
   window no longer clears it). The phone's count is the server's own threads, with its subagents'
@@ -352,8 +356,8 @@ Upstream-owned hooks:
   answers them (sends, guest sends, an answer to a question card the agent did not wait on),
   reopens them in `queued-run.cancel`, dismisses them in `thread.settle`, refuses
   `thread.auto-settle` while asks are open, accepts ask commands that change nothing, stamps
-  `returnedAt` in `thread.return`, and lets only a user's message unsettle a settled thread in
-  `dispatchMessage`. `streamDomainEventsAfter` (also on `ThreadManagementService`) streams from a
+  `returnedAt` in `thread.return`, and skips idle compaction and restart continuations for a thread
+  settled since their service checked it. `streamDomainEventsAfter` (also on `ThreadManagementService`) streams from a
   sequence, so the needs-you service resumes from its cursor.
 - `apps/server/src/orchestration-v2/ProjectionStore.ts`: the event in the projection switches and
   the updatedAt list, `openAsks` and `pendingGuestMessageAt` in both shell paths,
@@ -366,7 +370,8 @@ Upstream-owned hooks:
   read instead of every run and message of the thread. Under the command lock the guard reads
   only messages after the run ended.
 - `apps/server/src/orchestration-v2/ThreadSettlementService.ts`: open asks block auto-settle; a
-  newer ask ends a snooze.
+  newer ask ends a snooze; `unsettledAt` joins the anchor a finished pull request must be newer
+  than to settle the thread (`pullRequestSettles`).
 - `AgentAwarenessRelay.ts`, `GuestShareService.ts`, `testkit/OrchestratorScenario.ts`, client-runtime
   `orchestrationV2Projection.ts`: the new event and command in their switches. The relay's event
   filter publishes `thread.asks-updated`.

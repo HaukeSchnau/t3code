@@ -188,7 +188,7 @@ import {
   type ThreadAskCommand,
 } from "./ThreadAskDecider.ts";
 import { readRunEnd, threadAfterRunEnded } from "./threadReturn.ts";
-import { isUserReply, isUserTurn } from "./userTurn.ts";
+import { isUserReply } from "./userTurn.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import { withCommandMetrics } from "../observability/Metrics.ts";
 import type { OrchestrationEffectRequestV2, PendingOrchestrationEffectV2 } from "./EffectOutbox.ts";
@@ -7886,6 +7886,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ) ||
         projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
+        projection.thread.settledOverride === "settled" ||
         projection.thread.providerInstanceId !== source.providerInstanceId ||
         projection.runs.some(
           (run) =>
@@ -7912,19 +7913,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
 
     // The service checked idleness before this command; a run or a delegated result that landed
-    // since makes the thread busy, and that turn refreshes the cache anyway.
+    // since makes the thread busy, and that turn refreshes the cache anyway. A settle that landed
+    // since skips compaction, which would otherwise bring the thread back.
     if (
       command.idleCompaction === "beforeCacheExpires" &&
-      projection.runs.some(
-        (run) =>
-          run.status === "queued" ||
-          isActiveRun(run) ||
-          (run.delegatedCompletion?.disposition === "open" &&
-            run.delegatedCompletion.delivery !== null &&
-            !projection.messages.some(
-              (message) => message.id === run.delegatedCompletion?.delivery?.messageId,
-            )),
-      )
+      (projection.thread.settledOverride === "settled" ||
+        projection.runs.some(
+          (run) =>
+            run.status === "queued" ||
+            isActiveRun(run) ||
+            (run.delegatedCompletion?.disposition === "open" &&
+              run.delegatedCompletion.delivery !== null &&
+              !projection.messages.some(
+                (message) => message.id === run.delegatedCompletion?.delivery?.messageId,
+              )),
+        ))
     ) {
       yield* emit(
         events,
@@ -7966,11 +7969,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : run.id === command.restartContinuationOfRunId,
     )?.delegatedTaskId;
 
-    // Work the user did not start keeps a settled thread settled; its ask or failure brings it back.
-    if (
-      projection.thread.settledOverride === "active" ||
-      (projection.thread.settledOverride === "settled" && isUserTurn({ ...command, role: "user" }))
-    ) {
+    // Any message brings a settled thread back. Only who started the run decides whether it
+    // notifies (threadReturn.ts), so background work comes back quietly.
+    if (projection.thread.settledOverride !== null) {
       const now = yield* DateTime.now;
       const thread: OrchestrationV2AppThread = {
         ...projection.thread,
