@@ -61,7 +61,8 @@ with a card the user accepts, while capsules let an agent move its own world thr
   at least an hour ago and ran within a day, has finished a run (a message waits for a move only
   behind one), is neither settled, archived, a delegated task nor a workflow step, has no queued run (a move resumes the queue, which would start runs the user held
   with Stop), and hasn't moved in the last six hours (by its `capsule_moves` rows, which outlast the thread's
-  move record). A message that arrives
+  move record). It also skips a thread whose terminal still runs a program, or whose world another
+  thread shares, such as a side chat and its parent: the move stops both. A message that arrives
   meanwhile goes along, as with any move. Until 7 Dec placement moved a thread at turn start
   instead, holding the message that started the turn: of 34 moves from 4 to 6 Dec, 28 failed after
   holding it 7 to 20 minutes, and one srv-2 thread tried nine times in 21 hours.
@@ -80,7 +81,8 @@ with a card the user accepts, while capsules let an agent move its own world thr
   lift.
 - **Import fetches** take what a source's checkouts use and the target's blobless mirror lacks from
   the forge. For a private repository worldfs sends the token the machine cache sync uses, when
-  infra names a readable token file for origin's host in `<cache>/<world>/forges.json` (fleet's
+  infra names a readable token file, by absolute path, for an HTTPS origin's host in
+  `<cache>/<world>/forges.json` (fleet's
   worlds-sync writes it; without one the fetch goes without a token, as before) (`native/worldfs/forgeauth.go`; on 5 Dec eleven
   imports of schnau/fleet failed asking for a user name). It also keeps origin's URL as
   configured, since a thread's `git config` writes into the mirror's shared config and one added

@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import { ThreadId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
-import { type RebalanceShell, rebalanceCandidates } from "./rebalance.ts";
+import { type RebalanceShell, rebalanceCandidates, sharesWorld } from "./rebalance.ts";
 
 const now = Date.parse("2026-12-07T12:00:00.000Z");
 const ago = (minutes: number) => DateTime.makeUnsafe(now - minutes * 60_000);
@@ -84,5 +84,18 @@ describe("rebalanceCandidates", () => {
         }),
       ]),
     ).toEqual(["failed-long-ago"]);
+  });
+});
+
+describe("sharesWorld", () => {
+  it("counts a side chat and its parent in one world, not a fork source elsewhere", () => {
+    const parent = shell("parent");
+    const sideChat = shell("side-chat", { worktreePath: parent.worktreePath });
+    // The snapshot for a world's path adds the threads its threads were forked from.
+    const source = shell("source");
+    expect(sharesWorld(sideChat, [parent, sideChat])).toBe(true);
+    expect(sharesWorld(parent, [parent, sideChat])).toBe(true);
+    expect(sharesWorld(parent, [parent, source])).toBe(false);
+    expect(sharesWorld(parent, [parent])).toBe(false);
   });
 });
