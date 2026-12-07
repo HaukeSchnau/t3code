@@ -70,6 +70,16 @@ export function agentMemoryLimits(totalBytes: number, hasSwap: boolean, env: Nod
 }
 
 /**
+ * A session's cap as systemd-run properties. The cap counts RAM only, so without a swap limit a
+ * scope grows past it into the slice's swap: on 4 Dec a Claude session's scope on dev-hauke held
+ * 7.7 GB of swap beside 7.1 GB under its 8 GiB cap, and the slice ran out before the scope did. A
+ * host that leaves sessions uncapped (`infinity`) gets neither limit, so a session may swap too.
+ */
+export function sessionCap(max: number | string): ReadonlyArray<string> {
+  return max === "infinity" ? [] : [`--property=MemoryMax=${max}`, "--property=MemorySwapMax=0"];
+}
+
+/**
  * A session whose process holds more than this starts its next turn in a fresh process, even
  * below half its cap. On 2 Dec dev-hauke's agents ran out of memory with Claude sessions of 1 to
  * 2.4 GB, while its 8 GiB cap put half at 4 GiB.
@@ -769,12 +779,7 @@ export const make = Effect.gen(function* () {
           ...SCOPE_OPTIONS,
           ...scope.noExpansion,
           ...(scope.supportsOomPolicy ? ["--property=OOMPolicy=continue"] : []),
-          // The cap counts RAM only, so without a swap limit a scope grows past it into the
-          // slice's swap. On 4 Dec a Claude session's scope on dev-hauke held 7.7 GB of swap
-          // beside 7.1 GB under its 8 GiB cap, and the slice ran out before the scope did.
-          ...(sharedScope
-            ? []
-            : [`--property=MemoryMax=${scope.sessionMemoryMax()}`, "--property=MemorySwapMax=0"]),
+          ...(sharedScope ? [] : sessionCap(scope.sessionMemoryMax())),
           ...(owned ? [] : ["--collect"]),
         ],
       };

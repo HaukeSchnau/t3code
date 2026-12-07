@@ -6,7 +6,12 @@ import * as NodePath from "node:path";
 
 import { describe, expect, it } from "@effect/vitest";
 
-import { AGENT_OOM_SCORE_ADJ, agentScopeCommand, agentScopeLauncherScript } from "./AgentScope.ts";
+import {
+  AGENT_OOM_SCORE_ADJ,
+  agentScopeCommand,
+  agentScopeLauncherScript,
+  agentToolScopeScript,
+} from "./AgentScope.ts";
 import * as HostProcess from "./HostProcess.ts";
 
 describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("agentScopeCommand", () => {
@@ -97,5 +102,40 @@ describe("agentScopeLauncherScript", () => {
     ]) {
       expect(agentScopeLauncherScript(launch).split("\n")[0]).toBe(`#!${shell}`);
     }
+  });
+});
+
+describe("agentToolScopeScript", () => {
+  /** The memory properties the script hands systemd-run for a session capped at `max`. */
+  const memoryProperties = (max: string) => {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-tool-scope-"));
+    const systemdRun = NodePath.join(dir, "systemd-run");
+    NodeFS.writeFileSync(systemdRun, '#!/bin/sh\nprintf "%s\\n" "$@"\n', { mode: 0o755 });
+    const script = NodePath.join(dir, "tool");
+    NodeFS.writeFileSync(script, agentToolScopeScript({ systemdRun, options: [] }), {
+      mode: 0o755,
+    });
+    const child = NodeChildProcess.spawnSync(script, ["true"], {
+      encoding: "utf8",
+      env: {
+        PATH: process.env.PATH,
+        SHELL: "/bin/sh",
+        T3CODE_AGENT_SCOPE: "t3-agent-a.scope",
+        T3CODE_AGENT_SLICE: "app-t3code-agents.slice",
+        T3CODE_AGENT_TOOL_MEMORY_MAX: max,
+      },
+    });
+    return child.stdout.split("\n").filter((arg) => /^--property=Memory/.test(arg));
+  };
+
+  it("caps a tool at its session's cap, swap included", () => {
+    expect(memoryProperties("8589934592")).toEqual([
+      "--property=MemoryMax=8589934592",
+      "--property=MemorySwapMax=0",
+    ]);
+  });
+
+  it("leaves a tool uncapped where the host leaves sessions uncapped", () => {
+    expect(memoryProperties("infinity")).toEqual([]);
   });
 });
