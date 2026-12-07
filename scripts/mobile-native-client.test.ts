@@ -16,6 +16,7 @@ import {
   NativeClientError,
   prebuildAndroid,
   remoteBuildState,
+  reusedDerivedData,
 } from "./mobile-native-client.ts";
 
 const caches = [".gradle/history", "app/.cxx/object"];
@@ -173,5 +174,28 @@ it("finds a Blacksmith build by its run title and reads its state", () => {
   assert.strictEqual(
     remoteBuildState([run("2026-11-09T12:01:00Z", "completed", "cancelled")], title, since),
     "failed",
+  );
+});
+
+it.layer(NodeServices.layer)("reusedDerivedData", (it) => {
+  it.effect("keeps one key's DerivedData in a cache and removes other keys'", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cache = yield* fs.makeTempDirectoryScoped({ prefix: "native-client-cache-" });
+      const old = path.join(cache, "xcode-derived-data", "T3CodeDev-Debug-arm64-26A1-24A1");
+      yield* fs.makeDirectory(path.join(old, "Build"), { recursive: true });
+      const first = yield* reusedDerivedData(cache, "T3CodeDev-Debug-arm64-27A266a-24A434");
+      yield* fs.makeDirectory(path.join(first, "Build"), { recursive: true });
+
+      assert.strictEqual(
+        yield* reusedDerivedData(cache, "T3CodeDev-Debug-arm64-27A266a-24A434"),
+        first,
+      );
+      assert.isTrue(yield* fs.exists(path.join(first, "Build")));
+      assert.deepStrictEqual(yield* fs.readDirectory(path.join(cache, "xcode-derived-data")), [
+        "T3CodeDev-Debug-arm64-27A266a-24A434",
+      ]);
+    }).pipe(Effect.scoped),
   );
 });
