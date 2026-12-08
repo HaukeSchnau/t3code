@@ -20,7 +20,9 @@ notion of any of it.
 - **World projects.** On a Linux host with the launcher, the server keeps one project per
   configured world at `<baseDir>/worlds/<world>`, created with `world` set
   (`world/ThreadWorlds.ts`, `layerBackground`). The project row stores it (migration 114), and
-  clients read `project.world`.
+  clients read `project.world`. Folder discovery skips a world project
+  (`discoverProjectFolders` in `workspace/WorkspaceFolders.ts`): its root holds thread worlds,
+  each a clone of the world repo that upstream would otherwise list as a repository of the project.
 - **Thread worlds.** Every launch in a project with `world` set becomes a new `workspace` launch
   (`ThreadLaunchService.launch`), whatever strategy it asked for, so two threads never share a
   world. `create_threads`, which shares the parent's checkout, refuses in a world. `ManagedWorkspaces`
@@ -158,7 +160,8 @@ around them:
   `orchestration-v2/CheckpointCaptureService.ts` (one `turnEnded` after the jj seal), `ProviderSessionManager.ts`
   (one `ensure` before the workspace check), `Adapters/ClaudeAdapterV2.ts` (the PreToolUse
   matcher), `vcs/VcsStatusBroadcaster.ts`, `ProjectStore.ts`, `ProjectCommands.ts`,
-  `ProjectService.ts`, `mcp/WorktreeMcpService.ts`, `server.ts`, and a `deleted` option on
+  `ProjectService.ts`, `workspace/WorkspaceFolders.ts` and `workspace/TaskFolders.ts` (the
+  project's `world` reaches discovery), `mcp/WorktreeMcpService.ts`, `server.ts`, and a `deleted` option on
   `orchestration-v2/ProjectionStore.ts`'s `getThreadWorktreePaths` (deleted threads' roots),
   `mcp/toolkits/worktree/*`, `observability/RpcInstrumentation.ts` and the MCP budget in
   `provider/agentContextBudget.json`.

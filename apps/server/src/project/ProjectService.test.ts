@@ -11,6 +11,7 @@ import {
   ProjectId,
   type ProjectTrackedFolder,
   ProviderInstanceId,
+  WorldId,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
@@ -1245,6 +1246,65 @@ it.effect("keeps a folder added while a scan of the project folder waited to com
       { path: path.join(root, "api"), name: "api", discovered: true },
       added,
     ]);
+  }).pipe(Effect.provide(layerProjectServiceDependencies)),
+);
+
+it.effect("finds no repositories in a world project's thread worlds", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const sql = yield* SqlClient.SqlClient;
+    const root = yield* fileSystem.realPath(
+      yield* fileSystem.makeTempDirectoryScoped({ prefix: "project-world-" }),
+    );
+    const eventSink = yield* EventSink.EventSinkV2;
+    const synced = yield* Deferred.make<void>();
+    const service = yield* ProjectService.make.pipe(
+      Effect.provideService(
+        EventSink.EventSinkV2,
+        EventSink.EventSinkV2.of({
+          ...eventSink,
+          commitProjectCommand: (input) =>
+            eventSink
+              .commitProjectCommand(input)
+              .pipe(
+                Effect.ensuring(
+                  input.commandId.startsWith("project-folders:")
+                    ? Deferred.succeed(synced, undefined)
+                    : Effect.void,
+                ),
+              ),
+        }),
+      ),
+    );
+    const threadWorld = path.join(root, "t3-0123456789abcdef0123");
+    yield* fileSystem.makeDirectory(`${threadWorld}/.git`, { recursive: true });
+    const projectId = ProjectId.make("project:world");
+    const added = {
+      path: yield* fileSystem.realPath(
+        yield* fileSystem.makeTempDirectoryScoped({ prefix: "project-world-added-" }),
+      ),
+      name: "Added",
+    };
+    const created = yield* service.create({
+      commandId: CommandId.make("command:world:create"),
+      projectId,
+      title: "Schnau",
+      workspaceRoot: root,
+      world: WorldId.make("schnau"),
+      trackedFolders: [added],
+    });
+    assert.deepEqual(created.trackedFolders, [added]);
+
+    // A list stored before world projects skipped discovery clears the next time it is read.
+    yield* sql`UPDATE projection_projects SET tracked_folders_json = ${JSON.stringify([
+      { path: threadWorld, name: "t3-0123456789abcdef0123", discovered: true },
+      added,
+    ])} WHERE project_id = ${projectId}`;
+    yield* TestClock.adjust("31 seconds");
+    yield* service.getById(projectId);
+    yield* Deferred.await(synced);
+    assert.deepEqual(Option.getOrThrow(yield* service.getById(projectId)).trackedFolders, [added]);
   }).pipe(Effect.provide(layerProjectServiceDependencies)),
 );
 
