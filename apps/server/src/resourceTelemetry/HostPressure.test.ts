@@ -12,6 +12,7 @@ import {
   parseMemoryPressure,
   parseSwap,
   readAgentSlice,
+  readThreadSlices,
 } from "./HostPressure.ts";
 
 describe("parseMemoryPressure", () => {
@@ -103,6 +104,21 @@ describe("readAgentSlice", () => {
         memoryCurrentBytes: 12530712576,
         memoryMaxBytes: 29280190464,
       });
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("reads what each thread's own slice holds and held, and nothing else", () =>
+    Effect.gen(function* () {
+      const thread = `app-t3code-agents-t${"a".repeat(20)}.slice`;
+      const server = "app-t3code-agents-7726cddc2d66.slice";
+      const root = withSlice({ "memory.current": "1000\n" }, [thread, server]);
+      for (const slice of [thread, server]) {
+        NodeFS.writeFileSync(NodePath.join(root, slice, "memory.current"), "300\n");
+        NodeFS.writeFileSync(NodePath.join(root, slice, "memory.peak"), "700\n");
+      }
+      expect(yield* readThreadSlices(root)).toEqual([
+        { key: "a".repeat(20), currentBytes: 300, peakBytes: 700 },
+      ]);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 

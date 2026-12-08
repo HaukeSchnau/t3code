@@ -66,6 +66,16 @@ export const PlacementReport = Schema.Struct({
    * lands. Older servers omit it.
    */
   updating: Schema.optional(Schema.Boolean),
+  /**
+   * When this host began draining for a release; absent while it doesn't. Linked hosts drain one
+   * at a time, the earliest first. Older servers omit it.
+   */
+  drainingSince: Schema.optional(IsoDateTime),
+  /**
+   * What a thread of the request's `match` uses at its worst, with the delegated tasks it starts:
+   * the 75th percentile of that project's recent threads here. Absent with too few of them.
+   */
+  projectPeakBytes: Schema.optional(NonNegativeInt),
   /** Takes threads that move here from another host (patches/capsules.md). Older servers omit it. */
   capsules: Schema.optional(Schema.Boolean),
 });
@@ -99,6 +109,8 @@ export const ThreadPlacement = Schema.Struct({
   decidedAt: IsoDateTime,
   /** Set while the thread waits for room on its machine. */
   waitingSince: Schema.NullOr(IsoDateTime),
+  /** What the decider sized the thread by, from its project's history; its machine admits by it. */
+  threadMemoryBytes: Schema.optional(NonNegativeInt),
 });
 export type ThreadPlacement = typeof ThreadPlacement.Type;
 
