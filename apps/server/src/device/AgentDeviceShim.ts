@@ -12,10 +12,9 @@ const STALE_RUNTIME =
 
 const quoteShell = (value: string) => "'" + value.replaceAll("'", "'\"'\"'") + "'";
 
-/** agent-device 0.21.41's flags that take a value, so the launcher can find the command past them. */
+/** agent-device 0.21.43's flags that take a value, so the launcher can find the command past them. */
 const VALUE_FLAGS: ReadonlyArray<string> = [
   "--activity",
-  "--all",
   "--android-device-allowlist",
   "--app",
   "--appium-version",
@@ -31,6 +30,7 @@ const VALUE_FLAGS: ReadonlyArray<string> = [
   "--bearer-token",
   "--bundle-url",
   "--button",
+  "--capture-backend",
   "--config",
   "--count",
   "--crop-on",
@@ -53,12 +53,10 @@ const VALUE_FLAGS: ReadonlyArray<string> = [
   "--fps",
   "--from",
   "--geo-location",
-  "--github-actions-artifact",
   "--header",
   "--hold-ms",
   "--host",
   "--image-tag",
-  "--in-app",
   "--include",
   "--interval-ms",
   "--ios-simulator-device-set",
@@ -119,6 +117,7 @@ const VALUE_FLAGS: ReadonlyArray<string> = [
   "--public-base-url",
   "--public-origin",
   "--quality",
+  "--reason",
   "--record-as",
   "--remote-config",
   "--reporter",
@@ -130,6 +129,7 @@ const VALUE_FLAGS: ReadonlyArray<string> = [
   "-s",
   "--scale",
   "--scope",
+  "--screen-mask",
   "--search-path",
   "--serial",
   "--session",
@@ -144,7 +144,6 @@ const VALUE_FLAGS: ReadonlyArray<string> = [
   "--steps",
   "--steps-file",
   "--surface",
-  "--system",
   "--target",
   "--target-app",
   "--template",
@@ -152,6 +151,7 @@ const VALUE_FLAGS: ReadonlyArray<string> = [
   "--threshold",
   "--timeout",
   "--timezone",
+  "--ttl-ms",
   "--udid",
   "--until",
   "--wait",
