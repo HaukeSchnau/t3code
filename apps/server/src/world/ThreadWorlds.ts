@@ -55,6 +55,7 @@ import {
 import { withWorkspaceLease } from "../workspace/workspaceLease.ts";
 import { looseFiles, removeEmptyTree } from "./looseFiles.ts";
 import {
+  type CapsuleResidue,
   forgetThreadWorldState,
   importThreadCapsule,
   keepThreadWorldHomeFile,
@@ -62,6 +63,7 @@ import {
   registeredThreadKey,
   registerThreadWorld,
   retireMovedThreadWorld,
+  stopThreadWorld,
   threadSliceUsage,
   threadWorldHomeChanges,
   threadWorldNotesState,
@@ -84,6 +86,7 @@ import {
 import { worldfsRequest, worldfsSocketPath } from "./WorldfsClient.ts";
 import { checkpointRefPrefixes, mirrorAnchor, writeCheckoutBaselines } from "./worldCheckpoints.ts";
 import { decodeWorldCatalog, worldsCacheRoot } from "./worldCatalog.ts";
+import { stopWorldsForRelease, worldUsers } from "./worldfsRelease.ts";
 import {
   decodeDaemonThreadRepos,
   decodeDaemonThreadStatus,
@@ -659,6 +662,30 @@ const make = Effect.gen(function* () {
     ),
   );
 
+  const followRelease = Effect.fn("ThreadWorlds.followRelease")(
+    function* (
+      record: (threadId: ThreadId, residue: ReadonlyArray<CapsuleResidue>) => Effect.Effect<void>,
+    ) {
+      if (!available) return;
+      yield* stopWorldsForRelease({
+        usersByRoot: worldUsers(
+          config.baseDir,
+          yield* threads.getThreadWorktreePaths({ includeArchived: true }),
+        ),
+        keyOf: (root) =>
+          registeredThreadKey(root).pipe(
+            Effect.provide(context),
+            Effect.orElseSucceed(() => undefined),
+          ),
+        stop: (root) => stopThreadWorld(root).pipe(Effect.provide(context)),
+        record,
+      });
+    },
+    Effect.catchCause((cause) =>
+      Effect.logWarning("Could not stop thread worlds for worldfs's release", { cause }),
+    ),
+  );
+
   return {
     available,
     status,
@@ -676,6 +703,7 @@ const make = Effect.gen(function* () {
     prepareRewind,
     rewound,
     tearDown,
+    followRelease,
   };
 });
 
@@ -698,6 +726,7 @@ export const layer = Layer.effect(
       tearDown: worlds.tearDown,
       keepHomeFile: ({ cwd, path }: { readonly cwd: string; readonly path: string }) =>
         worlds.keepHomeFile(cwd, path).pipe(Effect.mapError((error) => error.message)),
+      followRelease: worlds.followRelease,
     })),
   ),
 ).pipe(Layer.provide(Layer.merge(ProcessRunner.layer, IdAllocator.layer)));

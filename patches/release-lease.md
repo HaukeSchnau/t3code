@@ -74,16 +74,19 @@ threads (patches/thread-waits.md). Below 6 hours the updater still waits for an 
   counts it, because tower's sleep check reads it, and a tower that slept could not take the
   answer.
 - **After the restart.** The first thing shutdown does is record that a lease lives
-  (`<stateDir>/release-lease-restart`), before anything the stop could cut short. Recovery reads the
-  record in both passes and removes it once a startup has recovered. A user's message the provider
-  never accepted is then sent again, as agents' and scheduled tasks' messages already are, instead
-  of waiting for **Resume**: the server held it on purpose. A thread that is snoozed, settled or
-  archived still holds it.
+  (`<stateDir>/release-lease-restart`), before anything the stop could cut short; the record says
+  `forced` when the lease was granted past the restart time. Recovery reads the record in both
+  passes and removes it once a startup has recovered. A user's message the provider never accepted
+  is then sent again, as agents' and scheduled tasks' messages already are, instead of waiting for
+  **Resume**: the server held it on purpose. A thread that is snoozed, settled or archived still
+  holds it. After a forced restart, startup recovery also stops the thread worlds the worldfs
+  daemon's pending upgrade waits on, before the effect worker resumes any turn, so the daemon
+  follows its release (patches/worldfs.md).
 
 ## Implementation
 
 - `apps/server/src/status/ReleaseLease.ts`: the lease, the tool hold, the restart time and the
-  restart record. `server.ts` provides one for the server beside `ProviderInstallationGate`.
+  restart record, which says whether the restart was forced. `server.ts` provides one for the server beside `ProviderInstallationGate`.
 - `apps/server/src/status/http.ts`: the route. `IdleStatus.ts`: the question rule and
   `getRunningToolCalls`. `cli/status.ts`: `--waiting-since`, the forced wait, and the fallback to
   `drain` for an older running server.
@@ -93,7 +96,8 @@ threads (patches/thread-waits.md). Below 6 hours the updater still waits for an 
 - `Orchestrator.ts`: `dispatchMessage` queues a steer or restart send while a lease lives,
   `dispatchQueuedMessagePromoteToSteer` refuses (a deferred steer then stays queued), and
   `dispatchWithReceiptEffect` runs every command under `ReleaseLease.admitDispatch`.
-- `ProviderRuntimeRecoveryService.ts`: `leaseRestart` resends a user's unstarted message.
+- `ProviderRuntimeRecoveryService.ts`: `leaseRestart` resends a user's unstarted message, and a
+  forced one moves worldfs to its release (`followWorldfsRelease`).
   `serverRuntimeStartup.ts`: the shutdown finalizer records the lease first.
 - `packages/contracts`: `ServerReleaseLease*` and the `releaseLease` endpoint.
 - `flake.nix` (`idleAction`) and `project.nix` (`wait-for-idle` timeout).

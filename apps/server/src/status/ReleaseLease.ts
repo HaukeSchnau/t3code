@@ -36,6 +36,8 @@ const releaseRestartAfterMs = (value: string | undefined) => {
 interface Lease {
   readonly id: string;
   readonly expiresAt: number;
+  /** Granted for a release that waited past its time, which restarts T3 although it is busy. */
+  readonly forced: boolean;
 }
 
 /** Claims and commands in flight that were admitted in one epoch. */
@@ -70,10 +72,12 @@ export class ReleaseLease extends Context.Service<
     readonly forced: (waitingSince: string | undefined) => Effect.Effect<boolean>;
     /**
      * Renews `leaseId` while it lives; otherwise grants a new lease, which holds from that moment
-     * and returns once the claims and commands admitted before it have finished.
+     * and returns once the claims and commands admitted before it have finished. `forced` records
+     * that the restart it leads to is a forced one.
      */
     readonly grant: (
       leaseId: string | undefined,
+      forced?: boolean,
     ) => Effect.Effect<{ readonly leaseId: string; readonly expiresAt: number }>;
     readonly release: (leaseId: string) => Effect.Effect<void>;
     /**
@@ -98,8 +102,11 @@ export class ReleaseLease extends Context.Service<
      * instead of holding them for review, even if the stop cuts shutdown short.
      */
     readonly markRestart: Effect.Effect<void>;
-    /** Whether the server stopped under a lease, until a startup recovers from it. */
-    readonly restartMarked: Effect.Effect<boolean>;
+    /**
+     * Whether the server stopped under a lease, until a startup recovers from it: `forced` when a
+     * release that waited past its time restarted it although it was busy.
+     */
+    readonly restartMarked: Effect.Effect<"idle" | "forced" | undefined>;
     /** After startup recovery committed the turns the lease held. */
     readonly clearRestart: Effect.Effect<void>;
   }
@@ -126,18 +133,20 @@ const make = Effect.gen(function* () {
   const state = yield* Ref.make<State>({ lease: null, epoch: 0, admitted: new Map() });
   const tools = yield* Ref.make<ReadonlySet<string>>(new Set());
 
-  const held = Effect.zipWith(
-    Clock.currentTimeMillis,
-    Ref.get(state),
-    (now, current) => current.lease !== null && now < current.lease.expiresAt,
+  const liveLease = Effect.zipWith(Clock.currentTimeMillis, Ref.get(state), (now, current) =>
+    current.lease !== null && now < current.lease.expiresAt ? current.lease : null,
   );
+  const held = Effect.map(liveLease, (lease) => lease !== null);
 
   const release = (leaseId: string) =>
     Ref.update(state, (current) =>
       current.lease?.id === leaseId ? { ...current, lease: null } : current,
     );
 
-  const grant = Effect.fn("ReleaseLease.grant")(function* (leaseId: string | undefined) {
+  const grant = Effect.fn("ReleaseLease.grant")(function* (
+    leaseId: string | undefined,
+    forced = false,
+  ) {
     const newId = yield* random.uuidV4();
     return yield* Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
@@ -149,14 +158,14 @@ const make = Effect.gen(function* () {
             current.lease.id === leaseId &&
             now < current.lease.expiresAt
           ) {
-            const lease = { id: leaseId, expiresAt: now + RELEASE_LEASE_TTL_MS };
+            const lease = { id: leaseId, expiresAt: now + RELEASE_LEASE_TTL_MS, forced };
             return [
               { lease, drained: undefined },
               { ...current, lease },
             ];
           }
           // A new lease doesn't expire while it waits, so its time runs from the grant.
-          const lease = { id: newId, expiresAt: Number.POSITIVE_INFINITY };
+          const lease = { id: newId, expiresAt: Number.POSITIVE_INFINITY, forced };
           const drained = [...current.admitted.values()].map((admitted) => admitted.drained);
           return [
             { lease, drained },
@@ -175,7 +184,9 @@ const make = Effect.gen(function* () {
           );
           const expiresAt = (yield* Clock.currentTimeMillis) + RELEASE_LEASE_TTL_MS;
           yield* Ref.update(state, (current) =>
-            current.lease?.id === newId ? { ...current, lease: { id: newId, expiresAt } } : current,
+            current.lease?.id === newId
+              ? { ...current, lease: { ...current.lease, expiresAt } }
+              : current,
           );
           return { leaseId: newId, expiresAt };
         }).pipe(Effect.onError(() => release(newId)));
@@ -238,15 +249,19 @@ const make = Effect.gen(function* () {
   });
 
   const markRestart = Effect.gen(function* () {
-    if (!(yield* held)) return;
+    const lease = yield* liveLease;
+    if (lease === null) return;
     yield* fs
-      .writeFileString(markerPath, "")
+      .writeFileString(markerPath, lease.forced ? "forced" : "")
       .pipe(
         Effect.catch((cause) => Effect.logWarning("Could not record the lease restart", cause)),
       );
   });
 
-  const restartMarked = fs.exists(markerPath).pipe(Effect.orElseSucceed(() => false));
+  const restartMarked = fs.readFileString(markerPath).pipe(
+    Effect.map((marker) => (marker.trim() === "forced" ? ("forced" as const) : ("idle" as const))),
+    Effect.orElseSucceed(() => undefined),
+  );
 
   const clearRestart = fs
     .remove(markerPath, { force: true })
