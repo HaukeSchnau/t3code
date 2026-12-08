@@ -336,9 +336,8 @@ export const stopThreadWorld = Effect.fn("ThreadWorlds.stop")(function* (root: s
     operation: "ThreadWorlds.stop",
     command: launcher,
     args: ["world-stop", root],
-    // agent-exec bounds each systemctl stop itself, so this only ends one that hangs: cutting a
-    // stop short would leave it running behind the turns recovery resumes.
-    timeout: "1 hour",
+    // Recovery caps the whole step; agent-exec bounds each systemctl stop itself.
+    timeout: "10 minutes",
   });
   const stopped = yield* decodeWorldStop(output).pipe(
     Effect.mapError((cause) =>

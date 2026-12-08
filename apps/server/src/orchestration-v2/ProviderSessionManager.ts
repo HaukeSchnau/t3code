@@ -3807,12 +3807,14 @@ export const layerWithOptions = (
           Ref.get(sessions).pipe(
             Effect.map((current) => current.has(sessionKey(providerSessionId))),
           ),
+        // The lock first: `open` publishes the session before it lets go of the lock, so an open
+        // that ends between the two reads shows in one of them.
         isLiveOrOpening: (providerSessionId) =>
           Effect.zipWith(
-            Ref.get(sessions),
             sessionOpen.activeKeys,
-            (current, locked) =>
-              current.has(sessionKey(providerSessionId)) || locked.includes(providerSessionId),
+            Ref.get(sessions),
+            (locked, current) =>
+              locked.includes(providerSessionId) || current.has(sessionKey(providerSessionId)),
           ),
         get: Effect.fn("ProviderSessionManager.get")(
           function* (providerSessionId) {

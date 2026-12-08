@@ -1194,6 +1194,14 @@ export const make = Effect.gen(function* () {
       ),
     );
   }).pipe(
+    // /healthz waits for startup, and a deploy rolls back after 30 minutes without it. A stop the
+    // cap cuts short goes on in systemd, which takes a project lock held that long.
+    Effect.timeoutOption("10 minutes"),
+    Effect.flatMap((done) =>
+      Option.isSome(done)
+        ? Effect.void
+        : Effect.logWarning("Stopping thread worlds for worldfs's release ran out of time"),
+    ),
     Effect.catchCause((cause) =>
       Effect.logWarning("Could not move worldfs to its release", { cause }),
     ),

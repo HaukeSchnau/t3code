@@ -55,10 +55,12 @@ control socket and the rules. In short:
   daemon. T3 stops worlds only on a `checked` answer: a daemon from before forced upgrades answers
   with its last poll's state, and one from before vouching refuses `upgrade`; T3 then stops nothing
   and recovery goes on. A check a slow catalog poll holds past 10 seconds answers `checked: false`,
-  and T3 asks up to three more times. Recovery waits for every stop it started, since a stop cut
-  short goes on in systemd and would end the agent of a turn resumed in that world. agent-exec
-  waits for the project controller's retirement, which stops each instance within its own limit,
-  and bounds each `systemctl stop` itself; systemd kills what ignores the stop.
+  and T3 asks up to three more times. Recovery waits for the stops it started for up to 10
+  minutes. A stop cut short goes on in systemd and could end the agent of a turn resumed in that
+  world, but `/healthz` waits for startup and a deploy rolls back after 30 minutes without it.
+  agent-exec waits for the project controller's retirement, which stops each instance within its
+  own limit, and bounds each `systemctl stop` itself; systemd kills what ignores the stop. Only a
+  project instance lock held for minutes, as a bundle refresh can, runs past the cap.
   A vouch counts only for the upgrade attempt it asks for, and only for threads launched before T3
   began to check (`since`). One with `stopped` says T3 stopped those worlds itself, so a launch in
   the minute before no longer holds them.
