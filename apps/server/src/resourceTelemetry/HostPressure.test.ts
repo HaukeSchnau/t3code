@@ -12,6 +12,7 @@ import {
   parseMemoryPressure,
   parseSwap,
   readAgentSlice,
+  readThreadSlices,
 } from "./HostPressure.ts";
 
 describe("parseMemoryPressure", () => {
@@ -67,6 +68,25 @@ describe("readAgentSlice", () => {
     return root;
   };
 
+  it.effect("reads how long the agents wait for CPU, which CI in other slices barely adds to", () =>
+    Effect.gen(function* () {
+      // srv-2 on 4 Dec: load 28.7 on 12 CPUs from Calder CI, while agents waited 2.5% of the time.
+      const root = withSlice(
+        {
+          "memory.current": "1073741824\n",
+          "cpu.pressure":
+            "some avg10=2.43 avg60=2.57 avg300=6.94 total=47483396632\n" +
+            "full avg10=0.00 avg60=0.00 avg300=0.00 total=0\n",
+        },
+        [],
+      );
+      expect((yield* readAgentSlice(root))?.cpuPressure).toEqual({
+        someAvg10: 2.43,
+        someAvg60: 2.57,
+      });
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("counts agent scopes in the slice and its per-server slices", () =>
     Effect.gen(function* () {
       const root = withSlice({ "memory.current": "12530712576\n", "memory.max": "29280190464\n" }, [
@@ -84,6 +104,21 @@ describe("readAgentSlice", () => {
         memoryCurrentBytes: 12530712576,
         memoryMaxBytes: 29280190464,
       });
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("reads what each thread's own slice holds and held, and nothing else", () =>
+    Effect.gen(function* () {
+      const thread = `app-t3code-agents-t${"a".repeat(20)}.slice`;
+      const server = "app-t3code-agents-7726cddc2d66.slice";
+      const root = withSlice({ "memory.current": "1000\n" }, [thread, server]);
+      for (const slice of [thread, server]) {
+        NodeFS.writeFileSync(NodePath.join(root, slice, "memory.current"), "300\n");
+        NodeFS.writeFileSync(NodePath.join(root, slice, "memory.peak"), "700\n");
+      }
+      expect(yield* readThreadSlices(root)).toEqual([
+        { key: "a".repeat(20), currentBytes: 300, peakBytes: 700 },
+      ]);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 

@@ -1,4 +1,5 @@
 {
+  "7f4e622aef03b79c": "Czeka na miejsce",
   "58340a699c9ec941": "Czat boczny",
   "ee478f4526b4ca8f": "Wątek",
   "e059497cb4d3306a": ["Wątek na ", ["machine"]],
@@ -7425,7 +7426,6 @@
   "a9d175e987c826db": "Powiąż pull request z wątkiem",
   "521642b9445bb6f1": "Pokaż powiązane elementy",
   "ee6c5844f9bfa854": "Udostępnij gościowi",
-  "73b1134b02efda15": "Kontynuuj na innym komputerze…",
   "2d3d7b18b952105e": "Uruchom ponownie sesję agenta",
   "9f8126ae246984b2": "Sesja agenta zostanie uruchomiona ponownie",
   "d9bbb9ad8b910a4f": "Twoja następna wiadomość zrestartuje agenta. Ta rozmowa zostanie zachowana.",
@@ -8300,11 +8300,9 @@
   ],
   "d71a78d5a0b8045d": "Uzyskaj pomoc",
   "dadebb4fb40f773e": "New workspace per model",
-  "89630be374e83956": "New isolated workspace",
   "9cdc47e548dd330a": "New workspace",
   "40c306c1398a9180": "Project checkout",
   "fc5df5f11968a0be": "A separate copy for this task",
-  "225ac40ed3e97524": "A clean room that can't see your other projects",
   "e471c0a03702d856": "Find workspace",
   "cc5557e9f4a19d79": "Find workspace…",
   "d95855c349d15cb6": [
@@ -8320,14 +8318,8 @@
   "fcec2af28d2309e2": [["count"], " działa"],
   "4572f8fb44c43b58": "Settled",
   "9a02b1344d787c30": "No matching workspaces.",
-  "ad1c06ccec5b4e11": "Agent setup",
-  "9a639936fca82c0a": "Familiar",
-  "10638681d8e6953b": "Minimal",
-  "3be012641bca0f0c": "Keeps your global instructions and skills",
-  "493ba6b8e1c2811c": "Starts with the project's own instructions and tools",
   "989b8b9d5ad1462c": "Loading settled workspaces…",
   "dbb729c061777ecf": "Show settled",
-  "53be2f7e81295a00": "Clean room setup",
   "b9e49ec03efc8383": "Brak aktywnego wątku",
   "fc7b51a6f2a86236": "Wybierz wątek do kontynuacji",
   "7543807a82fa9ccd": "Wybierz istniejący wątek lub utwórz nowy, aby zacząć.",
@@ -9660,6 +9652,7 @@
   "3c857a9759c68dc6": "Ponowne generowanie…",
   "a63790d180d14271": "Wygeneruj ponownie tytuł",
   "9d28d58651b90271": "Oznacz jako nieprzeczytane",
+  "73b1134b02efda15": "Kontynuuj na innym komputerze…",
   "c3f232dde5df8094": "Pokaż wszystkie projekty",
   "67e4f470a455ad23": ["Filtruj według ", ["project"]],
   "be9c6f9e4e9bd781": "Przekształć w projekt",
@@ -11625,8 +11618,10 @@
   "8dc01c69f37e07bb": "Przywróć gałąź",
   "b2ca78e944d7f42b": "Nie udało się zaktualizować automatyzacji",
   "31e1de387cb2bfdf": "Nie udało się uruchomić automatyzacji",
-  "78807d2cfb173b59": "Automatyzacje",
+  "aa667d176a876e3e": "Co budzi ten wątek",
   "3077560fdab78024": "Zarządzaj zaplanowanymi zadaniami",
+  "4ed29971f15b9b69": "Budzi agenta przy aktualizacji lub w terminie",
+  "c5b275a11e22c8d0": "Budzi agenta, gdy się zakończy",
   "381a989d1c911bf6": ["Edytuj ", ["title"]],
   "c45431083208136c": ["Uruchom ", ["title"], " teraz"],
   "f5c63577e3b049cb": ["Wstrzymaj ", ["title"]],
@@ -11640,8 +11635,17 @@
   ],
   "768f1e16f55ea307": "wstrzymane",
   "ac242b57dbfa5259": "Zarządzaj zaplanowanymi zadaniami",
+  "a90dfbab875b15ae": "Sprawdzenie przez T3",
+  "6ac8469f644343c4": [
+    "Jeśli wątek pozostanie cichy, ",
+    {
+      "t": "ScheduledRelativeLabel",
+      "i": 1
+    }
+  ],
   "d93c0db04f4c8e46": "Edytuj automatyzację",
   "3fe420ed9b5bdb75": "Uruchom teraz",
+  "c87cedfabf238748": "Nic nie obudzi tego wątku. Pozostanie bezczynny, dopóki w nim nie napiszesz.",
   "8fb82cd39825c13e": [
     "Nie udało się wczytać automatyzacji: ",
     {

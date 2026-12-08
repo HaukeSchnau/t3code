@@ -87,9 +87,10 @@ processes, dev servers and open terminals stop, and `node_modules` and build out
 so the agent reinstalls before it builds. Its next turn starts with a note that lists what stopped.
 A thread can't move while a turn, a workflow or background work runs. The thread's header shows
 each step, messages you send meanwhile go along, and an open thread follows the move to its new
-host. A host with no room may also move a thread itself when its next turn starts, and the header
-says why. A thread outside a world uses the same menu entry, but it continues there as a new thread
-with its conversation and git work.
+host. A host that stays full may also move a thread that has been quiet for an hour to a host with
+room, and the thread says why. It leaves a thread alone while its terminal runs a program or
+another thread, such as a side chat, works in the same world. A thread outside a world uses the same menu entry, but it
+continues there as a new thread with its conversation and git work.
 
 ## When a thread is done
 

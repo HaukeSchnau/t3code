@@ -20,9 +20,7 @@ otherwise its threads work in the folder. On mobile, tap the workspace control t
 There, to continue where other threads already work, pick their workspace from the list. Settled
 and archived threads keep their workspaces; search or **Show settled** finds them. Settling never
 deletes files. When you delete a workspace's last thread, T3 Code asks whether to delete the
-workspace too, and refuses while an active or running thread still uses it. On hosts with
-separate environments, **New isolated workspace** creates a clean room instead; see
-[Separate project environments](./separate-projects.md).
+workspace too, and refuses while an active or running thread still uses it.
 
 ### Start without a project
 
@@ -65,9 +63,9 @@ Notifications follow the same idea. You hear about a thread when it starts needi
 a guest's message, and when a run fails. A finished turn notifies you only when you started it with a message of your own, and
 right away. If it turns out to end on a question, the question takes the finished notification's
 place without a second sound. Turns that a wake, a watcher, another agent or a scheduled task
-started end quietly, unless they end on a question. They leave the thread where it was in the list,
-and a settled thread stays settled; a question or a failure brings it back, unless you settled it
-after the failure. A snoozed thread notifies you only of what wakes it.
+started end quietly, unless they end on a question. They leave the thread where it was in the list.
+If you settled the thread, any of them brings it back without a sound, so you see what happened
+next. A snoozed thread notifies you only of what wakes it.
 
 An hour after an agent started waiting on you, you get one reminder, and at 7 pm in the server's
 time zone one notification says how many threads still need you. Each browser shows each

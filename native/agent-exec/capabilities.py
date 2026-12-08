@@ -17,6 +17,27 @@ import threading
 import tty
 from pathlib import Path
 
+# The OOM score a host command runs at: the host's unit for the bridge names it, such as the score the
+# host gives its agents' commands, else T3's agents' own (AGENT_OOM_SCORE_ADJ in
+# packages/shared/src/AgentScope.ts). The bridge itself stays below it, since every command of the
+# thread needs it, and the commands it runs would otherwise keep the bridge's lower score and outlive
+# the agents' own when the host runs out of memory. A bridge keeps the environment it started with.
+COMMAND_OOM_SCORE = "AGENT_EXEC_COMMAND_OOM_SCORE_ADJ"
+DEFAULT_COMMAND_OOM_SCORE = "300"
+
+
+def launched(command, interactive=False):
+    """The argv that runs `command` at the host's command OOM score, on its own terminal when interactive."""
+    try:
+        score = int(os.environ.get(COMMAND_OOM_SCORE) or DEFAULT_COMMAND_OOM_SCORE)
+    except ValueError:
+        score = int(DEFAULT_COMMAND_OOM_SCORE)
+    if not -1000 <= score <= 1000:
+        score = int(DEFAULT_COMMAND_OOM_SCORE)
+    # -E: the wrapper needs only the standard library, so a caller's PYTHONHOME cannot stop it.
+    return [sys.executable, "-E", __file__, "exec", "tty" if interactive else "-", str(score), *command]
+
+
 COMMANDS = (
     "project",
     "chat-export",
@@ -311,7 +332,7 @@ def serve_call(connection, runtime, record, state, share):
             fcntl.ioctl(slave, termios.TIOCSWINSZ, bytes(request["winsize"]))
             try:
                 process = subprocess.Popen(
-                    [sys.executable, __file__, "tty-exec", *command],
+                    launched(command, interactive=True),
                     stdin=slave,
                     stdout=slave,
                     stderr=slave,
@@ -323,7 +344,7 @@ def serve_call(connection, runtime, record, state, share):
                 os.close(slave)
         else:
             process = subprocess.Popen(
-                command,
+                launched(command),
                 stdin=fds[0],
                 stdout=fds[1],
                 stderr=fds[2],
@@ -466,6 +487,17 @@ def call(command, argv):
                 signal.signal(signum, handler)
 
 
-if __name__ == "__main__" and sys.argv[1:2] == ["tty-exec"]:
-    fcntl.ioctl(0, termios.TIOCSCTTY, 0)
-    os.execvpe(sys.argv[2], sys.argv[2:], os.environ)
+if __name__ == "__main__" and sys.argv[1:2] == ["exec"]:
+    terminal, score, *argv = sys.argv[2:]
+    if terminal == "tty":
+        fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+    if score:
+        try:
+            Path("/proc/self/oom_score_adj").write_text(score)
+        except OSError:
+            pass
+    # Python starts with these ignored and exec keeps that; subprocess restores them for its commands.
+    for name in ("SIGPIPE", "SIGXFZ", "SIGXFSZ"):
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), signal.SIG_DFL)
+    os.execvpe(argv[0], argv, os.environ)

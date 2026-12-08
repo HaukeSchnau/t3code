@@ -3,7 +3,10 @@
  * linked peers, and the threads placed here that wait for room before they start.
  */
 import {
+  type ChatFileAttachment,
+  type ChatImageAttachment,
   CommandId,
+  type OrchestrationMessageContext,
   OrchestrationV2CreationSource,
   PlacementError,
   type PlacementHydrateRequest,
@@ -45,7 +48,7 @@ import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SourceControlRepositoryService from "../sourceControl/SourceControlRepositoryService.ts";
 import * as ReleaseLease from "../status/ReleaseLease.ts";
-import { worldProjectRoot } from "../world/threadWorldPaths.ts";
+import { worldProjectRoot, worldThreadKey } from "../world/threadWorldPaths.ts";
 import { decodeWorldCatalog, worldsCacheRoot } from "../world/worldCatalog.ts";
 import { isolatedWorkspacesAvailable } from "../workspace/IsolatedWorkspaces.ts";
 import {
@@ -56,6 +59,8 @@ import {
   makeCloneOffers,
   OFFER_HOLD_MS,
 } from "./PlacementClones.ts";
+import { type FamilyThread, familyPeaks, projectPeak } from "./familyPeaks.ts";
+import { PlacementNoRoom } from "./PlacementNoRoom.ts";
 
 /** How often a waiting thread checks for room. */
 const ROOM_CHECK_INTERVAL = "3 seconds";
@@ -70,10 +75,17 @@ const RELEASE_DRAIN_LIMIT_MS = 60 * 60 * 1000;
 const CLONE_TIMEOUT_MS = 15 * 60 * 1000;
 // Clones grow while threads work in them, and go quiet hours after their threads settle.
 const CLONE_SWEEP_INTERVAL = "1 hour";
+// Each thread's slice is sampled this often for its family's peak, which counts this long.
+const PEAK_SAMPLE_INTERVAL = "1 minute";
+const PEAK_HISTORY_MS = 14 * 24 * 60 * 60_000;
+// A thread whose slice still runs changed within this; a dev server can run on in it for days.
+const SLICE_OWNER_WINDOW_MS = 7 * 24 * 60 * 60_000;
 
 interface Waiter {
   readonly since: number;
   readonly release: Deferred.Deferred<void>;
+  /** The size its placement gave it (`ThreadPlacement.threadMemoryBytes`). */
+  readonly threadMemoryBytes: number | undefined;
 }
 
 /** `relative` inside `root`, or nothing when it would leave it or touch `.git`. */
@@ -95,21 +107,31 @@ export class LocalPlacement extends Context.Service<
     /** This environment's load, with the project that fits `match` when one is given. */
     readonly report: (match?: PlacementMatch) => Effect.Effect<PlacementReport>;
     /**
-     * A T3 release waits for this host to be idle: report it as updating, with no room, until
-     * `RELEASE_DRAIN_MS` passes without a call or `RELEASE_DRAIN_LIMIT_MS` after the first.
-     * Placement passes it over, and threads placed here wait. Running threads and explicit
-     * launches still run.
+     * A release waits for this host to go idle: report it as updating until `RELEASE_DRAIN_MS`
+     * passes without a call or `RELEASE_DRAIN_LIMIT_MS` after the first. `start: false` marks
+     * nothing (another host drains first). Returns once admitted launches have recorded their runs.
      */
-    readonly drain: Effect.Effect<void>;
+    readonly drain: (options?: { readonly start?: boolean }) => Effect.Effect<void>;
+    /** When this host's current release drain began, or undefined while it doesn't drain. */
+    readonly drainingSince: Effect.Effect<number | undefined>;
+    /** Ends this host's drain, so it takes placed threads while another host drains first. */
+    readonly endDrain: Effect.Effect<void>;
     /**
      * Checks a placed launch against this host's load as it is created here, so two deciders
-     * that saw the same last slot do not both start: the later one waits. Holds the slot until
-     * `release`, by which time the launch's run counts as in flight.
+     * that saw the same last slot do not both start. Holds the slot until `release`, by which
+     * time the launch's run counts as in flight. Without room, a launch whose decider can try its
+     * next machine (`bounce`) is refused; an older decider's waits here.
      */
-    readonly admit: (placement: ThreadPlacement) => Effect.Effect<{
-      readonly placement: ThreadPlacement;
-      readonly release: Effect.Effect<void>;
-    }>;
+    readonly admit: (
+      placement: ThreadPlacement,
+      options?: { readonly bounce?: boolean },
+    ) => Effect.Effect<
+      {
+        readonly placement: ThreadPlacement;
+        readonly release: Effect.Effect<void>;
+      },
+      PlacementNoRoom
+    >;
     /** Resolves when the thread may start: room freed up here, or someone said start anyway. */
     readonly awaitRoom: (threadId: ThreadId, since: number) => Effect.Effect<void>;
     /** Starts a waiting thread now, whatever the load. */
@@ -118,6 +140,11 @@ export class LocalPlacement extends Context.Service<
      * A project for a repository this host lacks: a clone that borrows objects
      * from the worlds mirror when one has the repository, with the sender's ignored files.
      */
+    /**
+     * What a thread of this project needs at its worst with its delegated tasks, from the project's
+     * recent threads here; undefined with too few of them.
+     */
+    readonly projectPeakBytes: (projectId: ProjectId) => Effect.Effect<number | undefined>;
     readonly hydrate: (
       input: PlacementHydrateRequest,
     ) => Effect.Effect<PlacementHydrateResult, PlacementError>;
@@ -149,38 +176,51 @@ const make = Effect.gen(function* () {
   // The release updater's lease admits nothing until the restart (patches/release-lease.md).
   const leaseHeld = Option.isSome(releaseLease) ? releaseLease.value.held : Effect.succeed(false);
   const offers = yield* makeCloneOffers;
+  const drainingSince = Effect.zipWith(
+    Clock.currentTimeMillis,
+    Ref.get(drained),
+    (now, { since, until }) =>
+      now < until && now - since < RELEASE_DRAIN_LIMIT_MS ? since : undefined,
+  );
   const updating = Effect.zipWith(
-    Effect.zipWith(
-      Clock.currentTimeMillis,
-      Ref.get(drained),
-      (now, { since, until }) => now < until && now - since < RELEASE_DRAIN_LIMIT_MS,
-    ),
+    drainingSince,
     leaseHeld,
-    (draining, leased) => draining || leased,
+    (since, leased) => since !== undefined || leased,
   );
 
   // Under the admission permit, so a waiter leaving the queue has recorded that before this
   // returns. Then it waits until admitted launches have recorded their runs, which the idle check
   // that follows reads. The deploy's task timeout bounds that wait; a check it cuts off defers.
-  const drain: LocalPlacement["Service"]["drain"] = Effect.gen(function* () {
-    const started = yield* admission.withPermits(1)(
-      Effect.gen(function* () {
-        const now = yield* Clock.currentTimeMillis;
-        const { since, until } = yield* Ref.get(drained);
-        const renewed = now < until;
-        yield* Ref.set(drained, { since: renewed ? since : now, until: now + RELEASE_DRAIN_MS });
-        return !renewed;
-      }),
-    );
-    if (started) {
-      yield* Effect.logInfo(
-        "A T3 release waits for this host; it takes no placed threads for up to an hour",
+  const drain: LocalPlacement["Service"]["drain"] = Effect.fn("LocalPlacement.drain")(
+    function* (options) {
+      const started = yield* admission.withPermits(1)(
+        Effect.gen(function* () {
+          const now = yield* Clock.currentTimeMillis;
+          const { since, until } = yield* Ref.get(drained);
+          const renewed = now < until;
+          if (options?.start === false) return false;
+          yield* Ref.set(drained, { since: renewed ? since : now, until: now + RELEASE_DRAIN_MS });
+          return !renewed;
+        }),
       );
-    }
-    yield* Ref.get(admitted).pipe(
-      Effect.repeat({ until: (count) => count === 0, schedule: Schedule.spaced("100 millis") }),
-    );
-  });
+      if (started) {
+        yield* Effect.logInfo(
+          "A T3 release waits for this host; it takes no placed threads for up to an hour",
+        );
+      }
+      yield* Ref.get(admitted).pipe(
+        Effect.repeat({ until: (count) => count === 0, schedule: Schedule.spaced("100 millis") }),
+      );
+    },
+  );
+
+  const endDrain: LocalPlacement["Service"]["endDrain"] = admission.withPermits(1)(
+    Effect.gen(function* () {
+      if ((yield* drainingSince) === undefined) return;
+      yield* Ref.set(drained, { since: 0, until: 0 });
+      yield* Effect.logInfo("Another host drains for its release first; this one takes threads");
+    }),
+  );
 
   const activeRuns = sql<{ readonly thread_id: ThreadId; readonly status: string }>`
     SELECT thread_id, status
@@ -240,6 +280,70 @@ const make = Effect.gen(function* () {
     }
   });
 
+  const projectPeakBytes: LocalPlacement["Service"]["projectPeakBytes"] = Effect.fn(
+    "LocalPlacement.projectPeakBytes",
+  )(function* (projectId) {
+    const since = DateTime.formatIso(
+      DateTime.makeUnsafe((yield* Clock.currentTimeMillis) - PEAK_HISTORY_MS),
+    );
+    const rows = yield* sql<{ readonly peak_bytes: number }>`
+      SELECT peak_bytes FROM placement_family_peaks
+      WHERE project_id = ${projectId} AND updated_at >= ${since}
+    `.pipe(Effect.orElseSucceed(() => []));
+    return projectPeak(rows.map((row) => row.peak_bytes));
+  });
+
+  /** Records what each family whose slices run here holds, keeping its highest. */
+  const recordFamilyPeaks = Effect.gen(function* () {
+    const nowMs = yield* Clock.currentTimeMillis;
+    const now = DateTime.formatIso(DateTime.makeUnsafe(nowMs));
+    // Before any sample, so an expired family's next sample starts it afresh instead of keeping
+    // its old peak.
+    yield* sql`
+      DELETE FROM placement_family_peaks
+      WHERE updated_at < ${DateTime.formatIso(DateTime.makeUnsafe(nowMs - PEAK_HISTORY_MS))}
+    `;
+    const slices = yield* hostResources.threadSlices;
+    if (slices.length === 0) return;
+    const owners = yield* sql<{
+      readonly thread_id: string;
+      readonly project_id: string;
+      readonly parent_thread_id: string | null;
+      readonly relationship: string | null;
+      readonly delegated_from: string | null;
+    }>`
+      SELECT thread_id, project_id,
+        json_extract(payload_json, '$.lineage.parentThreadId') AS parent_thread_id,
+        json_extract(payload_json, '$.lineage.relationshipToParent') AS relationship,
+        json_extract(payload_json, '$.delegatedFrom.threadId') AS delegated_from
+      FROM orchestration_v2_projection_threads
+      WHERE deleted_at IS NULL
+        AND updated_at >= ${DateTime.formatIso(DateTime.makeUnsafe(nowMs - SLICE_OWNER_WINDOW_MS))}
+    `;
+    // A task delegated from another host has no parent here; it belongs to the thread there.
+    const threads: ReadonlyArray<FamilyThread> = owners.map((row) => ({
+      threadId: row.thread_id,
+      projectId: row.project_id,
+      parentThreadId: row.delegated_from ?? row.parent_thread_id,
+      relationshipToParent: row.delegated_from === null ? row.relationship : "subagent",
+    }));
+    for (const family of familyPeaks(slices, threads, (threadId) =>
+      worldThreadKey(threadId as ThreadId).slice("t3-".length),
+    )) {
+      yield* sql`
+        INSERT INTO placement_family_peaks (family_thread_id, project_id, peak_bytes, updated_at)
+        VALUES (${family.familyThreadId}, ${family.projectId}, ${family.peakBytes}, ${now})
+        ON CONFLICT (family_thread_id) DO UPDATE SET
+          peak_bytes = MAX(peak_bytes, excluded.peak_bytes),
+          updated_at = excluded.updated_at
+      `;
+    }
+  }).pipe(
+    Effect.catchCause((cause) =>
+      Effect.logWarning("Placement could not record its threads' memory", cause),
+    ),
+  );
+
   const report: LocalPlacement["Service"]["report"] = Effect.fn("LocalPlacement.report")(
     function* (match) {
       const descriptor = yield* environment.getDescriptor;
@@ -252,10 +356,12 @@ const make = Effect.gen(function* () {
       const preparing = runs.filter(
         (run) => run.status === "preparing" && !queued.has(run.thread_id),
       ).length;
+      const since = yield* drainingSince;
       const projectId: ProjectId | null | undefined =
         match === undefined
           ? undefined
           : yield* projectFor(match).pipe(Effect.orElseSucceed(() => null));
+      const peak = projectId == null ? undefined : yield* projectPeakBytes(projectId);
       return {
         environmentId: descriptor.environmentId,
         label: descriptor.label,
@@ -278,9 +384,13 @@ const make = Effect.gen(function* () {
           provider.enabled && provider.installed ? [provider.instanceId] : [],
         ),
         updating: yield* updating,
+        ...(since === undefined
+          ? {}
+          : { drainingSince: DateTime.formatIso(DateTime.makeUnsafe(since)) }),
         // A world thread can move here from another host (patches/capsules.md).
         capsules: servesWorlds,
         ...(projectId === undefined ? {} : { projectId }),
+        ...(peak === undefined ? {} : { projectPeakBytes: peak }),
       } satisfies PlacementReport;
     },
   );
@@ -317,21 +427,20 @@ const make = Effect.gen(function* () {
     if (waiter !== undefined) yield* Deferred.succeed(waiter.release, undefined);
   }, Effect.uninterruptible);
 
-  const hasRoom = report().pipe(
-    Effect.map(
-      (load) =>
-        freeAgentSlots({
-          resources: load.resources,
-          runningAgents: load.runningAgents,
-          launchesInFlight: load.launchesInFlight,
-          agentLimit: load.agentLimit,
-          updating: load.updating,
-        }).slots >= 1,
-    ),
-    Effect.catchDefect((defect) =>
-      Effect.logWarning("Placement could not read this host's load", defect).pipe(Effect.as(false)),
-    ),
-  );
+  /** Why this host has no room for one more agent, or null when it has. */
+  /** Why this host has no room for a thread of that size (`ThreadPlacement`), or null. */
+  const noRoomFor = (threadMemoryBytes?: number) =>
+    report().pipe(
+      Effect.map((load) => {
+        const room = freeAgentSlots({ ...load, threadMemoryBytes });
+        return room.slots >= 1 ? null : (room.note ?? "has no room");
+      }),
+      Effect.catchDefect((defect) =>
+        Effect.logWarning("Placement could not read this host's load", defect).pipe(
+          Effect.as("could not read its load"),
+        ),
+      ),
+    );
 
   /** Starts the longest-waiting thread whenever there is room for one more agent. */
   const admitNext = Effect.gen(function* () {
@@ -341,7 +450,7 @@ const make = Effect.gen(function* () {
     if (first === undefined) return;
     yield* admission.withPermits(1)(
       Effect.gen(function* () {
-        if (yield* hasRoom) yield* release(first[0]);
+        if ((yield* noRoomFor(first[1].threadMemoryBytes)) === null) yield* release(first[0]);
       }),
     );
   });
@@ -362,7 +471,11 @@ const make = Effect.gen(function* () {
           const shell = yield* threads.getThreadShell(threadId).pipe(Effect.orDie);
           if (shell?.placement?.waitingSince == null) return false;
           yield* Ref.update(waiters, (current) =>
-            new Map(current).set(threadId, { since, release: deferred }),
+            new Map(current).set(threadId, {
+              since,
+              release: deferred,
+              threadMemoryBytes: shell.placement?.threadMemoryBytes,
+            }),
           );
           return true;
         }),
@@ -376,23 +489,30 @@ const make = Effect.gen(function* () {
     admission.withPermits(1)(release(threadId));
 
   const admit: LocalPlacement["Service"]["admit"] = Effect.fn("LocalPlacement.admit")(
-    function* (placement) {
+    function* (placement, options) {
       if (placement.waitingSince !== null) return { placement, release: Effect.void };
       return yield* admission.withPermits(1)(
         Effect.gen(function* () {
-          if (yield* hasRoom) {
+          const note = yield* noRoomFor(placement.threadMemoryBytes);
+          if (note === null) {
             yield* Ref.update(admitted, (count) => count + 1);
             return {
               placement,
               release: admission.withPermits(1)(Ref.update(admitted, (count) => count - 1)),
             };
           }
-          const now = DateTime.formatIso(yield* DateTime.now);
+          if (options?.bounce === true) {
+            return yield* new PlacementNoRoom({
+              environmentId: placement.environmentId,
+              label: placement.label,
+              note,
+            });
+          }
           return {
             placement: {
               ...placement,
-              reason: `${placement.label} filled up before the thread arrived`,
-              waitingSince: now,
+              reason: `${placement.label} ${note}`,
+              waitingSince: DateTime.formatIso(yield* DateTime.now),
             },
             release: Effect.void,
           };
@@ -813,7 +933,23 @@ const make = Effect.gen(function* () {
     }),
   );
 
-  return LocalPlacement.of({ report, drain, admit, awaitRoom, startNow, hydrate });
+  yield* forkParked(
+    Effect.sleep(PEAK_SAMPLE_INTERVAL).pipe(
+      Effect.andThen(recordFamilyPeaks.pipe(Effect.repeat(Schedule.spaced(PEAK_SAMPLE_INTERVAL)))),
+    ),
+  );
+
+  return LocalPlacement.of({
+    report,
+    projectPeakBytes,
+    drain,
+    drainingSince,
+    endDrain,
+    admit,
+    awaitRoom,
+    startNow,
+    hydrate,
+  });
 });
 
 export const layer = Layer.effect(LocalPlacement, make).pipe(Layer.provide(ProcessRunner.layer));
@@ -844,5 +980,15 @@ export type PlacementOrigin = typeof PlacementOrigin.Type;
  * tool argument can never claim one.
  */
 export const PlacementStamp = Context.Reference<
-  { readonly placement: ThreadPlacement; readonly origin?: PlacementOrigin } | undefined
+  | {
+      readonly placement: ThreadPlacement;
+      readonly origin?: PlacementOrigin;
+      /** The decider tries its next machine when this one has no room (`PlacementNoRoom`). */
+      readonly bounce?: boolean;
+      /** The first message's uploads the decider sent ahead, stored here as pending uploads. */
+      readonly attachments?: ReadonlyArray<ChatImageAttachment | ChatFileAttachment>;
+      /** The first message's context, whose image and file records name those uploads. */
+      readonly context?: OrchestrationMessageContext;
+    }
+  | undefined
 >("t3/placement/PlacementStamp", { defaultValue: () => undefined });

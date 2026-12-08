@@ -1,4 +1,5 @@
 {
+  "7f4e622aef03b79c": "等待空位",
   "58340a699c9ec941": "侧聊",
   "ee478f4526b4ca8f": "会话",
   "e059497cb4d3306a": [["machine"], " 上的会话"],
@@ -6082,7 +6083,6 @@
   "a9d175e987c826db": "为会话关联 PR",
   "521642b9445bb6f1": "显示已关联项",
   "ee6c5844f9bfa854": "与访客共享",
-  "73b1134b02efda15": "在另一台机器上继续…",
   "2d3d7b18b952105e": "重启智能体会话",
   "9f8126ae246984b2": "智能体会话将重启",
   "d9bbb9ad8b910a4f": "你的下一条消息将重启智能体，当前对话会保留。",
@@ -6917,11 +6917,9 @@
   ],
   "d71a78d5a0b8045d": "获取帮助",
   "dadebb4fb40f773e": "New workspace per model",
-  "89630be374e83956": "New isolated workspace",
   "9cdc47e548dd330a": "New workspace",
   "40c306c1398a9180": "Project checkout",
   "fc5df5f11968a0be": "A separate copy for this task",
-  "225ac40ed3e97524": "A clean room that can't see your other projects",
   "e471c0a03702d856": "Find workspace",
   "cc5557e9f4a19d79": "Find workspace…",
   "d95855c349d15cb6": [
@@ -6937,14 +6935,8 @@
   "fcec2af28d2309e2": [["count"], " 个运行中"],
   "4572f8fb44c43b58": "Settled",
   "9a02b1344d787c30": "No matching workspaces.",
-  "ad1c06ccec5b4e11": "Agent setup",
-  "9a639936fca82c0a": "Familiar",
-  "10638681d8e6953b": "Minimal",
-  "3be012641bca0f0c": "Keeps your global instructions and skills",
-  "493ba6b8e1c2811c": "Starts with the project's own instructions and tools",
   "989b8b9d5ad1462c": "Loading settled workspaces…",
   "dbb729c061777ecf": "Show settled",
-  "53be2f7e81295a00": "Clean room setup",
   "b9e49ec03efc8383": "没有打开的会话",
   "fc7b51a6f2a86236": "选择一个会话以继续",
   "7543807a82fa9ccd": "选择已有会话，或新建一个会话开始。",
@@ -8028,6 +8020,7 @@
   "3c857a9759c68dc6": "正在重新生成…",
   "a63790d180d14271": "重新生成标题",
   "9d28d58651b90271": "标为未读",
+  "73b1134b02efda15": "在另一台机器上继续…",
   "c3f232dde5df8094": "显示所有项目",
   "67e4f470a455ad23": ["按 ", ["project"], " 筛选"],
   "be9c6f9e4e9bd781": "转换为项目",
@@ -9819,8 +9812,10 @@
   "8dc01c69f37e07bb": "恢复分支",
   "b2ca78e944d7f42b": "无法更新自动化",
   "31e1de387cb2bfdf": "无法运行自动化",
-  "78807d2cfb173b59": "自动化",
+  "aa667d176a876e3e": "唤醒此线程的事项",
   "3077560fdab78024": "管理定时任务",
+  "4ed29971f15b9b69": "有更新或到期时唤醒智能体",
+  "c5b275a11e22c8d0": "完成时唤醒智能体",
   "381a989d1c911bf6": ["编辑 ", ["title"]],
   "c45431083208136c": ["立即运行 ", ["title"]],
   "f5c63577e3b049cb": ["暂停 ", ["title"]],
@@ -9834,8 +9829,17 @@
   ],
   "768f1e16f55ea307": "已暂停",
   "ac242b57dbfa5259": "管理定时任务",
+  "a90dfbab875b15ae": "T3 检查",
+  "6ac8469f644343c4": [
+    "若线程保持安静，",
+    {
+      "t": "ScheduledRelativeLabel",
+      "i": 1
+    }
+  ],
   "d93c0db04f4c8e46": "编辑自动化",
   "3fe420ed9b5bdb75": "立即运行",
+  "c87cedfabf238748": "没有任何事项会唤醒此线程。在你写入消息前它会保持空闲。",
   "8fb82cd39825c13e": [
     "无法加载自动化：",
     {

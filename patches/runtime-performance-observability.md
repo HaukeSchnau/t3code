@@ -45,8 +45,11 @@ largest process inside that session, the agent sees its tool killed and continue
 reports the kill from the scope's `memory.events`. When the agent process itself is the one killed
 and its scope is gone before T3 reads it, the turn fails without the OOM label. `T3CODE_AGENT_MEMORY_HIGH`,
 `T3CODE_AGENT_MEMORY_MAX` and `T3CODE_AGENT_SESSION_MEMORY_MAX` let a host that runs other work set
-its own budget; infra sets them for srv-2. Drop this once upstream caps sessions and keeps them
-running after a tool's OOM kill.
+its own budget. Fleet sets all three to `infinity` on its Linux hosts since 7 Dec: they admit new
+work by free memory and give classes protected floors instead of ceilings, so a session or its tools
+get no `MemoryMax` or `MemorySwapMax` there (`sessionCap`, `agentToolScopeScript`) and may swap like
+any other process. Drop this once upstream caps sessions and keeps them running after a tool's OOM
+kill.
 
 Each capped scope also gets `MemorySwapMax=0`, so the cap is everything the scope holds. The cap
 counts RAM only: on 4 Dec a Claude session's scope on dev-hauke held 7.1 GB under its 8 GiB cap

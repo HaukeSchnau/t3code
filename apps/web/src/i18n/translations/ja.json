@@ -1,4 +1,5 @@
 {
+  "7f4e622aef03b79c": "空き待ち",
   "58340a699c9ec941": "サイドチャット",
   "ee478f4526b4ca8f": "スレッド",
   "e059497cb4d3306a": [["machine"], " 上のスレッド"],
@@ -6361,7 +6362,6 @@
   "a9d175e987c826db": "プルリクエストをスレッドにリンク",
   "521642b9445bb6f1": "リンクされた項目を表示",
   "ee6c5844f9bfa854": "ゲストと共有",
-  "73b1134b02efda15": "別のマシンで続ける…",
   "2d3d7b18b952105e": "エージェントのセッションを再起動",
   "9f8126ae246984b2": "エージェントのセッションが再起動されます",
   "d9bbb9ad8b910a4f": "次のメッセージでエージェントが再起動します。この会話はそのまま残ります。",
@@ -7202,11 +7202,9 @@
   ],
   "d71a78d5a0b8045d": "ヘルプを表示",
   "dadebb4fb40f773e": "New workspace per model",
-  "89630be374e83956": "New isolated workspace",
   "9cdc47e548dd330a": "New workspace",
   "40c306c1398a9180": "Project checkout",
   "fc5df5f11968a0be": "A separate copy for this task",
-  "225ac40ed3e97524": "A clean room that can't see your other projects",
   "e471c0a03702d856": "Find workspace",
   "cc5557e9f4a19d79": "Find workspace…",
   "d95855c349d15cb6": [
@@ -7222,14 +7220,8 @@
   "fcec2af28d2309e2": [["count"], " 件実行中"],
   "4572f8fb44c43b58": "Settled",
   "9a02b1344d787c30": "No matching workspaces.",
-  "ad1c06ccec5b4e11": "Agent setup",
-  "9a639936fca82c0a": "Familiar",
-  "10638681d8e6953b": "Minimal",
-  "3be012641bca0f0c": "Keeps your global instructions and skills",
-  "493ba6b8e1c2811c": "Starts with the project's own instructions and tools",
   "989b8b9d5ad1462c": "Loading settled workspaces…",
   "dbb729c061777ecf": "Show settled",
-  "53be2f7e81295a00": "Clean room setup",
   "b9e49ec03efc8383": "アクティブなスレッドがありません",
   "fc7b51a6f2a86236": "続けるスレッドを選択",
   "7543807a82fa9ccd": "既存のスレッドを選択するか、新しいスレッドを作成して始めましょう。",
@@ -8311,6 +8303,7 @@
   "3c857a9759c68dc6": "再生成しています…",
   "a63790d180d14271": "タイトルを再生成",
   "9d28d58651b90271": "未読にする",
+  "73b1134b02efda15": "別のマシンで続ける…",
   "c3f232dde5df8094": "すべてのプロジェクトを表示",
   "67e4f470a455ad23": [["project"], " で絞り込み"],
   "be9c6f9e4e9bd781": "プロジェクトに変換",
@@ -10155,8 +10148,10 @@
   "8dc01c69f37e07bb": "ブランチを復元",
   "b2ca78e944d7f42b": "自動化を更新できませんでした",
   "31e1de387cb2bfdf": "自動化を実行できませんでした",
-  "78807d2cfb173b59": "自動化",
+  "aa667d176a876e3e": "このスレッドを起こすもの",
   "3077560fdab78024": "スケジュールタスクを管理",
+  "4ed29971f15b9b69": "更新があったとき、または期限にエージェントを起こします",
+  "c5b275a11e22c8d0": "終わるとエージェントを起こします",
   "381a989d1c911bf6": [["title"], " を編集"],
   "c45431083208136c": [["title"], " を今すぐ実行"],
   "f5c63577e3b049cb": [["title"], " を一時停止"],
@@ -10170,8 +10165,17 @@
   ],
   "768f1e16f55ea307": "一時停止中",
   "ac242b57dbfa5259": "スケジュールタスクを管理",
+  "a90dfbab875b15ae": "T3 の確認",
+  "6ac8469f644343c4": [
+    "スレッドが静かなままなら ",
+    {
+      "t": "ScheduledRelativeLabel",
+      "i": 1
+    }
+  ],
   "d93c0db04f4c8e46": "自動化を編集",
   "3fe420ed9b5bdb75": "今すぐ実行",
+  "c87cedfabf238748": "このスレッドを起こすものはありません。あなたが書き込むまで待機します。",
   "8fb82cd39825c13e": [
     "自動化を読み込めませんでした: ",
     {

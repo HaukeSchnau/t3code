@@ -1,4 +1,5 @@
 {
+  "7f4e622aef03b79c": "자리 대기 중",
   "58340a699c9ec941": "사이드 채팅",
   "ee478f4526b4ca8f": "스레드",
   "e059497cb4d3306a": [["machine"], "의 스레드"],
@@ -6251,7 +6252,6 @@
   "a9d175e987c826db": "스레드에 풀 리퀘스트 연결",
   "521642b9445bb6f1": "연결된 항목 표시",
   "ee6c5844f9bfa854": "게스트와 공유",
-  "73b1134b02efda15": "다른 머신에서 계속…",
   "2d3d7b18b952105e": "에이전트 세션 다시 시작",
   "9f8126ae246984b2": "에이전트 세션이 다시 시작됩니다",
   "d9bbb9ad8b910a4f": "다음 메시지를 보내면 에이전트가 다시 시작됩니다. 이 대화는 유지됩니다.",
@@ -7095,11 +7095,9 @@
   ],
   "d71a78d5a0b8045d": "도움말 보기",
   "dadebb4fb40f773e": "New workspace per model",
-  "89630be374e83956": "New isolated workspace",
   "9cdc47e548dd330a": "New workspace",
   "40c306c1398a9180": "Project checkout",
   "fc5df5f11968a0be": "A separate copy for this task",
-  "225ac40ed3e97524": "A clean room that can't see your other projects",
   "e471c0a03702d856": "Find workspace",
   "cc5557e9f4a19d79": "Find workspace…",
   "d95855c349d15cb6": [
@@ -7115,14 +7113,8 @@
   "fcec2af28d2309e2": [["count"], "개 실행 중"],
   "4572f8fb44c43b58": "Settled",
   "9a02b1344d787c30": "No matching workspaces.",
-  "ad1c06ccec5b4e11": "Agent setup",
-  "9a639936fca82c0a": "Familiar",
-  "10638681d8e6953b": "Minimal",
-  "3be012641bca0f0c": "Keeps your global instructions and skills",
-  "493ba6b8e1c2811c": "Starts with the project's own instructions and tools",
   "989b8b9d5ad1462c": "Loading settled workspaces…",
   "dbb729c061777ecf": "Show settled",
-  "53be2f7e81295a00": "Clean room setup",
   "b9e49ec03efc8383": "활성 스레드 없음",
   "fc7b51a6f2a86236": "계속할 스레드를 선택하세요",
   "7543807a82fa9ccd": "기존 스레드를 선택하거나 새 스레드를 만들어 시작하세요.",
@@ -8215,6 +8207,7 @@
   "3c857a9759c68dc6": "다시 생성하는 중…",
   "a63790d180d14271": "제목 다시 생성",
   "9d28d58651b90271": "읽지 않음으로 표시",
+  "73b1134b02efda15": "다른 머신에서 계속…",
   "c3f232dde5df8094": "모든 프로젝트 표시",
   "67e4f470a455ad23": [["project"], "(으)로 필터"],
   "be9c6f9e4e9bd781": "프로젝트로 전환",
@@ -10039,8 +10032,10 @@
   "8dc01c69f37e07bb": "브랜치 복원",
   "b2ca78e944d7f42b": "자동화를 업데이트할 수 없습니다",
   "31e1de387cb2bfdf": "자동화를 실행할 수 없습니다",
-  "78807d2cfb173b59": "자동화",
+  "aa667d176a876e3e": "이 스레드를 깨우는 것",
   "3077560fdab78024": "예약된 작업 관리",
+  "4ed29971f15b9b69": "업데이트가 있거나 기한이 되면 에이전트를 깨웁니다",
+  "c5b275a11e22c8d0": "끝나면 에이전트를 깨웁니다",
   "381a989d1c911bf6": [["title"], " 편집"],
   "c45431083208136c": ["지금 ", ["title"], " 실행"],
   "f5c63577e3b049cb": [["title"], " 일시 중지"],
@@ -10054,8 +10049,17 @@
   ],
   "768f1e16f55ea307": "일시 중지됨",
   "ac242b57dbfa5259": "예약된 작업 관리",
+  "a90dfbab875b15ae": "T3 확인",
+  "6ac8469f644343c4": [
+    "스레드가 계속 조용하면 ",
+    {
+      "t": "ScheduledRelativeLabel",
+      "i": 1
+    }
+  ],
   "d93c0db04f4c8e46": "자동화 편집",
   "3fe420ed9b5bdb75": "지금 실행",
+  "c87cedfabf238748": "이 스레드를 깨울 것이 없습니다. 직접 입력할 때까지 대기합니다.",
   "8fb82cd39825c13e": [
     "자동화를 불러올 수 없습니다: ",
     {

@@ -12,6 +12,9 @@ const AGENT_MEMORY_BYTES = 1.4 * GiB;
 // PSI memory `some` read 65 to 92 on srv-2 while agents were killed, under 2 on idle machines.
 // systemd-oomd kills at 60 by default, so stop placing work well before that.
 const MEMORY_PRESSURE_LIMIT = 20;
+// How often agents may wait for a CPU before a host takes no more: on 4 Dec agents on dev-hauke
+// waited 15 to 20% of the time at a load of 114 on 24 CPUs, and srv-2's 2.5% under CI's 28.7 on 12.
+const CPU_PRESSURE_LIMIT = 20;
 /** A report older than this, by the reader's clock, no longer describes the machine. */
 const PLACEMENT_REPORT_FRESH_MS = 15_000;
 
@@ -24,6 +27,32 @@ export interface AgentLoad {
   readonly agentLimit?: number | null;
   /** A T3 release waits for the host to go idle; it has no room until the release lands. */
   readonly updating?: boolean | undefined;
+  /**
+   * What the thread being placed needs at its worst with its delegated tasks, from its project's
+   * history. A host admits it by this when it is less than the host's own measure, never by more,
+   * and ranks hosts by how many such threads fit.
+   */
+  readonly threadMemoryBytes?: number | undefined;
+}
+
+/**
+ * Whether a message's context refers to this machine, such as its terminal or its preview. An
+ * image or file record only names an attachment, which goes along with a placed launch.
+ */
+export const refersToThisMachine = (records: ReadonlyArray<{ readonly kind: string }>) =>
+  records.some((record) => record.kind !== "image" && record.kind !== "file");
+
+/** Why the host is past its memory-pressure limit, where its running agents risk being killed. */
+function memoryPressureNote(resources: HostResourcesSnapshot): string | null {
+  const { memoryPressure, memoryPressureLevel } = resources;
+  const pressure = memoryPressure
+    ? Math.max(memoryPressure.someAvg10, memoryPressure.someAvg60)
+    : 0;
+  if (pressure >= MEMORY_PRESSURE_LIMIT) return `at ${Math.round(pressure)}% memory pressure`;
+  if (memoryPressureLevel !== undefined && memoryPressureLevel !== "normal") {
+    return `at ${memoryPressureLevel} memory pressure`;
+  }
+  return null;
 }
 
 /**
@@ -38,24 +67,31 @@ export function freeAgentSlots(load: AgentLoad): {
   note: string | null;
 } {
   const { resources } = load;
-  const { memoryPressure, memoryPressureLevel, agents } = resources;
+  const { memoryPressure, agents } = resources;
   const inFlight = load.launchesInFlight ?? 0;
   const none = (note: string) => ({ slots: 0, preference: 0, note });
   if (load.updating === true) return none("is updating");
-  const pressure = memoryPressure
+  const pressured = memoryPressureNote(resources);
+  if (pressured !== null) return none(pressured);
+  const memoryPressurePercent = memoryPressure
     ? Math.max(memoryPressure.someAvg10, memoryPressure.someAvg60)
     : 0;
-  if (pressure >= MEMORY_PRESSURE_LIMIT) {
-    return none(`at ${Math.round(pressure)}% memory pressure`);
+  // How often agents wait for a CPU, where the host reports it. CI in a batch slice raises the
+  // load average for as long as it runs, while agents beside it still get their CPU.
+  const agentCpuPressure = agents?.cpuPressure
+    ? Math.max(agents.cpuPressure.someAvg10, agents.cpuPressure.someAvg60)
+    : undefined;
+  if (agentCpuPressure !== undefined && agentCpuPressure >= CPU_PRESSURE_LIMIT) {
+    return none(`at ${Math.round(agentCpuPressure)}% CPU pressure`);
   }
-  if (memoryPressureLevel !== undefined && memoryPressureLevel !== "normal") {
-    return none(`at ${memoryPressureLevel} memory pressure`);
-  }
-  // The load average follows sustained work such as a nightly backup; one sample only a moment.
+  // Elsewhere the load average: it follows sustained work such as a nightly backup; one sample
+  // only a moment.
   const cpuBusy =
-    resources.loadAverage !== undefined && resources.cpuCount > 0
-      ? Math.min(1, resources.loadAverage / resources.cpuCount)
-      : resources.cpuUtilization;
+    agentCpuPressure !== undefined
+      ? 0
+      : resources.loadAverage !== undefined && resources.cpuCount > 0
+        ? Math.min(1, resources.loadAverage / resources.cpuCount)
+        : resources.cpuUtilization;
   if (cpuBusy === null || resources.cpuCount <= 0) return none("reports no CPU load");
   if (cpuBusy >= 0.95) return none(`at ${Math.round(cpuBusy * 100)}% CPU`);
   const running = load.runningAgents ?? agents?.running ?? 0;
@@ -77,14 +113,37 @@ export function freeAgentSlots(load: AgentLoad): {
     // An agent's average now hides its peaks; a thread's slice remembers them.
     agentMemory = Math.max(agentMemory, agents.threadPeakBytes ?? 0);
   }
-  const memorySlots = Math.floor(memoryRoom / agentMemory) - inFlight;
-  if (memorySlots < 1) return none(`has ${(Math.max(0, memoryRoom) / GiB).toFixed(1)} GiB free`);
+  // A project whose threads need less than the host's heaviest is sized by its own: on 6 Dec tower
+  // showed 3.9 GiB free and no slot. One that needs more still gets in where the host's own
+  // measure admits it, and ranks by its own size below.
+  const threadMemory =
+    load.threadMemoryBytes === undefined
+      ? agentMemory
+      : Math.max(AGENT_MEMORY_BYTES, load.threadMemoryBytes);
+  const admitMemory = Math.min(agentMemory, threadMemory);
+  // Launches on their way are sized by the host's own measure; their projects aren't known here.
+  const roomLeft = memoryRoom - inFlight * agentMemory;
+  const memorySlots = Math.floor(roomLeft / admitMemory);
+  if (memorySlots < 1) {
+    const free = (Math.max(0, memoryRoom) / GiB).toFixed(1);
+    return none(`has ${free} GiB free for agents, ${(admitMemory / GiB).toFixed(1)} per thread`);
+  }
   const cpuSlots = resources.cpuCount * (1 - cpuBusy) - inFlight;
   if (cpuSlots < 1) return none("has no idle cores");
   const limitSlots =
     load.agentLimit == null ? Number.POSITIVE_INFINITY : load.agentLimit - running - inFlight;
   const slots = Math.min(memorySlots, cpuSlots, limitSlots);
-  return { slots, preference: slots * (1 - pressure / MEMORY_PRESSURE_LIMIT), note: null };
+  const strain = Math.max(
+    memoryPressurePercent / MEMORY_PRESSURE_LIMIT,
+    (agentCpuPressure ?? 0) / CPU_PRESSURE_LIMIT,
+  );
+  // How many threads like this one fit. Above zero wherever one more fits, so it ranks admissible
+  // hosts without ruling one out.
+  const fits =
+    load.threadMemoryBytes === undefined
+      ? slots
+      : Math.min(roomLeft / threadMemory, cpuSlots, limitSlots);
+  return { slots, preference: fits * (1 - strain), note: null };
 }
 
 export interface PlacementOption {
@@ -97,6 +156,11 @@ export interface PlacementOption {
   readonly sentLaunches: number;
   /** 1 warm, below 1 cold, or why the machine cannot take this thread at all. */
   readonly warmth: number | { readonly unavailable: string };
+  /**
+   * Why the machine refused this launch when it arrived: it has no room for it, though the thread
+   * may still wait there when no machine has room.
+   */
+  readonly refused?: string | undefined;
 }
 
 /** What agents hold against whichever limit leaves them less room, as the slots count it. */
@@ -131,6 +195,8 @@ export interface PlacementDecision {
 export function decidePlacement(
   options: ReadonlyArray<PlacementOption>,
   now: number,
+  /** What the thread needs with its delegated tasks, when its project's history says. */
+  threadMemoryBytes?: number,
 ): PlacementDecision | null {
   const scored = options.map((option) => {
     const { report } = option;
@@ -182,13 +248,17 @@ export function decidePlacement(
         queue: 0,
       };
     }
-    const { slots, preference, note } = freeAgentSlots({
-      resources: report.resources,
-      runningAgents: report.runningAgents,
-      launchesInFlight: report.launchesInFlight + report.waiting + option.sentLaunches,
-      agentLimit: report.agentLimit,
-      updating: report.updating,
-    });
+    const { slots, preference, note } =
+      option.refused === undefined
+        ? freeAgentSlots({
+            resources: report.resources,
+            runningAgents: report.runningAgents,
+            launchesInFlight: report.launchesInFlight + report.waiting + option.sentLaunches,
+            agentLimit: report.agentLimit,
+            updating: report.updating,
+            threadMemoryBytes,
+          })
+        : { slots: 0, preference: 0, note: option.refused };
     const score = weight * preference * option.warmth;
     return {
       ...base,

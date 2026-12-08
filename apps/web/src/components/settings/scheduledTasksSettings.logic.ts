@@ -151,7 +151,7 @@ export interface DraftState {
   readonly baseRef: string;
   readonly startFromOrigin: boolean;
   readonly existingWorktreePath: string;
-  /** The edited task's strategy and the project it belongs to; isolation fits only that project. */
+  /** The edited task's strategy and the project it belongs to, the only project it fits. */
   readonly savedWorkspace: {
     readonly projectId: string;
     readonly strategy: ScheduledTask["workspaceStrategy"];

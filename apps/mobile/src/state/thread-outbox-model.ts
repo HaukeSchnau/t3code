@@ -24,8 +24,6 @@ import {
   type ProviderInteractionMode as ProviderInteractionModeType,
   type RuntimeMode as RuntimeModeType,
   type ServerProvider,
-  WorkspaceProfile,
-  type WorkspaceProfile as WorkspaceProfileType,
   type ServerProviderModel,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
@@ -50,12 +48,8 @@ const QueuedThreadCreationSchema = Schema.Struct({
   startFromOrigin: Schema.optional(Schema.Boolean),
   pullRequestReference: Schema.optional(Schema.String),
   // A new server-managed workspace (patches/workspaces.md).
-  managedWorkspace: Schema.optional(
-    Schema.Struct({
-      isolated: Schema.optional(Schema.Boolean),
-      profile: Schema.optional(WorkspaceProfile),
-    }),
-  ),
+  // Messages queued by older builds may carry `isolated` and `profile`; launches ignore them.
+  managedWorkspace: Schema.optional(Schema.Struct({})),
   repositories: Schema.optional(Schema.Array(Schema.String)),
   startsFromRepositoryDefaults: Schema.optional(Schema.Boolean),
   placement: Schema.optional(Schema.Literal("auto")),
@@ -93,10 +87,7 @@ export interface QueuedThreadCreation {
   readonly worktreePath: string | null;
   readonly startFromOrigin?: boolean;
   readonly pullRequestReference?: string;
-  readonly managedWorkspace?: {
-    readonly isolated?: boolean;
-    readonly profile?: WorkspaceProfileType;
-  };
+  readonly managedWorkspace?: {};
   /** Tracked repositories the new worktree takes, by path; absent leaves the choice to the server. */
   readonly repositories?: ReadonlyArray<string>;
   /** The project folder is no Git repository, so a new worktree needs no base branch. */

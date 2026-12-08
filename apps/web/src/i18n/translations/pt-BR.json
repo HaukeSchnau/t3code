@@ -1,4 +1,5 @@
 {
+  "7f4e622aef03b79c": "Aguardando espaço",
   "58340a699c9ec941": "Chat paralelo",
   "ee478f4526b4ca8f": "Thread",
   "e059497cb4d3306a": ["Thread em ", ["machine"]],
@@ -6709,7 +6710,6 @@
   "a9d175e987c826db": "Vincular pull request à thread",
   "521642b9445bb6f1": "Mostrar itens vinculados",
   "ee6c5844f9bfa854": "Compartilhar com convidado",
-  "73b1134b02efda15": "Continuar em outra máquina…",
   "2d3d7b18b952105e": "Reiniciar a sessão do agente",
   "9f8126ae246984b2": "A sessão do agente será reiniciada",
   "d9bbb9ad8b910a4f": "Sua próxima mensagem reinicia o agente. Esta conversa é mantida.",
@@ -7555,11 +7555,9 @@
   ],
   "d71a78d5a0b8045d": "Obter ajuda",
   "dadebb4fb40f773e": "New workspace per model",
-  "89630be374e83956": "New isolated workspace",
   "9cdc47e548dd330a": "New workspace",
   "40c306c1398a9180": "Project checkout",
   "fc5df5f11968a0be": "A separate copy for this task",
-  "225ac40ed3e97524": "A clean room that can't see your other projects",
   "e471c0a03702d856": "Find workspace",
   "cc5557e9f4a19d79": "Find workspace…",
   "d95855c349d15cb6": [
@@ -7575,14 +7573,8 @@
   "fcec2af28d2309e2": [["count"], " em execução"],
   "4572f8fb44c43b58": "Settled",
   "9a02b1344d787c30": "No matching workspaces.",
-  "ad1c06ccec5b4e11": "Agent setup",
-  "9a639936fca82c0a": "Familiar",
-  "10638681d8e6953b": "Minimal",
-  "3be012641bca0f0c": "Keeps your global instructions and skills",
-  "493ba6b8e1c2811c": "Starts with the project's own instructions and tools",
   "989b8b9d5ad1462c": "Loading settled workspaces…",
   "dbb729c061777ecf": "Show settled",
-  "53be2f7e81295a00": "Clean room setup",
   "b9e49ec03efc8383": "Nenhuma thread ativa",
   "fc7b51a6f2a86236": "Escolha uma thread para continuar",
   "7543807a82fa9ccd": "Selecione uma thread existente ou crie uma nova para começar.",
@@ -8799,6 +8791,7 @@
   "3c857a9759c68dc6": "Gerando novamente…",
   "a63790d180d14271": "Gerar título novamente",
   "9d28d58651b90271": "Marcar como não lida",
+  "73b1134b02efda15": "Continuar em outra máquina…",
   "c3f232dde5df8094": "Mostrar todos os projetos",
   "67e4f470a455ad23": ["Filtrar por ", ["project"]],
   "be9c6f9e4e9bd781": "Transformar em projeto",
@@ -10687,8 +10680,10 @@
   "8dc01c69f37e07bb": "Restaurar branch",
   "b2ca78e944d7f42b": "Não foi possível atualizar a automação",
   "31e1de387cb2bfdf": "Não foi possível executar a automação",
-  "78807d2cfb173b59": "Automações",
+  "aa667d176a876e3e": "O que desperta esta conversa",
   "3077560fdab78024": "Gerenciar tarefas agendadas",
+  "4ed29971f15b9b69": "Desperta o agente com uma novidade ou no prazo",
+  "c5b275a11e22c8d0": "Desperta o agente quando terminar",
   "381a989d1c911bf6": ["Editar ", ["title"]],
   "c45431083208136c": ["Executar ", ["title"], " agora"],
   "f5c63577e3b049cb": ["Pausar ", ["title"]],
@@ -10702,8 +10697,17 @@
   ],
   "768f1e16f55ea307": "pausada",
   "ac242b57dbfa5259": "Gerenciar tarefas agendadas",
+  "a90dfbab875b15ae": "Verificação do T3",
+  "6ac8469f644343c4": [
+    "Se a conversa continuar quieta, ",
+    {
+      "t": "ScheduledRelativeLabel",
+      "i": 1
+    }
+  ],
   "d93c0db04f4c8e46": "Editar automação",
   "3fe420ed9b5bdb75": "Executar agora",
+  "c87cedfabf238748": "Nada vai despertar esta conversa. Ela fica parada até você escrever nela.",
   "8fb82cd39825c13e": [
     "Não foi possível carregar as automações: ",
     {

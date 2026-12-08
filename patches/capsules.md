@@ -53,9 +53,19 @@ with a card the user accepts, while capsules let an agent move its own world thr
   mobile `CommandPalette.tsx`). Upstream's handoff refuses a thread whose directory lies in a world,
   so an agent's request card or a client without the split can't send one down the git path
   (`ThreadHandoff.ts`, `IN_A_WORLD`). Agents move world threads with `t3_thread_move` (after the
-  caller's turn, with an optional continuation that starts the next turn there), and placement moves
-  one at turn start when this host has no room and another has (`CapsuleHooks.ts`). A thread that
-  arrived or failed to move in the last ten minutes stays (`moveSettling`).
+  caller's turn, with an optional continuation that starts the next turn there).
+- **Background moves** (`layerRebalance` in `ThreadMoves.ts`, `rebalance.ts`): a host that has had
+  no room for one more agent at three checks ten minutes apart (a release drain doesn't count)
+  moves one idle world thread to the host placement picks among those that take moved threads over
+  a full-access link, then counts again. It takes the most recently active thread that went quiet
+  at least an hour ago and ran within a day, has finished a run (a message waits for a move only
+  behind one), is neither settled, archived, a delegated task nor a workflow step, has no queued run (a move resumes the queue, which would start runs the user held
+  with Stop), and hasn't moved in the last six hours (by its `capsule_moves` rows, which outlast the thread's
+  move record). It also skips a thread whose terminal still runs a program, or whose world another
+  thread shares, such as a side chat and its parent: the move stops both. A message that arrives
+  meanwhile goes along, as with any move. Until 7 Dec placement moved a thread at turn start
+  instead, holding the message that started the turn: of 34 moves from 4 to 6 Dec, 28 failed after
+  holding it 7 to 20 minutes, and one srv-2 thread tried nine times in 21 hours.
 - **Shelving** reuses the same export with the capsule kept under `~/.t3/capsules/shelved/<key>`;
   `ThreadWorlds.ensure` unpacks it before the next turn's provider starts. Shelving holds the
   workspace lease turn startup takes, and once the shelf is recorded it wins over whatever a failed
@@ -69,6 +79,17 @@ with a card the user accepts, while capsules let an agent move its own world thr
   upgrades itself only once none of its threads runs (`native/worldfs/upgrade.go`), so on a busy
   host the move is refused with the thread still running, and the abort's release has nothing to
   lift.
+- **Import fetches** take what a source's checkouts use and the target's blobless mirror lacks from
+  the forge. For a private repository worldfs sends the token the machine cache sync uses, when
+  infra names a readable token file, by absolute path, for an HTTPS origin's host in
+  `<cache>/<world>/forges.json` (fleet's
+  worlds-sync writes it; without one the fetch goes without a token, as before) (`native/worldfs/forgeauth.go`; on 5 Dec eleven
+  imports of schnau/fleet failed asking for a user name). It also keeps origin's URL as
+  configured, since a thread's `git config` writes into the mirror's shared config and one added
+  an ssh `insteadOf` there that the daemon has no key for. worldfs's own jj commands drop commit
+  signing (`jjNoSigning`), since an ssh signing config needs `ssh-keygen`, which its PATH lacks.
+  The HTTP server allows a request as long as a capsule upload may take (`server.ts`), past Node's
+  five-minute default that cut one off with a 408.
 - **Clients** follow a moved thread to its new host, leave moved threads out of lists, and show the
   move's state on the thread (`packages/client-runtime/src/state/threadMoves.ts`, web
   `ThreadMoveDialog.tsx` and `ThreadMoveChip.tsx`, mobile `ThreadMoveSheet.tsx` and

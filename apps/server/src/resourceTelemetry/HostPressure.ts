@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
+/** A PSI file's `some` line, as /proc/pressure/memory or a cgroup's cpu.pressure has it. */
 export function parseMemoryPressure(text: string): HostResourcesSnapshot["memoryPressure"] {
   const match = /^some avg10=(\d+(?:\.\d+)?) avg60=(\d+(?:\.\d+)?) /m.exec(text);
   if (!match) return undefined;
@@ -99,11 +100,46 @@ export const readAgentSlice = Effect.fn("HostPressure.readAgentSlice")(function*
   // builds or runs browser tests, which its slice's peak remembers along with its dev servers.
   const sortedPeaks = threadPeaks.toSorted((left, right) => left - right);
   const threadPeak = sortedPeaks[Math.ceil(sortedPeaks.length * 0.75) - 1];
+  const cpuPressure = parseMemoryPressure(yield* read("cpu.pressure"));
   return {
     running,
     memoryCurrentBytes: Number(current),
     ...(/^\d+$/.test(max) ? { memoryMaxBytes: Number(max) } : {}),
     ...(budget === undefined ? {} : { budget }),
     ...(threadPeak === undefined ? {} : { threadPeakBytes: threadPeak }),
+    ...(cpuPressure === undefined ? {} : { cpuPressure }),
   } satisfies HostResourcesSnapshot["agents"];
+});
+
+const THREAD_SLICE_KEY = /^app-t3code-agents-t([0-9a-f]{20})\.slice$/;
+
+/** One thread's own slice: what it holds now and the most it ever held. */
+export interface ThreadSliceMemory {
+  /** The 20 hex digits of the thread's world key (`worldThreadKey`). */
+  readonly key: string;
+  readonly currentBytes: number;
+  readonly peakBytes: number;
+}
+
+/** The memory of each thread's own slice in the agents slice's cgroup directory. */
+export const readThreadSlices = Effect.fn("HostPressure.readThreadSlices")(function* (
+  directory: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const read = (file: string) =>
+    fs.readFileString(path.join(directory, file)).pipe(
+      Effect.map((text) => text.trim()),
+      Effect.orElseSucceed(() => ""),
+    );
+  const slices: Array<ThreadSliceMemory> = [];
+  for (const entry of yield* fs.readDirectory(directory).pipe(Effect.orElseSucceed(() => []))) {
+    const key = THREAD_SLICE_KEY.exec(entry)?.[1];
+    if (key === undefined) continue;
+    const current = yield* read(path.join(entry, "memory.current"));
+    const peak = yield* read(path.join(entry, "memory.peak"));
+    if (!/^\d+$/.test(current) || !/^\d+$/.test(peak)) continue;
+    slices.push({ key, currentBytes: Number(current), peakBytes: Number(peak) });
+  }
+  return slices;
 });

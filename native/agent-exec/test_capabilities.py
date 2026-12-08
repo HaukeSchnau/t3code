@@ -18,7 +18,7 @@ import capabilities
 
 
 class TransportTests(unittest.TestCase):
-    def invoke(self, script, data=b"", signal_after_start=None, initial_signal=None):
+    def invoke(self, script, data=b"", signal_after_start=None, initial_signal=None, command=None):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
             with (
@@ -36,7 +36,7 @@ class TransportTests(unittest.TestCase):
                     capabilities,
                     "command_context",
                     return_value=(
-                        [sys.executable, "-c", script],
+                        command or [sys.executable, "-c", script],
                         base,
                         dict(os.environ),
                     ),
@@ -88,6 +88,35 @@ class TransportTests(unittest.TestCase):
         self.assertEqual(result, {"code": 23})
         self.assertEqual(out, bytes(range(256)) * 1024)
         self.assertEqual(err, b"error\x00")
+
+    def test_host_command_runs_at_the_hosts_command_oom_score(self):
+        own = int(Path("/proc/self/oom_score_adj").read_text())
+        # A score above the bridge's own, which an unprivileged process may always raise its score to.
+        score = str(min(1000, own + 200))
+        script = "import sys; sys.stdout.write(open('/proc/self/oom_score_adj').read())"
+        with patch.dict(os.environ, {capabilities.COMMAND_OOM_SCORE: score}):
+            result, out, _ = self.invoke(script)
+        self.assertEqual(result, {"code": 0})
+        self.assertEqual(out.decode().strip(), score)
+        # A bridge that started before its unit named a score, or got a malformed one, runs its
+        # commands at T3's agents' own.
+        default = str(min(1000, own + 100))
+        for unset in ("", "--5", "1001"):
+            with (
+                patch.dict(os.environ, {capabilities.COMMAND_OOM_SCORE: unset}),
+                patch.object(capabilities, "DEFAULT_COMMAND_OOM_SCORE", default),
+            ):
+                result, out, _ = self.invoke(script)
+            self.assertEqual(result, {"code": 0})
+            self.assertEqual(out.decode().strip(), default)
+        self.assertEqual(capabilities.DEFAULT_COMMAND_OOM_SCORE, "300")
+
+    def test_host_command_gets_default_sigpipe(self):
+        # A Python process ignores SIGPIPE itself, so grep reports what the command inherits.
+        result, out, _ = self.invoke("", command=["grep", "SigIgn", "/proc/self/status"])
+        self.assertEqual(result, {"code": 0})
+        ignored = int(out.decode().split()[1], 16)
+        self.assertFalse(ignored & (1 << (signal.SIGPIPE - 1)))
 
     def test_cancellation_terminates_native_process(self):
         result, _, _ = self.invoke(
