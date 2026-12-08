@@ -47,7 +47,11 @@ import {
   isolatedWorkspacesAvailable,
 } from "../workspace/IsolatedWorkspaces.ts";
 import { workspaceUse } from "../workspace/ManagedWorkspaces.ts";
-import { ManagedWorkspaceError, runWorkspaceCommand } from "../workspace/WorkspaceCommand.ts";
+import {
+  ManagedWorkspaceError,
+  runWorkspaceCommand,
+  runWorkspaceCommandOrFail,
+} from "../workspace/WorkspaceCommand.ts";
 import { withWorkspaceLease } from "../workspace/workspaceLease.ts";
 import { looseFiles, removeEmptyTree } from "./looseFiles.ts";
 import {
@@ -323,6 +327,70 @@ const make = Effect.gen(function* () {
     (effect, scope) => effect.pipe(Effect.orElseSucceed(() => scope.cwd)),
   );
 
+  // A world checkout is a jj working copy on a detached HEAD: its branches are the bookmarks on
+  // the nearest change of the thread's own that has any, not counting the trunk below them.
+  const checkoutBranch = Effect.fn("ThreadWorlds.checkoutBranch")(function* (checkout: string) {
+    const output = yield* NodeFS.existsSync(NodePath.join(checkout, ".jj"))
+      ? runWorkspaceCommandOrFail({
+          operation: "ThreadWorlds.checkoutBranch",
+          command: "jj",
+          args: [
+            "-R",
+            checkout,
+            "log",
+            "--ignore-working-copy",
+            "--no-graph",
+            "-r",
+            "latest((trunk()..@) & bookmarks())",
+            "-T",
+            'local_bookmarks.map(|b| b.name()).join("\\n")',
+          ],
+        })
+      : runWorkspaceCommandOrFail({
+          operation: "ThreadWorlds.checkoutBranch",
+          command: "git",
+          args: ["-C", checkout, "symbolic-ref", "--quiet", "--short", "HEAD"],
+        });
+    return output
+      .split("\n")
+      .map((branch) => branch.trim())
+      .filter((branch) => branch !== "");
+  });
+
+  const checkoutBranches = Effect.fn("ThreadWorlds.checkoutBranches")(
+    function* (cwd: string) {
+      const found = yield* Effect.forEach(
+        yield* checkouts(cwd),
+        (checkout) =>
+          checkoutBranch(checkout.path).pipe(
+            Effect.provide(context),
+            Effect.map((branches) => branches.map((branch) => ({ cwd: checkout.path, branch }))),
+            Effect.orElseSucceed(() => []),
+          ),
+        { concurrency: 4 },
+      );
+      return found.flat();
+    },
+    Effect.orElseSucceed(() => []),
+  );
+
+  const repositoryFolder = Effect.fn("ThreadWorlds.repositoryFolder")(
+    function* (input: { readonly world: WorldId; readonly repository: string }) {
+      const wanted = input.repository.toLowerCase();
+      const [repo, mirror] =
+        [...(yield* worldMirrors(input.world))].find(([name]) => name.toLowerCase() === wanted) ??
+        [];
+      if (repo === undefined || mirror === undefined) return undefined;
+      return yield* mirrorAnchor({
+        baseDir: config.baseDir,
+        world: input.world,
+        repo,
+        mirror,
+      }).pipe(Effect.provide(context));
+    },
+    Effect.orElseSucceed(() => undefined),
+  );
+
   /** Each mirror of a repo the thread world touched, with the ref prefixes its threads wrote. */
   const checkpointRefsOf = Effect.fn("ThreadWorlds.checkpointRefsOf")(function* (root: string) {
     const world = yield* threadWorld(root);
@@ -565,6 +633,8 @@ const make = Effect.gen(function* () {
     status,
     checkouts,
     checkpointCwd,
+    checkoutBranches,
+    repositoryFolder,
     ensure,
     inWorld,
     claudePreToolUse,
@@ -587,6 +657,8 @@ export const layer = Layer.effect(
       status: worlds.status,
       checkouts: worlds.checkouts,
       checkpointCwd: worlds.checkpointCwd,
+      checkoutBranches: worlds.checkoutBranches,
+      repositoryFolder: worlds.repositoryFolder,
       claudePreToolUse: worlds.claudePreToolUse,
       turnEnded: worlds.turnEnded,
       prepareRewind: worlds.prepareRewind,
