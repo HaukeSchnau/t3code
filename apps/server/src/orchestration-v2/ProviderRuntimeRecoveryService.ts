@@ -25,6 +25,10 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ReleaseLease from "../status/ReleaseLease.ts";
+import { residueLabel } from "../capsules/moveNote.ts";
+import type { CapsuleResidue } from "../world/ThreadWorldLauncher.ts";
+import { WorldThreadHooks } from "../world/WorldThreadHooks.ts";
+import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import {
   restartContinuationBlocked,
   restartContinuationRun,
@@ -43,6 +47,7 @@ import {
   mergeRestartCancelledBackgroundWork,
   latestStartedRun,
   neverStarted,
+  stoppedWorldWork,
 } from "./RestartBackgroundNote.ts";
 
 export class ProviderRuntimeRecoveryError extends Schema.TaggedError<ProviderRuntimeRecoveryError>()(
@@ -1128,12 +1133,88 @@ export const make = Effect.gen(function* () {
     },
   );
 
+  /** What a forced release restart stopped in the thread's world, for its agent's next turn. */
+  const recordStoppedWork = Effect.fn("ProviderRuntimeRecoveryService.recordStoppedWork")(
+    function* (threadId: ThreadId, residue: ReadonlyArray<CapsuleResidue>) {
+      // All runs: the recovery projection can leave out the last started one behind a held prompt.
+      const { runs } = yield* projections.getThreadRecords(threadId, ["runs"]);
+      const noteRun = runs.reduce<OrchestrationV2ThreadProjection["runs"][number] | undefined>(
+        (latest, run) =>
+          run.providerThreadId !== null &&
+          run.status !== "queued" &&
+          run.status !== "rolled_back" &&
+          !neverStarted(run) &&
+          (latest === undefined || runRanAfter(run, latest))
+            ? run
+            : latest,
+        undefined,
+      );
+      if (noteRun === undefined) return;
+      const now = yield* DateTime.now;
+      const cancelledAt = DateTime.formatIso(now);
+      const commandId = CommandId.make(`command:worldfs-release:${threadId}:${cancelledAt}`);
+      yield* eventSink.write({
+        commandId,
+        events: [
+          {
+            id: yield* ids.allocate.event({ threadId, commandId }),
+            type: "run.background-work-cancelled",
+            threadId,
+            runId: noteRun.id,
+            providerInstanceId: noteRun.providerInstanceId,
+            occurredAt: now,
+            payload: {
+              runId: noteRun.id,
+              restartCancelledBackgroundWork: mergeRestartCancelledBackgroundWork(
+                noteRun.restartCancelledBackgroundWork ?? [],
+                residue.map((entry) => ({
+                  ...stoppedWorldWork(residueLabel(entry)),
+                  cancelledAt,
+                })),
+              ),
+            },
+          },
+        ],
+      });
+    },
+  );
+
+  // A forced restart moves worldfs to its release too (patches/worldfs.md). It has to finish before
+  // the effect worker resumes a turn in a world it stops: a stop cut short goes on in systemd and
+  // would end that turn's agent.
+  const followWorldfsRelease = Effect.gen(function* () {
+    yield* (yield* WorldThreadHooks).followRelease((threadId, residue) =>
+      recordStoppedWork(threadId, residue).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Could not tell a thread what the release restart stopped", {
+            threadId,
+            cause,
+          }),
+        ),
+      ),
+    );
+  }).pipe(
+    // /healthz waits for startup, and a deploy rolls back after 30 minutes without it. A stop the
+    // cap cuts short goes on in systemd, which takes a project lock held that long.
+    Effect.timeoutOption("10 minutes"),
+    Effect.flatMap((done) =>
+      Option.isSome(done)
+        ? Effect.void
+        : Effect.logWarning("Stopping thread worlds for worldfs's release ran out of time"),
+    ),
+    Effect.catchCause((cause) =>
+      Effect.logWarning("Could not move worldfs to its release", { cause }),
+    ),
+  );
+
   const reconcile = Effect.fn("ProviderRuntimeRecoveryService.reconcile")(function* (
     trigger: "startup" | "shutdown",
   ) {
     const continueAfterRestart = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => null));
     // Both passes of a restart the release lease planned send the turns it held from starting.
-    const leaseRestart = Option.isSome(releaseLease) && (yield* releaseLease.value.restartMarked);
+    const leaseRestart = Option.isSome(releaseLease)
+      ? yield* releaseLease.value.restartMarked
+      : undefined;
     const threadIds = yield* projections
       .getRecoveryThreadIds("runtime")
       .pipe(
@@ -1173,7 +1254,7 @@ export const make = Effect.gen(function* () {
             trigger,
             enabled,
             stoppedThisPass,
-            leaseRestart,
+            leaseRestart !== undefined,
           );
           for (const session of projection.providerSessions) {
             if (session.status !== "stopped" && session.status !== "error") {
@@ -1214,7 +1295,8 @@ export const make = Effect.gen(function* () {
           ),
         );
     }
-    if (trigger === "startup" && leaseRestart && Option.isSome(releaseLease)) {
+    if (trigger === "startup" && leaseRestart === "forced") yield* followWorldfsRelease;
+    if (trigger === "startup" && leaseRestart !== undefined && Option.isSome(releaseLease)) {
       yield* releaseLease.value.clearRestart;
     }
     return {

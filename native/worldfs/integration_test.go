@@ -205,9 +205,67 @@ func TestIntegration(t *testing.T) {
 	expect(t, t2.launch(`cat /world/example.com/x/a/README.md; stat -f -c %T /world/example.com/x/c`), "version 2", "fuse\n")
 }
 
+// TestIntegrationForcedUpgrade is T3's forced release restart against a real
+// daemon that has not polled since its Release moved: `upgrade` names the
+// thread a dev server keeps live, T3 stops it and vouches, and whatever T3
+// asks after that answer reaches the new build. It needs what TestIntegration
+// needs.
+func TestIntegrationForcedUpgrade(t *testing.T) {
+	if os.Getenv("WORLDFS_INTEGRATION") == "" {
+		t.Skip("needs FUSE and user namespaces; set WORLDFS_INTEGRATION=1")
+	}
+	tmp := t.TempDir()
+	build := func(rev string) string {
+		out := filepath.Join(tmp, "bin", "worldfs-"+rev)
+		cmd := exec.Command("go", "build", "-ldflags", "-X main.revision="+rev, "-o", out, ".")
+		cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
+		if b, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("build: %v\n%s", err, b)
+		}
+		return out
+	}
+	bin := filepath.Join(tmp, "bin", "worldfs")
+	if err := os.Symlink(build("a"), bin); err != nil {
+		t.Fatal(err)
+	}
+	next := build("b")
+	w := newTestWorld(t, "example.com/x/a")
+	it := &integ{t: t, bin: bin, cache: w.cache, state: filepath.Join(tmp, "state"),
+		sock: filepath.Join(tmp, "run", "ctl.sock"), poll: "1h"}
+	it.start()
+	defer it.stop()
+	t1 := it.register("t1", it.holder(), filepath.Join(tmp, "t1"))
+	devServer := t1.longLived()
+	// A restart forgets launches, so the thread is past its launch grace, as after days.
+	it.kill()
+	it.start()
+	pid := it.daemon.Process.Pid
+
+	it.step("Before any poll, upgrade names the thread a dev server keeps live")
+	if err := os.Symlink(next, bin+".new"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(bin+".new", bin); err != nil {
+		t.Fatal(err)
+	}
+	expect(t, compact(it.ctl(map[string]any{"method": "upgrade"})), `"revision":"b"`, `"waitingFor":["t1"]`)
+	expect(t, compact(it.ctl(map[string]any{"method": "stats"})), `"revision":"a"`)
+
+	it.step("T3 stops the world and vouches; the next request reaches the new build")
+	since := time.Now().UnixMilli()
+	devServer.stop()
+	expect(t, compact(it.ctl(map[string]any{"method": "upgrade", "idle": []string{"t1"}, "since": since})), `"waitingFor":null`)
+	expect(t, compact(it.ctl(map[string]any{"method": "stats"})), `"revision":"b"`)
+	if exe, _ := os.Readlink(fmt.Sprintf("/proc/%d/exe", pid)); exe != next {
+		t.Fatalf("daemon pid %d runs %s, not %s", pid, exe, next)
+	}
+	expect(t, t1.launch(`cat /world/example.com/x/a/README.md`), "# example.com/x/a")
+}
+
 type integ struct {
 	t                       *testing.T
 	bin, cache, state, sock string
+	poll                    string // default 200ms
 	daemon                  *exec.Cmd
 	log                     *os.File
 	holders                 []*exec.Cmd // stopped last, after every launch in them
@@ -225,8 +283,12 @@ func (it *integ) start() {
 		}
 		it.log = f
 	}
+	poll := it.poll
+	if poll == "" {
+		poll = "200ms"
+	}
 	it.daemon = exec.Command(it.bin, "daemon", "--cache", it.cache, "--state", it.state, "--socket", it.sock,
-		"--max-repos", "3", "--poll", "200ms")
+		"--max-repos", "3", "--poll", poll)
 	it.daemon.Env = append(os.Environ(), "GOMAXPROCS=4")
 	it.daemon.Stdout, it.daemon.Stderr = it.log, it.log
 	if err := it.daemon.Start(); err != nil {

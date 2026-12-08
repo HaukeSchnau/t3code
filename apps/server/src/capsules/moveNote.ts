@@ -5,14 +5,15 @@ import type { CapsuleResidue } from "../world/ThreadWorldLauncher.ts";
 
 const MAX_ENTRIES = 10;
 
-function residueLine(entry: CapsuleResidue): string {
+/** What ran, as the agent reads it: the command, where it ran and its ports. */
+export function residueLabel(entry: CapsuleResidue): string {
   if (entry.kind === "service") {
     const where = entry.url ? ` (was ${entry.url})` : entry.port ? ` (port ${entry.port})` : "";
-    return `- service \`${entry.name}\`${where}`;
+    return `service \`${entry.name}\`${where}`;
   }
   const ports = entry.ports && entry.ports.length > 0 ? ` (port ${entry.ports.join(", ")})` : "";
   const cwd = entry.cwd ? ` in ${entry.cwd}` : "";
-  return `- \`${entry.command}\`${cwd}${ports}`;
+  return `\`${entry.command}\`${cwd}${ports}`;
 }
 
 /**
@@ -31,7 +32,7 @@ export function moveNoteText(input: {
   const lines = [
     `Note: this thread moved from ${input.from} to ${input.to} at ${time} UTC${input.reason ? ` (${input.reason})` : ""}. Your files, commits, jj changes and home changes are at the same paths. node_modules and build output stayed behind, so install again before you build.`,
   ];
-  const stopped = input.residue.slice(0, MAX_ENTRIES).map(residueLine);
+  const stopped = input.residue.slice(0, MAX_ENTRIES).map((entry) => `- ${residueLabel(entry)}`);
   if (input.residue.length > MAX_ENTRIES) {
     stopped.push(`- and ${input.residue.length - MAX_ENTRIES} more`);
   }

@@ -14,6 +14,7 @@ import {
   CommandId,
   type OrchestrationV2ThreadShell,
   ProjectId,
+  type ThreadId,
   type WorldId,
   type WorldSettings,
   type WorldThreadStatus,
@@ -44,6 +45,7 @@ import { ManagedWorkspaceError, runWorkspaceCommand } from "../workspace/Workspa
 import { withWorkspaceLease } from "../workspace/workspaceLease.ts";
 import { looseFiles, removeEmptyTree } from "./looseFiles.ts";
 import {
+  type CapsuleResidue,
   forgetThreadWorldState,
   importThreadCapsule,
   keepThreadWorldHomeFile,
@@ -51,6 +53,7 @@ import {
   registeredThreadKey,
   registerThreadWorld,
   retireMovedThreadWorld,
+  stopThreadWorld,
   threadSliceUsage,
   threadWorldHomeChanges,
   threadWorldNotesState,
@@ -71,6 +74,7 @@ import {
   worldDirectories,
 } from "./worldHook.ts";
 import { worldfsRequest, worldfsSocketPath } from "./WorldfsClient.ts";
+import { stopWorldsForRelease, worldUsers } from "./worldfsRelease.ts";
 import {
   decodeDaemonThreadStatus,
   emptyWorldThreadStatus,
@@ -361,6 +365,30 @@ const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => undefined),
     );
 
+  const followRelease = Effect.fn("ThreadWorlds.followRelease")(
+    function* (
+      record: (threadId: ThreadId, residue: ReadonlyArray<CapsuleResidue>) => Effect.Effect<void>,
+    ) {
+      if (!available) return;
+      yield* stopWorldsForRelease({
+        usersByRoot: worldUsers(
+          config.baseDir,
+          yield* threads.getThreadWorktreePaths({ includeArchived: true }),
+        ),
+        keyOf: (root) =>
+          registeredThreadKey(root).pipe(
+            Effect.provide(context),
+            Effect.orElseSucceed(() => undefined),
+          ),
+        stop: (root) => stopThreadWorld(root).pipe(Effect.provide(context)),
+        record,
+      });
+    },
+    Effect.catchCause((cause) =>
+      Effect.logWarning("Could not stop thread worlds for worldfs's release", { cause }),
+    ),
+  );
+
   return {
     available,
     status,
@@ -371,6 +399,7 @@ const make = Effect.gen(function* () {
     keepHomeFile,
     threadWorld,
     turnEnded,
+    followRelease,
   };
 });
 
@@ -386,6 +415,7 @@ export const layer = Layer.effect(
       turnEnded: worlds.turnEnded,
       keepHomeFile: ({ cwd, path }: { readonly cwd: string; readonly path: string }) =>
         worlds.keepHomeFile(cwd, path).pipe(Effect.mapError((error) => error.message)),
+      followRelease: worlds.followRelease,
     })),
   ),
 ).pipe(Layer.provide(ProcessRunner.layer));

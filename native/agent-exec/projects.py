@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 
 
 def environment(runtime, cwd):
@@ -116,8 +117,12 @@ def run(runtime, record, file, command):
 def retire(runtime, record):
     specs = bindings(runtime, record)
     if specs:
+        # The controller stops each instance within its own limit, one after another, so the whole
+        # retirement can outlast run's default; one cut short would go on behind T3's next turns.
         runtime.run(
-            ["project", "internal", "retire-workspace", "--root", record["root"]]
+            ["project", "internal", "retire-workspace", "--root", record["root"]],
+            timeout=None,
+            stdout=sys.stderr,
         )
         for spec in specs:
             (

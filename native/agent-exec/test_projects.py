@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
@@ -49,6 +50,16 @@ class ProjectBindingTests(unittest.TestCase):
         file.write_text(json.dumps(spec))
         projects.bind(self.runtime, self.record, file)
         return spec
+
+    def test_retirement_waits_for_every_instance_and_keeps_stdout_for_the_answer(self):
+        self.binding()
+        projects.retire(self.runtime, self.record)
+        # A forced release restart resumes turns once world-stop returns; its stdout is JSON.
+        self.runtime.run.assert_called_once_with(
+            ["project", "internal", "retire-workspace", "--root", self.record["root"]],
+            timeout=None,
+            stdout=sys.stderr,
+        )
 
     def test_inspection_is_read_only_and_binding_preserves_workspace_identity(self):
         value = projects.environment(self.runtime, self.record["root"])

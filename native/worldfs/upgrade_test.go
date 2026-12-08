@@ -2,7 +2,9 @@ package main
 
 import (
 	"bufio"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -154,5 +156,148 @@ func TestUpgradeGoesAheadForThreadsT3VouchesAreIdle(t *testing.T) {
 	m.followRelease(vouchFor([]string{"t1", "t2"}, time.Now()))
 	if execs != 1 {
 		t.Fatalf("with both vouched: %d execs", execs)
+	}
+}
+
+// At T3's forced release restart the daemon may not have polled since the
+// Release moved, so `upgrade` checks before it answers.
+func TestUpgradeAnswersWithWhatTheUpgradeWaitsOnNow(t *testing.T) {
+	w := newTestWorld(t, "example.com/x/a")
+	m, ns := newTestMachine(t, w, defaultPolicy)
+	m.hostMnt = mntnsOf(os.Getpid())
+	registerThread(t, m, "t1", 101)
+	m.mu.Lock()
+	for _, th := range m.threads {
+		th.launched = time.Now().Add(-launchGrace)
+	}
+	m.mu.Unlock()
+	m.release = filepath.Join(t.TempDir(), "worldfs")
+	write(t, m.release, "#!/bin/sh\necho next\n")
+	if err := os.Chmod(m.release, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	l, err := listen(m.socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	m.listener = l
+	m.peerTimeout = 100 * time.Millisecond
+	m.startServing()
+	execs := make(chan string, 1)
+	m.exec = func(path string, argv, env []string) error {
+		execs <- path
+		return errors.New("no exec in tests")
+	}
+	upgrade := func(body string) pendingUpgrade {
+		t.Helper()
+		var res struct {
+			OK      bool           `json:"ok"`
+			Checked bool           `json:"checked"`
+			Upgrade pendingUpgrade `json:"upgrade"`
+		}
+		if err := json.Unmarshal([]byte(ctl(t, m.socket, body)), &res); err != nil || !res.OK || !res.Checked {
+			t.Fatalf("%s: %+v, %v", body, res, err)
+		}
+		return res.Upgrade
+	}
+
+	// No poll ran since the Release moved, and a dev server keeps t1 live.
+	ns.alive = true
+	if u := upgrade(`{"method":"upgrade"}`); u.Revision != "next" || !slices.Equal(u.WaitingFor, []string{"t1"}) {
+		t.Fatalf("before any poll: %+v", u)
+	}
+	// T3 stopped t1's world and vouches for it: nothing holds the upgrade.
+	since := time.Now().UnixMilli()
+	if u := upgrade(fmt.Sprintf(`{"method":"upgrade","idle":["t1"],"since":%d}`, since)); len(u.WaitingFor) != 0 {
+		t.Fatalf("after the vouch: %+v", u)
+	}
+	select {
+	case path := <-execs:
+		if path != m.release {
+			t.Fatalf("exec %s", path)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the vouched upgrade never executed the release")
+	}
+}
+
+func ctl(t *testing.T, socket, body string) string {
+	t.Helper()
+	c, err := net.Dial("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	c.Write([]byte(body + "\n"))
+	line, err := bufio.NewReader(c).ReadString('\n')
+	if err != nil {
+		t.Fatal(err)
+	}
+	return line
+}
+
+// A poll that re-executes holds m.periodic while it waits for every request
+// to end, so `upgrade` must answer without the lock.
+func TestUpgradeAnswersWhileAPollHoldsTheDaemon(t *testing.T) {
+	w := newTestWorld(t, "example.com/x/a")
+	m, _ := newTestMachine(t, w, defaultPolicy)
+	m.hostMnt = mntnsOf(os.Getpid())
+	l, err := listen(m.socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	m.listener = l
+	m.peerTimeout = 100 * time.Millisecond
+	m.startServing()
+	defer func(wait time.Duration) { upgradeCheckWait = wait }(upgradeCheckWait)
+	upgradeCheckWait = 50 * time.Millisecond
+
+	m.periodic.Lock()
+	defer m.periodic.Unlock()
+	answered := make(chan string, 1)
+	go func() { answered <- ctl(t, m.socket, `{"method":"upgrade"}`) }()
+	select {
+	case line := <-answered:
+		if !strings.Contains(line, `"ok":true`) || !strings.Contains(line, `"checked":false`) {
+			t.Fatalf("answer: %s", line)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("upgrade waited for the poll, which waits for it")
+	}
+}
+
+// At T3's forced release restart a thread may have launched less than a
+// minute ago. T3 stopped its world itself, so the launch grace doesn't hold
+// the upgrade; a plain vouch still waits it out.
+func TestUpgradeGoesAheadForAThreadT3StoppedWithinItsLaunchGrace(t *testing.T) {
+	w := newTestWorld(t, "example.com/x/a")
+	m, ns := newTestMachine(t, w, defaultPolicy)
+	registerThread(t, m, "t1", 101)
+	ns.alive = true
+	m.mu.Lock()
+	for _, th := range m.threads {
+		th.launched = time.Now()
+	}
+	m.mu.Unlock()
+	since := time.Now().Add(time.Second)
+
+	if busy := m.busyThreads(vouchFor([]string{"t1"}, since)); !slices.Equal(busy, []string{"t1"}) {
+		t.Fatalf("vouched within the grace: busy %v", busy)
+	}
+	stopped := vouchFor([]string{"t1"}, since)
+	stopped.stopped = true
+	if busy := m.busyThreads(stopped); len(busy) != 0 {
+		t.Fatalf("stopped by T3: busy %v", busy)
+	}
+	// A launch after T3 began to check is new work, stopped or not.
+	m.mu.Lock()
+	for _, th := range m.threads {
+		th.launched = since.Add(time.Second)
+	}
+	m.mu.Unlock()
+	if busy := m.busyThreads(stopped); !slices.Equal(busy, []string{"t1"}) {
+		t.Fatalf("launched after the check: busy %v", busy)
 	}
 }
