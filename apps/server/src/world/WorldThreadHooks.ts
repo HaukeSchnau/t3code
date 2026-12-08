@@ -1,9 +1,11 @@
 import type { HookCallback } from "@anthropic-ai/claude-agent-sdk";
 import type { ThreadId, WorldThreadStatus } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import type * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
 import type { CapsuleResidue } from "./ThreadWorldLauncher.ts";
+import type { WorldCheckout } from "./worldStatus.ts";
 
 /**
  * What the rest of the server asks about thread worlds (patches/worlds.md). The defaults do
@@ -19,11 +21,43 @@ export const WorldThreadHooks = Context.Reference<{
   readonly inWorld: (cwd: string) => Effect.Effect<boolean>;
   /** The state of the thread world containing `cwd`, or undefined outside worlds. */
   readonly status: (cwd: string) => Effect.Effect<WorldThreadStatus | undefined>;
-  /** A turn in `cwd` ended: push the thread world's notes in the background. */
+  /**
+   * The repos checked out in the thread world containing `cwd`, empty outside thread worlds.
+   * Fails when the daemon can't say, since none is not the same as unknown.
+   */
+  readonly checkouts: (cwd: string) => Effect.Effect<ReadonlyArray<WorldCheckout>, string>;
+  /**
+   * Where Git reads a repository scope's checkpoints for a diff: its folder, or for a world
+   * checkout, a folder that names the mirror holding them, which outlives the checkout.
+   */
+  readonly checkpointCwd: (scope: {
+    readonly cwd: string;
+    readonly repositoryPath?: string | null | undefined;
+  }) => Effect.Effect<string>;
+  /**
+   * Run `ordinal` in `cwd` ended, before its checkpoint: a repo checked out since `requestedAt`
+   * gets the commit worldfs checked out as its baseline, and the notes push in the background.
+   */
   readonly turnEnded: (input: {
     readonly threadId: ThreadId;
     readonly cwd: string;
+    readonly ordinal: number;
+    readonly requestedAt: DateTime.Utc;
   }) => Effect.Effect<void>;
+  /**
+   * Before a rewind to the end of run `ordinal`, checks out again each repo a later run changed
+   * that worldfs has closed since. Fails with a readable reason.
+   */
+  readonly prepareRewind: (input: {
+    readonly threadId: ThreadId;
+    readonly cwd: string;
+    readonly ordinal: number;
+  }) => Effect.Effect<void, string>;
+  /**
+   * Runs `retire` on the thread world at `root`, then deletes the checkpoint refs its threads
+   * left in the world's mirrors, which outlive the thread world.
+   */
+  readonly tearDown: <E>(root: string, retire: Effect.Effect<void, E>) => Effect.Effect<void, E>;
   /** Claude's PreToolUse hook for Bash, for a session whose host cwd is `cwd`. */
   readonly claudePreToolUse: (cwd: string | null) => Effect.Effect<HookCallback | undefined>;
   /**
@@ -47,7 +81,11 @@ export const WorldThreadHooks = Context.Reference<{
     ensure: () => Effect.void,
     inWorld: () => Effect.succeed(false),
     status: () => Effect.undefined,
+    checkouts: () => Effect.succeed([]),
+    checkpointCwd: (scope) => Effect.succeed(scope.cwd),
     turnEnded: () => Effect.void,
+    prepareRewind: () => Effect.void,
+    tearDown: (_root, retire) => retire,
     claudePreToolUse: () => Effect.undefined,
     keepHomeFile: () => Effect.fail("This server runs no thread worlds."),
     followRelease: () => Effect.void,

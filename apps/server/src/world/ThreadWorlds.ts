@@ -20,15 +20,21 @@ import {
   type WorldThreadStatus,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import type * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import { shelvedDirFor } from "../capsules/shelvedDir.ts";
+import type * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProcessRunner from "../processRunner.ts";
@@ -75,10 +81,15 @@ import {
 } from "./worldHook.ts";
 import { worldfsRequest, worldfsSocketPath } from "./WorldfsClient.ts";
 import { stopWorldsForRelease, worldUsers } from "./worldfsRelease.ts";
+import { checkpointRefPrefixes, mirrorAnchor, writeCheckoutBaselines } from "./worldCheckpoints.ts";
+import { decodeWorldCatalog, worldsCacheRoot } from "./worldCatalog.ts";
 import {
+  decodeDaemonThreadRepos,
   decodeDaemonThreadStatus,
   emptyWorldThreadStatus,
+  reposToReopen,
   toWorldThreadStatus,
+  worldCheckouts,
 } from "./worldStatus.ts";
 import { busyReason, rootsToForget, teardownDecision } from "./worldTeardown.ts";
 import { WorldThreadHooks } from "./WorldThreadHooks.ts";
@@ -93,7 +104,15 @@ const make = Effect.gen(function* () {
   const threads = yield* ProjectionStore.ProjectionStoreV2;
   const environment = yield* HostProcess.Environment;
   const available = isolatedWorkspacesAvailable(yield* HostProcess.Platform, environment);
-  const context = yield* Effect.context<ProcessRunner.ProcessRunner>();
+  const context = yield* Effect.context<
+    | ProcessRunner.ProcessRunner
+    | CheckpointStore.CheckpointStore
+    | IdAllocator.IdAllocatorV2
+    | Digest.Digest
+    | FileSystem.FileSystem
+    | Path.Path
+  >();
+  const fileSystem = yield* FileSystem.FileSystem;
 
   const settings = settingsService.getSettings.pipe(Effect.orElseSucceed(() => undefined));
 
@@ -197,6 +216,13 @@ const make = Effect.gen(function* () {
     yield* keepThreadWorldHomeFile(world.root, path).pipe(Effect.provide(context));
   });
 
+  /** The repos a registered thread world touched, without the seconds `status` spends on work. */
+  const daemonRepos = (socket: string, thread: string) =>
+    worldfsRequest(socket, { method: "status", thread, brief: true }, STATUS_TIMEOUT_MS).pipe(
+      Effect.flatMap(decodeDaemonThreadRepos),
+      Effect.mapError((error) => error.message),
+    );
+
   const readDaemonStatus = Effect.fn("ThreadWorlds.readDaemonStatus")(function* (
     world: NonNullable<Effect.Success<ReturnType<typeof threadWorld>>>,
   ): Effect.fn.Return<WorldThreadStatus> {
@@ -225,6 +251,166 @@ const make = Effect.gen(function* () {
       Effect.flatMap((world) => (world === undefined ? Effect.undefined : readStatus(world))),
       Effect.orElseSucceed(() => undefined),
     );
+
+  const checkouts = Effect.fn("ThreadWorlds.checkouts")(function* (cwd: string) {
+    const world = yield* threadWorld(cwd);
+    if (world?.thread === undefined) return [];
+    return worldCheckouts(yield* daemonRepos(world.socket, world.thread), world.root);
+  });
+
+  const prepareRewind = Effect.fn("ThreadWorlds.prepareRewind")(function* (input: {
+    readonly threadId: ThreadId;
+    readonly cwd: string;
+    readonly ordinal: number;
+  }) {
+    const world = yield* threadWorld(input.cwd);
+    if (world?.thread === undefined) return;
+    const thread = world.thread;
+    const checkedOut = yield* checkouts(input.cwd);
+    const { checkpointScopes, checkpoints } = yield* threads
+      .getCheckpointContext(input.threadId)
+      .pipe(Effect.mapError((error) => error.message));
+    const reopen = reposToReopen({
+      worldPath: world.settings.path,
+      checkedOut: new Set(checkedOut.map((checkout) => checkout.worldPath)),
+      scopes: checkpointScopes,
+      checkpoints,
+      ordinal: input.ordinal,
+    });
+    // As the host, with the thread's key, the way Claude's hook checks a repo out.
+    yield* Effect.forEach(reopen, (path) =>
+      worldfsRequest(world.socket, { method: "checkout", thread, path }, CHECKOUT_TIMEOUT_MS).pipe(
+        Effect.mapError(
+          (error) =>
+            `${NodePath.relative(world.settings.path, path)} could not be checked out again to rewind it: ${error.message}`,
+        ),
+      ),
+    );
+  });
+
+  /** Each repo of a world's catalog, with its mirror. */
+  const worldMirrors = Effect.fn("ThreadWorlds.worldMirrors")(function* (world: string) {
+    const catalog = Option.getOrUndefined(
+      decodeWorldCatalog(
+        yield* fileSystem
+          .readFileString(NodePath.join(yield* worldsCacheRoot, world, "catalog.json"))
+          .pipe(Effect.orElseSucceed(() => "")),
+      ),
+    );
+    return new Map(catalog?.repos.map((repo) => [repo.name, repo.mirror]));
+  });
+
+  const checkpointCwd = Effect.fn("ThreadWorlds.checkpointCwd")(
+    function* (scope: {
+      readonly cwd: string;
+      readonly repositoryPath?: string | null | undefined;
+    }) {
+      // The mirror even while the checkout is open: an idle close between two reads of one
+      // diff would otherwise lose the second.
+      if (scope.repositoryPath == null) return scope.cwd;
+      const world = yield* threadWorld(scope.cwd);
+      if (world?.thread === undefined) return scope.cwd;
+      const repo = (yield* daemonRepos(world.socket, world.thread)).repos?.find(
+        (entry) => entry.dir === scope.repositoryPath,
+      );
+      const mirror =
+        repo === undefined ? undefined : (yield* worldMirrors(world.id)).get(repo.repo);
+      if (repo === undefined || mirror === undefined) return scope.cwd;
+      return yield* mirrorAnchor({
+        baseDir: config.baseDir,
+        world: world.id,
+        repo: repo.repo,
+        mirror,
+      }).pipe(Effect.provide(context));
+    },
+    (effect, scope) => effect.pipe(Effect.orElseSucceed(() => scope.cwd)),
+  );
+
+  /** Each mirror of a repo the thread world touched, with the ref prefixes its threads wrote. */
+  const checkpointRefsOf = Effect.fn("ThreadWorlds.checkpointRefsOf")(function* (root: string) {
+    const world = yield* threadWorld(root);
+    if (world?.thread === undefined) return [];
+    const status = yield* daemonRepos(world.socket, world.thread);
+    const named = [
+      ...(yield* threads.getThreadWorktreePaths({ includeArchived: true })),
+      ...(yield* threads.getThreadWorktreePaths({ deleted: true })),
+    ];
+    const threadIds = [
+      ...new Set(
+        named.flatMap(({ threadId, worktreePath }) =>
+          threadWorldRoot(config.baseDir, worktreePath) === root ? [threadId] : [],
+        ),
+      ),
+    ];
+    if (threadIds.length === 0) return [];
+    const mirrors = yield* worldMirrors(world.id);
+    return yield* Effect.forEach(
+      (status.repos ?? []).flatMap((repo) => {
+        const mirror = mirrors.get(repo.repo);
+        return mirror === undefined || repo.dir === status.path ? [] : [{ mirror, repo }];
+      }),
+      ({ mirror, repo }) =>
+        checkpointRefPrefixes({ threadIds, worldPath: repo.dir }).pipe(
+          Effect.map((prefixes) => ({ mirror, prefixes })),
+        ),
+    );
+  });
+
+  const deleteCheckpointRefs = Effect.fn("ThreadWorlds.deleteCheckpointRefs")(function* (
+    mirrors: ReadonlyArray<{ readonly mirror: string; readonly prefixes: ReadonlyArray<string> }>,
+  ) {
+    const runner = yield* ProcessRunner.ProcessRunner;
+    yield* Effect.forEach(
+      mirrors,
+      ({ mirror, prefixes }) =>
+        Effect.gen(function* () {
+          const listed = yield* runner.run({
+            command: "git",
+            args: ["--git-dir", mirror, "for-each-ref", "--format=%(refname)", ...prefixes],
+            cwd: "/",
+            timeout: Duration.seconds(30),
+            maxOutputBytes: 16 * 1024 * 1024,
+            outputMode: "error",
+          });
+          const refs = listed.stdout.split("\n").filter((ref) => ref !== "");
+          if (refs.length === 0) return;
+          yield* runner.run({
+            command: "git",
+            args: ["--git-dir", mirror, "update-ref", "--stdin"],
+            cwd: "/",
+            stdin: refs.map((ref) => `delete ${ref}\n`).join(""),
+            timeout: Duration.seconds(30),
+          });
+        }).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("A torn-down thread world's checkpoints stay in a mirror", {
+              mirror,
+              cause,
+            }),
+          ),
+        ),
+      { discard: true },
+    );
+  });
+
+  // The daemon forgets the thread at teardown, so what it touched is read first. A refused
+  // teardown keeps the refs: the thread world is still there and may rewind.
+  const tearDown = Effect.fn("ThreadWorlds.tearDown")(function* <E>(
+    root: string,
+    retire: Effect.Effect<void, E>,
+  ) {
+    const refs = yield* checkpointRefsOf(root).pipe(
+      Effect.provide(context),
+      Effect.catchCause((cause) =>
+        Effect.logWarning("A thread world's checkpoints will stay in its mirrors", {
+          root,
+          cause,
+        }).pipe(Effect.as([])),
+      ),
+    );
+    yield* retire;
+    yield* deleteCheckpointRefs(refs).pipe(Effect.provide(context));
+  });
 
   const ensure = Effect.fn("ThreadWorlds.ensure")(function* (input: {
     readonly threadId: OrchestrationV2ThreadShell["id"];
@@ -349,21 +535,33 @@ const make = Effect.gen(function* () {
     );
   });
 
-  // Pushing waits on the network, so the turn's checkpoint doesn't wait for it.
-  const turnEnded = (input: {
-    readonly threadId: OrchestrationV2ThreadShell["id"];
-    readonly cwd: string;
-  }) =>
-    threadWorld(input.cwd).pipe(
-      Effect.flatMap((world) =>
-        world?.thread === undefined ||
-        world.settings.repo === undefined ||
-        !NodeFS.existsSync(NodePath.join(world.root, ".git"))
-          ? Effect.void
-          : pushNotes(world.root).pipe(Effect.forkDetach, Effect.asVoid),
-      ),
-      Effect.orElseSucceed(() => undefined),
-    );
+  const turnEnded = Effect.fn("ThreadWorlds.turnEnded")(
+    function* (input: {
+      readonly threadId: OrchestrationV2ThreadShell["id"];
+      readonly cwd: string;
+      readonly ordinal: number;
+      readonly requestedAt: DateTime.Utc;
+    }) {
+      const world = yield* threadWorld(input.cwd);
+      if (world?.thread === undefined) return;
+      // Pushing waits on the network, so the turn's checkpoint doesn't wait for it.
+      if (
+        world.settings.repo !== undefined &&
+        NodeFS.existsSync(NodePath.join(world.root, ".git"))
+      ) {
+        yield* pushNotes(world.root).pipe(Effect.forkDetach);
+      }
+      yield* writeCheckoutBaselines({
+        threadId: input.threadId,
+        checkouts: yield* checkouts(input.cwd),
+        ordinal: input.ordinal,
+        requestedAt: input.requestedAt,
+      }).pipe(Effect.provide(context));
+    },
+    Effect.catchCause((cause) =>
+      Effect.logWarning("A thread world's turn end left its checkouts as they were", { cause }),
+    ),
+  );
 
   const followRelease = Effect.fn("ThreadWorlds.followRelease")(
     function* (
@@ -392,6 +590,8 @@ const make = Effect.gen(function* () {
   return {
     available,
     status,
+    checkouts,
+    checkpointCwd,
     ensure,
     inWorld,
     claudePreToolUse,
@@ -399,6 +599,8 @@ const make = Effect.gen(function* () {
     keepHomeFile,
     threadWorld,
     turnEnded,
+    prepareRewind,
+    tearDown,
     followRelease,
   };
 });
@@ -411,14 +613,18 @@ export const layer = Layer.effect(
       ensure: worlds.ensure,
       inWorld: worlds.inWorld,
       status: worlds.status,
+      checkouts: worlds.checkouts,
+      checkpointCwd: worlds.checkpointCwd,
       claudePreToolUse: worlds.claudePreToolUse,
       turnEnded: worlds.turnEnded,
+      prepareRewind: worlds.prepareRewind,
+      tearDown: worlds.tearDown,
       keepHomeFile: ({ cwd, path }: { readonly cwd: string; readonly path: string }) =>
         worlds.keepHomeFile(cwd, path).pipe(Effect.mapError((error) => error.message)),
       followRelease: worlds.followRelease,
     })),
   ),
-).pipe(Layer.provide(ProcessRunner.layer));
+).pipe(Layer.provide(Layer.merge(ProcessRunner.layer, IdAllocator.layer)));
 
 const WORLD_SWEEP_INTERVAL = "10 minutes";
 
@@ -613,7 +819,10 @@ export const layerBackground = Layer.effectDiscard(
               // An unregistered world goes only while empty, so a file written meanwhile keeps it.
               yield* world.thread === undefined
                 ? removeEmptyTree(root)
-                : deleteIsolatedWorkspace(root).pipe(Effect.provide(context));
+                : worlds.tearDown(
+                    root,
+                    deleteIsolatedWorkspace(root).pipe(Effect.provide(context)),
+                  );
               yield* Effect.logInfo("Tore down a thread world", { root });
               tornDown.push(root);
             }),
@@ -642,4 +851,4 @@ export const layerBackground = Layer.effectDiscard(
       sweep.pipe(Effect.delay("1 minute"), Effect.repeat(Schedule.spaced(WORLD_SWEEP_INTERVAL))),
     );
   }),
-).pipe(Layer.provide(ProcessRunner.layer));
+).pipe(Layer.provide(Layer.merge(ProcessRunner.layer, IdAllocator.layer)));

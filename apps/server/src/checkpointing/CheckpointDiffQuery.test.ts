@@ -16,6 +16,7 @@ import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as CheckpointDiffQuery from "./CheckpointDiffQuery.ts";
 import * as CheckpointStore from "./CheckpointStore.ts";
 import { CheckpointRefUnavailableError, CheckpointTurnRangeUnavailableError } from "./Errors.ts";
+import { WorldThreadHooks } from "../world/WorldThreadHooks.ts";
 
 const threadId = ThreadId.make("thread:checkpoint-diff-v2");
 const firstRunId = RunId.make("run:checkpoint-diff-v2:1");
@@ -413,6 +414,68 @@ it.effect("adds a patch for each tracked repository that changed in the range", 
       ["packages/ui"],
     );
   }).pipe(Effect.provide(layer));
+});
+
+it.effect("reads a closed world checkout's patch where its checkpoints are", () => {
+  const projection = makeProjection();
+  const scopeId = CheckpointScopeId.make("scope:checkpoint-diff-v2:world");
+  const checkout = {
+    id: scopeId,
+    runId: firstRunId,
+    kind: "manual" as const,
+    cwd: "/worlds/schnau/t3-world/Code/api",
+    label: "Code/api",
+    repositoryPath: "/home/agent/Schnau/Code/api",
+  };
+  const diffCheckpoints = vi.fn((input: CheckpointStore.DiffCheckpointsInput) =>
+    Effect.succeed(input.format === "numstat" ? "1\t0\tfile.ts\0" : `patch of ${input.cwd}`),
+  );
+  return Effect.gen(function* () {
+    const hooks = yield* WorldThreadHooks;
+    const query = yield* CheckpointDiffQuery.CheckpointDiffQuery;
+    const result = yield* query.getTurnDiff({ threadId, fromTurnCount: 0, toTurnCount: 2 }).pipe(
+      Effect.provideService(WorldThreadHooks, {
+        ...hooks,
+        checkpointCwd: (scope) =>
+          Effect.succeed(scope.cwd === checkout.cwd ? "/worlds/.mirrors/schnau/api" : scope.cwd),
+      }),
+    );
+    assert.deepEqual(result.repositories, [
+      {
+        name: "Code/api",
+        repositoryPath: "/home/agent/Schnau/Code/api",
+        relativePath: "Code/api",
+        diff: "patch of /worlds/.mirrors/schnau/api",
+      },
+    ]);
+  }).pipe(
+    Effect.provide(
+      layerFor({
+        projection: Effect.succeed({
+          ...projection,
+          checkpointScopes: [
+            ...projection.checkpointScopes.map((scope) => ({
+              ...scope,
+              cwd: "/worlds/schnau/t3-world",
+            })),
+            checkout,
+          ],
+          checkpoints: [
+            ...projection.checkpoints,
+            ...[1, 2].map((ordinalWithinScope) => ({
+              scopeId,
+              runId: ordinalWithinScope === 2 ? secondRunId : null,
+              ordinalWithinScope,
+              appRunOrdinal: null,
+              status: "ready" as const,
+              ref: CheckpointRef.make(`refs/t3/test/world/${ordinalWithinScope}`),
+            })),
+          ],
+        }),
+        diffCheckpoints,
+      }),
+    ),
+  );
 });
 
 it.effect("answers a turn in a folder that is not a repository with an empty patch", () => {

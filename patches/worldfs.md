@@ -22,7 +22,8 @@ control socket and the rules. In short:
   after 10 idle minutes when nothing would be lost, and pin the thread's version. Untouched
   repositories follow the catalog.
 - `status` reports unpushed work across checkouts, worktree admin dirs and the mirrors'
-  `refs/heads`; `teardown` refuses while any of it would be lost.
+  `refs/heads`, and when each checkout began (`checkedOutAt`); `teardown` refuses while any of
+  that work would be lost.
 - `hold`, `export` and `import` carry a thread's checkouts, with their unpushed commits, jj
   operation log and ignored files, to another host or into a shelved capsule
   ([#301](https://git.schnau.dev/schnau/t3code/issues/301)); `teardown` with `moved` then lets the

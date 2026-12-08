@@ -40,6 +40,7 @@ import { findRepositoryMarker } from "../vcs/RepositoryMarker.ts";
 import { removeEmptyTree } from "../world/looseFiles.ts";
 import type { WorldThreadUse } from "../world/worldTeardown.ts";
 import { registerThreadWorld } from "../world/ThreadWorldLauncher.ts";
+import { WorldThreadHooks } from "../world/WorldThreadHooks.ts";
 import {
   isWorldProjectRoot,
   threadWorldOf,
@@ -459,7 +460,12 @@ const make = Effect.gen(function* () {
     projectRoot: string,
   ) {
     const isolatedRoot = yield* findIsolatedWorkspace(root);
-    if (isolatedRoot !== null) return yield* deleteIsolatedWorkspace(isolatedRoot);
+    if (isolatedRoot !== null) {
+      return yield* (yield* WorldThreadHooks).tearDown(
+        isolatedRoot,
+        deleteIsolatedWorkspace(isolatedRoot).pipe(Effect.provide(context)),
+      );
+    }
     if (!NodeFS.existsSync(root)) return;
     // Without a registration agent-exec can't ask the daemon, so only an empty one goes.
     if (isWorldProjectRoot(config.baseDir, NodePath.dirname(root))) {
