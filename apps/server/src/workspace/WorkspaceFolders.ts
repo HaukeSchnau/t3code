@@ -9,6 +9,7 @@ import {
   type WorkspaceListFoldersResult,
   type WorkspaceScanFoldersInput,
   type WorkspaceScanFoldersResult,
+  type WorldId,
 } from "@t3tools/contracts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
@@ -365,6 +366,18 @@ export const discoverFolders = Effect.fn("WorkspaceFolders.discover")(function* 
 });
 
 /**
+ * The repositories found inside a project's folder. A world project's folder holds its thread
+ * worlds, each a clone of the world repo for one thread, so none of them is the project's.
+ */
+export const discoverProjectFolders = (project: {
+  readonly workspaceRoot: string;
+  readonly world?: WorldId | null | undefined;
+}) =>
+  project.world == null
+    ? discoverFolders(project.workspaceRoot)
+    : Effect.succeed<ReadonlyArray<ProjectTrackedFolder>>([]);
+
+/**
  * The found repositories, then the folders someone added. Someone chose the added ones, so the
  * found ones give way when both do not fit.
  */
@@ -385,13 +398,14 @@ export const mergeProjectFolders = (
  */
 export const projectFolders = Effect.fn("WorkspaceFolders.projectFolders")(function* (project: {
   readonly workspaceRoot: string;
+  readonly world?: WorldId | null | undefined;
   readonly trackedFolders: ReadonlyArray<ProjectTrackedFolder>;
 }): Effect.fn.Return<
   ReadonlyArray<ProjectTrackedFolder>,
   never,
   FileSystem.FileSystem | Path.Path
 > {
-  return mergeProjectFolders(yield* discoverFolders(project.workspaceRoot), project.trackedFolders);
+  return mergeProjectFolders(yield* discoverProjectFolders(project), project.trackedFolders);
 });
 
 /** Whether two tracked lists name the same folders in the same order. */
@@ -437,10 +451,7 @@ const make = Effect.gen(function* () {
 
   const classifyAll = (folders: ReadonlyArray<ProjectTrackedFolder>) =>
     Effect.forEach(folders, classify, { concurrency: DETECTION_CONCURRENCY });
-  const foldersOf = (project: {
-    readonly workspaceRoot: string;
-    readonly trackedFolders: ReadonlyArray<ProjectTrackedFolder>;
-  }) =>
+  const foldersOf = (project: Parameters<typeof projectFolders>[0]) =>
     projectFolders(project).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),

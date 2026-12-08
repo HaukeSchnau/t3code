@@ -49,7 +49,7 @@ import { assertSeparateProjectRootUnchanged } from "./SeparateProjectRegistry.ts
 import { makeIsWorktreeContainer } from "./worktreeContainer.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 import {
-  discoverFolders,
+  discoverProjectFolders,
   mergeProjectFolders,
   projectFolders,
   sameProjectFolders,
@@ -252,7 +252,7 @@ export const make = Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
     if ((folderSyncDue.get(row.projectId) ?? 0) > now) return;
     folderSyncDue.set(row.projectId, now + FOLDER_SYNC_INTERVAL_MS);
-    const discovered = yield* discoverFolders(row.workspaceRoot).pipe(
+    const discovered = yield* discoverProjectFolders(row).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
     );
@@ -328,8 +328,12 @@ export const make = Effect.gen(function* () {
     });
   });
   // A folder may be missing from disk: it shows as missing until it is restored or removed.
-  const withDiscovered = (workspaceRoot: string, added: ReadonlyArray<ProjectTrackedFolder>) =>
-    projectFolders({ workspaceRoot, trackedFolders: added }).pipe(
+  const withDiscovered = (
+    workspaceRoot: string,
+    world: WorldId | null | undefined,
+    added: ReadonlyArray<ProjectTrackedFolder>,
+  ) =>
+    projectFolders({ workspaceRoot, world, trackedFolders: added }).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
     );
@@ -337,6 +341,7 @@ export const make = Effect.gen(function* () {
   const normalizeTrackedFolders = Effect.fn("ProjectService.normalizeTrackedFolders")(function* (
     projectId: ProjectId,
     workspaceRoot: string,
+    world: WorldId | null | undefined,
     folders: ReadonlyArray<ProjectTrackedFolder>,
     known: ReadonlyArray<ProjectTrackedFolder> = [],
   ) {
@@ -384,7 +389,7 @@ export const make = Effect.gen(function* () {
           ),
         ),
       { discard: true },
-    ).pipe(Effect.andThen(withDiscovered(workspaceRoot, normalized)));
+    ).pipe(Effect.andThen(withDiscovered(workspaceRoot, world, normalized)));
   });
 
   // Git for Windows can't trust an index written inside the distro and rereads every file across the
@@ -611,6 +616,7 @@ export const make = Effect.gen(function* () {
       const trackedFolders = yield* normalizeTrackedFolders(
         input.projectId,
         workspaceRoot,
+        input.world,
         input.trackedFolders ?? [],
       );
       yield* commit(
@@ -740,6 +746,7 @@ export const make = Effect.gen(function* () {
           const trackedFolders = yield* normalizeTrackedFolders(
             input.projectId,
             root,
+            current.world,
             [
               ...kept,
               ...tracking.filter(
