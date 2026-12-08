@@ -270,7 +270,10 @@ prose asks waited over two hours or never got a reply.
   the user settled the thread after it. Coming back counts as resuming the thread, so a pull
   request that finished before it does not settle it again, though upstream's auto-settle counts
   only user and agent messages. Idle compaction or a restart continuation that lands after a
-  settle is skipped, since it would bring the thread back. Threads without `returnedAt` (older servers, history from before
+  settle is skipped, since it would bring the thread back. Settling a thread with a queued
+  completion wake cancels only the results that wake carried, as removing the wake from the
+  queue does; upstream disposes the whole cohort so a sibling's late result can't unsettle the
+  thread, but here that result should reach the parent and bring it back. Threads without `returnedAt` (older servers, history from before
   it) keep the previous rule.
 - The count of threads in Needs you is state, not unread notifications. Web shows it in the tab
   title ("(2) T3 Code") and the favicon badge, desktop on the dock or taskbar icon (focusing the
@@ -357,7 +360,9 @@ Upstream-owned hooks:
   reopens them in `queued-run.cancel`, dismisses them in `thread.settle`, refuses
   `thread.auto-settle` while asks are open, accepts ask commands that change nothing, stamps
   `returnedAt` in `thread.return`, and skips idle compaction and restart continuations for a thread
-  settled since their service checked it. `streamDomainEventsAfter` (also on `ThreadManagementService`) streams from a
+  settled since their service checked it. `thread.settle` cancels a queued completion wake like
+  `queued-run.cancel` does (`dispatchQueuedRunCancel` lost its `disposes: "cohort"` mode).
+  `streamDomainEventsAfter` (also on `ThreadManagementService`) streams from a
   sequence, so the needs-you service resumes from its cursor.
 - `apps/server/src/orchestration-v2/ProjectionStore.ts`: the event in the projection switches and
   the updatedAt list, `openAsks` and `pendingGuestMessageAt` in both shell paths,
