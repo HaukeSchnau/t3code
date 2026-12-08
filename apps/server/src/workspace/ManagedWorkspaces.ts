@@ -19,6 +19,7 @@ import {
 } from "@t3tools/contracts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -37,6 +38,7 @@ import {
 } from "./IsolatedWorkspaces.ts";
 import { findRepositoryMarker } from "../vcs/RepositoryMarker.ts";
 import { removeEmptyTree } from "../world/looseFiles.ts";
+import type { WorldThreadUse } from "../world/worldTeardown.ts";
 import { registerThreadWorld } from "../world/ThreadWorldLauncher.ts";
 import {
   isWorldProjectRoot,
@@ -162,11 +164,23 @@ function isInside(candidate: string, parent: string): boolean {
 }
 
 /** Settlement and archiving hide a workspace; neither releases files a running turn uses. */
-export function keepsWorkspace(thread: OrchestrationV2ThreadShell): boolean {
+function keepsWorkspace(thread: OrchestrationV2ThreadShell): boolean {
   return (
     (thread.archivedAt === null && thread.settledOverride !== "settled") ||
     ACTIVE_RUN_STATUSES.has(thread.activityRunStatus ?? "")
   );
+}
+
+/** A thread's hold on the files it works in, for the sweeps that remove idle ones (`busyReason`). */
+export function workspaceUse(thread: OrchestrationV2ThreadShell): WorldThreadUse {
+  return {
+    active: keepsWorkspace(thread),
+    lastActivityMs: Math.max(
+      ...[thread.updatedAt, thread.settledAt, thread.archivedAt, thread.latestRunCompletedAt]
+        .filter((value) => value != null)
+        .map((value) => DateTime.toEpochMillis(value)),
+    ),
+  };
 }
 
 const make = Effect.gen(function* () {

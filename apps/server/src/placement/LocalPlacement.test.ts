@@ -10,7 +10,7 @@ import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as SqlClient from "effect/sql/SqlClient";
 import { TestClock } from "effect/testing";
-import { vi } from "vite-plus/test";
+import { afterEach, beforeEach, vi } from "vite-plus/test";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -24,6 +24,11 @@ import type { ThreadSliceMemory } from "../resourceTelemetry/HostPressure.ts";
 import * as HostResources from "../resourceTelemetry/HostResources.ts";
 import { worldThreadKey } from "../world/threadWorldPaths.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
+import * as SourceControlRepositoryService from "../sourceControl/SourceControlRepositoryService.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
+import { fakeWorldfsDaemon } from "../world/WorldfsClient.testkit.ts";
 import * as LocalPlacement from "./LocalPlacement.ts";
 
 const idle: HostResourcesSnapshot = {
@@ -46,7 +51,21 @@ interface Setup {
   readonly slices?: ReadonlyArray<ThreadSliceMemory>;
 }
 
-const layerFor = (setup: Setup, endedWaits: Ref.Ref<number>, reads: Ref.Ref<number>) =>
+// Each test asks a daemon of its own, or none, never the one this machine may run.
+beforeEach(() => {
+  vi.stubEnv("WORLDFS_SOCKET", "/nonexistent/worldfs/ctl.sock");
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
+
+const layerFor = (
+  setup: Setup,
+  endedWaits: Ref.Ref<number>,
+  reads: Ref.Ref<number>,
+  hidden: Ref.Ref<ReadonlyArray<ProjectId>>,
+  projects: Ref.Ref<ReadonlyArray<unknown>>,
+) =>
   LocalPlacement.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -70,10 +89,25 @@ const layerFor = (setup: Setup, endedWaits: Ref.Ref<number>, reads: Ref.Ref<numb
           ),
         }),
         Layer.mock(ProjectService.ProjectService)({
-          listPage: () => Effect.succeed({ projects: [], nextCursor: null } as never),
+          listPage: () =>
+            Ref.get(projects).pipe(
+              Effect.map((all) => ({ projects: all, nextCursor: null }) as never),
+            ),
           getByWorkspaceRoot: () => Effect.succeedNone,
-          create: (input) => Effect.succeed({ id: input.projectId } as never),
+          create: (input) =>
+            Ref.update(hidden, (ids) =>
+              input.archived === true ? [...ids, input.projectId] : ids,
+            ).pipe(Effect.as({ id: input.projectId } as never)),
         }),
+        SourceControlRepositoryService.layer.pipe(
+          Layer.provide(
+            Layer.mock(SourceControlProviderRegistry.SourceControlProviderRegistry)({
+              resolveLink: () => undefined,
+            }),
+          ),
+          Layer.provide(GitVcsDriver.layer.pipe(Layer.provide(VcsProcess.layer))),
+          Layer.provide(NodeCrypto.layer),
+        ),
         Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
         NodeCrypto.layer,
         Layer.mock(ThreadManagement.ThreadManagementService)({
@@ -103,15 +137,29 @@ const withPlacement = <A, E>(
   setup: Setup,
   body: (
     placement: LocalPlacement.LocalPlacement["Service"],
-    state: { readonly endedWaits: Ref.Ref<number>; readonly reads: Ref.Ref<number> },
+    state: {
+      readonly endedWaits: Ref.Ref<number>;
+      readonly reads: Ref.Ref<number>;
+      /** Projects placement created hidden. */
+      readonly hidden: Ref.Ref<ReadonlyArray<ProjectId>>;
+      /** What `listPage` lists. */
+      readonly projects: Ref.Ref<ReadonlyArray<unknown>>;
+    },
   ) => Effect.Effect<A, E, Layer.Success<ReturnType<typeof layerFor>>>,
 ) =>
   Effect.gen(function* () {
     const endedWaits = yield* Ref.make(0);
     const reads = yield* Ref.make(0);
+    const hidden = yield* Ref.make<ReadonlyArray<ProjectId>>([]);
+    const projects = yield* Ref.make<ReadonlyArray<unknown>>([]);
     return yield* Effect.gen(function* () {
-      return yield* body(yield* LocalPlacement.LocalPlacement, { endedWaits, reads });
-    }).pipe(Effect.provide(layerFor(setup, endedWaits, reads)));
+      return yield* body(yield* LocalPlacement.LocalPlacement, {
+        endedWaits,
+        reads,
+        hidden,
+        projects,
+      });
+    }).pipe(Effect.provide(layerFor(setup, endedWaits, reads, hidden, projects)));
   });
 
 const insertRun = (threadId: string, ordinal: number, status: string) =>
@@ -621,6 +669,68 @@ it.effect("copies only new, ignored env files into a clone, never over its track
       assert.isFalse(yield* fs.exists(path.join(clone, ".env")));
       assert.isFalse(yield* fs.exists(path.join(clone, ".env.shared")));
     }).pipe(Effect.scoped),
+  ),
+);
+
+it.effect("clones as a hidden project that borrows the objects of the mirror worldfs names", () =>
+  withPlacement({}, (placement, { hidden }) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const runner = yield* ProcessRunner.ProcessRunner;
+      const { source } = yield* repositoryWithOutsideLink;
+      // Not /var/lib/worlds: the cache is wherever the daemon serves it from.
+      const cache = yield* fs.makeTempDirectoryScoped({ prefix: "t3-worlds-cache-" });
+      const mirror = path.join(cache, "w", "mirrors", "example.com", "acme", "mirrored.git");
+      const mirrored = yield* runner
+        .run({ command: "git", args: ["clone", "-q", "--bare", source, mirror] })
+        .pipe(Effect.orDie);
+      assert.equal(mirrored.code, 0);
+      yield* fs.writeFileString(
+        path.join(cache, "w", "catalog.json"),
+        JSON.stringify({ repos: [{ name: "example.com/acme/mirrored", mirror }] }),
+      );
+      vi.stubEnv("WORLDFS_SOCKET", yield* fakeWorldfsDaemon({ ok: true, cache }));
+      const { projectId } = yield* placement.hydrate({
+        repository: "example.com/acme/mirrored",
+        path: "",
+        remoteUrl: source,
+        title: "mirrored",
+        files: [],
+      });
+      const { baseDir } = yield* ServerConfig.ServerConfig;
+      const clone = path.join(baseDir, "placement", "repos", "example.com", "acme", "mirrored");
+      const alternates = yield* fs.readFileString(
+        path.join(clone, ".git", "objects", "info", "alternates"),
+      );
+      assert.equal(alternates.trim(), path.join(mirror, "objects"));
+      assert.deepEqual(yield* Ref.get(hidden), [projectId]);
+    }).pipe(Effect.scoped, Effect.provide(ProcessRunner.layer)),
+  ),
+);
+
+it.effect("starts threads in a hidden clone, until its files are removed for room", () =>
+  withPlacement({}, (placement, { projects }) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { baseDir } = yield* ServerConfig.ServerConfig;
+      const clone = path.join(baseDir, "placement", "repos", "example.com", "acme", "app");
+      yield* fs.makeDirectory(clone, { recursive: true });
+      const project = (id: string, workspaceRoot: string) => ({
+        id,
+        workspaceRoot,
+        archivedAt: "2026-11-24T12:00:00.000Z",
+        world: null,
+        repositoryIdentity: { canonicalKey: "example.com/acme/app", rootPath: workspaceRoot },
+      });
+      // Archived by its user, it stays out of placement; archived by placement, it is the cache.
+      yield* Ref.set(projects, [project("archived", "/home/u/app"), project("cached", clone)]);
+      const match = { kind: "repo", repository: "example.com/acme/app", path: "" } as const;
+      assert.equal((yield* placement.report(match)).projectId, "cached");
+      yield* fs.remove(clone, { recursive: true });
+      assert.isNull((yield* placement.report(match)).projectId);
+    }),
   ),
 );
 
