@@ -449,7 +449,15 @@ const layerHttpServer = Layer.unwrap(
     return NodeHttpServer.layer(
       () => {
         const server = rejectRequestsUntilServing(
-          keepIdleConnections(guardHttpResponseWriteErrors(NodeHttp.createServer())),
+          keepIdleConnections(
+            guardHttpResponseWriteErrors(
+              // A capsule upload streams for up to its timeout; Node's default of five minutes
+              // cut one off with a 408 on 5 Dec and undid the move.
+              NodeHttp.createServer({
+                requestTimeout: Duration.toMillis(ThreadMoves.UPLOAD_TIMEOUT) + 60_000,
+              }),
+            ),
+          ),
           () => Ref.getUnsafe(migrationProgress.current),
         );
         if (config.privateNetworkOnly) {
@@ -880,8 +888,8 @@ const layerRuntimeCoreDependenciesWithoutProviders = Layer.mergeAll(
       ),
     ),
   ),
-  // Read by message dispatch: a turn on a host with no room moves its thread (patches/capsules.md).
-  Layer.provideMerge(ThreadMoves.layerHooks),
+  // Moves idle world threads off a host that stays full (patches/capsules.md).
+  Layer.provideMerge(ThreadMoves.layerRebalance),
   Layer.provideMerge(layerOrchestrationApplication),
   // References read by request fibers too (revert admission, session opens),
   // so they join the runtime context rather than one layer's construction.

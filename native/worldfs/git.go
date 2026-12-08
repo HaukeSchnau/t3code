@@ -26,6 +26,12 @@ import (
 // missing from the blobless mirror is an error, not a fetch per object.
 var noLazyFetch = []string{"GIT_NO_LAZY_FETCH=1", "GIT_TERMINAL_PROMPT=0"}
 
+// jjNoSigning keeps the commits the daemon's own jj commands write, such as
+// a snapshot or the first working-copy commit, unsigned. A user's jj config
+// that signs with ssh needs ssh-keygen, which the daemon's PATH lacks: on 5
+// Dec srv-1's exports and the jj init of new checkouts failed on it.
+const jjNoSigning = "signing.behavior=drop"
+
 // gitCmd builds a git command. env replaces nothing; it is appended.
 func gitCmd(dir string, env []string, args ...string) *exec.Cmd {
 	cmd := exec.Command("git", args...)

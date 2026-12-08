@@ -19,7 +19,6 @@ import { isCodexOverloadFailure, isMessageFreeTurn } from "@t3tools/shared/codex
 import { threadIssueKeysEqual } from "@t3tools/contracts";
 import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-definitions/registry";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
-import { CapsuleHooks } from "../capsules/CapsuleHooks.ts";
 import {
   normalizeThreadPullRequestKey,
   visibleThreadPullRequests,
@@ -189,7 +188,7 @@ import {
   type ThreadAskCommand,
 } from "./ThreadAskDecider.ts";
 import { readRunEnd, threadAfterRunEnded } from "./threadReturn.ts";
-import { isUserReply, isUserTurn } from "./userTurn.ts";
+import { isUserReply } from "./userTurn.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import { withCommandMetrics } from "../observability/Metrics.ts";
 import type { OrchestrationEffectRequestV2, PendingOrchestrationEffectV2 } from "./EffectOutbox.ts";
@@ -5164,7 +5163,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             runId: run.id,
           },
           events,
-          "cohort",
         );
       }
     }
@@ -8026,6 +8024,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ) ||
         projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
+        projection.thread.settledOverride === "settled" ||
         projection.thread.providerInstanceId !== source.providerInstanceId ||
         projection.runs.some(
           (run) =>
@@ -8052,19 +8051,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
 
     // The service checked idleness before this command; a run or a delegated result that landed
-    // since makes the thread busy, and that turn refreshes the cache anyway.
+    // since makes the thread busy, and that turn refreshes the cache anyway. A settle that landed
+    // since skips compaction, which would otherwise bring the thread back.
     if (
       command.idleCompaction === "beforeCacheExpires" &&
-      projection.runs.some(
-        (run) =>
-          run.status === "queued" ||
-          isActiveRun(run) ||
-          (run.delegatedCompletion?.disposition === "open" &&
-            run.delegatedCompletion.delivery !== null &&
-            !projection.messages.some(
-              (message) => message.id === run.delegatedCompletion?.delivery?.messageId,
-            )),
-      )
+      (projection.thread.settledOverride === "settled" ||
+        projection.runs.some(
+          (run) =>
+            run.status === "queued" ||
+            isActiveRun(run) ||
+            (run.delegatedCompletion?.disposition === "open" &&
+              run.delegatedCompletion.delivery !== null &&
+              !projection.messages.some(
+                (message) => message.id === run.delegatedCompletion?.delivery?.messageId,
+              )),
+        ))
     ) {
       yield* emit(
         events,
@@ -8106,11 +8107,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : run.id === command.restartContinuationOfRunId,
     )?.delegatedTaskId;
 
-    // Work the user did not start keeps a settled thread settled; its ask or failure brings it back.
-    if (
-      projection.thread.settledOverride === "active" ||
-      (projection.thread.settledOverride === "settled" && isUserTurn({ ...command, role: "user" }))
-    ) {
+    // Any message brings a settled thread back. Only who started the run decides whether it
+    // notifies (threadReturn.ts), so background work comes back quietly.
+    if (projection.thread.settledOverride !== null) {
       const now = yield* DateTime.now;
       const thread: OrchestrationV2AppThread = {
         ...projection.thread,
@@ -8706,25 +8705,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // Messages after failed or stopped worktree setup must wait for a worktree,
     // rather than start in the project checkout.
     const latestRun = latestExecutedRun(projection.runs);
-    // Fork (patches/capsules.md): a message that would start a turn on a host with no room moves
-    // the thread to one that has room. Messages for a moving thread wait, held, and travel with it.
-    const turnMove =
-      activeRun === undefined &&
-      latestRun !== null &&
-      (dispatchMode.type === "start_immediately" || dispatchMode.type === "queue_after_active") &&
-      command.restartContinuationOfRunId === undefined &&
-      command.manualContinuationOfRunId === undefined &&
-      command.steerFollowUpOfRunId === undefined &&
-      projection.thread.move?.state !== "moving"
-        ? yield* (yield* CapsuleHooks).moveForTurn({
-            ...projection.thread,
-            // The turn's provider, which this message may switch to.
-            providerInstanceId: modelSelection.instanceId,
-          })
-        : undefined;
+    // Fork (patches/capsules.md): a message for a moving thread waits, held, and travels with it.
     const moveHoldRun =
-      activeRun === undefined &&
-      (projection.thread.move?.state === "moving" || turnMove !== undefined)
+      activeRun === undefined && projection.thread.move?.state === "moving"
         ? (latestRun ?? undefined)
         : undefined;
     const worktreeMissingRun =
@@ -9175,12 +9158,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           reason: queuedRunStop.reason,
           now,
         });
-      }
-      if (turnMove !== undefined) {
-        // Waits for this dispatch's thread lock, so the move starts once the held message is in.
-        yield* (yield* CapsuleHooks)
-          .startMove({ threadId: command.threadId, move: turnMove })
-          .pipe(Effect.forkDetach);
       }
       return;
     }
@@ -13452,8 +13429,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const dispatchQueuedRunCancel = Effect.fn("Orchestrator.dispatchQueuedRunCancel")(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "queued-run.cancel" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
-    // Settling disposes a cancelled wake's whole cohort, so a sibling's late result cannot unsettle it.
-    disposes: "wake" | "cohort" = "wake",
   ) {
     const projection = yield* loadProjectionForCommand(
       command,
@@ -13487,9 +13462,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         disposition: "disposed",
         now,
         cancelQueuedDelivery: false,
-        ...(disposes === "wake"
-          ? { interruptedWakeTaskIds: queuedMessage.delegatedCompletion.taskIds }
-          : {}),
+        interruptedWakeTaskIds: queuedMessage.delegatedCompletion.taskIds,
       });
     }
     yield* emitQueuedRunCancellation({ command, events, projection, run: queuedRun, now });

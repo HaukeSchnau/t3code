@@ -2215,10 +2215,19 @@ it.layer(layerContinuationWorkerTest)("interrupted completion wakes", (it) => {
     }),
   );
 
-  it.effect("settling with a queued completion wake disposes its running siblings", () =>
+  it.effect("settling with a queued completion wake still delivers its running siblings", () =>
     Effect.gen(function* () {
-      const { orchestrator, sink, now, threadId, originRunId, sibling, wake, completeSibling } =
-        yield* queueCompletionWakeBesideRunningSibling("sibling-settle");
+      const {
+        orchestrator,
+        sink,
+        now,
+        threadId,
+        originRunId,
+        incomingTaskId,
+        sibling,
+        wake,
+        completeSibling,
+      } = yield* queueCompletionWakeBesideRunningSibling("sibling-settle");
       const busy = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
         (run) => run.status === "running",
       )!;
@@ -2255,37 +2264,30 @@ it.layer(layerContinuationWorkerTest)("interrupted completion wakes", (it) => {
         ["cancelled"],
       );
       const afterSettle = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(afterSettle.thread.settledOverride, "settled");
       assert.equal(
+        afterSettle.subagents.find((task) => task.id === incomingTaskId)?.completionDelivery?.state,
+        "disposed",
+      );
+      assert.notEqual(
         afterSettle.subagents.find((task) => task.id === sibling.id)?.completionDelivery?.state,
         "disposed",
       );
 
+      // The sibling's late result is delivered and brings the settled thread back.
       const afterSequence = yield* completeSibling;
-      yield* sink.stream({ afterSequence, eventType: "subagent.updated" }).pipe(
-        Stream.filter(
-          (stored) =>
-            stored.event.type === "subagent.updated" &&
-            stored.event.payload.id === sibling.id &&
-            stored.event.payload.status === "completed",
-        ),
+      yield* sink.stream({ afterSequence, eventType: "thread.unsettled" }).pipe(
+        Stream.filter((stored) => stored.event.threadId === threadId),
         Stream.take(1),
         Stream.runDrain,
       );
       const afterLateResult = yield* orchestrator.getThreadProjection(threadId);
-      assert.equal(
-        afterLateResult.subagents.find((task) => task.id === sibling.id)?.completionDelivery?.state,
-        "disposed",
-      );
+      assert.isNull(afterLateResult.thread.settledOverride);
       assert.deepEqual(
-        afterLateResult.runs.map((run) => run.id),
-        afterSettle.runs.map((run) => run.id),
+        afterLateResult.runs.find((run) => run.id === originRunId)?.delegatedCompletion?.delivery
+          ?.taskIds,
+        [sibling.id],
       );
-      assert.equal(
-        afterLateResult.runs.find((run) => run.id === originRunId)?.delegatedCompletion
-          ?.disposition,
-        "disposed",
-      );
-      assert.equal(afterLateResult.thread.settledOverride, "settled");
     }),
   );
 });
