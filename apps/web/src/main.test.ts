@@ -4,6 +4,7 @@ vi.mock("./appInit", () => ({ startAppServices: () => ({ load: async () => {} })
 vi.mock("./AppRoot", () => ({ AppRoot: () => null }));
 vi.mock("./i18n/runtime", () => ({ whenLocaleReady: async () => {} }));
 vi.mock("./surfaceGrainTile", () => ({ startSurfaceGrainTiles: () => {} }));
+vi.mock("./lib/visibleAnimation", () => ({ trackWindowAnimationState: () => () => {} }));
 // Dev builds load the gap console without awaiting it, which would outlive the test.
 vi.mock("./components/chat/timelineGapRecorderEnabled", () => ({
   timelineGapRecorderEnabled: false,

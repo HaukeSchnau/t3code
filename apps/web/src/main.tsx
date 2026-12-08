@@ -13,11 +13,14 @@ import { whenLocaleReady } from "./i18n/runtime";
 import { chunkLoadState } from "./lib/chunkReloadGuard";
 import { timelineGapRecorderEnabled } from "./components/chat/timelineGapRecorderEnabled";
 import { startSurfaceGrainTiles } from "./surfaceGrainTile";
+import { trackWindowAnimationState } from "./lib/visibleAnimation";
 
 if (timelineGapRecorderEnabled) void import("./components/chat/timelineGapConsole");
 
 const stopTrackingKeyboardLayout = trackKeyboardLayout();
 import.meta.hot?.dispose(stopTrackingKeyboardLayout);
+const stopTrackingWindowAnimationState = trackWindowAnimationState();
+import.meta.hot?.dispose(stopTrackingWindowAnimationState);
 
 const router = startAppServices();
 startSurfaceGrainTiles();
