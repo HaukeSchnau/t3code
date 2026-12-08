@@ -30,11 +30,41 @@ control socket and the rules. In short:
 - The Linux Release ships the binary (`nix/worldfs.nix`, a payload in `flake.nix`). Infra runs it
   as the `worldfs` user unit and owns the machine cache. The daemon moves to a new Release's
   binary in its own process once no thread runs, so no deploy restarts it. A process left in a
-  thread, such as a dev server, keeps that thread running in the daemon's eyes, so T3 vouches for
-  worlds where no thread that shares them runs anything of its own, no open terminal included
-  (`upgrade`, `vouchIdleThreads` in `apps/server/src/capsules/ThreadMoves.ts`). A vouch counts
-  only for the upgrade attempt it asks for, and only for threads launched before T3 began to
-  check (`since`).
+  thread, such as a dev server, keeps that thread running in the daemon's eyes: on 3 Dec one held
+  tower's daemon on the old build for two and a half days, and capsule moves are refused while a
+  daemon is behind. T3 lets the daemon go in two ways:
+  - Every minute it vouches for the worlds the upgrade waits on where no thread that shares them
+    runs anything of its own: no turn or background work, no provider session, one still opening
+    included, and no open terminal (`upgrade`, `vouchIdleThreads` in
+    `apps/server/src/capsules/ThreadMoves.ts`). What else runs there, such as that dev server, keeps
+    running. It is the only help when T3 updates at an idle moment.
+  - At T3's forced release restart (patches/release-lease.md) worldfs updates too, as Hauke
+    decided on 6 Dec (fu-cc6c5dee): dev servers in threads stop and start again on the next turn.
+    Before the effect worker resumes any turn, startup recovery stops every world the upgrade waits
+    on with `agent-exec world-stop` and vouches for them (`stopWorldsForRelease` in
+    `apps/server/src/world/worldfsRelease.ts`, through `WorldThreadHooks.followRelease`). Each
+    thread of a stopped world reads what ran there as restart-cancelled background work on its
+    next turn; a process names its thread by the `T3CODE_THREAD_ID` T3 gives agents and
+    terminals, and what names none, such as an agent-service, goes to every thread of the world.
+    Terminals need nothing more: no shell outlives T3's restart, and the stop ends jobs a user
+    detached in one, so T3's terminal records stay as they are.
+
+  `upgrade` checks the Release before it answers, because T3 restarts right after a deploy and the
+  daemon polls every 30 seconds, and says `checked` once that check finished. An upgrade that waits
+  on nothing then stops accepting before the answer, so whatever T3 launches next waits for the new
+  daemon. T3 stops worlds only on a `checked` answer: a daemon from before forced upgrades answers
+  with its last poll's state, and one from before vouching refuses `upgrade`; T3 then stops nothing
+  and recovery goes on. A check a slow catalog poll holds past 10 seconds answers `checked: false`,
+  and T3 asks up to three more times. Recovery waits for the stops it started for up to 10
+  minutes. A stop cut short goes on in systemd and could end the agent of a turn resumed in that
+  world, but `/healthz` waits for startup and a deploy rolls back after 30 minutes without it.
+  agent-exec waits for the project controller's retirement, which stops each instance within its
+  own limit, and bounds each `systemctl stop` itself; systemd kills what ignores the stop. Only a
+  project instance lock held for minutes, as a bundle refresh can, runs past the cap.
+  A vouch counts only for the upgrade attempt it asks for, and only for threads launched before T3
+  began to check (`since`). One with `stopped` says T3 stopped those worlds itself, so a launch in
+  the minute before no longer holds them.
+
 - A daemon behind its Release still serves capsules as long as it knows their methods. Both hosts
   ask, without changing anything, before the source records a move and before the target accepts
   it (`worldfsCannotMove` in `world/worldfsRelease.ts`: an import of a thread it doesn't have answers
@@ -61,6 +91,8 @@ agent-exec runs each thread's agent inside its world (`native/agent-exec/worlds.
   `world.json`'s `neverCommit`, a 1 MiB limit and private keys. `--mount` binds a host path
   read-only at the same path in every launch; a path missing on the host is left out, so a store
   that is absent in a world means the host hasn't mounted it.
+- `world-stop ROOT` stops everything the thread world runs, as `retire` does, keeps its files and
+  registration, and prints what ran, as a capsule's residue lists it.
 - `retire ROOT --remove-checkout` stops the thread's processes and calls `teardown`. It refuses,
   and keeps everything, while the daemon reports work no remote has or ROOT holds files outside
   the thread's checkouts (the daemon's `status`), or the world repo's notes have changes or

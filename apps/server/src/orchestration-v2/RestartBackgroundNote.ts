@@ -85,6 +85,14 @@ export function cancelledTurnItemWork(
   }
 }
 
+/**
+ * A process or service a forced release restart stopped in the thread's world (patches/worldfs.md).
+ * Like a dev server's shell, it wakes no one: the agent reads it on its next turn.
+ */
+export function stoppedWorldWork(label: string): Work {
+  return { kind: "shell", label: compactLabel(label) ?? "process" };
+}
+
 /** Returns the awaiting provider thread; native subagents can run on children while their launching turn awaits them. */
 export function awaitingProviderThreadId(
   item: OrchestrationV2TurnItem,

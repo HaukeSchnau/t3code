@@ -35,6 +35,10 @@ const listenFDEnv = "WORLDFS_LISTEN_FD"
 // launch has had time to create the namespace that makes it live.
 const launchGrace = time.Minute
 
+// upgradeCheckWait bounds how long ctl "upgrade" waits for its release check
+// before it answers with the state it has; T3 gives up after 15 s.
+var upgradeCheckWait = 10 * time.Second
+
 type pendingUpgrade struct {
 	Revision string    `json:"revision"`
 	Since    time.Time `json:"since"`
@@ -82,6 +86,9 @@ func (m *machine) releaseRevision() (string, error) {
 type vouch struct {
 	at      time.Time
 	threads map[string]bool
+	// stopped: T3 stopped these threads' worlds itself before it vouched, at
+	// its forced release restart, so a recent launch of theirs is over too.
+	stopped bool
 }
 
 // vouchFor is T3's word as of `at`, when it began to check: a thread launched
@@ -111,6 +118,9 @@ func (m *machine) busyThreads(v vouch) []string {
 	var busy []string
 	for _, c := range all {
 		idle := v.threads[c.id] && v.at.After(c.launched)
+		if idle && v.stopped {
+			continue
+		}
 		if time.Since(c.launched) < launchGrace || (c.key != 0 && !idle && m.ns.live(c.key)) {
 			busy = append(busy, c.id)
 		}
@@ -122,22 +132,31 @@ func (m *machine) busyThreads(v vouch) []string {
 // followRelease upgrades the daemon to the release command's revision once
 // no thread is busy. The catalog poll calls it, so no refresh runs at once.
 func (m *machine) followRelease(v vouch) {
+	if rev, busy := m.checkRelease(v); rev != "" && len(busy) == 0 {
+		m.reexec(rev, v)
+	}
+}
+
+// checkRelease publishes the upgrade the release command's revision asks for
+// and the threads it waits on, and returns them; rev is "" without one. The
+// caller holds m.periodic.
+func (m *machine) checkRelease(v vouch) (rev string, busy []string) {
 	rev, err := m.releaseRevision()
 	if err != nil {
 		if err.Error() != m.releaseErr {
 			log.Printf("release: %v", err)
 		}
 		m.releaseErr = err.Error()
-		return
+		return "", nil
 	}
 	m.releaseErr = ""
 	if rev == "" || rev == revision {
 		m.mu.Lock()
 		m.upgrade = nil
 		m.mu.Unlock()
-		return
+		return "", nil
 	}
-	busy := m.busyThreads(v)
+	busy = m.busyThreads(v)
 	m.mu.Lock()
 	if m.upgrade == nil || m.upgrade.Revision != rev {
 		m.upgrade = &pendingUpgrade{Revision: rev, Since: time.Now().UTC().Truncate(time.Second)}
@@ -145,9 +164,7 @@ func (m *machine) followRelease(v vouch) {
 	}
 	m.mu.Unlock()
 	m.waitFor(v, busy)
-	if len(busy) == 0 {
-		m.reexec(rev, v)
-	}
+	return rev, busy
 }
 
 // waitFor publishes the threads the upgrade waits on. A vouch holds only for

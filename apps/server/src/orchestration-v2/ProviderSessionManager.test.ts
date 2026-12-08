@@ -66,6 +66,7 @@ import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import { WorldThreadHooks } from "../world/WorldThreadHooks.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as CommandOutputHub from "./CommandOutputHub.ts";
@@ -1374,6 +1375,57 @@ it.effect("ProviderSessionManagerV2 releases sessions when their provider instan
       Effect.provide(layerTest({ state, idleTimeoutMs: 60_000, eventStreamsEnded, retired })),
     );
   }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 counts a session that is still opening, so worldfs is not told its world is idle",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const eventStreamsEnded = yield* Queue.unbounded<ProviderSessionId>();
+      const registered = yield* Deferred.make<void>();
+      const proceed = yield* Deferred.make<void>();
+      const effect = Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-provider-session-manager-opening");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        // An MCP sign-in reopens the session without a turn; the world registers first.
+        const opening = yield* manager
+          .open({ threadId, providerSessionId, modelSelection, runtimePolicy })
+          .pipe(
+            Effect.provide(
+              Layer.mock(WorldThreadHooks)({
+                ensure: () =>
+                  Deferred.succeed(registered, undefined).pipe(
+                    Effect.andThen(Deferred.await(proceed)),
+                  ),
+              }),
+            ),
+            Effect.forkChild,
+          );
+        yield* Deferred.await(registered);
+        assert.isFalse(yield* manager.isLive(providerSessionId));
+        assert.isTrue(yield* manager.isLiveOrOpening(providerSessionId));
+        yield* Deferred.succeed(proceed, undefined);
+        yield* Fiber.join(opening);
+        assert.isTrue(yield* manager.isLiveOrOpening(providerSessionId));
+        yield* manager.close(providerSessionId);
+        assert.isFalse(yield* manager.isLiveOrOpening(providerSessionId));
+      });
+
+      yield* effect.pipe(
+        Effect.provide(layerTest({ state, idleTimeoutMs: 60_000, eventStreamsEnded })),
+      );
+    }),
 );
 
 it.effect("ProviderSessionManagerV2 opens provider sessions inside the installation gate", () =>

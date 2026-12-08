@@ -37,6 +37,8 @@ class CapsuleTests(WorldTestCase):
         def run(command, **kwargs):
             if command[0] == "agent-service":
                 self.unpublished.append(command[2:])
+                # As agent-service does: a child writes to agent-exec's stdout unless told otherwise.
+                print(f"Removed publish for {command[2]}.", file=kwargs.get("stdout") or sys.stdout)
                 return None
             return real_run(command, **kwargs)
 
@@ -51,6 +53,8 @@ class CapsuleTests(WorldTestCase):
         umask = os.umask(0o077)
         os.umask(umask)
         self.addCleanup(os.umask, umask)
+        # The processes these tests start run for no T3 thread, whatever ran the tests.
+        os.environ.pop("T3CODE_THREAD_ID", None)
 
         def export(request):
             (Path(request["dir"]) / "index.json").write_text('{"repos": []}\n')
@@ -233,6 +237,28 @@ class CapsuleTests(WorldTestCase):
         # worldfs puts the checkout back; its view gets a new admin link.
         self.assertFalse((root / "Repos/x/a").exists())
         self.assertFalse((root / "Repos/x/b").exists())
+
+    def test_a_forced_release_restart_stops_a_thread_world_and_says_what_ran(self):
+        record = self.create()
+        root = Path(record["root"])
+        # A dev server the parent thread left running, and a command no T3 thread started.
+        server = self.spawn(["sleep", "60"], cwd=root, env={**os.environ, "T3CODE_THREAD_ID": "thread-parent"})
+        unnamed = self.spawn(["sleep", "61"], cwd=root)
+        self.cgroup = self.base / "cgroup"
+        self.unit("agent-command-1.scope", server.pid)
+        self.unit("agent-command-2.scope", unnamed.pid)
+
+        visible = workspaces.visible_root(record)
+        self.assertEqual(self.agent_exec("world-stop", str(root)), {"residue": [
+            {"kind": "process", "unit": "agent-command-1.scope", "command": "sleep 60",
+             "cwd": visible, "ports": [], "thread": "thread-parent"},
+            {"kind": "process", "unit": "agent-command-2.scope", "command": "sleep 61",
+             "cwd": visible, "ports": []},
+        ]})
+        # Stopped as retire stops it. worldfs holds and exports nothing, and the world stays.
+        self.assertIn(runtime.thread_slice(record), self.stopped)
+        self.assertFalse({"hold", "export", "teardown"} & set(self.daemon.methods()))
+        self.assertEqual(runtime.lookup(root), record)
 
     def test_a_worldfs_that_cannot_hold_yet_refuses_before_the_thread_stops(self):
         record = self.create()

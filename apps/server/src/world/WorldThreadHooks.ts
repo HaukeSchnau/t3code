@@ -3,6 +3,8 @@ import type { ThreadId, WorldThreadStatus } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 
+import type { CapsuleResidue } from "./ThreadWorldLauncher.ts";
+
 /**
  * What the rest of the server asks about thread worlds (patches/worlds.md). The defaults do
  * nothing, so hosts and tests without worlds never notice.
@@ -32,6 +34,14 @@ export const WorldThreadHooks = Context.Reference<{
     readonly cwd: string;
     readonly path: string;
   }) => Effect.Effect<void, string>;
+  /**
+   * At a forced release restart, before any turn starts again: stops the thread worlds the worldfs
+   * daemon's pending upgrade waits on, so it follows its release (patches/worldfs.md). Gives
+   * `record` what ran, by the thread it ran for, as each world stops.
+   */
+  readonly followRelease: (
+    record: (threadId: ThreadId, residue: ReadonlyArray<CapsuleResidue>) => Effect.Effect<void>,
+  ) => Effect.Effect<void>;
 }>("t3/world/WorldThreadHooks", {
   defaultValue: () => ({
     ensure: () => Effect.void,
@@ -40,5 +50,6 @@ export const WorldThreadHooks = Context.Reference<{
     turnEnded: () => Effect.void,
     claudePreToolUse: () => Effect.undefined,
     keepHomeFile: () => Effect.fail("This server runs no thread worlds."),
+    followRelease: () => Effect.void,
   }),
 });
