@@ -130,8 +130,14 @@ export const layer: Layer.Layer<
           cwd: scope.cwd,
           failed: run.status === "failed",
         });
-        // A thread world pushes its notes at every turn's end (patches/worlds.md).
-        yield* (yield* WorldThreadHooks).turnEnded({ threadId: input.threadId, cwd: scope.cwd });
+        // A thread world pushes its notes at every turn's end, and gives repos it checked out
+        // during the run their baseline (patches/worlds.md).
+        yield* (yield* WorldThreadHooks).turnEnded({
+          threadId: input.threadId,
+          cwd: scope.cwd,
+          ordinal: run.ordinal,
+          requestedAt: run.requestedAt,
+        });
       }
       const capturedAt = yield* DateTime.now;
       const baselineOrdinalWithinScope = Math.max(0, run.ordinal - 1);

@@ -281,11 +281,18 @@ func TestStatusAndTeardown(t *testing.T) {
 	}
 	sa, sb := repos[0], repos[1]
 	if sa.State != "checked-out" || sa.Dirty != 1 || sa.Commits != 0 || !sa.LostOnTeardown ||
-		len(sa.Branches) != 1 || sa.Branches[0].Name != "feature" || sa.Branches[0].Commits != 1 {
+		len(sa.Branches) != 1 || sa.Branches[0].Name != "feature" || sa.Branches[0].Commits != 1 ||
+		!sa.CheckedOutAt.Equal(th.Repos[a].CheckedOutAt) || sa.CheckedOutAt.IsZero() {
 		t.Fatalf("a: %+v", sa)
 	}
-	if sb.State != "view" || !sb.Following || sb.LostOnTeardown {
+	if sb.State != "view" || !sb.Following || sb.LostOnTeardown || !sb.CheckedOutAt.IsZero() {
 		t.Fatalf("b: %+v", sb)
+	}
+	brief := m.briefStatus(th)["repos"].([]repoBrief)
+	if len(brief) != 2 ||
+		brief[0] != (repoBrief{a, sa.Dir, "checked-out", sa.Version, sa.CheckedOutAt}) ||
+		brief[1] != (repoBrief{b, sb.Dir, "view", sb.Version, time.Time{}}) {
+		t.Fatalf("brief status: %+v", brief)
 	}
 
 	ns.alive = true
