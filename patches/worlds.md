@@ -87,6 +87,18 @@ notion of any of it.
     since the daemon forgets them then. Once retire succeeds, it deletes its threads' checkpoint
     refs from those repos' mirrors, found through the world's catalog. A refused retire keeps
     them: the thread world stays and can still rewind.
+- **Pull requests of checkouts.** A world project tracks no folders, so upstream finds no
+  repository to link a thread's pull requests from or to read them through. When a thread's own
+  events refresh its links, `ThreadPullRequestService` asks `WorldThreadHooks.checkoutBranches`
+  for each open checkout's branches: the bookmarks on the nearest change between the trunk and
+  `@` that has any, or Git's branch without jj. It links an open pull request of each, once, as
+  it does a tracked repository's. A read of a repository no project has exactly goes, for a world
+  project, through `repositoryFolder`: the world's mirror anchor of that repository, which every
+  thread's checkout of it shares, also once the checkout is closed (`worldRoute` in
+  `PullRequestService`). It comes before another project's checkout on the same host. The
+  detail's `workspaceRoot` stays the world project's root (`actionRoot`), so a checkout started
+  from it never lands in the mirror. `PullRequestRef` names a project, not a thread, so a read
+  can't pick one thread's checkout.
 - **Teardown (decision 2).** Every 10 minutes the sweep looks at each thread world. It runs
   `agent-exec retire --remove-checkout` only when its threads are settled, archived or deleted and
   quiet for 6 hours (past a provider session's longest pin), the daemon answers and reports no
@@ -183,7 +195,10 @@ around them:
   `orchestration-v2/CheckpointCaptureService.ts` (one `turnEnded` after the jj seal),
   `orchestration-v2/CheckpointService.ts` (checkouts in `repositoryScopesIfReadable`, and the
   scope name and ref prefix exported), `checkpointing/CheckpointStore.ts` (the Git driver inside
-  worlds), `checkpointing/CheckpointDiffQuery.ts` (`checkpointCwd`), `orchestration-v2/CheckpointRollbackService.ts` (`prepareRewind`, and a world thread's
+  worlds), `checkpointing/CheckpointDiffQuery.ts` (`checkpointCwd`),
+  `orchestration-v2/ThreadPullRequestService.ts` (checkout branches next to tracked repositories),
+  `pullRequest/PullRequestService.ts` (`worldRoute`, and an `extra` list for
+  `readWorkspaceProjects`), `orchestration-v2/CheckpointRollbackService.ts` (`prepareRewind`, and a world thread's
   repositories restored), `ProviderSessionManager.ts`
   (one `ensure` before the workspace check), `Adapters/ClaudeAdapterV2.ts` (the PreToolUse
   matcher), `vcs/VcsStatusBroadcaster.ts`, `ProjectStore.ts`, `ProjectCommands.ts`,

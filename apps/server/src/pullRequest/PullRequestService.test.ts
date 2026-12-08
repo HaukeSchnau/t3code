@@ -1,4 +1,4 @@
-import { SourceControlProviderKind } from "@t3tools/contracts";
+import { SourceControlProviderKind, WorldId } from "@t3tools/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as KeyValueStore from "effect/persistence/KeyValueStore";
@@ -42,6 +42,7 @@ import * as PullRequestProviderRegistry from "./PullRequestProviderRegistry.ts";
 import * as PullRequestService from "./PullRequestService.ts";
 import * as PullRequestReadCache from "./PullRequestReadCache.ts";
 import { resolveTarget } from "./pullRequestTarget.ts";
+import { WorldThreadHooks } from "../world/WorldThreadHooks.ts";
 
 function project(input: {
   readonly id: string;
@@ -2948,6 +2949,66 @@ it.effect.each([
         message: `${repository} is not a project in T3 Code. Add it as a project to read its change requests.`,
       });
     }
+  }),
+);
+
+it.effect("reads a world project's change request through the world's mirror of it", () =>
+  Effect.gen(function* () {
+    const mirror = "/t3/worlds/.mirrors/schnau/github.com/acme/web";
+    const seen: Array<string> = [];
+    const service = yield* makeService({
+      projects: [
+        {
+          ...project({ id: "world", title: "Schnau", workspaceRoot: "/t3/worlds/schnau" }),
+          world: WorldId.make("schnau"),
+        },
+        // Another repository on the host, whose checkout would otherwise route the read.
+        project({ id: "other", title: "other", workspaceRoot: "/other", repository: "acme/other" }),
+      ],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          getChangeRequestSummary: (input) =>
+            Effect.sync(() => {
+              seen.push(`${input.cwd} ${input.repository}`);
+              return changeRequest(7, "2026-07-02T00:00:00Z");
+            }),
+          getChangeRequest: (input) =>
+            Effect.sync(() => {
+              seen.push(`${input.cwd} ${input.repository}`);
+              return hostedChangeRequest("Body");
+            }),
+        }),
+      ],
+      resolveRepositoryIdentity: (cwd) =>
+        Effect.succeed(
+          cwd === mirror
+            ? project({ id: "web", title: "web", workspaceRoot: mirror, repository: "acme/web" })
+                .repositoryIdentity!
+            : null,
+        ),
+    });
+    const hooks = yield* WorldThreadHooks;
+    const reference = {
+      projectId: "world" as ProjectId,
+      host: "github.com",
+      repository: "acme/web",
+      number: 7,
+    };
+    const detail = yield* Effect.gen(function* () {
+      yield* service.summary(reference, { recoverTransientFailure: false });
+      return yield* service.detail(reference);
+    }).pipe(
+      Effect.provideService(WorldThreadHooks, {
+        ...hooks,
+        repositoryFolder: ({ world, repository }) =>
+          Effect.succeed(
+            world === "schnau" && repository === "github.com/acme/web" ? mirror : undefined,
+          ),
+      }),
+    );
+    assert.deepStrictEqual(seen, [`${mirror} acme/web`, `${mirror} acme/web`]);
+    // A checkout started from the detail goes to the world project, never into the mirror.
+    assert.strictEqual(detail.workspaceRoot, "/t3/worlds/schnau");
   }),
 );
 
