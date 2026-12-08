@@ -1,7 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { EnvironmentId, ThreadId, type HostResourcesSnapshot } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId, type HostResourcesSnapshot } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -20,7 +20,9 @@ import * as ProcessRunner from "../processRunner.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import type { ThreadSliceMemory } from "../resourceTelemetry/HostPressure.ts";
 import * as HostResources from "../resourceTelemetry/HostResources.ts";
+import { worldThreadKey } from "../world/threadWorldPaths.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as LocalPlacement from "./LocalPlacement.ts";
 
@@ -37,7 +39,11 @@ interface Setup {
   /** Each call to `read` takes the next entry; the last one repeats. `"fail"` dies. */
   readonly resources?: ReadonlyArray<HostResourcesSnapshot | "fail">;
   readonly waitingSince?: string | null;
+  /** The size the waiting thread's placement gave it. */
+  readonly threadMemoryBytes?: number;
   readonly endWaitFails?: boolean;
+  /** What the agents slice's thread slices hold. */
+  readonly slices?: ReadonlyArray<ThreadSliceMemory>;
 }
 
 const layerFor = (setup: Setup, endedWaits: Ref.Ref<number>, reads: Ref.Ref<number>) =>
@@ -52,6 +58,7 @@ const layerFor = (setup: Setup, endedWaits: Ref.Ref<number>, reads: Ref.Ref<numb
           } as never),
         }),
         Layer.mock(HostResources.HostResources)({
+          threadSlices: Effect.succeed(setup.slices ?? []),
           read: Ref.getAndUpdate(reads, (count) => count + 1).pipe(
             Effect.flatMap((count) => {
               const resources = setup.resources ?? [idle];
@@ -77,6 +84,7 @@ const layerFor = (setup: Setup, endedWaits: Ref.Ref<number>, reads: Ref.Ref<numb
                   setup.waitingSince === undefined
                     ? "2026-11-24T12:00:00.000Z"
                     : setup.waitingSince,
+                threadMemoryBytes: setup.threadMemoryBytes,
               },
             } as never),
           dispatch: () =>
@@ -181,11 +189,11 @@ it.effect("reports updating while a release keeps asking, and takes work once it
   withPlacement({}, (placement) =>
     Effect.gen(function* () {
       assert.isFalse((yield* placement.report()).updating);
-      yield* placement.drain;
+      yield* placement.drain();
       yield* TestClock.adjust("14 minutes");
       assert.isTrue((yield* placement.report()).updating);
       // Each retry of the waiting release renews the drain.
-      yield* placement.drain;
+      yield* placement.drain();
       yield* TestClock.adjust("14 minutes");
       assert.isTrue((yield* placement.report()).updating);
       yield* TestClock.adjust("1 minute");
@@ -197,39 +205,130 @@ it.effect("reports updating while a release keeps asking, and takes work once it
 it.effect("takes placed threads again an hour into a drain, while newer releases keep asking", () =>
   withPlacement({}, (placement, { endedWaits }) =>
     Effect.gen(function* () {
-      yield* placement.drain;
+      yield* placement.drain();
       const waiter = yield* placement
         .awaitRoom(ThreadId.make("thread-waiting"), 0)
         .pipe(Effect.forkChild);
       // A host whose deploy retries every 2 minutes.
       for (let minute = 2; minute < 60; minute += 2) {
         yield* TestClock.adjust("2 minutes");
-        yield* placement.drain;
+        yield* placement.drain();
       }
       assert.isTrue((yield* placement.report()).updating);
       assert.isUndefined(waiter.pollUnsafe());
       yield* TestClock.adjust("2 minutes");
-      yield* placement.drain;
+      yield* placement.drain();
       assert.isFalse((yield* placement.report()).updating);
       yield* TestClock.adjust("3 seconds");
       yield* Fiber.join(waiter);
       assert.equal(yield* Ref.get(endedWaits), 1);
       // Retries past the hour leave the host available.
       yield* TestClock.adjust("117 seconds");
-      yield* placement.drain;
+      yield* placement.drain();
       assert.isFalse((yield* placement.report()).updating);
       // Once nothing has asked for 15 minutes, the next call starts a new hour.
       yield* TestClock.adjust("15 minutes");
-      yield* placement.drain;
+      yield* placement.drain();
       assert.isTrue((yield* placement.report()).updating);
     }),
+  ),
+);
+
+it.effect("leaves draining to a host that began first, and ends its own drain for it", () =>
+  withPlacement({}, (placement) =>
+    Effect.gen(function* () {
+      yield* placement.drain({ start: false });
+      assert.isFalse((yield* placement.report()).updating);
+      assert.isUndefined((yield* placement.report()).drainingSince);
+      yield* placement.drain();
+      const since = (yield* placement.report()).drainingSince;
+      assert.isDefined(since);
+      // Renewing keeps when it began, which peers compare.
+      yield* TestClock.adjust("5 minutes");
+      yield* placement.drain();
+      assert.equal((yield* placement.report()).drainingSince, since);
+      yield* placement.endDrain;
+      assert.isFalse((yield* placement.report()).updating);
+      assert.isUndefined((yield* placement.report()).drainingSince);
+    }),
+  ),
+);
+
+const GiB = 1024 ** 3;
+const insertThread = (
+  threadId: string,
+  projectId: string,
+  parentThreadId: string | null = null,
+  delegatedFrom?: string,
+) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const lineage = JSON.stringify({
+      parentThreadId,
+      relationshipToParent: parentThreadId === null ? null : "subagent",
+      rootThreadId: parentThreadId ?? threadId,
+    });
+    const delegated =
+      delegatedFrom === undefined
+        ? ""
+        : `,"delegatedFrom":{"environmentId":"env-there","threadId":"${delegatedFrom}","title":"Parent"}`;
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_threads
+        (thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+         created_at, updated_at, payload_json)
+      VALUES (${threadId}, ${projectId}, 'A thread', 'codex', 'full-access', 'default',
+        '1970-01-01T00:00:00.000Z', '1970-01-01T00:00:00.000Z',
+        ${`{"lineage":${lineage}${delegated}}`})
+    `;
+  });
+const sliceOf = (threadId: string, currentGiB: number, peakGiB: number): ThreadSliceMemory => ({
+  key: worldThreadKey(ThreadId.make(threadId)).slice("t3-".length),
+  currentBytes: currentGiB * GiB,
+  peakBytes: peakGiB * GiB,
+});
+
+it.effect("learns what a project's threads need from their slices, delegated tasks included", () =>
+  withPlacement(
+    {
+      slices: [
+        sliceOf("first", 1, 2),
+        sliceOf("first-delegate", 3, 3),
+        sliceOf("second", 2, 2),
+        sliceOf("third", 1, 6),
+        sliceOf("other", 9, 9),
+        sliceOf("remote-delegate-1", 1, 1),
+        sliceOf("remote-delegate-2", 1, 1),
+      ],
+    },
+    (placement) =>
+      Effect.gen(function* () {
+        // A peak from before the 14 days counts no more, though the family is sampled again.
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`
+          INSERT INTO placement_family_peaks (family_thread_id, project_id, peak_bytes, updated_at)
+          VALUES ('second', 't3code', ${9 * GiB}, '1969-12-01T00:00:00.000Z')
+        `;
+        yield* insertThread("first", "t3code");
+        yield* insertThread("first-delegate", "t3code", "first");
+        yield* insertThread("second", "t3code");
+        yield* insertThread("third", "t3code");
+        yield* insertThread("other", "notes");
+        // Tasks another host delegated count as one family, that host's thread.
+        yield* insertThread("remote-delegate-1", "notes", null, "parent-there");
+        yield* insertThread("remote-delegate-2", "notes", null, "parent-there");
+        yield* TestClock.adjust("1 minute");
+        // Families of 4 (with the delegate), 2 and 6 GiB: the 75th percentile is 6.
+        assert.equal(yield* placement.projectPeakBytes(ProjectId.make("t3code")), 6 * GiB);
+        // Two families, one of them two delegated tasks, are too few to go by.
+        assert.isUndefined(yield* placement.projectPeakBytes(ProjectId.make("notes")));
+      }),
   ),
 );
 
 it.effect("keeps a thread waiting while a release waits for the host", () =>
   withPlacement({}, (placement, { endedWaits }) =>
     Effect.gen(function* () {
-      yield* placement.drain;
+      yield* placement.drain();
       const waiter = yield* placement
         .awaitRoom(ThreadId.make("thread-waiting"), 0)
         .pipe(Effect.forkChild);
@@ -522,6 +621,74 @@ it.effect("copies only new, ignored env files into a clone, never over its track
       assert.isFalse(yield* fs.exists(path.join(clone, ".env")));
       assert.isFalse(yield* fs.exists(path.join(clone, ".env.shared")));
     }).pipe(Effect.scoped),
+  ),
+);
+
+it.effect("admits a placed thread by the size its decider gave it, when smaller", () =>
+  withPlacement(
+    {
+      // 3.9 GiB left for agents, whose heaviest threads peaked at 4.5.
+      resources: [
+        {
+          ...idle,
+          agents: {
+            running: 0,
+            memoryCurrentBytes: 1.1 * GiB,
+            memoryMaxBytes: 5 * GiB,
+            threadPeakBytes: 4.5 * GiB,
+          },
+        },
+      ],
+    },
+    (placement) =>
+      Effect.gen(function* () {
+        const placed = {
+          decidedBy: { environmentId: EnvironmentId.make("srv-2"), label: "srv-2" },
+          environmentId: EnvironmentId.make("env-here"),
+          label: "here",
+          reason: "1 free agent slot",
+          candidates: [],
+          decidedAt: "2026-12-07T12:00:00.000Z",
+          waitingSince: null,
+        };
+        const refused = yield* placement.admit(placed, { bounce: true }).pipe(Effect.flip);
+        assert.equal(refused.note, "has 3.9 GiB free for agents, 4.5 per thread");
+        const admitted = yield* placement.admit(
+          { ...placed, threadMemoryBytes: 1.5 * GiB },
+          { bounce: true },
+        );
+        assert.isNull(admitted.placement.waitingSince);
+        yield* admitted.release;
+      }),
+  ),
+);
+
+it.effect("starts a waiting thread once there is room for the size its placement gave it", () =>
+  withPlacement(
+    {
+      threadMemoryBytes: 1.5 * GiB,
+      // 3.9 GiB left for agents, whose heaviest threads peaked at 4.5.
+      resources: [
+        {
+          ...idle,
+          agents: {
+            running: 0,
+            memoryCurrentBytes: 1.1 * GiB,
+            memoryMaxBytes: 5 * GiB,
+            threadPeakBytes: 4.5 * GiB,
+          },
+        },
+      ],
+    },
+    (placement, { endedWaits }) =>
+      Effect.gen(function* () {
+        const waiter = yield* placement
+          .awaitRoom(ThreadId.make("thread-waiting"), 0)
+          .pipe(Effect.forkChild);
+        yield* TestClock.adjust("3 seconds");
+        yield* Fiber.join(waiter);
+        assert.equal(yield* Ref.get(endedWaits), 1);
+      }),
   ),
 );
 
