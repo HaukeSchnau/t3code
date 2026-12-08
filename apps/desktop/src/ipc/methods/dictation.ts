@@ -31,6 +31,7 @@ const ensureMainWindowSender = Effect.fn("desktop.ipc.dictation.ensureMainWindow
   const main = yield* (yield* ElectronWindow.ElectronWindow).main;
   if (event === undefined || Option.isNone(main) || main.value.webContents.id !== event.sender.id)
     return yield* new DictationIpcUnauthorizedSenderError();
+  return main.value.webContents;
 });
 
 export const getDictationStatus = DesktopIpc.makeIpcMethod({
@@ -77,7 +78,7 @@ export const setDictationPill = DesktopIpc.makeIpcMethod({
   payload: Schema.NullOr(DesktopDictationPill),
   result: Schema.Void,
   handler: Effect.fn("desktop.ipc.dictation.setPill")(function* (pill, event) {
-    yield* ensureMainWindowSender(event);
-    yield* (yield* DesktopDictation.DesktopDictation).setPill(pill);
+    const renderer = yield* ensureMainWindowSender(event);
+    yield* (yield* DesktopDictation.DesktopDictation).setPill(pill, renderer);
   }),
 });
