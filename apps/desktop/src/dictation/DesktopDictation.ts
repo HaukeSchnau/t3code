@@ -33,7 +33,11 @@ import {
   stepDictationPress,
   type DictationKeyInput,
 } from "./dictationPress.ts";
-import { startMacDictationKeyProcess, type DictationKeyLine } from "./MacDictationKeyProcess.ts";
+import {
+  startMacDictationKeyProcess,
+  type DictationKeyLine,
+  type DictationKeyWatcher,
+} from "./MacDictationKeyProcess.ts";
 import {
   dictationDraftFromField,
   pasteMacDictation,
@@ -52,6 +56,8 @@ class DesktopDictationKeyError extends Schema.TaggedError<DesktopDictationKeyErr
   }
 }
 const NO_WINDOW_MESSAGE = "Open T3 Code's window to dictate in other apps.";
+
+type DictationPillOwner = Pick<Electron.WebContents, "once" | "removeListener">;
 
 type Press = {
   readonly id: number;
@@ -72,7 +78,11 @@ export class DesktopDictation extends Context.Service<
     readonly deliver: (
       request: DesktopDictationDeliverRequest,
     ) => Effect.Effect<DesktopDictationDelivery>;
-    readonly setPill: (pill: DesktopDictationPill | null) => Effect.Effect<void>;
+    /** The pill and its Escape watch end when `owner` navigates away, crashes or closes. */
+    readonly setPill: (
+      pill: DesktopDictationPill | null,
+      owner: DictationPillOwner,
+    ) => Effect.Effect<void>;
     readonly requestAccessibility: Effect.Effect<void>;
   }
 >()("@t3tools/desktop/dictation/DesktopDictation") {}
@@ -89,7 +99,11 @@ const make = Effect.gen(function* () {
 
   let settings = DEFAULT_CLIENT_SETTINGS;
   let trigger: DictationKey = "off";
-  let stopWatcher: (() => void) | null = null;
+  let watcher: DictationKeyWatcher | null = null;
+  // Escape cancels the recording the pill shows; inside T3 the renderer's own keys handle it.
+  let watchingEscape = false;
+  let pillOwner: { readonly renderer: DictationPillOwner; readonly detach: () => void } | null =
+    null;
   let listening = false;
   let message: string | null = null;
   let press = IDLE_DICTATION_PRESS;
@@ -190,8 +204,8 @@ const make = Effect.gen(function* () {
   };
 
   const stop = () => {
-    stopWatcher?.();
-    stopWatcher = null;
+    watcher?.stop();
+    watcher = null;
     listening = false;
     endPress();
   };
@@ -208,7 +222,7 @@ const make = Effect.gen(function* () {
       try: () =>
         startMacDictationKeyProcess(desired, onLine, () => {
           if (trigger !== desired) return;
-          stopWatcher = null;
+          watcher = null;
           listening = false;
           endPress();
           message = "The dictation key stopped responding. Choose the key again to restart it.";
@@ -216,16 +230,50 @@ const make = Effect.gen(function* () {
       catch: (cause) => new DesktopDictationKeyError({ cause }),
     }).pipe(Effect.option);
     if (trigger !== desired) {
-      if (Option.isSome(started)) started.value();
+      if (Option.isSome(started)) started.value.stop();
       return;
     }
     if (Option.isNone(started)) {
       message = "Could not watch the dictation key.";
       return;
     }
-    stopWatcher = started.value;
+    watcher = started.value;
+    if (watchingEscape) watcher.watchEscape(true);
     listening = true;
   }, configureLock.withPermits(1));
+
+  const showPill = (next: DesktopDictationPill | null) => {
+    if (next) pill?.show(next);
+    else pill?.hide();
+    const recording = next?.kind === "listening" || next?.kind === "working";
+    if (recording === watchingEscape) return;
+    watchingEscape = recording;
+    watcher?.watchEscape(recording);
+  };
+
+  // Only the renderer that showed the pill clears it, so its reload, crash or close must.
+  const followPillOwner = (renderer: DictationPillOwner | null) => {
+    if (pillOwner?.renderer === renderer) return;
+    pillOwner?.detach();
+    pillOwner = null;
+    if (renderer === null) return;
+    const abandon = () => {
+      pillOwner?.detach();
+      pillOwner = null;
+      showPill(null);
+    };
+    renderer.once("did-navigate", abandon);
+    renderer.once("render-process-gone", abandon);
+    renderer.once("destroyed", abandon);
+    pillOwner = {
+      renderer,
+      detach: () => {
+        renderer.removeListener("did-navigate", abandon);
+        renderer.removeListener("render-process-gone", abandon);
+        renderer.removeListener("destroyed", abandon);
+      },
+    };
+  };
 
   yield* Effect.addFinalizer(() =>
     Effect.sync(() => {
@@ -287,10 +335,10 @@ const make = Effect.gen(function* () {
       );
       yield* permissions.showHelper("accessibility", owner);
     }).pipe(Effect.withSpan("desktop.dictation.requestAccessibility")),
-    setPill: Effect.fn("desktop.dictation.setPill")(function (next) {
+    setPill: Effect.fn("desktop.dictation.setPill")(function (next, owner) {
       return Effect.sync(() => {
-        if (next) pill?.show(next);
-        else pill?.hide();
+        showPill(next);
+        followPillOwner(next === null ? null : owner);
       });
     }),
   });
