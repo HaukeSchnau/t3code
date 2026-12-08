@@ -239,6 +239,7 @@ exec '${process.execPath.replaceAll("'", "'\"'\"'")}' "$@"
         ["auth", "status"],
         ["daemon", "stop"],
         ["--config", "/o.json", "auth", "status"],
+        ["--system", "disconnect"],
         ["--", "connect"],
       ]) {
         yield* Effect.promise(() =>
