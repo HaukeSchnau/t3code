@@ -15442,7 +15442,8 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
       }),
   );
 
-  // Only an early wake with hub room and a recovery snooze runs, and never into a moving thread.
+  // Only an early wake with hub room and a recovery snooze runs, and never into a moving or moved
+  // thread.
   it.effect.each([
     "recovery-snooze",
     "user-snooze",
@@ -15450,6 +15451,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
     "no-room",
     "moving",
     "moving-at-reset",
+    "moved",
     "clock-step",
   ] as const)("a thread waiting for its reset resumes early only with hub room: %s", (snooze) =>
     Effect.gen(function* () {
@@ -15571,15 +15573,20 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
       const atReset = limitRecoveryCommand(armed, true, Date.parse(resetAt));
       assert(atReset !== null);
       if (snooze === "user-snooze") yield* userSnooze("early:user-snooze");
-      if (snooze === "moving" || snooze === "moving-at-reset") {
+      if (snooze === "moving" || snooze === "moving-at-reset" || snooze === "moved") {
         yield* orchestrator.dispatch({
           type: "thread.move.set",
           commandId: CommandId.make(`early:moving:${snooze}`),
           threadId,
-          move: { state: "moving", moveId: "move-early", at: DateTime.formatIso(now) },
+          move: {
+            state: snooze === "moved" ? "moved" : "moving",
+            moveId: "move-early",
+            at: DateTime.formatIso(now),
+          },
         });
         // regression: a continuation queued behind the move could not start once the move aborted
-        if (snooze === "moving-at-reset") yield* TestClock.adjust("25 hours");
+        // regression: a moved thread recorded a rejection, which stopped the resume once it moved back
+        if (snooze !== "moving") yield* TestClock.adjust("25 hours");
         const continuation = snooze === "moving" ? early : atReset;
         hubHasRoom = true;
         yield* Effect.gen(function* () {
@@ -15590,12 +15597,20 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
             type: "thread.move.set",
             commandId: CommandId.make(`early:move-aborted:${snooze}`),
             threadId,
-            move: {
-              state: "failed",
-              moveId: "move-early",
-              error: "The target went away.",
-              at: DateTime.formatIso(yield* DateTime.now),
-            },
+            // A thread that moves back arrives with the same recovery request.
+            move:
+              snooze === "moved"
+                ? {
+                    state: "arrived",
+                    moveId: "move-back",
+                    at: DateTime.formatIso(yield* DateTime.now),
+                  }
+                : {
+                    state: "failed",
+                    moveId: "move-early",
+                    error: "The target went away.",
+                    at: DateTime.formatIso(yield* DateTime.now),
+                  },
           });
           yield* orchestrator.dispatch(continuation);
         }).pipe(Effect.ensuring(Effect.sync(() => (hubHasRoom = false))));
