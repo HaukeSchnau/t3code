@@ -1,9 +1,16 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
-import type { WorldThreadRepo } from "@t3tools/contracts";
+import { CheckpointScopeId, RunId, type WorldThreadRepo } from "@t3tools/contracts";
 
-import { decodeDaemonThreadStatus, threadWorldRepos, toWorldThreadStatus } from "./worldStatus.ts";
+import {
+  decodeDaemonThreadRepos,
+  decodeDaemonThreadStatus,
+  reposToReopen,
+  threadWorldRepos,
+  toWorldThreadStatus,
+  worldCheckouts,
+} from "./worldStatus.ts";
 
 describe("toWorldThreadStatus", () => {
   it.effect("maps the daemon's status to what the thread shows", () =>
@@ -179,4 +186,94 @@ describe("threadWorldRepos", () => {
       expect(threadWorldRepos(toWorldThreadStatus(daemon, 42))).toBeUndefined();
     }),
   );
+});
+
+describe("worldCheckouts", () => {
+  it.effect("finds each checked-out repo on the host and names it by its world path", () =>
+    Effect.gen(function* () {
+      // A brief status as native/worldfs/ctl.go writes it.
+      const daemon = yield* decodeDaemonThreadRepos({
+        ok: true,
+        thread: "t3-0123456789abcdef0123",
+        world: "schnau",
+        path: "/home/haukeschnau/Schnau",
+        repos: [
+          ...[
+            ["git.schnau.dev/schnau/world-schnau", "/home/haukeschnau/Schnau"],
+            ["git.schnau.dev/schnau/hopwatch", "/home/haukeschnau/Schnau/Code/hopwatch"],
+          ].map(([repo, dir]) => ({
+            repo,
+            dir,
+            state: "checked-out",
+            version: "abc",
+            checkedOutAt: "2026-12-08T10:00:00.5Z",
+          })),
+          {
+            repo: "git.schnau.dev/schnau/fleet",
+            dir: "/home/haukeschnau/Schnau/Code/fleet",
+            state: "view",
+            version: "def",
+          },
+        ],
+      });
+      expect(worldCheckouts(daemon, "/srv/t3/worlds/schnau/t3-0123456789abcdef0123")).toEqual([
+        {
+          path: "/srv/t3/worlds/schnau/t3-0123456789abcdef0123/Code/hopwatch",
+          worldPath: "/home/haukeschnau/Schnau/Code/hopwatch",
+          dir: "Code/hopwatch",
+          version: "abc",
+          checkedOutAt: Date.UTC(2026, 11, 8, 10, 0, 0, 500),
+        },
+      ]);
+    }),
+  );
+});
+
+describe("reposToReopen", () => {
+  const world = "/home/haukeschnau/Schnau";
+  const scope = (id: string, repositoryPath?: string) => ({
+    id: CheckpointScopeId.make(id),
+    ...(repositoryPath === undefined ? {} : { repositoryPath }),
+  });
+  const checkpoint = (
+    scopeId: string,
+    ordinalWithinScope: number,
+    { ran = true, status = "ready" }: { ran?: boolean; status?: "ready" | "stale" } = {},
+  ) => ({
+    scopeId: CheckpointScopeId.make(scopeId),
+    ordinalWithinScope,
+    runId: ran ? RunId.make(`run:${ordinalWithinScope}`) : null,
+    status,
+  });
+
+  it("names the closed repos a run after the rewind's target changed", () => {
+    expect(
+      reposToReopen({
+        worldPath: world,
+        checkedOut: new Set([`${world}/Code/open`]),
+        scopes: [
+          scope("root"),
+          scope("changed", `${world}/Code/changed`),
+          scope("open", `${world}/Code/open`),
+          scope("before", `${world}/Code/before`),
+          scope("baseline", `${world}/Code/baseline`),
+          scope("undone", `${world}/Code/undone`),
+          scope("elsewhere", "/home/haukeschnau/Buildlinx/Repos/x"),
+        ],
+        checkpoints: [
+          checkpoint("root", 3),
+          checkpoint("changed", 3),
+          checkpoint("open", 3),
+          // Changed only by the run the rewind goes back to, so it stays as it is.
+          checkpoint("before", 2),
+          // A later run's baseline is no change of its own.
+          checkpoint("baseline", 3, { ran: false }),
+          // A run an earlier rewind already undid.
+          checkpoint("undone", 3, { status: "stale" }),
+          checkpoint("elsewhere", 3),
+        ],
+        ordinal: 2,
+      }),
+    ).toEqual([`${world}/Code/changed`]);
+  });
 });
