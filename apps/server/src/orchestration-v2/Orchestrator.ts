@@ -375,6 +375,19 @@ export class OrchestratorProviderSelectionBusyError extends Schema.TaggedError<O
   }
 }
 
+/**
+ * A usage-limit continuation that cannot start yet. It records no receipt, so the same command id
+ * can start the recovery once nothing holds it back.
+ */
+export class OrchestratorLimitContinuationDeferredError extends Schema.TaggedError<OrchestratorLimitContinuationDeferredError>()(
+  "OrchestratorLimitContinuationDeferredError",
+  { commandId: CommandId, threadId: ThreadId },
+) {
+  override get message(): string {
+    return `Thread ${this.threadId} cannot start its usage-limit continuation yet.`;
+  }
+}
+
 const isOrchestratorDispatchError = Schema.is(OrchestratorDispatchError);
 
 /** The ceiling refusal under however many dispatch errors wrapped it on the way out. */
@@ -442,6 +455,7 @@ export const OrchestratorV2Error = Schema.Union([
   OrchestratorThreadAboveModeLimitError,
   OrchestratorProviderSelectionBusyError,
   OrchestratorRuntimeModeAboveCeilingError,
+  OrchestratorLimitContinuationDeferredError,
 ]);
 export type OrchestratorV2Error = typeof OrchestratorV2Error.Type;
 
@@ -7977,9 +7991,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const failure = latestRootProviderFailure(run, projection.turnItems);
       const recovery = projection.thread.limitRecovery;
       const now = yield* DateTime.now;
+      const resetAhead =
+        recovery != null && Date.parse(recovery.resetAt) > DateTime.toEpochMillis(now);
+      // The worker's resume at the reset can arrive just before it when the clock steps back. Its
+      // stable id must stay unspent, so it waits instead of being judged as an early wake.
+      const resumeAtReset = command.commandId.startsWith("limit-resume:");
       // Before its reset, a continuation runs only on room the hub reads now for the thread's
       // current instance and model, so neither a client nor a stale sweep can start it early.
-      const early = recovery != null && Date.parse(recovery.resetAt) > DateTime.toEpochMillis(now);
+      const early = resetAhead && !resumeAtReset;
       // An early wake may end the snooze the recovery set for its reset, never one the user set.
       const snoozeBlocks =
         projection.thread.snoozedUntil != null &&
@@ -7989,7 +8008,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           recovery?.snooze === true &&
           DateTime.toEpochMillis(projection.thread.snoozedUntil) === Date.parse(recovery.resetAt)
         );
-      if (
+      const obsolete =
         run?.id !== command.usageLimitContinuationOfRunId ||
         failure?.class !== "usage_limit" ||
         threadShellFromProjection(projection).lastErrorClass !== "usage_limit" ||
@@ -8000,13 +8019,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
         projection.thread.settledOverride === "settled" ||
-        projection.thread.providerInstanceId !== run.providerInstanceId ||
+        projection.thread.providerInstanceId !== run.providerInstanceId;
+      if (
+        !obsolete &&
+        ((resetAhead && resumeAtReset) ||
+          // A continuation held behind a moving thread is queued, which latestExecutedRun skips.
+          // If that run is cancelled, this command id must still be free to start the recovery.
+          projection.runs.some(
+            (queued) =>
+              queued.status === "queued" && queued.usageLimitContinuationOfRunId === run.id,
+          ))
+      ) {
+        return yield* new OrchestratorLimitContinuationDeferredError({
+          commandId: command.commandId,
+          threadId: command.threadId,
+        });
+      }
+      if (
+        obsolete ||
         projection.runtimeRequests.some((request) => request.status === "pending") ||
         snoozeBlocks ||
-        // A continuation held behind a moving thread is queued, which latestExecutedRun skips.
-        projection.runs.some(
-          (queued) => queued.status === "queued" && queued.usageLimitContinuationOfRunId === run.id,
-        ) ||
         (early &&
           !(yield* hubRoom.hasRoom(
             projection.thread.providerInstanceId,
@@ -17802,10 +17834,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         Effect.catch((cause) =>
           Effect.gen(function* () {
             // Refusals depend on modes the user can change; a recorded rejection would block the retry.
-            // The needs-you service sends a failed `thread.return` again under the same id.
+            // The needs-you service sends a failed `thread.return` again under the same id, and the
+            // limit recovery worker a deferred continuation.
             if (
               cause._tag === "OrchestratorThreadAboveModeLimitError" ||
               cause._tag === "OrchestratorRuntimeModeAboveCeilingError" ||
+              cause._tag === "OrchestratorLimitContinuationDeferredError" ||
               command.type === "thread.return"
             ) {
               return yield* cause;

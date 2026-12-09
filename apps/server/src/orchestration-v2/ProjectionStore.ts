@@ -5443,6 +5443,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               SELECT 1 FROM orchestration_v2_projection_runtime_requests request
               WHERE request.thread_id = t.thread_id AND request.status = 'pending'
             )
+            -- The orchestrator defers a continuation while one for the failure waits in the queue;
+            -- the queued run's cancel or start re-runs the sweep.
+            AND NOT EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_runs queued
+              WHERE queued.thread_id = t.thread_id AND queued.status = 'queued'
+                AND json_extract(queued.payload_json, '$.usageLimitContinuationOfRunId') IS r.run_id
+            )
           ORDER BY t.thread_id
         `;
         const candidates: Array<ProjectionLimitRecoveryCandidate> = [];

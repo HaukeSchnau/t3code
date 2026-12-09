@@ -27,7 +27,10 @@ by hand. Upstream resumes only when the reset time passes.
 - Only a snooze the recovery set ends early. A snooze the user set holds, including one set before
   auto-resume armed.
 - A failure gets at most one continuation. One held as queued behind a moving thread blocks the
-  resume at the reset.
+  resume at the reset, but only while it waits: if it is cancelled, the resume at the reset still
+  runs.
+- The resume at the reset never runs as an early wake. If it reaches the orchestrator before the
+  reset, because the clock stepped back between the sweep and the lock, it waits for the reset.
 - A fresh hub reading re-runs the sweep instead of waiting for the old reset.
 - One failure gets at most one early wake. If the pool still refuses, the new failure arms a new
   recovery, and only a reading taken after it can wake it again, so a stale pool cooldown loops at
@@ -45,6 +48,12 @@ by hand. Upstream resumes only when the reset time passes.
 - The orchestrator's continuation guard treats a continuation before the reset as an early wake. It
   asks `UsageLimitHubRoom` for room, lets the run end the snooze only when the recovery set it, and
   keeps the recovery request when it refuses, so the `limit-resume:` id at the reset still matches.
+- A continuation that is still current but cannot start yet fails with
+  `OrchestratorLimitContinuationDeferredError` and records no receipt, so its command id can start
+  the recovery later. That covers a queued continuation for the same failure and a `limit-resume:`
+  command before its reset. A receipt records only a continuation that started or is obsolete.
+  `getLimitRecoveryCandidates` leaves out a thread with a queued continuation, so the sweep does not
+  re-send it every tick; the queued run's cancel re-runs the sweep.
 - `autoArmLimitRecovery` arms without a snooze while a user snooze is active.
 - `getLimitRecoveryCandidates` leaves out an armed thread whose provider instance is no longer the
   failed run's, since the orchestrator declines its continuation anyway.
