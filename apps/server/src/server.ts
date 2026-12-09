@@ -103,6 +103,7 @@ import * as ProviderInstanceRegistryHydration from "./provider/ProviderInstanceR
 import * as ProviderHostPathWatcher from "./provider/ProviderHostPathWatcher.ts";
 import * as ProjectSettingsOverrideSweep from "./provider/ProjectSettingsOverrideSweep.ts";
 import * as ThreadWorlds from "./world/ThreadWorlds.ts";
+import * as WorldTurnHooks from "./world/worldTurnHooks.ts";
 import * as WorldHomeFiles from "./world/WorldHomeFiles.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import * as Librarian from "./librarian/Librarian.ts";
@@ -492,6 +493,11 @@ const layerPersistence = Layer.empty.pipe(Layer.provideMerge(SqlitePersistence.l
 const layerProviderProcessSpawner = ProviderProcessSpawner.layer;
 
 const layerVcsDriverRegistry = VcsDriverRegistry.layer.pipe(Layer.provide(VcsProjectConfig.layer));
+const layerCheckpointStore = CheckpointStore.layer.pipe(Layer.provide(layerVcsDriverRegistry));
+// Thread worlds write and delete their checkouts' checkpoints (patches/worlds.md).
+const layerThreadWorlds = ThreadWorlds.layer.pipe(
+  Layer.provide(Layer.merge(ProjectionStoreV2.layer, layerCheckpointStore)),
+);
 
 const layerSourceControlProviderRegistry = SourceControlProviderRegistry.layer.pipe(
   Layer.provideMerge(SourceControlBuiltInDrivers.layer),
@@ -599,7 +605,7 @@ const layerVcs = Layer.empty.pipe(
       Layer.provide(
         VcsStatusBroadcaster.layerAutoPullPolicy.pipe(Layer.provide(ProjectStore.layer)),
       ),
-      Layer.provide(ThreadWorlds.layer.pipe(Layer.provide(ProjectionStoreV2.layer))),
+      Layer.provide(layerThreadWorlds),
     ),
   ),
 );
@@ -612,8 +618,6 @@ const layerJj = Layer.mergeAll(JjWorkflow.layer, JjThreadWork.layer, JjStatusRea
   Layer.provideMerge(JjCli.layer),
   Layer.provide(Layer.merge(ProjectionStoreV2.layer, ProjectStore.layer)),
 );
-
-const layerCheckpointStore = CheckpointStore.layer.pipe(Layer.provide(layerVcsDriverRegistry));
 
 const layerPortScanner = PortScanner.layer.pipe(
   Layer.provide(ProcessRunner.layer),
@@ -873,7 +877,9 @@ const layerRuntimeCoreDependenciesWithoutProviders = Layer.mergeAll(
   ProviderInstallation.layer,
   ReplayMarkers.layer,
   Layer.effectDiscard(ProjectSettingsOverrideSweep.sweep),
-  ThreadWorlds.layerBackground.pipe(Layer.provide(ProjectionStoreV2.layer)),
+  ThreadWorlds.layerBackground.pipe(
+    Layer.provide(Layer.merge(ProjectionStoreV2.layer, layerCheckpointStore)),
+  ),
 ).pipe(
   Layer.provideMerge(
     Layer.merge(
@@ -890,10 +896,11 @@ const layerRuntimeCoreDependenciesWithoutProviders = Layer.mergeAll(
   // so they join the runtime context rather than one layer's construction.
   Layer.provideMerge(
     Layer.mergeAll(
-      JjTurnHooks.layer,
+      // A thread world's checkouts get jj's turn hooks too (patches/worlds.md).
+      WorldTurnHooks.layer.pipe(Layer.provide(JjTurnHooks.layer)),
       ProviderThreadEnvironment.layer,
       FollowUpHints.layer,
-      ThreadWorlds.layer.pipe(Layer.provide(ProjectionStoreV2.layer)),
+      layerThreadWorlds,
     ),
   ),
   Layer.provideMerge(layerJj),

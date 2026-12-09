@@ -45,6 +45,8 @@ type request struct {
 	Idle    []string `json:"idle"`
 	Since   int64    `json:"since"`
 	Stopped bool     `json:"stopped"`
+	// Brief asks status for the repos alone, without reading their work.
+	Brief bool `json:"brief"`
 }
 
 // startServing accepts connections until the listener closes or reaches
@@ -183,6 +185,9 @@ func (m *machine) call(req request, pid int) (okResult, error) {
 		t, err := m.thread(req.Thread, pid)
 		if err != nil {
 			return nil, err
+		}
+		if req.Brief {
+			return m.briefStatus(t), nil
 		}
 		return m.status(t), nil
 	case "close":
@@ -354,6 +359,9 @@ type repoStatus struct {
 	State     string `json:"state"` // view or checked-out
 	Version   string `json:"version"`
 	Following bool   `json:"following"`
+	// CheckedOutAt is when the current checkout began, so T3 can tell a repo
+	// checked out during a turn from one that was there before it.
+	CheckedOutAt time.Time `json:"checkedOutAt,omitzero"`
 	work
 	LostOnTeardown bool   `json:"lostOnTeardown"`
 	Error          string `json:"error,omitempty"`
@@ -367,6 +375,7 @@ func (m *machine) status(t *thread) okResult {
 		name, version, admin string
 		phase                phase
 		pinned               bool
+		checkedOutAt         time.Time
 		r                    *repo
 	}
 	var items []item
@@ -376,7 +385,7 @@ func (m *machine) status(t *thread) okResult {
 		if w != nil {
 			r = w.repos[n]
 		}
-		items = append(items, item{n, tr.Version, tr.Admin, tr.Phase, tr.Pinned, r})
+		items = append(items, item{n, tr.Version, tr.Admin, tr.Phase, tr.Pinned, tr.CheckedOutAt, r})
 	}
 	count, bytes := t.usage()
 	refusals := append([]refusal(nil), t.Refusals...)
@@ -391,7 +400,7 @@ func (m *machine) status(t *thread) okResult {
 			s.work, err = inspectAdmin(it.admin)
 			s.Following = err == nil && !it.pinned && follows(it.admin, it.version)
 		} else {
-			s.State = "checked-out"
+			s.State, s.CheckedOutAt = "checked-out", it.checkedOutAt
 			s.work, err = inspectCheckout(t.hostDir(it.name))
 		}
 		if err == nil && it.r != nil {
@@ -410,6 +419,31 @@ func (m *machine) status(t *thread) okResult {
 		"repos":    repos,
 		"refusals": refusals,
 	}
+}
+
+type repoBrief struct {
+	Repo         string    `json:"repo"`
+	Dir          string    `json:"dir"`
+	State        string    `json:"state"`
+	Version      string    `json:"version"`
+	CheckedOutAt time.Time `json:"checkedOutAt,omitzero"`
+}
+
+// briefStatus lists the repos the thread touched without inspecting them:
+// status reads every branch in each repo's mirror, which takes seconds.
+func (m *machine) briefStatus(t *thread) okResult {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	repos := []repoBrief{}
+	for n, tr := range t.Repos {
+		b := repoBrief{Repo: n, Dir: t.target(n), State: "view", Version: tr.Version}
+		if tr.Phase != phaseView {
+			b.State, b.CheckedOutAt = "checked-out", tr.CheckedOutAt
+		}
+		repos = append(repos, b)
+	}
+	sort.Slice(repos, func(i, j int) bool { return repos[i].Repo < repos[j].Repo })
+	return okResult{"ok": true, "thread": t.ID, "world": t.World, "path": t.Path, "repos": repos}
 }
 
 func (m *machine) stats() okResult {
