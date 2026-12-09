@@ -4,6 +4,7 @@ import {
   type UsageLimitSourceConsumeResetCreditInput,
   type ProviderConsumeResetCreditResult,
   type ProviderDriverKind,
+  type ProviderInstanceId,
   type ServerSettings,
   UsageLimitSourceConfig,
   settingsSecretLiteral,
@@ -38,6 +39,7 @@ import * as ServerConfig from "../config.ts";
 import * as SecretResolverLayer from "../secrets/SecretResolver.ts";
 import { resolveSettingsSecrets } from "../secrets/settingsSecretValue.ts";
 import * as Settings from "../serverSettings.ts";
+import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import { windowLimitsModel } from "../provider/claudeUsageLimits.ts";
 import { makeCliproxyApi, type ListedAccount } from "./cliproxyApi.ts";
 import {
@@ -439,6 +441,33 @@ export function hubPoolResetAt(
   return earliest === null ? null : DateTime.formatIso(DateTime.makeUnsafe(earliest));
 }
 
+/**
+ * Whether a reading taken after `readAfter` shows an account the hub routes the model to with room
+ * left in every window that limits it. An unread, throttled or unavailable account proves nothing.
+ */
+function hubPoolHasRoom(
+  sources: ReadonlyArray<UsageLimitSourceSnapshot>,
+  driver: ProviderDriverKind,
+  model: string | null,
+  readAfter: number,
+): boolean {
+  return sources
+    .flatMap((source) => source.accounts)
+    .filter(hubRoutes(sources, driver, model))
+    .some((account) => {
+      if (account.signInRequired || account.usageLimits.unavailable) return false;
+      if (!(Date.parse(account.usageLimits.checkedAt) > readAfter)) return false;
+      const limiting = account.usageLimits.windows.filter((window) =>
+        windowLimitsModel(window, model),
+      );
+      return limiting.length > 0 && limiting.every((window) => window.usedPercent < 100);
+    });
+}
+
+// Only the hub at an instance's endpoint serves its turns.
+const hubsAt = (sources: ReadonlyArray<UsageLimitSourceSnapshot>, endpoint: string) =>
+  sources.filter((source) => source.origin === endpoint);
+
 export class UsageLimitResetFallback extends Context.Reference<{
   readonly resetAt: (
     driver: ProviderDriverKind,
@@ -455,10 +484,7 @@ export const layerResetFallback = Layer.effect(
     const sources = yield* UsageLimitSources;
     return {
       resetAt: Effect.fn("UsageLimitResetFallback.resetAt")(function* (driver, endpoint, model) {
-        // Only the hub at the instance's endpoint serves its turns.
-        const atEndpoint = Effect.map(sources.current, (current) =>
-          current.filter((source) => source.origin === endpoint),
-        );
+        const atEndpoint = Effect.map(sources.current, (current) => hubsAt(current, endpoint));
         if ((yield* atEndpoint).length === 0) return null;
         // The pool usually ran out after the last poll, so the cached accounts still show room.
         yield* sources.refresh.pipe(Effect.timeout("5 seconds"), Effect.ignore);
@@ -469,6 +495,40 @@ export const layerResetFallback = Layer.effect(
           DateTime.toEpochMillis(yield* DateTime.now),
         );
       }),
+    };
+  }),
+);
+
+export class UsageLimitHubRoom extends Context.Reference<{
+  /** Whether the hub serving the instance read room for `model` after `readAfter` (epoch ms). */
+  readonly hasRoom: (
+    instanceId: ProviderInstanceId,
+    model: string | null,
+    readAfter: number,
+  ) => Effect.Effect<boolean>;
+  readonly changes: Stream.Stream<void>;
+}>("t3/usage/UsageLimitHubRoom", {
+  defaultValue: () => ({ hasRoom: () => Effect.succeed(false), changes: Stream.never }),
+}) {}
+
+export const layerHubRoom = Layer.effect(
+  UsageLimitHubRoom,
+  Effect.gen(function* () {
+    const sources = yield* UsageLimitSources;
+    const instances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
+    return {
+      hasRoom: Effect.fn("UsageLimitHubRoom.hasRoom")(function* (instanceId, model, readAfter) {
+        const instance = yield* instances.getInstance(instanceId);
+        const endpoint = instance && (yield* instance.snapshot.getSnapshot).auth.endpoint;
+        if (!instance || endpoint === undefined) return false;
+        return hubPoolHasRoom(
+          hubsAt(yield* sources.current, endpoint),
+          instance.driverKind,
+          model,
+          readAfter,
+        );
+      }),
+      changes: Stream.map(sources.streamChanges, () => undefined),
     };
   }),
 );

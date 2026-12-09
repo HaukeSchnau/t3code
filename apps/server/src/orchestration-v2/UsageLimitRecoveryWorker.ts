@@ -1,4 +1,11 @@
-import { CommandId, MessageId, type OrchestrationV2Command } from "@t3tools/contracts";
+import {
+  CommandId,
+  MessageId,
+  type OrchestrationV2Command,
+  type OrchestrationV2LimitRecovery,
+  type RunId,
+  type ThreadId,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -8,6 +15,7 @@ import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { UsageLimitHubRoom } from "../usage/UsageLimitSources.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
@@ -15,8 +23,10 @@ import { routineSpan } from "@t3tools/shared/observability";
 
 export const MAX_OVERDUE_ARM_MS = 24 * 60 * 60 * 1000;
 
+type ProjectionLimitRecoveryCandidate = ProjectionStore.ProjectionLimitRecoveryCandidate;
+
 export function limitRecoveryCommand(
-  thread: ProjectionStore.ProjectionLimitRecoveryCandidate,
+  thread: ProjectionLimitRecoveryCandidate,
   autoResume: boolean,
   nowMs: number,
   snooze = false,
@@ -61,16 +71,67 @@ export function limitRecoveryCommand(
     (thread.snoozedUntil != null && DateTime.toEpochMillis(thread.snoozedUntil) > nowMs)
   )
     return null;
+  return continuation(thread.id, thread.latestRunId, recovery, "limit-resume", identity);
+}
+
+/**
+ * The continuation for an armed thread still waiting for its reset, sent once its hub reads room.
+ * Its own command id lets a declined early wake leave the resume at the reset to happen.
+ */
+export function limitRecoveryEarlyResume(
+  thread: ProjectionLimitRecoveryCandidate,
+  nowMs: number,
+): OrchestrationV2Command | null {
+  const recovery = thread.limitRecovery;
+  const resetMs = Date.parse(thread.usageLimitResetAt ?? "");
+  if (
+    thread.status !== "failed" ||
+    thread.lastErrorClass !== "usage_limit" ||
+    !thread.latestRunId ||
+    thread.archivedAt !== null ||
+    thread.settledOverride === "settled" ||
+    thread.pendingRuntimeRequest !== null ||
+    !recovery?.autoResume ||
+    recovery.runId !== thread.latestRunId ||
+    recovery.resetAt !== thread.usageLimitResetAt ||
+    !(resetMs > nowMs)
+  )
+    return null;
+  const snoozedMs =
+    thread.snoozedUntil == null ? null : DateTime.toEpochMillis(thread.snoozedUntil);
+  if (
+    snoozedMs !== null &&
+    snoozedMs > nowMs &&
+    !(recovery.snooze === true && snoozedMs === resetMs)
+  )
+    return null;
+  return continuation(
+    thread.id,
+    thread.latestRunId,
+    recovery,
+    "limit-early",
+    `${thread.id}:${thread.latestRunId}:${resetMs}`,
+  );
+}
+
+function continuation(
+  threadId: ThreadId,
+  runId: RunId,
+  recovery: OrchestrationV2LimitRecovery,
+  prefix: "limit-resume" | "limit-early",
+  identity: string,
+): OrchestrationV2Command {
   const deliveryIdentity = `${identity}:${recovery.requestId ?? "legacy"}`;
   return {
     type: "message.dispatch",
-    commandId: CommandId.make(`limit-resume:${deliveryIdentity}`),
-    messageId: MessageId.make(`limit-resume:${deliveryIdentity}`),
-    threadId: thread.id,
-    usageLimitContinuationOfRunId: thread.latestRunId,
+    commandId: CommandId.make(`${prefix}:${deliveryIdentity}`),
+    messageId: MessageId.make(`${prefix}:${deliveryIdentity}`),
+    threadId,
+    usageLimitContinuationOfRunId: runId,
     ...(recovery.requestId === undefined
       ? {}
       : { usageLimitRecoveryRequestId: recovery.requestId }),
+    ...(prefix === "limit-early" ? { usageLimitHubHasRoom: true } : {}),
     text: "Continue where you left off.",
     attachments: [],
     dispatchMode: { type: "start_immediately" },
@@ -100,6 +161,9 @@ const makeSweep = Effect.gen(function* () {
     ),
   );
   yield* forkParked(Stream.runForEach(settings.streamChanges, () => due.invalidate));
+  const hubRoom = yield* UsageLimitHubRoom;
+  // A fresh hub reading can show room before an armed thread's reset.
+  yield* forkParked(Stream.runForEach(hubRoom.changes, () => due.invalidate));
   return Effect.fn("UsageLimitRecoveryWorker.sweep", { attributes: routineSpan })(function* () {
     const now = yield* DateTime.now;
     const nowMs = DateTime.toEpochMillis(now);
@@ -119,7 +183,30 @@ const makeSweep = Effect.gen(function* () {
         nowMs,
         preferences.snoozeLimitedThreads,
       );
-      if (command === null) continue;
+      if (command === null) {
+        const early = limitRecoveryEarlyResume(thread, nowMs);
+        const failedAtMs = DateTime.toEpochMillis(thread.latestRunCompletedAt ?? thread.updatedAt);
+        // A reading from before the failure may predate the exhaustion, so it proves nothing.
+        // Its own events or the next reading re-check it, so a declined wake does not spin.
+        if (
+          early !== null &&
+          (yield* hubRoom.hasRoom(
+            thread.providerInstanceId,
+            thread.modelSelection.model,
+            failedAtMs,
+          ))
+        ) {
+          yield* threads.dispatch(early).pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("orchestration-v2.limit-recovery.dispatch-failed", {
+                threadId: thread.id,
+                cause,
+              }),
+            ),
+          );
+        }
+        continue;
+      }
       acted = true;
       yield* Effect.gen(function* () {
         if (command.type === "thread.metadata.update" && command.limitRecovery != null) {
