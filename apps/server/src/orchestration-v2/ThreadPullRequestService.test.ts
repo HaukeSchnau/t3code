@@ -35,6 +35,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { EventId } from "@t3tools/contracts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ThreadPullRequestService from "./ThreadPullRequestService.ts";
+import { WorldThreadHooks } from "../world/WorldThreadHooks.ts";
 
 describe("ThreadPullRequestServiceV2 project guard", () => {
   it("rejects a pull-request result when the project root changes before dispatch", () => {
@@ -515,12 +516,24 @@ describe("ThreadPullRequestServiceV2 reads", () => {
 
   it.effect.each([
     // The repositories are the project's own checkouts, each on whatever branch it is on.
-    { name: "in the project folder", checkouts: "/workspace/wrapper", branch: null },
+    { name: "in the project folder", checkouts: "/workspace/wrapper", branch: null, world: false },
     // The repositories are the thread's worktrees; `web` stands for a checkout off its branch.
-    { name: "in a task folder", checkouts: "/worktrees/wrapper/task", branch: "feature/api" },
+    {
+      name: "in a task folder",
+      checkouts: "/worktrees/wrapper/task",
+      branch: "feature/api",
+      world: false,
+    },
+    // The repositories are worldfs checkouts, each on the jj bookmark the world hooks name.
+    {
+      name: "in a thread world",
+      checkouts: "/worlds/schnau/t3-thread",
+      branch: "main",
+      world: true,
+    },
   ])(
     "links the open pull request of each tracked repository a thread $name changed",
-    ({ checkouts, branch }) =>
+    ({ checkouts, branch, world }) =>
       Effect.scoped(
         Effect.gen(function* () {
           let thread: OrchestrationV2ThreadShell = {
@@ -532,10 +545,12 @@ describe("ThreadPullRequestServiceV2 reads", () => {
             id: thread.projectId,
             title: "Wrapper",
             workspaceRoot: "/workspace/wrapper",
-            trackedFolders: ["api", "web", "docs"].map((name) => ({
-              name,
-              path: `/workspace/wrapper/${name}`,
-            })),
+            trackedFolders: world
+              ? []
+              : ["api", "web", "docs"].map((name) => ({
+                  name,
+                  path: `/workspace/wrapper/${name}`,
+                })),
             defaultModelSelection: null,
             scripts: [],
             createdAt: "2026-08-01T00:00:00.000Z",
@@ -639,7 +654,12 @@ describe("ThreadPullRequestServiceV2 reads", () => {
 
             // Only the repository on a branch of its own is asked, and nothing touches the
             // thread's own branch.
-            expect(lookups).toEqual([{ cwd: `${checkouts}/api`, branch: "feature/api" }]);
+            expect(lookups).toEqual(
+              ["feature/api", ...(world ? ["feature/api-start"] : [])].map((name) => ({
+                cwd: `${checkouts}/api`,
+                branch: name,
+              })),
+            );
             expect(dispatched).toMatchObject([
               {
                 type: "thread.pull-request.link",
@@ -670,7 +690,22 @@ describe("ThreadPullRequestServiceV2 reads", () => {
             yield* Queue.take(lookedUp);
             yield* service.drain;
             expect(dispatched).toHaveLength(1);
-          }).pipe(Effect.provide(dependencies));
+          }).pipe(
+            Effect.provideService(WorldThreadHooks, {
+              ...(yield* WorldThreadHooks),
+              // Two bookmarks on the change, both on the same pull request.
+              checkoutBranches: (cwd) =>
+                Effect.succeed(
+                  world && cwd === checkouts
+                    ? ["feature/api", "feature/api-start"].map((name) => ({
+                        cwd: `${checkouts}/api`,
+                        branch: name,
+                      }))
+                    : [],
+                ),
+            }),
+            Effect.provide(dependencies),
+          );
         }),
       ),
   );

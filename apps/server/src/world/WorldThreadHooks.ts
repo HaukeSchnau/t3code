@@ -1,5 +1,5 @@
 import type { HookCallback } from "@anthropic-ai/claude-agent-sdk";
-import type { ThreadId, WorldThreadStatus } from "@t3tools/contracts";
+import type { ThreadId, WorldId, WorldThreadStatus } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import type * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -25,6 +25,18 @@ export const WorldThreadHooks = Context.Reference<{
    * Fails when the daemon can't say, since none is not the same as unknown.
    */
   readonly checkouts: (cwd: string) => Effect.Effect<ReadonlyArray<WorldCheckout>, string>;
+  /** Each branch of the repos checked out in the thread world containing `cwd`. */
+  readonly checkoutBranches: (
+    cwd: string,
+  ) => Effect.Effect<ReadonlyArray<{ readonly cwd: string; readonly branch: string }>>;
+  /**
+   * A folder for reading `repository`'s pull requests (`host/owner/name`) when no project has it:
+   * one whose `.git` names the world's mirror of it, which every thread's checkout shares.
+   */
+  readonly repositoryFolder: (input: {
+    readonly world: WorldId;
+    readonly repository: string;
+  }) => Effect.Effect<string | undefined>;
   /**
    * Where Git reads a repository scope's checkpoints for a diff: its folder, or for a world
    * checkout, a folder that names the mirror holding them, which outlives the checkout.
@@ -83,6 +95,8 @@ export const WorldThreadHooks = Context.Reference<{
     status: () => Effect.undefined,
     checkouts: () => Effect.succeed([]),
     checkpointCwd: (scope) => Effect.succeed(scope.cwd),
+    checkoutBranches: () => Effect.succeed([]),
+    repositoryFolder: () => Effect.undefined,
     turnEnded: () => Effect.void,
     prepareRewind: () => Effect.void,
     rewound: () => Effect.void,
