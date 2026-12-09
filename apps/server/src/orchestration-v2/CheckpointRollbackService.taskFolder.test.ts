@@ -16,6 +16,7 @@ import {
   RunId,
   ThreadId,
 } from "@t3tools/contracts";
+import type * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -38,6 +39,9 @@ import {
   type TaskFoldersTestState,
 } from "../workspace/TaskFolders.testkit.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
+import { mirrorAnchor, writeCheckoutBaselines } from "../world/worldCheckpoints.ts";
+import type { WorldCheckout } from "../world/worldStatus.ts";
+import { WorldThreadHooks } from "../world/WorldThreadHooks.ts";
 import * as CheckpointCaptureService from "./CheckpointCaptureService.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import * as CheckpointService from "./CheckpointService.ts";
@@ -150,6 +154,8 @@ const layerFor = (state: State, options: Options) => {
     layerGit,
     layerTaskFolders,
     layerProjections,
+    layerCheckpointStore,
+    VcsProcess.layer.pipe(Layer.provide(layerNode)),
     layerCheckpoints,
     IdAllocator.layer,
     CheckpointCaptureService.layer.pipe(
@@ -192,73 +198,19 @@ const layerFor = (state: State, options: Options) => {
   );
 };
 
-/**
- * A worktree thread of a project tracking the `api` and `web` repositories, on real Git. `api`
- * sits inside the project folder and `web` beside it.
- */
-const taskFolderThread = Effect.fn(function* (state: State, options: Options) {
-  const fileSystem = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const git = yield* GitVcsDriver.GitVcsDriver;
+/** The thread at `worktreePath`, with turns that capture its checkpoints and a rewind. */
+const threadIn = Effect.fn(function* (
+  state: State,
+  worktreePath: string,
+  threadBranch: string | null,
+) {
   const store = yield* ProjectionStore.ProjectionStoreV2;
-  const taskFolders = yield* TaskFolders.TaskFolders;
   const checkpoints = yield* CheckpointService.CheckpointServiceV2;
   const capture = yield* CheckpointCaptureService.CheckpointCaptureServiceV2;
   const rollbacks = yield* CheckpointRollbackService.CheckpointRollbackServiceV2;
   const ids = yield* IdAllocator.IdAllocatorV2;
   const { committed } = state;
   const now = yield* DateTime.now;
-  const tmp = yield* fileSystem.realPath(
-    yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-rewind-" }),
-  );
-  const run = (cwd: string, ...args: ReadonlyArray<string>) =>
-    git.execute({ operation: "rewind-test", cwd, args }).pipe(
-      Effect.map((result) => result.stdout.trim()),
-      Effect.orDie,
-    );
-  const write = (file: string, contents: string) =>
-    fileSystem
-      .makeDirectory(path.dirname(file), { recursive: true })
-      .pipe(Effect.andThen(fileSystem.writeFileString(file, contents)), Effect.orDie);
-  const read = (file: string) =>
-    fileSystem.readFileString(file).pipe(Effect.orElseSucceed(() => null));
-  const repository = Effect.fnUntraced(function* (folder: string) {
-    yield* write(path.join(folder, "README.md"), "start\n");
-    yield* run(folder, "init", "-b", "main");
-    yield* run(folder, "config", "user.email", "rewind@example.test");
-    yield* run(folder, "config", "user.name", "Rewind");
-    yield* run(folder, "add", ".");
-    yield* run(folder, "commit", "-m", "initial");
-  });
-  const shop = path.join(tmp, "shop");
-  yield* write(path.join(shop, "AGENTS.md"), "rules\n");
-  if (options.projectIsRepository) yield* repository(shop);
-  yield* repository(path.join(shop, "api"));
-  yield* repository(path.join(tmp, "web"));
-  state.workspaceRoot = shop;
-  state.trackedFolders = [
-    { path: path.join(shop, "api"), name: "api" },
-    { path: path.join(tmp, "web"), name: "web" },
-  ];
-  const plan = yield* taskFolders.plan({ projectId });
-  // On the live clock a new worktree swaps in a refreshed index a second later, briefly holding
-  // index.lock; a rewind landing then fails. The test clock keeps that refresh in the foreground.
-  const { taskFolder } = yield* taskFolders
-    .create({
-      plan: plan!,
-      branch,
-      projectStart: { refName: "main", baseRefName: "main" },
-      startFromOrigin: false,
-      projectCommands: "permitted",
-    })
-    .pipe(Effect.provide(TestClock.layer()));
-  const worktreePath = taskFolder.projectPath;
-  const folders = {
-    shop: worktreePath,
-    api: path.join(worktreePath, "api"),
-    web: path.join(taskFolder.root, "web"),
-  };
-
   const rootScope = yield* checkpoints.prepareRootRunScope({
     threadId,
     runId: RunId.make("run:rewind:1"),
@@ -292,7 +244,7 @@ const taskFolderThread = Effect.fn(function* (state: State, options: Options) {
       modelSelection,
       runtimeMode: "full-access",
       interactionMode: "default",
-      branch,
+      branch: threadBranch,
       worktreePath,
       activeProviderThreadId: providerThreadId,
       lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
@@ -469,6 +421,69 @@ const taskFolderThread = Effect.fn(function* (state: State, options: Options) {
       checkpoints: statuses,
     };
   });
+  return { turn, rewind, recorded, records, apply };
+});
+
+/**
+ * A worktree thread of a project tracking the `api` and `web` repositories, on real Git. `api`
+ * sits inside the project folder and `web` beside it.
+ */
+const taskFolderThread = Effect.fn(function* (state: State, options: Options) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const git = yield* GitVcsDriver.GitVcsDriver;
+  const taskFolders = yield* TaskFolders.TaskFolders;
+  const tmp = yield* fileSystem.realPath(
+    yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-rewind-" }),
+  );
+  const run = (cwd: string, ...args: ReadonlyArray<string>) =>
+    git.execute({ operation: "rewind-test", cwd, args }).pipe(
+      Effect.map((result) => result.stdout.trim()),
+      Effect.orDie,
+    );
+  const write = (file: string, contents: string) =>
+    fileSystem
+      .makeDirectory(path.dirname(file), { recursive: true })
+      .pipe(Effect.andThen(fileSystem.writeFileString(file, contents)), Effect.orDie);
+  const read = (file: string) =>
+    fileSystem.readFileString(file).pipe(Effect.orElseSucceed(() => null));
+  const repository = Effect.fnUntraced(function* (folder: string) {
+    yield* write(path.join(folder, "README.md"), "start\n");
+    yield* run(folder, "init", "-b", "main");
+    yield* run(folder, "config", "user.email", "rewind@example.test");
+    yield* run(folder, "config", "user.name", "Rewind");
+    yield* run(folder, "add", ".");
+    yield* run(folder, "commit", "-m", "initial");
+  });
+  const shop = path.join(tmp, "shop");
+  yield* write(path.join(shop, "AGENTS.md"), "rules\n");
+  if (options.projectIsRepository) yield* repository(shop);
+  yield* repository(path.join(shop, "api"));
+  yield* repository(path.join(tmp, "web"));
+  state.workspaceRoot = shop;
+  state.trackedFolders = [
+    { path: path.join(shop, "api"), name: "api" },
+    { path: path.join(tmp, "web"), name: "web" },
+  ];
+  const plan = yield* taskFolders.plan({ projectId });
+  // On the live clock a new worktree swaps in a refreshed index a second later, briefly holding
+  // index.lock; a rewind landing then fails. The test clock keeps that refresh in the foreground.
+  const { taskFolder } = yield* taskFolders
+    .create({
+      plan: plan!,
+      branch,
+      projectStart: { refName: "main", baseRefName: "main" },
+      startFromOrigin: false,
+      projectCommands: "permitted",
+    })
+    .pipe(Effect.provide(TestClock.layer()));
+  const worktreePath = taskFolder.projectPath;
+  const folders = {
+    shop: worktreePath,
+    api: path.join(worktreePath, "api"),
+    web: path.join(taskFolder.root, "web"),
+  };
+
   return {
     path,
     fileSystem,
@@ -477,11 +492,7 @@ const taskFolderThread = Effect.fn(function* (state: State, options: Options) {
     read,
     folders,
     taskFolder,
-    turn,
-    rewind,
-    recorded,
-    records,
-    apply,
+    ...(yield* threadIn(state, worktreePath, branch)),
   };
 });
 
@@ -551,6 +562,205 @@ it.live.each([{ symlinkedWorktrees: false }, { symlinkedWorktrees: true }])(
       }),
     ),
 );
+
+/**
+ * A thread world on real Git: its root is a clone of the world repo that leaves the repos below it
+ * out, and `api` is checked out the way worldfs does it, as a worktree of a mirror with jj
+ * colocated. The world hooks report that checkout and stand in for the daemon.
+ */
+const worldThread = Effect.fn(function* (state: State) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const processes = yield* VcsProcess.VcsProcess;
+  const context = yield* Effect.context<
+    CheckpointStore.CheckpointStore | IdAllocator.IdAllocatorV2 | Digest.Digest
+  >();
+  const tmp = yield* fileSystem.realPath(
+    yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-world-rewind-" }),
+  );
+  const run = (cwd: string, command: string, ...args: ReadonlyArray<string>) =>
+    processes
+      .run({
+        operation: "world-rewind-test",
+        command,
+        cwd,
+        args,
+        timeoutMs: 30_000,
+        allowNonZeroExit: true,
+      })
+      .pipe(
+        Effect.flatMap((result) =>
+          result.exitCode === 0
+            ? Effect.succeed(result.stdout.trim())
+            : Effect.die(`${command} ${args.join(" ")}: ${result.stderr}`),
+        ),
+        Effect.orDie,
+      );
+  const write = (file: string, contents: string) =>
+    fileSystem
+      .makeDirectory(path.dirname(file), { recursive: true })
+      .pipe(Effect.andThen(fileSystem.writeFileString(file, contents)), Effect.orDie);
+  const read = (file: string) =>
+    fileSystem.readFileString(file).pipe(Effect.orElseSucceed(() => null));
+  const commitAll = Effect.fnUntraced(function* (folder: string, message: string) {
+    yield* run(
+      folder,
+      "git",
+      "-c",
+      "user.email=world@example.test",
+      "-c",
+      "user.name=World",
+      "add",
+      ".",
+    );
+    yield* run(
+      folder,
+      "git",
+      "-c",
+      "user.email=world@example.test",
+      "-c",
+      "user.name=World",
+      "commit",
+      "-m",
+      message,
+    );
+  });
+  const root = path.join(tmp, "worlds", "schnau", "t3-world");
+  yield* write(path.join(root, ".gitignore"), "/*\n!/.gitignore\n");
+  yield* run(root, "git", "init", "-b", "main");
+  yield* commitAll(root, "world");
+  const upstream = path.join(tmp, "api");
+  yield* write(path.join(upstream, "a.txt"), "start\n");
+  yield* run(upstream, "git", "init", "-b", "main");
+  yield* commitAll(upstream, "initial");
+  const mirror = path.join(tmp, "mirror.git");
+  yield* run(tmp, "git", "clone", "--bare", upstream, mirror);
+  state.workspaceRoot = tmp;
+
+  const api = path.join(root, "Code", "api");
+  const worldPath = "/home/agent/Schnau/Code/api";
+  let checkout: WorldCheckout | null = null;
+  let version = yield* run(tmp, "git", "--git-dir", mirror, "rev-parse", "HEAD");
+  const checkOut = Effect.gen(function* () {
+    yield* run(tmp, "git", "--git-dir", mirror, "worktree", "add", "--detach", api, version);
+    yield* run(api, "jj", "git", "init", "--colocate");
+    checkout = {
+      path: api,
+      worldPath,
+      dir: "Code/api",
+      version,
+      checkedOutAt: DateTime.toEpochMillis(yield* DateTime.now),
+    };
+  });
+  /** Closes `api` as worldfs does once it is idle: its HEAD becomes the version it reopens at. */
+  const close = Effect.gen(function* () {
+    version = yield* run(api, "git", "rev-parse", "HEAD");
+    yield* run(tmp, "git", "--git-dir", mirror, "worktree", "remove", "--force", api);
+    checkout = null;
+  });
+  const rewinds: Array<number> = [];
+  const defaults = yield* WorldThreadHooks;
+  const hooks: typeof defaults = {
+    ...defaults,
+    inWorld: (cwd) => Effect.succeed(cwd.startsWith(`${path.join(tmp, "worlds")}/`)),
+    checkouts: (cwd) => Effect.succeed(checkout !== null && cwd === root ? [checkout] : []),
+    turnEnded: (input) =>
+      writeCheckoutBaselines({
+        threadId: input.threadId,
+        checkouts: checkout === null ? [] : [checkout],
+        ordinal: input.ordinal,
+        requestedAt: input.requestedAt,
+      }).pipe(Effect.provide(context), Effect.orDie),
+    prepareRewind: (input) =>
+      Effect.gen(function* () {
+        rewinds.push(input.ordinal);
+        if (checkout === null) yield* checkOut;
+      }),
+  };
+  return {
+    path,
+    run,
+    write,
+    read,
+    tmp,
+    api,
+    worldPath,
+    mirror,
+    checkOut,
+    close,
+    commitAll,
+    rewinds,
+    hooks,
+    ...(yield* threadIn(state, root, null)),
+  };
+});
+
+it.live("rewinds a world checkout that worldfs closed, from the turn that checked it out", () => {
+  const state: State = { workspaceRoot: "/unset", trackedFolders: [], thread: null, committed: [] };
+  const options = { projectIsRepository: false };
+  return Effect.gen(function* () {
+    const thread = yield* worldThread(state);
+    const { path, api, write, read } = thread;
+    yield* Effect.gen(function* () {
+      // Checked out during the turn: its first change still shows, against what worldfs checked out.
+      assert.deepEqual(
+        yield* thread.turn(1, Effect.andThen(thread.checkOut, write(path.join(api, "a.txt"), "1"))),
+        { shop: [], "Code/api": ["a.txt"] },
+      );
+      assert.deepEqual(yield* thread.turn(2, write(path.join(api, "a.txt"), "2")), {
+        shop: [],
+        "Code/api": ["a.txt"],
+      });
+      // The checkpoints are Git refs in the mirror, so they outlive the checkout and its jj repo.
+      assert.notEqual(
+        yield* thread.run(
+          api,
+          "git",
+          "--git-dir",
+          thread.mirror,
+          "for-each-ref",
+          "refs/t3/orchestration-v2",
+        ),
+        "",
+      );
+      yield* thread.commitAll(api, "pushed");
+      yield* thread.close;
+
+      // A closed checkout's turn still diffs, read from the mirror its checkpoints are in.
+      const store = yield* CheckpointStore.CheckpointStore;
+      const ids = yield* IdAllocator.IdAllocatorV2;
+      const scopeId = yield* ids.allocate.checkpointScope({
+        threadId,
+        name: CheckpointService.repositoryScopeName(thread.worldPath),
+      });
+      const [baseline, first] = yield* Effect.forEach([0, 1], (ordinalWithinScope) =>
+        CheckpointService.checkpointRefForScopeOrdinal({ scopeId, ordinalWithinScope }),
+      );
+      assert.equal(
+        yield* store.diffCheckpoints({
+          cwd: yield* mirrorAnchor({
+            baseDir: thread.tmp,
+            world: "schnau",
+            repo: "api",
+            mirror: thread.mirror,
+          }),
+          fromCheckpointRef: baseline!,
+          toCheckpointRef: first!,
+          fallbackFromToHead: false,
+          ignoreWhitespace: false,
+          format: "numstat",
+        }),
+        "1\t1\ta.txt\0",
+      );
+
+      yield* thread.rewind(1);
+
+      assert.deepEqual(thread.rewinds, [1]);
+      assert.equal(yield* read(path.join(api, "a.txt")), "1");
+      assert.deepEqual((yield* thread.recorded).runs, ["completed", "rolled_back"]);
+    }).pipe(Effect.provideService(WorldThreadHooks, thread.hooks));
+  }).pipe(Effect.provide(layerFor(state, options)), Effect.scoped);
+});
 
 it.live("rewinds a linked project folder's repositories to how each was before the turn", () =>
   withThread({ projectIsRepository: false }, (thread) =>

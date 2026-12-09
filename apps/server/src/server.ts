@@ -492,6 +492,11 @@ const layerPersistence = Layer.empty.pipe(Layer.provideMerge(SqlitePersistence.l
 const layerProviderProcessSpawner = ProviderProcessSpawner.layer;
 
 const layerVcsDriverRegistry = VcsDriverRegistry.layer.pipe(Layer.provide(VcsProjectConfig.layer));
+const layerCheckpointStore = CheckpointStore.layer.pipe(Layer.provide(layerVcsDriverRegistry));
+// Thread worlds write and delete their checkouts' checkpoints (patches/worlds.md).
+const layerThreadWorlds = ThreadWorlds.layer.pipe(
+  Layer.provide(Layer.merge(ProjectionStoreV2.layer, layerCheckpointStore)),
+);
 
 const layerSourceControlProviderRegistry = SourceControlProviderRegistry.layer.pipe(
   Layer.provideMerge(SourceControlBuiltInDrivers.layer),
@@ -599,7 +604,7 @@ const layerVcs = Layer.empty.pipe(
       Layer.provide(
         VcsStatusBroadcaster.layerAutoPullPolicy.pipe(Layer.provide(ProjectStore.layer)),
       ),
-      Layer.provide(ThreadWorlds.layer.pipe(Layer.provide(ProjectionStoreV2.layer))),
+      Layer.provide(layerThreadWorlds),
     ),
   ),
 );
@@ -612,8 +617,6 @@ const layerJj = Layer.mergeAll(JjWorkflow.layer, JjThreadWork.layer, JjStatusRea
   Layer.provideMerge(JjCli.layer),
   Layer.provide(Layer.merge(ProjectionStoreV2.layer, ProjectStore.layer)),
 );
-
-const layerCheckpointStore = CheckpointStore.layer.pipe(Layer.provide(layerVcsDriverRegistry));
 
 const layerPortScanner = PortScanner.layer.pipe(
   Layer.provide(ProcessRunner.layer),
@@ -873,7 +876,9 @@ const layerRuntimeCoreDependenciesWithoutProviders = Layer.mergeAll(
   ProviderInstallation.layer,
   ReplayMarkers.layer,
   Layer.effectDiscard(ProjectSettingsOverrideSweep.sweep),
-  ThreadWorlds.layerBackground.pipe(Layer.provide(ProjectionStoreV2.layer)),
+  ThreadWorlds.layerBackground.pipe(
+    Layer.provide(Layer.merge(ProjectionStoreV2.layer, layerCheckpointStore)),
+  ),
 ).pipe(
   Layer.provideMerge(
     Layer.merge(
@@ -893,7 +898,7 @@ const layerRuntimeCoreDependenciesWithoutProviders = Layer.mergeAll(
       JjTurnHooks.layer,
       ProviderThreadEnvironment.layer,
       FollowUpHints.layer,
-      ThreadWorlds.layer.pipe(Layer.provide(ProjectionStoreV2.layer)),
+      layerThreadWorlds,
     ),
   ),
   Layer.provideMerge(layerJj),
