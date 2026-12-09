@@ -111,13 +111,11 @@ import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { SidebarWorldRepoChips, SidebarWorldStripe } from "./SidebarWorlds";
-import {
-  hasUnseenCompletion,
-  resolveThreadListRowStatus,
-  shouldRecedeThreadListRow,
-} from "@t3tools/client-runtime/state/thread-status";
+import { hasUnseenCompletion } from "@t3tools/client-runtime/state/thread-status";
 import {
   animateSidebarLayoutChanges,
+  resolveSidebarRowStatus,
+  shouldRecedeSidebarThread,
   resolveSidebarRowAccessibility,
   type SidebarDropVerb,
   resolveThreadLastVisitedAt,
@@ -975,14 +973,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     : null;
 
   const isUnread = hasUnseenCompletion({ ...thread, lastVisitedAt });
-  const status = resolveThreadListRowStatus({ ...thread, lastVisitedAt });
+  const status = resolveSidebarRowStatus({ ...thread, lastVisitedAt });
   const lastVisitedDate = lastVisitedAt === undefined ? null : parseTimestampDate(lastVisitedAt);
   const wokeAtDate = props.wokeAt === null ? null : parseTimestampDate(props.wokeAt);
   const isWoke =
     wokeAtDate !== null &&
     (lastVisitedDate === null || lastVisitedDate < wokeAtDate) &&
     thread.settledOverride !== "settled";
-  const shouldRecede = shouldRecedeThreadListRow({
+  const shouldRecede = shouldRecedeSidebarThread({
     status,
     isUnread,
     isWoke,

@@ -123,6 +123,14 @@ export const THREAD_SHELL_WIRE_POLICY = {
   opens: "null",
   titleRegeneration: "null",
   lastTitleRegeneration: "null",
+  placement: "keep",
+  worldRepos: "keep",
+  move: "keep",
+  latestRunStartedByUser: "keep",
+  pendingGuestMessageAt: "keep",
+  returnedAt: "keep",
+  openAsks: "keep",
+  lastSnoozeWakeAt: "keep",
   deletedAt: "null",
 } as const satisfies ShellWirePolicy<ThreadShellEncoded, ThreadShellDerivedKey>;
 
@@ -139,6 +147,7 @@ export const PROJECT_SHELL_WIRE_POLICY = {
   projectIcon: "keep",
   scripts: "empty-array",
   trackedFolders: "keep",
+  world: "keep",
   pinnedAt: "keep",
   archivedAt: "keep",
   createdAt: "keep",

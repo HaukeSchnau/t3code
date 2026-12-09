@@ -66,9 +66,9 @@
           pkgs,
           preferLocalWebBuild ? false,
           pnpmDepsHashes ? {
-            web = "sha256-eZQ5sQa+88hNSIqCRWj9jQCpxYGkjE1dNvxO8UH/7cE=";
-            server = "sha256-mBfKTgK9OpvUTm05wYEaCtK6ayOeuV9UnJHrHDzEvzM=";
-            runtime = "sha256-mBfKTgK9OpvUTm05wYEaCtK6ayOeuV9UnJHrHDzEvzM=";
+            web = "sha256-cXJKZMsPVutdAwmaCzhhsqrKA6zzXcjOaSgCXM1/3hU=";
+            server = "sha256-iOhO6VAzzIi9E4Bj5xFEJFdlk6/eLqXXymOGIeftpFk=";
+            runtime = "sha256-iOhO6VAzzIi9E4Bj5xFEJFdlk6/eLqXXymOGIeftpFk=";
           },
         }:
         let
@@ -159,6 +159,7 @@
               (productionFiles ./packages/ssh)
               (productionFiles ./packages/tailscale)
               integrationPackages
+              ./scripts/lib/cli-assets.ts
               ./scripts/lib/cli-external-packages.ts
               ./scripts/lib/public-config.ts
               ./scripts/lib/tagged-source-version.ts

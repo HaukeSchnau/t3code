@@ -6,7 +6,7 @@ import {
   type ThreadFeedDisplay,
   type ThreadFeedEntry,
   type ThreadFeedLatestRun,
-} from "../../lib/threadActivity";
+} from "@t3tools/client-runtime/work-log/thread-feed";
 
 export type ThreadFindStart = NonNullable<OrchestrationV2SearchThreadInput["start"]>;
 

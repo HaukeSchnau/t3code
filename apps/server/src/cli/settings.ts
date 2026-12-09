@@ -9,7 +9,7 @@ import {
   type ServerSettingsApplyInput,
   ServerSettingsPatch,
   type ServerSettingsSnapshot,
-  type ServerSettingsUpdateResult,
+  type StoredSettingsUpdateResult,
   StoredSettingsDocument,
 } from "@t3tools/contracts";
 import * as Console from "effect/Console";
@@ -89,10 +89,10 @@ interface SettingsSession {
   readonly snapshot: ServerSettingsSnapshot;
   readonly patch: (
     patch: ServerSettingsPatch,
-  ) => Effect.Effect<ServerSettingsUpdateResult, SettingsCommandError>;
+  ) => Effect.Effect<StoredSettingsUpdateResult, SettingsCommandError>;
   readonly apply: (
     input: ServerSettingsApplyInput,
-  ) => Effect.Effect<ServerSettingsUpdateResult, SettingsCommandError>;
+  ) => Effect.Effect<StoredSettingsUpdateResult, SettingsCommandError>;
 }
 
 const LIVE_REQUEST_TIMEOUT = Duration.seconds(10);
@@ -306,7 +306,7 @@ function formatSettings(
 
 function formatResult(
   session: Pick<SettingsSession, "mode" | "location">,
-  result: ServerSettingsUpdateResult,
+  result: StoredSettingsUpdateResult,
   options: { readonly json: boolean; readonly dryRun: boolean },
 ): string {
   if (options.json) {

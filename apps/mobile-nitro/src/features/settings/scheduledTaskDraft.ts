@@ -25,7 +25,7 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { buildModelOptions, isModelSelectionUnavailable } from "../modelPicker/modelOptions.ts";
 import { DEFAULT_SCHEDULE, scheduleDraftForTask, type ScheduleDraft } from "./scheduledTaskForm.ts";
 
-export type ScheduledTaskWorkspace = "worktree" | "root" | "existing_worktree";
+export type ScheduledTaskWorkspace = "worktree" | "root" | "existing_worktree" | "workspace";
 
 export type ScheduledTaskDraft = {
   readonly task: ScheduledTask | null;

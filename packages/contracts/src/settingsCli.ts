@@ -28,13 +28,13 @@ export const StoredSecretChange = Schema.Struct({
 });
 export type StoredSecretChange = typeof StoredSecretChange.Type;
 
-export const ServerSettingsUpdateResult = Schema.Struct({
+export const StoredSettingsUpdateResult = Schema.Struct({
   changes: Schema.Array(StoredSettingsChange),
   secrets: Schema.Array(StoredSecretChange),
   /** False for a dry run and when nothing changed. */
   written: Schema.Boolean,
 });
-export type ServerSettingsUpdateResult = typeof ServerSettingsUpdateResult.Type;
+export type StoredSettingsUpdateResult = typeof StoredSettingsUpdateResult.Type;
 
 export const ServerSettingsApplyInput = Schema.Struct({
   desired: StoredSettingsDocument,

@@ -6,7 +6,7 @@ import {
   type ServerSettingsApplyInput,
   ServerSettingsPatch,
   type ServerSettingsSnapshot,
-  type ServerSettingsUpdateResult,
+  type StoredSettingsUpdateResult,
   type StoredSettingsChange,
   type StoredSettingsDocument,
 } from "@t3tools/contracts";
@@ -320,7 +320,7 @@ const updateResult = Effect.fn("settingsAccess.updateResult")(function* (
       .map((write) => ({ secret: secretLocation(write), change: write.change }))
       .toSorted((left, right) => left.secret.localeCompare(right.secret)),
     written: report.written,
-  } satisfies ServerSettingsUpdateResult;
+  } satisfies StoredSettingsUpdateResult;
 });
 
 export const readSettingsSnapshot = Effect.fn("settingsAccess.snapshot")(function* () {

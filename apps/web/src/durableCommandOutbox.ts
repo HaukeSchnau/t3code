@@ -30,6 +30,7 @@ import {
   ProjectId,
   ProviderInteractionMode,
   RuntimeMode,
+  ThreadGroup,
   ThreadId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
@@ -78,6 +79,7 @@ const DurableThreadBootstrap = Schema.Struct({
       branch: Schema.NullOr(Schema.String),
       worktreePath: Schema.NullOr(Schema.String),
       createdAt: Schema.String,
+      group: Schema.optionalKey(ThreadGroup),
     }),
   ),
   prepareWorktree: Schema.optionalKey(
@@ -447,6 +449,7 @@ export interface DurableComposerSend {
     readonly branch: string | null;
     readonly worktreePath: string | null;
     readonly createdAt: string;
+    readonly group?: ThreadGroup;
   } | null;
   readonly prepareWorktree: {
     readonly projectCwd: string;

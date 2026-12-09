@@ -18,6 +18,13 @@ import type { ImageGalleryItem } from "../files/FilePreviews.tsx";
 import { TIMELINE_GUTTER, useTimelineEmbedWidth } from "./embedWidth.ts";
 import { openImagePreview } from "../files/openImagePreview.ts";
 
+// The fork's observed images can name an attachment, which has no workspace path.
+function viewedResourceName(
+  resource: NonNullable<ReturnType<typeof resolveViewedImageAsset>>["resource"],
+): string {
+  return "path" in resource ? resource.path : (resource.fileName ?? resource.attachmentId);
+}
+
 const GAP = 8;
 const MAX_SIDE = 480;
 // Enough for a half-width thumbnail at 3x.
@@ -78,7 +85,7 @@ export function ViewedImage(props: {
   const theme = useTheme();
   const m = useMessages();
   const state = useAssetUrlState(props.environmentId, props.asset.resource);
-  const cacheKey = `${props.environmentId}:${props.asset.resource.path}`;
+  const cacheKey = `${props.environmentId}:${viewedResourceName(props.asset.resource)}`;
   if (state._tag === "Success" && state.imageDimensions !== undefined) {
     rememberImageDimensions(cacheKey, state.imageDimensions);
   }
@@ -105,7 +112,7 @@ export function ViewedImage(props: {
   return (
     <Image
       image={
-        /\.svg$/i.test(props.asset.resource.path)
+        /\.svg$/i.test(viewedResourceName(props.asset.resource))
           ? svgImageLoaderFor(url, SVG_THUMBNAIL_PIXEL_SIZE)
           : imageLoaderFor(url)
       }
@@ -160,7 +167,7 @@ export function ViewedImages(props: {
                   "resource" in item &&
                   item.resource._tag === asset.resource._tag &&
                   "path" in item.resource &&
-                  item.resource.path === asset.resource.path,
+                  item.resource.path === viewedResourceName(asset.resource),
               );
         return (
           <View key={path} layout={{ width }}>

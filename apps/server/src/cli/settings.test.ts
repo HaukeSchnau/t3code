@@ -102,12 +102,13 @@ const serveRoutes = Effect.fn("SettingsCliTest.serveRoutes")(function* (
   const services = yield* Layer.build(
     Layer.mergeAll(
       EnvironmentAuth.layer,
-      ServerSettings.layer,
       Layer.mock(Placement.Placement)({ drain }),
       ReleaseLease.layer,
     ).pipe(
       // The real identity: tokens the CLI mints name the environment id stored in `baseDir`.
-      Layer.provide([ManagedPolicy.layerTest(), ServerEnvironment.layer]),
+      Layer.provide(ServerEnvironment.layer),
+      Layer.provideMerge(ServerSettings.layer),
+      Layer.provide(ManagedPolicy.layerTest()),
       Layer.provideMerge(ServerSecretStore.layer),
       Layer.provideMerge(SqlitePersistence.layerConfig),
       Layer.provideMerge(ServerConfig.layerTest(process.cwd(), baseDir)),

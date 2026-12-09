@@ -427,6 +427,7 @@ describe("HostResources.layer", () => {
         Layer.provide(
           Layer.mergeAll(
             FileSystem.layerNoop({}),
+            Path.layer,
             Layer.succeed(HostProcess.Platform, "win32"),
             Layer.succeed(HostProcess.Environment, { SystemRoot: "D:\\WinSys" }),
             NativeTelemetryClient.layerTest(),

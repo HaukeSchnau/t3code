@@ -124,7 +124,7 @@ describe("snapshotObservedImage", () => {
     }).pipe(
       Effect.scoped,
       Effect.provide(testLayer),
-      Effect.provideService(BuiltInDrivers.SourceControlDrivers, []),
+      Effect.provideService(BuiltInDrivers.SourceControlDrivers, BuiltInDrivers.fromInstances([])),
     ),
   );
 

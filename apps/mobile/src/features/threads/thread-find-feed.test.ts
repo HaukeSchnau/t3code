@@ -10,7 +10,10 @@ import {
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildThreadFeed, deriveThreadFeedPresentation } from "../../lib/threadActivity";
+import {
+  buildThreadFeed,
+  deriveThreadFeedPresentation,
+} from "@t3tools/client-runtime/work-log/thread-feed";
 import {
   resolveThreadFindReveal,
   threadFeedHoldsFindEntry,

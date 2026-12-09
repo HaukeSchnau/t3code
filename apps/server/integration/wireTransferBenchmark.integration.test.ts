@@ -92,6 +92,8 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
+import * as LocalAgentAwareness from "../src/agentAwareness/LocalAgentAwareness.ts";
+import * as NeedsYouNotifications from "../src/agentAwareness/NeedsYouNotifications.ts";
 import * as AssetSigner from "../src/assets/AssetSigner.ts";
 import * as WorkspacePreviewRevisions from "../src/assets/WorkspacePreviewRevisions.ts";
 import * as EnvironmentAuth from "../src/auth/EnvironmentAuth.ts";
@@ -100,6 +102,7 @@ import * as ServerSecretStore from "../src/auth/ServerSecretStore.ts";
 import * as SessionStore from "../src/auth/SessionStore.ts";
 import * as BackgroundPolicy from "../src/background/BackgroundPolicy.ts";
 import * as HostPowerMonitor from "../src/background/HostPowerMonitor.ts";
+import * as ThreadMoves from "../src/capsules/ThreadMoves.ts";
 import * as CheckpointDiffQuery from "../src/checkpointing/CheckpointDiffQuery.ts";
 import * as NpmRelease from "../src/cloud/npmRelease.ts";
 import * as ServerSelfUpdate from "../src/cloud/selfUpdate.ts";
@@ -114,11 +117,18 @@ import * as ServerEnvironment from "../src/environment/ServerEnvironment.ts";
 import * as EnvironmentTheme from "../src/environmentTheme.ts";
 import { eventStreamResponse } from "../src/eventStreamResponse.ts";
 import * as FeedbackStore from "../src/feedback/FeedbackStore.ts";
+import * as FollowUps from "../src/followUps/FollowUps.ts";
 import * as GitWorkflowService from "../src/git/GitWorkflowService.ts";
 import * as GuestShareService from "../src/guest/GuestShareService.ts";
+import * as HtmlRenderBridge from "../src/htmlRender/HtmlRenderBridge.ts";
+import * as HtmlRenderIndex from "../src/htmlRender/HtmlRenderIndex.ts";
 import * as ServerHttp from "../src/http.ts";
 import * as IssueService from "../src/issue/IssueService.ts";
 import * as IssueTrackerConnections from "../src/issue/IssueTrackerConnections.ts";
+import * as JjStatusReader from "../src/jj/JjStatusReader.ts";
+import * as JjThreadWork from "../src/jj/JjThreadWork.ts";
+import * as JjTurnService from "../src/jj/JjTurnService.ts";
+import * as JjWorkflow from "../src/jj/JjWorkflow.ts";
 import * as Keybindings from "../src/keybindings.ts";
 import * as AgentMcpServers from "../src/mcp/AgentMcpServers.ts";
 import * as McpAppRequests from "../src/mcpApps/McpAppRequests.ts";
@@ -147,6 +157,8 @@ import * as ThreadHandoff from "../src/peer/handoff/ThreadHandoff.ts";
 import * as DatabaseStorage from "../src/persistence/DatabaseStorage.ts";
 import * as OrchestrationEventStore from "../src/persistence/OrchestrationEventStore.ts";
 import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
+import * as LocalPlacement from "../src/placement/LocalPlacement.ts";
+import * as Placement from "../src/placement/Placement.ts";
 import * as ManagedPolicy from "../src/policy/ManagedPolicy.ts";
 import * as PreviewManager from "../src/preview/Manager.ts";
 import * as PortScanner from "../src/preview/PortScanner.ts";
@@ -209,12 +221,14 @@ import * as WorkflowRuntime from "../src/workflows/WorkflowRuntime.ts";
 import * as Workflows from "../src/workflows/Workflows.ts";
 // oxlint-disable-next-line t3code/no-layout-command-approval-writes -- Test harness mounts Ws.layer which requires LayoutCommandApprovalWrites.
 import * as LayoutCommandApprovalWrites from "../src/workspace/LayoutCommandApprovalWrites.ts";
+import * as ManagedWorkspaces from "../src/workspace/ManagedWorkspaces.ts";
 import { ThreadWorktreeRestore } from "../src/workspace/restoreMissingWorktree.ts";
 import * as TaskFolders from "../src/workspace/TaskFolders.ts";
 import * as WorkspaceEntries from "../src/workspace/WorkspaceEntries.ts";
 import * as WorkspaceFileSystem from "../src/workspace/WorkspaceFileSystem.ts";
 import * as WorkspaceFolders from "../src/workspace/WorkspaceFolders.ts";
 import * as WorkspacePaths from "../src/workspace/WorkspacePaths.ts";
+import * as WorldHomeFiles from "../src/world/WorldHomeFiles.ts";
 import * as Ws from "../src/ws.ts";
 import {
   diffWebSocketTransferTotals,
@@ -1264,6 +1278,13 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
           ),
         ),
         Layer.provide(layerGitWorkflow),
+        // No benchmark workspace is a jj working copy, so Git's status passes through.
+        Layer.provide(
+          Layer.mock(JjStatusReader.JjStatusReader)({
+            localStatus: (_cwd, gitStatus) => gitStatus,
+            isJjWithoutGit: () => Effect.succeed(false),
+          }),
+        ),
       );
 
       const layerTelemetry = Layer.effect(
@@ -1395,6 +1416,19 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         Layer.mock(DatabaseStorage.DatabaseStorage)({}),
         Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
         Layer.mock(ThreadSearch.ThreadSearch)({}),
+        Layer.mock(FollowUps.FollowUps)({}),
+        Layer.mock(HtmlRenderBridge.HtmlRenderBridge)({}),
+        Layer.mock(HtmlRenderIndex.HtmlRenderIndex)({}),
+        Layer.mock(JjThreadWork.JjThreadWork)({}),
+        Layer.mock(JjTurnService.JjTurnService)({}),
+        Layer.mock(JjWorkflow.JjWorkflow)({}),
+        Layer.mock(LocalAgentAwareness.LocalAgentAwareness)({}),
+        Layer.mock(LocalPlacement.LocalPlacement)({}),
+        Layer.mock(ManagedWorkspaces.ManagedWorkspaces)({}),
+        Layer.mock(NeedsYouNotifications.NeedsYouNotifications)({}),
+        Layer.mock(Placement.Placement)({}),
+        Layer.mock(ThreadMoves.ThreadMoves)({}),
+        Layer.mock(WorldHomeFiles.WorldHomeFiles)({}),
         Layer.mock(UsageService.UsageService)({}),
         Layer.mock(VcsProvisioningService.VcsProvisioningService)({}),
         Layer.mock(WorkspaceEntries.WorkspaceEntries)({

@@ -34,7 +34,6 @@ export function ThreadListFilters(props: {
     (project) => project.key === props.selectedProjectKey,
   );
   const modeMenu = useEnvironmentModeMenu();
-  const { themeAppearance } = useAppearancePreferences();
   return (
     <ScrollView
       horizontal

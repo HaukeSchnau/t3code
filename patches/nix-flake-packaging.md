@@ -17,7 +17,7 @@ The flake exposes:
   state and loopback endpoints. Generated JSON is an artifact, not a source file or manual export step.
   Its shell puts `node_modules/.bin` on PATH, so `vp` and the other workspace CLIs run by name as
   AGENTS.md writes them; upstream expects a globally installed `vp`.
-- `devShells.default`: Node 26.12.1, pnpm 12.14, JJ, Git, SSH, and native build tooling.
+- `devShells.default`: Node 26.12.1, pnpm 12.26, JJ, Git, SSH, and native build tooling.
 - `nixosModules.default`: a `services.t3code` systemd service module for NixOS hosts.
 
 Pushes to the fork's Gitea `main` branch call the shared Project Release workflow from the pinned public
