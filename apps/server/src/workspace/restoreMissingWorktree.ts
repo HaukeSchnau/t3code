@@ -364,11 +364,10 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
   return Effect.fn("restoreMissingWorktree")(function* (thread: WorktreeThread) {
     const { worktreePath, branch } = thread;
     if (worktreePath === null) return;
-    if (branch === null) {
-      const workspace = yield* recreateJjWorkspace(thread, worktreePath);
-      if (workspace !== undefined) return workspace;
-      return yield* recreateScratchFolder(thread, worktreePath);
-    }
+    // A jj workspace thread names a branch once its bookmark is pushed.
+    const workspace = yield* recreateJjWorkspace(thread, worktreePath);
+    if (workspace !== undefined) return workspace;
+    if (branch === null) return yield* recreateScratchFolder(thread, worktreePath);
     // A task folder can miss one repository's worktree while the thread's own folder is there.
     const taskFolder = yield* taskFolders.find(worktreePath).pipe(Effect.orElseSucceed(() => null));
     if (taskFolder !== null) {

@@ -26,6 +26,15 @@ export function installHttp1FetchDispatcher(): void {
   );
 }
 
+/** For a request whose answer waits on long work, such as a storage cleanup over every workspace. */
+export function untimedFetchInit(): RequestInit {
+  const undici = requireUndici("undici") as typeof Undici;
+  // undici's own default gives up on response headers after five minutes.
+  return {
+    dispatcher: new undici.Agent({ headersTimeout: 0, bodyTimeout: 0 }),
+  } as unknown as RequestInit;
+}
+
 /** Avoids uncaught idle-timeout errors on h2 streams (https://github.com/nodejs/undici/issues/5936). */
 export function keepOutboundFetchOnHttp1(): void {
   if (builtinFetchUsesHttp2(process.versions.undici)) installHttp1FetchDispatcher();
