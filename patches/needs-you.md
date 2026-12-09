@@ -277,16 +277,28 @@ prose asks waited over two hours or never got a reply.
   it) keep the previous rule.
 - The count of threads in Needs you is state, not unread notifications. Web shows it in the tab
   title ("(2) T3 Code") and the favicon badge, desktop on the dock or taskbar icon (focusing the
-  window no longer clears it). The phone's count is the server's own threads, with its subagents'
-  and side chats' requests on their parents, and is the one number on the app icon (APNs `badge`
-  on every alert, badge-only pushes coalesced for three seconds with `apns-expiration: 0` so they
-  never replace a stored alert, retried per token when a token is new or the last push failed),
-  the widget and the Live Activity (`attentionCount`, also when no row is left). While open, the
-  app shows the count of the server that took its device registration, which sends its pushes,
-  leaves the icon alone while it does not know that server yet, and clears the icon once no server
-  is paired. The watch's list waits by the same rule: a parent waiting on a subagent's approval, a
-  guest's message, snoozed threads left out. A thread's detail on the watch does too, so a parent
-  waiting on a child's request offers no reply that would only reach the parent.
+  window no longer clears it). The phone registers with every switched-on paired server, and each
+  push-capable one alerts for its own threads. One of them, the owner, sets the app icon count: its
+  own threads, with its subagents' and side chats' requests on their parents. It is the one number
+  on the app icon (APNs `badge` on the owner's alerts, badge-only pushes coalesced for three seconds
+  with `apns-expiration: 0` so they never replace a stored alert, retried per token when a token is
+  new or the last push failed), the widget and the Live Activity (`attentionCount`, also when no row
+  is left). The other servers' alerts leave `badge` out and they send no badge-only pushes, so the
+  number never switches between servers' counts. While open, the app shows the owner's count,
+  leaves the icon alone while it does not know the owner yet, and clears the icon once no server is
+  paired. A summed count across servers would differ from the owner's pushes as soon as the app
+  closes, so the icon would jump on every open and close. The watch's list waits by the same rule:
+  a parent waiting on a subagent's approval, a guest's message, snoozed threads left out. A
+  thread's detail on the watch does too, so a parent waiting on a child's request offers no reply
+  that would only reach the parent.
+- The owner is the server that took the badge before, while it stays paired and can deliver APNs,
+  also while it is unreachable; otherwise the first push-capable server in environment order. The
+  phone tells each server in its registration (`setsBadge`), and the server echoes it in its result.
+  A server built before that leaves the echo out and sets the count on every push, so the phone
+  takes the registration off such a server unless it is the owner, as before. Switching an
+  environment off or removing it asks only that server to forget the phone. A server that did not
+  take the registration, such as one that was asleep, gets it when it connects; one that took it is
+  not asked again.
 - A thread with open asks reads as waiting for input in agent awareness, so the Live Activity, the
   widget and the watch list it, whatever its run does. These rows only display; they never alert.
 
@@ -412,14 +424,20 @@ Upstream-owned hooks:
   `state/threadInbox.ts` `threadsNeedingYou`, `inboxReturnTime` (by `returnedAt` when the server
   sends it; otherwise `isQuietRun` and the return tracker skipping quiet runs).
 - Mobile: `AgentActivity.tsx`, `AgentActivityWidget.tsx` and `agentActivityWidgetTimeline.ts` read
-  `attentionCount`; `App.tsx` installs the app icon badge, which shows the count of the server
-  that took the device registration and clears it once no server is paired. That owner is kept in
-  the stored registration record (`persistence/mobile-storage.ts`), so a relaunch that skips
-  registering still knows it, and the snapshot and the Live Activity registration go to it. A
-  cold launch reads the owner from that record before registering restores it, and a record from
-  before owners were kept registers again to learn its owner
-  (`readAppIconCount` in `remoteRegistration.ts`, `ownerEnvironmentIds` in
-  `registrationEnvironmentSelection.ts`, `AccountlessAgentAwarenessProvider.tsx`).
+  `attentionCount`; `App.tsx` installs the app icon badge, which shows the owner's count and clears
+  it once no server is paired. `registerDeviceWithEnvironments` in `remoteRegistration.ts`
+  registers with every switched-on environment, owner first, through the per-environment transport
+  of `AccountlessAgentAwarenessProvider.tsx`. The stored registration record
+  (`persistence/mobile-storage.ts`) keeps the owner and what each server took, so a relaunch that
+  skips registering still knows the owner, the snapshot and the Live Activity registration go to
+  it, and forgetting one server drops only its entry. A record from when the phone registered with
+  one server keeps its owner and registers with every server once (`readAppIconCount`,
+  `unregisterAgentAwarenessDeviceFromEnvironment`, `ownerEnvironmentIds` in
+  `registrationEnvironmentSelection.ts`). Server: `setsBadge` in `LocalAgentAwareness.ts` leaves
+  `badge` out of a non-owner's alerts and badge-only pushes and drops its Live Activity token;
+  `setsBadge` on `RelayDeviceRegistrationRequest` in `relay.ts` and on
+  `AgentAwarenessRegistrationResult` in `agentAwareness.ts`, both optional so older apps and
+  servers keep working.
 - Text generation: `generateTurnEndAsk` on `ProviderTextGeneration`
   (`packages/provider-core/src/server/textGeneration.ts`), its prompt in `textGenerationPrompts.ts`,
   its operation in `textGenerationOperations.ts`, the sanitizer in `textGenerationUtils.ts`, the
@@ -598,16 +616,20 @@ dismiss paths.
   that can present them, or shown as a toast in a focused one), `LocalAgentAwareness.test.ts`
   (rows never alert, a push token that changed while a Live Activity registered, a refused end sent
   again, one alert per device and what became of it, an alert decided only once it
-  holds the lock, coalesced and retried badges, the count without rows),
+  holds the lock, coalesced and retried badges, the count without rows, the count and the Live
+  Activity only for the registration that sets the badge),
   `ApnsProvider.test.ts` (payloads, headers, collapse ids, the deadline closing a stalled
   request), `ThreadControl.test.ts` (the watch's waits, also in a parent's detail), shared `agentAwareness.test.ts` (asks
   wait, quiet completions vanish), `ProjectionStore.test.ts` (who started the latest run through
   chains of continuations, also seventeen restarts long, there and in `readRunEnd`, `returnedAt` and `lastSnoozeWakeAt`, in both shell paths),
   client-runtime `threadInbox.test.ts` (inbox time by `returnedAt` and for quiet runs, the count),
-  desktop `notificationBadge.test.ts`, mobile `registrationEnvironmentSelection.test.ts` and
-  `remoteRegistration.test.ts` (the owner of the device registration, kept across a relaunch and
-  read on a cold launch, learned again for a record from before owners, and no icon count while it
-  is not known).
+  desktop `notificationBadge.test.ts`, mobile `registrationEnvironmentSelection.test.ts`,
+  `mobile-storage.test.ts` (a record from one-server registration keeps its owner) and
+  `remoteRegistration.test.ts` (every push-capable server registered with the badge on the owner
+  only, an older server taken off unless it owns the badge, a server that was unreachable
+  registered once it connects while an unreachable owner keeps the badge, forgetting one server
+  keeping the others, the owner kept across a relaunch, a cold launch and a new pairing, and no
+  icon count while it is not known).
 - Real clients (web and the iOS app): the Needs you section, No reply needed from the row, menu,
   swipe and ask line, a reply ending an ask, and the ask line, captured on a dev server with real
   turn-end asks from Claude Haiku and a question from Claude's question tool. Page asks arrive with
@@ -635,6 +657,10 @@ dismiss paths.
   by its parent alone, since the shell carries only the request's kind. A second delegated
   approval under the same parent within two days stays quiet on such a server. Declined in review
   (CodeRabbit 5535): carrying the child request's id into the shell for a rollout-only path.
+- The app icon shows the owner's count, not every server's. An icon that counts every server,
+  open or closed, needs the owner to know the others' counts, for example servers reporting their
+  counts to the owner over linked environments. Until then, an owner that sleeps or is offline
+  leaves the icon at its last count while the other servers still alert.
 - The server's `lastBadge` is the last count APNs accepted, not the one the phone shows: APNs can
   reorder pushes or drop an expired badge-only push. The app sets its own count from the server
   whenever it is open, which corrects it. Declined in review (CodeRabbit 5520).

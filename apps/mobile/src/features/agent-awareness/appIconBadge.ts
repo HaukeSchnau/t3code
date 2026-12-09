@@ -10,10 +10,10 @@ import { readAppIconCount } from "./remoteRegistration";
 const READ_DELAY_MS = 2_000;
 
 /**
- * Keeps the app icon's count at the needs-you count of the server that sends this device's
- * pushes while the app runs, the same number those pushes set while the app is closed, so the
- * icon never switches between two scopes, and clears it once no server is paired. The count is
- * cached only once the icon took it.
+ * Keeps the app icon's count at the needs-you count of the one server whose pushes set it while
+ * the app runs, the same number those pushes set while the app is closed, so the icon never
+ * switches between two scopes, and clears it once no server is paired. The count is cached only
+ * once the icon took it.
  */
 export function installAppIconBadge(registry: AtomRegistry.AtomRegistry): () => void {
   if (Platform.OS !== "ios") return () => {};

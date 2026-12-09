@@ -43,25 +43,22 @@ describe("accountless awareness environment selection", () => {
       AsyncResult.success(environmentId === "environment-2" ? configured : unconfigured),
     );
 
-    // The server that delivers owns the device, and the app icon reads its count.
-    await expect(runFirstConfiguredRegistration(environmentIds, operation)).resolves.toEqual({
-      ...configured,
-      environmentId: "environment-2",
-    });
+    await expect(runFirstConfiguredRegistration(environmentIds, operation)).resolves.toEqual(
+      configured,
+    );
     expect(operation).toHaveBeenCalledTimes(2);
   });
 
   it("returns an unconfigured result only after trying every paired server", async () => {
     const operation = vi.fn(async () => AsyncResult.success(unconfigured));
 
-    await expect(runFirstConfiguredRegistration(environmentIds, operation)).resolves.toEqual({
-      ...unconfigured,
-      environmentId: "environment-1",
-    });
+    await expect(runFirstConfiguredRegistration(environmentIds, operation)).resolves.toEqual(
+      unconfigured,
+    );
     expect(operation).toHaveBeenCalledTimes(2);
   });
 
-  it("reads the count only from the environment that owns the device while it is paired", () => {
+  it("reads the count only from the environment that sets it while it is paired", () => {
     const [first, second] = environmentIds as [EnvironmentId, EnvironmentId];
     expect(ownerEnvironmentIds(environmentIds, second)).toEqual([second]);
     // Before the owner is known, or once it was removed, every paired server is a candidate.

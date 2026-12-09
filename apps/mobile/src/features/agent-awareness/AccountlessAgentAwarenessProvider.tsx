@@ -11,6 +11,7 @@ import {
   getAgentAwarenessSnapshot,
   registerAgentAwarenessDevice,
   registerAgentAwarenessLiveActivity,
+  unregisterAgentAwarenessDevice,
 } from "../../state/agent-awareness";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useSavedRemoteConnections } from "../../state/use-remote-environment-registry";
@@ -43,6 +44,10 @@ export function AccountlessAgentAwarenessProvider(props: { readonly children: Re
     reportFailure: false,
     reportDefect: false,
   });
+  const unregisterDevice = useAtomCommand(unregisterAgentAwarenessDevice, {
+    reportFailure: false,
+    reportDefect: false,
+  });
   const registerLiveActivity = useAtomCommand(registerAgentAwarenessLiveActivity, {
     reportFailure: false,
     reportDefect: false,
@@ -72,11 +77,16 @@ export function AccountlessAgentAwarenessProvider(props: { readonly children: Re
       throw lastError ?? new Error("No paired environment is available.");
     };
     const transport: AgentAwarenessEnvironmentTransport = {
-      identity: environmentIds.join("|"),
-      registerDevice: (input: AgentAwarenessDeviceRegistrationInput) =>
-        runFirstConfiguredRegistration(environmentIds, (environmentId) =>
-          registerDevice({ environmentId, input }),
-        ),
+      environmentIds,
+      registerDevice: async (environmentId, input: AgentAwarenessDeviceRegistrationInput) => {
+        const result = await registerDevice({ environmentId, input });
+        if (result._tag === "Failure") throw commandFailure(result);
+        return result.value;
+      },
+      unregisterDevice: async (environmentId, deviceId) => {
+        const result = await unregisterDevice({ environmentId, input: { deviceId } });
+        if (result._tag === "Failure") throw commandFailure(result);
+      },
       registerLiveActivity: (input: AgentAwarenessLiveActivityRegistrationInput, owner) =>
         runFirstConfiguredRegistration(
           ownerEnvironmentIds(environmentIds, owner),
@@ -90,9 +100,16 @@ export function AccountlessAgentAwarenessProvider(props: { readonly children: Re
     };
     setAgentAwarenessEnvironmentTransport(transport);
     return releaseAgentAwarenessEnvironmentTransport;
-  }, [environmentIds, getSnapshot, isLoadingSavedConnection, registerDevice, registerLiveActivity]);
+  }, [
+    environmentIds,
+    getSnapshot,
+    isLoadingSavedConnection,
+    registerDevice,
+    registerLiveActivity,
+    unregisterDevice,
+  ]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registration right after launch or a switch-on runs before the environment connects, so retry once it does.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registration right after launch, a switch-on or a server waking up runs before the environment connects, so retry once it does.
   useEffect(() => {
     if (connectedKey !== "") retryAgentAwarenessRegistration();
   }, [connectedKey]);

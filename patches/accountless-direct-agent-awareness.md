@@ -45,9 +45,10 @@ authorization boundary and is intentionally not removed.
 - Drop legacy relay-managed mobile connections during migration; users pair those environments
   directly instead.
 - Register an iOS device and its Live Activity update token over the authenticated environment RPC.
-  The first reachable saved direct environment that is switched on owns the device registration.
-  Removing a saved environment or switching it off first asks it to forget the device, so it stops
-  pushing to the phone. That request is
+  The device registers with every saved direct environment that is switched on, so each server
+  alerts for its own threads; one of them sets the app icon count and drives the Live Activity
+  ([needs you](needs-you.md)). Removing a saved environment or switching it off first asks it to
+  forget the device, so it stops pushing to the phone. That request is
   best effort and bounded to five seconds, so an unreachable server cannot block removal.
 - Mobile's Notifications settings always use this direct path and never ask for T3 Connect. The
   relay token hooks that upstream's `cloudAccountService.ts` calls in `remoteRegistration.ts` are
@@ -55,7 +56,7 @@ authorization boundary and is intentionally not removed.
 - Persist device registrations in the paired server's secret store and publish that server's local
   aggregate directly to APNs (`agentAwareness/LocalAgentAwareness.ts`, `ApnsProvider.ts`).
   Cross-environment aggregation is intentionally unsupported. Each server knows only its own
-  threads, and the server that owns the device registration is authoritative for the card, the
+  threads, and the server that sets the app icon count is authoritative for the card, the
   widget's snapshot and the app icon's count.
 - `agentAwareness/LocalAgentAwarenessPublisher.ts` feeds that aggregate from orchestration v2 thread
   events. It reuses the helpers in upstream's `relay/AgentAwarenessRelay.ts`. A row changes as soon

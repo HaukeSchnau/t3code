@@ -24,28 +24,20 @@ export function registrationEnvironmentIds(
     .sort();
 }
 
-/** A registration, with the environment that took it: it owns the device's pushes. */
-export type OwnedRegistration = AgentAwarenessRegistrationResult & {
-  readonly environmentId: EnvironmentId;
-};
-
-/**
- * Registers with the first environment that can deliver APNs, else the first that accepted, and
- * says which one.
- */
+/** Registers with the first environment that can deliver APNs, else the first that accepted. */
 export async function runFirstConfiguredRegistration(
   environmentIds: readonly EnvironmentId[],
   operation: (
     environmentId: EnvironmentId,
   ) => Promise<AtomCommandResult<AgentAwarenessRegistrationResult, unknown>>,
-): Promise<OwnedRegistration> {
-  let unconfigured: OwnedRegistration | null = null;
+): Promise<AgentAwarenessRegistrationResult> {
+  let unconfigured: AgentAwarenessRegistrationResult | null = null;
   let lastError: Error | null = null;
   for (const environmentId of environmentIds) {
     const result = await operation(environmentId);
     if (result._tag === "Success") {
-      if (result.value.deliveryConfigured) return { ...result.value, environmentId };
-      unconfigured ??= { ...result.value, environmentId };
+      if (result.value.deliveryConfigured) return result.value;
+      unconfigured ??= result.value;
       continue;
     }
     lastError = commandFailure(result);
@@ -55,8 +47,8 @@ export async function runFirstConfiguredRegistration(
 }
 
 /**
- * The environments the count and the Live Activity come from: the one that owns the device's
- * pushes while it is still paired, so the app icon never shows another server's number.
+ * The environments the count and the Live Activity come from: the one whose pushes set the app
+ * icon count while it is still paired, so the icon never shows another server's number.
  */
 export function ownerEnvironmentIds(
   environmentIds: readonly EnvironmentId[],

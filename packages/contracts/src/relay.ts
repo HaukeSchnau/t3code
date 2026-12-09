@@ -56,6 +56,9 @@ export const RelayDeviceRegistrationRequest = Schema.Struct({
   pushToken: Schema.optional(TrimmedNonEmptyString),
   pushToStartToken: Schema.optional(TrimmedNonEmptyString),
   preferences: RelayAgentAwarenessPreferences,
+  // Fork: the phone registers with every paired server, and only one sets the app icon count.
+  // Absent means it does, as for apps that registered with one server. See patches/needs-you.md.
+  setsBadge: Schema.optional(Schema.Boolean),
 }).check(
   Schema.makeFilter((device) =>
     device.platform === "ios"

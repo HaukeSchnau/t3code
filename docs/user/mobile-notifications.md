@@ -8,7 +8,8 @@ Apple's push service. No account is involved, and the app does not need to stay 
 
 1. Pair the iPhone with your T3 Code server in **Settings → Environments**.
 2. Give that server an Apple Push Notification service key from the Apple team that signs the app.
-   Start the server with:
+   With several servers, give each one the key, so each can reach the phone. Start the server
+   with:
 
    ```text
    T3CODE_APNS_TEAM_ID=<10-character Apple team ID>
@@ -41,9 +42,10 @@ reminder for it, also when the server was restarting at that moment. A snoozed t
 snooze ends, or an hour after you wake it. At 7 pm in the server's time zone, if anything needs you, one notification says how many
 threads need you and names the one waiting longest.
 
-The app icon's badge shows how many threads need you on the paired server that handles
-notifications, counting its subagents' requests on their threads. The app shows the same number
-while it is open, and clears it when you remove your last server.
+The app icon's badge shows how many threads need you on one of your servers, counting its
+subagents' requests on their threads. With several servers, only that one sets the number, so it
+does not switch between servers' counts. The app shows the same number while it is open, and clears
+it when you remove your last server.
 
 Tap a notification to open its thread. Finished results stay in the Live Activity for up to 15
 minutes. Alerts stay quiet while the app is open, but the Live Activity keeps updating. Viewing a
@@ -65,11 +67,14 @@ Questions and approvals are Time Sensitive, so they reach you during a Focus. To
 off **Time Sensitive Notifications** for T3 Code in the iPhone's Settings app under
 **Notifications**.
 
-With several paired environments, the first one the phone reaches handles notifications. Each
-server knows only its own threads, so alerts and the Live Activity cover that server's work only.
+With several paired environments, every switched-on server with an APNs key alerts for its own
+threads. A server that was asleep or offline when the phone registered gets the phone once it
+connects. The Live Activity and the widget come from the server that sets the badge, so they cover
+that server's work only.
 
-Removing an environment asks it to forget the phone. If the server is offline at that moment, it
-may keep notifying the phone; add it again once it is reachable, then remove it.
+Removing an environment or switching it off asks only that server to forget the phone; the others
+keep alerting. If the server is offline at that moment, it may keep notifying the phone; add it
+again once it is reachable, then remove it.
 
 Notification permission is controlled in the iPhone's Settings app.
 

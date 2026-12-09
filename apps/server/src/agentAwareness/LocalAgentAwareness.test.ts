@@ -406,4 +406,87 @@ describe("local agent-awareness aggregation", () => {
         expect((yield* Ref.get(badges)).at(-1)).toBe("new-token:4");
       }),
   );
+
+  it.effect("sets the app icon count only for a registration that asked for it", () =>
+    Effect.gen(function* () {
+      const badges = yield* Ref.make<ReadonlyArray<string>>([]);
+      const alerts = yield* Ref.make<ReadonlyArray<string>>([]);
+      const awareness = yield* makeAwareness({
+        configured: true,
+        sendLiveActivity: () => Effect.succeed(delivered),
+        sendBadge: (input) =>
+          Ref.update(badges, (all) => [...all, `${input.target.token}:${input.badge}`]).pipe(
+            Effect.as(delivered),
+          ),
+        sendNotification: (input) =>
+          Ref.update(alerts, (all) => [...all, `${input.target.token}:${input.badge}`]).pipe(
+            Effect.as(delivered),
+          ),
+      });
+      // An app from before every-server registration names no owner: its one server sets it.
+      expect(yield* awareness.registerDevice(registration)).toEqual({
+        accepted: true,
+        deliveryConfigured: true,
+        setsBadge: true,
+      });
+      expect(
+        yield* awareness.registerDevice({
+          ...registration,
+          deviceId: "device-2",
+          pushToken: "other-server-token",
+          setsBadge: false,
+        }),
+      ).toEqual({ accepted: true, deliveryConfigured: true, setsBadge: false });
+      yield* awareness.setNeedsYouCount(2);
+      yield* TestClock.adjust("3 seconds");
+      for (const token of ["device-token", "other-server-token"]) {
+        yield* awareness.deliverAlert({
+          token,
+          prepare: Effect.succeed({
+            push: {
+              title: "Accountless notifications",
+              body: "Pick blue or green?",
+              environmentId: runningState.environmentId,
+              threadId: runningState.threadId,
+              deepLink: runningState.deepLink,
+              kind: "input" as const,
+              collapseKey: "ask:1",
+            },
+            silent: false,
+          }),
+        });
+      }
+      expect(yield* Ref.get(badges)).toEqual(["device-token:2"]);
+      // Both alert; only the owner's alert carries the count.
+      expect(yield* Ref.get(alerts)).toEqual(["device-token:2", "other-server-token:undefined"]);
+    }),
+  );
+
+  it.effect("stops driving the Live Activity once another server sets the count", () =>
+    Effect.gen(function* () {
+      const updates = yield* Ref.make(0);
+      const awareness = yield* makeAwareness({
+        configured: true,
+        sendLiveActivity: () =>
+          Ref.update(updates, (count) => count + 1).pipe(Effect.as(delivered)),
+        sendBadge: () => Effect.succeed(delivered),
+        sendNotification: () => Effect.succeed(delivered),
+      });
+      yield* awareness.registerDevice(registration);
+      yield* awareness.registerLiveActivity({
+        deviceId: registration.deviceId,
+        activityPushToken: "activity-token",
+      });
+      yield* awareness.publish({ threadId: runningState.threadId, state: runningState });
+      const whileOwner = yield* Ref.get(updates);
+      expect(whileOwner).toBeGreaterThan(0);
+
+      yield* awareness.registerDevice({ ...registration, setsBadge: false });
+      yield* awareness.publish({
+        threadId: runningState.threadId,
+        state: { ...runningState, phase: "waiting_for_input" },
+      });
+      expect(yield* Ref.get(updates)).toBe(whileOwner);
+    }),
+  );
 });

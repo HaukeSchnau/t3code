@@ -278,6 +278,14 @@ function deliveryTarget(device: StoredDevice, token: string) {
   return bundleId && environment ? { token, bundleId, environment } : null;
 }
 
+/**
+ * The phone registers with every paired server and names one to set its app icon count, so the
+ * number never switches between servers' counts. That one also drives the Live Activity.
+ */
+function setsBadge(device: StoredDevice): boolean {
+  return device.registration.setsBadge !== false;
+}
+
 function withPushToken(
   registration: RelayDeviceRegistrationRequestType,
   pushToken: string | undefined,
@@ -493,6 +501,7 @@ export const make = Effect.gen(function* () {
 
   const wantsBadge = (device: StoredDevice, count: number) =>
     device.lastBadge !== count &&
+    setsBadge(device) &&
     device.registration.preferences.notificationsEnabled &&
     pushTargetOf(device) !== null;
 
@@ -620,7 +629,7 @@ export const make = Effect.gen(function* () {
         ) {
           return "gone" as const;
         }
-        const badge = (yield* Ref.get(needsYouRef)) ?? undefined;
+        const badge = setsBadge(device) ? ((yield* Ref.get(needsYouRef)) ?? undefined) : undefined;
         const urgent = (push.kind === "approval" || push.kind === "input") && !silent;
         const result = yield* apns
           .sendNotification({
@@ -673,14 +682,19 @@ export const make = Effect.gen(function* () {
             : undefined;
         devices.set(registration.deviceId, {
           registration,
-          activityPushToken: previous?.activityPushToken ?? null,
+          activityPushToken:
+            registration.setsBadge === false ? null : (previous?.activityPushToken ?? null),
           lastAggregate: previous?.lastAggregate ?? null,
           ...(lastBadge === undefined ? {} : { lastBadge }),
         });
         return [undefined, devices];
       });
       yield* scheduleFlush;
-      return { accepted: true, deliveryConfigured: apns.configured };
+      return {
+        accepted: true,
+        deliveryConfigured: apns.configured,
+        setsBadge: registration.setsBadge !== false,
+      };
     }),
     unregisterDevice: Effect.fn("LocalAgentAwareness.unregisterDevice")(function* (deviceId) {
       return yield* mutateDevices((devices) => {

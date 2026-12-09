@@ -19,6 +19,11 @@ export {
 export const AgentAwarenessRegistrationResult = Schema.Struct({
   accepted: Schema.Literal(true),
   deliveryConfigured: Schema.Boolean,
+  /**
+   * Whether this server's pushes set the device's app icon count. Servers built before the
+   * phone registered with every server leave it out and set the count on every push.
+   */
+  setsBadge: Schema.optional(Schema.Boolean),
 });
 export type AgentAwarenessRegistrationResult = typeof AgentAwarenessRegistrationResult.Type;
 

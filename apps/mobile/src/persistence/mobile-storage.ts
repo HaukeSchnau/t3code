@@ -48,10 +48,10 @@ export class MobileDeviceIdGenerationError extends Schema.TaggedError<MobileDevi
 }
 
 export interface AgentAwarenessRegistrationRecord {
-  readonly identity: string;
-  readonly signature: string;
+  /** Each environment that took the device registration, with the registration it took. */
+  readonly environments: Readonly<Record<string, string>>;
   readonly pushToStartToken?: string;
-  /** The environment that took the registration and sends this device's pushes. */
+  /** The environment whose pushes set the app icon count. */
   readonly owner?: string;
 }
 
@@ -154,18 +154,19 @@ export const make = Effect.fn("MobileStorage.make")(function* () {
   const loadAgentAwarenessRegistrationRecord = readJson<AgentAwarenessRegistrationRecord>(
     AGENT_AWARENESS_REGISTRATION_KEY,
   ).pipe(
-    Effect.map((parsed) => {
-      if (
-        !parsed ||
-        typeof parsed !== "object" ||
-        typeof parsed.identity !== "string" ||
-        typeof parsed.signature !== "string"
-      ) {
-        return null;
-      }
+    Effect.map((parsed): AgentAwarenessRegistrationRecord | null => {
+      if (!parsed || typeof parsed !== "object") return null;
+      // A record from when the phone registered with one server keeps only its owner.
+      const environments =
+        typeof parsed.environments === "object" && parsed.environments !== null
+          ? Object.fromEntries(
+              Object.entries(parsed.environments).filter(
+                ([, signature]) => typeof signature === "string",
+              ),
+            )
+          : {};
       return {
-        identity: parsed.identity,
-        signature: parsed.signature,
+        environments,
         ...(typeof parsed.pushToStartToken === "string" && parsed.pushToStartToken
           ? { pushToStartToken: parsed.pushToStartToken }
           : {}),

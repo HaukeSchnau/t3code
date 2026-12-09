@@ -27,6 +27,7 @@ import * as MobileSecureStorage from "./mobile-secure-storage";
 import * as MobileStorage from "./mobile-storage";
 
 const deviceIdKey = "t3code.agent-awareness.device-id";
+const registrationKey = "t3code.agent-awareness.registration";
 const makeStorage = MobileStorage.make().pipe(Effect.provide(MobileSecureStorage.layer));
 
 beforeEach(() => {
@@ -92,6 +93,24 @@ describe("mobile device identity", () => {
       expect(yield* storage.loadOrCreateAgentAwarenessDeviceId).toBe("generated-device-2");
       expect(yield* storage.loadAgentAwarenessDeviceId).toBe("generated-device-2");
       expect(uuidv4).toHaveBeenCalledTimes(2);
+    }),
+  );
+});
+
+describe("agent awareness registration record", () => {
+  it.effect("keeps the owner of a record from when the phone registered with one server", () =>
+    Effect.gen(function* () {
+      values.set(
+        registrationKey,
+        JSON.stringify({ identity: "env-a|env-b", signature: "device-1|token", owner: "env-b" }),
+      );
+      const storage = yield* makeStorage;
+
+      // No server's registration is known yet, so the phone registers with each, owner first.
+      expect(yield* storage.loadAgentAwarenessRegistrationRecord).toEqual({
+        environments: {},
+        owner: "env-b",
+      });
     }),
   );
 });
