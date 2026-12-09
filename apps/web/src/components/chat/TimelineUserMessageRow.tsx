@@ -45,6 +45,7 @@ import {
   replaceComposerContextReferences,
   collectComposerContextReferences,
   formatComposerContextReference,
+  lostQuestionsAnsweredBy,
 } from "@t3tools/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
 import { memo, use, useState, type ReactNode } from "react";
@@ -664,7 +665,10 @@ function UserTimelineRow({
   const canOpenSender =
     senderRef !== null &&
     (row.message.linkedSender === undefined || linkedSenderEnvironment !== null);
-  const resolvedContext = resolveUserMessageContext({ ...row.message, text: userMessage.text });
+  const resolvedContext = resolveUserMessageContext(
+    { ...row.message, text: userMessage.text },
+    lostQuestionsAnsweredBy(row.message.id, ctx.threadAsks),
+  );
   const annotationImages = new Map(
     resolvedContext.records.flatMap((candidate) => {
       const record = asKnownContextRecord(candidate);
@@ -877,6 +881,7 @@ function UserTimelineRow({
         <UserMessageContextReferenceChip
           reference={reference}
           record={record}
+          lostQuestion={resolvedContext.quotes.get(reference.contextId)}
           annotationImage={annotationImage}
           attachment={attachment}
           onExpandImage={(image) => {

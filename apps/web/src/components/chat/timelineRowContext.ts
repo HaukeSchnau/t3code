@@ -15,6 +15,7 @@ import {
   type ScopedThreadRef,
   type ServerProviderSkill,
   type RunId,
+  type ThreadAsk,
   ThreadId,
   type TurnItemId,
 } from "@t3tools/contracts";
@@ -94,6 +95,8 @@ export interface TimelineRowSharedState {
     intent?: SideThreadOpenIntent,
   ) => void;
   workflowOpening: WorkflowOpening | null;
+  /** Absent in the guest view, which shows no lost question a reply answers. */
+  threadAsks: ReadonlyArray<ThreadAsk> | undefined;
   /** Absent hides "Fork from this response", as in the guest view. */
   onForkFromRun:
     | ((input: { readonly sourceThreadId: ThreadId; readonly runId: RunId }) => Promise<void>)

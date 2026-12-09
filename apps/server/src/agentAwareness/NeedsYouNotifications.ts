@@ -38,7 +38,9 @@ import * as NeedsYouLedger from "./NeedsYouLedger.ts";
 import {
   arrivedWith,
   askPushBody,
+  askReplacedFailure,
   childNeedsYouRequests,
+  failedRunSubjectId,
   DIGEST_LATE_MS,
   dueNeedsYouDigest,
   isTopLevel,
@@ -46,6 +48,7 @@ import {
   needsYouThreads,
   reminderDueAt,
   requestOwner,
+  standsForFailure,
   subjectOpenAsk,
   subjectVerdict,
 } from "./needsYouRules.ts";
@@ -259,16 +262,18 @@ export const make = Effect.gen(function* () {
     const shell = knownShell === undefined ? yield* readShell(subject.threadId) : knownShell;
     if (shell === null) return { verdict: "drop" as const, shell, superseded: false };
     if (subject.source === "digest") return { verdict: "alert" as const, shell, superseded: false };
-    // An ask for the run, in any state, took the place of its completion; a failure stays.
+    // An ask for the run, in any state, took the place of its completion; a lost question's ask
+    // took the place of the failure it was raised for.
     const runId =
       subject.source === "run" && subject.kind === "completed"
         ? subject.id.slice("run:".length)
         : null;
+    const failure = subject.source === "run" && subject.kind === "failed" ? subject.id : null;
     const superseded =
-      runId !== null &&
+      (runId !== null || failure !== null) &&
       (subject.superseded === true ||
-        ((yield* threads.getThreadRecords(shell.id, [])).thread.asks ?? []).some(
-          (ask) => askedRunId(ask) === runId,
+        ((yield* threads.getThreadRecords(shell.id, [])).thread.asks ?? []).some((ask) =>
+          runId !== null ? askedRunId(ask) === runId : askReplacedFailure(ask) === failure,
         ));
     const childWaits =
       subject.sourceThreadId !== shell.id ||
@@ -293,7 +298,9 @@ export const make = Effect.gen(function* () {
     if (verdict === "drop") return { state: "dropped", superseded } as const;
     // Tasks delegated from another environment alert on web only; the phone counts this server's.
     const tokens =
-      shell === null || isTopLevel(shell) ? yield* awareness.alertTargets(subject.kind) : [];
+      shell === null || isTopLevel(shell)
+        ? yield* awareness.alertTargets(subject.kind, standsForFailure(subject))
+        : [];
     return {
       state: "published",
       tokens,
@@ -379,6 +386,8 @@ export const make = Effect.gen(function* () {
           const id = `ask:${ask.id}`;
           const run = askedRunId(ask);
           if (run !== undefined) supersede.add(`run:${run}`);
+          const failure = askReplacedFailure(ask);
+          if (failure !== undefined) supersede.add(failure);
           if (ask.status !== "open") {
             end(id);
             continue;
@@ -391,7 +400,12 @@ export const make = Effect.gen(function* () {
             sourceThreadId: threadId,
             at: since(Date.parse(ask.raisedAt)),
             text: ask.text,
-            replaces: ask.source.type === "turn_end" ? `run:${ask.source.runId}` : undefined,
+            replaces:
+              ask.lostQuestion !== undefined
+                ? failure
+                : ask.source.type === "turn_end"
+                  ? `run:${ask.source.runId}`
+                  : undefined,
           });
           if (!openSeenAt.has(id)) openSeenAt.set(id, DateTime.toEpochMillis(event.occurredAt));
           if (ended.has(id)) reopened.add(id);
@@ -432,7 +446,7 @@ export const make = Effect.gen(function* () {
           if (run.status === "completed") checks.push({ runId: run.id, threadId, endedAt: at });
           if (run.status === "failed" || (ended.startedByUser && !ended.stopRequested)) {
             add({
-              id: run.status === "completed" ? `run:${run.id}` : `run:${runEnd}`,
+              id: run.status === "completed" ? `run:${run.id}` : failedRunSubjectId(run.id, at),
               source: "run",
               kind: run.status,
               threadId,
@@ -738,6 +752,7 @@ export const make = Effect.gen(function* () {
       threadId: shell.id,
       deepLink: `/threads/${encodeURIComponent(environmentId)}/${encodeURIComponent(shell.id)}`,
       kind: subject.kind,
+      ...(standsForFailure(subject) === true ? { standsForFailure: true as const } : {}),
       collapseKey: subject.replaces ?? subject.id,
     };
     // A reply from the push answers this ask, so its options and why travel with it.

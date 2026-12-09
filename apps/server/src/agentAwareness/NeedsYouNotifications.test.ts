@@ -205,6 +205,8 @@ const makeServer = (
       ledger: NeedsYouLedger.NeedsYouLedger["Service"],
     ) => NeedsYouLedger.NeedsYouLedger["Service"];
     readonly awaitStart?: boolean;
+    /** The devices that want each kind of alert (default: every token wants every alert). */
+    readonly targets?: LocalAgentAwareness.LocalAgentAwareness["Service"]["alertTargets"];
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -216,7 +218,7 @@ const makeServer = (
       Layer.mock(LocalAgentAwareness.LocalAgentAwareness)({
         setNeedsYouThreads: (threadIds) =>
           Effect.sync(() => void log.push(`count ${threadIds.length}`)),
-        alertTargets: () => Effect.succeed(tokens),
+        alertTargets: options.targets ?? (() => Effect.succeed(tokens)),
         deliverAlert: <E>({ token, prepare }: LocalAgentAwareness.AlertDelivery<E>) =>
           prepare.pipe(
             Effect.flatMap((prepared) => {
@@ -423,6 +425,18 @@ const asks = (
     };
   });
 
+/** The ask for a question run `run` lost when it failed now. */
+const lostAsk = (run: string) =>
+  Effect.map(DateTime.now, (now) => ({
+    run,
+    id: ThreadAskId.make(`lost_question:${run}`),
+    lostQuestion: {
+      requestId: RuntimeRequestId.make(`request:${run}`),
+      question: `Pick ${run}?`,
+      failedAt: DateTime.formatIso(now),
+    },
+  }));
+
 /** A user's message starts a run that then ends. */
 const userRunEnds = (
   server: { readonly emit: (input: EventInput) => Effect.Effect<void> },
@@ -541,6 +555,87 @@ describe("NeedsYouNotifications", () => {
                 { id: "ask:turn_end:r", replaces: "run:r", resolved: true, superseded: false },
               ],
             );
+          }),
+        );
+      }),
+    ),
+  );
+
+  it.effect("a lost question's ask replaces its run's Failed quietly", () =>
+    withDatabase(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(local(17));
+        const w = yield* makeWorld;
+        yield* emit(w, world.thread("t"));
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const server = yield* makeServer(w);
+            yield* userRunEnds(server, "t", "r", "failed");
+            yield* server.emit(yield* asks(w, "t", [yield* lostAsk("r")]));
+            assert.deepEqual(server.pushes, [
+              "Thread t: Failed: T3 Code",
+              "Thread t: Pick r? (silent)",
+            ]);
+            const failure = `run:r@${local(17)}`;
+            assert.deepEqual(
+              (yield* server.subjects).map(({ id, replaces, superseded }) => ({
+                id,
+                replaces,
+                superseded,
+              })),
+              // Superseding the failure is its newest version.
+              [
+                { id: "ask:lost_question:r", replaces: failure, superseded: false },
+                { id: failure, replaces: undefined, superseded: true },
+              ],
+            );
+          }),
+        );
+      }),
+    ),
+  );
+
+  it.effect("an ask that took a failure's place alerts where that failure would have", () =>
+    withDatabase(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(local(17));
+        const w = yield* makeWorld;
+        yield* emit(w, world.thread("t"));
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            // One phone has question alerts off, the other failure alerts.
+            const server = yield* makeServer(w, {
+              tokens: ["failures", "questions"],
+              targets: (kind, standsForFailure) =>
+                Effect.succeed([
+                  ...(kind === "failed" || standsForFailure === true ? ["failures"] : []),
+                  ...(kind === "input" ? ["questions"] : []),
+                ]),
+              // APNs never answers for the Failed alert, so it is still out when the ask lands.
+              deliver: (_token, push) => (push.kind === "failed" ? "failed" : "accepted"),
+            });
+            const now = yield* DateTime.now;
+            yield* server.emit({
+              type: "thread.snoozed",
+              threadId: ThreadId.make("t"),
+              payload: {
+                ...w.projections.get(ThreadId.make("t"))!.thread,
+                snoozedAt: now,
+                snoozedUntil: DateTime.add(now, { hours: 2 }),
+              },
+            });
+            yield* TestClock.adjust("1 second");
+            // The failure woke the snoozed thread; the ask in its place, raised after the snooze,
+            // wakes it too, also once a wake runs after the failure.
+            yield* userRunEnds(server, "t", "r", "failed");
+            yield* server.emit(yield* world.message("t", "wake", "agent"));
+            yield* server.emit(yield* world.run("t", "wake", "running", 2));
+            yield* server.emit(yield* asks(w, "t", [yield* lostAsk("r")]));
+            yield* server.minutes(2);
+            assert.deepEqual(server.pushes, [
+              "failures Thread t: Pick r?",
+              "questions Thread t: Pick r?",
+            ]);
           }),
         );
       }),

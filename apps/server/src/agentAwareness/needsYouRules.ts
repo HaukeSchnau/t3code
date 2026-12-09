@@ -4,6 +4,7 @@ import {
   isProviderNativeSubagentThread,
   type OrchestrationV2ThreadShell,
   type RuntimeRequestId,
+  type ThreadAsk,
   type ThreadId,
   type ThreadOpenAsk,
 } from "@t3tools/contracts";
@@ -246,11 +247,34 @@ export interface SubjectState {
   readonly shell: Shell | null;
   /** The need (or a reminder's need) is still open where it lives; true for runs. */
   readonly needOpen: boolean;
-  /** A completion whose run has an ask, which takes its place. */
+  /** A completion whose run has an ask, or a failure a lost question's ask took the place of. */
   readonly superseded: boolean;
   /** The thread waits on a child thread's request, which also wakes a snoozed thread. */
   readonly childWaits: boolean;
 }
+
+/** A failure's subject id. A failed run can run again under its id, so each end is its own. */
+export const failedRunSubjectId = (runId: string, endedAtMs: number) => `run:${runId}@${endedAtMs}`;
+
+/**
+ * The failure alert a lost question's ask takes the place of, as a turn-end ask takes its run's
+ * Done. Only the exit it was raised for: a run that failed again has another subject.
+ */
+export const askReplacedFailure = (ask: Pick<ThreadAsk, "source" | "lostQuestion">) =>
+  ask.lostQuestion?.failedAt === undefined || ask.source.type !== "turn_end"
+    ? undefined
+    : failedRunSubjectId(ask.source.runId, Date.parse(ask.lostQuestion.failedAt));
+
+/**
+ * An ask that took a failure's place also goes where failure alerts are on. A snooze needs nothing
+ * more: the ask is raised after the failure, and an ask raised after a snooze wakes the thread.
+ */
+export const standsForFailure = (subject: Pick<NewSubject, "source" | "replaces">) =>
+  subject.source === "ask" &&
+  subject.replaces !== undefined &&
+  /^run:.+@\d+$/.test(subject.replaces)
+    ? (true as const)
+    : undefined;
 
 /**
  * A failure after the snooze began wakes the thread for its own alert, as `isSnoozed` does for

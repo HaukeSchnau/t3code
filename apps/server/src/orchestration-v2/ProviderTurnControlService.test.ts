@@ -16,6 +16,9 @@ import {
   ProviderTurnId,
   RunAttemptId,
   RunId,
+  RuntimeRequestId,
+  type ThreadAsk,
+  ThreadAskId,
   ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -195,6 +198,8 @@ function makeRuntime(input: {
 
 function layerProjectionStore(
   getProviderControlContext: ProjectionStore.ProjectionStoreV2["Service"]["getProviderControlContext"],
+  getThread: ProjectionStore.ProjectionStoreV2["Service"]["getThread"] = () =>
+    Effect.die("unused getThread"),
 ) {
   return Layer.succeed(
     ProjectionStore.ProjectionStoreV2,
@@ -219,7 +224,7 @@ function layerProjectionStore(
       getThreadTitles: () => Effect.die("unused getThreadTitles"),
       getThreadLinkMetadata: () => Effect.die("unused getThreadLinkMetadata"),
       findGuestShareThreadId: () => Effect.die("unused findGuestShareThreadId"),
-      getThread: () => Effect.die("unused getThread"),
+      getThread,
       findThread: () => Effect.die("unused findThread"),
       getSettlementCandidates: () => Effect.die("unused getSettlementCandidates"),
       getThreadsWithPullRequests: () => Effect.die("unused getThreadsWithPullRequests"),
@@ -268,6 +273,7 @@ function layerProjectionStore(
       getLatestUserReply: () => Effect.die("not used"),
       getUserReplyAt: () => Effect.die("not used"),
       getOrchestrationOpenAsks: () => Effect.die("not used"),
+      getFailureClosedQuestions: () => Effect.die("not used"),
       isNodeStored: () => Effect.die("not used"),
       canStartQueuedRun: () => Effect.die("not used"),
       getHeldQueuedRuns: () => Effect.die("not used"),
@@ -598,5 +604,99 @@ it.effect("steers a running turn with its sender and the thread's MCP app model 
         updatedAt: "2026-11-23T14:02:17.000Z",
       },
     ]);
+  }),
+);
+
+it.effect("steers a user's reply in with the lost question it answers", () =>
+  Effect.gen(function* () {
+    const now = yield* DateTime.now;
+    const threadId = ThreadId.make("thread:steer-lost-question");
+    const sessionId = ProviderSessionId.make("provider-session:steer-lost-question");
+    const providerTurnId = ProviderTurnId.make("provider-turn:steer-lost-question");
+    const attemptId = RunAttemptId.make("run-attempt:steer-lost-question");
+    const messageId = MessageId.make("message:steer-lost-question");
+    const providerThread = {
+      id: ProviderThreadId.make("provider-thread:steer-lost-question"),
+      driver,
+      providerInstanceId,
+      providerSessionId: sessionId,
+    } as OrchestrationV2ProviderThread;
+    const projection = makeProjection({ now, threadId, providerThread, providerTurnId, attemptId });
+    const lost: ThreadAsk = {
+      id: ThreadAskId.make("thread-ask:lost-question:request-1"),
+      source: { type: "turn_end", runId: RunId.make("run:failed") },
+      text: "Deploy now or tonight?",
+      lostQuestion: {
+        requestId: RuntimeRequestId.make("request-1"),
+        question: "Deploy now or tonight?\nOptions: Now; Tonight",
+      },
+      raisedAt: DateTime.formatIso(now),
+      status: "answered",
+      resolvedAt: DateTime.formatIso(now),
+      answeredBy: messageId,
+    };
+    const steered: Array<ProviderAdapter.ProviderAdapterV2SteerInput> = [];
+    const runtime = {
+      instanceId: providerInstanceId,
+      driver,
+      providerSessionId: sessionId,
+      steerTurn: (input: ProviderAdapter.ProviderAdapterV2SteerInput) =>
+        Effect.sync(() => void steered.push(input)),
+    } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime;
+    yield* Effect.gen(function* () {
+      const control = yield* ProviderTurnControlService.ProviderTurnControlServiceV2;
+      yield* control.steer({
+        threadId,
+        providerSessionId: sessionId,
+        providerThreadId: providerThread.id,
+        providerTurnId,
+        messageId,
+      });
+    }).pipe(
+      Effect.provide(
+        ProviderTurnControlService.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              layerProjectionStore(
+                () =>
+                  Effect.succeed({
+                    providerThread,
+                    providerTurn: projection.providerTurns[0],
+                    attempt: projection.attempts[0],
+                    message: {
+                      id: messageId,
+                      role: "user",
+                      text: "Tonight",
+                      attachments: [],
+                      createdBy: "user",
+                      creationSource: "web",
+                    } as unknown as NonNullable<
+                      ProjectionStore.ProjectionProviderControlContext["message"]
+                    >,
+                    run: {
+                      id: RunId.make("run:steer-lost-question"),
+                      status: "running",
+                      activeAttemptId: attemptId,
+                    } as OrchestrationV2Run,
+                  }),
+                () => Effect.succeed({ ...projection.thread, asks: [lost] }),
+              ),
+              layerSessions(sessionId, runtime),
+              Layer.mock(EventSink.EventSinkV2)({}),
+              Layer.mock(McpAppModelContext.McpAppModelContext)({
+                forThread: () => Effect.succeed([]),
+              }),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    assert.equal(steered.length, 1);
+    assert.include(
+      steered[0]!.message.text,
+      "The question in full:\nDeploy now or tonight?\nOptions: Now; Tonight\n",
+    );
+    assert.include(steered[0]!.message.text, "Tonight");
   }),
 );

@@ -811,7 +811,7 @@ layer("ProviderEventIngestorV2", (it) => {
     }),
   );
 
-  it.effect.each(["interrupted", "control"] as const)(
+  it.effect.each(["interrupted", "control", "failed", "control-failed"] as const)(
     "dismisses only native questions when a provider turn ends with %s",
     (terminal) =>
       Effect.gen(function* () {
@@ -942,22 +942,38 @@ layer("ProviderEventIngestorV2", (it) => {
                   threadDisposition: "reusable" as const,
                   retainedRuntimeRequestIds,
                 }
-              : {
-                  type: "provider_turn.updated" as const,
-                  driver: CODEX_DRIVER,
-                  retainedRuntimeRequestIds,
-                  providerTurn: {
-                    id: providerTurnId,
+              : terminal === "control-failed"
+                ? {
+                    type: "turn.terminal" as const,
+                    driver: CODEX_DRIVER,
                     providerThreadId,
-                    nodeId: NodeId.make(`${threadId}:root`),
-                    runAttemptId: null,
-                    nativeTurnRef: null,
-                    ordinal: 1,
-                    status: terminal,
-                    startedAt: now,
-                    completedAt: now,
+                    providerTurnId,
+                    runOrdinal: 1,
+                    failureItemOrdinal: 102,
+                    status: "failed" as const,
+                    failure: makeProviderFailure({
+                      message: "The connection broke.",
+                      class: "transport_error",
+                    }),
+                    threadDisposition: "reusable" as const,
+                    retainedRuntimeRequestIds,
+                  }
+                : {
+                    type: "provider_turn.updated" as const,
+                    driver: CODEX_DRIVER,
+                    retainedRuntimeRequestIds,
+                    providerTurn: {
+                      id: providerTurnId,
+                      providerThreadId,
+                      nodeId: NodeId.make(`${threadId}:root`),
+                      runAttemptId: null,
+                      nativeTurnRef: null,
+                      ordinal: 1,
+                      status: terminal,
+                      startedAt: now,
+                      completedAt: now,
+                    },
                   },
-                },
         };
         const stored = yield* ingestor.ingestNormalized(input);
         const projection = yield* projectionStore.getThreadProjection(threadId);
@@ -971,6 +987,11 @@ layer("ProviderEventIngestorV2", (it) => {
           if (closed) {
             assert.equal(request.status, "cancelled");
             assert.isNotNull(request.resolvedAt);
+            // A failed turn took its questions down; `LostQuestionAsks` reads the mark.
+            assert.equal(
+              request.closedByFailure,
+              terminal === "failed" || terminal === "control-failed" ? true : undefined,
+            );
             assert.equal(node.status, "cancelled");
             assert.isNotNull(node.completedAt);
             assert.equal(item.status, "cancelled");

@@ -1,5 +1,5 @@
 // @effect-diagnostics globalTimers:off - Shelf placement timers run in web and native clients, outside an Effect runtime.
-import type { ThreadAskId, ThreadOpenAsk } from "@t3tools/contracts";
+import type { ThreadAsk, ThreadAskId, ThreadOpenAsk } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { mFallback, msg, type M, type Msg } from "gt-i18n";
 
@@ -116,6 +116,21 @@ export function oldestOpenAsk(thread: Pick<ThreadNeedsYouInput, "openAsks">) {
       current === null || Date.parse(ask.raisedAt) < Date.parse(current.raisedAt) ? ask : current,
     null,
   );
+}
+
+/**
+ * What a lost question's ask says beyond its line, for the views that answer it: every question
+ * with its choices, from the thread's asks, since thread lists don't carry it. A single question's
+ * text is the line already, so only its choices follow. Null for any other ask.
+ */
+export function lostQuestionDetail(
+  ask: Pick<ThreadOpenAsk, "id" | "text"> | null | undefined,
+  asks: ReadonlyArray<Pick<ThreadAsk, "id" | "lostQuestion">> | null | undefined,
+): string | null {
+  if (ask == null) return null;
+  const question = asks?.find((candidate) => candidate.id === ask.id)?.lostQuestion?.question;
+  if (question === undefined) return null;
+  return question.startsWith(`${ask.text}\n`) ? question.slice(ask.text.length + 1) : question;
 }
 
 const NEED_LABELS: Record<ThreadNeedKind, string | Msg> = {

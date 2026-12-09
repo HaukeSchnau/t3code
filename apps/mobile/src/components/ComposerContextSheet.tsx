@@ -16,7 +16,10 @@ import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments"
 import { useFormattingLocale } from "../i18n/formattingLocale";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../lib/changeRequestTerm";
-import { askReplyEnded } from "../lib/composerChipPresentation";
+import {
+  askReplyStanding,
+  type LostQuestionQuote,
+} from "@t3tools/shared/composerContextReferences";
 import { videoMimeType } from "@t3tools/shared/video";
 import { useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
@@ -110,6 +113,8 @@ export function ComposerContextSheet(props: {
   readonly projectId?: ProjectId;
   readonly records?: ReadonlyArray<ComposerContextRecord>;
   readonly attachments?: ReadonlyArray<DraftComposerAttachment>;
+  /** The lost question a sent message answers, when the record names one. */
+  readonly lostQuestion?: LostQuestionQuote | undefined;
 }) {
   const openPullRequest = useOpenPullRequest({
     context:
@@ -408,11 +413,14 @@ export function ComposerContextSheet(props: {
             ) : null}
             {record.kind === "ask" ? (
               <Text className="text-foreground">
-                {!askReplyEnded(record)
-                  ? gt`Sent as the answer to this ask`
-                  : record.status === "replaced"
-                    ? gt`A newer ask had replaced this one when your reply arrived. The agent was told it answers this older ask.`
-                    : gt`This ask had already ended when your reply arrived. The agent was told it answers this older ask.`}
+                {
+                  {
+                    answer: gt`Sent as the answer to this ask`,
+                    open_question: gt`This question was still open when you wrote this. The agent was told your message may answer it.`,
+                    replaced: gt`A newer ask had replaced this one when your reply arrived. The agent was told it answers this older ask.`,
+                    ended: gt`This ask had already ended when your reply arrived. The agent was told it answers this older ask.`,
+                  }[askReplyStanding(record, props.lostQuestion)]
+                }
               </Text>
             ) : null}
             {record.kind === "skill" ? (

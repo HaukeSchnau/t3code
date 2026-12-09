@@ -1087,6 +1087,7 @@ describe("ClaudeAdapterV2 MCP sign-in", () => {
                   getContextUsage: contextUsageUnsupported,
                   stopTask: () => Effect.void,
                   interrupt: Effect.void,
+                  isClosed: Effect.succeed(false),
                   close: Effect.sync(() => calls.push("close")),
                 };
               }),
@@ -1211,6 +1212,7 @@ describe("ClaudeAdapterV2 Auto-accept edits", () => {
                 getContextUsage: contextUsageUnsupported,
                 stopTask: () => Effect.void,
                 interrupt: Effect.void,
+                isClosed: Effect.succeed(false),
                 close: Effect.void,
               };
             }),
@@ -1342,6 +1344,7 @@ describe("ClaudeAdapterV2 append-system-prompt-file launch argument", () => {
               getContextUsage: contextUsageUnsupported,
               stopTask: () => Effect.void,
               interrupt: Effect.void,
+              isClosed: Effect.succeed(false),
               close: Effect.void,
             };
           }),
@@ -1589,6 +1592,7 @@ describe("ClaudeAdapterV2 provider installation gate", () => {
                 ),
                 stopTask: () => Effect.void,
                 interrupt: Effect.void,
+                isClosed: Effect.succeed(false),
                 close: Effect.void,
               } satisfies ClaudeAdapterV2.ClaudeAgentSdkQuerySession;
             }),
@@ -1707,6 +1711,7 @@ describe("ClaudeAdapterV2 user tools", () => {
                   getContextUsage: contextUsageUnsupported,
                   stopTask: () => Effect.void,
                   interrupt: Effect.void,
+                  isClosed: Effect.succeed(false),
                   close: Effect.void,
                 };
               }),
@@ -1870,6 +1875,7 @@ const captureSdkExecutablePaths = Effect.fn("captureSdkExecutablePaths")(functio
             getContextUsage: contextUsageUnsupported,
             stopTask: () => Effect.void,
             interrupt: Effect.void,
+            isClosed: Effect.succeed(false),
             close: Effect.void,
           };
         }),
@@ -2122,6 +2128,7 @@ describe("ClaudeAdapterV2 resume compaction", () => {
                 getContextUsage: contextUsageUnsupported,
                 stopTask: () => Effect.void,
                 interrupt: Effect.void,
+                isClosed: Effect.succeed(false),
                 close: Effect.void,
               };
             }),
@@ -2411,6 +2418,7 @@ describe("ClaudeAdapterV2 runtime requests", () => {
                   getContextUsage: contextUsageUnsupported,
                   stopTask: () => Effect.void,
                   interrupt: Effect.void,
+                  isClosed: Effect.succeed(false),
                   close: Effect.void,
                 };
               }),
@@ -2612,6 +2620,7 @@ describe("ClaudeAdapterV2 attachments", () => {
                   getContextUsage: contextUsageUnsupported,
                   stopTask: () => Effect.void,
                   interrupt: Effect.void,
+                  isClosed: Effect.succeed(false),
                   close: Queue.shutdown(messages),
                 };
               }),
@@ -3165,6 +3174,7 @@ describe("ClaudeAdapterV2 native fork", () => {
                 getContextUsage: contextUsageUnsupported,
                 stopTask: () => Effect.void,
                 interrupt: Effect.void,
+                isClosed: Effect.succeed(false),
                 close: Effect.void,
               };
             }),
@@ -3492,6 +3502,7 @@ describe("ClaudeAdapterV2 native session identity", () => {
                   getContextUsage: contextUsageUnsupported,
                   stopTask: () => Effect.void,
                   interrupt: Effect.void,
+                  isClosed: Effect.succeed(false),
                   close: Effect.void,
                 };
               }),
@@ -3815,6 +3826,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
 
   const makeWakeHarnessWithOptions = (options?: {
     readonly close?: (sdkMessages: Queue.Queue<SDKMessage>) => Effect.Effect<void>;
+    readonly isClosed?: Effect.Effect<boolean>;
     readonly interrupt?: Effect.Effect<void, ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError>;
     readonly setPermissionMode?: ClaudeAdapterV2.ClaudeAgentSdkQuerySession["setPermissionMode"];
     readonly setModel?: (
@@ -3981,6 +3993,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                   getContextUsage: contextUsageUnsupported,
                   stopTask: options?.stopTask ?? (() => Effect.void),
                   interrupt: Effect.void,
+                  isClosed: Effect.succeed(false),
                   close: Queue.shutdown(processMessages),
                 };
               }
@@ -4028,6 +4041,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                 getContextUsage: options?.getContextUsage ?? contextUsageUnsupported,
                 stopTask: options?.stopTask ?? (() => Effect.void),
                 interrupt: options?.interrupt ?? Effect.void,
+                isClosed: options?.isClosed ?? Effect.succeed(false),
                 close: options?.close?.(sdkMessages) ?? Effect.void,
               };
             }),
@@ -11853,6 +11867,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         interrupt: Deferred.succeed(interruptSent, undefined).pipe(
           Effect.andThen(response === "interrupt-hangs" ? Effect.never : Effect.void),
         ),
+        isClosed: Effect.succeed(false),
         close: (sdkMessages) =>
           Deferred.succeed(closeRequested, undefined).pipe(
             Effect.andThen(
@@ -13894,6 +13909,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           assert.equal(closes, 0);
           return acknowledge;
         }),
+        isClosed: Effect.succeed(false),
         close: (messages) =>
           Effect.sync(() => {
             closes++;
@@ -14037,6 +14053,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       const interruptStarted = yield* Deferred.make<void>();
       const harness = yield* makeWakeHarnessWithOptions({
         interrupt: Deferred.succeed(interruptStarted, undefined).pipe(Effect.andThen(Effect.never)),
+        isClosed: Effect.succeed(false),
         close: (messages) =>
           Effect.sync(() => {
             closes++;
@@ -14236,6 +14253,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
               getContextUsage: contextUsageUnsupported,
               stopTask: () => Effect.void,
               interrupt: Effect.void,
+              isClosed: Effect.succeed(false),
               close: Queue.shutdown(sdkMessages),
             };
           }),
@@ -14463,6 +14481,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
               getContextUsage: contextUsageUnsupported,
               stopTask: () => Effect.void,
               interrupt: Effect.void,
+              isClosed: Effect.succeed(false),
               close: options?.holdStreamOnClose === true ? Effect.void : Queue.shutdown(queue),
             };
           }),
@@ -14914,6 +14933,79 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       });
       const result = yield* Fiber.join(permission);
       assert.equal(result?.behavior, "allow");
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
+  it.effect("leaves a question open when Claude's query closes under it", () =>
+    Effect.gen(function* () {
+      // The SDK aborts every pending callback when its process dies, as it does for a withdrawal.
+      const closed = yield* Ref.make(false);
+      const harness = yield* makeWakeHarnessWithOptions({ isClosed: Ref.get(closed) });
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("attempt-claude-question-process-died"),
+          text: "Ask me where to deploy.",
+          attachments: [],
+        }),
+      );
+      // @effect-diagnostics-next-line abortControllerInEffect:off - the SDK, not the test fiber, aborts the callback.
+      const cleanup = new AbortController();
+      const answer = yield* Effect.promise(() =>
+        harness.getOpenedOptions()!.canUseTool!(
+          "AskUserQuestion",
+          {
+            questions: [
+              {
+                header: "Target",
+                question: "Where should this deploy?",
+                options: [
+                  { label: "Production", description: "Deploy to production." },
+                  { label: "Staging", description: "Deploy to staging." },
+                ],
+                multiSelect: false,
+              },
+            ],
+          },
+          {
+            signal: cleanup.signal,
+            toolUseID: "toolu_01QuestionProcessDied",
+            requestId: "request-question-process-died",
+          },
+        ),
+      ).pipe(Effect.forkScoped);
+      const pending = (yield* Queue.take(harness.runtimeRequestReceipts)).runtimeRequest;
+      yield* Ref.set(closed, true);
+      cleanup.abort();
+      yield* Queue.offer(
+        harness.sdkMessages,
+        claudeSdkFrame({
+          ...makeResultFrame({ uuid: "00000000-0000-4000-8000-000000000791", result: "Done." }),
+          user_message_uuid: harness.promptUuid(0),
+        }),
+      );
+      yield* harness.awaitTerminal(1);
+      assert.equal((yield* Fiber.join(answer))?.behavior, "deny");
+      // The session's end closes it, and marks it when the session failed.
+      assert.deepEqual(
+        harness.events.flatMap((event) =>
+          event.type === "runtime_request.updated" && event.runtimeRequest.id === pending.id
+            ? [event.runtimeRequest.status]
+            : [],
+        ),
+        ["pending"],
+      );
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
@@ -16453,6 +16545,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                 listPermissionRules: Effect.die("unexpected permission rules read"),
                 getContextUsage: contextUsageUnsupported,
                 interrupt: Effect.void,
+                isClosed: Effect.succeed(false),
                 close:
                   closeSignal === undefined
                     ? Queue.shutdown(sdkMessages)
@@ -17862,6 +17955,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
               stopped.push(taskId);
             }).pipe(Effect.andThen(Deferred.succeed(stopRequested, undefined))),
           interrupt: Effect.die("A child stop must not interrupt its owner"),
+          isClosed: Effect.succeed(false),
           close: () =>
             Effect.sync(() => {
               closes++;
@@ -18646,6 +18740,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                 getContextUsage: contextUsageUnsupported,
                 stopTask: () => Effect.void,
                 interrupt: Effect.void,
+                isClosed: Effect.succeed(false),
                 close: Queue.shutdown(sdkMessages),
               };
             }),
@@ -19090,6 +19185,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         interrupt: Effect.sync(() => {
           interrupted = true;
         }),
+        isClosed: Effect.succeed(false),
         close: () =>
           Effect.sync(() => {
             closed = true;

@@ -49,6 +49,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
 import { projectThreadAwarenessV2 } from "@t3tools/shared/agentAwareness";
 import { askReplyMessage } from "@t3tools/shared/composerContextReferences";
+import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -16074,5 +16075,65 @@ it.effect("leaves replies bound to an ask out of the latest reply, so they stop 
       (yield* store.getUserReplyAt(threadId, at(1)))?.id,
       MessageId.make("message:unbound"),
     );
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("passes over exactly the replies isSlashCommand reads as commands", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = yield* addRolledBackRecoveryCandidate("latest-reply-commands");
+    const at = (minute: number) => DateTime.makeUnsafe(Date.UTC(2026, 10, 27, 6, minute));
+    const texts: ReadonlyArray<readonly [string, boolean]> = [
+      ["/compact", true],
+      [" /COMPACT ", true],
+      ["\u00a0/logout\u3000", true],
+      ["/compact keep the API notes", true],
+      ["/goal\u3000ship the fix", true],
+      ["/review:security", true],
+      ["/my-skill\tnow", true],
+      ["/srv/t3/config.json is broken", false],
+      ["/ not a command", false],
+      ["/émoji", false],
+      ["/", false],
+      ["Use /compact later", false],
+      ["/goal\u0000x", false],
+    ];
+    const add = (id: string, text: string, minute: number) =>
+      store.apply({
+        id: EventId.make(`event:latest-reply-commands:${id}`),
+        type: "message.updated",
+        threadId,
+        occurredAt: at(minute),
+        payload: {
+          id: MessageId.make(id),
+          threadId,
+          runId: null,
+          nodeId: null,
+          role: "user",
+          text,
+          attachments: [],
+          streaming: false,
+          createdBy: "user",
+          creationSource: "web",
+          createdAt: at(minute),
+          updatedAt: at(minute),
+        },
+      });
+    for (const [index, [text, command]] of texts.entries()) {
+      assert.equal(isSlashCommand({ text, attachments: [] }), command, text);
+      yield* add(`message:command-${index}`, text, 2 * index + 1);
+      const latest = yield* store.getLatestUserReply(threadId, at(2 * index));
+      assert.equal(
+        latest?.id,
+        command ? undefined : MessageId.make(`message:command-${index}`),
+        text,
+      );
+    }
+    // A run of commands longer than one read still leaves the reply before it.
+    const reply = MessageId.make(`message:command-${texts.length - 1}`);
+    for (let index = 0; index < 20; index += 1) {
+      yield* add(`message:compact-${index}`, "/compact", 40 + index);
+    }
+    assert.equal((yield* store.getLatestUserReply(threadId))?.id, reply);
   }).pipe(Effect.provide(layerTest)),
 );

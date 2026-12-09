@@ -316,6 +316,10 @@ describe("local agent-awareness aggregation", () => {
       });
       expect(yield* awareness.alertTargets("input")).toEqual([]);
       expect(yield* deliver()).toBe("gone");
+      // An ask that took a failure's place still goes where failure alerts are on.
+      next = delivered;
+      expect(yield* awareness.alertTargets("input", true)).toEqual(["device-token"]);
+      expect(yield* deliver(false, { standsForFailure: true })).toBe("accepted");
       expect(
         yield* awareness.deliverAlert({
           token: "other-token",

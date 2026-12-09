@@ -37,6 +37,8 @@ export interface NeedsYouPush {
   readonly askText?: string | undefined;
   /** Which switch in the app's notification settings governs it. */
   readonly kind: NeedsYouSubjectKind;
+  /** It takes the place of a failure's alert, so it also goes where failure alerts are on. */
+  readonly standsForFailure?: true;
   /** Alerts that take one another's place on the phone share it. */
   readonly collapseKey: string;
 }
@@ -224,6 +226,14 @@ export function makeLocalAgentActivityAggregate(input: {
   };
 }
 
+/** Whether the device takes this alert: its switch, or the failure switch for an ask that takes a failure's place. */
+const alertAllowed = (
+  registration: RelayDeviceRegistrationRequestType,
+  push: Pick<NeedsYouPush, "kind" | "standsForFailure">,
+) =>
+  preferenceAllows(registration, push.kind) ||
+  (push.standsForFailure === true && preferenceAllows(registration, "failed"));
+
 function preferenceAllows(
   registration: RelayDeviceRegistrationRequestType,
   kind: NeedsYouPush["kind"],
@@ -330,6 +340,7 @@ export class LocalAgentAwareness extends Context.Service<
     /** Push tokens of the devices that want this kind of alert. */
     readonly alertTargets: (
       kind: NeedsYouPush["kind"],
+      standsForFailure?: true,
     ) => Effect.Effect<ReadonlyArray<string>, never>;
     /**
      * Sends one alert to the device with this push token, carrying the current count. `prepare`
@@ -652,13 +663,17 @@ export const make = Effect.gen(function* () {
       Effect.catch((cause) => Effect.logWarning("Could not send the count again", { cause })),
     );
 
-  const alertTargets: LocalAgentAwareness["Service"]["alertTargets"] = (kind) =>
+  const alertTargets: LocalAgentAwareness["Service"]["alertTargets"] = (kind, standsForFailure) =>
     Ref.get(devicesRef).pipe(
       Effect.map((devices) =>
         apns.configured
           ? [...devices.values()].flatMap((device) => {
               const target = pushTargetOf(device);
-              return target !== null && preferenceAllows(device.registration, kind)
+              return target !== null &&
+                alertAllowed(device.registration, {
+                  kind,
+                  ...(standsForFailure === true ? { standsForFailure } : {}),
+                })
                 ? [target.token]
                 : [];
             })
@@ -683,7 +698,7 @@ export const make = Effect.gen(function* () {
           !apns.configured ||
           device === undefined ||
           target === null ||
-          !preferenceAllows(device.registration, push.kind)
+          !alertAllowed(device.registration, push)
         ) {
           return "gone" as const;
         }

@@ -12577,6 +12577,7 @@
   "1b46d69098c69a88": ["Demande précédente : ", ["ask"]],
   "f0ae5ea381560bd9": ["Re : ", ["ask"]],
   "68fd884344aa3c8b": "Envoyé comme réponse à cette demande",
+  "39fff8ae6037b7bb": "Cette question était encore ouverte quand tu as écrit ceci. L'agent a été informé que ton message y répond peut-être.",
   "750cd0e2b0fab13c": "Quand ta réponse est arrivée, une demande plus récente avait remplacé celle-ci. L'agent a été informé qu'elle répond à cette demande précédente.",
   "09a45ceeb0de9736": "Cette demande était déjà close quand ta réponse est arrivée. L'agent a été informé qu'elle répond à cette demande précédente.",
   "114274f13a0c0d40": "Ce contexte n’est plus disponible.",

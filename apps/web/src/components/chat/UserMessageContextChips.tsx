@@ -2,6 +2,10 @@ import { msg, T, useGT, useMessages } from "gt-react";
 import type { MessageResolver } from "~/i18n/messages";
 import { useNativeFileDrag } from "../../useNativeFileDrag";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
+import {
+  askReplyStanding,
+  type LostQuestionQuote,
+} from "@t3tools/shared/composerContextReferences";
 import { documentChipKindForFileName } from "~/pierre-icons";
 import { isSvgAttachment } from "@t3tools/shared/image";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
@@ -291,15 +295,18 @@ function UserMessageElementDetails({
 
 /**
  * A reply sent from an ask names it. The server stamps how the ask stood when the reply arrived, so
- * the chip says when the reply answered an ask that had already ended.
+ * the chip says when the reply answered an ask that had already ended. A message the user wrote
+ * elsewhere names the lost question it answers.
  */
 function AskReplyChip(props: {
   readonly record: Extract<KnownComposerContextRecord, { kind: "ask" }>;
+  readonly lostQuestion: LostQuestionQuote | undefined;
   readonly copyMarkdown: string;
   readonly m: MessageResolver;
 }) {
   const { record, m } = props;
-  const older = record.status !== undefined && record.status !== "open";
+  const standing = askReplyStanding(record, props.lostQuestion);
+  const older = standing === "replaced" || standing === "ended";
   const label = older
     ? m(msg`Older ask: ${{ ask: record.text }}`)
     : m(msg`Re: ${{ ask: record.text }}`);
@@ -310,21 +317,20 @@ function AskReplyChip(props: {
       label={label}
       aria-label={label}
       data-markdown-copy={props.copyMarkdown}
-      tooltip={
-        !older
-          ? m(msg("Sent as the answer to this ask"))
-          : record.status === "replaced"
-            ? m(
-                msg(
-                  "A newer ask had replaced this one when your reply arrived. The agent was told it answers this older ask.",
-                ),
-              )
-            : m(
-                msg(
-                  "This ask had already ended when your reply arrived. The agent was told it answers this older ask.",
-                ),
-              )
-      }
+      tooltip={m(
+        {
+          answer: msg("Sent as the answer to this ask"),
+          open_question: msg(
+            "This question was still open when you wrote this. The agent was told your message may answer it.",
+          ),
+          replaced: msg(
+            "A newer ask had replaced this one when your reply arrived. The agent was told it answers this older ask.",
+          ),
+          ended: msg(
+            "This ask had already ended when your reply arrived. The agent was told it answers this older ask.",
+          ),
+        }[standing],
+      )}
     />
   );
 }
@@ -339,6 +345,7 @@ interface UserMessageContextRenderContext {
   onExpandImage: (image: ChatImageAttachment) => void;
   onExpandVideo: (file: ChatFileAttachment) => void;
   onOpenFile: (file: ChatFileAttachment) => void;
+  lostQuestion: LostQuestionQuote | undefined;
   m: MessageResolver;
   locale: string | undefined;
 }
@@ -412,7 +419,12 @@ const userMessageContextPresentationRegistry = createContextPresentationRegistry
       canRender: (record) => record.kind === "ask",
       render: (record, context) =>
         record.kind === "ask" ? (
-          <AskReplyChip record={record} copyMarkdown={context.copyMarkdown} m={context.m} />
+          <AskReplyChip
+            record={record}
+            lostQuestion={context.lostQuestion}
+            copyMarkdown={context.copyMarkdown}
+            m={context.m}
+          />
         ) : (
           <UnavailableUserMessageContextChip {...context} />
         ),
@@ -641,6 +653,8 @@ export function UserMessageContextReferenceChip(props: {
   onExpandImage: (image: ChatImageAttachment) => void;
   onExpandVideo: (file: ChatFileAttachment) => void;
   onOpenFile: (file: ChatFileAttachment) => void;
+  /** The lost question this message answers, when the reference names one. */
+  lostQuestion: LostQuestionQuote | undefined;
 }) {
   const { resolvedTheme, activeThreadEnvironmentId } = use(TimelineRowCtx);
   const m = useMessages();
@@ -660,6 +674,7 @@ export function UserMessageContextReferenceChip(props: {
     onExpandImage: props.onExpandImage,
     onExpandVideo: props.onExpandVideo,
     onOpenFile: props.onOpenFile,
+    lostQuestion: props.lostQuestion,
     m,
     locale,
   });

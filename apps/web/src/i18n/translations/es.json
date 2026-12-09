@@ -12496,6 +12496,7 @@
   "1b46d69098c69a88": ["Pregunta anterior: ", ["ask"]],
   "f0ae5ea381560bd9": ["Re: ", ["ask"]],
   "68fd884344aa3c8b": "Enviado como respuesta a esta pregunta",
+  "39fff8ae6037b7bb": "Esta pregunta seguía abierta cuando escribiste esto. Se le indicó al agente que tu mensaje puede responderla.",
   "750cd0e2b0fab13c": "Cuando llegó tu respuesta, una pregunta más reciente ya había reemplazado a esta. Se le indicó al agente que responde a esta pregunta anterior.",
   "09a45ceeb0de9736": "Esta pregunta ya había terminado cuando llegó tu respuesta. Se le indicó al agente que responde a esta pregunta anterior.",
   "114274f13a0c0d40": "Este contexto ya no está disponible.",
