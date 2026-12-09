@@ -175,8 +175,16 @@ import Migration0160 from "./Migrations/123_WorkflowRunTagIndex.ts";
 import Migration0161 from "./Migrations/124_PullRequestThreadIndex.ts";
 import Migration0162 from "./Migrations/125_WorkflowRunReferenceLookup.ts";
 import Migration0163 from "./Migrations/163_CapsuleMoves.ts";
+import Migration0164 from "./Migrations/126_ScheduledTaskPendingOutcome.ts";
 import Migration0165 from "./Migrations/165_FollowUpNews.ts";
 import Migration0166 from "./Migrations/166_PlacementFamilyPeaks.ts";
+import Migration0167 from "./Migrations/127_ScheduledRunPromptIndex.ts";
+import Migration0168 from "./Migrations/128_RunRestartContinuationIndex.ts";
+import Migration0169 from "./Migrations/129_PendingSettleScripts.ts";
+import Migration0170 from "./Migrations/130_CleanMessageSearchIndex.ts";
+import Migration0171 from "./Migrations/131_WorkflowRunResultPreviews.ts";
+import Migration0172 from "./Migrations/132_DropCommandReceiptSequenceIndex.ts";
+import Migration0173 from "./Migrations/133_StripStoredToolOutputImageBytes.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -350,10 +358,18 @@ const migrationEntries = [
   [161, "PullRequestThreadIndex", Migration0161],
   [162, "WorkflowRunReferenceLookup", Migration0162],
   [163, "CapsuleMoves", Migration0163],
-  // redesign's id, so a host that switches bookmarks never runs it twice. 164 is redesign's upstream
-  // ScheduledTaskPendingOutcome; a sync that brings it here must not reuse 164 (skippedV2Migrations).
+  // Upstream id 126, after fork 163.
+  [164, "ScheduledTaskPendingOutcome", Migration0164],
   [165, "FollowUpNews", Migration0165],
   [166, "PlacementFamilyPeaks", Migration0166],
+  // Upstream ids 127-133.
+  [167, "ScheduledRunPromptIndex", Migration0167],
+  [168, "RunRestartContinuationIndex", Migration0168],
+  [169, "PendingSettleScripts", Migration0169],
+  [170, "CleanMessageSearchIndex", Migration0170],
+  [171, "WorkflowRunResultPreviews", Migration0171],
+  [172, "DropCommandReceiptSequenceIndex", Migration0172],
+  [173, "StripStoredToolOutputImageBytes", Migration0173],
 ] as const;
 
 export const ORCHESTRATION_V2_MIGRATION_ID = 78;

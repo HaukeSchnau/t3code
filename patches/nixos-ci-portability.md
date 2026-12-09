@@ -32,7 +32,7 @@ that is a set of separate programs, dash as `/bin/sh`, x86-64 or Apple silicon, 
   where `/bin/ps` exists.
 - `apps/server/src/orchestration-v2/Adapters/AcpRegistryAdapterV2.test.ts`: the registry fixture also lists
   `linux-aarch64`.
-- `apps/server/src/preview/ServerBrowserPage.test.ts`, `ServerBrowser.test.ts`, `ServerBrowserContexts.test.ts`
+- `apps/server/src/preview/ServerBrowserPage.test.ts`, `ServerBrowser.test.ts`
   and `apps/web/scripts/verify-built-boot.ts`: every Chromium they launch is `T3CODE_BROWSER_TEST_CHROMIUM` when it
   is set. `packages/shared/src/testing/providerEnv.ts` keeps that variable on its `KEPT_ENV` list,
   because the server test reads it after setup has scrubbed every other `T3CODE_*` variable.
@@ -52,8 +52,6 @@ that is a set of separate programs, dash as `/bin/sh`, x86-64 or Apple silicon, 
 - `apps/desktop/src/electron/ElectronUpdaterDeb.test.ts`: the fake tools use `#!/usr/bin/env bash`, and the
   fake `pkexec` runs `bash` from PATH when electron-updater hands it `/bin/bash`, which NixOS lacks. The
   fork ships no Linux desktop build, so only the test meets that path.
-- `apps/server/src/terminal/Manager.startup.test.ts`: the stalled shell probes run Node with a long timer
-  instead of `/bin/sleep`, which NixOS does not have.
 - `apps/server/src/cloud/serviceProtection.test.ts`: the privileged script runs with the test's own PATH
   after `/usr/bin:/bin`, which hold no `mkdir` on NixOS. Its fake `systemctl` still comes first.
 - `packages/ssh/src/launcherTestHarness.ts` and `tunnel.test.ts`: the generated SSH launch scripts run with
@@ -67,9 +65,6 @@ that is a set of separate programs, dash as `/bin/sh`, x86-64 or Apple silicon, 
   bash takes itself for an SSH session, sources `/etc/bashrc` and resets PATH to the system profile, which
   lacks the CI shell's `jq`.
 - `scripts/aur-release.test.ts`: the fake `gh` starts with `#!/usr/bin/env bash` instead of `#!/bin/bash`.
-- `apps/server/src/provider/ClaudeCapabilitiesProbe.test.ts`: the fake Bash launcher starts with
-  `#!/usr/bin/env bash` instead of `#!/bin/bash`. The probe itself execs the configured Claude path through
-  `/usr/bin/env -C`, which NixOS has.
 - `apps/server/src/process/NonBlockingSpawner.test.ts`: the absolute-path command is `/bin/sh` instead of
   `/bin/true`, which NixOS does not have.
 - `apps/server/src/project/ProjectSetupScriptRunner.test.ts`: the POSIX completion tests run `bash` from

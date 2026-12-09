@@ -16,7 +16,9 @@ servers.
 - Vite HMR follows upstream and derives its socket from the page origin, which already covers
   reverse-proxied `AGENT_SERVICE_URL` and `--dev-url` origins.
 - `dev-runner` `--web-host` and `--web-port` bind the Vite listener through `HOST` and `PORT`. The devenv
-  `web` process uses them to listen where the Project Runtime proxies. Upstream pins HMR to any explicit
+  `web` process uses them to listen where the Project Runtime proxies. `--web-host` also sets
+  `T3CODE_DEV_WEB_HOST`, which upstream pins to `127.0.0.1` and lets win over `HOST` in
+  `apps/web/vite.config.ts`. Upstream pins HMR to any explicit
   `HOST` for Electron, so `apps/web/vite.config.ts` skips that pin in single-origin browser dev; otherwise
   a remote browser would try the listener address, such as `127.0.0.1`, on its own machine.
 - The root `dev` package script includes a `--` separator so Portless-appended Vite flags such as `--port`,
