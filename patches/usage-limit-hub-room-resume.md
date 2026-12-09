@@ -13,11 +13,21 @@ by hand. Upstream resumes only when the reset time passes.
 
 - An armed thread whose reset is still ahead resumes as soon as the hub that serves its provider
   instance reads room for its model. It gets the same continuation the reset would send.
-- Room is positive evidence. At least one account the hub routes the model to was read after the
-  failure, is available, and has every window that limits the model under 100%. An unread,
-  throttled or unavailable account, or a reading from before the failure, proves nothing: the pool
-  usually runs out between two polls, so the cached reading still shows room.
-- Only a snooze the recovery set ends early. A snooze the user set holds.
+- Room is positive evidence. At least one account the hub routes the model to was read successfully
+  in the hub's latest refresh and after the failure, is available, and has every window that limits
+  the model under 100%. An unread, throttled or unavailable account, or a reading from before the
+  failure, proves nothing: the pool usually runs out between two polls, so the cached reading still
+  shows room, and a failed or throttled read keeps its last good windows for display.
+- An account that lists its models must list the thread's model, after known aliases resolve. The
+  display's fallback to every account of the driver would let a Sonnet-only account wake an Opus
+  thread.
+- Only the server decides an early wake. The orchestrator reads the hub again under the thread lock,
+  for the thread's current provider instance and model, so no client command and no stale sweep can
+  skip the reset.
+- Only a snooze the recovery set ends early. A snooze the user set holds, including one set before
+  auto-resume armed.
+- A failure gets at most one continuation. One held as queued behind a moving thread blocks the
+  resume at the reset.
 - A fresh hub reading re-runs the sweep instead of waiting for the old reset.
 - One failure gets at most one early wake. If the pool still refuses, the new failure arms a new
   recovery, and only a reading taken after it can wake it again, so a stale pool cooldown loops at
@@ -32,8 +42,12 @@ by hand. Upstream resumes only when the reset time passes.
   worker's `limitRecoveryEarlyResume` builds their continuation under a `limit-early:` command id,
   so a declined early wake leaves the `limit-resume:` one at the reset free to run. The command id
   also makes repeated sweeps a no-op once the early wake is accepted.
-- The continuation carries `usageLimitHubHasRoom`. The orchestrator's continuation guard then skips
-  the reset-time check and lets the run end the snooze only when the recovery set it.
+- The orchestrator's continuation guard treats a continuation before the reset as an early wake. It
+  asks `UsageLimitHubRoom` for room, lets the run end the snooze only when the recovery set it, and
+  keeps the recovery request when it refuses, so the `limit-resume:` id at the reset still matches.
+- `autoArmLimitRecovery` arms without a snooze while a user snooze is active.
+- `getLimitRecoveryCandidates` leaves out an armed thread whose provider instance is no longer the
+  failed run's, since the orchestrator declines its continuation anyway.
 
 ## Removal
 

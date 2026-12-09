@@ -569,6 +569,7 @@ const hub = (
     models?: ReadonlyArray<string>;
     windows?: ReadonlyArray<ServerProviderUsageWindow>;
     unavailable?: true;
+    readAt?: number;
   }>,
 ): UsageLimitSourceSnapshot => ({
   id: UsageLimitSourceId.make("hub"),
@@ -580,7 +581,7 @@ const hub = (
     driver: ProviderDriverKind.make(account.driver ?? "claudeAgent"),
     ...(account.models ? { models: account.models } : {}),
     usageLimits: {
-      checkedAt: at(0),
+      checkedAt: at(account.readAt ?? 0),
       windows: account.windows ?? [],
       ...(account.unavailable ? { unavailable: { reason: "probeFailed" as const } } : {}),
     },
@@ -645,6 +646,53 @@ it.each([
       ProviderDriverKind.make("claudeAgent"),
       model,
       NOW,
+    ),
+  ).toBe(expected);
+});
+
+const room = (id: string): ServerProviderUsageWindow => ({ ...spent(id, 1), usedPercent: 10 });
+
+it.each([
+  {
+    name: "an account read in the latest refresh after the failure shows room",
+    accounts: [{ windows: [room("five_hour")] }],
+    model: "claude-opus-4-7",
+    expected: true,
+  },
+  // regression: a throttled or failed read keeps its last good windows, which prove nothing now
+  {
+    name: "an account whose latest read failed keeps windows that prove nothing",
+    accounts: [{ windows: [room("five_hour")], readAt: -0.5 }],
+    model: "claude-opus-4-7",
+    expected: false,
+  },
+  // regression: hubRoutes falls back to the whole driver when no account lists the model
+  {
+    name: "an account that lists only other models cannot wake the thread",
+    accounts: [{ models: ["claude-sonnet-4-6"], windows: [room("five_hour")] }],
+    model: "claude-opus-4-7",
+    expected: false,
+  },
+  {
+    name: "an account that lists the model wakes it",
+    accounts: [{ models: ["claude-opus-4-7"], windows: [room("five_hour")] }],
+    model: "claude-opus-4-7[1m]",
+    expected: true,
+  },
+  {
+    name: "a known alias matches the model it names",
+    accounts: [{ driver: "codex", models: ["gpt-5.4"], windows: [room("five_hour")] }],
+    driver: "codex",
+    model: "5.4",
+    expected: true,
+  },
+])("hub pool room: $name", ({ accounts, driver, model, expected }) => {
+  expect(
+    UsageLimitSources.hubPoolHasRoom(
+      [hub(accounts)],
+      ProviderDriverKind.make(driver ?? "claudeAgent"),
+      model,
+      Date.parse(at(-1)),
     ),
   ).toBe(expected);
 });

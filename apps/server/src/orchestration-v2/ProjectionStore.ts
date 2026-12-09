@@ -6227,6 +6227,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 json_extract(t.payload_json, '$.limitRecovery.runId') IS r.run_id
                 AND json_extract(t.payload_json, '$.limitRecovery.resetAt') IS json_extract(item.payload_json, '$.failure.resetAt')
                 AND json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
+                -- The orchestrator declines a continuation on another instance than the failed run's.
+                AND json_extract(t.payload_json, '$.providerInstanceId') IS json_extract(r.payload_json, '$.providerInstanceId')
                 -- Armed threads still waiting for their reset come too: their hub may have room.
                 AND (
                   json_extract(t.payload_json, '$.snoozedUntil') IS NULL

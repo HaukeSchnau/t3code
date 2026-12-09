@@ -12,6 +12,7 @@ import {
   type UsageLimitSourceId,
   type UsageLimitSourceSnapshot,
 } from "@t3tools/contracts";
+import { normalizeModelSlug } from "@t3tools/shared/model";
 import { hubRoutes } from "@t3tools/shared/usageLimits";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -506,23 +507,29 @@ export function hubPoolResetAt(
  * Whether a reading taken after `readAfter` shows an account the hub routes the model to with room
  * left in every window that limits it. An unread, throttled or unavailable account proves nothing.
  */
-function hubPoolHasRoom(
+export function hubPoolHasRoom(
   sources: ReadonlyArray<UsageLimitSourceSnapshot>,
   driver: ProviderDriverKind,
   model: string | null,
   readAfter: number,
 ): boolean {
-  return sources
-    .flatMap((source) => source.accounts)
-    .filter(hubRoutes(sources, driver, model))
-    .some((account) => {
+  const full = normalizeModelSlug(model, driver)?.replace(/\[1m\]$/i, "");
+  const slugs = full === undefined ? [] : [full, full.replace(/\([^)]*\)$/, "")];
+  const routes = hubRoutes(sources, driver, full ?? null);
+  return sources.some((source) =>
+    source.accounts.filter(routes).some((account) => {
+      // hubRoutes falls back to the whole driver for a model no account lists; waking needs a match.
+      if (account.models && !account.models.some((id) => slugs.includes(id))) return false;
       if (account.signInRequired || account.usageLimits.unavailable) return false;
-      if (!(Date.parse(account.usageLimits.checkedAt) > readAfter)) return false;
+      // A failed or throttled read keeps the last good windows with their older time.
+      const readAt = Date.parse(account.usageLimits.checkedAt);
+      if (!(readAt >= Date.parse(source.checkedAt) && readAt > readAfter)) return false;
       const limiting = account.usageLimits.windows.filter((window) =>
         windowLimitsModel(window, model),
       );
       return limiting.length > 0 && limiting.every((window) => window.usedPercent < 100);
-    });
+    }),
+  );
 }
 
 // Only the hub at an instance's endpoint serves its turns.

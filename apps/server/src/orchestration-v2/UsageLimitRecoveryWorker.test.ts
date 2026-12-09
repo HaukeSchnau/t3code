@@ -152,7 +152,6 @@ describe("limitRecoveryEarlyResume", () => {
       type: "message.dispatch",
       usageLimitContinuationOfRunId: thread.latestRunId!,
       usageLimitRecoveryRequestId: CommandId.make("recovery:armed"),
-      usageLimitHubHasRoom: true,
       text: "Continue where you left off.",
     });
     // A declined early wake must not use up the resume at the reset.
