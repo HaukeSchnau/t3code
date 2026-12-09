@@ -260,17 +260,20 @@ class DevenvEnvironmentTests(unittest.TestCase):
 
     def test_shells_keep_the_environment_their_caller_set_up(self):
         project = {"PATH": "/project/bin", "AGENT_EXEC_REAL_BASH": "/real/bash"}
-        for case, environment, cwd in [
+        activated = {**project, "AGENT_EXEC_ROOT": str(self.root), "AGENT_EXEC_ENVIRONMENT_PATH": "/project/bin"}
+        for case, environment, cwd, caller in [
             # Vite+ runs a cached task with PATH and a few other variables, none of the launcher's.
-            ("cleared by the caller", project, self.root),
+            ("cleared by the caller", project, self.root, "node"),
             # check:changed resolves dependencies in a /tmp copy of the manifests.
-            ("outside the workspace", {**project, "AGENT_EXEC_ROOT": str(self.root),
-                                       "AGENT_EXEC_ENVIRONMENT_PATH": "/project/bin"}, Path("/tmp/copy")),
+            ("outside the workspace", activated, Path("/tmp/copy"), "node"),
             ("after its setup failed", {**project, "AGENT_EXEC_ROOT": str(self.root),
-                                        "AGENT_EXEC_SETUP_FAILED": str(self.root)}, self.root),
+                                        "AGENT_EXEC_SETUP_FAILED": str(self.root)}, self.root, "node"),
+            # git's ssh evaluating a `Match exec` line for a fetch.
+            ("started by ssh", activated, self.root, "ssh"),
         ]:
             with self.subTest(case), patch.dict(os.environ, environment, clear=True), \
                     patch.object(Path, "cwd", return_value=cwd), \
+                    patch.object(workspaces, "caller_command", return_value=caller), \
                     patch.object(workspaces.os, "execvpe") as execute:
                 workspaces.activate(["sh", "-c", "tsc"])
             execute.assert_called_once_with("/real/bash", ["/real/bash", "-c", "tsc"], environment)
