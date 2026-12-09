@@ -9129,9 +9129,9 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         ),
       );
       yield* sql`DELETE FROM orchestration_v2_projection_runtime_requests WHERE runtime_request_id = 'limit-shell:pending-request'`;
-      // regression: the orchestrator defers a moving thread's continuation, so a candidate for it
-      // would re-dispatch on every sweep until the move ends.
-      for (const state of ["moving", "failed"] as const) {
+      // regression: the orchestrator defers the continuation of a moving or moved thread, so a
+      // candidate for it would re-dispatch on every sweep until the move ends or the thread returns.
+      for (const state of ["moving", "moved", "failed", "arrived"] as const) {
         yield* sql`UPDATE orchestration_v2_projection_threads
           SET payload_json = json_set(payload_json, '$.move', json(${encodeUnknownJsonString({ state, moveId: "move-limit-shell", at: DateTime.formatIso(now) })}))
           WHERE thread_id = ${threadId}`;
@@ -9139,7 +9139,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           ...recoveryOptions,
           now: reset,
         })).find((row) => row.id === threadId);
-        if (state === "moving") assert.isUndefined(candidate);
+        if (state === "moving" || state === "moved") assert.isUndefined(candidate);
         else assert.isDefined(candidate);
       }
       yield* sql`UPDATE orchestration_v2_projection_threads
