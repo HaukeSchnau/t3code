@@ -3868,8 +3868,6 @@ export const OrchestrationV2Command = Schema.Union([
     steerFollowUpOfRunId: Schema.optional(RunId),
     steerFollowUpAfterRunOrdinal: Schema.optional(NonNegativeInt),
     usageLimitRecoveryRequestId: Schema.optional(CommandId),
-    /** The hub read room for the model, so the continuation need not wait for the reset. */
-    usageLimitHubHasRoom: Schema.optional(Schema.Literal(true)),
     deliveryIntent: Schema.optional(Schema.Literals(["auto", "steer", "restart"])),
     explicitQueue: Schema.optional(Schema.Literal(true)),
     delegatedCompletion: Schema.optional(

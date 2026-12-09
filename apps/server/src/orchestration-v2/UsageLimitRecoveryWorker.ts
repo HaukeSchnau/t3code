@@ -131,7 +131,6 @@ function continuation(
     ...(recovery.requestId === undefined
       ? {}
       : { usageLimitRecoveryRequestId: recovery.requestId }),
-    ...(prefix === "limit-early" ? { usageLimitHubHasRoom: true } : {}),
     text: "Continue where you left off.",
     attachments: [],
     dispatchMode: { type: "start_immediately" },
