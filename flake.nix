@@ -416,6 +416,9 @@
             T3CODE_APNS_KEY_ID="$(project-context parameter apnsKeyId)"
             T3CODE_APNS_PRIVATE_KEY_FILE="$(project-context secret-file apnsPrivateKey --required)"
             T3CODE_APNS_TEAM_ID="$(project-context parameter apnsTeamId)"
+            # An unset parameter prints null; the server then counts its own threads.
+            app_icon_badge="$(project-context parameter appIconBadge)"
+            if [ "$app_icon_badge" != null ]; then export T3CODE_APP_ICON_BADGE="$app_icon_badge"; fi
             export T3CODE_OTLP_METRICS_URL T3CODE_OTLP_TRACES_URL T3CODE_OTLP_SERVICE_NAME
             T3CODE_OTLP_METRICS_URL="$(project-context parameter otlpMetricsUrl)"
             T3CODE_OTLP_TRACES_URL="$(project-context parameter otlpTracesUrl)"

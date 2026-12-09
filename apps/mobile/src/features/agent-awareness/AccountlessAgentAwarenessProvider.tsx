@@ -1,9 +1,4 @@
-import type {
-  AgentAwarenessDeviceRegistrationInput,
-  AgentAwarenessLiveActivityRegistrationInput,
-  AgentAwarenessSnapshot,
-  EnvironmentId,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts";
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import { type ReactNode, useEffect, useMemo } from "react";
 
@@ -21,12 +16,7 @@ import {
   setAgentAwarenessEnvironmentTransport,
   type AgentAwarenessEnvironmentTransport,
 } from "./remoteRegistration";
-import {
-  commandFailure,
-  ownerEnvironmentIds,
-  registrationEnvironmentIds,
-  runFirstConfiguredRegistration,
-} from "./registrationEnvironmentSelection";
+import { commandFailure, registrationEnvironmentIds } from "./registrationEnvironmentSelection";
 
 export function AccountlessAgentAwarenessProvider(props: { readonly children: ReactNode }) {
   const { isLoadingSavedConnection } = useSavedRemoteConnections();
@@ -59,40 +49,23 @@ export function AccountlessAgentAwarenessProvider(props: { readonly children: Re
       setAgentAwarenessEnvironmentTransport(null);
       return;
     }
-    const runFirst = async <A,>(
-      candidates: readonly EnvironmentId[],
-      operation: (environmentId: EnvironmentId) => Promise<AtomCommandResult<A, unknown>>,
-    ): Promise<A> => {
-      let lastError: Error | null = null;
-      for (const environmentId of candidates) {
-        const result = await operation(environmentId);
-        if (result._tag === "Success") return result.value;
-        lastError = commandFailure(result);
-      }
-      throw lastError ?? new Error("No paired environment is available.");
+    const unwrap = async <A,>(command: Promise<AtomCommandResult<A, unknown>>): Promise<A> => {
+      const result = await command;
+      if (result._tag === "Failure") throw commandFailure(result);
+      return result.value;
     };
     const transport: AgentAwarenessEnvironmentTransport = {
-      identity: environmentIds.join("|"),
-      registerDevice: (input: AgentAwarenessDeviceRegistrationInput) =>
-        runFirstConfiguredRegistration(environmentIds, (environmentId) =>
-          registerDevice({ environmentId, input }),
-        ),
-      registerLiveActivity: (input: AgentAwarenessLiveActivityRegistrationInput, owner) =>
-        runFirstConfiguredRegistration(
-          ownerEnvironmentIds(environmentIds, owner),
-          (environmentId) => registerLiveActivity({ environmentId, input }),
-        ),
-      getSnapshot: (owner) =>
-        runFirst<AgentAwarenessSnapshot>(
-          ownerEnvironmentIds(environmentIds, owner),
-          (environmentId) => getSnapshot({ environmentId, input: {} }),
-        ),
+      environmentIds,
+      registerDevice: (environmentId, input) => unwrap(registerDevice({ environmentId, input })),
+      registerLiveActivity: (environmentId, input) =>
+        unwrap(registerLiveActivity({ environmentId, input })),
+      getSnapshot: (environmentId) => unwrap(getSnapshot({ environmentId, input: {} })),
     };
     setAgentAwarenessEnvironmentTransport(transport);
     return releaseAgentAwarenessEnvironmentTransport;
   }, [environmentIds, getSnapshot, isLoadingSavedConnection, registerDevice, registerLiveActivity]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registration right after launch or a switch-on runs before the environment connects, so retry once it does.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registration right after launch, a switch-on or a server waking up runs before the environment connects, so retry once it does.
   useEffect(() => {
     if (connectedKey !== "") retryAgentAwarenessRegistration();
   }, [connectedKey]);

@@ -90,6 +90,7 @@ export const servePeer = <E, R, E2 = never, R2 = never>(
     const descriptor = yield* Ref.make(initial);
     const bearers = yield* Ref.make<ReadonlyArray<string>>([]);
     const probes = yield* Ref.make(0);
+    const probeConnections = yield* Ref.make<ReadonlyArray<string | undefined>>([]);
     const asleep = yield* Ref.make(false);
     const unanswered = yield* Queue.unbounded<void>();
     const wake = yield* Deferred.make<void>();
@@ -104,6 +105,8 @@ export const servePeer = <E, R, E2 = never, R2 = never>(
           const request = yield* HttpServerRequest.HttpServerRequest;
           if (request.url.startsWith("/.well-known/t3/environment")) {
             yield* Ref.update(probes, (count) => count + 1);
+            const connection = request.headers.connection;
+            yield* Ref.update(probeConnections, (seen) => [...seen, connection]);
             if (yield* Ref.get(asleep)) {
               yield* Queue.offer(unanswered, undefined);
               yield* Deferred.await(wake);
@@ -177,6 +180,8 @@ export const servePeer = <E, R, E2 = never, R2 = never>(
       bearers,
       /** How often its descriptor was asked for, as a probe of whether it answers. */
       probes,
+      /** The `connection` header of each descriptor request. */
+      probeConnections,
       /** While set, its descriptor never answers, as a machine that is asleep. */
       asleep,
       /** One entry per descriptor request it left unanswered while asleep. */

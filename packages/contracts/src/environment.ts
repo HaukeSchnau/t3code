@@ -92,6 +92,15 @@ export const ServerSelfUpdateCapability = Schema.Literals([
 ]);
 export type ServerSelfUpdateCapability = typeof ServerSelfUpdateCapability.Type;
 
+/**
+ * Fork (patches/needs-you.md): the count a server's pushes set on the app icon, and whether they
+ * drive the Live Activity. `own` counts its own threads that need the user, `sum` every linked
+ * environment's too, each thread once, and `none` sets no count and drives no Live Activity. A
+ * server that is not configured counts its own.
+ */
+export const AppIconBadge = Schema.Literals(["own", "sum", "none"]);
+export type AppIconBadge = typeof AppIconBadge.Type;
+
 export const ExecutionEnvironmentCapabilities = Schema.Struct({
   repositoryIdentity: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   connectionProbe: Schema.optionalKey(Schema.Boolean),
@@ -215,6 +224,12 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   /** Serves a thread's stream, history pages and item detail to a link's session
       (`PEER_LINK_THREAD_STREAM_ROUTE`), so a client of the linking environment can read it. */
   linkThreadStream: Schema.optionalKey(Schema.Boolean),
+  /**
+   * Fork (patches/needs-you.md): how this server sets the phone's app icon count. A server that
+   * sends it also serves its own threads that need the user to a link's session
+   * (`PEER_LINK_NEEDS_YOU_ROUTE`).
+   */
+  appIconBadge: ForwardCompatibleOptional(AppIconBadge),
   /** A full-access link can ask this server for a one-time pairing credential for a client
       of the linking environment. Absent on servers from before it. */
   linkClientPairing: Schema.optionalKey(Schema.Boolean),

@@ -36,6 +36,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
 import { isLocalLoopbackHost, isTailnetHost } from "@t3tools/shared/hostClassification";
@@ -127,9 +128,13 @@ export class PeerLinks extends Context.Service<
     readonly unlink: (
       environmentId: EnvironmentId,
     ) => Effect.Effect<{ readonly removed: boolean; readonly endedThere: boolean }, PeerLinkError>;
-    /** An address that answers as the linked peer, with its token, ready to call. */
+    /**
+     * An address that answers as the linked peer, with its token, ready to call. `keepAlive:
+     * false` closes the connection after asking, for a caller that must not hold the peer awake.
+     */
     readonly resolve: (
       environmentId: EnvironmentId,
+      options?: { readonly keepAlive?: boolean },
     ) => Effect.Effect<ResolvedPeerLink, PeerLinkError>;
     /** Records the outcome of a call, so listing shows whether the peer answered last time. */
     readonly recordOutcome: (
@@ -306,15 +311,25 @@ const make = Effect.gen(function* () {
     ),
   );
 
-  const clientFor = (origin: string) =>
+  // A machine that suspends when idle, such as the fleet's tower, counts an open connection as
+  // activity; a socket kept alive after a periodic read would hold it awake.
+  const closingPeerHttpClient = HttpClient.mapRequest(
+    peerHttpClient,
+    HttpClientRequest.setHeader("connection", "close"),
+  );
+
+  const clientFor = (origin: string, keepAlive = true) =>
     HttpApiClient.make(PeerHttpApi, { baseUrl: origin }).pipe(
-      Effect.provideService(HttpClient.HttpClient, peerHttpClient),
+      Effect.provideService(
+        HttpClient.HttpClient,
+        keepAlive ? peerHttpClient : closingPeerHttpClient,
+      ),
     );
 
   /** The environment answering at `origin`, or why nothing there answers as T3 Code. */
-  const probe = (origin: string) => {
+  const probe = (origin: string, keepAlive = true) => {
     const timeout = probeTimeout(origin);
-    return clientFor(origin).pipe(
+    return clientFor(origin, keepAlive).pipe(
       Effect.flatMap((client) => client.metadata.descriptor()),
       // A brief network drop must not list a live peer as down; the timeout still bounds both tries.
       Effect.retry({
@@ -332,8 +347,9 @@ const make = Effect.gen(function* () {
   const answersAs = Effect.fn("PeerLinks.answersAs")(function* (
     url: string,
     environmentId: EnvironmentId,
+    keepAlive = true,
   ) {
-    const found = yield* probe(url).pipe(Effect.option);
+    const found = yield* probe(url, keepAlive).pipe(Effect.option);
     return Option.filter(found, (peer) => peer.environmentId === environmentId);
   });
 
@@ -778,7 +794,7 @@ const make = Effect.gen(function* () {
   );
 
   const resolve: PeerLinks["Service"]["resolve"] = Effect.fn("PeerLinks.resolve")(
-    function* (environmentId) {
+    function* (environmentId, options) {
       const denial = yield* policyDenial;
       if (denial !== undefined) {
         return yield* new PeerLinkError({ reason: "disabled", message: denial });
@@ -813,7 +829,7 @@ const make = Effect.gen(function* () {
           ? Option.none()
           : yield* Effect.raceAll(
               link.urls.map((url) =>
-                answersAs(url, environmentId).pipe(
+                answersAs(url, environmentId, options?.keepAlive).pipe(
                   Effect.flatMap(Effect.fromOption),
                   Effect.map((peer) => ({ url, peer })),
                 ),

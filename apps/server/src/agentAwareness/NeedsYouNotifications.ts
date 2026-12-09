@@ -34,6 +34,7 @@ import { forkParked } from "../serverActivation.ts";
 import * as LocalAgentAwareness from "./LocalAgentAwareness.ts";
 import * as NeedsYouLedger from "./NeedsYouLedger.ts";
 import {
+  arrivedWith,
   childNeedsYouRequests,
   DIGEST_LATE_MS,
   dueNeedsYouDigest,
@@ -193,10 +194,10 @@ export const make = Effect.gen(function* () {
 
   const recount = Effect.gen(function* () {
     const now = yield* nowMs;
-    const count = needsYouThreads(shells.values(), now).filter(
-      (entry) => entry.need !== null && !entry.snoozed,
-    ).length;
-    yield* awareness.setNeedsYouCount(count);
+    const threadIds = needsYouThreads(shells.values(), now).flatMap((entry) =>
+      entry.need !== null && !entry.snoozed ? [entry.shell.id] : [],
+    );
+    yield* awareness.setNeedsYouThreads(threadIds);
   });
 
   /** Whether the need behind a subject (or a reminder's need) is still open where it lives. */
@@ -288,7 +289,11 @@ export const make = Effect.gen(function* () {
     // Tasks delegated from another environment alert on web only; the phone counts this server's.
     const tokens =
       shell === null || isTopLevel(shell) ? yield* awareness.alertTargets(subject.kind) : [];
-    return { state: "published", tokens } as const;
+    return {
+      state: "published",
+      tokens,
+      quiet: shell !== null && arrivedWith(subject, shell),
+    } as const;
   });
 
   // The orchestrator checks the run again; the command id makes a repeat a no-op. A failure fails
@@ -361,6 +366,9 @@ export const make = Effect.gen(function* () {
       if (carriesThread(event)) {
         const thread = event.payload;
         if (!isTopLevel(thread)) continue;
+        // A need the thread brought along is new here when it arrived, also after the first start.
+        const arrivedAt = thread.move?.state === "arrived" ? Date.parse(thread.move.at) : 0;
+        const since = (at: number) => Math.max(at, arrivedAt);
         // Asks end with any thread change, such as settling, not only with their own event.
         for (const ask of thread.asks ?? []) {
           const id = `ask:${ask.id}`;
@@ -376,7 +384,7 @@ export const make = Effect.gen(function* () {
             kind: "input",
             threadId,
             sourceThreadId: threadId,
-            at: Date.parse(ask.raisedAt),
+            at: since(Date.parse(ask.raisedAt)),
             text: ask.text,
             replaces: ask.source.type === "turn_end" ? `run:${ask.source.runId}` : undefined,
           });
@@ -396,7 +404,7 @@ export const make = Effect.gen(function* () {
             kind: "input",
             threadId,
             sourceThreadId: threadId,
-            at: Date.parse(message.submittedAt),
+            at: since(Date.parse(message.submittedAt)),
           });
         }
         continue;
@@ -539,6 +547,26 @@ export const make = Effect.gen(function* () {
           Effect.map((decision) => ({ subject, decision })),
         ),
     );
+    // A thread back on a host it was on before brings needs recorded here then. Once for each
+    // arrival (the subject's `at` moves to it), each goes out again, quietly under the same
+    // collapse id, so the phone's notification opens the thread where it is now.
+    const rearrived = yield* Effect.forEach(
+      derived.subjects.filter((subject) => {
+        const stored = known.get(subject.id);
+        const shell = batch.get(subject.threadId);
+        return (
+          stored !== undefined &&
+          stored.state !== "resolved" &&
+          shell != null &&
+          arrivedWith(subject, shell) &&
+          stored.at < subject.at
+        );
+      }),
+      (subject) =>
+        decide(subject, batch.get(subject.threadId)).pipe(
+          Effect.map((decision) => ({ subject, decision })),
+        ),
+    );
     const supersede = [
       ...derived.supersede.filter((id) => known.get(id)?.superseded === false),
       // A completion whose ask came before it, such as a page's dismissed before the run ended.
@@ -562,6 +590,7 @@ export const make = Effect.gen(function* () {
     eventsSinceCursor += events.length;
     const relevant =
       decided.length > 0 ||
+      rearrived.length > 0 ||
       resolve.length > 0 ||
       supersede.length > 0 ||
       reopen.length > 0 ||
@@ -574,6 +603,7 @@ export const make = Effect.gen(function* () {
         supersede,
         resolve,
         reopen,
+        rearrive: rearrived,
         checks: derived.checks,
       });
       eventsSinceCursor = 0;
@@ -662,7 +692,11 @@ export const make = Effect.gen(function* () {
             text:
               waiting.length === 1 ? "1 thread needs you" : `${waiting.length} threads need you`,
           },
-          decision: { state: "published", tokens: yield* awareness.alertTargets("digest") },
+          decision: {
+            state: "published",
+            tokens: yield* awareness.alertTargets("digest"),
+            quiet: false,
+          },
         },
       ],
       resolve: [],
@@ -713,8 +747,8 @@ export const make = Effect.gen(function* () {
           ...base,
           title: subject.text ?? "Threads need you",
           body: `Waiting longest: ${shell.title}`,
-          // Today's digest replaces yesterday's.
-          collapseKey: "digest",
+          // Today's digest replaces yesterday's from this server; each server sends its own.
+          collapseKey: `digest:${environmentId}`,
         };
       case "run":
       case "request":
@@ -735,17 +769,21 @@ export const make = Effect.gen(function* () {
     while (true) {
       const next = yield* ledger.nextDelivery((yield* nowMs) - NEEDS_YOU_ALERT_WINDOW_MS);
       if (next === null) return;
-      const key = { subjectId: next.subject.id, token: next.token };
+      const key = { subjectId: next.subject.id, token: next.token, attemptedAt: next.attemptedAt };
       const prepare = Effect.gen(function* () {
-        // Resolved, superseded or cancelled since it was picked.
+        // Resolved, superseded, cancelled or sent again since it was picked.
         const delivery = yield* ledger.openDelivery(key);
         if (delivery === null) return null;
         const { subject } = delivery;
         // A published completion stays published if background work starts again.
         const { verdict, shell } = yield* verdictOf({ ...subject, heldUntil: subject.publishedAt });
         if (verdict === "drop" || shell === null) return null;
+        // A retry after a failed attempt has lost `quiet`; the thread's arrival still tells.
         const silent =
-          subject.replaces !== undefined && (yield* ledger.accepted(subject.replaces, next.token));
+          delivery.quiet ||
+          arrivedWith(subject, shell) ||
+          (subject.replaces !== undefined &&
+            (yield* ledger.accepted(subject.replaces, next.token)));
         return { push: yield* pushFor(subject, shell, environmentId), silent };
       });
       yield* ledger.settle(key, yield* awareness.deliverAlert({ token: next.token, prepare }));

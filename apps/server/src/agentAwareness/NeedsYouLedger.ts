@@ -53,7 +53,12 @@ export interface StoredSubject extends NewSubject {
 
 /** What to do with a subject now, decided from current state. */
 export type SubjectDecision =
-  | { readonly state: "published"; readonly tokens: ReadonlyArray<string> }
+  | {
+      readonly state: "published";
+      readonly tokens: ReadonlyArray<string>;
+      /** It takes the place of the alert the host its thread came from sent, without a sound. */
+      readonly quiet: boolean;
+    }
   | { readonly state: "waiting" }
   | { readonly state: "dropped" };
 
@@ -71,7 +76,19 @@ export type NeedsYouDeliveryOutcome =
 export interface NeedsYouDelivery {
   readonly subject: StoredSubject & { readonly publishedAt: number };
   readonly token: string;
+  /** Decided with the subject and kept until the first attempt, whatever the thread does. */
+  readonly quiet: boolean;
+  /**
+   * The last attempt's time, or the time a quiet delivery was recorded. A return records it
+   * again, so an attempt from before the return neither goes out nor settles it.
+   */
+  readonly attemptedAt: string | null;
 }
+
+/** One attempt at a delivery, as it was picked. */
+type NeedsYouDeliveryKey = Pick<NeedsYouDelivery, "token" | "attemptedAt"> & {
+  readonly subjectId: string;
+};
 
 export interface NeedsYouCheck {
   readonly runId: RunId;
@@ -105,13 +122,14 @@ export class NeedsYouLedger extends Context.Service<
     readonly known: (
       ids: ReadonlyArray<string>,
     ) => Effect.Effect<
-      ReadonlyMap<string, Pick<StoredSubject, "state" | "superseded">>,
+      ReadonlyMap<string, Pick<StoredSubject, "state" | "superseded" | "at">>,
       SqlError.SqlError
     >;
     /**
      * Records new subjects as decided, marks completions superseded, ends resolved subjects (and
-     * their reminders), cancelling the open deliveries of both, opens resolved asks again, adds
-     * checks and moves the cursor, in one transaction.
+     * their reminders), cancelling the open deliveries of both, opens resolved asks again,
+     * publishes again what a thread brought back, adds checks and moves the cursor, in one
+     * transaction.
      */
     readonly record: (input: {
       readonly cursor?: number | undefined;
@@ -124,6 +142,13 @@ export class NeedsYouLedger extends Context.Service<
       readonly resolve: ReadonlyArray<string>;
       /** Asks open again after they ended, from `at` on, also ones `subjects` records. */
       readonly reopen?: ReadonlyArray<{ readonly id: string; readonly at: number }> | undefined;
+      /**
+       * Recorded needs whose thread arrived here again, from the subject's `at` (the arrival) on:
+       * decided again, and a published one goes to the decision's devices once more.
+       */
+      readonly rearrive?:
+        | ReadonlyArray<{ readonly subject: NewSubject; readonly decision: SubjectDecision }>
+        | undefined;
       readonly checks: ReadonlyArray<NeedsYouCheck & { readonly endedAt: number }>;
     }) => Effect.Effect<void, SqlError.SqlError>;
     /** Subjects waiting for background work to free them. */
@@ -142,12 +167,13 @@ export class NeedsYouLedger extends Context.Service<
     readonly nextDelivery: (
       publishedSince: number,
     ) => Effect.Effect<NeedsYouDelivery | null, SqlError.SqlError>;
-    /** The delivery as it stands now, while it is still to be sent. */
+    /** The delivery as it stands now, while this attempt is still to be sent. */
     readonly openDelivery: (
-      delivery: Pick<NeedsYouDelivery, "token"> & { readonly subjectId: string },
+      delivery: NeedsYouDeliveryKey,
     ) => Effect.Effect<NeedsYouDelivery | null, SqlError.SqlError>;
+    /** What became of this attempt, unless the delivery was sent again since it was picked. */
     readonly settle: (
-      delivery: Pick<NeedsYouDelivery, "token"> & { readonly subjectId: string },
+      delivery: NeedsYouDeliveryKey,
       outcome: NeedsYouDeliveryOutcome | "cancelled",
     ) => Effect.Effect<void, SqlError.SqlError>;
     /** Subjects published or resolved since, for clients. */
@@ -254,13 +280,17 @@ const make = Effect.gen(function* () {
   );
 
   const known = Effect.fn("NeedsYouLedger.known")(function* (ids: ReadonlyArray<string>) {
-    const found = new Map<string, Pick<StoredSubject, "state" | "superseded">>();
+    const found = new Map<string, Pick<StoredSubject, "state" | "superseded" | "at">>();
     if (ids.length === 0) return found;
-    const rows = yield* sql<Pick<SubjectRow, "id" | "state" | "superseded">>`
-      SELECT id, state, superseded FROM needs_you_subjects WHERE id IN ${sql.in(ids)}
+    const rows = yield* sql<Pick<SubjectRow, "id" | "state" | "superseded" | "at">>`
+      SELECT id, state, superseded, at FROM needs_you_subjects WHERE id IN ${sql.in(ids)}
     `;
     for (const row of rows) {
-      found.set(row.id, { state: row.state, superseded: row.superseded === 1 });
+      found.set(row.id, {
+        state: row.state,
+        superseded: row.superseded === 1,
+        at: Date.parse(row.at),
+      });
     }
     return found;
   });
@@ -271,13 +301,19 @@ const make = Effect.gen(function* () {
       WHERE subject_id IN ${sql.in(ids)} AND status IN ('pending', 'failed')
     `;
 
-  const insertDeliveries = (id: string, tokens: ReadonlyArray<string>) =>
+  // A quiet delivery starts with `attempted_at` set, an ordinary one without. Its own column needs
+  // a migration, which only `main` takes (patches/needs-you.md).
+  const insertDeliveries = (
+    id: string,
+    decision: Extract<SubjectDecision, { state: "published" }>,
+    changedAt: string,
+  ) =>
     Effect.forEach(
-      tokens,
+      decision.tokens,
       (token) =>
         sql`
-          INSERT OR IGNORE INTO needs_you_deliveries (subject_id, token, status)
-          VALUES (${id}, ${token}, 'pending')
+          INSERT OR IGNORE INTO needs_you_deliveries (subject_id, token, status, attempted_at)
+          VALUES (${id}, ${token}, 'pending', ${decision.quiet ? changedAt : null})
         `,
       { discard: true },
     );
@@ -302,7 +338,7 @@ const make = Effect.gen(function* () {
         `;
         if (!published) continue;
         changed = true;
-        yield* insertDeliveries(subject.id, decision.tokens);
+        yield* insertDeliveries(subject.id, decision, changedAt);
       }
       // A superseded completion is never presented again: clients learn it from a new version.
       for (const id of input.supersede ?? []) {
@@ -355,6 +391,32 @@ const make = Effect.gen(function* () {
             changed_at = CASE state WHEN 'resolved' THEN ${changedAt} ELSE changed_at END
           WHERE id = ${id}
         `;
+      }
+      for (const { subject, decision } of input.rearrive ?? []) {
+        if (decision.state !== "published") {
+          yield* sql`UPDATE needs_you_subjects SET at = ${iso(subject.at)} WHERE id = ${subject.id}`;
+          continue;
+        }
+        yield* sql`
+          UPDATE needs_you_subjects
+          SET at = ${iso(subject.at)}, state = 'published', changed_at = ${changedAt},
+            version = ${yield* nextVersion}
+          WHERE id = ${subject.id}
+        `;
+        // Quiet, as its thread brought it along. The new `attempted_at` also tells this delivery
+        // from an attempt picked before the return.
+        yield* Effect.forEach(
+          decision.tokens,
+          (token) =>
+            sql`
+              INSERT INTO needs_you_deliveries (subject_id, token, status, attempted_at)
+              VALUES (${subject.id}, ${token}, 'pending', ${changedAt})
+              ON CONFLICT (subject_id, token)
+              DO UPDATE SET status = 'pending', attempts = 0, attempted_at = excluded.attempted_at
+            `,
+          { discard: true },
+        );
+        changed = true;
       }
       const added: Array<NeedsYouCheck> = [];
       for (const check of input.checks) {
@@ -413,7 +475,7 @@ const make = Effect.gen(function* () {
         WHERE id = ${id}
       `;
       if (decision.state !== "published") return false;
-      yield* insertDeliveries(id, decision.tokens);
+      yield* insertDeliveries(id, decision, changedAt);
       return true;
     },
     (effect) => sql.withTransaction(effect),
@@ -442,20 +504,29 @@ const make = Effect.gen(function* () {
       WHERE subject_id = ${id} AND token = ${token} AND status = 'accepted'
     `.pipe(Effect.map((rows) => rows.length > 0));
 
-  const deliveryOf = (
-    row: (SubjectRow & { readonly token: string }) | undefined,
-  ): NeedsYouDelivery | null =>
+  type DeliveryRow = SubjectRow & {
+    readonly token: string;
+    readonly attempts: number;
+    readonly attempted_at: string | null;
+  };
+  const deliveryColumns = sql`
+    subject.*, delivery.token AS token, delivery.attempts AS attempts,
+    delivery.attempted_at AS attempted_at
+  `;
+  const deliveryOf = (row: DeliveryRow | undefined): NeedsYouDelivery | null =>
     row === undefined
       ? null
       : {
           subject: { ...storedSubject(row), publishedAt: Date.parse(row.changed_at) },
           token: row.token,
+          quiet: row.attempts === 0 && row.attempted_at !== null,
+          attemptedAt: row.attempted_at,
         };
 
   const nextDelivery = Effect.fn("NeedsYouLedger.nextDelivery")(function* (publishedSince: number) {
     const retryBefore = iso((yield* now) - RETRY_AFTER_MS);
-    const rows = yield* sql<SubjectRow & { readonly token: string }>`
-      SELECT subject.*, delivery.token AS token
+    const rows = yield* sql<DeliveryRow>`
+      SELECT ${deliveryColumns}
       FROM needs_you_deliveries delivery
       JOIN needs_you_subjects subject ON subject.id = delivery.subject_id
       WHERE subject.state = 'published' AND subject.superseded = 0
@@ -473,11 +544,12 @@ const make = Effect.gen(function* () {
   const openDelivery: NeedsYouLedger["Service"]["openDelivery"] = Effect.fn(
     "NeedsYouLedger.openDelivery",
   )(function* (delivery) {
-    const rows = yield* sql<SubjectRow & { readonly token: string }>`
-      SELECT subject.*, delivery.token AS token
+    const rows = yield* sql<DeliveryRow>`
+      SELECT ${deliveryColumns}
       FROM needs_you_deliveries delivery
       JOIN needs_you_subjects subject ON subject.id = delivery.subject_id
       WHERE subject.id = ${delivery.subjectId} AND delivery.token = ${delivery.token}
+        AND delivery.attempted_at IS ${delivery.attemptedAt}
         AND subject.state = 'published' AND subject.superseded = 0
         AND delivery.status IN ('pending', 'failed')
     `;
@@ -492,6 +564,7 @@ const make = Effect.gen(function* () {
         SET status = ${outcome}, attempts = attempts + ${attempted},
           attempted_at = ${iso(yield* now)}
         WHERE subject_id = ${delivery.subjectId} AND token = ${delivery.token}
+          AND attempted_at IS ${delivery.attemptedAt}
       `;
     },
   );

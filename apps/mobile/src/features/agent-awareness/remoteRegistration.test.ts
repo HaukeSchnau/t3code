@@ -6,7 +6,12 @@ import * as Layer from "effect/Layer";
 import * as Notifications from "expo-notifications";
 import { Platform } from "react-native";
 
-import type { AgentAwarenessSnapshot, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type {
+  AgentAwarenessRegistrationResult,
+  AgentAwarenessSnapshot,
+  EnvironmentId,
+  ThreadId,
+} from "@t3tools/contracts";
 import type { RelayAgentActivityAggregateState } from "@t3tools/contracts/relay";
 import {
   loadAgentAwarenessDeviceId,
@@ -22,6 +27,7 @@ import {
 } from "../../persistence/mobile-preferences";
 import { MobileSecureStorageError } from "../../persistence/mobile-secure-storage";
 import * as MobileStorage from "../../persistence/mobile-storage";
+import { runtime } from "../../lib/runtime";
 import type {
   AgentAwarenessEnvironmentTransport,
   AgentAwarenessRegistrationServices,
@@ -33,10 +39,10 @@ import {
   armAgentAwarenessLiveActivityForLocalWork,
   getAgentAwarenessRegistrationStatus,
   mergeAgentAwarenessRegistrationPreferences,
-  readAppIconCount,
   refreshActiveLiveActivityRemoteRegistration,
   registerLiveActivityPushToken,
   releaseAgentAwarenessEnvironmentTransport,
+  retryAgentAwarenessRegistration,
   setAgentAwarenessEnvironmentTransport,
   unregisterAgentAwarenessDeviceFromEnvironment,
   updateAgentAwarenessRegistrationPreferences,
@@ -55,15 +61,15 @@ const publishWidgetMock = vi.hoisted(() => vi.fn((_source: unknown) => Promise.r
 const environmentConfigsMock = vi.hoisted(() => ({
   configs: new Map<
     string,
-    { environment: { capabilities: { agentActivityPublishing?: boolean } } }
+    {
+      environment: {
+        capabilities: { agentActivityPublishing?: boolean; appIconBadge?: "own" | "sum" | "none" };
+      };
+    }
   >(),
 }));
 const registrationRecord = vi.hoisted(() => ({
-  value: null as {
-    readonly identity: string;
-    readonly signature: string;
-    readonly owner?: string;
-  } | null,
+  value: null as { readonly environments: Readonly<Record<string, string>> } | null,
 }));
 
 vi.mock("expo-constants", () => ({
@@ -159,25 +165,29 @@ vi.mock("../../persistence/imperative", () => ({
   }),
 }));
 
+const environmentIds = (...ids: string[]) => ids as EnvironmentId[];
+
+/** A server that can deliver APNs. */
+const pushCapableServer = (): Promise<AgentAwarenessRegistrationResult> =>
+  Promise.resolve({ accepted: true as const, deliveryConfigured: true });
+
 function transport(
   overrides: Partial<AgentAwarenessEnvironmentTransport> = {},
 ): AgentAwarenessEnvironmentTransport {
   return {
-    identity: "env-1",
-    registerDevice: vi.fn(() =>
-      Promise.resolve({
-        accepted: true as const,
-        deliveryConfigured: true,
-        environmentId: "env-1" as EnvironmentId,
-      }),
-    ),
-    registerLiveActivity: vi.fn(() =>
-      Promise.resolve({ accepted: true as const, deliveryConfigured: true }),
-    ),
+    environmentIds: environmentIds("env-1"),
+    registerDevice: vi.fn(pushCapableServer),
+    registerLiveActivity: vi.fn(pushCapableServer),
     getSnapshot: vi.fn(() => Promise.resolve({ aggregate: null })),
     ...overrides,
   };
 }
+
+/** A transport with these environments switched on. */
+const fleet = (...ids: string[]) => transport({ environmentIds: environmentIds(...ids) });
+
+const registeredWith = (environment: AgentAwarenessEnvironmentTransport) =>
+  vi.mocked(environment.registerDevice).mock.calls.map(([id]) => id);
 
 const storageFailure = (cause: unknown) =>
   new MobileSecureStorageError({ operation: "read", key: "test", cause });
@@ -255,6 +265,7 @@ describe("accountless agent awareness registration", () => {
 
     await vi.waitFor(() => expect(environment.registerDevice).toHaveBeenCalledTimes(1));
     expect(environment.registerDevice).toHaveBeenCalledWith(
+      "env-1",
       expect.objectContaining({
         deviceId: "device-1",
         bundleId: "dev.schnau.t3code",
@@ -274,6 +285,7 @@ describe("accountless agent awareness registration", () => {
     await vi.waitFor(() => expect(getAgentAwarenessRegistrationStatus()).toBe("registered"));
     expect(agentAwarenessNotificationsReady()).toBe(false);
     expect(environment.registerDevice).toHaveBeenCalledWith(
+      "env-1",
       expect.not.objectContaining({ pushToken: expect.anything() }),
     );
 
@@ -283,53 +295,302 @@ describe("accountless agent awareness registration", () => {
     await vi.waitFor(() => expect(agentAwarenessNotificationsReady()).toBe(true));
   });
 
-  it("keeps reading the count from the server that took the registration after a relaunch", async () => {
-    const owner = "env-b" as EnvironmentId;
-    setAgentAwarenessEnvironmentTransport(
-      transport({
-        registerDevice: vi.fn(() =>
-          Promise.resolve({
-            accepted: true as const,
-            deliveryConfigured: true,
-            environmentId: owner,
-          }),
-        ),
-      }),
+  it("registers with every server the same way, and asks one without APNs again", async () => {
+    const environment = fleet("env-a", "env-b", "env-c");
+    vi.mocked(environment.registerDevice).mockImplementation((environmentId) =>
+      Promise.resolve({ accepted: true as const, deliveryConfigured: environmentId !== "env-c" }),
     );
-    await vi.waitFor(() => expect(registrationRecord.value).toMatchObject({ owner }));
-    // A relaunch finds its registration stored and does not register again.
-    __resetAgentAwarenessRemoteRegistrationForTest();
-    const relaunched = transport();
-    setAgentAwarenessEnvironmentTransport(relaunched);
-    await vi.waitFor(() => expect(getAgentAwarenessRegistrationStatus()).toBe("registered"));
-    expect(relaunched.registerDevice).not.toHaveBeenCalled();
-    await readAppIconCount();
-    expect(relaunched.getSnapshot).toHaveBeenCalledWith(owner);
+    setAgentAwarenessEnvironmentTransport(environment);
 
-    // A cold launch reads the count before its registration got as far as the stored record.
-    __resetAgentAwarenessRemoteRegistrationForTest();
-    vi.mocked(Notifications.getDevicePushTokenAsync).mockReturnValue(new Promise(() => {}));
-    const coldLaunch = transport();
-    setAgentAwarenessEnvironmentTransport(coldLaunch);
-    await readAppIconCount();
-    expect(coldLaunch.getSnapshot).toHaveBeenCalledWith(owner);
+    await vi.waitFor(() => expect(registrationRecord.value).not.toBeNull());
+    expect(registeredWith(environment)).toEqual(["env-a", "env-b", "env-c"]);
+    const [first, ...others] = vi.mocked(environment.registerDevice).mock.calls.map(([, i]) => i);
+    for (const input of others) expect(input).toEqual(first);
+    // env-c has no APNs key: it holds the registration and is asked again.
+    expect(registrationRecord.value).toEqual({
+      environments: { "env-a": expect.any(String), "env-b": expect.any(String), "env-c": "" },
+    });
+    expect(getAgentAwarenessRegistrationStatus()).toBe("registered");
 
-    // Another environment was paired: the stored owner is for the old list, and the new one is not
-    // known until the registration finishes, so the icon keeps its count.
-    setAgentAwarenessEnvironmentTransport(transport({ identity: "env-1|env-c" }));
-    expect(await readAppIconCount()).toBeNull();
+    retryAgentAwarenessRegistration();
+    await vi.waitFor(() => expect(environment.registerDevice).toHaveBeenCalledTimes(4));
+    expect(vi.mocked(environment.registerDevice).mock.calls[3]?.[0]).toBe("env-c");
   });
 
-  it("registers again when the stored registration predates owners, to learn its owner", async () => {
-    setAgentAwarenessEnvironmentTransport(transport());
-    await vi.waitFor(() => expect(registrationRecord.value).toMatchObject({ owner: "env-1" }));
-    const { owner: _owner, ...beforeOwners } = registrationRecord.value!;
-    registrationRecord.value = beforeOwners;
-    __resetAgentAwarenessRemoteRegistrationForTest();
-    const relaunched = transport();
-    setAgentAwarenessEnvironmentTransport(relaunched);
-    await vi.waitFor(() => expect(relaunched.registerDevice).toHaveBeenCalledTimes(1));
-    await vi.waitFor(() => expect(registrationRecord.value).toMatchObject({ owner: "env-1" }));
+  it("registers with a server that connects while another one's registration is under way", async () => {
+    let awake = false;
+    let answerB!: () => void;
+    const environment = fleet("env-a", "env-b");
+    vi.mocked(environment.registerDevice).mockImplementation((environmentId) => {
+      if (environmentId === "env-a" && !awake) {
+        return Promise.reject(new Error("env-a is not connected."));
+      }
+      if (environmentId === "env-b") {
+        return new Promise((resolve) => {
+          answerB = () => resolve({ accepted: true as const, deliveryConfigured: true });
+        });
+      }
+      return pushCapableServer();
+    });
+    setAgentAwarenessEnvironmentTransport(environment);
+    await vi.waitFor(() => expect(environment.registerDevice).toHaveBeenCalledTimes(2));
+
+    // env-a connects while env-b has not answered yet.
+    awake = true;
+    retryAgentAwarenessRegistration();
+    answerB();
+
+    await vi.waitFor(() =>
+      expect(registeredWith(environment)).toEqual(["env-a", "env-b", "env-a"]),
+    );
+    await vi.waitFor(() =>
+      expect(Object.keys(registrationRecord.value?.environments ?? {})).toEqual(["env-a", "env-b"]),
+    );
+  });
+
+  it("sends a preference change only after the registration under way", async () => {
+    let answerB: (() => void) | undefined;
+    const environment = fleet("env-a", "env-b");
+    vi.mocked(environment.registerDevice).mockImplementation((environmentId) =>
+      environmentId === "env-b" && answerB === undefined
+        ? new Promise((resolve) => {
+            answerB = () => resolve({ accepted: true as const, deliveryConfigured: true });
+          })
+        : pushCapableServer(),
+    );
+    const liveActivitiesSent = () =>
+      vi
+        .mocked(environment.registerDevice)
+        .mock.calls.map(([id, input]) => `${id}:${input.preferences.liveActivitiesEnabled}`);
+    vi.useFakeTimers();
+    try {
+      setAgentAwarenessEnvironmentTransport(environment);
+      await vi.waitFor(() => expect(liveActivitiesSent()).toEqual(["env-a:true", "env-b:true"]));
+
+      const change = runtime.runPromiseExit(
+        updateAgentAwarenessRegistrationPreferences({ liveActivitiesEnabled: false }),
+      );
+      await vi.runAllTimersAsync();
+      expect(liveActivitiesSent()).toHaveLength(2);
+
+      answerB?.();
+      await vi.runAllTimersAsync();
+      expect((await change)._tag).toBe("Success");
+      expect(liveActivitiesSent().slice(2)).toEqual(["env-a:false", "env-b:false"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps a changed preference for a server that wakes before Settings saved it", async () => {
+    let awake = false;
+    const environment = fleet("env-a", "env-b");
+    vi.mocked(environment.registerDevice).mockImplementation((environmentId) =>
+      environmentId === "env-b" && !awake
+        ? Promise.reject(new Error("env-b is asleep."))
+        : pushCapableServer(),
+    );
+    setAgentAwarenessEnvironmentTransport(environment);
+    await vi.waitFor(() => expect(registrationRecord.value).not.toBeNull());
+
+    // Settings saves the preference only after this returns; the store still says true.
+    const change = await runtime.runPromiseExit(
+      updateAgentAwarenessRegistrationPreferences({ liveActivitiesEnabled: false }),
+    );
+    expect(change._tag).toBe("Success");
+    awake = true;
+    retryAgentAwarenessRegistration();
+
+    await vi.waitFor(() => expect(registrationRecord.value?.environments["env-b"]).toBeDefined());
+    expect(
+      vi
+        .mocked(environment.registerDevice)
+        .mock.calls.slice(4)
+        .map(([id, input]) => `${id}:${input.preferences.liveActivitiesEnabled}`),
+    ).toEqual(["env-b:false"]);
+  });
+
+  it("forgets this device on one server and keeps it registered on the others", async () => {
+    const environment = fleet("env-a", "env-b", "env-c");
+    setAgentAwarenessEnvironmentTransport(environment);
+    await vi.waitFor(() =>
+      expect(Object.keys(registrationRecord.value?.environments ?? {})).toHaveLength(3),
+    );
+
+    // Switching two off at once: each forgets the device, and neither stays recorded.
+    const unregister = vi.fn(() => Promise.resolve());
+    await Promise.all([
+      unregisterAgentAwarenessDeviceFromEnvironment("env-a" as EnvironmentId, unregister),
+      unregisterAgentAwarenessDeviceFromEnvironment("env-c" as EnvironmentId, unregister),
+    ]);
+    expect(unregister).toHaveBeenCalledTimes(2);
+    expect(registrationRecord.value).toEqual({ environments: { "env-b": expect.any(String) } });
+    const remaining = fleet("env-b");
+    setAgentAwarenessEnvironmentTransport(remaining);
+    await vi.waitFor(() => expect(getAgentAwarenessRegistrationStatus()).toBe("registered"));
+    expect(remaining.registerDevice).not.toHaveBeenCalled();
+
+    // Switching them back on registers both again.
+    const all = fleet("env-a", "env-b", "env-c");
+    setAgentAwarenessEnvironmentTransport(all);
+    await vi.waitFor(() => expect(registeredWith(all)).toEqual(["env-a", "env-c"]));
+  });
+
+  it("registers the Live Activity with every server until one that drives the card took it", async () => {
+    environmentConfigsMock.configs.set("env-sum", {
+      environment: { capabilities: { appIconBadge: "sum" } },
+    });
+    environmentConfigsMock.configs.set("env-none", {
+      environment: { capabilities: { appIconBadge: "none" } },
+    });
+    let restarted = false;
+    const environment = fleet("env-sum", "env-none");
+    vi.mocked(environment.registerLiveActivity).mockImplementation((environmentId) =>
+      environmentId === "env-sum" && !restarted
+        ? Promise.reject(new Error("env-sum is restarting."))
+        : pushCapableServer(),
+    );
+    activityMocks.getInstances.mockReturnValue([
+      {
+        getId: () => "activity-1",
+        getPushToken: vi.fn(() => Promise.resolve("activity-token")),
+        addPushTokenListener: vi.fn(),
+      },
+    ] as never);
+    const takenBy = () =>
+      vi.mocked(environment.registerLiveActivity).mock.calls.map(([id, input]) => {
+        expect(input).toEqual({ deviceId: "device-1", activityPushToken: "activity-token" });
+        return id;
+      });
+    vi.useFakeTimers();
+    try {
+      setAgentAwarenessEnvironmentTransport(environment);
+      await vi.waitFor(() => expect(takenBy()).toEqual(["env-sum", "env-none"]));
+
+      // env-none never drives the card, whatever it answers, so the phone asks again.
+      restarted = true;
+      await vi.advanceTimersByTimeAsync(15_000);
+      await vi.waitFor(() => expect(takenBy()).toHaveLength(4));
+      expect(takenBy().slice(2)).toEqual(["env-sum", "env-none"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("asks again for a card started for a sent message until a server that drives it took it", async () => {
+    environmentConfigsMock.configs.set("env-sum", {
+      environment: { capabilities: { appIconBadge: "sum" } },
+    });
+    environmentConfigsMock.configs.set("env-none", {
+      environment: { capabilities: { appIconBadge: "none" } },
+    });
+    let restarted = false;
+    const environment = fleet("env-sum", "env-none");
+    vi.mocked(environment.registerLiveActivity).mockImplementation((environmentId) =>
+      environmentId === "env-sum" && !restarted
+        ? Promise.reject(new Error("env-sum is restarting."))
+        : pushCapableServer(),
+    );
+    const activity = {
+      getId: () => "activity-1",
+      getPushToken: vi.fn(() => Promise.resolve("activity-token")),
+      addPushTokenListener: vi.fn(),
+    };
+    activityMocks.start.mockReturnValueOnce(activity as never);
+    const takenBy = () => vi.mocked(environment.registerLiveActivity).mock.calls.map(([id]) => id);
+    vi.useFakeTimers();
+    try {
+      setAgentAwarenessEnvironmentTransport(environment);
+      // With no card yet, the refresh on activation registers nothing and asks for no retry.
+      await vi.runAllTimersAsync();
+
+      armAgentAwarenessLiveActivityForLocalWork({
+        environmentId: "env-sum" as EnvironmentId,
+        threadTitle: "Fix the flaky test",
+        projectTitle: "t3code",
+      });
+      await vi.waitFor(() => expect(takenBy()).toEqual(["env-sum", "env-none"]));
+
+      activityMocks.getInstances.mockReturnValue([activity] as never);
+      restarted = true;
+      await vi.advanceTimersByTimeAsync(15_000);
+      await vi.waitFor(() => expect(takenBy()).toHaveLength(4));
+      expect(takenBy().slice(2)).toEqual(["env-sum", "env-none"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("doesn't keep asking when no switched-on server drives the card", async () => {
+    environmentConfigsMock.configs.set("env-a", {
+      environment: { capabilities: { appIconBadge: "none" } },
+    });
+    environmentConfigsMock.configs.set("env-b", {
+      environment: { capabilities: { appIconBadge: "none" } },
+    });
+    const environment = fleet("env-a", "env-b");
+    activityMocks.getInstances.mockReturnValue([
+      {
+        getId: () => "activity-1",
+        getPushToken: vi.fn(() => Promise.resolve("activity-token")),
+        addPushTokenListener: vi.fn(),
+      },
+    ] as never);
+    vi.useFakeTimers();
+    try {
+      setAgentAwarenessEnvironmentTransport(environment);
+      await vi.waitFor(() => expect(environment.registerLiveActivity).toHaveBeenCalledTimes(2));
+      await vi.advanceTimersByTimeAsync(45_000);
+      expect(environment.registerLiveActivity).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("asks again for a rotated card token that no server that drives the card took", async () => {
+    environmentConfigsMock.configs.set("env-sum", {
+      environment: { capabilities: { appIconBadge: "sum" } },
+    });
+    let restarting = false;
+    const environment = fleet("env-sum");
+    vi.mocked(environment.registerLiveActivity).mockImplementation(() =>
+      restarting ? Promise.reject(new Error("env-sum is restarting.")) : pushCapableServer(),
+    );
+    let token = "activity-token";
+    let rotate!: (event: { readonly pushToken: string }) => void;
+    activityMocks.getInstances.mockReturnValue([
+      {
+        getId: () => "activity-1",
+        getPushToken: vi.fn(() => Promise.resolve(token)),
+        addPushTokenListener: vi.fn((listener: typeof rotate) => {
+          rotate = listener;
+          return { remove: vi.fn() };
+        }),
+      },
+    ] as never);
+    const tokens = () =>
+      vi
+        .mocked(environment.registerLiveActivity)
+        .mock.calls.map(([, input]) => input.activityPushToken);
+    vi.useFakeTimers();
+    try {
+      setAgentAwarenessEnvironmentTransport(environment);
+      await vi.waitFor(() => expect(tokens()).toEqual(["activity-token"]));
+      await vi.waitFor(() => expect(rotate).toBeDefined());
+
+      // iOS rotates the token while env-sum restarts.
+      restarting = true;
+      token = "rotated-token";
+      rotate({ pushToken: token });
+      await vi.waitFor(() => expect(tokens()).toEqual(["activity-token", "rotated-token"]));
+
+      restarting = false;
+      await vi.advanceTimersByTimeAsync(15_000);
+      await vi.waitFor(() => expect(tokens()).toHaveLength(3));
+      expect(tokens()[2]).toBe("rotated-token");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("registers again with an environment that forgot this device", async () => {
@@ -337,7 +598,9 @@ describe("accountless agent awareness registration", () => {
     setAgentAwarenessEnvironmentTransport(environment);
     await vi.waitFor(() => expect(registrationRecord.value).not.toBeNull());
 
-    await unregisterAgentAwarenessDeviceFromEnvironment(() => Promise.resolve());
+    await unregisterAgentAwarenessDeviceFromEnvironment("env-1" as EnvironmentId, () =>
+      Promise.resolve(),
+    );
     setAgentAwarenessEnvironmentTransport(null);
     setAgentAwarenessEnvironmentTransport(environment);
 
@@ -361,12 +624,15 @@ describe("accountless agent awareness registration", () => {
     setAgentAwarenessEnvironmentTransport(environment);
     await vi.waitFor(() => expect(loadAgentAwarenessRegistrationRecord).toHaveBeenCalled());
 
-    await unregisterAgentAwarenessDeviceFromEnvironment(() => Promise.resolve());
+    await unregisterAgentAwarenessDeviceFromEnvironment("env-1" as EnvironmentId, () =>
+      Promise.resolve(),
+    );
     rotateToken({ type: "ios", data: "rotated-token" });
     finishRecordLoad();
 
     await vi.waitFor(() =>
       expect(environment.registerDevice).toHaveBeenCalledWith(
+        "env-1",
         expect.objectContaining({ pushToken: "rotated-token" }),
       ),
     );
@@ -390,11 +656,7 @@ describe("accountless agent awareness registration", () => {
   it("reports missing server APNs credentials as a failed registration", async () => {
     const environment = transport({
       registerDevice: vi.fn(() =>
-        Promise.resolve({
-          accepted: true as const,
-          deliveryConfigured: false,
-          environmentId: "env-1" as EnvironmentId,
-        }),
+        Promise.resolve({ accepted: true as const, deliveryConfigured: false }),
       ),
     });
     setAgentAwarenessEnvironmentTransport(environment);
@@ -409,11 +671,12 @@ describe("accountless agent awareness registration", () => {
       type: "android",
       data: "fcm-token",
     });
-    const environment = transport({ identity: "android-environment" });
+    const environment = transport({ environmentIds: environmentIds("android-environment") });
     setAgentAwarenessEnvironmentTransport(environment);
 
     await vi.waitFor(() => expect(environment.registerDevice).toHaveBeenCalledTimes(1));
     expect(environment.registerDevice).toHaveBeenCalledWith(
+      "android-environment",
       expect.objectContaining({
         platform: "android",
         androidApiLevel: 36,
@@ -432,11 +695,7 @@ describe("accountless agent awareness registration", () => {
   it.effect("surfaces missing APNs credentials as an actionable error", () => {
     const environment = transport({
       registerDevice: vi.fn(() =>
-        Promise.resolve({
-          accepted: true as const,
-          deliveryConfigured: false,
-          environmentId: "env-1" as EnvironmentId,
-        }),
+        Promise.resolve({ accepted: true as const, deliveryConfigured: false }),
       ),
     });
     setAgentAwarenessEnvironmentTransport(environment);
@@ -466,11 +725,10 @@ describe("accountless agent awareness registration", () => {
 
     return Effect.gen(function* () {
       expect(yield* registerLiveActivityPushToken({ activity })).toBe(true);
-      // No server told it owns the device yet.
-      expect(environment.registerLiveActivity).toHaveBeenCalledWith(
-        { deviceId: "device-1", activityPushToken: "activity-token" },
-        null,
-      );
+      expect(environment.registerLiveActivity).toHaveBeenCalledWith("env-1", {
+        deviceId: "device-1",
+        activityPushToken: "activity-token",
+      });
     }).pipe(Effect.provide(layerPersistenceTest));
   });
 
@@ -494,7 +752,7 @@ describe("accountless agent awareness registration", () => {
         vi.waitFor(() => expect(environment.registerLiveActivity).toHaveBeenCalledTimes(2)),
       );
       expect(
-        vi.mocked(environment.registerLiveActivity).mock.calls.map(([input]) => input),
+        vi.mocked(environment.registerLiveActivity).mock.calls.map(([, input]) => input),
       ).toEqual([
         { deviceId: "device-1", activityPushToken: "activity-token" },
         { deviceId: "device-1", activityPushToken: "rotated-activity-token" },
@@ -595,11 +853,7 @@ describe("accountless agent awareness registration", () => {
           getSnapshot,
           registerDevice: vi.fn(() => {
             markRegistered();
-            return Promise.resolve({
-              accepted: true as const,
-              deliveryConfigured: true,
-              environmentId: "env-1" as EnvironmentId,
-            });
+            return pushCapableServer();
           }),
         }),
       );
@@ -622,6 +876,24 @@ describe("accountless agent awareness registration", () => {
           [{ kind: "snapshot", aggregate }],
           [{ kind: "snapshot", aggregate: null }],
         ]);
+      }).pipe(Effect.provide(layerPersistenceTest)),
+    );
+
+    it.effect("reads the snapshot from a server known to set the count first", () =>
+      Effect.gen(function* () {
+        environmentConfigsMock.configs.set("env-a", {
+          environment: { capabilities: { appIconBadge: "none" } },
+        });
+        environmentConfigsMock.configs.set("env-b", {
+          environment: { capabilities: { appIconBadge: "sum" } },
+        });
+        // A server whose config has not loaded may be set to none.
+        const environment = fleet("env-unloaded", "env-a", "env-b");
+        setAgentAwarenessEnvironmentTransport(environment);
+
+        yield* refreshActiveLiveActivityRemoteRegistration();
+        const readFrom = vi.mocked(environment.getSnapshot).mock.calls.map(([id]) => id);
+        expect(new Set(readFrom)).toEqual(new Set(["env-b"]));
       }).pipe(Effect.provide(layerPersistenceTest)),
     );
 
@@ -687,19 +959,24 @@ describe("removing a paired environment", () => {
   it("asks that environment to forget this device", async () => {
     const unregister = vi.fn(() => Promise.resolve());
 
-    await unregisterAgentAwarenessDeviceFromEnvironment(unregister);
+    await unregisterAgentAwarenessDeviceFromEnvironment("env-1" as EnvironmentId, unregister);
 
     expect(unregister).toHaveBeenCalledWith("device-1");
   });
 
   it("does not block removal when the environment rejects or never answers", async () => {
     await expect(
-      unregisterAgentAwarenessDeviceFromEnvironment(() => Promise.reject(new Error("offline"))),
+      unregisterAgentAwarenessDeviceFromEnvironment("env-1" as EnvironmentId, () =>
+        Promise.reject(new Error("offline")),
+      ),
     ).resolves.toBeUndefined();
 
     vi.useFakeTimers();
     try {
-      const removal = unregisterAgentAwarenessDeviceFromEnvironment(() => new Promise(() => {}));
+      const removal = unregisterAgentAwarenessDeviceFromEnvironment(
+        "env-1" as EnvironmentId,
+        () => new Promise(() => {}),
+      );
       await vi.advanceTimersByTimeAsync(5_000);
       await expect(removal).resolves.toBeUndefined();
     } finally {

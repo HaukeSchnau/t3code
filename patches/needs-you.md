@@ -237,7 +237,9 @@ prose asks waited over two hours or never got a reply.
   without the raise. Needs that were open before the first start do not remind.
 - At 19:00 server time, if anything needs the user, one subject (`digest:<local date>`) says how
   many threads need them and names the one waiting longest. A server that was down more than 30
-  minutes past 19:00 skips that day's. The hour is a constant.
+  minutes past 19:00 skips that day's. The hour is a constant. On the phone each server's digest
+  replaces only that server's earlier one (the collapse key names the environment), so one host's
+  digest never takes the place of another's.
 - Web and desktop present the same subjects. Each environment streams the subjects it published or
   resolved in the last ten minutes (`needsYou.subscribe`); a failed read of them is retried,
   never sent as none. A browser presents each subject at most
@@ -284,16 +286,71 @@ prose asks waited over two hours or never got a reply.
   it) keep the previous rule.
 - The count of threads in Needs you is state, not unread notifications. Web shows it in the tab
   title ("(2) T3 Code") and the favicon badge, desktop on the dock or taskbar icon (focusing the
-  window no longer clears it). The phone's count is the server's own threads, with its subagents'
-  and side chats' requests on their parents, and is the one number on the app icon (APNs `badge`
-  on every alert, badge-only pushes coalesced for three seconds with `apns-expiration: 0` so they
-  never replace a stored alert, retried per token when a token is new or the last push failed),
-  the widget and the Live Activity (`attentionCount`, also when no row is left). While open, the
-  app shows the count of the server that took its device registration, which sends its pushes,
-  leaves the icon alone while it does not know that server yet, and clears the icon once no server
-  is paired. The watch's list waits by the same rule: a parent waiting on a subagent's approval, a
-  guest's message, snoozed threads left out. A thread's detail on the watch does too, so a parent
-  waiting on a child's request offers no reply that would only reach the parent.
+  window no longer clears it). A server's count is its own threads, with its subagents' and side
+  chats' requests on their parents. The phone registers the same way with every switched-on
+  paired server, and each push-capable one alerts for its own threads. Whether a server's pushes
+  set the app icon count and drive the Live Activity is that server's own setting, never the
+  phone's choice: `T3CODE_APP_ICON_BADGE` (project parameter `appIconBadge`) is `sum` on the one
+  server that stays on, `none` on the others, and unset counts the server's own threads. The fleet
+  runs srv-2 as `sum` (deploy/alchemy.run.ts) and every other host as `none` (fleet's T3 module),
+  because tower sleeps when idle and the count must not depend on it. A `sum` server counts the
+  threads that need the user on every linked environment with its own, each thread once. Every 30
+  seconds it reads each one's own thread ids (`PEER_LINK_NEEDS_YOU_ROUTE`) over its link. It keeps
+  what one that does not answer last said, also across its own restarts, where it counts that
+  before the first read. It drops one whose link expired or was revoked, or that is no longer
+  linked. A thread keeps its id when it moves, and the host it left stops listing it, so it counts
+  once. Accepted edge: a host that falls asleep within one 30-second read of a thread leaving keeps
+  that id in its last answer, so after the user answers the thread where it went, the count stays
+  one too high until that host wakes. Each read, the descriptor check before it included, closes its connection,
+  because tower stays awake while a connection to its port 443 is open. When a linked server
+  switches to `none`, the `sum` server sends its count again, so a number the other server set
+  before does not stay on the icon. That resend waits for a badge or Live Activity push under way,
+  which would otherwise write back the count it started with. That count is the one number on the app icon (APNs `badge` on
+  that server's alerts, badge-only pushes coalesced for three seconds with `apns-expiration: 0` so
+  they never replace a stored alert, retried per token when a token is new or the last push
+  failed), the widget and the Live Activity (`attentionCount`, also when no row is left). A `none`
+  server's alerts leave `badge` out, it sends no badge-only pushes, and it takes the Live Activity
+  token without keeping it and answers that it does not deliver it, so the phone asks again until
+  a server that drives the card took it. It drops a token it kept before it was set to `none` when
+  it starts, and checks its setting before every Live Activity push. The count on the icon trails a change on
+  another server by up to the 30-second read, since that server's alert carries no count. While
+  open, the app sets the icon itself from its own lists: the threads that need the user across its
+  paired environments, each once, leaving out a row whose thread moved to another host, with the
+  same edge when its list of a host is from before the move. It waits
+  until one environment's server answered, so a list that has not loaded never shows as 0, and
+  clears the icon once no server is paired. Each time the app comes to the foreground it writes its
+  count again, because a push may have changed the icon while it was in the background, also when
+  a write was still under way as it came back. The watch's list waits by the same rule: a parent
+  waiting on a subagent's approval, a guest's message, snoozed threads left out. A thread's detail
+  on the watch does too, so a parent waiting on a child's request offers no reply that would only
+  reach the parent.
+- The phone keeps no state about which server sets the count. It records which registration each
+  server took, so it skips one that took the same registration and asks again one that has no
+  APNs key yet. A server that was asleep gets the registration when it connects, also while
+  another server's registration is under way. Registrations run one at a time, a preference
+  changed in Settings too, and every later one sends that preference, also before Settings saved
+  it. Switching an environment off or removing it asks only that server to forget the phone. The
+  Live Activity token goes to every server too; a `none` server's answer never counts as taken,
+  any other's does, and the phone asks every 15 seconds until one took it, for a card started for
+  a sent message as for one primed from a snapshot. The widget and a Live Activity the app starts read their snapshot from a
+  server whose config says it sets the count first, then one whose config has not loaded, so
+  their count is the icon's. A server from before this change sets its own
+  count on every push until it updates; every fleet host updates from the same release.
+- A thread that moved to another host (`move.state: "moved"`) alerts, reminds and counts nothing on
+  the host it left; its asks stay in its payload there. The host it arrived at takes its needs from
+  before the arrival as raised at the arrival, so one older than that host's first start or the
+  alert window still goes out. It goes out without a sound, in the place of the alert the other
+  host sent (the same collapse id). Later needs alert as usual. A thread that comes back to a host
+  it was on before brings needs that host recorded then: each goes out once more for that arrival,
+  the same way. The subject keeps its id and moves its time to the arrival, which is how the ledger
+  knows that arrival was sent. A quiet delivery is recorded with `attempted_at` already set, where
+  an ordinary one has none, so it stays quiet if the thread starts another move before it goes
+  out. A retry after a failed attempt is quiet while the thread still shows that arrival. A return
+  sets `attempted_at` again, and an attempt opens and settles its delivery only while
+  `attempted_at` is what it was when the attempt was picked, so an APNs answer or a pick from
+  before the return settles nothing. Both use existing columns because `redesign` takes no
+  migrations: its migration ids follow `main`'s, and an id only `redesign` has stops a server at
+  startup after the next refresh from `main`.
 - A thread with open asks reads as waiting for input in agent awareness, so the Live Activity, the
   widget and the watch list it, whatever its run does. These rows only display; they never alert.
 
@@ -424,14 +481,32 @@ Upstream-owned hooks:
   `state/threadInbox.ts` `threadsNeedingYou`, `inboxReturnTime` (by `returnedAt` when the server
   sends it; otherwise `isQuietRun` and the return tracker skipping quiet runs).
 - Mobile: `AgentActivity.tsx`, `AgentActivityWidget.tsx` and `agentActivityWidgetTimeline.ts` read
-  `attentionCount`; `App.tsx` installs the app icon badge, which shows the count of the server
-  that took the device registration and clears it once no server is paired. That owner is kept in
-  the stored registration record (`persistence/mobile-storage.ts`), so a relaunch that skips
-  registering still knows it, and the snapshot and the Live Activity registration go to it. A
-  cold launch reads the owner from that record before registering restores it, and a record from
-  before owners were kept registers again to learn its owner
-  (`readAppIconCount` in `remoteRegistration.ts`, `ownerEnvironmentIds` in
-  `registrationEnvironmentSelection.ts`, `AccountlessAgentAwarenessProvider.tsx`).
+  `attentionCount`; `App.tsx` installs the app icon badge (`appIconBadge.ts`), which counts the
+  navigation lists' threads with `threadsNeedingYou`, each id once, without rows that moved
+  away, and writes again on foreground. `registerDeviceWithEnvironments` in `remoteRegistration.ts` registers with every
+  switched-on environment through the per-environment transport of
+  `AccountlessAgentAwarenessProvider.tsx`, which retries once an environment connects; a retry
+  during a registration runs once more after it. Every pass takes one lock
+  (`registrationPassLock`), and `registrationPreferencesOverride` keeps what Settings changed,
+  because Settings saves it only after the registration succeeded. The stored registration record
+  (`persistence/mobile-storage.ts`) keeps which registration each server took. Record changes take
+  one lock, so forgetting several servers at once drops each entry. A record from when the phone
+  registered with one server reads as none, so the phone registers with every server again.
+  Server: `appIconBadgeSetting.ts` reads `T3CODE_APP_ICON_BADGE`; `LocalAgentAwareness.ts` takes
+  each side's thread ids and counts their union under `sum`, leaves `badge` out of a `none`
+  server's alerts and badge-only pushes, and ignores, drops and never pushes to its Live Activity
+  tokens; `LinkedNeedsYou.ts` serves the own thread ids to a link's session (`admitLinkSession`,
+  split out of `peer/linkThreadHttp.ts`), reads the linked environments' with `PeerLinks.resolve`'s
+  `keepAlive: false` and redirects left unfollowed, records the link renewal a read brings, and
+  asks for the count again (`resendCount`, under the publication lock) when a linked server
+  switches to `none`;
+  `ServerEnvironment.ts` reports the setting. Contracts: `AppIconBadge` and the `appIconBadge`
+  capability in `environment.ts`, `PEER_LINK_NEEDS_YOU_ROUTE` in `peerLink.ts`. `project.nix`
+  declares `appIconBadge`, `flake.nix` exports it to the release, and `deploy/alchemy.run.ts` sets
+  srv-2 to `sum`. Moves: `isOpen` and `arrivedWith` in `needsYouRules.ts`, the arrival time, the
+  quiet arrival and the second arrival (`rearrive` in `NeedsYouLedger.record`) in
+  `NeedsYouNotifications.ts`; `NeedsYouLedger.ts` marks a quiet delivery by its `attempted_at` and
+  scopes `openDelivery` and `settle` to the `attempted_at` an attempt was picked with.
 - Text generation: `generateTurnEndAsk` on `ProviderTextGeneration`
   (`packages/provider-core/src/server/textGeneration.ts`), its prompt in `textGenerationPrompts.ts`,
   its operation in `textGenerationOperations.ts`, the sanitizer in `textGenerationUtils.ts`, the
@@ -618,16 +693,30 @@ dismiss paths.
   that can present them, or shown as a toast in a focused one), `LocalAgentAwareness.test.ts`
   (rows never alert, a push token that changed while a Live Activity registered, a refused end sent
   again, one alert per device and what became of it, an alert decided only once it
-  holds the lock, coalesced and retried badges, the count without rows),
+  holds the lock, coalesced and retried badges, the count without rows, a `none` server sending no
+  count, an unconfigured server sending its own, a `sum` server counting each thread once, the
+  count sent again, also while a Live Activity update was under way, a `none` server dropping and
+  ignoring Live Activity tokens),
+  `LinkedNeedsYou.test.ts` (each thread once while a server that holds a moved thread sleeps, the
+  last threads counted on a restart before any read, a renewal recorded and an ended link dropped,
+  no keep-alive and no redirects, the count sent again when a server switches to `none`),
+  `PeerLinks.test.ts` (a descriptor check that closes its connection),
+  `NeedsYouNotifications.test.ts` (a moved thread quiet and uncounted where it left, its earlier
+  ask silent where it arrived, also on a host that started after the ask, once it starts another
+  move and on a retry after APNs failed, and again once when it moves back, still silent once it
+  starts another move, an APNs answer or a pick from before a return settling nothing, the
+  digest's collapse key per environment),
   `ApnsProvider.test.ts` (payloads, headers, collapse ids, the deadline closing a stalled
   request), `ThreadControl.test.ts` (the watch's waits, also in a parent's detail), shared `agentAwareness.test.ts` (asks
   wait, quiet completions vanish), `ProjectionStore.test.ts` (who started the latest run through
   chains of continuations, also seventeen restarts long, there and in `readRunEnd`, `returnedAt` and `lastSnoozeWakeAt`, in both shell paths),
   client-runtime `threadInbox.test.ts` (inbox time by `returnedAt` and for quiet runs, the count),
-  desktop `notificationBadge.test.ts`, mobile `registrationEnvironmentSelection.test.ts` and
-  `remoteRegistration.test.ts` (the owner of the device registration, kept across a relaunch and
-  read on a cold launch, learned again for a record from before owners, and no icon count while it
-  is not known).
+  desktop `notificationBadge.test.ts`, mobile `registrationEnvironmentSelection.test.ts`,
+  `remoteRegistration.test.ts` (every server registered the same way, one without APNs asked again, a server that connects during another's
+  registration, forgetting two servers at once, the Live Activity token to every server, the
+  snapshot from a server that sets the count) and `appIconBadge.test.ts` (each thread once across
+  environments, nothing until a server answered, 0 once none is paired, the count written again
+  on foreground, also when a write was under way).
 - Real clients (web and the iOS app): the Needs you section, No reply needed from the row, menu,
   swipe and ask line, a reply ending an ask, and the ask line, captured on a dev server with real
   turn-end asks from Claude Haiku and a question from Claude's question tool. Page asks arrive with
@@ -655,9 +744,28 @@ dismiss paths.
   by its parent alone, since the shell carries only the request's kind. A second delegated
   approval under the same parent within two days stays quiet on such a server. Declined in review
   (CodeRabbit 5535): carrying the child request's id into the shell for a rollout-only path.
+- The Live Activity's and the widget's rows show the `sum` server's own threads; only their count
+  covers every server. So a card the app started for work on another host shows srv-2's rows, and
+  srv-2 ends it when it has none: at once if it counts a thread when the phone registers the card,
+  else with its next update, as the one server that drove the card did before. Rows from every
+  server need the `sum` server to read the linked servers' agent activity too.
+- While open, the app counts the threads of the environments it pairs; the `sum` server counts the
+  environments it links to. The two match when every host is both paired and linked, as in the
+  fleet.
+- A host that falls asleep within one 30-second read of a thread leaving it keeps that thread in
+  the `sum` server's last read and in the app's cached list, so an answered moved ask counts one
+  too many until the host wakes. Accepted in review (S33): its fix, retiring a moved thread by its
+  latest arrival, dropped live needs when a host slept or clocks drifted (S37, S38).
+- An arrived need's alert whose first APNs attempt failed goes out with a sound on its retry if its
+  thread started another move meanwhile, since the failed attempt replaced the `attempted_at` that
+  marked it quiet. Accepted in review (S39): `quiet` and a delivery generation as their own columns
+  need a migration, which only `main` can add; the backport to `main` can add them.
+- The icon trails another server's change by up to 30 seconds, and that server's alert carries no
+  count. Servers telling the `sum` server when their count changes would remove the lag, but each
+  would need to know which server sums, and tower would hold a connection open.
 - The server's `lastBadge` is the last count APNs accepted, not the one the phone shows: APNs can
-  reorder pushes or drop an expired badge-only push. The app sets its own count from the server
-  whenever it is open, which corrects it. Declined in review (CodeRabbit 5520).
+  reorder pushes or drop an expired badge-only push. The app sets its own count whenever it is
+  open, which corrects it. Declined in review (CodeRabbit 5520).
 - With sound as the only channel, a tab whose audio the browser has not unlocked yet can claim an
   alert it then cannot play, and a tab that could play it skips it. Declined in review (CodeRabbit
   5499): choosing the channel would need audio readiness and a retry once audio unlocks.

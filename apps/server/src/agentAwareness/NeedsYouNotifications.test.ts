@@ -214,7 +214,8 @@ const makeServer = (
     const log: Array<string> = [];
     const services = Layer.mergeAll(
       Layer.mock(LocalAgentAwareness.LocalAgentAwareness)({
-        setNeedsYouCount: (count) => Effect.sync(() => void log.push(`count ${count}`)),
+        setNeedsYouThreads: (threadIds) =>
+          Effect.sync(() => void log.push(`count ${threadIds.length}`)),
         alertTargets: () => Effect.succeed(tokens),
         deliverAlert: <E>({ token, prepare }: LocalAgentAwareness.AlertDelivery<E>) =>
           prepare.pipe(
@@ -1292,9 +1293,15 @@ describe("NeedsYouNotifications", () => {
         const w = yield* makeWorld;
         yield* emit(w, world.thread("old"));
         yield* emit(w, world.thread("new"));
+        const collapseKeys: Array<string> = [];
         const pushes = yield* Effect.scoped(
           Effect.gen(function* () {
-            const server = yield* makeServer(w);
+            const server = yield* makeServer(w, {
+              deliver: (_token, push) => {
+                collapseKeys.push(push.collapseKey);
+                return "accepted";
+              },
+            });
             yield* server.emit(yield* world.request("old", "q1"));
             yield* TestClock.adjust("1 minute");
             yield* server.emit(yield* world.request("new", "q2"));
@@ -1304,6 +1311,8 @@ describe("NeedsYouNotifications", () => {
           }),
         );
         assert.deepEqual(pushes.slice(2), ["2 threads need you: Waiting longest: Thread old"]);
+        // Another server's digest has its own place on the phone.
+        assert.equal(collapseKeys.at(-1), `digest:${environmentId}`);
       }),
     ),
   );
@@ -1342,6 +1351,355 @@ describe("NeedsYouNotifications", () => {
               "Thread a: Input: T3 Code",
               "Thread b: Input: T3 Code",
             ]);
+          }),
+        );
+      }),
+    ),
+  );
+
+  const moveOf = (state: "moving" | "moved" | "arrived", moveId = "move-1", at = local(17, 2)) => ({
+    state,
+    moveId,
+    environmentId: EnvironmentId.make(state === "arrived" ? "srv-2" : "tower"),
+    label: state === "arrived" ? "srv-2" : "tower",
+    at: iso(at),
+  });
+  const moveUpdated = (w: World, move: ReturnType<typeof moveOf>) => ({
+    type: "thread.move-updated" as const,
+    threadId: ThreadId.make("t"),
+    payload: { ...w.projections.get(ThreadId.make("t"))!.thread, move },
+  });
+
+  it.effect("the host a thread moves away from stops alerting and counting its asks", () =>
+    withDatabase(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(local(17));
+        const w = yield* makeWorld;
+        yield* emit(w, world.thread("t"));
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const server = yield* makeServer(w);
+            yield* server.emit(yield* asks(w, "t", [{ run: "r" }]));
+            yield* TestClock.setTime(local(17, 2));
+            const current = w.projections.get(ThreadId.make("t"))!.thread;
+            yield* server.emit({
+              type: "thread.move-updated",
+              threadId: ThreadId.make("t"),
+              payload: { ...current, move: moveOf("moved") },
+            });
+            // Past the hour: the host it moved to reminds, this one does not.
+            yield* server.minutes(70);
+            assert.deepEqual(server.pushes, ["Thread t: Pick r?"]);
+            assert.equal(server.log.at(-1), "count 0");
+          }),
+        );
+      }),
+    ),
+  );
+
+  it.effect("a thread that moves back alerts its ask again, quietly and in the same place", () =>
+    withDatabase(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(local(17));
+        const w = yield* makeWorld;
+        yield* emit(w, world.thread("t"));
+        const collapseKeys: Array<string> = [];
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const server = yield* makeServer(w, {
+              deliver: (_token, push) => {
+                collapseKeys.push(push.collapseKey);
+                return "accepted";
+              },
+            });
+            yield* server.emit(yield* asks(w, "t", [{ run: "r" }]));
+            yield* TestClock.setTime(local(17, 2));
+            yield* server.emit(moveUpdated(w, moveOf("moved")));
+            yield* TestClock.setTime(local(17, 10));
+            yield* server.emit(moveUpdated(w, moveOf("arrived", "move-2", local(17, 10))));
+            // Later changes on the same arrival alert nothing more.
+            yield* TestClock.setTime(local(17, 11));
+            yield* server.emit(moveUpdated(w, moveOf("arrived", "move-2", local(17, 10))));
+            assert.deepEqual(server.pushes, ["Thread t: Pick r?", "Thread t: Pick r? (silent)"]);
+            assert.equal(new Set(collapseKeys).size, 1);
+          }),
+        );
+      }),
+    ),
+  );
+
+  it.effect("a thread back here alerts quietly also once it starts to leave again", () =>
+    withDatabase(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(local(17));
+        const w = yield* makeWorld;
+        yield* emit(w, world.thread("t"));
+        yield* emit(w, world.thread("b"));
+        const sending = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const server = yield* makeServer(w, {
+              deliver: (_token, push) =>
+                push.title === "Thread b"
+                  ? Deferred.succeed(sending, undefined).pipe(
+                      Effect.andThen(Deferred.await(release)),
+                      Effect.as("accepted" as const),
+                    )
+                  : "accepted",
+            });
+            yield* server.emit(yield* asks(w, "t", [{ run: "r" }]));
+            yield* TestClock.setTime(local(17, 2));
+            yield* server.emit(moveUpdated(w, moveOf("moved")));
+            // Another alert holds the way out while t comes back and starts its next move.
+            yield* TestClock.setTime(local(17, 10));
+            yield* emit(w, yield* world.request("b", "q"));
+            yield* Deferred.await(sending);
+            yield* emit(w, moveUpdated(w, moveOf("arrived", "move-2", local(17, 10))));
+            yield* server.recorded;
+            yield* emit(w, moveUpdated(w, moveOf("moving", "move-3", local(17, 11))));
+            yield* server.recorded;
+            yield* Deferred.succeed(release, undefined);
+            yield* server.settle;
+            assert.deepEqual(server.pushes, [
+              "Thread t: Pick r?",
+              "Thread b: Input: T3 Code",
+              "Thread t: Pick r? (silent)",
+            ]);
+          }),
+        );
+      }),
+    ),
+  );
+
+  it.effect(
+    "an APNs answer from before its thread left and came back leaves the return's alert",
+    () =>
+      withDatabase(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(local(17));
+          const w = yield* makeWorld;
+          yield* emit(w, world.thread("t"));
+          const sending = yield* Deferred.make<void>();
+          const release = yield* Deferred.make<void>();
+          let held = false;
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const server = yield* makeServer(w, {
+                deliver: () => {
+                  if (held) return "accepted";
+                  held = true;
+                  return Deferred.succeed(sending, undefined).pipe(
+                    Effect.andThen(Deferred.await(release)),
+                    Effect.as("accepted" as const),
+                  );
+                },
+              });
+              yield* emit(w, yield* asks(w, "t", [{ run: "r" }]));
+              yield* Deferred.await(sending);
+              // APNs has not answered the first alert when the thread leaves and comes back.
+              yield* TestClock.setTime(local(17, 2));
+              yield* emit(w, moveUpdated(w, moveOf("moved")));
+              yield* server.recorded;
+              yield* TestClock.setTime(local(17, 10));
+              yield* emit(w, moveUpdated(w, moveOf("arrived", "move-2", local(17, 10))));
+              yield* server.recorded;
+              yield* Deferred.succeed(release, undefined);
+              yield* server.settle;
+              assert.deepEqual(server.pushes, ["Thread t: Pick r?", "Thread t: Pick r? (silent)"]);
+            }),
+          );
+        }),
+      ),
+  );
+
+  it.effect("a delivery picked before its thread left and came back goes out once", () =>
+    withDatabase(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(local(17));
+        const w = yield* makeWorld;
+        yield* emit(w, world.thread("t"));
+        const picked = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        let held = false;
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const server = yield* makeServer(w, {
+              ledger: (ledger) => ({
+                ...ledger,
+                // The first alert waits for the publication lock, as behind a badge push.
+                openDelivery: (key) => {
+                  if (held) return ledger.openDelivery(key);
+                  held = true;
+                  return Deferred.succeed(picked, undefined).pipe(
+                    Effect.andThen(Deferred.await(release)),
+                    Effect.andThen(ledger.openDelivery(key)),
+                  );
+                },
+              }),
+            });
+            yield* emit(w, yield* asks(w, "t", [{ run: "r" }]));
+            yield* Deferred.await(picked);
+            yield* TestClock.setTime(local(17, 2));
+            yield* emit(w, moveUpdated(w, moveOf("moved")));
+            yield* server.recorded;
+            yield* TestClock.setTime(local(17, 10));
+            yield* emit(w, moveUpdated(w, moveOf("arrived", "move-2", local(17, 10))));
+            yield* server.recorded;
+            yield* Deferred.succeed(release, undefined);
+            yield* server.settle;
+            assert.deepEqual(server.pushes, ["Thread t: Pick r? (silent)"]);
+          }),
+        );
+      }),
+    ),
+  );
+
+  it.effect("the host a thread arrives at alerts its earlier asks without a second sound", () =>
+    withDatabase(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(local(16, 59));
+        const w = yield* makeWorld;
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const server = yield* makeServer(w);
+            yield* TestClock.setTime(local(17, 3));
+            yield* server.emit(
+              world.thread("t", {
+                move: moveOf("arrived"),
+                asks: [
+                  {
+                    id: ThreadAskId.make("turn_end:r"),
+                    source: { type: "turn_end", runId: RunId.make("r") },
+                    text: "Pick r?",
+                    raisedAt: iso(local(17)),
+                    status: "open",
+                  },
+                ],
+              }),
+            );
+            yield* TestClock.setTime(local(17, 5));
+            yield* server.emit(yield* asks(w, "t", [{ run: "r2" }]));
+            assert.deepEqual(server.pushes, ["Thread t: Pick r? (silent)", "Thread t: Pick r2?"]);
+          }),
+        );
+      }),
+    ),
+  );
+
+  it.effect("a thread that arrives here alerts quietly also once it starts to leave again", () =>
+    withDatabase(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(local(17));
+        const w = yield* makeWorld;
+        yield* emit(w, world.thread("b"));
+        const sending = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const server = yield* makeServer(w, {
+              deliver: (_token, push) =>
+                push.title === "Thread b"
+                  ? Deferred.succeed(sending, undefined).pipe(
+                      Effect.andThen(Deferred.await(release)),
+                      Effect.as("accepted" as const),
+                    )
+                  : "accepted",
+            });
+            // Another alert holds the way out while t arrives and starts its next move.
+            yield* TestClock.setTime(local(17, 3));
+            yield* emit(w, yield* world.request("b", "q"));
+            yield* Deferred.await(sending);
+            yield* emit(
+              w,
+              world.thread("t", {
+                move: moveOf("arrived"),
+                asks: [
+                  {
+                    id: ThreadAskId.make("turn_end:r"),
+                    source: { type: "turn_end", runId: RunId.make("r") },
+                    text: "Pick r?",
+                    raisedAt: iso(local(17)),
+                    status: "open",
+                  },
+                ],
+              }),
+            );
+            yield* server.recorded;
+            yield* emit(w, moveUpdated(w, moveOf("moving", "move-2", local(17, 4))));
+            yield* server.recorded;
+            yield* Deferred.succeed(release, undefined);
+            yield* server.settle;
+            assert.deepEqual(server.pushes, [
+              "Thread b: Input: T3 Code",
+              "Thread t: Pick r? (silent)",
+            ]);
+          }),
+        );
+      }),
+    ),
+  );
+
+  it.effect("an ask its thread brought along stays quiet when APNs failed the first try", () =>
+    withDatabase(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(local(16, 59));
+        const w = yield* makeWorld;
+        let tries = 0;
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const server = yield* makeServer(w, {
+              deliver: () => (tries++ === 0 ? "failed" : "accepted"),
+            });
+            yield* TestClock.setTime(local(17, 3));
+            yield* server.emit(
+              world.thread("t", {
+                move: moveOf("arrived"),
+                asks: [
+                  {
+                    id: ThreadAskId.make("turn_end:r"),
+                    source: { type: "turn_end", runId: RunId.make("r") },
+                    text: "Pick r?",
+                    raisedAt: iso(local(17)),
+                    status: "open",
+                  },
+                ],
+              }),
+            );
+            yield* server.minutes(2);
+            assert.equal(tries, 2);
+            assert.deepEqual(server.pushes, ["Thread t: Pick r? (silent)"]);
+          }),
+        );
+      }),
+    ),
+  );
+
+  it.effect("a host that started after an ask alerts it quietly once its thread arrives", () =>
+    withDatabase(
+      Effect.gen(function* () {
+        // The ask is older than this host's first start and than the alert window.
+        yield* TestClock.setTime(local(17, 1));
+        const w = yield* makeWorld;
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const server = yield* makeServer(w);
+            yield* TestClock.setTime(local(17, 3));
+            yield* server.emit(
+              world.thread("t", {
+                move: moveOf("arrived"),
+                asks: [
+                  {
+                    id: ThreadAskId.make("turn_end:r"),
+                    source: { type: "turn_end", runId: RunId.make("r") },
+                    text: "Pick r?",
+                    raisedAt: iso(local(15)),
+                    status: "open",
+                  },
+                ],
+              }),
+            );
+            assert.deepEqual(server.pushes, ["Thread t: Pick r? (silent)"]);
           }),
         );
       }),
