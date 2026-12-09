@@ -30,6 +30,7 @@ import { makeLinkedThreadsChangeDetector } from "../pullRequest/linkedThreads.ts
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import { forkParked } from "../serverActivation.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
+import { WorldThreadHooks } from "../world/WorldThreadHooks.ts";
 import { makeNoPullRequestRechecks } from "./noPullRequestRechecks.ts";
 import {
   threadPullRequestKeysEqual,
@@ -162,9 +163,18 @@ export const make = Effect.gen(function* () {
     project: OrchestrationProjectShell,
     refresh: boolean,
   ) {
+    if (thread.archivedAt !== null) return;
     const tracked = project.trackedFolders ?? [];
-    if (tracked.length === 0 || thread.archivedAt !== null) return;
-    const { checkpointScopes } = yield* orchestrator.getCheckpointContext(thread.id);
+    // A thread world's checkouts are its repositories, each on its jj bookmarks (patches/worlds.md).
+    const worldBranches =
+      thread.worktreePath === null
+        ? []
+        : yield* (yield* WorldThreadHooks).checkoutBranches(thread.worktreePath);
+    if (tracked.length === 0 && worldBranches.length === 0) return;
+    const { checkpointScopes } =
+      tracked.length === 0
+        ? { checkpointScopes: [] }
+        : yield* orchestrator.getCheckpointContext(thread.id);
     const cwds = new Set(
       checkpointScopes.flatMap((scope) =>
         typeof scope.repositoryPath === "string" &&
@@ -173,17 +183,27 @@ export const make = Effect.gen(function* () {
           : [],
       ),
     );
+    const trackedBranch = Effect.fn("ThreadPullRequestServiceV2.trackedBranch")(function* (
+      cwd: string,
+    ) {
+      const local = yield* git.localStatus({ cwd });
+      if (!local.isRepo || local.refName === null || local.isDefaultRef) return null;
+      // A worktree thread's repositories are on its branch. A scope recorded before the
+      // thread moved still names the shared checkout, whose branch is someone else's.
+      if (thread.worktreePath !== null && local.refName !== thread.branch) return null;
+      return local.refName;
+    });
+    // Two bookmarks on one change can name the same pull request.
+    const linked = new Set<string>();
     yield* Effect.forEach(
-      cwds,
-      (cwd) =>
+      [...[...cwds].map((cwd) => ({ cwd, branch: null })), ...worldBranches],
+      (checkout) =>
         Effect.gen(function* () {
-          const local = yield* git.localStatus({ cwd });
-          if (!local.isRepo || local.refName === null || local.isDefaultRef) return;
-          // A worktree thread's repositories are on its branch. A scope recorded before the
-          // thread moved still names the shared checkout, whose branch is someone else's.
-          if (thread.worktreePath !== null && local.refName !== thread.branch) return;
+          const cwd = checkout.cwd;
+          const branch = checkout.branch ?? (yield* trackedBranch(cwd));
+          if (branch === null) return;
           const detected = yield* git.branchPullRequest(
-            { cwd, branch: local.refName },
+            { cwd, branch },
             { refresh, confirmTerminal: false },
           );
           if (detected === null || detected.state !== "open") return;
@@ -191,10 +211,12 @@ export const make = Effect.gen(function* () {
           // A link the user removed from a stack stays as a tombstone and is not added back.
           if (
             key === undefined ||
+            linked.has(detected.url) ||
             threadPullRequestsOf(thread).some((link) => threadPullRequestKeysEqual(link, key))
           ) {
             return;
           }
+          linked.add(detected.url);
           const uuid = yield* random.uuidV4();
           yield* orchestrator.dispatch({
             type: "thread.pull-request.link",
@@ -212,7 +234,7 @@ export const make = Effect.gen(function* () {
             (cause) =>
               Effect.logWarning("repository pull request lookup failed", {
                 threadId: thread.id,
-                cwd,
+                cwd: checkout.cwd,
                 cause: Cause.pretty(cause),
               }),
           ),
