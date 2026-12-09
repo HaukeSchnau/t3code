@@ -9699,36 +9699,22 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         ),
       );
       yield* sql`DELETE FROM orchestration_v2_projection_runtime_requests WHERE runtime_request_id = 'limit-shell:pending-request'`;
-      // regression: the orchestrator defers a continuation while one for the failure is queued,
-      // so a candidate for it would re-dispatch on every sweep.
-      const queuedContinuationId = RunId.make("run:limit-shell:queued-continuation");
-      yield* store.apply({
-        id: EventId.make("event:limit-shell:queued-continuation"),
-        type: "run.created",
-        threadId,
-        runId: queuedContinuationId,
-        nodeId: NodeId.make("node:limit-shell:queued-continuation"),
-        driver,
-        providerInstanceId,
-        occurredAt: now,
-        payload: {
-          ...original,
-          id: queuedContinuationId,
-          ordinal: original.ordinal + 4,
-          rootNodeId: NodeId.make("node:limit-shell:queued-continuation"),
-          userMessageId: MessageId.make("message:limit-shell:queued-continuation"),
-          status: "queued",
-          startedAt: null,
-          completedAt: null,
-          usageLimitContinuationOfRunId: original.id,
-        },
-      });
-      assert.isUndefined(
-        (yield* store.getLimitRecoveryCandidates({ ...recoveryOptions, now: reset })).find(
-          (row) => row.id === threadId,
-        ),
-      );
-      yield* sql`DELETE FROM orchestration_v2_projection_runs WHERE run_id = ${queuedContinuationId}`;
+      // regression: the orchestrator defers a moving thread's continuation, so a candidate for it
+      // would re-dispatch on every sweep until the move ends.
+      for (const state of ["moving", "failed"] as const) {
+        yield* sql`UPDATE orchestration_v2_projection_threads
+          SET payload_json = json_set(payload_json, '$.move', json(${encodeUnknownJsonString({ state, moveId: "move-limit-shell", at: DateTime.formatIso(now) })}))
+          WHERE thread_id = ${threadId}`;
+        const candidate = (yield* store.getLimitRecoveryCandidates({
+          ...recoveryOptions,
+          now: reset,
+        })).find((row) => row.id === threadId);
+        if (state === "moving") assert.isUndefined(candidate);
+        else assert.isDefined(candidate);
+      }
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_remove(payload_json, '$.move')
+        WHERE thread_id = ${threadId}`;
       yield* sql`UPDATE orchestration_v2_projection_threads
         SET payload_json = json_set(payload_json, '$.snoozedUntil', ${DateTime.formatIso(DateTime.add(reset, { minutes: 1 }))})
         WHERE thread_id = ${threadId}`;
