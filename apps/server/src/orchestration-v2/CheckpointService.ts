@@ -33,6 +33,7 @@ import type { CheckpointStoreError } from "../checkpointing/Errors.ts";
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
+import { WorldThreadHooks } from "../world/WorldThreadHooks.ts";
 
 const CHECKPOINT_REFS_PREFIX = "refs/t3/orchestration-v2/checkpoints";
 const ROOT_CHECKPOINT_SCOPE_NAME = "root";
@@ -285,14 +286,24 @@ export class CheckpointServiceV2 extends Context.Service<
   CheckpointServiceV2Shape
 >()("t3/orchestration-v2/CheckpointService/CheckpointServiceV2") {}
 
-const scopeRef = Effect.fnUntraced(function* (scopeId: CheckpointScopeId, name: string) {
+/** Every ref a scope writes lies below this. */
+export const checkpointRefPrefixForScope = Effect.fnUntraced(function* (
+  scopeId: CheckpointScopeId,
+) {
   const crypto = yield* Digest.Digest;
   const digest = yield* crypto
     .digest(Digest.sha256, new TextEncoder().encode(scopeId))
     .pipe(Effect.orDie);
   const scopeKey = Hex.encode(digest).slice(0, 32);
-  return CheckpointRef.make(`${CHECKPOINT_REFS_PREFIX}/${Base64Url.encode(scopeKey)}/${name}`);
+  return `${CHECKPOINT_REFS_PREFIX}/${Base64Url.encode(scopeKey)}`;
 });
+
+const scopeRef = Effect.fnUntraced(function* (scopeId: CheckpointScopeId, name: string) {
+  return CheckpointRef.make(`${yield* checkpointRefPrefixForScope(scopeId)}/${name}`);
+});
+
+/** A repository scope's name, from which its id follows: one per thread and repository path. */
+export const repositoryScopeName = (repositoryPath: string) => `repository:${repositoryPath}`;
 
 export const checkpointRefForScopeOrdinal = Effect.fn("checkpointRefForScopeOrdinal")(
   (input: { readonly scopeId: CheckpointScopeId; readonly ordinalWithinScope: number }) =>
@@ -989,13 +1000,27 @@ export const layer: Layer.Layer<
             ...input,
             folders: workspace.folders,
           });
+          // A thread world's checkouts, named by their world path (patches/worlds.md). Not folders
+          // of `forThread`: a new one there would restart the provider's process.
+          const checkouts =
+            input.worktreePath === null
+              ? []
+              : yield* (yield* WorldThreadHooks).checkouts(input.worktreePath);
           return yield* Effect.forEach(
-            [...workspace.folders.filter((folder) => folder.isGitRepository), ...submodules],
+            [
+              ...workspace.folders.filter((folder) => folder.isGitRepository),
+              ...submodules,
+              ...checkouts.map((checkout) => ({
+                name: checkout.dir,
+                path: checkout.path,
+                repositoryPath: checkout.worldPath,
+              })),
+            ],
             (folder) =>
               idAllocator.allocate
                 .checkpointScope({
                   threadId: input.rootScope.threadId,
-                  name: `repository:${folder.repositoryPath ?? folder.path}`,
+                  name: repositoryScopeName(folder.repositoryPath ?? folder.path),
                 })
                 .pipe(
                   Effect.map(

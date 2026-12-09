@@ -6,6 +6,7 @@ import * as Layer from "effect/Layer";
 import type { CheckpointStoreError } from "./Errors.ts";
 import type { VcsCheckpointOps, VcsCheckpointRange } from "../vcs/VcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
+import { WorldThreadHooks } from "../world/WorldThreadHooks.ts";
 
 export interface CaptureCheckpointInput {
   readonly cwd: string;
@@ -126,6 +127,11 @@ export const make = Effect.gen(function* () {
   const resolveCheckpoints = Effect.fn("CheckpointStore.resolveCheckpoints")(function* (
     cwd: string,
   ) {
+    // A world checkout's jj repo goes when worldfs closes the checkout, and a new one can't find
+    // the commits the old one recorded. Git refs live on in the world's mirror (patches/worlds.md).
+    if (yield* (yield* WorldThreadHooks).inWorld(cwd)) {
+      return (yield* vcsRegistry.get("git")).checkpoints satisfies VcsCheckpointOps;
+    }
     const handle = yield* vcsRegistry.resolve({ cwd });
     return handle.driver.checkpoints satisfies VcsCheckpointOps;
   });

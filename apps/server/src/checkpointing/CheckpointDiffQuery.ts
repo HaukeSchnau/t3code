@@ -34,6 +34,7 @@ import {
 } from "./Errors.ts";
 import * as CheckpointStore from "./CheckpointStore.ts";
 import { isGitImport, parseTurnDiffFilesFromNumstat, type TurnDiffFileSummary } from "./Diffs.ts";
+import { WorldThreadHooks } from "../world/WorldThreadHooks.ts";
 
 // Windows limits a command line to 32,767 characters. Leave room for the rest of git's arguments.
 const MAX_PATHSPEC_CHARS = 24_000;
@@ -199,24 +200,26 @@ export const make = Effect.gen(function* () {
     readonly nested: ReadonlyMap<string, ReadonlyArray<string>>;
     readonly maxBytes: number;
   }) {
+    const worlds = yield* WorldThreadHooks;
     const changed = yield* Effect.forEach(
       input.projection.checkpointScopes.filter((scope) => typeof scope.repositoryPath === "string"),
-      (scope) => {
+      Effect.fnUntraced(function* (scope) {
         const range = repositoryDiffRange(
           input.projection.checkpoints.filter((checkpoint) => checkpoint.scopeId === scope.id),
           input,
         );
-        if (range === undefined) return Effect.succeed([]);
+        if (range === undefined) return [];
         const excludePaths = input.nested.get(scope.id);
         const comparison: Comparison = {
-          cwd: scope.cwd,
+          // A world checkout that worldfs closed keeps its checkpoints in the mirror.
+          cwd: yield* worlds.checkpointCwd(scope),
           fromCheckpointRef: range.from.ref,
           toCheckpointRef: range.to.ref,
           fallbackFromToHead: false,
           ignoreWhitespace: input.ignoreWhitespace,
           ...(excludePaths === undefined ? {} : { excludePaths }),
         };
-        return checkpointStore.diffCheckpoints({ ...comparison, format: "numstat" }).pipe(
+        return yield* checkpointStore.diffCheckpoints({ ...comparison, format: "numstat" }).pipe(
           Effect.map((numstat) => (numstat === "" ? [] : [{ scope, comparison }])),
           Effect.catch((cause) =>
             Effect.logWarning("checkpoint repository diff unavailable", {
@@ -225,7 +228,7 @@ export const make = Effect.gen(function* () {
             }).pipe(Effect.as([])),
           ),
         );
-      },
+      }),
       { concurrency: REPOSITORY_DIFF_CONCURRENCY },
     );
     const repositories: Array<ThreadTurnRepositoryDiff> = [];

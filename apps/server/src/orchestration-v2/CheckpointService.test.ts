@@ -29,6 +29,7 @@ import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
+import { WorldThreadHooks } from "../world/WorldThreadHooks.ts";
 
 const layerNoTrackedFolders = Layer.merge(
   NodeServices.layer,
@@ -431,6 +432,86 @@ it.effect(
         );
       }).pipe(Effect.provide(layerTest));
     }),
+);
+
+it.effect("names a thread world's checkouts by their world path, and refuses to guess them", () =>
+  Effect.gen(function* () {
+    const root = "/srv/t3/worlds/schnau/t3-0123456789abcdef0123";
+    const scope: OrchestrationV2CheckpointScope = {
+      id: CheckpointScopeId.make("checkpoint-scope:world"),
+      threadId: ThreadId.make("thread:world"),
+      runId: RunId.make("run:world:1"),
+      nodeId: NodeId.make("node:world:1"),
+      parentScopeId: null,
+      providerThreadId: ProviderThreadId.make("provider-thread:world"),
+      kind: "root_run",
+      ordinalWithinParent: 0,
+      advancesAppRunCount: true,
+      cwd: root,
+      createdAt: DateTime.makeUnsafe("2026-12-08T00:00:00.000Z"),
+    };
+    const input = {
+      rootScope: scope,
+      projectId: ProjectId.make("project:world"),
+      worktreePath: root,
+    };
+    const hooks = yield* WorldThreadHooks;
+    const withCheckouts = (checkouts: (typeof hooks)["checkouts"]) =>
+      Effect.provideService(WorldThreadHooks, { ...hooks, checkouts });
+    const checkpoints = yield* CheckpointService.CheckpointServiceV2;
+
+    const scopes = yield* checkpoints.repositoryScopesIfReadable(input).pipe(
+      withCheckouts((cwd) =>
+        Effect.succeed(
+          cwd === root
+            ? [
+                {
+                  path: `${root}/Code/hopwatch`,
+                  worldPath: "/home/haukeschnau/Schnau/Code/hopwatch",
+                  dir: "Code/hopwatch",
+                  version: "a".repeat(40),
+                  checkedOutAt: 0,
+                },
+              ]
+            : [],
+        ),
+      ),
+    );
+    const ids = yield* IdAllocator.IdAllocatorV2;
+    assert.deepEqual(
+      scopes?.map(({ id, cwd, label, repositoryPath }) => ({ id, cwd, label, repositoryPath })),
+      [
+        {
+          id: yield* ids.allocate.checkpointScope({
+            threadId: scope.threadId,
+            name: "repository:/home/haukeschnau/Schnau/Code/hopwatch",
+          }),
+          cwd: `${root}/Code/hopwatch`,
+          label: "Code/hopwatch",
+          repositoryPath: "/home/haukeschnau/Schnau/Code/hopwatch",
+        },
+      ],
+    );
+    // A daemon that can't say which repos are checked out leaves them unknown, not none.
+    assert.isNull(
+      yield* checkpoints
+        .repositoryScopesIfReadable(input)
+        .pipe(withCheckouts(() => Effect.fail("The worldfs daemon is not running."))),
+    );
+  }).pipe(
+    Effect.provide(
+      CheckpointService.layer.pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            layerNoTrackedFolders,
+            Layer.mock(CheckpointStore.CheckpointStore)({}),
+          ),
+        ),
+        Layer.provideMerge(NodeCrypto.layer),
+      ),
+    ),
+  ),
 );
 
 it.effect("records a repository probe failure as an error checkpoint, not a missing one", () =>

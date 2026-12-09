@@ -41,6 +41,7 @@ import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAda
 import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
 import { RuntimePolicyAboveCeilingError, RuntimePolicyV2 } from "./RuntimePolicy.ts";
 import { VcsTurnHooks } from "./VcsTurnHooks.ts";
+import { WorldThreadHooks } from "../world/WorldThreadHooks.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 
 export const ROLLBACK_FAILED_MESSAGE =
@@ -352,9 +353,30 @@ export const layer: Layer.Layer<
 
       if (restoreFiles && !(yield* isolated)) return yield* sharedWorkspace();
 
+      // A thread world's checkouts are its repositories; one worldfs closed since a run changed it
+      // is checked out again first (patches/worlds.md).
+      const worlds = yield* WorldThreadHooks;
+      const inWorld =
+        restoreFiles && worktreePath !== null && (yield* worlds.inWorld(worktreePath));
+      if (inWorld) {
+        yield* worlds
+          .prepareRewind({ threadId: input.threadId, cwd: worktreePath, ordinal: targetOrdinal })
+          .pipe(
+            Effect.mapError(
+              (detail) =>
+                new CheckpointRollbackExecutionError({
+                  reason: "file-revert-refused",
+                  threadId: input.threadId,
+                  providerThreadId: input.providerThreadId,
+                  checkpointId: input.checkpointId,
+                  detail,
+                }),
+            ),
+          );
+      }
       // Before the provider conversation changes: a rewind with nothing to restore is refused.
       const readable =
-        restoreFiles && taskFolder !== null
+        restoreFiles && (taskFolder !== null || inWorld)
           ? yield* checkpoints.repositoryScopesIfReadable({
               rootScope: scope,
               projectId: context.thread.projectId,
