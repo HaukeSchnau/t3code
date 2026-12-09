@@ -394,10 +394,7 @@ const make = Effect.gen(function* () {
       (yield* fileSystem.readDirectory(target).pipe(Effect.orElseSucceed(() => [""]))).length > 0
     );
   });
-  const trackedFolders = (project: {
-    readonly workspaceRoot: string;
-    readonly trackedFolders: ReadonlyArray<ProjectTrackedFolder>;
-  }) =>
+  const trackedFolders = (project: Parameters<typeof projectFolders>[0]) =>
     projectFolders(project).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
