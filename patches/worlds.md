@@ -64,6 +64,31 @@ notion of any of it.
   `worldRepos` through a server-only field of `thread.metadata.update`, which keeps the thread's
   `updatedAt`. Lists show them without asking the daemon, and keep them after teardown: a status
   with no repos, or from a daemon that didn't answer, records nothing.
+- **Checkpoints of checkouts.** A thread world's checked-out repos are repository scopes of its
+  thread, as a task folder's repos are, so turn diffs, the per-repo sections and rewinds cover
+  them. `WorldThreadHooks.checkouts` lists them from the daemon's `status` for
+  `CheckpointService.repositoryScopesIfReadable`, each at `<root>/<dir>` and named by its world
+  path, such as `/home/haukeschnau/Schnau/git.schnau.dev/schnau/hopwatch`, which is the same on
+  every Linux host. They stay out of `WorkspaceFolders.forThread`, because a new folder there
+  restarts Claude's process on the next turn. T3 asks the daemon for a `brief` status here: the
+  full one reads every branch of each repo's mirror and takes seconds.
+  - Their checkpoints are Git refs although worldfs colocates jj: `CheckpointStore` uses the Git
+    driver inside worlds. An idle close deletes the checkout and its `.jj`, and a new jj repo
+    can't resolve the commits the old one recorded. Refs in the mirror outlive the checkout. Turn
+    diffs read them through `<baseDir>/worlds/.mirrors/<world>/<repo>`, a folder whose `.git`
+    names the mirror (`checkpointCwd`, in `CheckpointDiffQuery`), also while the checkout is
+    open, so an idle close between a diff's two reads loses nothing.
+  - A repo checked out during a run had no folder when the run began, so it has no baseline.
+    At the turn's end, before the capture, `turnEnded` writes one at the commit worldfs checked
+    out (`version`) for each repo whose `checkedOutAt` comes after the run was requested. After an
+    idle close, `version` is the HEAD the checkout closed at.
+  - Before a rewind, `prepareRewind` checks out again each repo that a later run changed and
+    worldfs has closed since. It calls the daemon's `checkout` as the host with the thread's key.
+    A refused checkout refuses the rewind with the daemon's reason.
+  - Teardown asks the daemon which repos the thread world touched before `agent-exec retire`,
+    since the daemon forgets them then. Once retire succeeds, it deletes its threads' checkpoint
+    refs from those repos' mirrors, found through the world's catalog. A refused retire keeps
+    them: the thread world stays and can still rewind.
 - **Teardown (decision 2).** Every 10 minutes the sweep looks at each thread world. It runs
   `agent-exec retire --remove-checkout` only when its threads are settled, archived or deleted and
   quiet for 6 hours (past a provider session's longest pin), the daemon answers and reports no
@@ -157,7 +182,11 @@ around them:
   `worldRepos` on threads and `thread.metadata.update`, `world.keepHomeFile` in `rpc.ts`'s
   `ForkWsRpcGroup` and `clientRpcPermissions.ts`.
 - server: `orchestration-v2/ThreadLaunchService.ts` (one normalization),
-  `orchestration-v2/CheckpointCaptureService.ts` (one `turnEnded` after the jj seal), `ProviderSessionManager.ts`
+  `orchestration-v2/CheckpointCaptureService.ts` (one `turnEnded` after the jj seal),
+  `orchestration-v2/CheckpointService.ts` (checkouts in `repositoryScopesIfReadable`, and the
+  scope name and ref prefix exported), `checkpointing/CheckpointStore.ts` (the Git driver inside
+  worlds), `checkpointing/CheckpointDiffQuery.ts` (`checkpointCwd`), `orchestration-v2/CheckpointRollbackService.ts` (`prepareRewind`, and a world thread's
+  repositories restored), `ProviderSessionManager.ts`
   (one `ensure` before the workspace check), `Adapters/ClaudeAdapterV2.ts` (the PreToolUse
   matcher), `vcs/VcsStatusBroadcaster.ts`, `ProjectStore.ts`, `ProjectCommands.ts`,
   `ProjectService.ts`, `workspace/WorkspaceFolders.ts` and `workspace/TaskFolders.ts` (the
