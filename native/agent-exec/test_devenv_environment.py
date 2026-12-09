@@ -278,6 +278,18 @@ class DevenvEnvironmentTests(unittest.TestCase):
                 workspaces.activate(["sh", "-c", "tsc"])
             execute.assert_called_once_with("/real/bash", ["/real/bash", "-c", "tsc"], environment)
 
+    def test_a_caller_whose_name_the_kernel_cut_inside_a_character_starts_shells(self):
+        # The kernel keeps 15 bytes of a process name: here the first byte of the sixth "é".
+        comm = Path("/proc/self/comm")
+        self.addCleanup(comm.write_bytes, comm.read_bytes().rstrip(b"\n"))
+        comm.write_bytes("tool".encode() + "é".encode() * 6)
+        result = subprocess.run(
+            [sys.executable, "-c", "import workspaces; print(ascii(workspaces.caller_command()))"],
+            cwd=Path(workspaces.__file__).parent, capture_output=True, text=True, timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, ascii("tool" + "é" * 5 + "�") + "\n")
+
     def test_broken_setup_runs_commands_with_baseline_tools_and_the_marker_skips_it(self):
         (self.root / "devenv.nix").write_text("invalid Nix")
         marker = self.root / ".devenv/agent-exec-baseline"
