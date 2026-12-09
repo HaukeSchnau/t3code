@@ -11930,6 +11930,7 @@
   "1b46d69098c69a88": ["Pergunta anterior: ", ["ask"]],
   "f0ae5ea381560bd9": ["Re: ", ["ask"]],
   "68fd884344aa3c8b": "Enviado como resposta a esta pergunta",
+  "39fff8ae6037b7bb": "Esta pergunta ainda estava aberta quando você escreveu isto. O agente foi avisado de que sua mensagem pode respondê-la.",
   "750cd0e2b0fab13c": "Quando sua resposta chegou, uma pergunta mais nova já tinha substituído esta. O agente foi avisado de que ela responde a esta pergunta anterior.",
   "09a45ceeb0de9736": "Esta pergunta já tinha terminado quando sua resposta chegou. O agente foi avisado de que ela responde a esta pergunta anterior.",
   "114274f13a0c0d40": "Este contexto não está mais disponível.",

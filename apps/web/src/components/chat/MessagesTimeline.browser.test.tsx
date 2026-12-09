@@ -17,6 +17,7 @@ import {
   RuntimeRequestId,
   TurnItemId,
   ScheduledTaskId,
+  ThreadAskId,
   ThreadId,
   type OrchestrationV2Subagent,
 } from "@t3tools/contracts";
@@ -694,6 +695,58 @@ describe("MessagesTimeline work rows", () => {
 });
 
 describe("MessagesTimeline messages", () => {
+  it("names the lost question a reply answers, from the thread's asks", async () => {
+    const lost = {
+      id: ThreadAskId.make("thread-ask:lost-question:request-1"),
+      source: { type: "turn_end" as const, runId: RunId.make("run-1") },
+      text: "Deploy now or tonight?",
+      lostQuestion: {
+        requestId: RuntimeRequestId.make("request-1"),
+        question: "Deploy now or tonight?",
+      },
+      raisedAt: CREATED_AT,
+      status: "answered" as const,
+      resolvedAt: CREATED_AT,
+      answeredBy: MessageId.make("message-1"),
+    };
+    await using screen = await renderTimeline(
+      [message("Tonight, please"), message("And tell the testers", {}, "message-2")],
+      { threadAsks: [lost] },
+    );
+    await expect.element(screen.getByText("And tell the testers")).toBeVisible();
+    const chips = (id: string) =>
+      screen.container.querySelectorAll(
+        `[data-timeline-row-id="entry-${id}"] [aria-label="Re: Deploy now or tonight?"]`,
+      );
+    expect(chips("message-1")).toHaveLength(1);
+    expect(chips("message-2")).toHaveLength(0);
+  });
+
+  it("keeps a code fence that opens a reply as code under the lost question's chip", async () => {
+    const lost = {
+      id: ThreadAskId.make("thread-ask:lost-question:request-1"),
+      source: { type: "turn_end" as const, runId: RunId.make("run-1") },
+      text: "Deploy now or tonight?",
+      lostQuestion: {
+        requestId: RuntimeRequestId.make("request-1"),
+        question: "Deploy now or tonight?",
+      },
+      raisedAt: CREATED_AT,
+      status: "answered" as const,
+      resolvedAt: CREATED_AT,
+      answeredBy: MessageId.make("message-1"),
+    };
+    await using screen = await renderTimeline([message("```sh\nsystemctl restart t3\n```")], {
+      threadAsks: [lost],
+    });
+    const row = '[data-timeline-row-id="entry-message-1"]';
+    await expect.element(screen.getByLabelText("Re: Deploy now or tonight?")).toBeVisible();
+    expect(screen.container.querySelector(`${row} pre code`)?.textContent).toContain(
+      "systemctl restart t3",
+    );
+    expect(screen.container.querySelector(`${row}`)?.textContent).not.toContain("```");
+  });
+
   it("settles when equally long messages have very different rendered heights", async () => {
     const props = baseProps();
     const tall = message("a\n\n".repeat(6000), { role: "assistant" }, "tall");

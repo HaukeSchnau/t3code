@@ -24,12 +24,14 @@ import {
   type EnvironmentId,
   type ProviderDriverKind,
   type ScopedThreadRef,
+  type ThreadAsk,
   type ThreadAskId,
   type ThreadOpenAsk,
   type ThreadId,
   ProviderInteractionMode,
   RuntimeMode,
 } from "@t3tools/contracts";
+import { lostQuestionDetail } from "@t3tools/client-runtime/state/thread-inbox";
 import {
   effectiveSnoozed,
   isIndefiniteSnooze,
@@ -124,6 +126,8 @@ interface ThreadLifecycleInput {
   readonly activeThreadShell: EnvironmentThreadShell | null;
   /** The driver of the started thread's provider, which decides its goal controls. */
   readonly threadDriver: ProviderDriverKind | null;
+  /** The thread's asks from its detail, which hold what a lost question asked in full. */
+  readonly threadAsks: ReadonlyArray<ThreadAsk> | undefined;
   /** The usage-limit recovery banner shows this snooze and its Wake now. */
   readonly limitRecoveryHoldsSnooze: boolean;
   readonly activeLatestRun: EnvironmentThreadShell["latestRun"];
@@ -776,6 +780,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
       : askNowItem(
           {
             ask: openAsk,
+            lostQuestion: lostQuestionDetail(openAsk, input.threadAsks),
             page: askPage,
             canOperate: canOperateThread,
             onOpenPage: (renderId, attachmentId) => showAskPage(renderId, attachmentId, true),
