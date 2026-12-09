@@ -94,6 +94,7 @@ import {
 } from "./worldStatus.ts";
 import { busyReason, rootsToForget, teardownDecision } from "./worldTeardown.ts";
 import { WorldThreadHooks } from "./WorldThreadHooks.ts";
+import { abandonUndoneTurns } from "./worldTurnHooks.ts";
 
 const STATUS_TIMEOUT_MS = 15_000;
 // A checkout past the free 20 waits for the cap's throttle.
@@ -288,6 +289,36 @@ const make = Effect.gen(function* () {
       ),
     );
   });
+
+  const rewound = Effect.fn("ThreadWorlds.rewound")(
+    function* (input: {
+      readonly threadId: ThreadId;
+      readonly cwd: string;
+      readonly ordinal: number;
+    }) {
+      yield* Effect.forEach(
+        yield* checkouts(input.cwd),
+        (checkout) =>
+          abandonUndoneTurns({
+            checkout: checkout.path,
+            threadId: input.threadId,
+            ordinal: input.ordinal,
+          }).pipe(
+            Effect.provide(context),
+            Effect.catchCause((cause) =>
+              Effect.logWarning("A rewound world checkout keeps the undone turns' jj changes", {
+                checkout: checkout.path,
+                cause,
+              }),
+            ),
+          ),
+        { discard: true },
+      );
+    },
+    Effect.catchCause((cause) =>
+      Effect.logWarning("Rewound world checkouts keep the undone turns' jj changes", { cause }),
+    ),
+  );
 
   /** Each repo of a world's catalog, with its mirror. */
   const worldMirrors = Effect.fn("ThreadWorlds.worldMirrors")(function* (world: string) {
@@ -643,6 +674,7 @@ const make = Effect.gen(function* () {
     threadWorld,
     turnEnded,
     prepareRewind,
+    rewound,
     tearDown,
   };
 });
@@ -662,6 +694,7 @@ export const layer = Layer.effect(
       claudePreToolUse: worlds.claudePreToolUse,
       turnEnded: worlds.turnEnded,
       prepareRewind: worlds.prepareRewind,
+      rewound: worlds.rewound,
       tearDown: worlds.tearDown,
       keepHomeFile: ({ cwd, path }: { readonly cwd: string; readonly path: string }) =>
         worlds.keepHomeFile(cwd, path).pipe(Effect.mapError((error) => error.message)),

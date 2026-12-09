@@ -518,6 +518,14 @@ export const layer: Layer.Layer<
       if (restoreFiles && fileTargets.length > 0) {
         yield* checkpoints.restore({ targets: fileTargets, scopes: [scope, ...repositories] });
       }
+      // Their jj changes from the undone turns go too (patches/worlds.md).
+      if (inWorld && worktreePath !== null) {
+        yield* worlds.rewound({
+          threadId: input.threadId,
+          cwd: worktreePath,
+          ordinal: targetOrdinal,
+        });
+      }
       const staleScopeCheckpoints = staleCheckpoints.filter((stale) => stale.scopeId === scope.id);
       if (staleScopeCheckpoints.length > 0) {
         yield* checkpoints.deleteStaleRefs({ scope, checkpoints: staleScopeCheckpoints });
@@ -527,7 +535,6 @@ export const layer: Layer.Layer<
         thread: context.thread,
         ordinals: runsToRollback.map((run) => run.ordinal),
       });
-
       // Lock against full-row thread writes that could restore the old native session after rollback.
       yield* threadCommands.withLock(
         input.threadId,

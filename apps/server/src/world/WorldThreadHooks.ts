@@ -65,6 +65,15 @@ export const WorldThreadHooks = Context.Reference<{
     readonly ordinal: number;
   }) => Effect.Effect<void, string>;
   /**
+   * A rewind restored the checkouts to the end of run `ordinal`: the thread's jj changes from
+   * later turns go from each, so the next turn's seal holds only that turn's files.
+   */
+  readonly rewound: (input: {
+    readonly threadId: ThreadId;
+    readonly cwd: string;
+    readonly ordinal: number;
+  }) => Effect.Effect<void>;
+  /**
    * Runs `retire` on the thread world at `root`, then deletes the checkpoint refs its threads
    * left in the world's mirrors, which outlive the thread world.
    */
@@ -90,6 +99,7 @@ export const WorldThreadHooks = Context.Reference<{
     repositoryFolder: () => Effect.undefined,
     turnEnded: () => Effect.void,
     prepareRewind: () => Effect.void,
+    rewound: () => Effect.void,
     tearDown: (_root, retire) => retire,
     claudePreToolUse: () => Effect.undefined,
     keepHomeFile: () => Effect.fail("This server runs no thread worlds."),

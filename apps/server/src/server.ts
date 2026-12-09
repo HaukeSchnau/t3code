@@ -103,6 +103,7 @@ import * as ProviderInstanceRegistryHydration from "./provider/ProviderInstanceR
 import * as ProviderHostPathWatcher from "./provider/ProviderHostPathWatcher.ts";
 import * as ProjectSettingsOverrideSweep from "./provider/ProjectSettingsOverrideSweep.ts";
 import * as ThreadWorlds from "./world/ThreadWorlds.ts";
+import * as WorldTurnHooks from "./world/worldTurnHooks.ts";
 import * as WorldHomeFiles from "./world/WorldHomeFiles.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import * as Librarian from "./librarian/Librarian.ts";
@@ -895,7 +896,8 @@ const layerRuntimeCoreDependenciesWithoutProviders = Layer.mergeAll(
   // so they join the runtime context rather than one layer's construction.
   Layer.provideMerge(
     Layer.mergeAll(
-      JjTurnHooks.layer,
+      // A thread world's checkouts get jj's turn hooks too (patches/worlds.md).
+      WorldTurnHooks.layer.pipe(Layer.provide(JjTurnHooks.layer)),
       ProviderThreadEnvironment.layer,
       FollowUpHints.layer,
       layerThreadWorlds,
