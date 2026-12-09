@@ -7879,13 +7879,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         projection.thread.deletedAt !== null ||
         projection.thread.settledOverride === "settled" ||
         projection.thread.providerInstanceId !== run.providerInstanceId;
-      // Unarchiving or the move resolving brings back the same recovery request, so its id waits
-      // unspent. A moving thread would queue the continuation, which an aborted move cannot start.
+      // Unarchiving, the move resolving or the thread moving back brings back the same recovery
+      // request, so its id waits unspent. A moving thread would queue the continuation, which an
+      // aborted move cannot start, and a moved one would record a rejection.
       if (
         !obsolete &&
         ((resetAhead && resumeAtReset) ||
           projection.thread.archivedAt !== null ||
-          projection.thread.move?.state === "moving")
+          threadMoveHoldsRuns(projection.thread))
       ) {
         return yield* new OrchestratorLimitContinuationDeferredError({
           commandId: command.commandId,

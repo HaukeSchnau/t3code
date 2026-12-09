@@ -5341,8 +5341,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               SELECT 1 FROM orchestration_v2_projection_runtime_requests request
               WHERE request.thread_id = t.thread_id AND request.status = 'pending'
             )
-            -- The orchestrator defers a moving thread's continuation; the move's end re-runs the sweep.
-            AND json_extract(t.payload_json, '$.move.state') IS NOT 'moving'
+            -- The orchestrator defers the continuation of a moving or moved thread; the move's end
+            -- or the thread's return re-runs the sweep.
+            AND COALESCE(json_extract(t.payload_json, '$.move.state'), '') NOT IN ('moving', 'moved')
           ORDER BY t.thread_id
         `;
         const candidates: Array<ProjectionLimitRecoveryCandidate> = [];
