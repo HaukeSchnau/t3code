@@ -401,7 +401,8 @@ def service(runtime, record, cwd, port, command):
 def caller_command():
     """The name of the program that started this shell."""
     try:
-        return Path(f"/proc/{os.getppid()}/comm").read_text().strip()
+        # The kernel cuts the name at 15 bytes, which can split a UTF-8 character.
+        return Path(f"/proc/{os.getppid()}/comm").read_text(errors="replace").strip()
     except OSError:
         return None
 
