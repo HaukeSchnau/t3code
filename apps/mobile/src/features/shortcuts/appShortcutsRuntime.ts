@@ -4,6 +4,8 @@ import type { NavigationState } from "@react-navigation/native";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 
+import { whenRootNavigationReady } from "../../lib/rootNavigation";
+import { consumeAndroidLaunchIntent } from "../../native/androidLaunchIntent";
 import { environmentCatalog } from "../../connection/catalog";
 import {
   loadRecentThreadShortcuts,
@@ -149,18 +151,41 @@ export function recordAppShortcutNavigationState(state: NavigationState): void {
  * initial Home route makes back return home instead of exiting the app.
  */
 export function installAppShortcuts(navigate: (href: string) => void): () => void {
+  let disposed = false;
+  let initialNavigationSuperseded = false;
   const initialHref = QuickActions.initial ? shortcutHref(QuickActions.initial) : null;
-  if (initialHref !== null) navigate(initialHref);
+  if (initialHref !== null) {
+    // Wait for root navigation readiness so Android's ReactContext has an attached currentActivity.
+    whenRootNavigationReady(() => {
+      if (disposed) return;
+      void consumeAndroidLaunchIntent("shortcut")
+        .then((shouldNavigate) => {
+          if (!disposed && !initialNavigationSuperseded && shouldNavigate) {
+            navigate(initialHref);
+          }
+        })
+        .catch((error: unknown) => {
+          console.warn("[app-shortcuts] failed to consume launch shortcut intent", error);
+          if (!disposed && !initialNavigationSuperseded) navigate(initialHref);
+        });
+    });
+  }
   const subscription = QuickActions.addListener((action) => {
     const href = shortcutHref(action);
-    if (href !== null) navigate(href);
+    if (href !== null) {
+      initialNavigationSuperseded = true;
+      navigate(href);
+    }
   });
   if (Platform.OS !== "android") {
     // iOS lists only the fixed actions, so it never subscribes to thread shells.
     void QuickActions.setItems(buildShortcutActions([], "ios")).catch((error: unknown) => {
       console.warn("[app-shortcuts] failed to update home screen quick actions", error);
     });
-    return () => subscription.remove();
+    return () => {
+      disposed = true;
+      subscription.remove();
+    };
   }
 
   const recents = createRecentThreadShortcuts({
@@ -182,6 +207,7 @@ export function installAppShortcuts(navigate: (href: string) => void): () => voi
     { immediate: true },
   );
   return () => {
+    disposed = true;
     if (installedRecents === recents) installedRecents = null;
     subscription.remove();
     unsubscribe();

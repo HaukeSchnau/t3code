@@ -6,6 +6,7 @@ import type {
 } from "@t3tools/contracts";
 import {
   HTML_RENDER_COLUMN_WIDTH,
+  HTML_RENDER_FULLSCREEN_PARAM,
   htmlRenderFileName,
   htmlRenderFrameHeight,
   type HtmlRenderReference,
@@ -205,7 +206,9 @@ function HtmlRenderVersionFrame(props: {
         ? src
         : await refresh().catch(() => null);
     if (url !== null) {
-      setExpandedSrc(url);
+      const fullscreenUrl = new URL(url, window.location.href);
+      fullscreenUrl.searchParams.set(HTML_RENDER_FULLSCREEN_PARAM, "");
+      setExpandedSrc(fullscreenUrl.href);
       markSeen();
     } else
       toastManager.add({

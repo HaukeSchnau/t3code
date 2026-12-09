@@ -1,3 +1,4 @@
+import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
@@ -15,15 +16,19 @@ export interface HomeListFilterMenuEnvironment {
 }
 
 export function homeListFilterEnvironments(environments: ReadonlyArray<WorkspaceEnvironment>) {
-  return Arr.sort(
-    environments
-      .filter((environment) => environment.isEnabled)
-      .map((environment) => ({
-        environmentId: environment.environmentId,
-        label: environment.environmentLabel,
-        connectionState: environment.connectionState,
-      })),
-    Order.mapInput(Order.String, (environment: { readonly label: string }) => environment.label),
+  return orderPinnedEnvironmentsFirst(
+    Arr.sort(
+      environments
+        .filter((environment) => environment.isEnabled)
+        .map((environment) => ({
+          environmentId: environment.environmentId,
+          label: environment.environmentLabel,
+          connectionState: environment.connectionState,
+          isPinned: environment.isPinned,
+        })),
+      Order.mapInput(Order.String, (environment: { readonly label: string }) => environment.label),
+    ),
+    (environment) => environment.isPinned,
   );
 }
 
@@ -41,10 +46,19 @@ export function buildHomeListFilterMenuItems(
     readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
     readonly onProjectChange: (projectKey: string | null) => void;
     readonly modeMenu?: ReturnType<typeof useEnvironmentModeMenu>;
+    readonly onSelectThreads?: () => void;
   },
   resolve: MessageResolver = m,
 ): AppBarMenuItem[] {
   const items: AppBarMenuItem[] = [];
+  if (props.onSelectThreads) {
+    items.push({
+      id: "select-threads",
+      title: resolve(msg("Select threads")),
+      icon: "checkmark.circle",
+      onPress: props.onSelectThreads,
+    });
+  }
   const modeMenu = props.modeMenu;
   if (modeMenu?.visible) {
     items.push({

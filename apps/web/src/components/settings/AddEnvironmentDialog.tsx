@@ -85,7 +85,6 @@ export function AddEnvironmentDialog({
   routeTarget,
   error,
   savedEnvironments,
-  initialHost = "",
   onOpenChange,
   onErrorChange,
 }: {
@@ -93,8 +92,6 @@ export function AddEnvironmentDialog({
   /** A machine the user chose elsewhere to pair with; they supply only the pairing code. */
   readonly prefill?: AddEnvironmentPrefill | null;
   readonly routeTarget: EnvironmentPresentation | null;
-  /** An address already known for the machine being added, such as one a link uses. */
-  readonly initialHost?: string;
   readonly error: string | null;
   readonly savedEnvironments: ReadonlyArray<EnvironmentPresentation>;
   readonly onOpenChange: (open: boolean) => void;
@@ -130,7 +127,7 @@ export function AddEnvironmentDialog({
     return keys;
   })();
   const [savedBackendMode, setSavedBackendMode] = useState<"remote" | "ssh">("remote");
-  const [savedBackendHost, setSavedBackendHost] = useState(prefill?.host ?? initialHost);
+  const [savedBackendHost, setSavedBackendHost] = useState(prefill?.host ?? "");
   const [savedBackendPairingCode, setSavedBackendPairingCode] = useState("");
   const [signInOffer, setSignInOffer] = useState<{
     readonly host: string;
@@ -179,8 +176,8 @@ export function AddEnvironmentDialog({
     if (!nextOpen) {
       savedBackendSessionRef.current += 1;
       setSavedBackendMode("remote");
-      setSavedBackendHost(initialHost);
-      savedBackendHostRef.current = initialHost;
+      setSavedBackendHost(prefill?.host ?? "");
+      savedBackendHostRef.current = prefill?.host ?? "";
       setSavedBackendPairingCode("");
       setSignInOffer(null);
       setSavedBackendSshHost("");
@@ -193,10 +190,11 @@ export function AddEnvironmentDialog({
     const session = savedBackendSessionRef.current;
     setIsAddingSavedBackend(true);
     onErrorChange(null);
+    const expected = routeTarget ?? prefill;
     const result = await connectSshEnvironment({
       target,
       label: "",
-      ...(routeTarget ? { expectedEnvironmentId: routeTarget.environmentId } : {}),
+      ...(expected ? { expectedEnvironmentId: expected.environmentId } : {}),
     });
     if (result._tag === "Failure") {
       if (session === savedBackendSessionRef.current && !isAtomCommandInterrupted(result)) {
@@ -206,6 +204,10 @@ export function AddEnvironmentDialog({
       return;
     }
 
+    if (session !== savedBackendSessionRef.current) {
+      setIsAddingSavedBackend(false);
+      return;
+    }
     handleOpenChange(false);
     toastManager.add({
       type: "success",
@@ -240,6 +242,7 @@ export function AddEnvironmentDialog({
 
     setIsAddingSavedBackend(true);
     onErrorChange(null);
+    const session = savedBackendSessionRef.current;
     let remotePairingInput: ReturnType<typeof parseRemotePairingFields>;
     try {
       remotePairingInput = parseRemotePairingFields(
@@ -287,6 +290,10 @@ export function AddEnvironmentDialog({
       return;
     }
 
+    if (session !== savedBackendSessionRef.current) {
+      setIsAddingSavedBackend(false);
+      return;
+    }
     handleOpenChange(false);
     toastManager.add(
       routeTarget

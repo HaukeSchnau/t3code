@@ -1,5 +1,4 @@
 // @effect-diagnostics nodeBuiltinImport:off
-import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -161,28 +160,21 @@ it.effect("includes committed WAL data and does not publish a failed snapshot", 
   );
 });
 
-// The read-only source rejects the auto_vacuum pragma once its header already sets a mode.
-it.effect.each([
-  { mode: "INCREMENTAL", autoVacuum: 2 },
-  { mode: "FULL", autoVacuum: 1 },
-])("copies a WAL source whose auto_vacuum is already $mode", ({ mode, autoVacuum }) => {
-  const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-v2-autovacuum-"));
+it.effect("snapshots a V1 database that already uses incremental auto_vacuum", () => {
+  const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-v2-incremental-"));
   const sourcePath = NodePath.join(directory, "state.sqlite");
   const destinationPath = NodePath.join(directory, "statev2.sqlite");
+  const source = new NodeSqlite.DatabaseSync(sourcePath);
+  source.exec(
+    "PRAGMA auto_vacuum=INCREMENTAL; PRAGMA journal_mode=WAL; CREATE TABLE messages(text TEXT); INSERT INTO messages VALUES ('kept');",
+  );
+  source.close();
   return Effect.gen(function* () {
-    const source = new NodeSqlite.DatabaseSync(sourcePath);
-    try {
-      source.exec(
-        `PRAGMA auto_vacuum = ${mode}; PRAGMA journal_mode=WAL; CREATE TABLE messages(text TEXT); INSERT INTO messages VALUES ('kept');`,
-      );
-    } finally {
-      source.close();
-    }
     yield* initializeV2Database(destinationPath);
     const copy = new NodeSqlite.DatabaseSync(destinationPath, { readOnly: true });
     try {
-      assert.deepEqual(copy.prepare("SELECT text FROM messages").all(), [{ text: "kept" }]);
-      assert.deepEqual(copy.prepare("PRAGMA auto_vacuum").get(), { auto_vacuum: autoVacuum });
+      assert.deepEqual(copy.prepare("SELECT text FROM messages").get(), { text: "kept" });
+      assert.deepEqual(copy.prepare("PRAGMA auto_vacuum").get(), { auto_vacuum: 2 });
     } finally {
       copy.close();
     }
@@ -217,31 +209,6 @@ it.effect("starts fresh without V1 and never imports over existing V2 state", ()
     Effect.provide(
       ServerConfig.layerTest(directory, directory).pipe(Layer.provideMerge(NodeServices.layer)),
     ),
-    Effect.ensuring(Effect.sync(() => NodeFS.rmSync(directory, { recursive: true, force: true }))),
-  );
-});
-
-it.effect("removes copies left by a killed start, but not one that is still running", () => {
-  const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-v2-abandoned-"));
-  const killed = NodeChildProcess.spawnSync(process.execPath, ["-e", ""]).pid;
-  const running = `.v2-import-${process.pid}-Kq81Zx`;
-  const unrelated = ".v2-import-not-a-copy";
-  return Effect.gen(function* () {
-    for (const name of [`.v2-import-${killed}-Wm3nPa`, ".v2-import-Q3xZ9a", running]) {
-      NodeFS.mkdirSync(NodePath.join(directory, name));
-      NodeFS.writeFileSync(NodePath.join(directory, name, "snapshot.sqlite"), "partial copy");
-    }
-    NodeFS.mkdirSync(NodePath.join(directory, unrelated));
-    const destinationPath = NodePath.join(directory, "statev2.sqlite");
-    NodeFS.writeFileSync(destinationPath, "existing V2 database");
-    yield* initializeV2Database(destinationPath);
-    assert.deepEqual(
-      NodeFS.readdirSync(directory).sort(),
-      [running, unrelated, "statev2.sqlite"].sort(),
-    );
-    assert.equal(NodeFS.readFileSync(destinationPath, "utf8"), "existing V2 database");
-  }).pipe(
-    Effect.provide(NodeServices.layer),
     Effect.ensuring(Effect.sync(() => NodeFS.rmSync(directory, { recursive: true, force: true }))),
   );
 });

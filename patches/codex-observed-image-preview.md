@@ -54,7 +54,7 @@ Upstream-owned files with hooks:
   (`viewedImagesRows` in `MessagesTimeline.logic.ts`).
 - `apps/mobile/src/features/threads/thread-work-log.tsx` and `ThreadFeed.tsx` pass the copy through
   the viewed-image renderer. Mobile's viewed-images row gets it from `workEntriesViewedImages` in
-  `lib/threadActivity.ts`.
+  client-runtime's `work-log/threadFeed.ts`.
 
 The v1 patch also served local Markdown image paths through a `/local-image` route. Upstream now
 signs those as `media-file` assets, so that part is gone.

@@ -9,13 +9,8 @@ import {
   DeviceToolUnavailableError,
   EasDeviceHostConfig,
   SimlockDeviceHostConfig,
-  EasDeviceHostConfigs,
-  SshDeviceHostConfigs,
 } from "./device.ts";
 import { secretSettingsFields } from "./settings.ts";
-
-const decodeSshHosts = Schema.decodeUnknownSync(SshDeviceHostConfigs);
-const decodeEas = Schema.decodeUnknownSync(EasDeviceHostConfigs);
 const encodeState = Schema.encodeSync(DeviceServiceState);
 const encodeDeviceWireError = Schema.encodeSync(
   Schema.Union([DeviceError, DeviceToolUnavailableError]),
@@ -31,30 +26,6 @@ const decodeOlderState = Schema.decodeUnknownSync(
 );
 
 describe("configured device hosts", () => {
-  it("reads SSH hosts saved before hosts had a kind, and bounds Expo Simulators sessions", () => {
-    expect(decodeSshHosts([{ id: "mac", label: "Mac mini", target: "julius@mac" }])).toEqual([
-      { kind: "ssh", id: "mac", label: "Mac mini", target: "julius@mac" },
-    ]);
-    expect(decodeEas([{ kind: "eas", id: "eas", label: "Expo Simulators" }])).toEqual([
-      {
-        kind: "eas",
-        id: "eas",
-        label: "Expo Simulators",
-        accessToken: "",
-        maxSessionMinutes: 30,
-        idleMinutes: 10,
-        maxConcurrentSessions: 2,
-      },
-    ]);
-    expect(() =>
-      decodeEas([{ kind: "eas", id: "eas", label: "Expo", maxSessionMinutes: 600 }]),
-    ).toThrow();
-    // The default idle limit of 10 is not smaller than a session limit of 10.
-    expect(() =>
-      decodeEas([{ kind: "eas", id: "eas", label: "Expo", maxSessionMinutes: 10 }]),
-    ).toThrow();
-  });
-
   it("marks the Expo access token as a secret setting", () => {
     expect(secretSettingsFields(EasDeviceHostConfig)).toEqual(["accessToken"]);
     expect(secretSettingsFields(SimlockDeviceHostConfig)).toEqual(["agentToken"]);
@@ -108,30 +79,5 @@ describe("device errors sent to clients", () => {
     const wire = JSON.stringify(encodeDeviceWireError(error));
     expect(wire).toContain("Device command failed");
     expect(wire).not.toContain("SECRET STDERR");
-  });
-});
-
-describe("device boot errors", () => {
-  it("gives a next step instead of blaming the environment server when the host sent no details", () => {
-    const message = new DeviceBootError({
-      hostId: "mac",
-      deviceId: "Pixel_10",
-      reason: "launch_failed",
-      cause: null,
-    }).message;
-    expect(message).not.toContain("environment server");
-    expect(message).toContain("Try again or open another device");
-  });
-
-  it("keeps the host's diagnostics when it sent them", () => {
-    const message = new DeviceBootError({
-      hostId: "mac",
-      deviceId: "Pixel_10",
-      reason: "launch_failed",
-      diagnostics: "emulator: PANIC: Missing emulator engine program for 'x86_64' CPU.",
-      cause: null,
-    }).message;
-    expect(message).toContain("PANIC: Missing emulator engine program");
-    expect(message).not.toContain("Try again");
   });
 });

@@ -101,7 +101,7 @@ const resolveProjectForPullRequestDiscovery = Effect.fn(
   };
 });
 
-export function projectWorkspaceMatchesSnapshot(
+function projectWorkspaceMatchesSnapshot(
   currentProject: Option.Option<Pick<OrchestrationProjectShell, "workspaceRoot">>,
   expectedWorkspaceRoot: string,
 ): boolean {
@@ -174,7 +174,7 @@ export const make = Effect.gen(function* () {
     const { checkpointScopes } =
       tracked.length === 0
         ? { checkpointScopes: [] }
-        : yield* orchestrator.getCheckpointContext(thread.id);
+        : yield* orchestrator.getThreadRecords(thread.id, ["checkpointScopes"]);
     const cwds = new Set(
       checkpointScopes.flatMap((scope) =>
         typeof scope.repositoryPath === "string" &&

@@ -447,7 +447,11 @@ export function useEnvironmentSpeechInput(input: HookInput) {
 
   const start = useStableCallback(
     async (options?: { readonly intent?: SpeechPostProcessingIntent }) => {
-      if (latestRef.current.input.disabled || (setup.open && setup.downloading)) return;
+      if (latestRef.current.input.disabled) return;
+      if (setup.downloading) {
+        setSetup((current) => ({ ...current, open: true }));
+        return;
+      }
       const intent = options?.intent ?? "dictate";
       const blocked = intent === "command" ? commandBlocker(commandEnvironment) : null;
       if (blocked) {

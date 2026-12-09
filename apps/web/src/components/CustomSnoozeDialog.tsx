@@ -1,7 +1,12 @@
-import { useEffect, useId, useState } from "react";
+import { useId, useState } from "react";
 import { msg, T, useGT, useMessages, type Msg } from "gt-react";
-import { useNavigate } from "@tanstack/react-router";
 import { create } from "zustand";
+import { useNavigate } from "@tanstack/react-router";
+import {
+  finishCustomSnooze,
+  requestCustomSnooze as requestThreadSnooze,
+  type SnoozeChoice,
+} from "./customSnoozeDialogStore";
 import {
   localSnoozeDate,
   localSnoozeTime,
@@ -36,7 +41,6 @@ import {
   DialogFooter,
 } from "./ui/dialog";
 
-type SnoozeChoice = { readonly snoozedUntil: string };
 /** The dialog's words, as `msg()` descriptors, for things other than threads that come back later. */
 interface CustomSnoozeCopy {
   readonly title: string | Msg;
@@ -50,23 +54,21 @@ const THREAD_SNOOZE_COPY: CustomSnoozeCopy = {
   durationLabel: msg("Snooze for"),
   submitLabel: msg({ context: "verb" })`Snooze`,
 };
-type Request = {
-  readonly copy: CustomSnoozeCopy;
-  readonly resolve: (choice: SnoozeChoice | null) => void;
-};
-const useRequest = create<{ request: Request | null }>(() => ({ request: null }));
+const useCustomSnoozeCopy = create<{ readonly copy: CustomSnoozeCopy }>(() => ({
+  copy: THREAD_SNOOZE_COPY,
+}));
+let copyRequests = 0;
 
-export function requestCustomSnooze(
-  copy: CustomSnoozeCopy = THREAD_SNOOZE_COPY,
-): Promise<SnoozeChoice | null> {
-  useRequest.getState().request?.resolve(null);
-  return new Promise((resolve) => useRequest.setState({ request: { copy, resolve } }));
-}
-
-function finish(choice: SnoozeChoice | null) {
-  const request = useRequest.getState().request;
-  useRequest.setState({ request: null });
-  request?.resolve(choice);
+/** Asks for a return time in the dialog, in the words of what comes back. */
+export async function requestCustomSnooze(copy: CustomSnoozeCopy): Promise<SnoozeChoice | null> {
+  const request = (copyRequests += 1);
+  useCustomSnoozeCopy.setState({ copy });
+  try {
+    return await requestThreadSnooze();
+  } finally {
+    // A thread snooze that takes the dialog over shows the thread words again.
+    if (request === copyRequests) useCustomSnoozeCopy.setState({ copy: THREAD_SNOOZE_COPY });
+  }
 }
 
 function startOfLocalDay(ms: number) {
@@ -75,14 +77,8 @@ function startOfLocalDay(ms: number) {
   return day;
 }
 
-export function CustomSnoozeDialogHost() {
-  const request = useRequest((state) => state.request);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- resolves any pending snooze request promise with null when the dialog host unmounts
-  useEffect(() => () => finish(null), []);
-  return request ? <CustomSnoozeDialog copy={request.copy} /> : null;
-}
-
-function CustomSnoozeDialog({ copy }: { readonly copy: CustomSnoozeCopy }) {
+export function CustomSnoozeDialog() {
+  const copy = useCustomSnoozeCopy((state) => state.copy);
   const gt = useGT();
   const m = useMessages();
   const locale = useFormattingLocale();
@@ -105,7 +101,7 @@ function CustomSnoozeDialog({ copy }: { readonly copy: CustomSnoozeCopy }) {
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open) finish(null);
+        if (!open) finishCustomSnooze(null);
       }}
     >
       <DialogPopup className="sm:max-w-md">
@@ -122,7 +118,7 @@ function CustomSnoozeDialog({ copy }: { readonly copy: CustomSnoozeCopy }) {
               );
               return;
             }
-            finish({ snoozedUntil });
+            finishCustomSnooze({ snoozedUntil });
           }}
         >
           <DialogHeader>
@@ -208,9 +204,11 @@ function CustomSnoozeDialog({ copy }: { readonly copy: CustomSnoozeCopy }) {
                 ) : (
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <NumberField
+                      key={locale ?? "system"}
                       id={`${id}-amount`}
                       min={0}
                       step="any"
+                      {...(locale === undefined ? {} : { locale })}
                       value={amount === "" ? null : Number(amount)}
                       onValueChange={(value) => {
                         setAmount(value === null ? "" : String(value));
@@ -267,7 +265,7 @@ function CustomSnoozeDialog({ copy }: { readonly copy: CustomSnoozeCopy }) {
               variant="ghost-muted"
               className="sm:mr-auto"
               onClick={() => {
-                finish(null);
+                finishCustomSnooze(null);
                 void navigate({
                   to: "/settings/threads",
                   hash: "snooze-options",
@@ -277,7 +275,7 @@ function CustomSnoozeDialog({ copy }: { readonly copy: CustomSnoozeCopy }) {
               <Settings2Icon />
               <T>Edit snooze options</T>
             </Button>
-            <Button type="button" variant="outline" onClick={() => finish(null)}>
+            <Button type="button" variant="outline" onClick={() => finishCustomSnooze(null)}>
               <T>Cancel</T>
             </Button>
             <Button type="submit">{m(copy.submitLabel)}</Button>

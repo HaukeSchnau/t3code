@@ -55,7 +55,9 @@ the project, and never waits for room.
   25, 50 or 100 to take balanced work. Fleet declares each host's weight with its other host facts
   and applies it as a setting; the web settings section edits it per machine. Upstream's
   `loadBalancingEnabled` and `loadBalancingWeights` client settings stay in the schema, unread, so
-  old values still decode and upstream syncs don't conflict there.
+  old values still decode and upstream syncs don't conflict there. Upstream's browser balancer
+  (`client-runtime/src/load-balancing.ts`, `useLoadBalancedEnvironment.ts`) is gone, so its later
+  changes don't apply here, such as preferring `alwaysOn` machines.
 
 ### Placement service (phase 2)
 

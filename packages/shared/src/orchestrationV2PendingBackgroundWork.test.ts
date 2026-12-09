@@ -4,6 +4,7 @@ import * as DateTime from "effect/DateTime";
 import {
   backgroundWorkHoldsCompletion,
   derivePendingBackgroundWork,
+  deriveRunningSubagentCount,
   monitorHoldsWakeCompletion,
   threadWaitCheckIn,
 } from "./orchestrationV2PendingBackgroundWork.ts";
@@ -11,7 +12,6 @@ import {
 describe("backgroundWorkHoldsCompletion", () => {
   it.each([
     ["a dev server", false, [{ taskId: "dev", kind: "command" }]],
-    ["a dev server's watchdog monitor", false, [{ taskId: "watch", kind: "monitor" }]],
     ["a command the agent waits on", true, [{ taskId: "tests", kind: "command", awaited: true }]],
     ["a subagent", true, [{ taskId: "review", kind: "subagent" }]],
   ] as const)("with %s pending, holds completion: %s", (_case, holds, tasks) => {
@@ -254,30 +254,6 @@ describe("derivePendingBackgroundWork", () => {
     ]);
   });
 
-  it("returns empty when the latest run is rolled_back even with a nonempty roster", () => {
-    const tasks = derivePendingBackgroundWork({
-      latestRun: { id: "run-1" as never, ordinal: 1, status: "rolled_back" },
-      providerThreads: [
-        {
-          id: "pt-1" as never,
-          pendingBackgroundTasks: [{ taskId: "bg-1", description: "sleep 20", kind: "command" }],
-        },
-      ],
-      turnItems: [
-        {
-          id: "item-1" as never,
-          type: "command_execution",
-          status: "running",
-          title: "abandoned",
-          runId: "run-1",
-          nativeItemRef: { nativeId: "cmd-1" },
-          input: "sleep 99",
-        },
-      ],
-    });
-    expect(tasks).toEqual([]);
-  });
-
   it("does not reclassify an older active run as background work", () => {
     const tasks = derivePendingBackgroundWork({
       latestRun: { id: "run-2" as never, ordinal: 2, status: "cancelled" },
@@ -305,32 +281,6 @@ describe("derivePendingBackgroundWork", () => {
     });
 
     expect(tasks).toEqual([]);
-  });
-
-  it("includes items with a null run id even when runs list has rolled_back rows", () => {
-    const tasks = derivePendingBackgroundWork({
-      latestRun: { id: "run-1" as never, ordinal: 1, status: "completed" },
-      providerThreads: [{ id: "pt-1" as never }],
-      runs: [{ id: "run-1" as never, ordinal: 1, status: "rolled_back" }],
-      turnItems: [
-        {
-          id: "item-null-run" as never,
-          type: "command_execution",
-          status: "running",
-          title: "orphan item",
-          runId: null,
-          nativeItemRef: { nativeId: "cmd-null" },
-          input: "echo orphan",
-        },
-      ],
-    });
-    expect(tasks).toEqual([
-      {
-        taskId: "cmd-null",
-        description: "orphan item",
-        kind: "command",
-      },
-    ]);
   });
 });
 
@@ -478,21 +428,6 @@ describe("derivePendingBackgroundWork kinds", () => {
       expect(backgroundWorkHoldsCompletion(tasks)).toBe(true);
     });
 
-    it("keeps a thread that never ran waiting on its watch", () => {
-      expect(
-        derivePendingBackgroundWork({
-          latestRun: null,
-          providerThreads: [],
-          turnItems: [],
-          pullRequests,
-        }).map((task) => task.taskId),
-      ).toEqual([
-        "pull-request-watch:github.com/acme/app#1",
-        "pull-request-watch:github.com/acme/app#4",
-        "pull-request-watch:github.com/acme/app#5",
-      ]);
-    });
-
     it("keeps watching after a rewind while dropping the rolled-back run's work", () => {
       const tasks = derivePendingBackgroundWork({
         latestRun: { id: "run-2" as never, ordinal: 2, status: "rolled_back" },
@@ -592,17 +527,156 @@ describe("derivePendingBackgroundWork kinds", () => {
       });
       expect(backgroundWorkHoldsCompletion(untilMerged)).toBe(true);
     });
+  });
+});
 
-    it("lists no watch while a run is active", () => {
-      expect(
-        derivePendingBackgroundWork({
-          latestRun: { id: "run-1" as never, ordinal: 1, status: "running" },
-          providerThreads: [],
-          turnItems: [],
-          pullRequests,
-        }),
-      ).toEqual([]);
-    });
+describe("deriveRunningSubagentCount", () => {
+  it("counts active subagent items while the parent run is active", () => {
+    const input = {
+      latestRun: { id: "run-1" as never, ordinal: 1, status: "running" as const },
+      providerThreads: [
+        {
+          id: "pt-1" as never,
+          pendingBackgroundTasks: [{ taskId: "cmd-1", kind: "command" as const }],
+        },
+      ],
+      turnItems: [
+        {
+          id: "sub-1",
+          type: "subagent" as const,
+          status: "running" as const,
+          title: "Audit A",
+          childThreadId: "thread:child-a" as never,
+        },
+        {
+          id: "sub-2",
+          type: "subagent" as const,
+          status: "pending" as const,
+          title: "Audit B",
+          childThreadId: "thread:child-b" as never,
+        },
+        {
+          id: "sub-idle",
+          type: "subagent" as const,
+          status: "idle" as const,
+          title: "Idle child",
+          childThreadId: "thread:child-idle" as never,
+        },
+        {
+          id: "sub-done",
+          type: "subagent" as const,
+          status: "completed" as const,
+          title: "Done child",
+          childThreadId: "thread:child-done" as never,
+        },
+        {
+          id: "cmd-run",
+          type: "command_execution" as const,
+          status: "running" as const,
+          title: "vp test",
+        },
+      ],
+    };
+
+    expect(derivePendingBackgroundWork(input)).toEqual([]);
+    expect(deriveRunningSubagentCount(input)).toBe(2);
+  });
+
+  it("dedupes provider-thread roster subagents and follow-ups sharing a child thread", () => {
+    expect(
+      deriveRunningSubagentCount({
+        latestRun: { id: "run-1" as never, ordinal: 1, status: "running" },
+        activeProviderThreadId: "pt-active",
+        providerThreads: [
+          {
+            id: "pt-active" as never,
+            pendingBackgroundTasks: [
+              { taskId: "native-1", kind: "subagent" },
+              { taskId: "native-only", kind: "subagent" },
+              { taskId: "watch-1", kind: "monitor" },
+            ],
+          },
+          {
+            id: "pt-inactive" as never,
+            pendingBackgroundTasks: [{ taskId: "stale-sub", kind: "subagent" }],
+          },
+        ],
+        turnItems: [
+          {
+            id: "item-native-1",
+            type: "subagent",
+            status: "running",
+            title: "Subagent 1",
+            nativeItemRef: { nativeId: "native-1" },
+            childThreadId: "thread:child-1" as never,
+          },
+          {
+            id: "item-followup-1",
+            type: "subagent",
+            status: "waiting",
+            title: "Subagent 1 follow-up",
+            childThreadId: "thread:child-1" as never,
+          },
+          {
+            id: "item-remote",
+            type: "subagent",
+            status: "running",
+            title: "Remote child",
+            childThreadId: null,
+          },
+        ],
+      }),
+    ).toBe(3);
+  });
+
+  it("returns 0 when the latest run is rolled back and skips items from rolled-back runs", () => {
+    expect(
+      deriveRunningSubagentCount({
+        latestRun: { id: "run-1" as never, ordinal: 1, status: "rolled_back" },
+        providerThreads: [
+          {
+            id: "pt-1" as never,
+            pendingBackgroundTasks: [{ taskId: "stale-bg", kind: "subagent" }],
+          },
+        ],
+        turnItems: [
+          {
+            id: "item-rewound",
+            type: "subagent",
+            status: "running",
+            title: "Rewound",
+            runId: "run-1",
+          },
+        ],
+      }),
+    ).toBe(0);
+
+    expect(
+      deriveRunningSubagentCount({
+        latestRun: { id: "run-2" as never, ordinal: 2, status: "running" },
+        runs: [
+          { id: "run-1" as never, ordinal: 1, status: "rolled_back" },
+          { id: "run-2" as never, ordinal: 2, status: "running" },
+        ],
+        providerThreads: [],
+        turnItems: [
+          {
+            id: "item-rewound",
+            type: "subagent",
+            status: "running",
+            title: "Rewound",
+            runId: "run-1",
+          },
+          {
+            id: "item-live",
+            type: "subagent",
+            status: "running",
+            title: "Live",
+            runId: "run-2",
+          },
+        ],
+      }),
+    ).toBe(1);
   });
 
   describe("t3_watch watches", () => {

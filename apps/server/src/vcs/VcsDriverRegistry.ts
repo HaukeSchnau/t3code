@@ -17,7 +17,7 @@ import * as VcsProjectConfig from "./VcsProjectConfig.ts";
 import * as VcsDriver from "./VcsDriver.ts";
 
 const DETECTION_CACHE_CAPACITY = 2_048;
-// Detection costs three git processes per cwd; cached hits still stat disk, so TTL bounds only undetectable changes.
+// Cached hits still stat disk, so the TTL bounds only undetectable changes.
 const DETECTION_CACHE_TTL = Duration.minutes(5);
 
 export interface VcsDriverResolveInput {
@@ -44,11 +44,17 @@ export class VcsDriverRegistry extends Context.Service<
   }
 >()("t3/vcs/VcsDriverRegistry") {}
 
-function detectionCacheKey(input: {
-  readonly cwd: string;
-  readonly requestedKind: VcsDriverKind | "auto";
-}): string {
-  return `${input.requestedKind}\0${input.cwd}`;
+// Outside a jj repository, auto-detection is a Git probe and shares its cache entry.
+function normalizeDetectionKind(
+  cwd: string,
+  requestedKind: VcsDriverKind | "auto",
+): VcsDriverKind | "auto" {
+  if (requestedKind !== "auto" && requestedKind !== "unknown") return requestedKind;
+  return findRepositoryMarker(cwd)?.kind === "jj" ? "auto" : "git";
+}
+
+function detectionCacheKey(cwd: string, requestedKind: VcsDriverKind | "auto"): string {
+  return `${requestedKind}\0${cwd}`;
 }
 
 function parseDetectionCacheKey(key: string): {
@@ -182,7 +188,7 @@ export const make = Effect.gen(function* () {
   const detect: VcsDriverRegistry["Service"]["detect"] = Effect.fn("VcsDriverRegistry.detect")(
     function* (input) {
       const requestedKind = yield* projectConfig.resolveKind(input);
-      const key = detectionCacheKey({ cwd: input.cwd, requestedKind });
+      const key = detectionCacheKey(input.cwd, normalizeDetectionKind(input.cwd, requestedKind));
       const cached = yield* Cache.get(detectionCache, key);
       if (cached === null) return null;
       const disk = yield* readDiskState(input.cwd, cached.handle.repository);
@@ -197,6 +203,12 @@ export const make = Effect.gen(function* () {
       return (yield* Cache.get(detectionCache, key))?.handle ?? null;
     },
   );
+
+  // Like an unreadable one, a work tree Git redirects elsewhere reads as none; resolve says why.
+  const detectOrNone: VcsDriverRegistry["Service"]["detect"] = (input) =>
+    detect(input).pipe(
+      Effect.catchTags({ VcsRepositoryDetectionError: () => Effect.succeed(null) }),
+    );
 
   const resolve: VcsDriverRegistry["Service"]["resolve"] = Effect.fn("VcsDriverRegistry.resolve")(
     function* (input) {
@@ -219,7 +231,7 @@ export const make = Effect.gen(function* () {
 
   return VcsDriverRegistry.of({
     get,
-    detect,
+    detect: detectOrNone,
     resolve,
   });
 });

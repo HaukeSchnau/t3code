@@ -218,7 +218,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
             props.vcsKind === "jj" &&
             (visible.branch || visible.gitActions || visible.changes),
           // Also for a project that tracks nothing: a thread can change a submodule.
-          repositories: offersGit && density !== "essential" && visible.gitActions,
+          repositories: offersGit && density !== "essential" && visible.repositories,
         };
         const blocks: Record<ThreadDetailsBlockId, ReactNode> = {
           environment: show.environment ? (

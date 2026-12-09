@@ -435,6 +435,23 @@ it("an ask that replaces its run's completion takes its place without a second s
   expect(state.sound).toHaveBeenCalledWith("completion", expect.any(Function));
 });
 
+it("gives each Windows notification its own tag and closes the one it replaces", async () => {
+  await using app = setup();
+  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+  app.start();
+  const done = subject("run:r", 1, { source: "run", kind: "completed" });
+  await publish("one", done);
+  await publish("one", done, subject("ask:turn_end:r", 2, { source: "ask", replaces: "run:r" }));
+  const [completion, ask] = TestNotification.sent;
+  expect(ask!.tag).not.toBe(completion!.tag);
+  expect(completion!.close).toHaveBeenCalled();
+  ask!.dispatchEvent(new Event("click"));
+  expect(state.navigate).toHaveBeenCalledWith({
+    to: "/$environmentId/$threadId",
+    params: { environmentId: EnvironmentId.make("one"), threadId: "thread" },
+  });
+});
+
 it("catching up, presents an ask in place of the Done it superseded, with its sound, or neither once it ended", async () => {
   await using app = setup();
   state.mode = "notifications-and-sound";
