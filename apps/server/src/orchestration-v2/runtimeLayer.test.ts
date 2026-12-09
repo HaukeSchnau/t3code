@@ -8,7 +8,7 @@ import { WorkflowForge, unavailable as unavailableForge } from "../workflows/Wor
 import * as ThreadIssueService from "./ThreadIssueService.ts";
 import { PullRequestProviderError } from "@t3tools/source-control-core/server/PullRequestProvider";
 import { PullRequestUnavailableError, SourceControlProviderKind } from "@t3tools/contracts";
-import { limitRecoveryCommand } from "./UsageLimitRecoveryWorker.ts";
+import { limitRecoveryCommand, limitRecoveryEarlyResume } from "./UsageLimitRecoveryWorker.ts";
 import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
@@ -12775,6 +12775,129 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           yield* orchestrator.dispatch(scheduledResume);
         }
         assert.lengthOf((yield* orchestrator.getThreadProjection(threadId)).runs, 3);
+      }),
+  );
+
+  it.effect.each(["recovery-snooze", "user-snooze"] as const)(
+    "a hub with room resumes a thread before its reset only through a %s",
+    (snooze) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const events = yield* EventSink.EventSinkV2;
+        const threadId = ThreadId.make(`early:${snooze}`);
+        const projectId = ProjectId.make(`early:project:${snooze}`);
+        const now = yield* DateTime.now;
+        yield* seedProject({
+          projectId,
+          title: "Early project",
+          workspaceRoot: process.cwd(),
+          defaultModelSelection: modelSelection,
+          createdAt: DateTime.formatIso(now),
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make(`early:create:${snooze}`),
+          threadId,
+          projectId,
+          title: "Limited thread",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`early:message:${snooze}`),
+          threadId,
+          messageId: MessageId.make(`early:message:${snooze}`),
+          text: "Work on this.",
+          attachments: [],
+          dispatchMode: { type: "defer_start" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+        const resetAt = DateTime.formatIso(DateTime.add(now, { days: 1 }));
+        yield* events.write({
+          commandId: CommandId.make(`early:failure:${snooze}`),
+          events: [
+            {
+              id: EventId.make(`early:run:${snooze}`),
+              type: "run.updated",
+              threadId,
+              occurredAt: now,
+              payload: { ...run, status: "failed", completedAt: now },
+            },
+            {
+              id: EventId.make(`early:error:${snooze}`),
+              type: "turn-item.updated",
+              threadId,
+              occurredAt: now,
+              payload: {
+                id: TurnItemId.make(`early:error:${snooze}`),
+                type: "error",
+                threadId,
+                runId: run.id,
+                nodeId: run.rootNodeId,
+                providerThreadId: null,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 2,
+                status: "failed",
+                title: "Usage limit reached",
+                startedAt: now,
+                completedAt: now,
+                updatedAt: now,
+                failure: {
+                  class: "usage_limit",
+                  message: "Plan limit reached.",
+                  code: "usageLimitExceeded",
+                  retryable: null,
+                  resetAt,
+                },
+              },
+            },
+          ],
+        });
+        const shellOf = Effect.map(orchestrator.getShellSnapshot(), (snapshot) =>
+          snapshot.threads.find((thread) => thread.id === threadId)!,
+        );
+        const nowMs = DateTime.toEpochMillis(now);
+        const arm = limitRecoveryCommand(yield* shellOf, true, nowMs, snooze === "recovery-snooze");
+        assert(arm?.type === "thread.metadata.update" && arm.limitRecovery != null);
+        yield* orchestrator.autoArmLimitRecovery({
+          commandId: arm.commandId,
+          threadId,
+          limitRecovery: arm.limitRecovery,
+        });
+        if (snooze === "user-snooze") {
+          const early = limitRecoveryEarlyResume(yield* shellOf, nowMs);
+          assert(early !== null);
+          yield* orchestrator.dispatch({
+            type: "thread.snooze",
+            commandId: CommandId.make("early:user-snooze"),
+            threadId,
+            snoozedUntil: DateTime.formatIso(DateTime.add(now, { hours: 2 })),
+          });
+          // The sweep read the thread before the user snoozed it.
+          yield* orchestrator.dispatch(early);
+          const current = yield* orchestrator.getThreadProjection(threadId);
+          assert.lengthOf(current.runs, 1);
+          assert.isNotNull(current.thread.snoozedUntil);
+          return;
+        }
+        const early = limitRecoveryEarlyResume(yield* shellOf, nowMs);
+        assert(early !== null);
+        yield* orchestrator.dispatch(early);
+        yield* orchestrator.dispatch(early);
+        const current = yield* orchestrator.getThreadProjection(threadId);
+        assert.lengthOf(current.runs, 2);
+        assert.equal(current.runs[1]!.usageLimitContinuationOfRunId, run.id);
+        assert.isNull(current.thread.snoozedUntil);
       }),
   );
 
