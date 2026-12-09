@@ -11,6 +11,7 @@ import {
   ProviderInstanceId,
   ProviderThreadId,
   RunId,
+  ThreadAskId,
   ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -225,6 +226,28 @@ it.effect("starts a fork with no placement or move of its own", () =>
 
     assert.isUndefined(result.targetThread.placement);
     assert.isUndefined(result.targetThread.move);
+  }),
+);
+
+it.effect("starts a fork or side chat with none of the asks its source holds", () =>
+  Effect.gen(function* () {
+    const sourceRun = makeSourceRun("completed");
+    const asks = [
+      {
+        id: ThreadAskId.make("turn_end:run:fork-snoozed-source"),
+        source: { type: "turn_end" as const, runId: sourceRunId },
+        text: "Decide what to do about m1's disk?",
+        raisedAt: "2026-07-24T09:06:00.000Z",
+        status: "open" as const,
+      },
+    ];
+    const source = makeSourceProjection(sourceRun);
+    const sourceProjection = { ...source, thread: { ...source.thread, asks } };
+    for (const sideChat of [false, true]) {
+      const result = yield* planFork(sourceRun, sourceProjection, { sideChat });
+      assert.isUndefined(result.targetThread.asks);
+    }
+    assert.deepEqual(sourceProjection.thread.asks, asks);
   }),
 );
 
