@@ -12793,6 +12793,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
     "user-snooze-before-arm",
     "no-room",
     "moving",
+    "clock-step",
   ] as const)("a thread waiting for its reset resumes early only with hub room: %s", (snooze) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -12921,6 +12922,17 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           move: { state: "moving", moveId: "move-early", at: DateTime.formatIso(now) },
         });
       }
+      if (snooze === "clock-step") {
+        // regression: a clock step back between the sweep and the lock keeps the resume's id unspent
+        const deferred = yield* orchestrator.dispatch(atReset).pipe(Effect.flip);
+        assert.equal(deferred._tag, "OrchestratorLimitContinuationDeferredError");
+        yield* TestClock.adjust("25 hours");
+        yield* orchestrator.dispatch(atReset);
+        const resumed = yield* orchestrator.getThreadProjection(threadId);
+        assert.lengthOf(resumed.runs, 2);
+        assert.equal(resumed.runs[1]!.usageLimitContinuationOfRunId, run.id);
+        return;
+      }
       // regression: the orchestrator reads the hub itself, so a command alone cannot wake early
       hubHasRoom = snooze !== "no-room";
       yield* orchestrator
@@ -12940,8 +12952,27 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         assert.equal(current.runs[1]!.status, "queued");
         // regression: the queued early continuation already answers this failure
         yield* TestClock.adjust("25 hours");
-        yield* orchestrator.dispatch(atReset);
+        const deferred = yield* orchestrator.dispatch(atReset).pipe(Effect.flip);
+        assert.equal(deferred._tag, "OrchestratorLimitContinuationDeferredError");
         assert.lengthOf((yield* orchestrator.getThreadProjection(threadId)).runs, 2);
+        // regression: once the queued continuation is cancelled, the resume at the reset still runs
+        yield* orchestrator.dispatch({
+          type: "queued-run.cancel",
+          commandId: CommandId.make("early:cancel-queued"),
+          threadId,
+          runId: current.runs[1]!.id,
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.move.set",
+          commandId: CommandId.make("early:move-cleared"),
+          threadId,
+          move: null,
+        });
+        yield* orchestrator.dispatch(atReset);
+        const resumed = yield* orchestrator.getThreadProjection(threadId);
+        assert.lengthOf(resumed.runs, 3);
+        assert.equal(resumed.runs[2]!.usageLimitContinuationOfRunId, run.id);
+        assert.notEqual(resumed.runs[2]!.status, "queued");
         return;
       }
       assert.lengthOf(current.runs, 1);
