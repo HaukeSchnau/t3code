@@ -8016,19 +8016,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         recovery.requestId !== command.usageLimitRecoveryRequestId ||
         recovery.runId !== run.id ||
         recovery.resetAt !== failure.resetAt ||
-        projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
         projection.thread.settledOverride === "settled" ||
         projection.thread.providerInstanceId !== run.providerInstanceId;
+      // Unarchiving or the move resolving brings back the same recovery request, so its id waits
+      // unspent. A moving thread would queue the continuation, which an aborted move cannot start.
       if (
         !obsolete &&
         ((resetAhead && resumeAtReset) ||
-          // A continuation held behind a moving thread is queued, which latestExecutedRun skips.
-          // If that run is cancelled, this command id must still be free to start the recovery.
-          projection.runs.some(
-            (queued) =>
-              queued.status === "queued" && queued.usageLimitContinuationOfRunId === run.id,
-          ))
+          projection.thread.archivedAt !== null ||
+          projection.thread.move?.state === "moving")
       ) {
         return yield* new OrchestratorLimitContinuationDeferredError({
           commandId: command.commandId,

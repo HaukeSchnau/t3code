@@ -15442,13 +15442,14 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
       }),
   );
 
-  // Only an early wake with hub room, a recovery snooze and nothing queued for the failure runs.
+  // Only an early wake with hub room and a recovery snooze runs, and never into a moving thread.
   it.effect.each([
     "recovery-snooze",
     "user-snooze",
     "user-snooze-before-arm",
     "no-room",
     "moving",
+    "moving-at-reset",
     "clock-step",
   ] as const)("a thread waiting for its reset resumes early only with hub room: %s", (snooze) =>
     Effect.gen(function* () {
@@ -15570,13 +15571,39 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
       const atReset = limitRecoveryCommand(armed, true, Date.parse(resetAt));
       assert(atReset !== null);
       if (snooze === "user-snooze") yield* userSnooze("early:user-snooze");
-      if (snooze === "moving") {
+      if (snooze === "moving" || snooze === "moving-at-reset") {
         yield* orchestrator.dispatch({
           type: "thread.move.set",
-          commandId: CommandId.make("early:moving"),
+          commandId: CommandId.make(`early:moving:${snooze}`),
           threadId,
           move: { state: "moving", moveId: "move-early", at: DateTime.formatIso(now) },
         });
+        // regression: a continuation queued behind the move could not start once the move aborted
+        if (snooze === "moving-at-reset") yield* TestClock.adjust("25 hours");
+        const continuation = snooze === "moving" ? early : atReset;
+        hubHasRoom = true;
+        yield* Effect.gen(function* () {
+          const deferred = yield* orchestrator.dispatch(continuation).pipe(Effect.flip);
+          assert.equal(deferred._tag, "OrchestratorLimitContinuationDeferredError");
+          assert.lengthOf((yield* orchestrator.getThreadProjection(threadId)).runs, 1);
+          yield* orchestrator.dispatch({
+            type: "thread.move.set",
+            commandId: CommandId.make(`early:move-aborted:${snooze}`),
+            threadId,
+            move: {
+              state: "failed",
+              moveId: "move-early",
+              error: "The target went away.",
+              at: DateTime.formatIso(yield* DateTime.now),
+            },
+          });
+          yield* orchestrator.dispatch(continuation);
+        }).pipe(Effect.ensuring(Effect.sync(() => (hubHasRoom = false))));
+        const resumed = yield* orchestrator.getThreadProjection(threadId);
+        assert.lengthOf(resumed.runs, 2);
+        assert.equal(resumed.runs[1]!.usageLimitContinuationOfRunId, run.id);
+        assert.notEqual(resumed.runs[1]!.status, "queued");
+        return;
       }
       if (snooze === "clock-step") {
         // regression: a clock step back between the sweep and the lock keeps the resume's id unspent
@@ -15601,34 +15628,6 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         assert.lengthOf(resumed.runs, 2);
         assert.equal(resumed.runs[1]!.usageLimitContinuationOfRunId, run.id);
         assert.isNull(resumed.thread.snoozedUntil);
-        return;
-      }
-      if (snooze === "moving") {
-        assert.lengthOf(current.runs, 2);
-        assert.equal(current.runs[1]!.status, "queued");
-        // regression: the queued early continuation already answers this failure
-        yield* TestClock.adjust("25 hours");
-        const deferred = yield* orchestrator.dispatch(atReset).pipe(Effect.flip);
-        assert.equal(deferred._tag, "OrchestratorLimitContinuationDeferredError");
-        assert.lengthOf((yield* orchestrator.getThreadProjection(threadId)).runs, 2);
-        // regression: once the queued continuation is cancelled, the resume at the reset still runs
-        yield* orchestrator.dispatch({
-          type: "queued-run.cancel",
-          commandId: CommandId.make("early:cancel-queued"),
-          threadId,
-          runId: current.runs[1]!.id,
-        });
-        yield* orchestrator.dispatch({
-          type: "thread.move.set",
-          commandId: CommandId.make("early:move-cleared"),
-          threadId,
-          move: null,
-        });
-        yield* orchestrator.dispatch(atReset);
-        const resumed = yield* orchestrator.getThreadProjection(threadId);
-        assert.lengthOf(resumed.runs, 3);
-        assert.equal(resumed.runs[2]!.usageLimitContinuationOfRunId, run.id);
-        assert.notEqual(resumed.runs[2]!.status, "queued");
         return;
       }
       assert.lengthOf(current.runs, 1);
@@ -16090,12 +16089,21 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           threadId,
           limitRecovery: { runId: run.id, resetAt, autoResume: false },
         });
-      if (scenario === "archive")
+      if (scenario === "archive") {
         yield* orchestrator.dispatch({
           type: "thread.archive",
           commandId: CommandId.make(`recovery:archive:${scenario}`),
           threadId,
         });
+        // regression: archiving between the sweep and the dispatch spent the resume's id
+        const deferred = yield* orchestrator.dispatch(resume!).pipe(Effect.flip);
+        assert.equal(deferred._tag, "OrchestratorLimitContinuationDeferredError");
+        yield* orchestrator.dispatch({
+          type: "thread.unarchive",
+          commandId: CommandId.make(`recovery:unarchive:${scenario}`),
+          threadId,
+        });
+      }
       if (scenario === "stop") {
         yield* orchestrator.dispatch({
           type: "thread.stop",
@@ -16279,7 +16287,8 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           stopBeforeArm ||
           scenario === "queued-resume" ||
           scenario === "independent-patches" ||
-          scenario === "expired-snooze"
+          scenario === "expired-snooze" ||
+          scenario === "archive"
             ? 1
             : 0),
       );
@@ -16292,7 +16301,8 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           stopBeforeArm ||
           scenario === "queued-resume" ||
           scenario === "independent-patches" ||
-          scenario === "expired-snooze"
+          scenario === "expired-snooze" ||
+          scenario === "archive"
             ? 1
             : 0),
       );
