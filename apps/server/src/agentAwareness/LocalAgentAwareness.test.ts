@@ -5,50 +5,20 @@ import type {
 } from "@t3tools/contracts/relay";
 import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import { makeMemorySecretStore } from "../auth/ServerSecretStore.testkit.ts";
 import * as ApnsProvider from "./ApnsProvider.ts";
 import {
   make as makeLocalAgentAwareness,
   makeLocalAgentActivityAggregate,
   type NeedsYouPush,
 } from "./LocalAgentAwareness.ts";
-
-function makeMemorySecretStore() {
-  const values = new Map<string, Uint8Array>();
-  return {
-    get: ((name) =>
-      Effect.sync(() => {
-        const value = values.get(name);
-        return value === undefined ? Option.none() : Option.some(Uint8Array.from(value));
-      })) satisfies ServerSecretStore.ServerSecretStore["Service"]["get"],
-    set: ((name, value) =>
-      Effect.sync(() => {
-        values.set(name, Uint8Array.from(value));
-      })) satisfies ServerSecretStore.ServerSecretStore["Service"]["set"],
-    create: ((name, value) =>
-      Effect.sync(() => {
-        values.set(name, Uint8Array.from(value));
-      })) satisfies ServerSecretStore.ServerSecretStore["Service"]["create"],
-    getOrCreateRandom: ((name, bytes) =>
-      Effect.sync(() => {
-        const existing = values.get(name);
-        if (existing) return existing;
-        const generated = new Uint8Array(bytes);
-        values.set(name, generated);
-        return generated;
-      })) satisfies ServerSecretStore.ServerSecretStore["Service"]["getOrCreateRandom"],
-    remove: ((name) =>
-      Effect.sync(() => {
-        values.delete(name);
-      })) satisfies ServerSecretStore.ServerSecretStore["Service"]["remove"],
-  } satisfies ServerSecretStore.ServerSecretStore["Service"];
-}
 
 const runningState = {
   environmentId: EnvironmentId.make("environment-1"),
@@ -139,11 +109,61 @@ describe("local agent-awareness aggregation", () => {
 
   const delivered = { ok: true, status: 200, reason: null, apnsId: "apns-id" } as const;
 
-  const makeAwareness = (apns: ApnsProvider.ApnsProvider["Service"]) =>
+  /** `count` threads that need the user, the first `count` of the same few. */
+  const threads = (count: number, from = 0) =>
+    Array.from({ length: count }, (_, index) => ThreadId.make(`thread-${from + index}`));
+
+  const makeAwareness = (
+    apns: ApnsProvider.ApnsProvider["Service"],
+    appIconBadge?: "own" | "sum" | "none",
+    secrets: ServerSecretStore.ServerSecretStore["Service"] = makeMemorySecretStore(),
+  ) =>
     makeLocalAgentAwareness.pipe(
-      Effect.provideService(ServerSecretStore.ServerSecretStore, makeMemorySecretStore()),
+      Effect.provideService(ServerSecretStore.ServerSecretStore, secrets),
       Effect.provideService(ApnsProvider.ApnsProvider, apns),
+      Effect.provide(
+        ConfigProvider.layer(
+          ConfigProvider.fromEnv({
+            env: appIconBadge === undefined ? {} : { T3CODE_APP_ICON_BADGE: appIconBadge },
+          }),
+        ),
+      ),
     );
+
+  /** APNs that records each badge and alert as `<token>:<badge>`. */
+  const recordingApns = Effect.gen(function* () {
+    const badges = yield* Ref.make<ReadonlyArray<string>>([]);
+    const alerts = yield* Ref.make<ReadonlyArray<string>>([]);
+    const apns: ApnsProvider.ApnsProvider["Service"] = {
+      configured: true,
+      sendLiveActivity: () => Effect.succeed(delivered),
+      sendBadge: (input) =>
+        Ref.update(badges, (all) => [...all, `${input.target.token}:${input.badge}`]).pipe(
+          Effect.as(delivered),
+        ),
+      sendNotification: (input) =>
+        Ref.update(alerts, (all) => [...all, `${input.target.token}:${input.badge}`]).pipe(
+          Effect.as(delivered),
+        ),
+    };
+    return { apns, badges, alerts };
+  });
+
+  const alertTo = (token: string) => ({
+    token,
+    prepare: Effect.succeed({
+      push: {
+        title: "Accountless notifications",
+        body: "Pick blue or green?",
+        environmentId: runningState.environmentId,
+        threadId: runningState.threadId,
+        deepLink: runningState.deepLink,
+        kind: "input" as const,
+        collapseKey: "ask:1",
+      },
+      silent: false,
+    }),
+  });
 
   it.effect(
     "updates the Live Activity from rows without alerting, keeps a push token that changed meanwhile, and sends a refused end again",
@@ -222,7 +242,7 @@ describe("local agent-awareness aggregation", () => {
           ),
       });
       yield* awareness.registerDevice(registration);
-      yield* awareness.setNeedsYouCount(2);
+      yield* awareness.setNeedsYouThreads(threads(2));
       const push: NeedsYouPush = {
         title: "Accountless notifications",
         body: "Pick blue or green?",
@@ -322,7 +342,7 @@ describe("local agent-awareness aggregation", () => {
           Ref.update(sent, (all) => [...all, input.body]).pipe(Effect.as(delivered)),
       });
       yield* awareness.registerDevice(registration);
-      yield* awareness.setNeedsYouCount(1);
+      yield* awareness.setNeedsYouThreads(threads(1));
       yield* TestClock.adjust("3 seconds");
       yield* Deferred.await(badgeSending);
       let open = true;
@@ -376,24 +396,24 @@ describe("local agent-awareness aggregation", () => {
             }),
         });
         yield* awareness.registerDevice(registration);
-        yield* awareness.setNeedsYouCount(1);
+        yield* awareness.setNeedsYouThreads(threads(1));
         yield* TestClock.adjust("2 seconds");
-        yield* awareness.setNeedsYouCount(2);
-        yield* awareness.setNeedsYouCount(3);
+        yield* awareness.setNeedsYouThreads(threads(2));
+        yield* awareness.setNeedsYouThreads(threads(3));
         expect(yield* Ref.get(badges)).toEqual([]);
         yield* TestClock.adjust("1 second");
         expect(yield* Ref.get(badges)).toEqual(["device-token:3"]);
 
         // The same count again sends nothing.
-        yield* awareness.setNeedsYouCount(3);
+        yield* awareness.setNeedsYouThreads(threads(3));
         yield* TestClock.adjust("3 seconds");
         expect(yield* Ref.get(badges)).toEqual(["device-token:3"]);
 
         failNext = true;
-        yield* awareness.setNeedsYouCount(4);
+        yield* awareness.setNeedsYouThreads(threads(4));
         yield* TestClock.adjust("3 seconds");
         // The next reconcile, with no change in the count, tries that device again.
-        yield* awareness.setNeedsYouCount(4);
+        yield* awareness.setNeedsYouThreads(threads(4));
         yield* TestClock.adjust("3 seconds");
         expect((yield* Ref.get(badges)).slice(1)).toEqual([
           "device-token:4 failed",
@@ -404,6 +424,165 @@ describe("local agent-awareness aggregation", () => {
         yield* awareness.registerDevice({ ...registration, pushToken: "new-token" });
         yield* TestClock.adjust("3 seconds");
         expect((yield* Ref.get(badges)).at(-1)).toBe("new-token:4");
+      }),
+  );
+
+  it.effect("a server set to none sends no count", () =>
+    Effect.gen(function* () {
+      const { apns, badges, alerts } = yield* recordingApns;
+      const awareness = yield* makeAwareness(apns, "none");
+      expect(yield* awareness.registerDevice(registration)).toEqual({
+        accepted: true,
+        deliveryConfigured: true,
+      });
+      yield* awareness.setNeedsYouThreads(threads(2));
+      yield* TestClock.adjust("3 seconds");
+      yield* awareness.deliverAlert(alertTo("device-token"));
+      expect(yield* Ref.get(badges)).toEqual([]);
+      expect(yield* Ref.get(alerts)).toEqual(["device-token:undefined"]);
+    }),
+  );
+
+  it.effect("an unconfigured server sets its own count", () =>
+    Effect.gen(function* () {
+      const { apns, badges, alerts } = yield* recordingApns;
+      const awareness = yield* makeAwareness(apns);
+      yield* awareness.registerDevice(registration);
+      yield* awareness.setNeedsYouThreads(threads(2));
+      // Only a server set to sum counts what linked environments count.
+      yield* awareness.setLinkedNeedsYouThreads(new Set(threads(5, 10)));
+      yield* TestClock.adjust("3 seconds");
+      yield* awareness.deliverAlert(alertTo("device-token"));
+      expect(yield* Ref.get(badges)).toEqual(["device-token:2"]);
+      expect(yield* Ref.get(alerts)).toEqual(["device-token:2"]);
+    }),
+  );
+
+  it.effect("a server set to sum counts every environment's threads, each once", () =>
+    Effect.gen(function* () {
+      const { apns, badges, alerts } = yield* recordingApns;
+      const awareness = yield* makeAwareness(apns, "sum");
+      yield* awareness.registerDevice(registration);
+      yield* awareness.setNeedsYouThreads(threads(1));
+      // thread-0 moved here from a linked environment that still lists it while it sleeps.
+      yield* awareness.setLinkedNeedsYouThreads(new Set(threads(3)));
+      yield* TestClock.adjust("3 seconds");
+      expect(yield* Ref.get(badges)).toEqual(["device-token:3"]);
+      expect((yield* awareness.getSnapshot).aggregate?.attentionCount).toBe(3);
+      // Linked environments read this server's own threads.
+      expect(yield* awareness.ownNeedsYouThreads).toEqual(threads(1));
+      yield* awareness.setLinkedNeedsYouThreads(new Set(threads(1, 1)));
+      yield* TestClock.adjust("3 seconds");
+      yield* awareness.deliverAlert(alertTo("device-token"));
+      expect(yield* Ref.get(badges)).toEqual(["device-token:3", "device-token:2"]);
+      expect(yield* Ref.get(alerts)).toEqual(["device-token:2"]);
+    }),
+  );
+
+  it.effect("sends the same count again once another server stopped setting it", () =>
+    Effect.gen(function* () {
+      const { apns, badges } = yield* recordingApns;
+      const awareness = yield* makeAwareness(apns, "sum");
+      yield* awareness.registerDevice(registration);
+      yield* awareness.setNeedsYouThreads(threads(2));
+      yield* TestClock.adjust("3 seconds");
+      yield* awareness.resendCount;
+      yield* TestClock.adjust("3 seconds");
+      expect(yield* Ref.get(badges)).toEqual(["device-token:2", "device-token:2"]);
+    }),
+  );
+
+  it.effect("sends the count again when a Live Activity update was under way", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-08-10T12:00:30.000Z"));
+      const { apns, badges } = yield* recordingApns;
+      const sending = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      let hold = false;
+      const awareness = yield* makeAwareness(
+        {
+          ...apns,
+          sendLiveActivity: () =>
+            hold
+              ? Deferred.succeed(sending, undefined).pipe(
+                  Effect.andThen(Deferred.await(release)),
+                  Effect.as(delivered),
+                )
+              : Effect.succeed(delivered),
+        },
+        "sum",
+      );
+      yield* awareness.registerDevice(registration);
+      yield* awareness.publish({ threadId: runningState.threadId, state: runningState });
+      yield* awareness.setNeedsYouThreads(threads(2));
+      yield* TestClock.adjust("3 seconds");
+      yield* awareness.registerLiveActivity({
+        deviceId: registration.deviceId,
+        activityPushToken: "activity-token",
+      });
+      hold = true;
+      const updating = yield* awareness
+        .publish({
+          threadId: runningState.threadId,
+          state: { ...runningState, phase: "waiting_for_input", headline: "Input" },
+        })
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(sending);
+      // A linked server stops setting the count while the card's update is under way.
+      const resending = yield* awareness.resendCount.pipe(
+        Effect.forkChild({ startImmediately: true }),
+      );
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(updating);
+      yield* Fiber.join(resending);
+      yield* TestClock.adjust("3 seconds");
+      expect(yield* Ref.get(badges)).toEqual(["device-token:2", "device-token:2"]);
+    }),
+  );
+
+  it.effect(
+    "a server set to none drops the Live Activity token it took before, and takes none without saying it delivers",
+    () =>
+      Effect.gen(function* () {
+        const updates = yield* Ref.make(0);
+        const apns: ApnsProvider.ApnsProvider["Service"] = {
+          configured: true,
+          sendLiveActivity: () =>
+            Ref.update(updates, (count) => count + 1).pipe(Effect.as(delivered)),
+          sendBadge: () => Effect.succeed(delivered),
+          sendNotification: () => Effect.succeed(delivered),
+        };
+        const secrets = makeMemorySecretStore();
+        const stored = secrets
+          .get("agent-awareness-devices-v1")
+          .pipe(
+            Effect.map((bytes) =>
+              bytes._tag === "Some" ? new TextDecoder().decode(bytes.value) : "",
+            ),
+          );
+        // Before the server was set to none, it took the card's token.
+        const before = yield* makeAwareness(apns, "own", secrets);
+        yield* before.registerDevice(registration);
+        yield* before.registerLiveActivity({
+          deviceId: registration.deviceId,
+          activityPushToken: "activity-token",
+        });
+        expect(yield* stored).toContain("activity-token");
+        const sentBefore = yield* Ref.get(updates);
+
+        const awareness = yield* makeAwareness(apns, "none", secrets);
+        expect(yield* stored).not.toContain("activity-token");
+        expect(
+          yield* awareness.registerLiveActivity({
+            deviceId: registration.deviceId,
+            activityPushToken: "new-activity-token",
+          }),
+        ).toEqual({ accepted: true, deliveryConfigured: false });
+        expect(yield* stored).not.toContain("activity-token");
+        yield* awareness.publish({ threadId: runningState.threadId, state: runningState });
+        yield* awareness.setNeedsYouThreads(threads(1));
+        yield* TestClock.adjust("3 seconds");
+        expect(yield* Ref.get(updates)).toBe(sentBefore);
       }),
   );
 });

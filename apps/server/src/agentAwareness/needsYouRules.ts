@@ -35,8 +35,16 @@ const millis = (value: string | DateTime.Utc | null | undefined): number | null 
   return Number.isNaN(parsed) ? null : parsed;
 };
 
-const isOpen = (shell: Pick<Shell, "archivedAt" | "deletedAt">) =>
-  shell.archivedAt === null && shell.deletedAt == null;
+// A thread that moved to another host keeps its asks here, but they are that host's now.
+const isOpen = (shell: Pick<Shell, "archivedAt" | "deletedAt" | "move">) =>
+  shell.archivedAt === null && shell.deletedAt == null && shell.move?.state !== "moved";
+
+/**
+ * A need from before the thread moved here: the host it came from alerted for it, so this
+ * alert replaces that one without a second sound.
+ */
+export const arrivedWith = (subject: Pick<NewSubject, "at">, shell: Pick<Shell, "move">) =>
+  shell.move?.state === "arrived" && subject.at <= Date.parse(shell.move.at);
 
 /** Threads the user's lists show: not subagents, side chats or tasks delegated from elsewhere. */
 export const isTopLevel = (shell: Pick<Shell, "lineage" | "delegatedFrom">) =>
