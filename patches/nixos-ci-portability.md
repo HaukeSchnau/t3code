@@ -30,6 +30,16 @@ that is a set of separate programs, dash as `/bin/sh`, x86-64 or Apple silicon, 
 - `packages/provider-opencode/src/server/OpenCodeServerLedger.test.ts` and
   `apps/server/src/cloud/RelayClientLedger.test.ts`: Linux runs the macOS `ps` path only
   where `/bin/ps` exists.
+- `apps/server/src/provider/antigravityUsageLimits.test.ts`: the fake `agy` reads its token with the
+  shell's `read` instead of `cat`, because the probe runs it with `PATH=/usr/bin:/bin`.
+- `apps/server/src/peer/PeerLinks.test.ts`: the two tests that reach a peer as `localhost.` skip under
+  Calder (`CALDER=1`). The peer MCP client resolves that name with the system resolver, and NixOS reaches
+  glibc's `myhostname` and `resolve` modules only through nscd, which Calder's job sandbox lacks, so
+  the lookup goes to DNS and hangs. Production hosts run nscd and resolve their peers' names.
+- `apps/server/src/provider/ClaudeAuth.test.ts`: the fake `claude` runs with the host's `PATH`, not
+  `/usr/bin:/bin`, because it calls `touch` and `rm`.
+- `apps/server/src/provider/VendorCliInstallation.test.ts`: the fixture links `cat`, `chmod` and the
+  other tools it needs from `PATH`, not `/bin` or `/usr/bin`.
 - `apps/server/src/orchestration-v2/Adapters/AcpRegistryAdapterV2.test.ts`: the registry fixture also lists
   `linux-aarch64`.
 - `apps/server/src/preview/ServerBrowserPage.test.ts`, `ServerBrowser.test.ts`

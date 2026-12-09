@@ -521,13 +521,6 @@ export function workEntryObservedImage(
     : undefined;
 }
 
-/** Distinct images the agent opened across a tool group, in viewing order. */
-export function workEntriesViewedImagePaths(
-  entries: ReadonlyArray<WorkLogPresentationEntry>,
-): string[] {
-  return workEntriesViewedImages(entries).flatMap(({ path, pending }) => (pending ? [] : path));
-}
-
 export interface ViewedImage {
   readonly path: string;
   /** Only running Reads opened it, so its file may not exist yet; show a placeholder, not a request. */
@@ -536,7 +529,7 @@ export interface ViewedImage {
   readonly observedImage: ChatImageAttachment | undefined;
 }
 
-/** {@link workEntriesViewedImagePaths}, plus the images a running Read is opening. */
+/** Distinct images the agent opened across a tool group, in viewing order, with running Reads. */
 export function workEntriesViewedImages(
   entries: ReadonlyArray<WorkLogPresentationEntry>,
 ): ViewedImage[] {

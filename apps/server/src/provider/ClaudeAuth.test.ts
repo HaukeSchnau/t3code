@@ -50,6 +50,10 @@ case "$1 $2" in
 esac
 `;
 
+// The fake runs touch and rm, which NixOS has in neither /usr/bin nor /bin
+// (patches/nixos-ci-portability.md).
+const HOST_PATH = process.env.PATH ?? "/usr/bin:/bin";
+
 const makeHarness = Effect.fn("ClaudeAuth.test.makeHarness")(function* (
   options: { readonly statusSaysSignedOut?: boolean } = {},
 ) {
@@ -67,7 +71,7 @@ const makeHarness = Effect.fn("ClaudeAuth.test.makeHarness")(function* (
     instanceId: ProviderInstanceId.make("claudeAgent"),
     credentialKey: `claude:home:${dir}`,
     binaryPath,
-    environment: { PATH: "/usr/bin:/bin", HOME: dir },
+    environment: { PATH: HOST_PATH, HOME: dir },
     onChanged: Effect.sync(() => {
       changes++;
     }),

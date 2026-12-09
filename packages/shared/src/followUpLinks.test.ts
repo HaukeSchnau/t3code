@@ -11,7 +11,7 @@ const ref = (environmentId: string, followUpId: string) => ({
 describe("follow-up links", () => {
   it("names the home and the follow-up, labeled with a title that cannot end the link", () => {
     const link = formatFollowUpLink(ref("home-1", "fu-3f55bacd"), "Fix [the] login\nflow");
-    expect(link).toBe("[Fix the login flow](t3-follow-up://home-1/fu-3f55bacd)");
+    expect(link).toBe("[Fix \\[the\\] login flow](t3-follow-up://home-1/fu-3f55bacd)");
     expect(followUpLinkHrefs(`See ${link}, and ${link}.`)).toEqual([
       "t3-follow-up://home-1/fu-3f55bacd",
     ]);

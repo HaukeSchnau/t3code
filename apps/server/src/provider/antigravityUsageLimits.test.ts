@@ -94,7 +94,8 @@ describe("Antigravity usage limits", () => {
         const limits = yield* probeWith({
           script: [
             `[ "$1 $2" = "usage --json" ] || exit 9`,
-            `[ "$(cat "$HOME/.gemini/antigravity-cli/antigravity-oauth-token")" = instance-token ] || exit 8`,
+            `read -r token < "$HOME/.gemini/antigravity-cli/antigravity-oauth-token"`,
+            `[ "$token" = instance-token ] || exit 8`,
             `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
           ].join("\n"),
         });

@@ -45,6 +45,9 @@ merge conflicts easier to reason about.
   ids at them, so a sync never sees a rename as a delete. Upstream migration tests and
   `apps/server/scripts/migrate-dev-db.test.ts` hardcode upstream ids; rewrite them to the fork
   ids. `migrate-dev-db.ts` itself reads the registry, so its slot collision check uses fork ids.
+- 164 was `redesign`'s alone until the 9 Dec sync, while `main` builds ran 165 and 166. Such a
+  ledger has no 164, which the migrator would skip and `assertV2MigrationsCanRun` rejects, so
+  `reconcileScheduledTaskPendingOutcomeId` runs 164 and records it first.
 - `ORCHESTRATION_V2_MIGRATION_ID` in `Migrations.ts` holds the fork id of upstream's
   `OrchestrationV2` migration (78). `runMigrations` uses it where upstream uses
   `FIRST_V2_MIGRATION_ID` (55): it decides when to call `reconcileV2PreviewMigration` and

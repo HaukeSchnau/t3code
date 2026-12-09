@@ -2,23 +2,23 @@
 # source build cannot build newer releases, so this installs that release's published binary.
 pkgs:
 let
-  version = "12.14.0";
+  version = "12.26.0";
   platforms = {
     aarch64-linux = {
       name = "linux-arm64";
-      hash = "sha256-58okIk62JqAygo7FhMZ5A60vOJkRuEnQCe1woZ9w2NM=";
+      hash = "sha256-fwd3lUwCJvFoecBaHU477BZN6aOGE90DiTUXdoqO7Sg=";
     };
     x86_64-linux = {
       name = "linux-x64";
-      hash = "sha256-HemO0uliEROwiHsGMitGHvud9z2RP8HRUQObELcRekE=";
+      hash = "sha256-Zy9oQsxn8hQbHUUvRW2NyyYtCR5Gca+qPGEmZ4BuVM4=";
     };
     aarch64-darwin = {
       name = "darwin-arm64";
-      hash = "sha256-BhNpIMnMytT2FbsIDgVNmsCG/t/DJJe9h6iSt6RYb28=";
+      hash = "sha256-5M85mVHWFm6YQ79QwHqROcW1968CPfzxgbaJgJwPjDo=";
     };
     x86_64-darwin = {
       name = "darwin-x64";
-      hash = "sha256-T+WqbAujAT+K77HMI908VPcnKBS+SwJ1601qmNd2niY=";
+      hash = "sha256-Eg7A4D4MaP0gLvS1tWDxaVvsKbN3VCtjdZO+5HcO9Vg=";
     };
   };
   platform = platforms.${pkgs.stdenv.hostPlatform.system};

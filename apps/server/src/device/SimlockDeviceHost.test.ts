@@ -1,7 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off -- project registrations use the launcher's SHA-256 contract.
 import * as NodeCrypto from "node:crypto";
 import { describe, expect, it } from "@effect/vitest";
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   DeviceId,
@@ -371,6 +371,7 @@ describe("Simlock device host", () => {
               : Stream.empty,
             all: Stream.empty,
             exitCode: Effect.succeed(exitCode),
+            exitStatus: Effect.succeed({ _tag: "Exited", code: exitCode }),
             isRunning: Effect.succeed(false),
             kill: () => Effect.void,
             stdin: Sink.drain,
@@ -662,7 +663,7 @@ describe("Simlock device host", () => {
       Effect.provide(
         Layer.mergeAll(
           layer,
-          NodeCrypto.layer,
+          NodePlatformCrypto.layer,
           ServerSettings.layerTest({ enableDeviceSupport: true, enableAgentDeviceAccess: true }),
         ),
       ),

@@ -747,6 +747,25 @@ describe("orchestration v2 provider switching", () => {
             before.runs.map((run) => run.status),
             ["failed", "completed", "completed"],
           );
+          // Fork: a failed run whose turn started keeps a checkpoint (patches/jujutsu.md), so
+          // editing the first handoff prompt works only when the session failed to open.
+          if (!scenario.failOpenSession) {
+            const failedCheckpoint = before.checkpoints.find(
+              (record) => record.id === before.runs[0]!.checkpointId,
+            )!;
+            const refused = yield* Effect.flip(
+              orchestrator.dispatch({
+                type: "checkpoint.rollback",
+                threadId,
+                commandId: CommandId.make("rewind-failed-run"),
+                checkpointId: failedCheckpoint.id,
+                scopeId: failedCheckpoint.scopeId,
+                restoreFiles: false,
+              }),
+            );
+            assert.include(String(refused.cause), "belongs to provider thread");
+            return;
+          }
           assert.isNull(before.runs[0]!.checkpointId);
           assert.equal(
             before.providerTurns.some(

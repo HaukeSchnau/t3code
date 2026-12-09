@@ -23,6 +23,8 @@ const testLayer = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
 const isTerminal = (state: ProviderInstallState) =>
   state.phase === "succeeded" || state.phase === "failed" || state.phase === "cancelled";
 
+// NixOS has neither /bin/cat nor /usr/bin/cat (patches/nixos-ci-portability.md).
+const TOOL_SEARCH_PATH = (process.env.PATH ?? "").split(":").filter(Boolean);
 const claudeCli = `#!/bin/sh\nprintf '%s\\n' '2.1.400 (Claude Code)'\n`;
 
 /** A temp HOME and a fake vendor script; the service runs `sh <script>` in place of the vendor's. */
@@ -38,8 +40,11 @@ const makeHarness = Effect.fn("VendorCliInstallation.test.makeHarness")(function
   const tools = `${home}/tools`;
   yield* fs.makeDirectory(tools);
   for (const tool of ["cat", "chmod", "mkdir", "sleep", "touch"]) {
-    const target = (yield* fs.exists(`/bin/${tool}`)) ? `/bin/${tool}` : `/usr/bin/${tool}`;
-    yield* fs.symlink(target, `${tools}/${tool}`);
+    let target: string | undefined;
+    for (const dir of TOOL_SEARCH_PATH) {
+      if (target === undefined && (yield* fs.exists(`${dir}/${tool}`))) target = `${dir}/${tool}`;
+    }
+    yield* fs.symlink(target ?? `/bin/${tool}`, `${tools}/${tool}`);
   }
   const env = yield* withVendorCliInstallPath({ HOME: home, PATH: tools }).pipe(
     Effect.provideService(HostProcess.HomeDirectory, home),

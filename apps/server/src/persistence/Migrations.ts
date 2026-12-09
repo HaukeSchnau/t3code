@@ -10,6 +10,7 @@ import {
   DATABASE_MIGRATIONS_STARTED_MESSAGE,
 } from "@t3tools/shared/databaseMigrationLog";
 import { reconcileCapsuleMovesId } from "./reconcileCapsuleMovesId.ts";
+import { reconcileScheduledTaskPendingOutcomeId } from "./reconcileScheduledTaskPendingOutcomeId.ts";
 import { reconcileV2PreviewMigration } from "./reconcileV2PreviewMigration.ts";
 
 import Migration0001 from "./Migrations/001_OrchestrationEvents.ts";
@@ -437,14 +438,25 @@ export const hasPendingMigrations = Effect.fn("hasPendingMigrations")(function* 
     SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'effect_sql_migrations'
   `;
   if (tables.length === 0) return true;
-  const rows = yield* sql<{ readonly latestId: number | null; readonly previewRows: number }>`
+  const rows = yield* sql<{
+    readonly latestId: number | null;
+    readonly previewRows: number;
+    readonly pendingOutcomeRows: number;
+  }>`
     SELECT
       MAX(migration_id) AS latestId,
-      SUM(name = 'OrchestrationV2' AND migration_id IN (53, 54)) AS previewRows
+      SUM(name = 'OrchestrationV2' AND migration_id IN (53, 54)) AS previewRows,
+      SUM(migration_id = 164) AS pendingOutcomeRows
     FROM effect_sql_migrations
   `;
   const row = rows[0];
-  return (row?.latestId ?? 0) < latestMigrationId || (row?.previewRows ?? 0) > 0;
+  const latestId = row?.latestId ?? 0;
+  return (
+    latestId < latestMigrationId ||
+    (row?.previewRows ?? 0) > 0 ||
+    // reconcileScheduledTaskPendingOutcomeId runs 164 on such a ledger.
+    (latestId > 164 && (row?.pendingOutcomeRows ?? 0) === 0)
+  );
 });
 
 const run = Migrator.make({});
@@ -466,6 +478,8 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
   const previewMigrations = includesV2 && hasPending ? yield* reconcileV2PreviewMigration() : [];
   if (includesV2) {
     if (hasPending) yield* reconcileCapsuleMovesId();
+    // Writes only for a ledger that lacks 164, which may already be at this build's head.
+    yield* reconcileScheduledTaskPendingOutcomeId();
     yield* assertV2MigrationsCanRun(toMigrationInclusive);
   }
   const sql = yield* SqlClient.SqlClient;

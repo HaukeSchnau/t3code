@@ -113,7 +113,7 @@ import { ServerSettingsPatch } from "./settings.ts";
 import {
   ServerSettingsApplyInput,
   ServerSettingsSnapshot,
-  ServerSettingsUpdateResult,
+  StoredSettingsUpdateResult,
 } from "./settingsCli.ts";
 import {
   PullRequestDiffInput,
@@ -979,7 +979,7 @@ class EnvironmentServerHttpApi extends HttpApiGroup.make("server")
     HttpApiEndpoint.post("patchSettings", "/api/server/settings", {
       headers: OptionalBearerHeaders,
       payload: Schema.Struct({ patch: ServerSettingsPatch }),
-      success: ServerSettingsUpdateResult,
+      success: StoredSettingsUpdateResult,
       error: [
         EnvironmentHttpBadRequestError,
         EnvironmentScopeRequiredError,
@@ -991,7 +991,7 @@ class EnvironmentServerHttpApi extends HttpApiGroup.make("server")
     HttpApiEndpoint.post("applySettings", "/api/server/settings/apply", {
       headers: OptionalBearerHeaders,
       payload: ServerSettingsApplyInput,
-      success: ServerSettingsUpdateResult,
+      success: StoredSettingsUpdateResult,
       error: [
         EnvironmentHttpBadRequestError,
         EnvironmentScopeRequiredError,
