@@ -249,6 +249,7 @@ import { acceptsGeneratedTitle } from "./threadTitleMode.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ReleaseLease from "../status/ReleaseLease.ts";
+import { UsageLimitHubRoom } from "../usage/UsageLimitSources.ts";
 
 const isMessageQuestionAnswer = Schema.is(
   Schema.Union([TrimmedNonEmptyString, Schema.NonEmptyArray(TrimmedNonEmptyString)]),
@@ -1788,6 +1789,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const worktreeSetupTracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
   const projectionStore = yield* ProjectionStoreV2;
   const effectOutbox = yield* EffectOutbox.EffectOutboxV2;
+  const hubRoom = yield* UsageLimitHubRoom;
   const releaseLease = yield* Effect.serviceOption(ReleaseLease.ReleaseLease);
   const releaseLeaseHeld = Option.isSome(releaseLease)
     ? releaseLease.value.held
@@ -7835,7 +7837,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const failure = latestRootProviderFailure(run, projection.turnItems);
       const recovery = projection.thread.limitRecovery;
       const now = yield* DateTime.now;
-      const early = command.usageLimitHubHasRoom === true;
+      // Before its reset, a continuation runs only on room the hub reads now for the thread's
+      // current instance and model, so neither a client nor a stale sweep can start it early.
+      const early = recovery != null && Date.parse(recovery.resetAt) > DateTime.toEpochMillis(now);
       // An early wake may end the snooze the recovery set for its reset, never one the user set.
       const snoozeBlocks =
         projection.thread.snoozedUntil != null &&
@@ -7853,13 +7857,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         recovery.requestId !== command.usageLimitRecoveryRequestId ||
         recovery.runId !== run.id ||
         recovery.resetAt !== failure.resetAt ||
-        (!early && Date.parse(recovery.resetAt) > DateTime.toEpochMillis(now)) ||
         projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
         projection.thread.settledOverride === "settled" ||
         projection.thread.providerInstanceId !== run.providerInstanceId ||
         projection.runtimeRequests.some((request) => request.status === "pending") ||
-        snoozeBlocks
+        snoozeBlocks ||
+        // A continuation held behind a moving thread is queued, which latestExecutedRun skips.
+        projection.runs.some(
+          (queued) => queued.status === "queued" && queued.usageLimitContinuationOfRunId === run.id,
+        ) ||
+        (early &&
+          !(yield* hubRoom.hasRoom(
+            projection.thread.providerInstanceId,
+            projection.thread.modelSelection.model,
+            DateTime.toEpochMillis(run.completedAt ?? now),
+          )))
       ) {
         yield* emit(
           events,
@@ -7870,7 +7883,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           occurredAt: now,
           payload: {
             ...projection.thread,
-            ...(recovery?.autoResume &&
+            // A refused early wake keeps the request, so the resume at the reset still matches it.
+            ...(!early &&
+            recovery?.autoResume &&
             recovery.requestId === command.usageLimitRecoveryRequestId &&
             recovery.runId === command.usageLimitContinuationOfRunId &&
             projection.thread.snoozedUntil != null &&
@@ -18539,7 +18554,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             thread.limitRecovery.resetAt === input.limitRecovery.resetAt
           )
             return;
-          const command = { type: "thread.metadata.update", ...input } as const;
+          const now = yield* DateTime.now;
+          // A snooze the user set after the sweep read its candidate keeps its own deadline.
+          const userSnoozed =
+            thread.snoozedUntil != null &&
+            DateTime.toEpochMillis(thread.snoozedUntil) > DateTime.toEpochMillis(now);
+          const command = {
+            type: "thread.metadata.update",
+            ...input,
+            ...(userSnoozed ? { limitRecovery: { ...input.limitRecovery, snooze: false } } : {}),
+          } as const;
           // A Stop that reached the run before its limit failure landed had nothing to disarm.
           const stopped = yield* stopReachedRun(command, input.threadId, input.limitRecovery.runId);
           yield* dispatchWithReceiptEffect(

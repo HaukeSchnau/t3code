@@ -9666,6 +9666,20 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           (row) => row.id === threadId,
         ),
       );
+      // regression: after a switch to another instance the orchestrator declines the continuation,
+      // so a candidate for it would re-dispatch on every sweep.
+      const setInstance = (instance: string) => sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(payload_json, '$.providerInstanceId', ${instance}) WHERE thread_id = ${threadId}`;
+      const [threadRow] = yield* sql<{ readonly instance: string }>`
+        SELECT json_extract(payload_json, '$.providerInstanceId') AS instance
+        FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId}`;
+      yield* setInstance("other-instance");
+      assert.isUndefined(
+        (yield* store.getLimitRecoveryCandidates(recoveryOptions)).find(
+          (row) => row.id === threadId,
+        ),
+      );
+      yield* setInstance(threadRow!.instance);
       yield* sql`UPDATE orchestration_v2_projection_threads
         SET payload_json = json_set(payload_json, '$.limitRecovery', json(${encodeUnknownJsonString(recovery)}), '$.snoozedUntil', NULL)
         WHERE thread_id = ${threadId}`;
