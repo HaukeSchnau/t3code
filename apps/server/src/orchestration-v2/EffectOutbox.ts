@@ -33,6 +33,13 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { forkParked } from "../serverActivation.ts";
 
+/**
+ * The command that sends a steer its run never read again, from unread-steer recovery or a steer
+ * effect that found the turn ended. One receipt for both, so the steer goes out once.
+ */
+export const steerFollowUpCommandId = (runId: RunId, messageId: MessageId) =>
+  CommandId.make(`command:unread-steer:${runId}:${messageId}`);
+
 export const OrchestrationEffectRequestV2 = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("provider-runtime.continue"),

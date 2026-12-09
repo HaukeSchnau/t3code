@@ -243,14 +243,9 @@ export const make = Effect.gen(function* () {
       .toSorted((left, right) => DateTime.Order(left.createdAt, right.createdAt))
       .at(-1);
     if (finalMessage === undefined) return;
-    const latestUserMessage = yield* projections.getLatestUserReply(threadId);
-    // The user already wrote again; the decider would drop the ask anyway.
-    if (
-      latestUserMessage !== undefined &&
-      DateTime.isGreaterThan(latestUserMessage.createdAt, run.completedAt)
-    ) {
-      return;
-    }
+    // The user already wrote again; the decider would drop the ask anyway. A command such as
+    // `/compact` answers nothing, so it lets the ask through.
+    if ((yield* projections.getLatestUserReply(threadId, run.completedAt)) !== undefined) return;
     // What the ending answered, also a reply bound to an ask, which stops no ask but was still
     // the user's latest word, so the model can tell when the ending hands it back.
     const userMessage = yield* projections.getUserReplyAt(threadId, run.completedAt);

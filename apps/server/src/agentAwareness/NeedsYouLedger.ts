@@ -109,7 +109,7 @@ export class NeedsYouLedger extends Context.Service<
       SqlError.SqlError
     >;
     /**
-     * Records new subjects as decided, marks completions superseded, ends resolved subjects (and
+     * Records new subjects as decided, marks completions and failures superseded, ends resolved subjects (and
      * their reminders), cancelling the open deliveries of both, opens resolved asks again, adds
      * checks and moves the cursor, in one transaction.
      */
@@ -304,11 +304,12 @@ const make = Effect.gen(function* () {
         changed = true;
         yield* insertDeliveries(subject.id, decision.tokens);
       }
-      // A superseded completion is never presented again: clients learn it from a new version.
+      // A superseded completion or failure is never presented again: clients learn it from a new
+      // version.
       for (const id of input.supersede ?? []) {
         const rows = yield* sql<{ readonly state: SubjectState; readonly version: number | null }>`
           SELECT state, version FROM needs_you_subjects
-          WHERE id = ${id} AND kind = 'completed' AND superseded = 0
+          WHERE id = ${id} AND kind IN ('completed', 'failed') AND superseded = 0
         `;
         const row = rows[0];
         if (row === undefined) continue;

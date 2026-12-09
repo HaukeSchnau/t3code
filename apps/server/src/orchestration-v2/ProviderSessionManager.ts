@@ -1081,6 +1081,7 @@ export const layerWithOptions = (
                   reason,
                 },
                 resolvedAt: now,
+                ...(input.reason === "runtime_error" ? { closedByFailure: true as const } : {}),
               },
             });
 
@@ -1134,7 +1135,11 @@ export const layerWithOptions = (
         }
 
         if (events.length > 0) {
-          yield* eventSink.write({ events });
+          yield* eventSink.write({
+            guardPendingUserInputCancellations: true,
+            releasedProviderSessionId: providerSessionId,
+            events,
+          });
         }
       });
 

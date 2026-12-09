@@ -24,12 +24,14 @@ import {
   AuthSourceControlWriteScope,
   type EnvironmentId,
   type ScopedThreadRef,
+  type ThreadAsk,
   type ThreadAskId,
   type ThreadOpenAsk,
   type ThreadId,
   ProviderInteractionMode,
   RuntimeMode,
 } from "@t3tools/contracts";
+import { lostQuestionDetail } from "@t3tools/client-runtime/state/thread-inbox";
 import {
   effectiveSnoozed,
   isIndefiniteSnooze,
@@ -122,6 +124,8 @@ interface ThreadLifecycleInput {
   readonly threadDetailRef: ScopedThreadRef | null;
   readonly activeThreadKey: string | null;
   readonly activeThreadShell: EnvironmentThreadShell | null;
+  /** The thread's asks from its detail, which hold what a lost question asked in full. */
+  readonly threadAsks: ReadonlyArray<ThreadAsk> | undefined;
   /** The usage-limit recovery banner shows this snooze and its Wake now. */
   readonly limitRecoveryHoldsSnooze: boolean;
   readonly activeLatestRun: EnvironmentThreadShell["latestRun"];
@@ -796,6 +800,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
       : askNowItem(
           {
             ask: openAsk,
+            lostQuestion: lostQuestionDetail(openAsk, input.threadAsks),
             pageTitle: askPageTitle,
             canOperate: canOperateThread,
             onOpenPage: openAskPage,

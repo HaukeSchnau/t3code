@@ -225,10 +225,12 @@ function makeHarness(
         rootThreadId: id,
         groups: typeof openAsks === "function" ? openAsks() : openAsks,
       })),
-    getLatestUserReply: () =>
+    getLatestUserReply: (_id, after) =>
       Effect.succeed(
         userReplies.findLast(
-          (candidate) => !candidate.context?.records.some((record) => record.kind === "ask"),
+          (candidate) =>
+            !candidate.context?.records.some((record) => record.kind === "ask") &&
+            (after === undefined || DateTime.isGreaterThan(candidate.createdAt, after)),
         ),
       ),
     getUserReplyAt: (_id, at) =>

@@ -1,5 +1,6 @@
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import type { AskReplyContextRecord } from "@t3tools/contracts";
+import { askReplyStanding } from "@t3tools/shared/composerContextReferences";
 import { imageMimeType } from "@t3tools/shared/image";
 import { videoMimeType } from "@t3tools/shared/video";
 import { msg } from "gt-react-native";
@@ -111,16 +112,12 @@ export function contextChipLabel(
       );
 }
 
-/** Whether the ask had ended when the reply arrived, as the server stamped it. */
-export function askReplyEnded(record: Pick<AskReplyContextRecord, "status">): boolean {
-  return record.status !== undefined && record.status !== "open";
-}
-
 export function askReplyChipLabel(
   record: Pick<AskReplyContextRecord, "text" | "status">,
   resolve: MessageResolver = m,
 ): string {
-  return askReplyEnded(record)
+  const standing = askReplyStanding(record);
+  return standing === "replaced" || standing === "ended"
     ? resolve(msg`Older ask: ${{ ask: record.text }}`)
     : resolve(msg`Re: ${{ ask: record.text }}`);
 }

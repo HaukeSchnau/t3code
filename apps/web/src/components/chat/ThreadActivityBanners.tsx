@@ -106,6 +106,8 @@ export function childInputNowItem(
 export function askNowItem(
   input: {
     readonly ask: ThreadOpenAsk;
+    /** A lost question's questions and choices beyond its line (`lostQuestionDetail`). */
+    readonly lostQuestion: string | null;
     /** The title of the page a page ask came from, when the loaded timeline holds it. */
     readonly pageTitle: string | null;
     readonly canOperate: boolean;
@@ -132,19 +134,28 @@ export function askNowItem(
           : resolve(msg`${{ page: pageTitle }} is waiting for you`),
     description: renderId === null ? ask.why : ask.text,
     children:
-      input.canOperate && ask.options !== undefined ? (
-        <div className="flex flex-wrap gap-1 pt-0.5">
-          {ask.options.map((option) => (
-            <Button
-              key={option}
-              size="xs"
-              variant="secondary"
-              disabled={input.answering === true}
-              onClick={() => onAnswer(ask, option)}
-            >
-              {option}
-            </Button>
-          ))}
+      input.lostQuestion !== null || (input.canOperate && ask.options !== undefined) ? (
+        <div className="flex flex-col gap-1.5 pt-0.5">
+          {input.lostQuestion === null ? null : (
+            <p className="whitespace-pre-wrap wrap-anywhere text-caption text-muted-foreground">
+              {input.lostQuestion}
+            </p>
+          )}
+          {input.canOperate && ask.options !== undefined ? (
+            <div className="flex flex-wrap gap-1">
+              {ask.options.map((option) => (
+                <Button
+                  key={option}
+                  size="xs"
+                  variant="secondary"
+                  disabled={input.answering === true}
+                  onClick={() => onAnswer(ask, option)}
+                >
+                  {option}
+                </Button>
+              ))}
+            </div>
+          ) : null}
         </div>
       ) : undefined,
     actions: (

@@ -1,4 +1,7 @@
-import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
+import {
+  lostQuestionsAnsweredBy,
+  projectComposerContextForProvider,
+} from "@t3tools/shared/composerContextReferences";
 import {
   MessageId,
   type ModelSelection,
@@ -23,6 +26,7 @@ import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
+import { isAskAnswer } from "./ThreadAskDecider.ts";
 
 const yieldToRuntime = Effect.yieldNow.pipe(
   Effect.andThen(
@@ -451,6 +455,13 @@ export const layer: Layer.Layer<
             mcpAppModelContext,
             input.threadId,
           );
+          // Only a user's reply answers a lost question, which it then brings the agent.
+          const lostQuestions = isAskAnswer(message)
+            ? lostQuestionsAnsweredBy(
+                message.id,
+                (yield* projections.getThread(input.threadId)).asks,
+              )
+            : [];
           yield* loaded.session.value
             .steerTurn({
               threadId: input.threadId,
@@ -468,6 +479,7 @@ export const layer: Layer.Layer<
                   projectComposerContextForProvider({
                     text: message.text,
                     records: message.context?.records ?? [],
+                    lostQuestions,
                   }),
                 ),
                 attachments: message.attachments,

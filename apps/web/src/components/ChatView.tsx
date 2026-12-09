@@ -2983,6 +2983,7 @@ export default function ChatView(props: ChatViewProps) {
     threadDetailRef: routeThreadDetailRef,
     activeThreadKey,
     activeThreadShell,
+    threadAsks: serverProjection?.thread.asks,
     activeLatestRun,
     limitRecoveryHoldsSnooze,
     activeProjectCwd,
@@ -4294,6 +4295,7 @@ export default function ChatView(props: ChatViewProps) {
                       : parentThreadLink
                   }
                   workflowOpening={workflowOpening}
+                  threadAsks={serverProjection?.thread.asks}
                   supportsConversationRollback={supportsConversationRollback}
                   threadStartCheckpointAvailable={threadStartCheckpointAvailable}
                   availableRevertTurnCounts={availableRevertTurnCounts}

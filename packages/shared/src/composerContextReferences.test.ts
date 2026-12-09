@@ -3,6 +3,9 @@ import {
   type ComposerContextRecord,
   EnvironmentId,
   MessageId,
+  RunId,
+  RuntimeRequestId,
+  type ThreadAsk,
   ThreadAskId,
   ThreadId,
 } from "@t3tools/contracts";
@@ -18,6 +21,8 @@ import {
   isImageReferencesOnly,
   parseComposerContextHref,
   askReplyMessage,
+  askReplyStanding,
+  lostQuestionsAnsweredBy,
   projectComposerContextForProvider,
   restoreAttachmentOnlyBootstrapPrompt,
   stripAttachmentOnlyBootstrapPrompt,
@@ -26,6 +31,7 @@ import {
   threadLinkContextReferences,
   toComposerContextId,
   toKindScopedComposerContextId,
+  withLostQuestionReferences,
 } from "./composerContextReferences.ts";
 import { hostedThreadLink } from "./threadLinks.ts";
 
@@ -195,6 +201,96 @@ describe("provider projection", () => {
     label: "Future",
     payload: { a: "<b>" },
   };
+
+  const lostAsk = {
+    id: ThreadAskId.make("lost_question:request-1"),
+    text: "Deploy now or tonight?",
+    lostQuestion: {
+      question: "Deploy now or tonight?\nOptions: Now (at once); Tonight (at 22:00)",
+    },
+  };
+  const quoted = `${lostAsk.lostQuestion.question}\n`;
+
+  it("quotes a lost question to the agent with the answer sent from its ask", () => {
+    const reply = askReplyMessage(lostAsk, "Tonight");
+    const [record] = reply.context.records as ReadonlyArray<ComposerContextRecord>;
+    const records = [{ ...record!, status: "open" } as ComposerContextRecord];
+    expect(
+      projectComposerContextForProvider({ text: reply.text, records, lostQuestions: [lostAsk] }),
+    ).toContain(
+      `The user sent this from your open ask "Deploy now or tonight?" (lost_question:request-1), as its answer.\nThat ask is the question you asked with your question tool before your run ended. The tool call never got its answer; this message is the answer. You asked:\n${quoted}`,
+    );
+    expect(projectComposerContextForProvider({ text: reply.text, records })).not.toContain(
+      "You asked:",
+    );
+  });
+
+  it("puts a lost question ahead of a reply the user wrote elsewhere", () => {
+    const projected = projectComposerContextForProvider({
+      text: "Ship it",
+      records: [],
+      lostQuestions: [lostAsk],
+    });
+    expect(projected).toMatch(
+      /^\[Ask: Open question: Deploy now or tonight\?; ref=.+\]\n\nShip it\n/,
+    );
+    expect(projected).toContain(
+      `Your question "Deploy now or tonight?" (lost_question:request-1) was still open when the user wrote this; it may answer it.\nYou asked it with your question tool before your run ended, and the tool call never got its answer. The question in full:\n${quoted}`,
+    );
+    expect(projected).not.toContain("as its answer");
+  });
+
+  it("puts a lost question's reference on a line of its own, so the reply's code fence stays one", () => {
+    const fenced = "```sh\nsystemctl restart t3\n```";
+    const { text, records } = withLostQuestionReferences({ text: fenced, records: [] }, [lostAsk]);
+    const [reference] = collectComposerContextReferences(text);
+    expect(reference?.contextId).toBe(records[0]?.contextId);
+    expect(text).toBe(`${reference?.source}\n\n${fenced}`);
+  });
+
+  it("quotes a lost question in front when the reply lost its own reference in an edit", () => {
+    const { context } = askReplyMessage(lostAsk, "Tonight");
+    const projected = projectComposerContextForProvider({
+      text: "Tonight at 22:00",
+      records: context.records,
+      lostQuestions: [lostAsk],
+    });
+    expect(projected).toContain(`The question in full:\n${quoted}`);
+    expect(projected).toContain("Tonight at 22:00");
+  });
+
+  it("finds only the lost questions a message answers", () => {
+    const answered = (id: string, answeredBy: string, lost: boolean): ThreadAsk => ({
+      id: ThreadAskId.make(id),
+      source: { type: "turn_end", runId: RunId.make("run-1") },
+      text: `Ask ${id}`,
+      ...(lost
+        ? { lostQuestion: { requestId: RuntimeRequestId.make(id), question: `Question ${id}` } }
+        : {}),
+      raisedAt: "2026-12-10T10:00:00.000Z",
+      status: "answered",
+      answeredBy: MessageId.make(answeredBy),
+    });
+    const asks = [
+      answered("lost", "reply", true),
+      answered("other-reply", "later", true),
+      answered("detected", "reply", false),
+    ];
+    expect(lostQuestionsAnsweredBy(MessageId.make("reply"), asks)).toEqual([
+      { id: "lost", text: "Ask lost", lostQuestion: asks[0]!.lostQuestion },
+    ]);
+    expect(lostQuestionsAnsweredBy(MessageId.make("reply"), undefined)).toEqual([]);
+  });
+
+  it("reads a reply the user wrote elsewhere as an open question, whatever its stamp", () => {
+    const elsewhere = { question: "Deploy?", fromAsk: false };
+    expect(askReplyStanding({ status: "missing" }, elsewhere)).toBe("open_question");
+    expect(askReplyStanding({}, { ...elsewhere, fromAsk: true })).toBe("answer");
+    expect(askReplyStanding({})).toBe("answer");
+    expect(askReplyStanding({ status: "open" })).toBe("answer");
+    expect(askReplyStanding({ status: "replaced" })).toBe("replaced");
+    expect(askReplyStanding({ status: "dismissed" })).toBe("ended");
+  });
 
   it("lists a preview annotation's elements in its payload", () => {
     const annotation: ComposerContextRecord = {

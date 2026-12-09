@@ -33,8 +33,11 @@ import { upgradeLegacyContextMessage } from "@t3tools/shared/composerContextLega
 import { encodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
 import {
   collectComposerContextReferences,
+  type LostQuestionAsk,
+  type LostQuestionQuote,
   sanitizeComposerContextLabel,
   toKindScopedComposerContextId,
+  withLostQuestionReferences,
 } from "@t3tools/shared/composerContextReferences";
 
 import {
@@ -643,6 +646,8 @@ export interface ResolvedUserMessageContext {
   text: string;
   records: ReadonlyArray<ComposerContextRecord>;
   recordsById: ReadonlyMap<string, ComposerContextRecord>;
+  /** The lost questions the message answers, keyed by their records' ids. */
+  quotes: ReadonlyMap<string, LostQuestionQuote>;
 }
 
 export function selectedMessageContextFragment(input: {
@@ -668,16 +673,22 @@ export function selectedMessageContextFragment(input: {
   });
 }
 
-export function resolveUserMessageContext(message: {
-  text: string;
-  context?: OrchestrationMessageContext | undefined;
-}): ResolvedUserMessageContext {
-  const resolved = message.context
-    ? { text: message.text, records: message.context.records }
-    : upgradeLegacyContextMessage(message.text);
+/** The agent got each lost question a message answers with it, so the message names it too. */
+export function resolveUserMessageContext(
+  message: {
+    text: string;
+    context?: OrchestrationMessageContext | undefined;
+  },
+  lostQuestions: ReadonlyArray<LostQuestionAsk> = [],
+): ResolvedUserMessageContext {
+  const resolved = withLostQuestionReferences(
+    message.context
+      ? { text: message.text, records: message.context.records }
+      : upgradeLegacyContextMessage(message.text),
+    lostQuestions,
+  );
   return {
-    text: resolved.text,
-    records: resolved.records,
+    ...resolved,
     recordsById: new Map(resolved.records.map((record) => [record.contextId, record])),
   };
 }

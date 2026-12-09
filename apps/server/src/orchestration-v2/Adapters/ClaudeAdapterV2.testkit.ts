@@ -867,6 +867,7 @@ function makeReplayQueryRunner(
         interrupt: replayEffect(() => {
           assertNextOutboundFrame({ type: "query.interrupt" });
         }),
+        isClosed: Effect.succeed(false),
         close: Effect.void,
       };
     },

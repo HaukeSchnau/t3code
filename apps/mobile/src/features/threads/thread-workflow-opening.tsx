@@ -7,7 +7,7 @@ import {
   workflowOpeningParentThreadId,
   type RuntimeSubagent,
 } from "@t3tools/client-runtime/state/subagentRuntime";
-import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ScopedThreadRef, ThreadAsk, ThreadId } from "@t3tools/contracts";
 import type { EnvironmentThread } from "@t3tools/client-runtime/state/shell";
 import { Atom } from "effect/reactivity";
 import { T, useGT, useMessages } from "gt-react-native";
@@ -26,6 +26,14 @@ import { withTokenStarts } from "../../lib/highlights";
 const FOLDED_SCRIPT_LINES = 10;
 
 const NO_THREAD_ATOM = Atom.make<EnvironmentThread | null>(null);
+
+/** The thread's asks, which keep their identity through updates that leave them alone. */
+export function useThreadAsks(ref: ScopedThreadRef | null): ReadonlyArray<ThreadAsk> | undefined {
+  return useAtomValue(
+    ref === null ? NO_THREAD_ATOM : environmentThreadDetails.threadAtom(ref),
+    (thread) => thread?.projection.thread.asks,
+  );
+}
 
 export function useWorkflowOpening(ref: ScopedThreadRef | null) {
   const messages = useMessages();
