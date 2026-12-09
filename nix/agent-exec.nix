@@ -4,6 +4,7 @@
   pkgs,
   devenv,
   passt,
+  nix,
   lib ? pkgs.lib,
 }:
 # The workspace adapter relies on 2.3.1's entry tasks and lock handling.
@@ -30,7 +31,6 @@ let
         jq
         git
         jujutsu
-        nix
         cacert
         openssh
         curl
@@ -42,7 +42,10 @@ let
         unzip
         python3
       ]
-      ++ [ devenv ];
+      ++ [
+        devenv
+        nix
+      ];
   };
 in
 pkgs.stdenvNoCC.mkDerivation {
