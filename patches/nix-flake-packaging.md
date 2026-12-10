@@ -60,7 +60,10 @@ any dependency graph. Vendored package tarballs such as `apps/web/deps/*.tgz` co
 pnpm installs from them. Both bundles import every `packages/provider-*`, `packages/secret-provider-*`,
 `packages/source-control-*` and `packages/issue-tracker-*` package except the test kits, so
 `integrationPackages` in `flake.nix` selects those by name and picks up packages upstream adds. A build
-config that imports a new `scripts/lib` helper needs that file added to its source set.
+config that imports a new `scripts/lib` helper needs that file added to its source set. The server bundle inlines
+workspace packages it declares only as dev dependencies, such as `@t3tools/audio-cpp`, so each one needs
+its folder in the server's source set too; without it the bundle keeps the import, and the release fails
+to start with `ERR_MODULE_NOT_FOUND`.
 
 Production Nix builds disable web and server source maps. Local and development builds retain source maps by
 default; set `T3CODE_WEB_SOURCEMAP=false` or `T3CODE_SERVER_SOURCEMAP=false` to reproduce the production mode.
