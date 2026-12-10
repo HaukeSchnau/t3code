@@ -87,7 +87,10 @@ export function SidebarDragBoundary(props: {
     <SortableSidebarMarker
       marker={props.marker}
       data-testid={`sidebar-${props.marker}`}
-      className={cn("pointer-events-none relative mx-0.5 -mb-px", !props.rule && "h-0")}
+      className={cn(
+        "pointer-events-none relative mx-0.5 -mb-px",
+        props.visible ? "h-6" : !props.rule && "h-0",
+      )}
     >
       {props.rule ? <div aria-hidden className="mx-2 my-1.5 h-px bg-sidebar-border/70" /> : null}
       {props.visible ? (

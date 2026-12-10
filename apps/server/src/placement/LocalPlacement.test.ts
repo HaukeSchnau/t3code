@@ -102,7 +102,7 @@ const layerFor = (
         SourceControlRepositoryService.layer.pipe(
           Layer.provide(
             Layer.mock(SourceControlProviderRegistry.SourceControlProviderRegistry)({
-              resolveLink: () => undefined,
+              resolveLink: () => Effect.undefined,
             }),
           ),
           Layer.provide(GitVcsDriver.layer.pipe(Layer.provide(VcsProcess.layer))),

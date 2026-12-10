@@ -30,7 +30,8 @@ import {
   threadNotificationTag,
   unlockNotificationAudio,
 } from "../threadNotifications";
-import { filterSidebarV2VisibleThreads, resolveSidebarThreadStatus } from "./Sidebar.logic";
+import { filterVisibleThreadListThreads } from "@t3tools/client-runtime/state/thread-list";
+import { resolveSidebarThreadStatus } from "./Sidebar.logic";
 import {
   claimedNeedsYouSubject,
   claimNeedsYouSubject,
@@ -47,6 +48,7 @@ import {
   type PresentationChannel,
   type ShellAlertsSeen,
 } from "./ThreadNotificationCoordinator.logic";
+import { isThreadPoppedOut, isThreadPopoutFocused, revealThreadPopout } from "../threadPopoutStore";
 import { toastManager } from "./ui/toast";
 
 /** Threads in Needs you across every environment, which the tab title and badges show. */
@@ -95,6 +97,7 @@ export function startThreadNotifications(
     EnvironmentId,
     { readonly unsubscribe: () => void; readonly retry: () => void }
   >();
+  let notificationSequence = 0;
 
   // Toasts by thread key, so hiding or opening a thread, or removing its environment, closes them.
   const openToasts = new Map<string, Array<{ readonly id: ToastId; readonly tag: string }>>();
@@ -245,11 +248,15 @@ export function startThreadNotifications(
           ? `${thread.title}: ${subject.text ?? ""}`
           : thread.title;
     const tag = subjectTag(environmentId, subject);
-    const open = () =>
+    const threadRef = { environmentId, threadId: thread.id };
+    const navigate = () =>
       void router.navigate({
         to: "/$environmentId/$threadId",
         params: { environmentId, threadId: thread.id },
       });
+    const open = () => {
+      if (!revealThreadPopout(threadRef)) navigate();
+    };
     const sound = () => {
       if (!tabState().sound || quiet) return;
       void playNotificationSound(completion ? "completion" : "input", () =>
@@ -297,21 +304,25 @@ export function startThreadNotifications(
       sound();
       return true;
     }
+    const windows = isWindowsPlatform(navigator.platform);
     try {
       const notification = new Notification(title, {
         body,
-        tag,
+        // Windows closes a toast that reuses a tag as soon as it shows, so its click never fires;
+        // the thread's previous one is closed below instead.
+        tag: windows ? `${tag}-${(notificationSequence += 1)}` : tag,
         silent: true,
         // Windows drops clicks after a toast moves into Notification Center.
-        requireInteraction: completion && isWindowsPlatform(navigator.platform),
+        requireInteraction: completion && windows,
       });
       pending.get(tag)?.notification.close();
       pending.set(tag, { environmentId, threadId: thread.id, notification });
       notification.addEventListener("click", () => {
         notification.close();
+        if (revealThreadPopout(threadRef)) return;
         window.focus();
         void window.desktopBridge?.revealWindow().catch(() => undefined);
-        open();
+        navigate();
       });
     } catch {
       // Some browsers expose Notification but reject desktop presentation.
@@ -359,10 +370,20 @@ export function startThreadNotifications(
           continue;
         }
         if (target === null) continue;
+        const threadRef = { environmentId, threadId: subject.threadId };
+        // A thread watched in its own focused window is seen there; the main window has only a
+        // placeholder for a popped-out thread.
+        const popoutFocused = isThreadPopoutFocused(threadRef);
+        const state = tabState();
         const tab = {
-          ...tabState(),
+          ...state,
+          focused: state.focused || popoutFocused,
           scheduled: subject.source === "reminder" || subject.source === "digest",
-          viewing: active.environmentId === environmentId && active.threadId === subject.threadId,
+          viewing:
+            popoutFocused ||
+            (active.environmentId === environmentId &&
+              active.threadId === subject.threadId &&
+              !isThreadPoppedOut(threadRef)),
         };
         const channel = presentationChannel(tab);
         if (channel === null) {
@@ -410,12 +431,11 @@ export function startThreadNotifications(
       const requests = registry.get(
         environmentThreadShells.pendingSubagentRequestsAtom(environmentId),
       );
-      const threads = filterSidebarV2VisibleThreads(
+      const threads = filterVisibleThreadListThreads(
         shell.snapshot.value.threads.map((raw) =>
           presentThreadShell(environmentId, raw, requests.get(raw.id) ?? null),
         ),
-        null,
-        registry.get(environmentThreadShells.delegatedUnderParentAtom),
+        { delegatedUnderParent: registry.get(environmentThreadShells.delegatedUnderParentAtom) },
       );
       const next = shellAlerts(seen, threads, new Date().toISOString());
       seen = next.seen;
@@ -595,11 +615,9 @@ export function startThreadNotifications(
   let shownCount: number | null = null;
   const updateNeedsYou = () => {
     const count = threadsNeedingYou(
-      filterSidebarV2VisibleThreads(
-        registry.get(environmentThreadShells.quietThreadShellsAtom),
-        null,
-        registry.get(environmentThreadShells.delegatedUnderParentAtom),
-      ),
+      filterVisibleThreadListThreads(registry.get(environmentThreadShells.quietThreadShellsAtom), {
+        delegatedUnderParent: registry.get(environmentThreadShells.delegatedUnderParentAtom),
+      }),
       { now: new Date().toISOString() },
     ).length;
     if (count === shownCount) return;
