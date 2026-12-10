@@ -26,7 +26,9 @@ handling, because the maintainer and their agents work in jj repositories.
   its own work leaves nothing to seal. A `@` the agent described stays as it is, unrenamed,
   unsplit and without a new change on top, because the agent may keep working in it. Seals get
   a provisional message at once and the commit writer's message later, so finalization never
-  waits on a model.
+  waits on a model. Because a failed run whose turn started keeps its checkpoint, upstream's
+  edit of the first prompt after a failed provider handoff (#49762) works only when the
+  session failed to open; otherwise the rewind is refused.
 - Several threads may share a checkout. Files are attributed per turn from provider-reported paths
   and from time slices with one running turn (`jj/JjWorkingCopyState.ts`). Ambiguous files stay
   in `@` until assigned (`vcs.jj.assignPaths`).

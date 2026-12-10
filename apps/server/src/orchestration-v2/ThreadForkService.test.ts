@@ -1,6 +1,5 @@
 import { assert, it } from "@effect/vitest";
 import {
-  CommandId,
   ContextTransferId,
   EnvironmentId,
   MessageId,
@@ -12,8 +11,8 @@ import {
   ProviderInstanceId,
   ProviderThreadId,
   RunId,
+  ThreadAskId,
   ThreadId,
-  type ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -149,6 +148,13 @@ it.effect("resets a fork's pin, snooze, settle and delegation state but keeps it
         threadId: ThreadId.make("linked-parent"),
         title: "Linked parent",
       },
+      handoff: {
+        state: "departed",
+        handoffId: "handoff:fork-source",
+        environmentId: EnvironmentId.make("linked-environment"),
+        label: "Linked laptop",
+        threadId: ThreadId.make("linked-moved-source"),
+      },
       historyOrigin: "v1_import",
       linkOrigin,
       tags: ["private"],
@@ -167,6 +173,7 @@ it.effect("resets a fork's pin, snooze, settle and delegation state but keeps it
     assert.isNull(result.targetThread.activeOrderKey);
     assert.isNull(result.targetThread.autoSettleDisabledAt);
     assert.isUndefined(result.targetThread.delegatedFrom);
+    assert.isUndefined(result.targetThread.handoff);
     assert.equal(result.targetThread.historyOrigin, "v1_import");
     assert.deepEqual(result.targetThread.linkOrigin, linkOrigin);
     assert.deepEqual(result.targetThread.tags, ["private"]);
@@ -222,92 +229,25 @@ it.effect("starts a fork with no placement or move of its own", () =>
   }),
 );
 
-it.effect("starts a fork without the source thread's pending title regeneration", () =>
+it.effect("starts a fork or side chat with none of the asks its source holds", () =>
   Effect.gen(function* () {
     const sourceRun = makeSourceRun("completed");
-    const titleRegeneration = {
-      requestId: CommandId.make("command:fork-source-title"),
-      startedAt: snoozedAt,
-    };
-    const sourceProjection = {
-      ...makeSourceProjection(sourceRun),
-      thread: { ...makeSourceThread(), titleRegeneration },
-    };
-    const result = yield* planFork(sourceRun, sourceProjection);
-
-    assert.isNull(result.targetThread.titleRegeneration);
-    assert.deepEqual(sourceProjection.thread.titleRegeneration, titleRegeneration);
-  }),
-);
-
-it.effect("preserves pull request context without inheriting any watches", () =>
-  Effect.gen(function* () {
-    const sourceRun = makeSourceRun("completed");
-    const watch = {
-      startedAt: DateTime.formatIso(sourceCreatedAt),
-      headSha: "source-head",
-      failedChecks: ["lint"],
-      passed: false,
-      passedChecks: [],
-      remarksThrough: DateTime.formatIso(snoozedAt),
-      remarkIds: ["review-1"],
-      conflicting: true,
-      wakes: 2,
-    };
-    const links = (["agent", "stack", "manual", "stack-dismissed"] as const).map(
-      (source, index) =>
-        ({
-          host: "github.com",
-          repository: "example/repo",
-          number: index + 1,
-          url: `https://github.com/example/repo/pull/${index + 1}`,
-          source,
-          linkedAt: DateTime.formatIso(sourceCreatedAt),
-          snapshot: {
-            state: "open",
-            title: `Pull request ${index + 1}`,
-            headBranch: `feature-${index + 1}`,
-            baseBranch: "main",
-            isDraft: false,
-            updatedAt: null,
-            syncedAt: DateTime.formatIso(snoozedAt),
-          },
-          stack: {
-            kind: "native",
-            id: "stack-1",
-            number: 1,
-            url: "https://github.com/example/repo/stack/1",
-            base: "main",
-            layers: [{ number: 1, headBranch: "feature-1", state: "open" }],
-          },
-        }) satisfies ThreadPullRequestLink,
-    );
-    const watchedLinks: ReadonlyArray<ThreadPullRequestLink> = links.map((link, index) =>
-      index < 2 ? { ...link, watch } : link,
-    );
-    const legacyLink = {
-      projectId: makeSourceThread().projectId,
-      repository: "example/repo",
-      number: 1,
-      url: links[0]!.url,
-    };
-    const sourceProjection = {
-      ...makeSourceProjection(sourceRun),
-      thread: {
-        ...makeSourceThread(),
-        pullRequests: watchedLinks,
-        linkedPullRequest: legacyLink,
-        branchPullRequest: legacyLink,
+    const asks = [
+      {
+        id: ThreadAskId.make("turn_end:run:fork-snoozed-source"),
+        source: { type: "turn_end" as const, runId: sourceRunId },
+        text: "Decide what to do about m1's disk?",
+        raisedAt: "2026-07-24T09:06:00.000Z",
+        status: "open" as const,
       },
-    };
-    const result = yield* planFork(sourceRun, sourceProjection);
-
-    assert.deepEqual(result.targetThread.pullRequests, links);
-    assert.deepEqual(result.targetThread.linkedPullRequest, legacyLink);
-    assert.deepEqual(result.targetThread.branchPullRequest, legacyLink);
-    assert.deepEqual(sourceProjection.thread.pullRequests, watchedLinks);
-    assert.deepEqual(sourceProjection.thread.pullRequests[0]?.watch, watch);
-    assert.deepEqual(sourceProjection.thread.pullRequests[1]?.watch, watch);
+    ];
+    const source = makeSourceProjection(sourceRun);
+    const sourceProjection = { ...source, thread: { ...source.thread, asks } };
+    for (const sideChat of [false, true]) {
+      const result = yield* planFork(sourceRun, sourceProjection, { sideChat });
+      assert.isUndefined(result.targetThread.asks);
+    }
+    assert.deepEqual(sourceProjection.thread.asks, asks);
   }),
 );
 

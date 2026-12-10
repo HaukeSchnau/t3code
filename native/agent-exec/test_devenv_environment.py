@@ -260,20 +260,35 @@ class DevenvEnvironmentTests(unittest.TestCase):
 
     def test_shells_keep_the_environment_their_caller_set_up(self):
         project = {"PATH": "/project/bin", "AGENT_EXEC_REAL_BASH": "/real/bash"}
-        for case, environment, cwd in [
+        activated = {**project, "AGENT_EXEC_ROOT": str(self.root), "AGENT_EXEC_ENVIRONMENT_PATH": "/project/bin"}
+        for case, environment, cwd, caller in [
             # Vite+ runs a cached task with PATH and a few other variables, none of the launcher's.
-            ("cleared by the caller", project, self.root),
+            ("cleared by the caller", project, self.root, "node"),
             # check:changed resolves dependencies in a /tmp copy of the manifests.
-            ("outside the workspace", {**project, "AGENT_EXEC_ROOT": str(self.root),
-                                       "AGENT_EXEC_ENVIRONMENT_PATH": "/project/bin"}, Path("/tmp/copy")),
+            ("outside the workspace", activated, Path("/tmp/copy"), "node"),
             ("after its setup failed", {**project, "AGENT_EXEC_ROOT": str(self.root),
-                                        "AGENT_EXEC_SETUP_FAILED": str(self.root)}, self.root),
+                                        "AGENT_EXEC_SETUP_FAILED": str(self.root)}, self.root, "node"),
+            # git's ssh evaluating a `Match exec` line for a fetch.
+            ("started by ssh", activated, self.root, "ssh"),
         ]:
             with self.subTest(case), patch.dict(os.environ, environment, clear=True), \
                     patch.object(Path, "cwd", return_value=cwd), \
+                    patch.object(workspaces, "caller_command", return_value=caller), \
                     patch.object(workspaces.os, "execvpe") as execute:
                 workspaces.activate(["sh", "-c", "tsc"])
             execute.assert_called_once_with("/real/bash", ["/real/bash", "-c", "tsc"], environment)
+
+    def test_a_caller_whose_name_the_kernel_cut_inside_a_character_starts_shells(self):
+        # The kernel keeps 15 bytes of a process name: here the first byte of the sixth "é".
+        comm = Path("/proc/self/comm")
+        self.addCleanup(comm.write_bytes, comm.read_bytes().rstrip(b"\n"))
+        comm.write_bytes("tool".encode() + "é".encode() * 6)
+        result = subprocess.run(
+            [sys.executable, "-c", "import workspaces; print(ascii(workspaces.caller_command()))"],
+            cwd=Path(workspaces.__file__).parent, capture_output=True, text=True, timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, ascii("tool" + "é" * 5 + "�") + "\n")
 
     def test_broken_setup_runs_commands_with_baseline_tools_and_the_marker_skips_it(self):
         (self.root / "devenv.nix").write_text("invalid Nix")

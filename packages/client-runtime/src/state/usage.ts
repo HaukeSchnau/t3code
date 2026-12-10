@@ -40,11 +40,14 @@ export function environmentIdsKey(environmentIds: Iterable<EnvironmentId>): stri
   return sorted.length === 0 ? "" : JSON.stringify(sorted);
 }
 
-const limitsRefreshes = new Map<EnvironmentId, Promise<unknown>>();
+const limitsRefreshes = new Map<
+  EnvironmentId,
+  { readonly done: Promise<unknown>; readonly automatic: boolean }
+>();
 
 /**
- * One limits check per environment at a time. A manual check waits for the
- * running one and an automatic check skips it. The server spaces the reads themselves.
+ * One limits check per environment at a time. An automatic check skips a running one, and a
+ * manual check joins a manual one. The server spaces the reads themselves.
  */
 export async function refreshUsageLimits<A>(
   environmentId: EnvironmentId,
@@ -52,14 +55,20 @@ export async function refreshUsageLimits<A>(
   automatic = false,
 ): Promise<A | undefined> {
   const pending = limitsRefreshes.get(environmentId);
-  if (pending !== undefined) {
-    return automatic ? undefined : ((await pending) as A);
+  if (pending !== undefined && (automatic || !pending.automatic)) {
+    return automatic ? undefined : ((await pending.done) as A);
   }
-  const current = Promise.resolve()
-    .then(refresh)
-    .finally(() => limitsRefreshes.delete(environmentId));
-  limitsRefreshes.set(environmentId, current);
-  return await current;
+  // A manual refresh asks providers to read again, so it runs after an automatic one, not with it.
+  const entry = {
+    done: (pending?.done.catch(() => undefined) ?? Promise.resolve()).then(refresh),
+    automatic,
+  };
+  limitsRefreshes.set(environmentId, entry);
+  try {
+    return await entry.done;
+  } finally {
+    if (limitsRefreshes.get(environmentId) === entry) limitsRefreshes.delete(environmentId);
+  }
 }
 
 export async function refreshUsage({
