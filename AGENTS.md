@@ -50,6 +50,7 @@ Of note: Most T3 Code contributions will come from T3 Code itself, often control
 ## Terminology
 
 - **you** = the agent reading this file. **we / us / maintainers** = Theo, Julius, and the people building T3 Code. **user** = person driving coding agents in T3 Code. **agent** = coding agent running inside T3 Code.
+- In this fork, you work for Hauke, who owns it. Decisions this file leaves to the maintainers are Hauke's.
 - Domain terms (environment, project, thread, turn, provider, checkpoint, etc.): [00_glossary.md](docs/internals/00_glossary.md).
 
 ## The three ways to hurt yourself
@@ -98,13 +99,15 @@ See [00_development.md](docs/operations/00_development.md) for setup, ports, see
 - Automatically open or update a pull request for completed work, following the fork maintenance workflow below.
 - Conventional commit titles, plain language: `fix(web): new threads no longer spike CPU`.
 - Body: the problem in a sentence or two, then how you fixed it. End with the model and harness that did the work.
-- UI changes need before/after images; motion or timing needs a short video. Upload PR evidence to GitHub—never commit PR-only screenshots or assets.
+- UI changes need before/after images; motion or timing needs a short video. Upload PR evidence to the pull request—never commit PR-only screenshots or assets.
 - One request is one PR. Split only when asked. Outside contributions follow [CONTRIBUTING.md](CONTRIBUTING.md#one-problem).
 - When babysitting: call `watch_pull_request` and end your turn. Do not poll or sleep. Verify each bot finding against the source, fix real ones, dismiss false positives with a written reason. Stay quiet when nothing is new; stop when bots are green on the latest commit.
 
 ## Fork maintenance
 
 This is a personal fork. `origin/main` holds the fork's history and takes upstream syncs; `upstream/main` is the upstream source. Preserve published fork history and integrate upstream through merge commits. Production runs `origin/redesign`: fork `main` plus Maria's upstream redesign stack, rebuilt on every sync and described in `patches/redesign-integration.md` on that bookmark.
+
+Origin is the Gitea instance at git.schnau.dev, and its pull requests and issues stand in wherever this file says GitHub. Open and merge pull requests with `tea`. `tea` can't upload files, so attach PR evidence with `curl -F attachment=@<file>` to `https://git.schnau.dev/api/v1/repos/schnau/t3code/issues/<number>/assets`, with the token from `~/.config/tea/config.yml` in an `Authorization: token` header, and embed the returned `browser_download_url` in the body.
 
 Do not include an upstream merge in unrelated feature or bug-fix work.
 
@@ -116,11 +119,11 @@ Do not use `jj-pull` to synchronize this fork if it would rebase published fork 
 
 Keep changes to upstream-owned code narrow. Document each fork-specific behavior in `patches/*.md`, including why it exists, the requirements upstream does not meet, and what would allow us to remove it. Update the existing document when that behavior changes.
 
-Feature and fix work starts from `redesign@origin`, so you build and test it in the UI production runs. Commit completed work, push a feature bookmark with `jj-push <bookmark>`, and automatically open or update a pull request into `redesign` after relevant checks pass and the working copy has no file changes. Merge it with squash (`do=squash`); merge commits are for `main`. Then backport the landed commit in a second pull request into `main`: `jj duplicate <commit> -o main@origin` (merging `redesign` would carry Maria's stack into `main`), push the revision it prints with `jj-push <bookmark> <revision>`, and open the pull request with base `main`, since T3's pull request action targets `trunk()`, which is `redesign`. A commit that only fits the redesigned UI stays on `redesign`; list it under "Redesign-only work" in `patches/redesign-integration.md`. Upstream syncs target `main` (`.agents/skills/upstream-sync`). Both bookmarks change only through pull requests, except the sync's `redesign` refresh. If concurrent work has an uncertain destination, finish the authorized local work and ask before including it in the push.
+Feature and fix work starts from `redesign@origin`, so you build and test it in the UI production runs. Commit completed work, push a feature bookmark with `jj-push <bookmark>`, and open or update a pull request into `redesign` once relevant checks pass. Merge it with squash (`do=squash`), then run `pnpm fork:backport <landed commit>`. It opens a second pull request, into `main`, which you merge with `do=merge`. A commit that only fits the redesigned UI stays on `redesign`; list it under "Redesign-only work" in `patches/redesign-integration.md`. Upstream syncs target `main` (`.agents/skills/upstream-sync`). Both bookmarks change only through pull requests, except the sync's `redesign` refresh. If concurrent work has an uncertain destination, finish the authorized local work and ask before including it in the push.
 
 ## Coupling to `schnau/fleet`
 
-Since this is a purely personal fork, we have the freedom to invent concepts that are dependent on my specific NixOS-based infrastructure. I have T3 Code mostly running on NixOS servers. While we should maintain clear boundaries as to what belongs in T3 Code vs what belongs in `schnau/fleet`, the repository for my machines, we absolutely can make them dependent on each other, forming a kind of symbiosis between the two.
+T3 Code runs on Hauke's NixOS hosts, which `schnau/fleet` configures, and fork features may depend on them. When a feature needs a host change, such as a service, a secret or an ingress rule, make it in fleet in its own pull request and link the two.
 
 ## Documentation
 
