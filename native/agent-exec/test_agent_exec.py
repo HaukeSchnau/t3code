@@ -17,8 +17,13 @@ class ProjectEnvironmentTests(unittest.TestCase):
         shells.mkdir()
         for name in ["bash", "sh"]:
             (shells / name).touch()
+        self.baseline = self.base / "launcher-baseline"
+        (self.baseline / "bin").mkdir(parents=True)
+        for name in ["nix", "nix-build", "jj"]:
+            (self.baseline / "bin" / name).touch()
         environment = patch.dict(runtime.os.environ, {"AGENT_EXEC_REAL_BASH": "/bin/bash",
-                                                      "AGENT_EXEC_SHELLS": str(shells)})
+                                                      "AGENT_EXEC_SHELLS": str(shells),
+                                                      "AGENT_EXEC_BASE_PROFILE": str(self.baseline)})
         environment.start()
         self.addCleanup(environment.stop)
         self.state = patch.object(runtime, "STATE", self.base / "state")
@@ -219,6 +224,31 @@ class ProjectEnvironmentTests(unittest.TestCase):
         self.assertEqual(environment[token - 1 : token + 2], ["--setenv", "ANTHROPIC_AUTH_TOKEN", secret])
         # bwrap applies --clearenv before the descriptor's --setenv arguments.
         self.assertLess(launched["args"].index("--clearenv"), launched["args"].index("--args"))
+
+    def test_a_retained_workspace_runs_the_launchers_nix_over_its_pinned_baseline(self):
+        record = self.register(self.base / "project")
+        record["home"] = str(self.base / "home")
+        record["workspace"] = {
+            "profile": "familiar",
+            "baseProfile": str(self.base / "older-baseline"),
+            "sourceRoot": str(self.base / "source"),
+            "visibleRoot": str(self.base / "home/project"),
+        }
+        with (
+            patch.dict(runtime.os.environ, {"AGENT_EXEC_DEVENV": "/bin/true"}),
+            patch.object(runtime.workspaces, "ensure_network", return_value=[]),
+            patch.object(runtime.workspaces, "ensure_process_namespace",
+                         return_value={"pid": os.getpid(), "runtime": "/tmp/runtime"}),
+            patch.object(runtime.workspaces, "provider_config"),
+            patch.object(runtime.workspaces, "run_scope", return_value=0),
+            patch.object(runtime.home_layer, "ensure", return_value=self.base / "home-view"),
+        ):
+            runtime.launch(record, record["root"], ["true"])
+        # /run/agent-exec-bin comes before the pinned baseline on the workspace's PATH.
+        bin_dir = runtime.project_state(record) / "bin"
+        for name in ["nix", "nix-build"]:
+            self.assertEqual(os.readlink(bin_dir / name), str(self.baseline / "bin" / name))
+        self.assertFalse((bin_dir / "jj").exists())
 
     def test_ssh_config_includes_are_owned_and_cycles_terminate(self):
         home = self.base / "home"
