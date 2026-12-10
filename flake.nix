@@ -151,6 +151,7 @@
               ./tsconfig.base.json
               ./tsconfig.effect.json
               (productionFiles ./apps/server)
+              (productionFiles ./packages/audio-cpp)
               (productionFiles ./packages/client-runtime)
               (productionFiles ./packages/contracts)
               (productionFiles ./packages/effect-acp)
