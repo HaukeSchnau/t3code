@@ -8,7 +8,8 @@ import { settleTurn } from "../workflows/workflowAgent.ts";
 import * as ThreadIssueService from "./ThreadIssueService.ts";
 import { PullRequestProviderError } from "@t3tools/source-control-core/server/PullRequestProvider";
 import { PullRequestUnavailableError, SourceControlProviderKind } from "@t3tools/contracts";
-import { limitRecoveryCommand } from "./UsageLimitRecoveryWorker.ts";
+import { limitRecoveryCommand, limitRecoveryEarlyResume } from "./UsageLimitRecoveryWorker.ts";
+import { UsageLimitHubRoom } from "../usage/UsageLimitSources.ts";
 import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
@@ -138,6 +139,12 @@ const modelSelection = {
   model: "gpt-5.4",
 } satisfies ModelSelection;
 const alternateInstanceId = ProviderInstanceId.make("codex_alternate");
+// What the hub serving the thread reads during an early wake.
+let hubHasRoom = false;
+const layerHubRoomTest = Layer.succeed(UsageLimitHubRoom, {
+  hasRoom: () => Effect.sync(() => hubHasRoom),
+  changes: Stream.never,
+});
 
 const layerVcsDriverRegistryTest = VcsDriverRegistry.layer.pipe(
   Layer.provide(VcsProcess.layer),
@@ -373,6 +380,7 @@ const layerTest = Layer.mergeAll(
   EffectOutbox.layer,
   ThreadCommandExecutor.layer,
 ).pipe(
+  Layer.provide(layerHubRoomTest),
   Layer.provide(McpSessionRegistryTestkit.layer),
   Layer.provide(McpProviderSessions.layer),
   Layer.provide(SqlitePersistence.layerMemory),
@@ -14887,6 +14895,224 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
       }),
   );
 
+  // Only an early wake with hub room and a recovery snooze runs, and never into a moving or moved
+  // thread.
+  it.effect.each([
+    "recovery-snooze",
+    "user-snooze",
+    "user-snooze-before-arm",
+    "no-room",
+    "moving",
+    "moving-at-reset",
+    "moved",
+    "clock-step",
+  ] as const)("a thread waiting for its reset resumes early only with hub room: %s", (snooze) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const events = yield* EventSink.EventSinkV2;
+      const threadId = ThreadId.make(`early:${snooze}`);
+      const projectId = ProjectId.make(`early:project:${snooze}`);
+      const now = yield* DateTime.now;
+      yield* seedProject({
+        projectId,
+        title: "Early project",
+        workspaceRoot: process.cwd(),
+        defaultModelSelection: modelSelection,
+        createdAt: DateTime.formatIso(now),
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make(`early:create:${snooze}`),
+        threadId,
+        projectId,
+        title: "Limited thread",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`early:message:${snooze}`),
+        threadId,
+        messageId: MessageId.make(`early:message:${snooze}`),
+        text: "Work on this.",
+        attachments: [],
+        dispatchMode: { type: "defer_start" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+      const resetAt = DateTime.formatIso(DateTime.add(now, { days: 1 }));
+      yield* events.write({
+        commandId: CommandId.make(`early:failure:${snooze}`),
+        events: [
+          {
+            id: EventId.make(`early:run:${snooze}`),
+            type: "run.updated",
+            threadId,
+            occurredAt: now,
+            payload: { ...run, status: "failed", completedAt: now },
+          },
+          {
+            id: EventId.make(`early:error:${snooze}`),
+            type: "turn-item.updated",
+            threadId,
+            occurredAt: now,
+            payload: {
+              id: TurnItemId.make(`early:error:${snooze}`),
+              type: "error",
+              threadId,
+              runId: run.id,
+              nodeId: run.rootNodeId,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 2,
+              status: "failed",
+              title: "Usage limit reached",
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+              failure: {
+                class: "usage_limit",
+                message: "Plan limit reached.",
+                code: "usageLimitExceeded",
+                retryable: null,
+                resetAt,
+              },
+            },
+          },
+        ],
+      });
+      const shellOf = Effect.map(orchestrator.getShellSnapshot(), (snapshot) =>
+        snapshot.threads.find((thread) => thread.id === threadId)!,
+      );
+      const nowMs = DateTime.toEpochMillis(now);
+      const userSnooze = (commandId: string) =>
+        orchestrator.dispatch({
+          type: "thread.snooze",
+          commandId: CommandId.make(commandId),
+          threadId,
+          snoozedUntil: DateTime.formatIso(DateTime.add(now, { hours: 2 })),
+        });
+      // regression: a user snooze that commits before the arm keeps its deadline
+      if (snooze === "user-snooze-before-arm") yield* userSnooze(`early:before-arm`);
+      const arm = limitRecoveryCommand(yield* shellOf, true, nowMs, true);
+      assert(arm?.type === "thread.metadata.update" && arm.limitRecovery != null);
+      yield* orchestrator.autoArmLimitRecovery({
+        commandId: arm.commandId,
+        threadId,
+        limitRecovery: arm.limitRecovery,
+      });
+      const armed = yield* shellOf;
+      const early =
+        snooze === "user-snooze-before-arm"
+          ? limitRecoveryEarlyResume(
+              // The sweep read the thread as if its recovery had snoozed it.
+              {
+                ...armed,
+                limitRecovery: { ...armed.limitRecovery!, snooze: true },
+                snoozedUntil: DateTime.makeUnsafe(armed.usageLimitResetAt!),
+              },
+              nowMs,
+            )
+          : limitRecoveryEarlyResume(armed, nowMs);
+      assert(early !== null);
+      const atReset = limitRecoveryCommand(armed, true, Date.parse(resetAt));
+      assert(atReset !== null);
+      if (snooze === "user-snooze") yield* userSnooze("early:user-snooze");
+      if (snooze === "moving" || snooze === "moving-at-reset" || snooze === "moved") {
+        yield* orchestrator.dispatch({
+          type: "thread.move.set",
+          commandId: CommandId.make(`early:moving:${snooze}`),
+          threadId,
+          move: {
+            state: snooze === "moved" ? "moved" : "moving",
+            moveId: "move-early",
+            at: DateTime.formatIso(now),
+          },
+        });
+        // regression: a continuation queued behind the move could not start once the move aborted
+        // regression: a moved thread recorded a rejection, which stopped the resume once it moved back
+        if (snooze !== "moving") yield* TestClock.adjust("25 hours");
+        const continuation = snooze === "moving" ? early : atReset;
+        hubHasRoom = true;
+        yield* Effect.gen(function* () {
+          const deferred = yield* orchestrator.dispatch(continuation).pipe(Effect.flip);
+          assert.equal(deferred._tag, "OrchestratorLimitContinuationDeferredError");
+          assert.lengthOf((yield* orchestrator.getThreadProjection(threadId)).runs, 1);
+          yield* orchestrator.dispatch({
+            type: "thread.move.set",
+            commandId: CommandId.make(`early:move-aborted:${snooze}`),
+            threadId,
+            // A thread that moves back arrives with the same recovery request.
+            move:
+              snooze === "moved"
+                ? {
+                    state: "arrived",
+                    moveId: "move-back",
+                    at: DateTime.formatIso(yield* DateTime.now),
+                  }
+                : {
+                    state: "failed",
+                    moveId: "move-early",
+                    error: "The target went away.",
+                    at: DateTime.formatIso(yield* DateTime.now),
+                  },
+          });
+          yield* orchestrator.dispatch(continuation);
+        }).pipe(Effect.ensuring(Effect.sync(() => (hubHasRoom = false))));
+        const resumed = yield* orchestrator.getThreadProjection(threadId);
+        assert.lengthOf(resumed.runs, 2);
+        assert.equal(resumed.runs[1]!.usageLimitContinuationOfRunId, run.id);
+        assert.notEqual(resumed.runs[1]!.status, "queued");
+        return;
+      }
+      if (snooze === "clock-step") {
+        // regression: a clock step back between the sweep and the lock keeps the resume's id unspent
+        const deferred = yield* orchestrator.dispatch(atReset).pipe(Effect.flip);
+        assert.equal(deferred._tag, "OrchestratorLimitContinuationDeferredError");
+        yield* TestClock.adjust("25 hours");
+        yield* orchestrator.dispatch(atReset);
+        const resumed = yield* orchestrator.getThreadProjection(threadId);
+        assert.lengthOf(resumed.runs, 2);
+        assert.equal(resumed.runs[1]!.usageLimitContinuationOfRunId, run.id);
+        return;
+      }
+      // regression: the orchestrator reads the hub itself, so a command alone cannot wake early
+      hubHasRoom = snooze !== "no-room";
+      yield* orchestrator
+        .dispatch(early)
+        .pipe(Effect.ensuring(Effect.sync(() => (hubHasRoom = false))));
+      const current = yield* orchestrator.getThreadProjection(threadId);
+      if (snooze === "recovery-snooze") {
+        yield* orchestrator.dispatch(early);
+        const resumed = yield* orchestrator.getThreadProjection(threadId);
+        assert.lengthOf(resumed.runs, 2);
+        assert.equal(resumed.runs[1]!.usageLimitContinuationOfRunId, run.id);
+        assert.isNull(resumed.thread.snoozedUntil);
+        return;
+      }
+      assert.lengthOf(current.runs, 1);
+      assert.isNotNull(current.thread.snoozedUntil);
+      if (snooze === "user-snooze-before-arm") {
+        assert.equal(
+          DateTime.toEpochMillis(current.thread.snoozedUntil!),
+          DateTime.toEpochMillis(DateTime.add(now, { hours: 2 })),
+        );
+      }
+      // regression: a refused early wake keeps the request, so the resume at the reset matches it
+      if (snooze === "no-room") {
+        assert.equal(current.thread.limitRecovery?.requestId, armed.limitRecovery?.requestId);
+      }
+    }),
+  );
+
   it.effect.each([
     "resume",
     "resume-started",
@@ -15331,12 +15557,21 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           threadId,
           limitRecovery: { runId: run.id, resetAt, autoResume: false },
         });
-      if (scenario === "archive")
+      if (scenario === "archive") {
         yield* orchestrator.dispatch({
           type: "thread.archive",
           commandId: CommandId.make(`recovery:archive:${scenario}`),
           threadId,
         });
+        // regression: archiving between the sweep and the dispatch spent the resume's id
+        const deferred = yield* orchestrator.dispatch(resume!).pipe(Effect.flip);
+        assert.equal(deferred._tag, "OrchestratorLimitContinuationDeferredError");
+        yield* orchestrator.dispatch({
+          type: "thread.unarchive",
+          commandId: CommandId.make(`recovery:unarchive:${scenario}`),
+          threadId,
+        });
+      }
       if (scenario === "stop") {
         yield* orchestrator.dispatch({
           type: "thread.stop",
@@ -15520,7 +15755,8 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           stopBeforeArm ||
           scenario === "queued-resume" ||
           scenario === "independent-patches" ||
-          scenario === "expired-snooze"
+          scenario === "expired-snooze" ||
+          scenario === "archive"
             ? 1
             : 0),
       );
@@ -15533,7 +15769,8 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           stopBeforeArm ||
           scenario === "queued-resume" ||
           scenario === "independent-patches" ||
-          scenario === "expired-snooze"
+          scenario === "expired-snooze" ||
+          scenario === "archive"
             ? 1
             : 0),
       );
