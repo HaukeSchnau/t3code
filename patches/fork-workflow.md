@@ -13,15 +13,6 @@ merge conflicts easier to reason about.
 
 ## Requirements
 
-- Treat `origin/main` as the personal fork branch.
-- Keep `upstream/main` as the source of upstream changes.
-- Before starting work, fetch both remotes sequentially:
-  - `jj git fetch --remote origin`
-  - `jj git fetch --remote upstream`
-- Inspect `jj status` after fetching.
-- When upstream has advanced, create a dedicated merge sync change from fork `main` and
-  `main@upstream`.
-- Do not mix feature work into upstream sync merges.
 - Resolve `package.json` manifests and `pnpm-workspace.yaml` before resolving the canonical
   lockfile. `pnpm-lock.yaml` is derived output: regenerate it with `pnpm run fork:lockfile` instead of
   hand-merging it. The command enforces the exact pnpm version pinned by the root `packageManager`,
@@ -30,9 +21,6 @@ merge conflicts easier to reason about.
   verifies the Nix release contract.
 - Use `pnpm run fork:lockfile:check` for a non-mutating lockfile check. It restores the original
   lockfile on success, staleness, and command failure.
-- For large upstream merge conflicts, delegate investigation/resolution to a subagent and then
-  review the result before committing.
-- Run required checks before committing sync merges.
 - Preserve the fork's applied migration ids and names. The registry in
   `apps/server/src/persistence/Migrations.ts` is authoritative. Append each new upstream migration at
   the next free fork id instead of adopting upstream's numbering. Every upstream migration from 033
@@ -78,31 +66,25 @@ merge conflicts easier to reason about.
 - Package `typecheck` scripts stay upstream's `effect-tsgo tsrs --noEmit`, or upstream's
   `run.tasks.typecheck` in an app's `vite.config.ts`. A limit only Calder needs, such as
   the server's checker count, goes in `.calder/ci.ts` (see [Fast project QA](fast-project-qa.md)).
-- Push completed fork work to a feature bookmark with `jj-push <bookmark>` and open a pull request
-  into `redesign`, then backport it into `main` (AGENTS.md "Fork maintenance"). Upstream sync
-  merges target `main`. Do not push directly to `main`.
-- Use Jujutsu for VCS operations unless explicitly instructed otherwise.
 - Keep new fork patches minimally invasive:
   - prefer extension points and small adapters
   - avoid broad upstream rewrites
   - avoid formatting churn in upstream-owned files
   - isolate custom logic when upstream-owned code must be touched
-- Document every fork-specific feature or custom patch in `patches/*.md`.
+- The fork deletes upstream's `CLAUDE.md`, an `@AGENTS.md` import. Claude Code reads `AGENTS.md`
+  natively when no `CLAUDE.md` exists, and with the import a session started in a subdirectory
+  lost the parent's `AGENTS.md` (measured on Claude Code 2.1.332). When a sync conflicts because
+  upstream changed `CLAUDE.md`, keep it deleted. This divergence ends when upstream deletes it.
 
 ## Upstream touch points
 
 - `AGENTS.md`
+- `CLAUDE.md`
 - `Justfile`
 - `pnpm-workspace.yaml`
 - `pnpm-lock.yaml`
 - `apps/server/src/persistence/Migrations.ts`
 - package `test` scripts
-
-## Non-goals
-
-- Do not use routine upstream rebases that rewrite the fork patch stack.
-- Do not bypass the pull request workflow for personal-fork publishing.
-- Do not silently carry undocumented fork patches.
 
 ## Verification
 
@@ -117,5 +99,4 @@ merge conflicts easier to reason about.
 - `pnpm run fork:lockfile` keeps the canonical lockfile, deploy lock, and fixed-output Nix hashes in
   one workflow. `just qa-nix-deps` provides the fast, non-mutating dependency-store check used
   near the start of CI.
-- Run focused tests, lint, and package typechecks for the paths reconciled by the sync. CI owns the
-  repository-wide suite unless a maintainer explicitly requests it.
+- Run focused tests, lint, and package typechecks for the paths reconciled by the sync.
