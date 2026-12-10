@@ -9626,6 +9626,8 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             pendingRuntimeRequest: null,
             limitRecovery: sqlShell.limitRecovery,
             snoozedUntil: sqlShell.snoozedUntil,
+            providerInstanceId: sqlShell.providerInstanceId,
+            modelSelection: sqlShell.modelSelection,
           });
         } else assert.isUndefined(candidate);
         assert.isUndefined(candidates.find((row) => row.id === otherThreadId));
@@ -9814,11 +9816,46 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       yield* sql`UPDATE orchestration_v2_projection_threads
         SET payload_json = json_set(payload_json, '$.limitRecovery', json(${encodeUnknownJsonString(recovery)}))
         WHERE thread_id = ${threadId}`;
+      // Still waiting for its reset, so the worker can resume it early when its hub has room.
+      assert.deepEqual(
+        (yield* store.getLimitRecoveryCandidates(recoveryOptions)).find(
+          (row) => row.id === threadId,
+        )?.limitRecovery,
+        recovery,
+      );
+      const snoozeUntil = (until: string) => sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(payload_json, '$.snoozedUntil', ${until}) WHERE thread_id = ${threadId}`;
+      yield* snoozeUntil(DateTime.formatIso(DateTime.add(now, { minutes: 1 })));
       assert.isUndefined(
-        (yield* store.getLimitRecoveryCandidates({ ...recoveryOptions, autoResume: true })).find(
+        (yield* store.getLimitRecoveryCandidates(recoveryOptions)).find(
           (row) => row.id === threadId,
         ),
       );
+      yield* snoozeUntil(DateTime.formatIso(reset));
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(payload_json, '$.limitRecovery.snooze', json('true')) WHERE thread_id = ${threadId}`;
+      assert.isDefined(
+        (yield* store.getLimitRecoveryCandidates(recoveryOptions)).find(
+          (row) => row.id === threadId,
+        ),
+      );
+      // regression: after a switch to another instance the orchestrator declines the continuation,
+      // so a candidate for it would re-dispatch on every sweep.
+      const setInstance = (instance: string) => sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(payload_json, '$.providerInstanceId', ${instance}) WHERE thread_id = ${threadId}`;
+      const [threadRow] = yield* sql<{ readonly instance: string }>`
+        SELECT json_extract(payload_json, '$.providerInstanceId') AS instance
+        FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId}`;
+      yield* setInstance("other-instance");
+      assert.isUndefined(
+        (yield* store.getLimitRecoveryCandidates(recoveryOptions)).find(
+          (row) => row.id === threadId,
+        ),
+      );
+      yield* setInstance(threadRow!.instance);
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(payload_json, '$.limitRecovery', json(${encodeUnknownJsonString(recovery)}), '$.snoozedUntil', NULL)
+        WHERE thread_id = ${threadId}`;
       assert.strictEqual(yield* store.getLimitRecoveryWakeAt(now), DateTime.toEpochMillis(reset));
       assert.isNull(yield* store.getLimitRecoveryWakeAt(reset));
       const due = (yield* store.getLimitRecoveryCandidates({
@@ -9835,6 +9872,22 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         ),
       );
       yield* sql`DELETE FROM orchestration_v2_projection_runtime_requests WHERE runtime_request_id = 'limit-shell:pending-request'`;
+      // regression: the orchestrator defers the continuation of a moving or moved thread, so a
+      // candidate for it would re-dispatch on every sweep until the move ends or the thread returns.
+      for (const state of ["moving", "moved", "failed", "arrived"] as const) {
+        yield* sql`UPDATE orchestration_v2_projection_threads
+          SET payload_json = json_set(payload_json, '$.move', json(${encodeUnknownJsonString({ state, moveId: "move-limit-shell", at: DateTime.formatIso(now) })}))
+          WHERE thread_id = ${threadId}`;
+        const candidate = (yield* store.getLimitRecoveryCandidates({
+          ...recoveryOptions,
+          now: reset,
+        })).find((row) => row.id === threadId);
+        if (state === "moving" || state === "moved") assert.isUndefined(candidate);
+        else assert.isDefined(candidate);
+      }
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_remove(payload_json, '$.move')
+        WHERE thread_id = ${threadId}`;
       yield* sql`UPDATE orchestration_v2_projection_threads
         SET payload_json = json_set(payload_json, '$.snoozedUntil', ${DateTime.formatIso(DateTime.add(reset, { minutes: 1 }))})
         WHERE thread_id = ${threadId}`;
