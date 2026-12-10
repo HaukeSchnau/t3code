@@ -462,10 +462,13 @@ Upstream-owned hooks:
   (`state/threadInbox.ts`), snooze wakes for newer asks (`state/threadSettled.ts`),
   `dismissThreadAsks` (`operations/commands.ts`), and the `dismissAsks` command with an optimistic
   update (`state/threadCommands.ts`).
-- Web sidebar: the `needs-you` section and `needs-you-header` marker in `Sidebar.logic.ts` (section
-  routing, drop targets, drop verbs, and the status checks that now read `threadNeedsYou`),
-  `Sidebar.drag.ts` (the section in the drag projection), `Sidebar.tsx` (partition, list items,
-  header, No reply needed handler), `sidebar/SidebarListMarkers.tsx` (the header),
+- Web sidebar: the `needs-you` section and `needs-you-header` marker in `Sidebar.logic.ts` (drop
+  targets, drop verbs, and `resolveSidebarThreadStatus`, which reads `threadNeedsYou`; upstream's
+  `resolveThreadListStatus` in client-runtime `state/threadStatus.ts` does not),
+  `Sidebar.drag.ts` (the section in the drag projection), `Sidebar.tsx` (list items, header, No
+  reply needed handler, and the partition: upstream's shared `partitionThreadList` in client-runtime
+  `state/threadList.ts` has no Needs you section, so `partitionSidebarThreads` takes those threads
+  out first), `sidebar/SidebarListMarkers.tsx` (the header),
   `sidebar/SidebarThreadRow.tsx` (the need line and hover button), `threadActionMenu.logic.ts`,
   `hooks/useThreadActionMenu.ts`, `hooks/useThreadActions.ts` and `contextMenuFallback.ts` (the menu
   item and its icon).

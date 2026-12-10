@@ -36,7 +36,8 @@ import { environmentProjects } from "~/state/projects";
 import { useUiStateStore } from "~/uiStateStore";
 
 import { AppRouteModal, AppRouteModalClose } from "../AppRouteModal";
-import { filterSidebarV2VisibleThreads, useSnoozeWakeClock } from "../Sidebar.logic";
+import { filterVisibleThreadListThreads } from "@t3tools/client-runtime/state/thread-list";
+import { useSnoozeWakeClock } from "../Sidebar.logic";
 import { Button } from "../ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
 import { Kbd } from "../ui/kbd";
@@ -76,7 +77,12 @@ function useNeedsYouDeckThreads() {
     canClearMissingScope: snapshotsReady && configsReady,
   });
   const projectKeys = narrowToWorldLens(scopeProjectKeys, worldLensKeyOf(scopeKeys), worldFiling);
-  const listed = new Set(filterSidebarV2VisibleThreads(threads, projectKeys, delegatedUnderParent));
+  const listed = new Set(
+    filterVisibleThreadListThreads(threads, {
+      scopedProjectKeys: projectKeys,
+      delegatedUnderParent,
+    }),
+  );
   return needsYouDeckThreads(threads, {
     now: new Date(Math.max(Date.parse(`${nowMinute}:00.000Z`), snoozeWakeClock)).toISOString(),
     isListed: (thread) => listed.has(thread),

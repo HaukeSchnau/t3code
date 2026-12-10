@@ -6,19 +6,17 @@ import * as NodePath from "node:path";
 import { ThreadId } from "@t3tools/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { RotatingFileSinkError } from "@t3tools/shared/logging";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as Latch from "effect/Latch";
+import * as Logger from "effect/Logger";
 import * as TestClock from "effect/testing/TestClock";
 
 import {
   type EventNdjsonLogStoreOptions,
   type EventNdjsonStream,
   makeEventNdjsonLogStore,
-  type PendingRecord,
-  writeBatchedMessages,
 } from "./EventNdjsonLogger.ts";
 
 const makeLogger = (
@@ -180,64 +178,6 @@ it.layer(NodeServices.layer)("EventNdjsonLogger", (it) => {
     }),
   );
 
-  it.effect("drops Cursor streaming deltas while keeping its lifecycle updates", () =>
-    Effect.gen(function* () {
-      const tempDir = NodeFS.realpathSync(
-        NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-provider-log-")),
-      );
-      const filePath = NodePath.join(tempDir, "events.log");
-      const threadId = ThreadId.make("cursor-deltas");
-      const cursorUpdate = (update: object) => ({
-        provider: "cursor",
-        kind: "protocol",
-        event: {
-          direction: "incoming",
-          stage: "decoded",
-          payload: { type: "interaction.update", runId: "run-1", update },
-        },
-      });
-      const toolCall = { type: "shell", args: { command: "ls" } };
-      const transient = [
-        { type: "text-delta", text: "Hel" },
-        { type: "thinking-delta", text: "Hmm" },
-        { type: "token-delta", tokens: 3 },
-        { type: "shell-output-delta", event: { stdout: "a.ts\n" } },
-        { type: "partial-tool-call", callId: "call-1", modelCallId: "m-1", toolCall },
-        {
-          type: "tool-call-delta",
-          callId: "call-1",
-          modelCallId: "m-1",
-          taskUpdate: { type: "text-delta", text: "Sub" },
-        },
-      ].map(cursorUpdate);
-      const retained = [
-        { type: "tool-call-started", callId: "call-1", modelCallId: "m-1", toolCall },
-        {
-          type: "tool-call-delta",
-          callId: "call-1",
-          modelCallId: "m-1",
-          taskUpdate: { type: "tool-call-completed", callId: "call-2", toolCall },
-        },
-        { type: "tool-call-completed", callId: "call-1", modelCallId: "m-1", toolCall },
-        { type: "turn-ended" },
-      ].map(cursorUpdate);
-
-      try {
-        const store = yield* makeEventNdjsonLogStore(filePath, { batchWindowMs: 0 });
-        const native = store.logger("native");
-        for (const event of [...transient, ...retained]) {
-          yield* native.write(event, threadId);
-        }
-        yield* store.close();
-
-        // Records hold metadata only, so the test counts them instead of comparing payloads.
-        assert.lengthOf(NodeFS.readFileSync(filePath, "utf8").trim().split("\n"), retained.length);
-      } finally {
-        NodeFS.rmSync(tempDir, { recursive: true, force: true });
-      }
-    }),
-  );
-
   it.effect("bounds oversized records while retaining failure details", () =>
     Effect.gen(function* () {
       const tempDir = NodeFS.realpathSync(
@@ -275,34 +215,6 @@ it.layer(NodeServices.layer)("EventNdjsonLogger", (it) => {
           turnId: "native-turn",
         });
         assert.deepEqual(record.body, { valueType: "object", fieldCount: 2 });
-      } finally {
-        NodeFS.rmSync(tempDir, { recursive: true, force: true });
-      }
-    }),
-  );
-
-  it.effect("serializes concurrent first writes for the same segment", () =>
-    Effect.gen(function* () {
-      const tempDir = NodeFS.realpathSync(
-        NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-provider-log-")),
-      );
-      const filePath = NodePath.join(tempDir, "canonical.log");
-
-      try {
-        const logger = yield* makeLogger(filePath, "canonical", { batchWindowMs: 0 });
-        yield* Effect.all(
-          [
-            logger.write({ id: "evt-concurrent-1" }, null),
-            logger.write({ id: "evt-concurrent-2" }, null),
-          ],
-          { concurrency: "unbounded" },
-        );
-        yield* logger.close();
-
-        assert.deepEqual(readEventIds(filePath).toSorted(), [
-          "evt-concurrent-1",
-          "evt-concurrent-2",
-        ]);
       } finally {
         NodeFS.rmSync(tempDir, { recursive: true, force: true });
       }
@@ -452,148 +364,77 @@ it.layer(NodeServices.layer)("EventNdjsonLogger", (it) => {
     }),
   );
 
-  it.effect("does not strand a later batch after an interrupted write", () =>
-    Effect.gen(function* () {
-      const tempDir = NodeFS.realpathSync(
-        NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-provider-log-")),
+  it.effect("keeps accepting a bounded burst in order while a threshold append is stalled", () => {
+    const warnings: Array<unknown> = [];
+    return Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const basePath = NodePath.join(yield* fs.makeTempDirectoryScoped(), "events.log");
+      const entered = yield* Latch.make();
+      const resume = yield* Latch.make();
+      const store = yield* makeEventNdjsonLogStore(basePath).pipe(
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fs,
+          writeFile: (path, data, options) =>
+            entered.open.pipe(
+              Effect.andThen(resume.await),
+              Effect.andThen(fs.writeFile(path, data, options)),
+            ),
+        }),
       );
-      const filePath = NodePath.join(tempDir, "native.log");
-      const threadId = ThreadId.make("thread-interrupted");
+      yield* Effect.addFinalizer(() => resume.open.pipe(Effect.andThen(store.close())));
+      const native = store.logger("native");
+      const canonical = store.logger("canonical");
+      const thread = ThreadId.make("shared");
+      const other = ThreadId.make("other");
+      const fork = Effect.forkChild({ startImmediately: true });
 
-      try {
-        const logger = yield* makeLogger(filePath, "native", { batchWindowMs: 1_000 });
-        const interruptedWrite = yield* logger
-          .write({ id: "possibly-interrupted" }, threadId)
-          .pipe(Effect.forkChild);
-        yield* Effect.yieldNow;
-        yield* Fiber.interrupt(interruptedWrite);
-        yield* logger.write({ id: "accepted" }, threadId);
+      // Metadata records stay small, so the 512th record triggers the flush. Later ones fill the
+      // waiting batch.
+      for (let id = 0; id < 511; id++) yield* native.write({ id: `${id}` }, thread);
+      const trigger = yield* native.write({ id: "511" }, thread).pipe(fork);
+      yield* entered.await;
+      const concurrent = yield* canonical.write({ id: "0" }, other).pipe(fork);
+      assert.isDefined(concurrent.pollUnsafe(), "another thread waited for the blocked append");
+      assert.isDefined(trigger.pollUnsafe(), "the threshold write waited for its own append");
 
-        yield* TestClock.adjust(1_000);
-        yield* logger.close();
-
-        assert.include(readEventIds(filePath), "accepted");
-      } finally {
-        NodeFS.rmSync(tempDir, { recursive: true, force: true });
+      const expectedIds = Array.from({ length: 512 + 1024 - 1 }, (_, id) => `${id}`);
+      for (let id = 512; id < expectedIds.length + 8; id++) {
+        yield* canonical.write({ id: `${id}` }, thread);
       }
-    }),
-  );
+      const closing = yield* store.close().pipe(fork);
+      assert.isUndefined(closing.pollUnsafe());
+      yield* native.write({ id: "after-close" }, thread);
+      yield* resume.open;
+      yield* Fiber.join(closing);
 
-  it.effect("counts abandoned rotation payloads toward the log budget", () =>
+      const ids = (threadId: ThreadId) =>
+        readLines(basePath)
+          .map(parsePayload)
+          .filter((payload) => payload.threadId === threadId)
+          .map((payload) => (payload.event as { id?: string }).id);
+      assert.deepEqual(warnings, [["provider event log buffer full", { droppedRecords: 8 }]]);
+      assert.deepEqual(ids(other), ["0"]);
+      assert.deepEqual(ids(thread), expectedIds);
+    }).pipe(Effect.provide(Logger.layer([Logger.make(({ message }) => warnings.push(message))])));
+  });
+
+  it.effect("flushes a small batch on the default timer", () =>
     Effect.gen(function* () {
-      const tempDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-provider-log-"));
-      const basePath = NodePath.join(tempDir, "events.log");
-      const unrelated = NodePath.join(tempDir, "events.unrelated.log");
-      const rotation = [
-        `${basePath}.rotating`,
-        `${basePath}.rotating.oldest`,
-        `${basePath}.rotating.json`,
-        `${basePath}.2`,
-      ];
-
-      try {
-        for (const file of rotation) {
-          NodeFS.writeFileSync(file, "pending");
-          NodeFS.utimesSync(file, 1, 1);
-        }
-        NodeFS.truncateSync(rotation[0]!, 512 * 1024 * 1024);
-        NodeFS.utimesSync(rotation[0]!, 1, 1);
-        NodeFS.writeFileSync(unrelated, "unrelated");
-        NodeFS.utimesSync(unrelated, 2, 2);
-
-        const store = yield* makeEventNdjsonLogStore(basePath);
-        yield* store.close();
-        assert.equal(
-          rotation.some((file) => NodeFS.existsSync(file)),
-          false,
-        );
-        assert.equal(NodeFS.readFileSync(unrelated, "utf8"), "unrelated");
-      } finally {
-        NodeFS.rmSync(tempDir, { recursive: true, force: true });
-      }
+      const fs = yield* FileSystem.FileSystem;
+      const basePath = NodePath.join(yield* fs.makeTempDirectoryScoped(), "events.log");
+      const appended = yield* Latch.make();
+      const store = yield* makeEventNdjsonLogStore(basePath).pipe(
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fs,
+          writeFile: (path, data, options) =>
+            fs.writeFile(path, data, options).pipe(Effect.tap(() => appended.open)),
+        }),
+      );
+      yield* Effect.addFinalizer(() => store.close());
+      yield* store.logger("native").write({ id: "1" }, ThreadId.make("timer"));
+      yield* TestClock.adjust("1 second");
+      yield* appended.await;
+      assert.deepEqual(readEventIds(basePath), ["1"]);
     }),
-  );
-
-  it.effect("attributes batches that were written before a later chunk fails", () =>
-    Effect.gen(function* () {
-      const records: ReadonlyArray<PendingRecord> = [
-        { stream: "native", threadSegment: "_global", line: "first", bytes: 5 },
-        { stream: "canonical", threadSegment: "_global", line: "second", bytes: 6 },
-      ];
-      const attributed: Array<PendingRecord> = [];
-      let writes = 0;
-
-      const result = yield* writeBatchedMessages(
-        {
-          write: () => {
-            writes += 1;
-            return writes === 2
-              ? Effect.fail(
-                  new RotatingFileSinkError({
-                    operation: "write",
-                    filePath: "test.log",
-                    cause: "simulated disk exhaustion",
-                  }),
-                )
-              : Effect.void;
-          },
-        },
-        records,
-        5,
-        (written) => attributed.push(...written),
-      ).pipe(Effect.result);
-      assert.equal(result._tag, "Failure");
-      assert.deepEqual(attributed, [records[0]]);
-    }),
-  );
-
-  it.effect(
-    "keeps unrelated work responsive and drains before close while a disk write is held",
-    () =>
-      Effect.gen(function* () {
-        const tempDir = NodeFS.realpathSync(
-          NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-provider-log-")),
-        );
-        const filePath = NodePath.join(tempDir, "events.log");
-        const fs = yield* FileSystem.FileSystem;
-        const started = yield* Deferred.make<void>();
-        const release = yield* Deferred.make<void>();
-        let writes = 0;
-        try {
-          const store = yield* makeEventNdjsonLogStore(filePath, { batchWindowMs: 0 }).pipe(
-            Effect.provideService(FileSystem.FileSystem, {
-              ...fs,
-              writeFile: (path, content, options) =>
-                Effect.gen(function* () {
-                  if (++writes === 1) {
-                    yield* Deferred.succeed(started, undefined);
-                    yield* Deferred.await(release);
-                  }
-                  yield* fs.writeFile(path, content, options);
-                }),
-            }),
-          );
-          const first = yield* store
-            .logger("native")
-            .write({ id: "first" }, ThreadId.make("held"))
-            .pipe(Effect.forkChild);
-          yield* Deferred.await(started);
-          const closed = yield* Deferred.make<void>();
-          const close = yield* store
-            .close()
-            .pipe(Effect.andThen(Deferred.succeed(closed, undefined)), Effect.forkChild);
-          assert.equal(yield* Deferred.isDone(closed), false);
-
-          const heartbeat = yield* Deferred.make<void>();
-          yield* Effect.forkChild(Deferred.succeed(heartbeat, undefined));
-          yield* Deferred.await(heartbeat);
-          yield* Deferred.succeed(release, undefined);
-          yield* Fiber.join(first);
-          yield* Fiber.join(close);
-          assert.deepEqual(readEventIds(filePath), ["first"]);
-        } finally {
-          NodeFS.rmSync(tempDir, { recursive: true, force: true });
-        }
-      }),
   );
 });

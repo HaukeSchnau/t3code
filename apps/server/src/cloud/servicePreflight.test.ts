@@ -79,6 +79,13 @@ it.layer(NodeServices.layer)("service preflight database", (it) => {
         BUILD_MIGRATION_HEAD,
       );
 
+      // Fork: startup runs 164 for a main ledger that skipped it (patches/fork-workflow.md).
+      db.prepare("DELETE FROM effect_sql_migrations WHERE migration_id = 164").run();
+      expect(preflight().status).toBe("ready");
+      db.prepare(
+        "INSERT INTO effect_sql_migrations VALUES (164, 'ScheduledTaskPendingOutcome')",
+      ).run();
+
       // Startup reconciles this V2 preview history, so it must not block an update.
       const preview = path.join(path.dirname(databasePath), "preview.sqlite");
       const previewDb = new NodeSqlite.DatabaseSync(preview);

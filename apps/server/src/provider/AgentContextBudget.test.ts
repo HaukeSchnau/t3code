@@ -25,7 +25,9 @@ import { JjThreadWork } from "../jj/JjThreadWork.ts";
 import { JjWorkflow } from "../jj/JjWorkflow.ts";
 import { Librarian } from "../librarian/Librarian.ts";
 import { HostResources } from "../resourceTelemetry/HostResources.ts";
+import { McpSignIn } from "../mcpApps/McpSignIn.ts";
 import { TaskFolders } from "../workspace/TaskFolders.ts";
+import { WorkspaceFolders } from "../workspace/WorkspaceFolders.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { PreviewAutomationBroker } from "../mcp/PreviewAutomationBroker.ts";
@@ -87,7 +89,9 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(JjWorkflow)({}),
   Layer.mock(Librarian)({}),
   Layer.mock(HostResources)({}),
+  Layer.mock(McpSignIn)({}),
   Layer.mock(TaskFolders)({}),
+  Layer.mock(WorkspaceFolders)({}),
   Layer.mock(IssueService)({}),
   Layer.mock(ManagedProjectFolders)({ namedProjectsRoot: "" }),
   Layer.mock(ManagedWorkspaces)({}),
@@ -163,7 +167,7 @@ const layerAdvertisedTools = McpHttpServer.layerTools.pipe(
 
 // Claude Code loads these tools up front instead of behind ToolSearch, outside this budget.
 it.effect(
-  "only request_secret, the html tools and send_to_user ask Claude Code to load them up front",
+  "only t3_background_wait, request_secret, the html tools and send_to_user ask Claude Code to load them up front",
   () =>
     Effect.gen(function* () {
       const mcp = yield* McpServer.McpServer;
@@ -172,13 +176,14 @@ it.effect(
         .map(({ tool }) => [tool.name, tool._meta]);
       expect(alwaysLoad).toEqual(
         expect.arrayContaining([
+          ["t3_background_wait", { "anthropic/alwaysLoad": true }],
           ["request_secret", { "anthropic/alwaysLoad": true }],
           ["send_to_user", { "anthropic/alwaysLoad": true }],
           ["html_render", { "anthropic/alwaysLoad": true }],
           ["html_preview", { "anthropic/alwaysLoad": true }],
         ]),
       );
-      expect(alwaysLoad).toHaveLength(4);
+      expect(alwaysLoad).toHaveLength(5);
     }).pipe(Effect.provide(layerAdvertisedTools)),
 );
 
