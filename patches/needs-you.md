@@ -36,6 +36,13 @@ prose asks waited over two hours or never got a reply.
   reply later does not bring the ask back.
 - A new ask brings a settled thread back. Open asks block auto-settle. A snoozed thread stays
   hidden with asks it already had, and wakes for an ask raised after it was snoozed.
+- A thread made from another thread's state (a subagent, a side chat, a fork) starts with no asks:
+  what its source's agents asked waits on the source. Forks once copied them: an open copy kept a
+  subagent from auto-settling on an ask its parent had long answered, and a user's fork listed
+  its source's open asks as its own, under the same ids. Migration 174 clears those copies: an ask
+  on such a thread that was raised before the thread existed and either has the id of an ask its
+  source still holds or names a run or page of another thread. Asks a thread raised itself stay,
+  and so do asks whose owner can't be told.
 - Clients decide what a thread needs with one rule, `threadNeedsYou`: the thread's own approval,
   question or secret/link request first, then a subagent's request, a guest's message, and the
   oldest ask. Run state does not matter, so a working thread whose page asks still needs the user.
@@ -346,6 +353,11 @@ Fork-owned files:
 
 Upstream-owned hooks:
 
+- `apps/server/src/orchestration-v2/ThreadForkService.ts` (forks and side chats) and
+  `packages/provider-core/src/server/subagentProjection.ts` (`makeSubagentChildThread`, every
+  provider's subagents) leave `asks` out of what a new thread inherits.
+- `apps/server/src/persistence/Migrations/174_ForkedThreadStaleAsks.ts`, registered in
+  `Migrations.ts`, clears the copies forks took before.
 - `packages/contracts/src/orchestrationV2.ts`: `asks` and `returnedAt` on
   `OrchestrationV2AppThread`, stored in the thread's `payload_json` with no migration; `openAsks`
   on the thread shell, present only when there are some, and `returnedAt`;
@@ -531,6 +543,11 @@ dismiss paths.
   updated a page that asks, but not another run's page ask) and its guarded raise.
 - `ThreadSettlementService.test.ts`, client-runtime `threadInbox.test.ts` and
   `threadSnoozed.test.ts` cover settlement, snooze, the inbox and `threadNeedsYou`.
+- `ThreadForkService.test.ts` (a fork and a side chat) and provider-core
+  `subagentProjection.test.ts` (a subagent) start without their source's asks;
+  `174_ForkedThreadStaleAsks.test.ts` clears copies, also a nested subagent's and those whose
+  source already trimmed them, and keeps a thread's own asks, asks of unknown owner, and a thread
+  whose source is gone or holds malformed asks.
 - `evals/thread-asks` measures the detector prompt; `evals/mcp-tool-use` secrets, follow-up and
   question cases check the instruction line.
 - client-runtime `threadInbox.test.ts` covers the Needs you order. Web `Sidebar.logic.test.ts`

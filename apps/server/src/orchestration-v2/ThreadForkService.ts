@@ -104,6 +104,7 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
       }
       // The remote parent delegated the source thread, not its forks.
       // Nor is a fork a step of its source's run, or placed, moved or handed off with it.
+      // Fork (patches/needs-you.md): what the source's agents asked waits on the source.
       const {
         delegatedFrom: _delegatedFrom,
         workflowRun: _workflowRun,
@@ -112,6 +113,7 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         handoff: _handoff,
         // A side chat or a hidden fork joins no group, and no fork does while Thread groups is off.
         group: _group,
+        asks: _asks,
         ...inherited
       } = input.sourceProjection.thread;
       const targetThread: OrchestrationV2AppThread = {

@@ -186,6 +186,7 @@ import Migration0170 from "./Migrations/130_CleanMessageSearchIndex.ts";
 import Migration0171 from "./Migrations/131_WorkflowRunResultPreviews.ts";
 import Migration0172 from "./Migrations/132_DropCommandReceiptSequenceIndex.ts";
 import Migration0173 from "./Migrations/133_StripStoredToolOutputImageBytes.ts";
+import Migration0174 from "./Migrations/174_ForkedThreadStaleAsks.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -371,6 +372,7 @@ const migrationEntries = [
   [171, "WorkflowRunResultPreviews", Migration0171],
   [172, "DropCommandReceiptSequenceIndex", Migration0172],
   [173, "StripStoredToolOutputImageBytes", Migration0173],
+  [174, "ForkedThreadStaleAsks", Migration0174],
 ] as const;
 
 export const ORCHESTRATION_V2_MIGRATION_ID = 78;
