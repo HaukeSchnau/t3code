@@ -387,6 +387,11 @@
           # A thread's ports reach the host at its own address (`-t ADDR/auto`) and agent-service adds
           # forwards at runtime (pesto), both from passt 2026_05_07. Drop once `nixpkgs` ships it.
           inherit (nixpkgs-node.legacyPackages.${pkgs.stdenv.hostPlatform.system}) passt;
+          # Since 0.46, the baseline's jj colocates `jj workspace add` as a Git worktree with relative
+          # paths, which turns on extensions.relativeworktrees. The main pin's libgit2 1.9.3 refuses
+          # such a repo, and with it every `nix` call in a world that shares the mirror. Nix from
+          # jj's pin links 1.9.7. Drop once `nixpkgs` is updated past it.
+          inherit (nixpkgs-jj.legacyPackages.${pkgs.stdenv.hostPlatform.system}) nix;
         };
 
       mkWorldfs = pkgs: pkgs.callPackage ./nix/worldfs.nix { };

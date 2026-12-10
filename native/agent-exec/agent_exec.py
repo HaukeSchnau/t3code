@@ -673,6 +673,10 @@ def launch(record, cwd, command, *, project=None):
             + shlex.quote(os.environ["AGENT_EXEC_DEVENV"]) + ' "$@"\n'
         )
         devenv.chmod(0o755)
+        # Nix comes from this launcher's baseline too: before 10 Dec, a baseline's nix refused
+        # repos that its own jj gave relative worktrees (extensions.relativeworktrees).
+        for binary in (Path(os.environ["AGENT_EXEC_BASE_PROFILE"]) / "bin").glob("nix*"):
+            write_symlink(bin_dir / binary.name, binary)
         for name in ["bash", "sh"]:
             # Environments started before this launcher see this script through their live
             # /run/agent-exec-bin, and an older launcher rewrites it in place after a rollback.
