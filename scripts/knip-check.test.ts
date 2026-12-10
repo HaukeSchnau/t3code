@@ -5,6 +5,7 @@ import * as NodePath from "node:path";
 import * as NodeProcess from "node:process";
 import { expect, it } from "vite-plus/test";
 
+// oxlint-disable-next-line t3code/no-test-timeout-or-unreasoned-skip -- seven real Knip runs take over a minute on a shared CI host, not a hidden wait.
 it("agrees with an uncached run after a new file takes over an import or an imported type changes", () => {
   // Keeping the disposable project here gives it the same Effect installation as the scripts.
   const cwd = NodeFS.mkdtempSync(NodePath.join(import.meta.dirname, ".knip-test-"));
@@ -80,4 +81,4 @@ it("agrees with an uncached run after a new file takes over an import or an impo
   } finally {
     NodeFS.rmSync(cwd, { recursive: true, force: true });
   }
-});
+}, 180_000);
