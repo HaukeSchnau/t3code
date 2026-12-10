@@ -398,11 +398,25 @@ def service(runtime, record, cwd, port, command):
         forward(runtime, record, "-D", rule)
 
 
-def keeps_caller_environment(environment, cwd):
+def caller_command():
+    """The name of the program that started this shell."""
+    try:
+        # The kernel cuts the name at 15 bytes, which can split a UTF-8 character.
+        return Path(f"/proc/{os.getppid()}/comm").read_text(errors="replace").strip()
+    except OSError:
+        return None
+
+
+def keeps_caller_environment(environment, cwd, caller=None):
     """Shells that run with the environment their caller set up instead of activating one."""
     # Native task commands and package-manager hooks may invoke /bin/sh.
     # They already have the environment supplied by devenv's task runner.
     if environment.get("AGENT_EXEC_ACTIVATING") or environment.get("DEVENV_TASK_OUTPUT_FILE"):
+        return True
+    # ssh runs its config's `Match exec`, ProxyCommand and LocalCommand through $SHELL, this
+    # shell, with the environment of ssh's caller. Activating there evaluated the project once
+    # per Match line of every connection git or jj opened.
+    if caller == "ssh":
         return True
     # A command that runs after its setup failed doesn't repeat that setup for every shell it starts.
     if environment.get("AGENT_EXEC_SETUP_FAILED"):
@@ -420,7 +434,7 @@ def keeps_caller_environment(environment, cwd):
 def activate(command):
     """Runs inside the namespace; environment evaluation sees the same paths as tools."""
     cwd = Path.cwd()
-    if keeps_caller_environment(os.environ, cwd):
+    if keeps_caller_environment(os.environ, cwd, caller_command()):
         if command[0] in ["bash", "sh", "/bin/bash", "/bin/sh"]:
             command[0] = os.environ["AGENT_EXEC_REAL_BASH"]
         env = dict(os.environ)

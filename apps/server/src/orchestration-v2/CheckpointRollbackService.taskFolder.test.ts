@@ -4,6 +4,8 @@ import { assert, it } from "@effect/vitest";
 import {
   CommandId,
   EventId,
+  JJ_THREAD_TRAILER,
+  JJ_TURN_TRAILER,
   MessageId,
   NodeId,
   type OrchestrationV2DomainEvent,
@@ -39,7 +41,14 @@ import {
   type TaskFoldersTestState,
 } from "../workspace/TaskFolders.testkit.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
+import * as JjCommitWriter from "../jj/JjCommitWriter.ts";
+import * as JjThreadLayer from "../jj/JjThreadLayer.ts";
+import * as JjTurnService from "../jj/JjTurnService.ts";
+import * as JjCli from "../vcs/JjCli.ts";
 import { mirrorAnchor, writeCheckoutBaselines } from "../world/worldCheckpoints.ts";
+import * as WorldTurnHooks from "../world/worldTurnHooks.ts";
+import { abandonUndoneTurns } from "../world/worldTurnHooks.ts";
+import * as ProcessRunner from "../processRunner.ts";
 import type { WorldCheckout } from "../world/worldStatus.ts";
 import { WorldThreadHooks } from "../world/WorldThreadHooks.ts";
 import * as CheckpointCaptureService from "./CheckpointCaptureService.ts";
@@ -52,6 +61,7 @@ import * as ProjectStore from "./ProjectStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
+import { VcsTurnHooks } from "./VcsTurnHooks.ts";
 
 const threadId = ThreadId.make("thread:task-folder-rewind");
 const providerThreadId = ProviderThreadId.make("provider-thread:task-folder-rewind");
@@ -65,6 +75,8 @@ interface Options {
   readonly projectIsRepository: boolean;
   /** The worktrees directory is reached through a symlink. */
   readonly symlinkedWorktrees?: boolean;
+  /** Turns start and seal through jj, with a thread world's checkouts too, as the server does. */
+  readonly jjTurns?: boolean;
 }
 
 /** What the test supplies before the layer is built; the last commit's events land in `committed`. */
@@ -123,6 +135,42 @@ const layerFor = (state: State, options: Options) => {
       ),
     ),
   );
+  const layerTurnHooks =
+    options.jjTurns === true
+      ? WorldTurnHooks.layer.pipe(
+          Layer.provide(
+            Layer.effect(
+              VcsTurnHooks,
+              Effect.gen(function* () {
+                const defaults = yield* VcsTurnHooks;
+                const turns = yield* JjTurnService.JjTurnService;
+                return { ...defaults, turnStarted: turns.turnStarted, sealTurn: turns.sealTurn };
+              }),
+            ),
+          ),
+          Layer.provide(
+            JjTurnService.layer.pipe(
+              Layer.provide(layerProjections),
+              Layer.provide(ServerSettings.layerTest()),
+              Layer.provide(
+                Layer.mock(JjThreadLayer.JjThreadLayer)({
+                  writeForTurn: () => Effect.void,
+                  environmentFor: () => Effect.succeed({}),
+                }),
+              ),
+              Layer.provide(
+                Layer.mock(JjCommitWriter.JjCommitWriter)({
+                  commitMessage: () => Effect.succeed(null),
+                  pullRequest: () => Effect.succeed(null),
+                }),
+              ),
+              Layer.provide(JjCli.layer),
+              Layer.provide(VcsProcess.layer.pipe(Layer.provide(layerNode))),
+              Layer.provide(layerNode),
+            ),
+          ),
+        )
+      : Layer.empty;
   const { committed } = state;
   const layerEventSink = Layer.effect(
     EventSink.EventSinkV2,
@@ -158,6 +206,7 @@ const layerFor = (state: State, options: Options) => {
     VcsProcess.layer.pipe(Layer.provide(layerNode)),
     layerCheckpoints,
     IdAllocator.layer,
+    layerTurnHooks,
     CheckpointCaptureService.layer.pipe(
       Layer.provide(
         Layer.mergeAll(
@@ -166,6 +215,7 @@ const layerFor = (state: State, options: Options) => {
           IdAllocator.layer,
           layerProjections,
           ThreadCommandExecutor.layer,
+          layerTurnHooks,
         ),
       ),
     ),
@@ -358,6 +408,8 @@ const threadIn = Effect.fn(function* (
         completedAt: now,
       },
     });
+    // As RunExecutionService starts a run.
+    yield* (yield* VcsTurnHooks).turnStarted({ threadId, runId, ordinal, cwd: worktreePath });
     yield* checkpoints
       .captureBaseline({
         scope: rootScope,
@@ -676,6 +728,13 @@ const worldThread = Effect.fn(function* (state: State) {
         rewinds.push(input.ordinal);
         if (checkout === null) yield* checkOut;
       }),
+    rewound: (input) =>
+      checkout === null
+        ? Effect.void
+        : abandonUndoneTurns({ checkout: checkout.path, ...input }).pipe(
+            Effect.provide(ProcessRunner.layer.pipe(Layer.provide(NodeServices.layer))),
+            Effect.orDie,
+          ),
   };
   return {
     path,
@@ -761,6 +820,72 @@ it.live("rewinds a world checkout that worldfs closed, from the turn that checke
     }).pipe(Effect.provideService(WorldThreadHooks, thread.hooks));
   }).pipe(Effect.provide(layerFor(state, options)), Effect.scoped);
 });
+
+it.live(
+  "seals each turn of a world checkout into jj, and a rewind takes the undone turns away",
+  () => {
+    const state: State = {
+      workspaceRoot: "/unset",
+      trackedFolders: [],
+      thread: null,
+      committed: [],
+    };
+    const options = { projectIsRepository: false, jjTurns: true };
+    return Effect.gen(function* () {
+      const thread = yield* worldThread(state);
+      const { path, api, write, read } = thread;
+      const jj = (...args: ReadonlyArray<string>) =>
+        thread.run(
+          api,
+          "jj",
+          "--config",
+          "user.name=Agent",
+          "--config",
+          "user.email=agent@example.test",
+          ...args,
+        );
+      const describe = (revision: string) =>
+        jj(
+          "log",
+          "--no-graph",
+          "-r",
+          revision,
+          "-T",
+          'description ++ diff.files().map(|f| f.path()).join(",")',
+        );
+      yield* Effect.gen(function* () {
+        yield* thread.checkOut;
+        // The agent commits with jj itself; the turn's start lets the seal tag that commit.
+        assert.deepEqual(
+          yield* thread.turn(
+            1,
+            Effect.andThen(write(path.join(api, "a.txt"), "1"), jj("commit", "-m", "agent work")),
+          ),
+          { shop: [], "Code/api": ["a.txt"] },
+        );
+        const first = yield* describe("@-");
+        assert.include(first, `${JJ_THREAD_TRAILER}: ${threadId}`);
+        assert.include(first, `${JJ_TURN_TRAILER}: 1`);
+        assert.isTrue(first.endsWith("a.txt"));
+        // A turn the agent leaves uncommitted is sealed into a change of its own.
+        assert.deepEqual(yield* thread.turn(2, write(path.join(api, "a.txt"), "2")), {
+          shop: [],
+          "Code/api": ["a.txt"],
+        });
+        assert.include(yield* describe("@-"), `${JJ_TURN_TRAILER}: 2`);
+
+        yield* thread.rewind(1);
+
+        assert.equal(yield* read(path.join(api, "a.txt")), "1");
+        assert.equal(yield* describe("@-"), first);
+        assert.equal(yield* jj("log", "--no-graph", "-r", "@", "-T", "empty"), "true");
+        // A turn that changes nothing after the rewind seals nothing.
+        assert.deepEqual(yield* thread.turn(3, Effect.void), { shop: [] });
+        assert.equal(yield* describe("@-"), first);
+      }).pipe(Effect.provideService(WorldThreadHooks, thread.hooks));
+    }).pipe(Effect.provide(layerFor(state, options)), Effect.scoped);
+  },
+);
 
 it.live("rewinds a linked project folder's repositories to how each was before the turn", () =>
   withThread({ projectIsRepository: false }, (thread) =>

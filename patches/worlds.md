@@ -82,6 +82,14 @@ notion of any of it.
     At the turn's end, before the capture, `turnEnded` writes one at the commit worldfs checked
     out (`version`) for each repo whose `checkedOutAt` comes after the run was requested. After an
     idle close, `version` is the HEAD the checkout closed at.
+  - jj's turn hooks reach the checkouts too. The thread world's root is the world repo, which
+    has no jj, so `world/worldTurnHooks.ts` wraps `VcsTurnHooks`: a turn's start and seal there
+    also start and seal each checkout. Every checkout keeps one jj change per turn, with the
+    `T3-Thread` and `T3-Turn` trailers, as a jj project does. A repo checked out during a run gets
+    the seal but no start, so that turn leaves the agent's own jj commits there untagged.
+    After a rewind restores the checkouts with Git, `rewound` abandons the thread's jj changes
+    from the undone turns in each (`jj abandon --restore-descendants`, keeping the restored
+    files), so the next turn's seal holds only that turn's files. A change a remote has stays.
   - Before a rewind, `prepareRewind` checks out again each repo that a later run changed and
     worldfs has closed since. It calls the daemon's `checkout` as the host with the thread's key.
     A refused checkout refuses the rewind with the daemon's reason.
