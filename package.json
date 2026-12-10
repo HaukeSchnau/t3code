@@ -67,6 +67,7 @@
     "deps:nix-refresh": "node scripts/refresh-pnpm-deps-hashes.ts",
     "ci:watch": "node scripts/watch-main-ci.ts",
     "fork:reconciliation-report": "node scripts/fork-reconciliation-report.ts",
+    "fork:backport": "node scripts/fork-backport.ts",
     "clean": "rm -rf node_modules apps/*/node_modules packages/*/node_modules apps/*/dist apps/*/dist-electron packages/*/dist .vite-plus apps/*/.vite-plus packages/*/.vite-plus",
     "sync:repos": "node scripts/sync-reference-repos.ts"
   },
