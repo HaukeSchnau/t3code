@@ -16,6 +16,7 @@ import {
 import {
   isSeparateProject,
   assertSeparateProjectRootUnchanged,
+  rootsWithPrivateState,
 } from "./SeparateProjectRegistry.ts";
 
 const encodeRegistration = Schema.encodeEffect(
@@ -133,3 +134,25 @@ it.effect("launches registered providers on the host while they address the agen
     expect(rejected.reason.description).toContain("only supports Codex and Claude");
   }),
 );
+
+it("finds the roots agent-exec keeps private state for, a failed removal's included", () => {
+  const base = NodeFS.realpathSync(
+    NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-project-state-")),
+  );
+  roots.push(base);
+  const id = (root: string) =>
+    NodeCrypto.createHash("sha256").update(root).digest("hex").slice(0, 20);
+  const world = NodePath.join(base, "worlds", "w");
+  const kept = NodePath.join(world, "kept");
+  const removing = NodePath.join(world, "removing");
+  const gone = NodePath.join(world, "gone");
+  NodeFS.mkdirSync(world, { recursive: true });
+  const environments = NodePath.join(base, "state", "environments");
+  NodeFS.mkdirSync(NodePath.join(environments, id(kept)), { recursive: true });
+  NodeFS.mkdirSync(NodePath.join(environments, `.removed-${id(removing)}-0a1b2c3d`));
+
+  expect(rootsWithPrivateState([kept, removing, gone], NodePath.join(base, "state"))).toEqual(
+    new Set([kept, removing]),
+  );
+  expect(rootsWithPrivateState([kept], NodePath.join(base, "missing"))).toEqual(new Set());
+});
