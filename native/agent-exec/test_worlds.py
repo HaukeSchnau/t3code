@@ -1,3 +1,4 @@
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -306,6 +307,28 @@ class ThreadWorldTests(WorldTestCase):
                              ["removed", "absent", "registered"])
         self.assertEqual(sorted(path.name for path in (runtime.STATE / "environments").iterdir()),
                          [".removed-other-failed", runtime.identity(live["root"])])
+
+    def test_forgetting_state_waits_for_a_file_being_kept_on_the_host(self):
+        torn_down = self.create()
+        worlds.teardown(runtime, torn_down)
+        state = runtime.project_state(torn_down)
+        home_layer.upper(runtime, torn_down).mkdir(parents=True, exist_ok=True)
+        (home_layer.upper(runtime, torn_down) / "notes.txt").write_text("thread")
+        forgotten = threading.Event()
+        forget = threading.Thread(target=lambda: (
+            project_files.forget_private_state(runtime, torn_down["root"]), forgotten.set()))
+        with patch.object(runtime, "stop_unit"):
+            with (state / "home-keep-lock").open("w") as keep:
+                fcntl.flock(keep, fcntl.LOCK_EX)
+                forget.start()
+                self.assertFalse(forgotten.wait(0.5))
+                self.assertTrue((home_layer.upper(runtime, torn_down) / "notes.txt").exists())
+            forget.join(10)
+        self.assertTrue(forgotten.is_set())
+        self.assertFalse(state.exists())
+        # A keep that comes after finds nothing to keep, rather than failing on the missing layer.
+        with self.assertRaises(ValueError):
+            home_layer.keep_on_host(runtime, torn_down, "notes.txt")
 
     def test_a_world_repo_is_the_root_and_its_notes_reach_the_remote_merged(self):
         remote, other = self.world_repo()

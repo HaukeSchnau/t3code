@@ -85,6 +85,7 @@ import {
 import { shelvedDirFor } from "./shelvedDir.ts";
 import { worldfsRequest, worldfsSocketPath } from "../world/WorldfsClient.ts";
 import { worldfsCannotMove, worldfsStats, worldUsers } from "../world/worldfsRelease.ts";
+import { SETTLED_STATE_KEPT_MS } from "../world/worldTeardown.ts";
 import { moveNoteText } from "./moveNote.ts";
 import { idleWorldKeys } from "./vouch.ts";
 
@@ -102,8 +103,6 @@ const UNPACK_DEADLINE_MS = 30 * 60_000;
 const RETRY_INTERVAL = "30 seconds";
 // All agent-exec's retire prints when no thread world is registered at the root.
 const UNREGISTERED_ROOT = "agent-exec: No separate environment registered here";
-// Settled or archived threads whose world sat untouched this long get packed away.
-const SHELVE_AFTER_MS = 3 * 24 * 60 * 60_000;
 const SHELVE_SWEEP_INTERVAL = "30 minutes";
 const MOVE_STATE_SHOWN_MS = 60 * 60_000;
 
@@ -1347,7 +1346,7 @@ const make = Effect.gen(function* () {
           .filter((value) => value != null)
           .map((value) => DateTime.toEpochMillis(value)),
       );
-      if (nowMs - lastMs < SHELVE_AFTER_MS) continue;
+      if (nowMs - lastMs < SETTLED_STATE_KEPT_MS) continue;
       // A process the user left running in the thread's terminal keeps the world.
       const terminalBusy = yield* terminals
         .hasActiveSubprocess({ threadId: shell.id })
