@@ -142,13 +142,8 @@ const CliFailure = Schema.Struct({
     details: Schema.optional(Schema.Unknown),
   }),
 });
-const responseLine = (details: unknown) =>
-  typeof details === "object" &&
-  details !== null &&
-  "line" in details &&
-  typeof details.line === "string"
-    ? details.line
-    : undefined;
+const hasLine = Schema.is(Schema.Struct({ line: Schema.String }));
+const responseLine = (details: unknown) => (hasLine(details) ? details.line : undefined);
 const decodeCliFailure = Schema.decodeUnknownOption(Schema.fromJsonString(CliFailure));
 const describeCliFailure = ({ error }: typeof CliFailure.Type) => {
   const line = responseLine(error.details);
@@ -162,10 +157,8 @@ const describeCliFailure = ({ error }: typeof CliFailure.Type) => {
     .join(" ");
 };
 const isCliFailure = Schema.is(CliFailure);
-const detailReason = (details: unknown) =>
-  typeof details === "object" && details !== null && "reason" in details
-    ? details.reason
-    : undefined;
+const hasReason = Schema.is(Schema.Struct({ reason: Schema.String }));
+const detailReason = (details: unknown) => (hasReason(details) ? details.reason : undefined);
 
 // A busy pool's failures, which T3 rewords (patches/simlock-busy-pool.md).
 // Simlock refuses a request no worker can serve, such as while its only iOS worker is drained.
@@ -456,6 +449,7 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
   let starting = 0;
   // Opens waiting on agent-device's `open`, to tell whether a queued request is one open's.
   const opening: Array<OpenSpec> = [];
+  let openingChanges = 0;
   // Bumped by every stop, so an open that finishes after one returns its lease instead of keeping it.
   let stops = 0;
   const slotLock = yield* Semaphore.make(1);
@@ -801,17 +795,23 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
     const watchQueue = Effect.gen(function* () {
       while (true) {
         yield* Effect.sleep(QUEUE_POLL);
+        const changesBefore = openingChanges;
         const status = yield* request(agentToken, "GET", "/v1/status").pipe(
           Effect.flatMap(decodeStatus),
           Effect.option,
         );
         if (Option.isNone(status)) continue;
-        const opens = opening.filter(
-          (open) =>
-            open.platform === me.platform &&
-            open.model === me.model &&
-            open.osVersion === me.osVersion,
-        ).length;
+        // Any open (of any device) that started or settled while the read was in flight may
+        // own the request it lists, so such a read claims none (0 opens): the pool is just busy.
+        const opens =
+          openingChanges === changesBefore
+            ? opening.filter(
+                (open) =>
+                  open.platform === me.platform &&
+                  open.model === me.model &&
+                  open.osVersion === me.osVersion,
+              ).length
+            : 0;
         sighting = queueSighting(status.value, me, opens, sighting?.requestId) ?? sighting;
       }
     });
@@ -860,6 +860,7 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
       yield* agentDevice(pending, ["connect", "proxy", "--daemon-base-url", agentDeviceUrl]);
       openedAt = yield* Clock.currentTimeMillis;
       opening.push(me);
+      openingChanges++;
       yield* Effect.raceFirst(
         agentDevice(
           pending,
@@ -879,6 +880,7 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
           Effect.gen(function* () {
             settledAt = yield* Clock.currentTimeMillis;
             opening.splice(opening.indexOf(me), 1);
+            openingChanges++;
           }),
         ),
       );
