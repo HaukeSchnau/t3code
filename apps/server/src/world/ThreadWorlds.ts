@@ -39,7 +39,7 @@ import * as ServerConfig from "../config.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ProjectService from "../project/ProjectService.ts";
-import { readSeparateProject } from "../project/SeparateProjectRegistry.ts";
+import { readSeparateProject, rootsWithPrivateState } from "../project/SeparateProjectRegistry.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
@@ -52,7 +52,10 @@ import {
   runWorkspaceCommand,
   runWorkspaceCommandOrFail,
 } from "../workspace/WorkspaceCommand.ts";
-import { withWorkspaceLease } from "../workspace/workspaceLease.ts";
+import {
+  withWorkspaceLease,
+  withWorkspaceRemovalReservation,
+} from "../workspace/workspaceLease.ts";
 import { looseFiles, removeEmptyTree } from "./looseFiles.ts";
 import {
   type CapsuleResidue,
@@ -95,7 +98,7 @@ import {
   toWorldThreadStatus,
   worldCheckouts,
 } from "./worldStatus.ts";
-import { busyReason, rootsToForget, teardownDecision } from "./worldTeardown.ts";
+import { busyReason, rootsToForget, stateExpired, teardownDecision } from "./worldTeardown.ts";
 import { WorldThreadHooks } from "./WorldThreadHooks.ts";
 import { abandonUndoneTurns } from "./worldTurnHooks.ts";
 
@@ -746,6 +749,9 @@ export const layerBackground = Layer.effectDiscard(
     const projects = yield* ProjectService.ProjectService;
     const threads = yield* ProjectionStore.ProjectionStoreV2;
     const context = yield* Effect.context<ProcessRunner.ProcessRunner>();
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const agentExecState = (yield* HostProcess.Environment).AGENT_EXEC_STATE;
 
     const reconcileProjects = Effect.gen(function* () {
       const current = yield* settingsService.getSettings;
@@ -810,52 +816,11 @@ export const layerBackground = Layer.effectDiscard(
       return { tracked: new Set(result.stdout.split("\0").filter(Boolean)) };
     });
 
-    const allThreads = threads
-      .getShellSnapshot()
-      .pipe(Effect.map((snapshot) => [...snapshot.threads, ...snapshot.archivedThreads]));
-
-    // Roots whose state agent-exec removed or found gone, so each goes to it once per process.
-    const answered = new Set<string>();
-
-    /** One agent-exec call removes the private state of every root that lost its threads. */
-    const forgetDeleted = Effect.fn("ThreadWorlds.forgetDeleted")(function* (
-      tornDown: ReadonlyArray<string>,
-    ) {
-      const roots = (paths: ReadonlyArray<{ readonly worktreePath: string }>) =>
-        paths.flatMap(({ worktreePath }) => threadWorldRoot(config.baseDir, worktreePath) ?? []);
-      const deleted = roots(yield* threads.getThreadWorktreePaths({ deleted: true }));
-      // Read again after the teardowns, so a thread that named a root meanwhile keeps its state.
-      const named = roots(yield* threads.getThreadWorktreePaths({ includeArchived: true }));
-      const due = rootsToForget({
-        candidates: [...deleted, ...tornDown],
-        named: new Set(named),
-        answered,
-        onDisk: (root) => NodeFS.existsSync(root),
-      });
-      if (due.length === 0) return;
-      const { outcomes, errors } = yield* forgetThreadWorldState(due).pipe(Effect.provide(context));
-      for (const [root, outcome] of Object.entries(outcomes)) {
-        // A registration can still be on its way out, so a registered root is asked again.
-        if (outcome === "removed" || outcome === "absent") answered.add(root);
-      }
-      const removed = Object.keys(outcomes).filter((root) => outcomes[root] === "removed");
-      if (removed.length > 0) {
-        yield* Effect.logInfo("Removed the private state of deleted threads' worlds", { removed });
-      }
-      if (errors !== "") {
-        yield* Effect.logWarning("Some deleted threads' worlds keep their private state", {
-          reason: errors,
-        });
-      }
-    });
-
-    const sweep = Effect.gen(function* () {
-      const current = yield* settingsService.getSettings;
-      const shells = yield* allThreads;
-      const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
-      // By path, not settings: a world removed from settings still has threads that may resume.
+    // By path, not settings: a world removed from settings still has threads that may resume.
+    const threadsByRoot = Effect.gen(function* () {
+      const snapshot = yield* threads.getShellSnapshot();
       const usersByRoot = new Map<string, Array<OrchestrationV2ThreadShell>>();
-      for (const shell of shells) {
+      for (const shell of [...snapshot.threads, ...snapshot.archivedThreads]) {
         const root =
           shell.worktreePath === null
             ? undefined
@@ -865,6 +830,73 @@ export const layerBackground = Layer.effectDiscard(
         if (users === undefined) usersByRoot.set(root, [shell]);
         else users.push(shell);
       }
+      return usersByRoot;
+    });
+
+    /** Removes the private state of every torn-down root whose threads won't resume soon. */
+    const forgetStale = Effect.fn("ThreadWorlds.forgetStale")(function* (
+      tornDown: ReadonlyArray<string>,
+    ) {
+      const deleted = (yield* threads.getThreadWorktreePaths({ deleted: true })).flatMap(
+        ({ worktreePath }) => threadWorldRoot(config.baseDir, worktreePath) ?? [],
+      );
+      const usersByRoot = yield* threadsByRoot;
+      const candidates = [...deleted, ...tornDown, ...usersByRoot.keys()];
+      const withState = rootsWithPrivateState(candidates, agentExecState);
+      const due = rootsToForget({
+        nowMs: DateTime.toEpochMillis(yield* DateTime.now),
+        candidates,
+        users: new Map(
+          [...usersByRoot].map(([root, users]) => [root, users.map(workspaceUse)] as const),
+        ),
+        hasState: (root) => withState.has(root),
+        onDisk: (root) => NodeFS.existsSync(root),
+      });
+      for (const root of due) {
+        // Turn startup in any workspace under the root waits for this, so no thread resumes
+        // between the second look and forget-state.
+        const outcome = yield* withWorkspaceRemovalReservation(
+          fileSystem,
+          path,
+          root,
+          Effect.gen(function* () {
+            // Every thread again: a side chat started meanwhile names the root without a turn.
+            const uses = ((yield* threadsByRoot).get(root) ?? []).map(workspaceUse);
+            if (
+              NodeFS.existsSync(root) ||
+              !stateExpired(DateTime.toEpochMillis(yield* DateTime.now), uses)
+            ) {
+              return undefined;
+            }
+            const { outcomes, errors } = yield* forgetThreadWorldState([root]).pipe(
+              Effect.provide(context),
+            );
+            if (errors !== "") {
+              yield* Effect.logWarning("A torn-down thread world keeps its private state", {
+                root,
+                reason: errors,
+              });
+            }
+            return outcomes[root];
+          }),
+        ).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("A torn-down thread world keeps its private state", {
+              root,
+              reason: error.message,
+            }).pipe(Effect.as(undefined)),
+          ),
+        );
+        if (outcome === "removed") {
+          yield* Effect.logInfo("Removed the private state of a torn-down thread world", { root });
+        }
+      }
+    });
+
+    const sweep = Effect.gen(function* () {
+      const current = yield* settingsService.getSettings;
+      const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+      const usersByRoot = yield* threadsByRoot;
       const tornDown: Array<string> = [];
       for (const id of Object.keys(current.worlds)) {
         const parent = worldProjectRoot(config.baseDir, id);
@@ -938,9 +970,9 @@ export const layerBackground = Layer.effectDiscard(
           );
         }
       }
-      yield* forgetDeleted(tornDown).pipe(
+      yield* forgetStale(tornDown).pipe(
         Effect.catch((error) =>
-          Effect.logWarning("Deleted threads' worlds keep their private state", {
+          Effect.logWarning("Torn-down thread worlds keep their private state", {
             reason: error.message,
           }),
         ),

@@ -64,20 +64,39 @@ export function teardownDecision(input: {
 }
 
 /**
- * The thread world roots whose private state goes now. Teardown keeps that state for a thread
- * that resumes, so it goes only for a root no thread that isn't deleted names, once the root is
- * gone, and only to agent-exec once per process.
+ * How long a settled or archived thread keeps what a resume picks up. The shelf packs a world
+ * untouched this long, and a torn-down world's private state goes after it: its home layer,
+ * `/tmp` and provider sessions, with any home file the thread wrote that nobody kept on the host.
  */
+export const SETTLED_STATE_KEPT_MS = 3 * 24 * 60 * 60 * 1000;
+
+/**
+ * Whether a torn-down world's private state can go: no thread that names it is active or was
+ * in the last three days. Deleted threads don't name it. A thread that resumes after that starts
+ * a fresh provider session from T3's summary handoff.
+ */
+export function stateExpired(nowMs: number, threads: ReadonlyArray<WorldThreadUse>): boolean {
+  return (
+    !threads.some((thread) => thread.active) &&
+    nowMs - Math.max(0, ...threads.map((thread) => thread.lastActivityMs)) >= SETTLED_STATE_KEPT_MS
+  );
+}
+
+/** The thread world roots whose private state goes now: still there, the root gone, and expired. */
 export function rootsToForget(input: {
-  /** Deleted threads' roots, and the roots this sweep tore down. */
+  readonly nowMs: number;
+  /** Deleted threads' roots, the roots threads name, and the roots this sweep tore down. */
   readonly candidates: Iterable<string>;
-  /** The roots threads that aren't deleted name, archived ones included. */
-  readonly named: ReadonlySet<string>;
-  /** The roots whose state agent-exec already removed or found gone. */
-  readonly answered: ReadonlySet<string>;
+  /** The threads that aren't deleted, archived ones included, by the root they name. */
+  readonly users: ReadonlyMap<string, ReadonlyArray<WorldThreadUse>>;
+  /** Whether agent-exec still keeps private state for the root. */
+  readonly hasState: (root: string) => boolean;
   readonly onDisk: (root: string) => boolean;
 }): ReadonlyArray<string> {
   return [...new Set(input.candidates)].filter(
-    (root) => !input.named.has(root) && !input.answered.has(root) && !input.onDisk(root),
+    (root) =>
+      input.hasState(root) &&
+      !input.onDisk(root) &&
+      stateExpired(input.nowMs, input.users.get(root) ?? []),
   );
 }
