@@ -40,9 +40,11 @@ type request struct {
 	Dir   string `json:"dir"` // a capsule's repos directory
 	Moved bool   `json:"moved"`
 	// Idle names the threads T3 vouches run nothing, for an upgrade, as of
-	// Since (Unix milliseconds) when T3 began to check.
-	Idle  []string `json:"idle"`
-	Since int64    `json:"since"`
+	// Since (Unix milliseconds) when T3 began to check. Stopped says T3
+	// stopped their worlds itself, so no launch of theirs is underway.
+	Idle    []string `json:"idle"`
+	Since   int64    `json:"since"`
+	Stopped bool     `json:"stopped"`
 	// Brief asks status for the repos alone, without reading their work.
 	Brief bool `json:"brief"`
 }
@@ -252,18 +254,56 @@ func (m *machine) call(req request, pid int) (okResult, error) {
 	case "stats":
 		return m.stats(), nil
 	case "upgrade":
-		// The host's T3 vouches for its idle threads; an upgrade those threads
-		// held off starts now. It runs outside this request, which it waits for.
+		// The host's T3 asks what the upgrade waits on now, not as of the last
+		// poll, and vouches for its idle threads. An upgrade that waits on
+		// nothing stops accepting before the answer, so whatever T3 launches
+		// after it waits for the new daemon. The check runs outside this
+		// request, which waits for it only briefly: a poll that re-executes
+		// holds m.periodic and waits for every request to end.
 		if len(req.Idle) > 0 && req.Since <= 0 {
 			return nil, apiErr("invalid", "a vouch needs since, when T3 began to check")
 		}
 		v := vouchFor(req.Idle, time.UnixMilli(req.Since))
+		v.stopped = req.Stopped
+		// Whether the release check finished, with the plan it made: only then
+		// does the answer say what the upgrade waits on now. The plan is
+		// copied under m.periodic, before another check can replace it.
+		type outcome struct {
+			fresh bool
+			plan  *pendingUpgrade
+		}
+		checked := make(chan outcome, 1)
+		plan := func() *pendingUpgrade {
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			if m.upgrade == nil {
+				return nil
+			}
+			u := *m.upgrade
+			return &u
+		}
 		go func() {
 			m.periodic.Lock()
 			defer m.periodic.Unlock()
-			m.followRelease(v)
+			rev, busy := m.checkRelease(v)
+			if rev == "" || len(busy) > 0 {
+				checked <- outcome{m.releaseErr == "", plan()}
+				return
+			}
+			_ = m.listener.SetDeadline(time.Now())
+			checked <- outcome{true, plan()}
+			m.reexec(rev, v)
 		}()
-		res := okResult{"ok": true}
+		res := okResult{"ok": true, "checked": false}
+		select {
+		case o := <-checked:
+			res["checked"] = o.fresh
+			if o.plan != nil {
+				res["upgrade"] = *o.plan
+			}
+			return res, nil
+		case <-time.After(upgradeCheckWait):
+		}
 		m.mu.Lock()
 		if m.upgrade != nil {
 			res["upgrade"] = *m.upgrade

@@ -79,7 +79,7 @@ caller inside a thread (any mount namespace but the daemon's) may only use `chec
 | `import`   | `thread`, `dir`                                                                                                                                          | `repos`. Recreates an export's repos in a registered thread that holds none of them. Codes: `unknown-repo`, `branch-clash`, `missing-objects`, `invalid`.                                                                                                                                                                                        |
 | `sync`     | `thread`                                                                                                                                                 | Applies checkouts and catalog moves to every live namespace of the thread. A launch calls it from its new namespace before it starts the command, so nothing that raced `binds` is missed.                                                                                                                                                       |
 | `stats`    |                                                                                                                                                          | `revision`, the `cache` root, a pending `upgrade` (`revision`, `since`, `waitingFor`), repos, threads, RSS, OS threads, fds.                                                                                                                                                                                                                     |
-| `upgrade`  | `idle` (threads T3 vouches run nothing), `since` (ms, when T3 began to check)                                                                            | The pending `upgrade` as it stood. A pending upgrade no longer waits on those threads' live namespaces and starts right after the answer (see Upgrades). Host only.                                                                                                                                                                              |
+| `upgrade`  | optional `idle` (threads T3 vouches run nothing), `since` (ms, when T3 began to check)                                                                   | The pending `upgrade` after a check of the Release, without those threads' live namespaces. One that waits on nothing starts with the answer (see Upgrades). Host only.                                                                                                                                                                          |
 
 A repo lands at `<path>/<dir><rest>` for the longest matching `layout` prefix, else at
 `<path>/<forge path>`.
@@ -150,6 +150,15 @@ Then it stops accepting connections, waits for the requests and jj inits in flig
 the command in its own process, passing the control socket's listener in `WORLDFS_LISTEN_FD`.
 Callers that connect meanwhile wait in the listener's backlog. The new process starts as after a
 crash (above), with the listener it was given. systemd sees the same main process throughout.
+
+At its forced release restart T3 goes further. Before it resumes any turn it asks `upgrade` without
+a vouch, stops every world the answer names with `agent-exec world-stop`, and vouches for those
+with `stopped`, so a launch in the last minute doesn't hold them busy. `upgrade` checks the
+Release before it answers, as a poll does, since T3 restarts right after a deploy and the last
+poll may predate it. It waits for that check at most 10 seconds, because a poll that re-executes
+holds the daemon until every request has ended, and says `checked` only when the check finished;
+T3 stops nothing on an answer without it. An upgrade that then waits on nothing stops accepting
+connections before the answer, so a launch T3 starts after it waits for the new daemon.
 
 `nix/worldfs.nix` sets the revision to the store hash of the daemon's source. A Release that
 changes no file in `native/worldfs` leaves the daemon alone, and hosts that run the same source
