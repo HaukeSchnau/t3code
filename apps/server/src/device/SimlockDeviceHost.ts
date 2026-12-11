@@ -142,13 +142,8 @@ const CliFailure = Schema.Struct({
     details: Schema.optional(Schema.Unknown),
   }),
 });
-const responseLine = (details: unknown) =>
-  typeof details === "object" &&
-  details !== null &&
-  "line" in details &&
-  typeof details.line === "string"
-    ? details.line
-    : undefined;
+const hasLine = Schema.is(Schema.Struct({ line: Schema.String }));
+const responseLine = (details: unknown) => (hasLine(details) ? details.line : undefined);
 const decodeCliFailure = Schema.decodeUnknownOption(Schema.fromJsonString(CliFailure));
 const describeCliFailure = ({ error }: typeof CliFailure.Type) => {
   const line = responseLine(error.details);
@@ -806,8 +801,8 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
           Effect.option,
         );
         if (Option.isNone(status)) continue;
-        // An open that started or settled while the read was in flight may own the request the
-        // read lists, so such a read claims none (0 opens) and only says the pool is busy.
+        // Any open (of any device) that started or settled while the read was in flight may
+        // own the request it lists, so such a read claims none (0 opens): the pool is just busy.
         const opens =
           openingChanges === changesBefore
             ? opening.filter(

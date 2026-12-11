@@ -20,8 +20,9 @@ the pool had no free device, agents read a network fault and went looking for on
 lists only the token's own waiting requests, but names each by a lease id agent-device makes only
 when it sends the request. So T3 claims a request as an open's only when it is the one request
 for that device and the open is T3's one open of it, and then follows it by Simlock's request id.
-A read during which another open started or settled claims nothing, since the request it lists
-may be that open's. Another client holding the same token can still pass for T3's one match.
+A read during which any open started or settled claims nothing, since the request it lists may
+be that open's. Two cases still pass for T3's one match: another client holding the same token,
+and an open that settled just before the read while Simlock still lists its request.
 
 The open fails with a `DeviceHostUnavailableError` that says the pool is busy when Simlock's own
 queue times out, when Simlock refuses because no worker can serve the device, or when
