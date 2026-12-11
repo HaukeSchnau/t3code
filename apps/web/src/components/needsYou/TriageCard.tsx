@@ -4,17 +4,19 @@ import {
   needsYouAnswerSent,
   needsYouCard,
   needsYouPageFrame,
+  needsYouPageFromIndex,
+  needsYouEarlierAsk,
+  needsYouDraftTarget,
+  needsYouReplyTarget,
+  type NeedsYouDraftAsk,
+  type NeedsYouDraftTarget,
   TRIAGE_SNOOZE_MS,
 } from "@t3tools/client-runtime/state/needs-you-triage";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { threadNeedLabel } from "@t3tools/client-runtime/state/thread-inbox";
 import { derivePendingThreadRequests } from "@t3tools/client-runtime/state/thread-requests";
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
-import {
-  AuthOrchestrationOperateScope,
-  type OrchestrationMessageContext,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts";
 import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsights";
 import { projectScriptCwd } from "@t3tools/shared/projectScripts";
 import { useNavigate } from "@tanstack/react-router";
@@ -22,15 +24,12 @@ import { AlarmClockIcon, ArrowUpRightIcon, MessageCircleOffIcon, SendIcon } from
 import { useEffect, useEffectEvent } from "react";
 import { T, useGT, useMessages } from "gt-react";
 
-import { enqueueComposerSend } from "~/durableCommandOutbox";
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { useThreadActions } from "~/hooks/useThreadActions";
-import { newMessageId } from "~/lib/utils";
 import { useProject, useQuietThreadProjection, useThreadVisibleTurnItems } from "~/state/entities";
 import { useConnectedEnvironmentIds } from "~/state/environments";
 import { htmlRenderEnvironment } from "~/state/htmlRender";
 import { useEnvironmentQuery } from "~/state/query";
-import { readEnvironmentScope } from "~/state/session";
 import { threadEnvironment } from "~/state/threads";
 import { useOrchestrationCommand } from "~/state/use-orchestration-command";
 import { formatRelativeTime } from "~/timestampFormat";
@@ -43,6 +42,7 @@ import { Kbd } from "../ui/kbd";
 import { Skeleton } from "../ui/skeleton";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
+import { queuePageMessage, replyToAsk } from "./askReply";
 import { isTriageEscape, triageKeyAction, triageKeyTarget, triageReplySends } from "./triageKeys";
 
 /** One thread that needs you: what it asks, what the agent said last, and the ways to answer. */
@@ -50,9 +50,12 @@ export function TriageCard(props: {
   readonly thread: EnvironmentThreadShell;
   readonly threadRef: ScopedThreadRef;
   readonly draft: string;
+  /** The ask the draft was started for; absent while there is no draft. */
+  readonly draftTarget: NeedsYouDraftTarget | undefined;
   /** The thread's reply or answer is on its way, also one from before triage or the app closed. */
   readonly sending: boolean;
-  readonly onDraftChange: (text: string) => void;
+  /** `ask` is the card's ask, which a draft started now answers. */
+  readonly onDraftChange: (text: string, start: NeedsYouDraftTarget | null) => void;
   /** Sends unless one is on its way; a send that went out with `text` clears that draft. */
   readonly send: (deliver: () => Promise<boolean>, text?: string) => Promise<boolean>;
   /** The same for the page's sends, refused while one is on its way. */
@@ -73,7 +76,7 @@ export function TriageCard(props: {
     reportFailure: false,
   });
 
-  const { need, latest, page, question, waitingOn, replyMode, answersHere, hasOpenAsks } =
+  const { need, ask, latest, page, question, waitingOn, replyMode, answersHere, hasOpenAsks } =
     needsYouCard({
       thread,
       rows,
@@ -81,7 +84,7 @@ export function TriageCard(props: {
     });
   // A page further back than the loaded timeline comes from the thread's page index.
   const indexedPages = useEnvironmentQuery(
-    page !== null && page.versions === null
+    page !== null && needsYouPageFromIndex(page)
       ? htmlRenderEnvironment.pages({
           environmentId: threadRef.environmentId,
           input: { threadId: threadRef.threadId, renderId: page.renderId, filter: "all", limit: 1 },
@@ -107,33 +110,19 @@ export function TriageCard(props: {
       description: error instanceof Error ? error.message : undefined,
     });
 
-  // A reply is a user message, which ends every open ask of the thread. It goes through the
-  // outbox like the composer's offline sends, so one sent offline or cut off on the way arrives
-  // once, and it is on its way until the outbox delivers or drops it.
-  const queueMessage = async (text: string, context?: OrchestrationMessageContext) => {
-    if (!readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)) {
-      throw new Error("This connection cannot change threads or projects.");
-    }
-    const messageId = newMessageId();
-    await enqueueComposerSend({
-      environmentId: threadRef.environmentId,
-      threadId: threadRef.threadId,
-      messageId,
-      createdAt: new Date().toISOString(),
-      text,
-      context,
-      attachments: [],
-      modelSelection: thread.modelSelection,
-      runtimeMode: thread.runtimeMode,
-      interactionMode: thread.interactionMode,
-      dispatchMode: "queue",
-      createThread: null,
-      prepareWorktree: null,
-      prepareWorkspace: null,
-      inheritThreadSettings: true,
+  // A reply names the card's ask, so it answers that ask alone. It is on its way until the
+  // outbox delivers or drops it.
+  const queueReply = (text: string, to: NeedsYouDraftAsk) =>
+    replyToAsk(threadRef, thread, to, text).catch((error: unknown) => {
+      fail("Could not send the reply", error);
+      return false;
     });
-    return true;
-  };
+  // A typed reply answers the ask it was started for, even once a newer ask or a question of the
+  // agent took its place.
+  const replyCard = { replyMode, ask, question };
+  const target = needsYouReplyTarget(replyCard, props.draftTarget);
+  const draftAsk = target?.kind === "message" ? target.ask : null;
+  const earlierAsk = needsYouEarlierAsk(draftAsk, ask);
 
   const answer = async (reply: Parameters<typeof needsYouAnswers>[1]) => {
     const answers = question === null ? null : needsYouAnswers(question, reply);
@@ -147,21 +136,19 @@ export function TriageCard(props: {
 
   const submitReply = () => {
     const draft = props.draft;
-    if (sending || draft.trim().length === 0 || replyMode === null) return;
+    if (sending || draft.trim().length === 0 || target === null || target.kind === "ended") return;
     void props.send(
       () =>
-        replyMode === "answer"
-          ? answer({ text: draft })
-          : queueMessage(draft.trim()).catch((error: unknown) => {
-              fail("Could not send the reply", error);
-              return false;
-            }),
+        target.kind === "answer" ? answer({ text: draft }) : queueReply(draft.trim(), target.ask),
       draft,
     );
   };
 
   const pickOption = (option: string) => {
     if (!sending) void props.send(() => answer({ option }));
+  };
+  const pickAskOption = (option: string) => {
+    if (!sending && ask !== null) void props.send(() => queueReply(option, ask));
   };
 
   const openThread = () =>
@@ -212,8 +199,29 @@ export function TriageCard(props: {
             <h2 className="font-semibold text-lg leading-snug">{thread.title}</h2>
           </div>
           {need.text !== null ? (
-            <p className="rounded-lg border bg-card px-4 py-3 font-medium text-base">{need.text}</p>
+            <div className="flex flex-col gap-1 rounded-lg border bg-card px-4 py-3">
+              <p className="font-medium text-base">{need.text}</p>
+              {ask?.why === undefined ? null : (
+                <p className="text-muted-foreground text-sm">{ask.why}</p>
+              )}
+            </div>
           ) : null}
+          {ask?.options === undefined ? null : (
+            <section className="flex flex-col gap-1.5" aria-label={gt`Options`}>
+              {ask.options.map((option) => (
+                <Button
+                  key={option}
+                  className="w-full justify-start"
+                  size="multiline"
+                  variant="secondary"
+                  disabled={sending}
+                  onClick={() => pickAskOption(option)}
+                >
+                  <span className="text-start text-sm">{option}</span>
+                </Button>
+              ))}
+            </section>
+          )}
           {need.kind === "page" ? (
             pageFrame !== null ? (
               <HtmlRenderFrame
@@ -224,10 +232,13 @@ export function TriageCard(props: {
                 versions={pageFrame.versions}
                 threadRef={threadRef}
                 onSendMessage={(text, context) =>
-                  props.sendFromPage(() => queueMessage(text, context))
+                  props.sendFromPage(() => queuePageMessage(threadRef, thread, { text, context }))
                 }
               />
-            ) : structure !== null && (indexedPages.isSuccess || indexedPages.error !== null) ? (
+            ) : page?.attachmentId === undefined ||
+              (structure !== null && (indexedPages.isSuccess || indexedPages.error !== null)) ? (
+              // No version showed the ask's current line yet, or neither the timeline nor the
+              // page index holds the one that did.
               <p className="text-muted-foreground text-sm">
                 <T>The page is further back in the thread. Open the thread to see it.</T>
               </p>
@@ -294,19 +305,31 @@ export function TriageCard(props: {
       </div>
       <footer className="shrink-0 border-t px-5 py-3">
         <div className="mx-auto flex w-full max-w-3xl flex-col gap-2">
-          {replyMode !== null ? (
+          {target?.kind === "ended" ? (
+            <p className="text-muted-foreground text-xs">
+              {gt`The question this answer was for has ended. Clear it to reply to what waits now.`}
+            </p>
+          ) : null}
+          {target !== null && earlierAsk !== null ? (
+            <p className="text-muted-foreground text-xs">
+              {gt`Your reply answers an earlier ask: ${{ ask: earlierAsk.text }}`}
+            </p>
+          ) : null}
+          {target !== null ? (
             <div className="flex items-end gap-2">
               <Textarea
                 aria-label={
-                  replyMode === "answer" ? gt`Your answer` : gt({ context: "noun" })`Reply`
+                  target.kind === "answer" ? gt`Your answer` : gt({ context: "noun" })`Reply`
                 }
                 className="flex-1"
                 placeholder={
-                  replyMode === "answer" ? gt`Or type your answer` : gt`Reply to the agent`
+                  target.kind === "answer" ? gt`Or type your answer` : gt`Reply to the agent`
                 }
                 rows={2}
                 value={props.draft}
-                onChange={(event) => props.onDraftChange(event.target.value)}
+                onChange={(event) =>
+                  props.onDraftChange(event.target.value, needsYouDraftTarget(replyCard))
+                }
                 onKeyDown={(event) => {
                   // Esc leaves the box; the next Esc closes triage.
                   if (isTriageEscape(event.nativeEvent)) event.currentTarget.blur();
@@ -318,7 +341,7 @@ export function TriageCard(props: {
               <Button
                 aria-label={gt({ context: "verb" })`Send`}
                 size="icon"
-                disabled={sending || props.draft.trim().length === 0}
+                disabled={sending || props.draft.trim().length === 0 || target.kind === "ended"}
                 onClick={submitReply}
               >
                 <SendIcon />

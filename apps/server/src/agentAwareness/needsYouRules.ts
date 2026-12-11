@@ -316,3 +316,31 @@ export function subjectVerdict(
   // A hold that ended unseen, such as during an outage, counts its window from now.
   return fresh || subject.waiting === true ? "alert" : "drop";
 }
+
+/**
+ * What a push says about an ask, for a reader who has not opened the thread: the decision, its
+ * options and why. Asks from before asks carried options read as their line alone.
+ */
+export function askPushBody(
+  ask: Pick<ThreadOpenAsk, "text" | "options" | "why">,
+  prefix = "",
+): string {
+  return [
+    `${prefix}${ask.text}`,
+    ...(ask.options === undefined || ask.options.length === 0
+      ? []
+      : [`Options: ${ask.options.join(" · ")}`]),
+    ...(ask.why === undefined ? [] : [ask.why]),
+  ].join("\n");
+}
+
+/** The open ask a subject is about, its own or the one it reminds of. */
+export function subjectOpenAsk(
+  subjectId: string,
+  shell: Pick<Shell, "openAsks">,
+): ThreadOpenAsk | undefined {
+  const needId = subjectId.startsWith("remind:") ? subjectId.slice("remind:".length) : subjectId;
+  if (!needId.startsWith("ask:")) return undefined;
+  const askId = needId.slice("ask:".length);
+  return shell.openAsks?.find((ask) => ask.id === askId);
+}

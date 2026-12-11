@@ -33,7 +33,11 @@ mirrored iPhone notifications and the Live Activity in the Smart Stack.
   without listing. Otherwise hoisting decides whether prebuild finds them, and CI broke that way.
 - The watch app registers the same notification categories as the iPhone and forwards Reply and
   Retry to the phone, because a mirrored notification's action may reach the watch app once it is
-  installed.
+  installed. Both carry the alert's `askId` and `askText`. A reply the phone takes at once returns
+  its outcome, and one that answered an older ask posts "Sent as the answer to an older ask" on
+  the watch. A reply sent while the phone is out of reach is queued (`transferUserInfo`) and the
+  watch gets no outcome for it: the phone sends it later and posts the older-ask or "Reply not
+  delivered" notice itself.
 
 ## Upstream maintenance
 

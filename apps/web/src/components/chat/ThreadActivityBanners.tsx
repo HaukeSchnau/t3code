@@ -130,16 +130,23 @@ export function childInputNowItem(
 export function askNowItem(
   input: {
     readonly ask: ThreadOpenAsk;
-    /** The title of the page a page ask came from, when the loaded timeline holds it. */
-    readonly pageTitle: string | null;
+    /**
+     * The page version the line shows and opens (`askPageVersion`): the one paired with the ask's
+     * current line, when the loaded timeline holds it.
+     */
+    readonly page: { readonly attachmentId: string; readonly title: string } | null;
     readonly canOperate: boolean;
-    readonly onOpenPage: (renderId: string) => void;
-    readonly onJumpToPage: (renderId: string) => void;
+    readonly onOpenPage: (renderId: string, attachmentId: string) => void;
+    readonly onJumpToPage: (renderId: string, attachmentId: string) => void;
     readonly onDismiss: (askId: ThreadAskId) => void;
+    /** Sends one of the ask's options as the reply to it. */
+    readonly onAnswer: (ask: ThreadOpenAsk, option: string) => void;
+    /** An option of the ask went out; the others wait until the ask ends or the send failed. */
+    readonly answering?: boolean;
   },
   resolve: MessageResolver = m,
 ): ThreadNowItem {
-  const { ask, pageTitle, onOpenPage, onJumpToPage, onDismiss } = input;
+  const { ask, page, onOpenPage, onJumpToPage, onDismiss, onAnswer } = input;
   const renderId = ask.source.type === "page" ? ask.source.renderId : null;
   return {
     id: `ask:${ask.id}`,
@@ -147,18 +154,34 @@ export function askNowItem(
     title:
       renderId === null
         ? ask.text
-        : pageTitle === null
+        : page === null
           ? resolve(msg("A page is waiting for you"))
-          : resolve(msg`${{ page: pageTitle }} is waiting for you`),
-    description: renderId === null ? undefined : ask.text,
+          : resolve(msg`${{ page: page.title }} is waiting for you`),
+    description: renderId === null ? ask.why : ask.text,
+    children:
+      input.canOperate && ask.options !== undefined ? (
+        <div className="flex flex-wrap gap-1 pt-0.5">
+          {ask.options.map((option) => (
+            <Button
+              key={option}
+              size="xs"
+              variant="secondary"
+              disabled={input.answering === true}
+              onClick={() => onAnswer(ask, option)}
+            >
+              {option}
+            </Button>
+          ))}
+        </div>
+      ) : undefined,
     actions: (
       <>
-        {renderId !== null && pageTitle !== null ? (
+        {renderId !== null && page !== null ? (
           <>
-            <InlineButton onClick={() => onOpenPage(renderId)}>
+            <InlineButton onClick={() => onOpenPage(renderId, page.attachmentId)}>
               <T context="verb, opens the page">Open</T>
             </InlineButton>
-            <InlineButton tone="muted" onClick={() => onJumpToPage(renderId)}>
+            <InlineButton tone="muted" onClick={() => onJumpToPage(renderId, page.attachmentId)}>
               <T>Jump to it</T>
             </InlineButton>
           </>

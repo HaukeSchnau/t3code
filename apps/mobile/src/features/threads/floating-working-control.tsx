@@ -26,7 +26,11 @@ import { NATIVE_LIQUID_GLASS_SUPPORTED } from "../../native/native-glass";
 import { BrowserPreviewButton } from "../browser/browser-preview-button";
 import { DevicePreviewButton } from "../devices/device-preview-button";
 import { PAGE_ICON } from "../pages/pagePresentation";
-import type { FloatingStatusAction, FloatingWorkingStatus } from "./floating-working-status";
+import {
+  floatingStatusTakesTouches,
+  type FloatingStatusAction,
+  type FloatingWorkingStatus,
+} from "./floating-working-status";
 import { ShimmeringWorkContent } from "./thread-work-log";
 
 const CONTROL_HEIGHT = 38.5;
@@ -185,12 +189,7 @@ export function FloatingWorkingControl(props: {
     hasPages ||
     hasQueue ||
     (props.devicePreview !== null && props.browserPreview !== null);
-  const statusInteractive =
-    props.status?.kind === "connection" ||
-    props.status?.kind === "extension" ||
-    props.status?.kind === "child-input" ||
-    props.status?.kind === "background" ||
-    props.status?.kind === "goal";
+  const statusInteractive = floatingStatusTakesTouches(props.status);
   const capsuleInteractive =
     statusInteractive ||
     extensionStatus !== null ||
@@ -480,8 +479,10 @@ function FloatingStatusLabel(props: {
             ? gt`A page is waiting for you: ${{ label: props.status.label }}`
             : gt`The agent asks: ${{ label: props.status.label }}`
         }
+        accessibilityRole="button"
         className="gap-2"
         onLayout={props.onLayout}
+        onPress={props.status.onPress}
       >
         <SymbolView
           name={props.status.page ? "doc.text" : "questionmark.bubble"}

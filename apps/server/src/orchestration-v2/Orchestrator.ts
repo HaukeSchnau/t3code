@@ -186,10 +186,14 @@ import {
   type GuestShareCommand,
 } from "./GuestShareDecider.ts";
 import {
+  boundAskReplies,
   decideThreadAskCommand,
   dismissOpenAsks,
   threadAfterCancelledReply,
   threadAfterUserReply,
+  restampedAskReply,
+  withAskReplyStatus,
+  withPageAskBinding,
   type ThreadAskCommand,
 } from "./ThreadAskDecider.ts";
 import { readRunEnd, threadAfterRunEnded } from "./threadReturn.ts";
@@ -749,6 +753,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.ask.raise":
     case "thread.ask.withdraw":
     case "thread.ask.dismiss":
+    case "thread.ask.page-version":
     case "thread.return":
     case "thread.settle":
     case "thread.auto-settle":
@@ -4831,6 +4836,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (cause: unknown) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
     );
     const current = yield* projectionStore.getThread(command.threadId).pipe(mapProjectionError);
+    // A page version on an archived or deleted thread is refused, so the page tool fails the
+    // publish and no version is shown without its ask recorded.
+    if (
+      command.type === "thread.ask.page-version" &&
+      (current.archivedAt !== null || current.deletedAt !== null)
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "The thread is archived or deleted.",
+      });
+    }
     const turnEndRunId =
       command.type === "thread.ask.raise" && command.source.type === "turn_end"
         ? command.source.runId
@@ -8370,7 +8387,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       isUserReply({ ...command, role: "user" })
     ) {
       const now = yield* DateTime.now;
-      const answered = threadAfterUserReply(projection.thread, command.messageId, now);
+      const answered = threadAfterUserReply(
+        projection.thread,
+        command.messageId,
+        now,
+        boundAskReplies(command.context),
+      );
       if (answered !== projection.thread) {
         const event = yield* emit(
           events,
@@ -13822,7 +13844,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
     }
-    const reopened = threadAfterCancelledReply(thread, queuedRun.userMessageId, now, projection);
+    // A later reply may take what the cancelled one answered, so read the thread's replies then.
+    const answeredHere = (thread.asks ?? []).some(
+      (ask) => ask.status === "answered" && ask.answeredBy === queuedRun.userMessageId,
+    );
+    const transcript = answeredHere
+      ? yield* loadProjectionForCommand(command, ["runs", "messages", "turnItems"], {
+          messageRoles: ["user"],
+          turnItemTypes: ["user_message"],
+        })
+      : projection;
+    const reopened = threadAfterCancelledReply(thread, queuedRun.userMessageId, now, transcript);
     if (reopened !== thread) {
       yield* emitEvent({
         type: "thread.asks-updated",
@@ -13831,6 +13863,39 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         occurredAt: now,
         payload: reopened,
       });
+      // A reply bound to an ask the cancelled one had answered was stamped `answered`; now that it
+      // answers the ask, it reads as the answer.
+      for (const ask of reopened.asks ?? []) {
+        const before = thread.asks?.find((candidate) => candidate.id === ask.id);
+        if (ask.answeredBy === undefined || ask.answeredBy === before?.answeredBy) continue;
+        const message = transcript.messages.find((candidate) => candidate.id === ask.answeredBy);
+        if (message === undefined) continue;
+        const context = restampedAskReply(message, reopened.asks);
+        if (context === null) continue;
+        yield* emitEvent({
+          type: "message.updated",
+          threadId: command.threadId,
+          ...(message.runId === null ? {} : { runId: message.runId }),
+          ...(message.nodeId === null ? {} : { nodeId: message.nodeId }),
+          providerInstanceId: reopened.providerInstanceId,
+          occurredAt: now,
+          payload: { ...message, context, updatedAt: now },
+        });
+        const item = transcript.turnItems.find(
+          (candidate) => candidate.type === "user_message" && candidate.messageId === message.id,
+        );
+        if (item?.type === "user_message") {
+          yield* emitEvent({
+            type: "turn-item.updated",
+            threadId: command.threadId,
+            ...(item.runId === null ? {} : { runId: item.runId }),
+            ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
+            providerInstanceId: reopened.providerInstanceId,
+            occurredAt: now,
+            payload: { ...item, context, updatedAt: now },
+          });
+        }
+      }
     }
   });
 
@@ -17832,6 +17897,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.ask.raise":
       case "thread.ask.withdraw":
       case "thread.ask.dismiss":
+      case "thread.ask.page-version":
         yield* dispatchThreadAsk(command, events);
         break;
       case "thread.return":
@@ -17850,9 +17916,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.guestMessageId === undefined
             ? undefined
             : yield* emitGuestMessageSent(command, command.guestMessageId, thread, events);
+        // A page's send answers the page's ask only with the line its version showed.
+        const bound = withPageAskBinding(command, thread.asks);
         const dispatched =
           guestSend === undefined
-            ? withoutGuestAttribution(command)
+            ? withAskReplyStatus(withoutGuestAttribution(bound), thread.asks)
             : {
                 ...command,
                 text: guestSend.text,
@@ -18296,6 +18364,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             command.type === "thread.ask.raise" ||
             command.type === "thread.ask.withdraw" ||
             command.type === "thread.ask.dismiss" ||
+            // A page version that keeps no ask on a page that never asked.
+            command.type === "thread.ask.page-version" ||
             command.type === "thread.return" ||
             (command.type === "thread.delete" && command.onlyIfUnused === true),
           (_planned) =>

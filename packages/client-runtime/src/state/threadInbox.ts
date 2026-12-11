@@ -1,4 +1,5 @@
 // @effect-diagnostics globalTimers:off - Shelf placement timers run in web and native clients, outside an Effect runtime.
+import type { ThreadAskId, ThreadOpenAsk } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { mFallback, msg, type M, type Msg } from "gt-i18n";
 
@@ -55,6 +56,8 @@ export interface ThreadNeed {
   readonly text: string | null;
   /** When the need started; null where the shell does not say, as for a subagent's request. */
   readonly since: string | null;
+  /** The ask behind a `turn_end` or `page` need: its id, options and why. */
+  readonly ask?: ThreadOpenAsk;
 }
 
 type ThreadNeedsYouInput = Pick<
@@ -96,7 +99,12 @@ export function threadNeedsYou(thread: ThreadNeedsYouInput): ThreadNeed | null {
   const oldest = oldestOpenAsk(thread);
   return oldest === null
     ? null
-    : { kind: oldest.source.type, text: oldest.text, since: oldest.raisedAt };
+    : { kind: oldest.source.type, text: oldest.text, since: oldest.raisedAt, ask: oldest };
+}
+
+/** Whether the thread still waits on this ask, so a reply bound to it answers what is open. */
+export function askStillOpen(thread: Pick<ThreadNeedsYouInput, "openAsks">, askId: ThreadAskId) {
+  return (thread.openAsks ?? []).some((ask) => ask.id === askId);
 }
 
 /** The ask a thread's need reads from when it has no request of its own. */

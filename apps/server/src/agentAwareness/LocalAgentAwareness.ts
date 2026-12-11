@@ -32,6 +32,9 @@ export interface NeedsYouPush {
   readonly environmentId: string;
   readonly threadId: string;
   readonly deepLink: string;
+  /** The ask it is about and its decision, so a reply from the notification answers that ask. */
+  readonly askId?: string | undefined;
+  readonly askText?: string | undefined;
   /**
    * Which switch in the app's notification settings governs it. An `alarm`, that alerts are
    * stuck, goes to every device with notifications on.
@@ -710,6 +713,8 @@ export const make = Effect.gen(function* () {
         environmentId: push.environmentId,
         threadId: push.threadId,
         deepLink: push.deepLink,
+        askId: push.askId,
+        askText: push.askText,
         category: notificationCategory(push.kind),
         // A blocked agent is worth breaking through Focus for; finished work can wait.
         interruptionLevel: urgent ? "time-sensitive" : undefined,

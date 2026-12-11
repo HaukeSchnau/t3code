@@ -1,6 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
+  AskReplyContextRecord,
   CommandId,
   EnvironmentId,
   EventId,
@@ -21,6 +22,7 @@ import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAda
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
@@ -36,6 +38,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as ThreadControl from "./ThreadControl.ts";
 
 const environmentId = EnvironmentId.make("environment:thread-control");
+const isAskReply = Schema.is(AskReplyContextRecord);
 const projectId = ProjectId.make("project:thread-control");
 const instanceId = ProviderInstanceId.make("codex");
 const adapter = {
@@ -337,6 +340,166 @@ it.effect("sends a reply to an idle thread as its next message, once per reply i
       [["user", "Run the tests first", "mobile"]],
     );
     assert.equal(runs.length, 1);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("binds a reply from an ask's notification to that ask, also once it ended", () =>
+  Effect.gen(function* () {
+    const control = yield* ThreadControl.ThreadControl;
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const threadId = ThreadId.make("thread:ask-reply");
+    yield* createThread(threadId);
+    const askId = ThreadAskId.make("page:render-1");
+    for (const [index, renderId] of ["render-1", "render-2"].entries()) {
+      yield* orchestrator.dispatch({
+        type: "thread.ask.raise",
+        commandId: CommandId.make(`raise:${index}`),
+        threadId,
+        askId: ThreadAskId.make(`page:${renderId}`),
+        source: { type: "page", renderId },
+        text: renderId === "render-1" ? "Approve the npm release?" : "Pick a look",
+      });
+    }
+    yield* orchestrator.dispatch({
+      type: "thread.ask.dismiss",
+      commandId: CommandId.make("dismiss:1"),
+      threadId,
+      askId,
+    });
+
+    assert.deepEqual(
+      yield* control.reply({ threadId, replyId: "reply-ask", text: "Yes, approve", askId }),
+      { outcome: "sent", olderAsk: true },
+    );
+    const { messages, thread } = yield* projection(threadId);
+    assert.match(
+      messages[0]?.text ?? "",
+      /^\[Answer to: Approve the npm release\?\]\(t3-context:\/\/v1\/ask\/.+\) Yes, approve$/,
+    );
+    const records = messages[0]?.context?.records ?? [];
+    assert.equal(records.length, 1);
+    const bound = records.find((record) => record.kind === "ask");
+    assert.deepEqual(bound === undefined ? undefined : { ...bound, contextId: "" }, {
+      version: 1,
+      kind: "ask",
+      contextId: "",
+      label: "Answer to: Approve the npm release?",
+      askId,
+      text: "Approve the npm release?",
+      status: "dismissed",
+    });
+    // It answers the older ask only, so the newer one still waits.
+    assert.deepEqual(
+      thread.asks?.map((ask) => [ask.id, ask.status]),
+      [
+        [askId, "dismissed"],
+        [ThreadAskId.make("page:render-2"), "open"],
+      ],
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("sends a reply from an ask's notification to that ask, not to a newer question", () =>
+  Effect.gen(function* () {
+    const control = yield* ThreadControl.ThreadControl;
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const threadId = ThreadId.make("thread:ask-over-question");
+    const requestId = yield* seedPendingRequest(threadId, { questions: [question("runner")] });
+    const askId = ThreadAskId.make("page:render-1");
+    yield* orchestrator.dispatch({
+      type: "thread.ask.raise",
+      commandId: CommandId.make("raise:question"),
+      threadId,
+      askId,
+      source: { type: "page", renderId: "render-1" },
+      text: "Approve the npm release?",
+    });
+
+    assert.deepEqual(
+      yield* control.reply({ threadId, replyId: "reply-over-question", text: "Vitest", askId }),
+      { outcome: "sent" },
+    );
+    const { runtimeRequests, messages } = yield* projection(threadId);
+    assert.equal(runtimeRequests.find((request) => request.id === requestId)?.status, "pending");
+    assert.match(messages.at(-1)?.text ?? "", /Vitest$/);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("answers a page's ask only with the line the notification showed", () =>
+  Effect.gen(function* () {
+    const control = yield* ThreadControl.ThreadControl;
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const threadId = ThreadId.make("thread:ask-line-changed");
+    yield* createThread(threadId);
+    // The page's first version raised it.
+    const askId = ThreadAskId.make("page:v0");
+    // The page changes its ask's line after the notification went out; the ask keeps its id.
+    for (const [index, text] of [
+      "Approve the npm release?",
+      "Rotate the registry token?",
+    ].entries()) {
+      yield* orchestrator.dispatch({
+        type: "thread.ask.raise",
+        commandId: CommandId.make(`raise:line-${index}`),
+        threadId,
+        askId: ThreadAskId.make(`page:v${index}`),
+        source: { type: "page", renderId: "render-1" },
+        text,
+      });
+    }
+    const reply = { threadId, text: "Yes, approve", askId, askText: "Approve the npm release?" };
+
+    assert.deepEqual(yield* control.reply({ ...reply, replyId: "reply-old-line" }), {
+      outcome: "sent",
+      olderAsk: true,
+    });
+    const { messages, thread } = yield* projection(threadId);
+    const bound = messages.at(-1)?.context?.records.find(isAskReply);
+    assert.deepEqual(bound === undefined ? undefined : [bound.text, bound.status], [
+      "Approve the npm release?",
+      "replaced",
+    ]);
+    assert.deepEqual(
+      thread.asks?.map((ask) => [ask.id, ask.status]),
+      [[askId, "open"]],
+    );
+    // The line it shows now answers it.
+    yield* control.reply({
+      ...reply,
+      replyId: "reply-new-line",
+      askText: "Rotate the registry token?",
+    });
+    assert.deepEqual(
+      (yield* projection(threadId)).thread.asks?.map((ask) => [ask.id, ask.status]),
+      [[askId, "answered"]],
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("binds a reply to an ask the thread no longer keeps, and says so on a retry", () =>
+  Effect.gen(function* () {
+    const control = yield* ThreadControl.ThreadControl;
+    const threadId = ThreadId.make("thread:ask-gone");
+    yield* createThread(threadId);
+    const reply = {
+      threadId,
+      replyId: "reply-gone",
+      text: "Yes",
+      askId: ThreadAskId.make("turn_end:run-gone"),
+      askText: "Rotate the registry token?",
+    };
+
+    assert.deepEqual(yield* control.reply(reply), { outcome: "sent", olderAsk: true });
+    const bound = (yield* projection(threadId)).messages.at(-1)?.context?.records.find(isAskReply);
+    assert.deepEqual(bound === undefined ? undefined : [bound.text, bound.status], [
+      "Rotate the registry token?",
+      "missing",
+    ]);
+    // A retry after a lost response reports the same older ask.
+    assert.deepEqual(yield* control.reply(reply), {
+      outcome: "already_delivered",
+      olderAsk: true,
+    });
   }).pipe(Effect.provide(layerTest)),
 );
 

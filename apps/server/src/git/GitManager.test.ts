@@ -317,7 +317,8 @@ function createTextGeneration(
     generateReviewGuide: () => Effect.succeed({ stops: [] }),
     generateTranscriptionPostProcessing: () =>
       Effect.succeed({ transcription: "processed transcript" }),
-    generateTurnEndAsk: () => Effect.succeed({ waitsOnUser: false, ask: "" }),
+    generateTurnEndAsk: () =>
+      Effect.succeed({ waitsOnUser: false, alreadyAsked: false, ask: "", options: [], why: "" }),
     ...overrides,
   };
 

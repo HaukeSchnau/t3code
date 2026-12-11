@@ -101,11 +101,38 @@ final class AgentReplyHandler: NotificationDelegate, @unchecked Sendable {
       withName: "T3 agent reply",
       expirationHandler: finish
     )
-    AgentReplyClient.send(reply) { failure in
+    AgentReplyClient.send(reply) { outcome in
       DispatchQueue.main.async {
-        guard let failure else { return finish() }
-        Self.postNotDelivered(reply, failure: failure, completion: finish)
+        switch outcome {
+        case .delivered:
+          finish()
+        case .answeredOlderAsk:
+          Self.postOlderAsk(reply, completion: finish)
+        case .failed(let failure):
+          Self.postNotDelivered(reply, failure: failure, completion: finish)
+        }
       }
+    }
+  }
+
+  /// The reply went out, but the ask it answers had already ended; the agent was told so.
+  private static func postOlderAsk(_ reply: AgentReply, completion: @escaping () -> Void) {
+    let content = UNMutableNotificationContent()
+    content.title = "Sent as the answer to an older ask"
+    if let threadTitle = reply.threadTitle {
+      content.subtitle = threadTitle
+    }
+    content.body =
+      "That ask had already ended. The agent is told your reply answers it, not what it waits on now."
+    content.userInfo = reply.retryUserInfo
+    content.threadIdentifier = "\(reply.environmentId)/\(reply.threadId)"
+    let request = UNNotificationRequest(
+      identifier: "t3-reply-\(reply.replyId)",
+      content: content,
+      trigger: nil
+    )
+    UNUserNotificationCenter.current().add(request) { _ in
+      DispatchQueue.main.async(execute: completion)
     }
   }
 
@@ -147,6 +174,10 @@ struct AgentReply {
   let threadTitle: String?
   let replyId: String
   let text: String
+  /// The ask the notification was about and the decision it showed, so the reply answers that
+  /// ask even once the thread no longer keeps it.
+  let askId: String?
+  let askText: String?
 
   init?(notification content: UNNotificationContent, replyId: String, text: String) {
     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -161,6 +192,8 @@ struct AgentReply {
     self.threadTitle = content.title.isEmpty ? nil : content.title
     self.replyId = replyId
     self.text = trimmed
+    self.askId = content.userInfo["askId"] as? String
+    self.askText = content.userInfo["askText"] as? String
   }
 
   init?(retry userInfo: [AnyHashable: Any]) {
@@ -176,6 +209,8 @@ struct AgentReply {
     self.threadTitle = userInfo["threadTitle"] as? String
     self.replyId = replyId
     self.text = text
+    self.askId = userInfo["askId"] as? String
+    self.askText = userInfo["askText"] as? String
   }
 
   /// The keys the JS tap router reads to open the thread, plus what Retry needs.
@@ -188,6 +223,8 @@ struct AgentReply {
     ]
     userInfo["deepLink"] = deepLink
     userInfo["threadTitle"] = threadTitle
+    userInfo["askId"] = askId
+    userInfo["askText"] = askText
     return userInfo
   }
 }
@@ -272,29 +309,39 @@ enum EnvironmentClient {
   }
 }
 
+enum AgentReplyOutcome {
+  case delivered
+  /// Delivered as the answer to an ask that had already ended (patches/needs-you.md).
+  case answeredOlderAsk
+  case failed(AgentReplyFailure)
+}
+
 enum AgentReplyClient {
-  static func send(_ reply: AgentReply, completion: @escaping (AgentReplyFailure?) -> Void) {
+  static func send(_ reply: AgentReply, completion: @escaping (AgentReplyOutcome) -> Void) {
     let connection: EnvironmentConnection
     switch EnvironmentConnections.find(environmentId: reply.environmentId) {
     case .success(let found):
       connection = found
     case .failure(let failure):
-      return completion(failure)
+      return completion(.failed(failure))
     }
+    var body: [String: Any] = ["replyId": reply.replyId, "text": reply.text]
+    body["askId"] = reply.askId
+    body["askText"] = reply.askText
     EnvironmentClient.request(
       connection,
       method: "POST",
       path: ["api", "orchestration", "threads", reply.threadId, "reply"],
-      body: ["replyId": reply.replyId, "text": reply.text]
+      body: body
     ) { status, data in
       guard let status, (200..<300).contains(status) else {
-        return completion(EnvironmentClient.failure(for: status))
+        return completion(.failed(EnvironmentClient.failure(for: status)))
       }
       let body = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
       if body?["outcome"] as? String == "rejected" {
-        return completion(.rejected(reason: body?["reason"] as? String ?? ""))
+        return completion(.failed(.rejected(reason: body?["reason"] as? String ?? "")))
       }
-      completion(nil)
+      completion(body?["olderAsk"] as? Bool == true ? .answeredOlderAsk : .delivered)
     }
   }
 }

@@ -39,6 +39,7 @@ import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import type { deriveThreadActivityRun } from "@t3tools/client-runtime/state/thread-execution";
 import type { EnvironmentThreadStatus } from "@t3tools/client-runtime/state/threads";
 import type { TimelineEntry } from "../../session-logic";
+import { htmlRenderVersionRow } from "./htmlRenderVersionTarget";
 
 interface TimelineAnchor {
   readonly threadKey: string | null;
@@ -533,16 +534,10 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     setTimelineAnchor({ threadKey, messageId });
   };
 
-  /** Scrolls to a page by its render id; false when the loaded timeline does not hold it. */
-  const revealHtmlRender = (renderId: string): boolean => {
+  /** Scrolls to the page that shows this version; false when the loaded timeline holds none. */
+  const revealHtmlRender = (renderId: string, attachmentId: string): boolean => {
     const list = legendListRef.current;
-    const rows: ReadonlyArray<{
-      readonly kind?: string;
-      readonly htmlRender?: { readonly attachmentId: string };
-    }> = list?.getState().data ?? [];
-    const index = rows.findIndex(
-      (row) => row.kind === "html-render" && row.htmlRender?.attachmentId === renderId,
-    );
+    const index = htmlRenderVersionRow(list?.getState().data ?? [], renderId, attachmentId);
     if (list === null || index < 0) return false;
     viewportRef.current?.navigate({ releasesFollow: true });
     void list.scrollToIndex({

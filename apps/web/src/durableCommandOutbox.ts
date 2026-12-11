@@ -52,6 +52,7 @@ import { stripInlineContextReferences } from "./lib/composerContextReferences";
 import { randomUUID } from "./lib/utils";
 import { readAttachmentUpload, releaseDraftAttachment } from "./lib/attachmentUploadQueue";
 import { appAtomRegistry } from "./rpc/atomRegistry";
+import { pendingAskReplies } from "./state/needsYou";
 
 const DATABASE_NAME = "t3code:thread-outbox";
 const DATABASE_VERSION = 1;
@@ -368,6 +369,19 @@ export function useDurableCommandOutbox(onRejected: (entry: DurableComposerEntry
 }
 
 /**
+ * Reports the entries the server already shows as accepted, for the older-ask notice: their
+ * acknowledgement may have been lost, so delivery never reported them. Returns how many.
+ */
+export function acceptShownEntries(
+  entries: ReadonlyArray<DurableComposerEntry>,
+  serverMessageIds: ReadonlySet<string>,
+): number {
+  const shown = entries.filter((entry) => serverMessageIds.has(entry.command.messageId));
+  for (const entry of shown) pendingAskReplies.accepted(entry.command);
+  return shown.length;
+}
+
+/**
  * The thread's waiting messages, oldest first. Messages the server already
  * shows are dropped: their delivery succeeded even if no reply said so.
  */
@@ -383,7 +397,7 @@ export function useThreadDurableOutbox(
       : entries.filter((entry) => scopedThreadKey(entry.command) === threadKey);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Settles entries once the server shows them, which arrives from the thread subscription.
   useEffect(() => {
-    if (!threadEntries.some((entry) => serverMessageIds.has(entry.command.messageId))) return;
+    if (acceptShownEntries(threadEntries, serverMessageIds) === 0) return;
     void durableCommandOutbox().settle(
       (command) =>
         scopedThreadKey(command) === threadKey && serverMessageIds.has(command.messageId),

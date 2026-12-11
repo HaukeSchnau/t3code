@@ -28,7 +28,11 @@ import {
   htmlRenderStateStore,
   markHtmlRenderSeen,
 } from "~/state/htmlRender";
-import { type HtmlRenderOpenTarget, registerHtmlRenderOpener } from "~/state/htmlRenderOpenRequest";
+import {
+  type HtmlRenderOpenTarget,
+  registerHtmlRenderFrame,
+  registerHtmlRenderOpener,
+} from "~/state/htmlRenderOpenRequest";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { useEnvironmentQuery } from "~/state/query";
 
@@ -67,8 +71,9 @@ export function HtmlRenderFrame(props: {
   readonly versions: ReadonlyArray<HtmlRenderVersionEntry>;
   readonly threadRef: ScopedThreadRef | undefined;
   readonly onFullscreenChange?: (fullscreen: boolean) => void;
+  /** `version` is the attachment id of the version the reader sent from. */
   readonly onSendMessage?:
-    | ((text: string, context: OrchestrationMessageContext) => Promise<void>)
+    | ((text: string, context: OrchestrationMessageContext, version: string) => Promise<void>)
     | undefined;
 }) {
   const gt = useGT();
@@ -78,14 +83,32 @@ export function HtmlRenderFrame(props: {
   const index = selected === null ? last : Math.min(selected, last);
   const shown = props.versions[index]?.htmlRender ?? props.htmlRender;
   const select = (next: number) => setSelected(next >= last ? null : next);
+  // The thread's ask line and Pages list show one version from outside the frame.
+  const showVersion = useStableCallback((attachmentId: string) => {
+    const at = props.versions.findIndex(
+      (version) => version.htmlRender.attachmentId === attachmentId,
+    );
+    if (at !== -1) select(at);
+  });
 
   const { bridge, readState, stateReady, stateTarget } = useHtmlRenderPageBridge({
     environmentId: props.environmentId,
     threadRef: props.threadRef,
     renderId,
     title: shown.title,
+    version: shown.attachmentId,
     onSendMessage: props.onSendMessage,
   });
+  const frameEnvironmentId = stateTarget?.environmentId;
+  const frameThreadId = stateTarget?.threadId;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the frame with the controls that show one of its versions from outside it
+  useEffect(() => {
+    if (frameEnvironmentId === undefined || frameThreadId === undefined) return;
+    return registerHtmlRenderFrame(
+      { environmentId: frameEnvironmentId, threadId: frameThreadId, renderId },
+      showVersion,
+    );
+  }, [frameEnvironmentId, frameThreadId, renderId, showVersion]);
 
   return (
     <div className="group/html-render relative">
@@ -221,15 +244,20 @@ function HtmlRenderVersionFrame(props: {
   const openEnvironmentId = props.openTarget?.environmentId;
   const openThreadId = props.openTarget?.threadId;
   const openRenderId = props.openTarget?.renderId;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the page with the thread's ask line, which opens it full screen from outside the frame
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this version with the thread's ask line, which opens it full screen from outside the frame
   useEffect(() => {
     if (openEnvironmentId === undefined || openThreadId === undefined) return;
     if (openRenderId === undefined) return;
     return registerHtmlRenderOpener(
-      { environmentId: openEnvironmentId, threadId: openThreadId, renderId: openRenderId },
+      {
+        environmentId: openEnvironmentId,
+        threadId: openThreadId,
+        renderId: openRenderId,
+        attachmentId,
+      },
       openFullScreenStable,
     );
-  }, [openEnvironmentId, openThreadId, openRenderId, openFullScreenStable]);
+  }, [openEnvironmentId, openThreadId, openRenderId, attachmentId, openFullScreenStable]);
   // The inline page reloads after full screen so it shows what was saved there.
   const [inlineLoad, setInlineLoad] = useState(0);
   const { onFullscreenChange } = props;
@@ -317,8 +345,10 @@ export function useHtmlRenderPageBridge(props: {
   readonly threadRef: ScopedThreadRef | undefined;
   readonly renderId: string;
   readonly title: string;
+  /** The shown version's attachment id, which each send names. */
+  readonly version: string;
   readonly onSendMessage:
-    | ((text: string, context: OrchestrationMessageContext) => Promise<void>)
+    | ((text: string, context: OrchestrationMessageContext, version: string) => Promise<void>)
     | undefined;
 }) {
   const { environmentId, renderId } = props;
@@ -354,11 +384,12 @@ export function useHtmlRenderPageBridge(props: {
           environmentId,
           threadId: props.threadRef.threadId,
           renderId,
+          version: props.version,
           title: props.title,
           onSendMessage:
             onSendMessage === undefined
               ? undefined
-              : (message) => onSendMessage(message.text, message.context),
+              : (message) => onSendMessage(message.text, message.context, props.version),
           onStateSaved: (state) => {
             if (stateTarget !== undefined) htmlRenderStateStore.save(stateTarget, state);
           },

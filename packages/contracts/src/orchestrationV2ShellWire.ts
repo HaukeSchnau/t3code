@@ -95,6 +95,8 @@ export const THREAD_SHELL_WIRE_POLICY = {
   latestVisibleMessage: "null",
   latestUserMessageAt: "null",
   latestUserAuthoredMessageAt: "null",
+  // Absent means an older server, which the server's own readers tell apart from null.
+  latestUnboundUserMessageAt: "keep",
   hasActionableProposedPlan: { default: false },
   pendingBackgroundTasks: "empty-array",
   runningSubagentCount: "keep",
