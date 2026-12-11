@@ -30,6 +30,10 @@
         description = "Apple developer team identifier";
         required = false;
       };
+      appIconBadge = {
+        description = "The phone's app icon count: own (default), sum with linked environments, or none";
+        required = false;
+      };
       otlpMetricsUrl = {
         description = "OpenTelemetry metrics endpoint";
         required = false;

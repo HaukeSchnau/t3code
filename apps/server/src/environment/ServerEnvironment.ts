@@ -27,6 +27,7 @@ import { readAgentActivityPublishingActive } from "../cloud/config.ts";
 import { resolveServerSelfUpdateCapability } from "../cloud/selfUpdate.ts";
 import { resolveServiceLauncherMode } from "../cloud/serviceLauncherClient.ts";
 import * as ServerConfig from "../config.ts";
+import { appIconBadgeSetting } from "../agentAwareness/appIconBadgeSetting.ts";
 import { databaseMigrationHead } from "../persistence/databaseMigrationHead.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -236,6 +237,7 @@ export const make = Effect.gen(function* () {
     );
   }
 
+  const appIconBadge = yield* appIconBadgeSetting;
   const databaseMigration = databaseMigrationHead(serverConfig.dbPath);
   const baseDescriptor: Omit<ExecutionEnvironmentDescriptor, "label" | "platform"> = {
     environmentId,
@@ -333,6 +335,7 @@ export const make = Effect.gen(function* () {
       mcpModeLimitHeader: true,
       linkFence: true,
       linkThreadStream: true,
+      appIconBadge,
       linkClientPairing: true,
       linkPairingForLink: true,
       threadImport: true,

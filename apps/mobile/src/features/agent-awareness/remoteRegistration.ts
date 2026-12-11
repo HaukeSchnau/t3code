@@ -31,10 +31,7 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentServerConfigsAtom } from "../../state/server";
 import { MobilePreferencesStore, type Preferences } from "../../persistence/mobile-preferences";
 import * as MobileStorage from "../../persistence/mobile-storage";
-import {
-  clearAgentAwarenessRegistrationRecord,
-  loadPreferences,
-} from "../../persistence/imperative";
+import { loadPreferences } from "../../persistence/imperative";
 import type { AgentActivityProps } from "../../widgets/AgentActivity";
 import {
   agentActivityText,
@@ -156,25 +153,35 @@ export function subscribeAgentAwarenessRegistrationStatus(listener: () => void):
   };
 }
 let activeLiveActivityRegistrationRetry: ReturnType<typeof setTimeout> | null = null;
+
 export interface AgentAwarenessEnvironmentTransport {
-  readonly identity: string;
-  /** Also says which environment took the registration. */
+  /** The switched-on environments the device registers with. */
+  readonly environmentIds: readonly EnvironmentId[];
   readonly registerDevice: (
+    environmentId: EnvironmentId,
     input: AgentAwarenessDeviceRegistrationInput,
-  ) => Promise<AgentAwarenessRegistrationResult & { readonly environmentId: EnvironmentId }>;
-  /** `owner` is the environment that took the device registration, once known. */
-  readonly registerLiveActivity: (
-    input: AgentAwarenessLiveActivityRegistrationInput,
-    owner: EnvironmentId | null,
   ) => Promise<AgentAwarenessRegistrationResult>;
-  readonly getSnapshot: (owner: EnvironmentId | null) => Promise<AgentAwarenessSnapshot>;
+  readonly registerLiveActivity: (
+    environmentId: EnvironmentId,
+    input: AgentAwarenessLiveActivityRegistrationInput,
+  ) => Promise<AgentAwarenessRegistrationResult>;
+  readonly getSnapshot: (environmentId: EnvironmentId) => Promise<AgentAwarenessSnapshot>;
+}
+
+function transportIdentity(transport: AgentAwarenessEnvironmentTransport): string {
+  return transport.environmentIds.join("|");
 }
 
 let environmentTransport: AgentAwarenessEnvironmentTransport | null = null;
-// The environment that took the device registration: it sends the pushes, so the app icon, the
-// widget and the Live Activity read it too. Kept in the registration record across launches,
-// which skip registering again.
-let deviceOwner: EnvironmentId | null = null;
+// One read and write of the registration record at a time, so forgetting several environments
+// at once never writes back an entry another forget removed.
+const registrationRecordLock = Semaphore.makeUnsafe(1);
+// One registration pass at a time, Settings' included, so a server never takes an older pass's
+// preferences after a newer one's while the record says it holds the newer ones.
+const registrationPassLock = Semaphore.makeUnsafe(1);
+// Settings registers a changed preference before it saves it (liveActivityPreferences.ts). Every
+// later pass sends it too, so one that reads the store before the save never sends the old value.
+let registrationPreferencesOverride: Partial<Preferences> = {};
 // The last paired environment was removed, unlike a remount that releases the transport.
 let pairedEnvironmentsRemoved = false;
 let deviceRegistrationGeneration = 0;
@@ -189,10 +196,6 @@ let pendingDeviceRegistration: {
 
 interface DeviceRegistrationInput {
   readonly observedPushToken?: string;
-}
-
-interface RegisterDeviceInput extends DeviceRegistrationInput {
-  readonly preferencesOverride?: Partial<Preferences>;
 }
 
 export function mergeAgentAwarenessRegistrationPreferences(
@@ -214,9 +217,11 @@ export function setAgentAwarenessEnvironmentTransport(
   transport: AgentAwarenessEnvironmentTransport | null,
 ): void {
   const isExistingIdentity =
-    transport !== null && environmentTransport?.identity === transport.identity;
+    transport !== null &&
+    environmentTransport !== null &&
+    transportIdentity(environmentTransport) === transportIdentity(transport);
   if (!isExistingIdentity) {
-    if (environmentTransport && transport?.identity !== environmentTransport.identity) {
+    if (environmentTransport) {
       clearAndroidAgentNotifications();
     }
     androidDeviceReplayedAt = null;
@@ -224,7 +229,6 @@ export function setAgentAwarenessEnvironmentTransport(
     activeDeviceRegistration = null;
     pendingDeviceRegistration = null;
     registeredActivityPushTokens.clear();
-    deviceOwner = null;
   }
   environmentTransport = transport;
   pairedEnvironmentsRemoved = transport === null;
@@ -398,86 +402,145 @@ function registrationSignature(body: AgentAwarenessDeviceRegistrationInput): str
   ].join("|");
 }
 
-const registerDeviceWithEnvironment = Effect.fn("remoteRegistration.registerDeviceWithEnvironment")(
-  function* (
-    body: AgentAwarenessDeviceRegistrationInput,
-    expectedGeneration: number,
-  ): Effect.fn.Return<void, AgentAwarenessRegistrationError, AgentAwarenessRegistrationServices> {
-    if (expectedGeneration !== deviceRegistrationGeneration) {
-      return;
-    }
-    const transport = environmentTransport;
-    if (!transport) {
-      setRegistrationStatus("unknown");
-      return;
-    }
+const loadRegistrationRecord = Effect.gen(function* () {
+  const storage = yield* MobileStorage.MobileStorage;
+  return yield* storage.loadAgentAwarenessRegistrationRecord.pipe(
+    Effect.mapError(
+      (cause) => new AgentAwarenessOperationError({ operation: "load-registration-record", cause }),
+    ),
+    Effect.orElseSucceed(() => null),
+  );
+});
 
-    // Skip the request when this environment set already accepted an identical
-    // payload. Pairing identity changes invalidate the record automatically.
-    const identity = transport.identity;
-    const storage = yield* MobileStorage.MobileStorage;
-    const persisted = yield* storage.loadAgentAwarenessRegistrationRecord.pipe(
-      Effect.mapError(
-        (cause) =>
-          new AgentAwarenessOperationError({ operation: "load-registration-record", cause }),
-      ),
-      Effect.orElseSucceed(() => null),
-    );
-    if (expectedGeneration !== deviceRegistrationGeneration) {
-      // The paired environment set changed while the record loaded.
-      return;
-    }
-    const payload = body;
-    const signature = `${identity}|${registrationSignature(payload)}`;
-    const now = yield* Clock.currentTimeMillis;
-    const needsAndroidReplay =
-      body.platform === "android" &&
-      (androidDeviceReplayedAt === null ||
-        now - androidDeviceReplayedAt >= ACTIVITY_TOKEN_REREGISTER_INTERVAL_MS);
-    // A record from before owners were kept registers again to learn its owner.
-    if (
-      persisted &&
-      persisted.identity === identity &&
-      persisted.signature === signature &&
-      persisted.owner !== undefined &&
-      !needsAndroidReplay
-    ) {
-      deviceOwner = persisted.owner as EnvironmentId;
-      setRegistrationStatus("registered", Boolean(payload.pushToken));
-      return;
-    }
-
-    const result = yield* Effect.tryPromise({
-      try: () => transport.registerDevice(payload),
-      catch: (cause) =>
-        new AgentAwarenessOperationError({
-          operation: "register-device-with-environment",
-          cause,
+/** Reads, changes and writes the registration record while no other change runs. */
+const updateRegistrationRecord = (
+  update: (
+    current: MobileStorage.AgentAwarenessRegistrationRecord | null,
+  ) => MobileStorage.AgentAwarenessRegistrationRecord | null,
+) =>
+  registrationRecordLock
+    .withPermit(
+      Effect.gen(function* () {
+        const current = yield* loadRegistrationRecord;
+        const next = update(current);
+        if (next === null || next === current) return;
+        const storage = yield* MobileStorage.MobileStorage;
+        yield* storage.saveAgentAwarenessRegistrationRecord(next);
+      }),
+    )
+    .pipe(
+      Effect.catch((error) =>
+        Effect.sync(() => {
+          logRegistrationError("persist registration record failed", error);
         }),
-    });
-    if (!result.deliveryConfigured) {
+      ),
+    );
+
+function sameRegistrationRecord(
+  left: MobileStorage.AgentAwarenessRegistrationRecord,
+  right: MobileStorage.AgentAwarenessRegistrationRecord | null,
+): boolean {
+  if (right === null) return false;
+  const leftEntries = Object.entries(left.environments);
+  return (
+    left.pushToStartToken === right.pushToStartToken &&
+    leftEntries.length === Object.keys(right.environments).length &&
+    leftEntries.every(([id, signature]) => right.environments[id] === signature)
+  );
+}
+
+/**
+ * Registers with every switched-on environment the same way; each server's own setting decides
+ * whether its pushes set the app icon count and drive the Live Activity.
+ */
+const registerDeviceWithEnvironments = Effect.fn(
+  "remoteRegistration.registerDeviceWithEnvironments",
+)(function* (
+  body: AgentAwarenessDeviceRegistrationInput,
+  expectedGeneration: number,
+): Effect.fn.Return<void, AgentAwarenessRegistrationError, AgentAwarenessRegistrationServices> {
+  if (expectedGeneration !== deviceRegistrationGeneration) {
+    return;
+  }
+  const transport = environmentTransport;
+  if (!transport) {
+    setRegistrationStatus("unknown");
+    return;
+  }
+  const persisted = yield* loadRegistrationRecord;
+  if (expectedGeneration !== deviceRegistrationGeneration) {
+    // The paired environment set changed while the record loaded.
+    return;
+  }
+  const now = yield* Clock.currentTimeMillis;
+  const needsAndroidReplay =
+    body.platform === "android" &&
+    (androidDeviceReplayedAt === null ||
+      now - androidDeviceReplayedAt >= ACTIVITY_TOKEN_REREGISTER_INTERVAL_MS);
+  const signature = registrationSignature(body);
+  // What each environment holds; an empty signature is a registration to send again.
+  const held = persisted?.environments ?? {};
+  const environments: Record<string, string> = {};
+  let sent = false;
+  let unconfigured = false;
+  let lastError: AgentAwarenessOperationError | null = null;
+  for (const environmentId of transport.environmentIds) {
+    if (!needsAndroidReplay && held[environmentId] === signature) {
+      environments[environmentId] = signature;
+      continue;
+    }
+    if (expectedGeneration !== deviceRegistrationGeneration) return;
+    sent = true;
+    const outcome = yield* Effect.result(
+      Effect.tryPromise({
+        try: () => transport.registerDevice(environmentId, body),
+        catch: (cause) =>
+          new AgentAwarenessOperationError({
+            operation: "register-device-with-environment",
+            cause,
+          }),
+      }),
+    );
+    if (outcome._tag === "Failure") {
+      lastError = outcome.failure;
+      // Whatever it held, it still holds while it does not answer.
+      const before = held[environmentId];
+      if (before !== undefined) environments[environmentId] = before;
+      continue;
+    }
+    // It holds the registration, and is asked again until it can deliver.
+    unconfigured ||= !outcome.success.deliveryConfigured;
+    environments[environmentId] = outcome.success.deliveryConfigured ? signature : "";
+  }
+  const next: MobileStorage.AgentAwarenessRegistrationRecord = {
+    environments,
+    ...(persisted?.pushToStartToken === undefined
+      ? {}
+      : { pushToStartToken: persisted.pushToStartToken }),
+  };
+  if (sent || !sameRegistrationRecord(next, persisted)) {
+    // A forget meanwhile changed the record; the registration it starts writes its own.
+    yield* updateRegistrationRecord((current) =>
+      expectedGeneration === deviceRegistrationGeneration ? next : current,
+    );
+  }
+  if (expectedGeneration !== deviceRegistrationGeneration) {
+    return;
+  }
+  if (!Object.values(environments).some((entry) => entry !== "")) {
+    if (unconfigured) {
       setRegistrationStatus("failed");
       return yield* new AgentAwarenessDeliveryUnavailableError({});
     }
-    if (expectedGeneration !== deviceRegistrationGeneration) {
-      return;
-    }
-    if (body.platform === "android") {
-      androidDeviceReplayedAt = yield* Clock.currentTimeMillis;
-    }
-    deviceOwner = result.environmentId;
-    setRegistrationStatus("registered", Boolean(payload.pushToken));
-    yield* storage
-      .saveAgentAwarenessRegistrationRecord({ identity, signature, owner: result.environmentId })
-      .pipe(
-        Effect.catch((error) =>
-          Effect.sync(() => {
-            logRegistrationError("persist registration record failed", error);
-          }),
-        ),
-      );
-  },
-);
+    // Callers keep a registration servers accepted before.
+    if (lastError !== null) return yield* lastError;
+    return;
+  }
+  if (body.platform === "android" && sent) {
+    androidDeviceReplayedAt = yield* Clock.currentTimeMillis;
+  }
+  setRegistrationStatus("registered", Boolean(body.pushToken));
+});
 
 function environmentPublishesAgentActivity(environmentId: EnvironmentId): boolean {
   return (
@@ -540,7 +603,7 @@ function armAgentAwarenessLiveActivityForLocalWorkNow(input: {
     const activity = startAgentLiveActivity(props, liveActivityStaleDate());
     if (!activity) return;
     runRegistrationInBackground(
-      registerLiveActivityPushToken({ activity }).pipe(Effect.asVoid),
+      retryUnlessTaken(registerLiveActivityPushToken({ activity })),
       "live activity arming after local task start failed",
     );
   } catch (error) {
@@ -548,45 +611,48 @@ function armAgentAwarenessLiveActivityForLocalWorkNow(input: {
   }
 }
 
-/**
- * The environment that owns this device's pushes. Right after a launch the registration has not
- * restored it yet, so it comes from the stored record of these paired environments.
- */
-const deviceOwnerOf = Effect.fn("remoteRegistration.deviceOwnerOf")(function* (
-  transport: AgentAwarenessEnvironmentTransport,
-) {
-  if (deviceOwner !== null) return deviceOwner;
-  const storage = yield* MobileStorage.MobileStorage;
-  const record = yield* storage.loadAgentAwarenessRegistrationRecord.pipe(
-    Effect.mapError(
-      (cause) => new AgentAwarenessOperationError({ operation: "load-registration-record", cause }),
-    ),
-    Effect.orElseSucceed(() => null),
-  );
-  return record?.identity === transport.identity && record.owner !== undefined
-    ? (record.owner as EnvironmentId)
-    : null;
-});
+/** Whether a server sets the app icon count: unknown while its config has not loaded. */
+function setsCount(environmentId: EnvironmentId): boolean | "unknown" {
+  const config = appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId);
+  if (config === undefined) return "unknown";
+  return config.environment.capabilities.appIconBadge !== "none";
+}
 
-const readAgentActivitySnapshot: (
-  /** Only from the owner, null while it is not known: the icon's count is the owner's alone. */
-  ownerOnly?: boolean,
-) => Effect.Effect<AgentAwarenessSnapshot | null, never, MobileStorage.MobileStorage> = Effect.fn(
+/** The servers known to set the count first: the snapshot's count is the icon's. */
+function snapshotOrder(environmentIds: readonly EnvironmentId[]): readonly EnvironmentId[] {
+  const withSetting = (setting: boolean | "unknown") =>
+    environmentIds.filter((environmentId) => setsCount(environmentId) === setting);
+  return [...withSetting(true), ...withSetting("unknown"), ...withSetting(false)];
+}
+
+const readAgentActivitySnapshot: () => Effect.Effect<AgentAwarenessSnapshot | null> = Effect.fn(
   "remoteRegistration.readAgentActivitySnapshot",
 )(
-  function* (ownerOnly = false) {
+  function* () {
     const transport = environmentTransport;
     if (!transport) return null;
-    const owner = yield* deviceOwnerOf(transport);
-    if (owner === null && ownerOnly) return null;
-    return yield* Effect.tryPromise({
-      try: () => transport.getSnapshot(owner),
-      catch: (cause) =>
-        new AgentAwarenessOperationError({
-          operation: "read-agent-awareness-snapshot",
-          cause,
+    let lastError: AgentAwarenessOperationError | null = null;
+    for (const environmentId of snapshotOrder(transport.environmentIds)) {
+      const outcome = yield* Effect.result(
+        Effect.tryPromise({
+          try: () => transport.getSnapshot(environmentId),
+          catch: (cause) =>
+            new AgentAwarenessOperationError({
+              operation: "read-agent-awareness-snapshot",
+              cause,
+            }),
         }),
-    });
+      );
+      if (outcome._tag === "Success") return outcome.success;
+      lastError = outcome.failure;
+    }
+    return yield* (
+      lastError ??
+      new AgentAwarenessOperationError({
+        operation: "read-agent-awareness-snapshot",
+        cause: new Error("No paired environment is available."),
+      })
+    );
   },
   Effect.catch((error) =>
     Effect.sync(() => {
@@ -597,33 +663,43 @@ const readAgentActivitySnapshot: (
 );
 
 /**
- * The app icon's count: the needs-you count of the server that sends this device's pushes, 0 once
- * no server is paired, null while it cannot be read or that server is not known yet.
+ * The switched-on environments, whose threads the app icon counts while the app runs: null until
+ * the paired environments are known after a launch, empty once none is paired.
  */
-export function readAppIconCount(): Promise<number | null> {
-  if (environmentTransport === null) return Promise.resolve(pairedEnvironmentsRemoved ? 0 : null);
-  return runtime
-    .runPromise(readAgentActivitySnapshot(true))
-    .then((snapshot) => (snapshot === null ? null : (snapshot.aggregate?.attentionCount ?? 0)));
+export function agentAwarenessEnvironmentIds(): readonly EnvironmentId[] | null {
+  if (environmentTransport !== null) return environmentTransport.environmentIds;
+  return pairedEnvironmentsRemoved ? [] : null;
 }
 
-const registerLiveActivityWithEnvironment = Effect.fn(
-  "remoteRegistration.registerLiveActivityWithEnvironment",
+/**
+ * Registers the Live Activity's token with every environment. It counts as registered once a
+ * server that drives the card took it; one set to leave the count to another never does.
+ */
+const registerLiveActivityWithEnvironments = Effect.fn(
+  "remoteRegistration.registerLiveActivityWithEnvironments",
 )(function* (
   body: AgentAwarenessLiveActivityRegistrationInput,
-): Effect.fn.Return<boolean, AgentAwarenessOperationError, MobileStorage.MobileStorage> {
+): Effect.fn.Return<boolean, AgentAwarenessOperationError> {
   const transport = environmentTransport;
   if (!transport) return false;
-  const owner = yield* deviceOwnerOf(transport);
-  const result = yield* Effect.tryPromise({
-    try: () => transport.registerLiveActivity(body, owner),
-    catch: (cause) =>
-      new AgentAwarenessOperationError({
-        operation: "register-live-activity-with-environment",
-        cause,
+  let delivering = false;
+  let lastError: AgentAwarenessOperationError | null = null;
+  for (const environmentId of transport.environmentIds) {
+    const outcome = yield* Effect.result(
+      Effect.tryPromise({
+        try: () => transport.registerLiveActivity(environmentId, body),
+        catch: (cause) =>
+          new AgentAwarenessOperationError({
+            operation: "register-live-activity-with-environment",
+            cause,
+          }),
       }),
-  });
-  return result.deliveryConfigured;
+    );
+    if (outcome._tag === "Failure") lastError = outcome.failure;
+    else delivering ||= outcome.success.deliveryConfigured && setsCount(environmentId) !== false;
+  }
+  if (!delivering && lastError !== null) return yield* lastError;
+  return delivering;
 });
 
 function logRegistrationError(context: string, error: unknown): void {
@@ -701,9 +777,18 @@ function startPendingDeviceRegistration(): void {
   })();
 }
 
-function enqueueDeviceRegistration(input: DeviceRegistrationInput, context: string): void {
+/**
+ * Queues a registration pass. One that adds nothing to the pass under way is dropped, unless
+ * `followUp`: a server that connected meanwhile may have been asked before it answered.
+ */
+function enqueueDeviceRegistration(
+  input: DeviceRegistrationInput,
+  context: string,
+  followUp = false,
+): void {
   if (
     activeDeviceRegistration &&
+    !followUp &&
     !registrationAddsInformation(activeDeviceRegistration.input, input)
   ) {
     return;
@@ -719,8 +804,8 @@ function enqueueDeviceRegistration(input: DeviceRegistrationInput, context: stri
 }
 
 const registerDevice = Effect.fn("remoteRegistration.registerDevice")(function* (
-  input: RegisterDeviceInput = {},
-  expectedGeneration = deviceRegistrationGeneration,
+  input: DeviceRegistrationInput,
+  expectedGeneration: number,
 ): Effect.fn.Return<void, AgentAwarenessRegistrationError, AgentAwarenessRegistrationServices> {
   if (!canRegisterPushNotifications()) {
     return;
@@ -754,23 +839,23 @@ const registerDevice = Effect.fn("remoteRegistration.registerDevice")(function* 
   ]);
   const preferences = mergeAgentAwarenessRegistrationPreferences(
     storedPreferences,
-    input.preferencesOverride,
+    registrationPreferencesOverride,
   );
   if (expectedGeneration !== deviceRegistrationGeneration) return;
   const transport = environmentTransport;
   if (Platform.OS === "android" && transport) {
     configureAndroidAgentNotifications(
       deviceId,
-      transport.identity,
+      transportIdentity(transport),
       preferences.liveActivitiesEnabled !== false,
     );
   }
-  const pushTokenRegistration = yield* nativePushTokenRegistration(input?.observedPushToken);
+  const pushTokenRegistration = yield* nativePushTokenRegistration(input.observedPushToken);
   const bundleId =
     Platform.OS === "android"
       ? Constants.expoConfig?.android?.package?.trim()
       : Constants.expoConfig?.ios?.bundleIdentifier?.trim();
-  yield* registerDeviceWithEnvironment(
+  yield* registerDeviceWithEnvironments(
     makeAgentAwarenessDeviceRegistrationInput({
       deviceId,
       label:
@@ -800,7 +885,7 @@ const registerDevice = Effect.fn("remoteRegistration.registerDevice")(function* 
     }),
     expectedGeneration,
   );
-});
+}, registrationPassLock.withPermit);
 
 function ensurePushTokenListener(): void {
   if (pushTokenSubscription || !canRegisterPushNotifications()) {
@@ -847,10 +932,13 @@ function publishWidget(source: AgentActivityWidgetSource): void {
   });
 }
 
-/** Retries a device registration that has not succeeded, such as one that ran before connecting. */
+/**
+ * Registers with environments that have not taken the registration yet, such as one that was
+ * asleep when the phone last registered. Those that took it are skipped without a request.
+ */
 export function retryAgentAwarenessRegistration(): void {
-  if (environmentTransport && registrationStatus !== "registered") {
-    enqueueDeviceRegistration({}, "device registration after environment connection failed");
+  if (environmentTransport) {
+    enqueueDeviceRegistration({}, "device registration after environment connection failed", true);
   }
 }
 
@@ -861,7 +949,7 @@ export function refreshAgentAwarenessRegistration(): Effect.Effect<
 > {
   return Effect.suspend(() => {
     const generation = deviceRegistrationGeneration;
-    return registerDevice(undefined, generation).pipe(
+    return registerDevice({}, generation).pipe(
       Effect.catch((error) =>
         Effect.sync(() => {
           if (generation === deviceRegistrationGeneration && registrationStatus !== "registered") {
@@ -878,8 +966,12 @@ export function updateAgentAwarenessRegistrationPreferences(
   preferencesOverride: Partial<Preferences>,
 ): Effect.Effect<void, AgentAwarenessRegistrationError, AgentAwarenessRegistrationServices> {
   return Effect.suspend(() => {
+    registrationPreferencesOverride = {
+      ...registrationPreferencesOverride,
+      ...preferencesOverride,
+    };
     const generation = deviceRegistrationGeneration;
-    return registerDevice({ preferencesOverride }, generation).pipe(
+    return registerDevice({}, generation).pipe(
       Effect.tapError((error) =>
         Effect.sync(() => {
           if (generation === deviceRegistrationGeneration && registrationStatus !== "registered") {
@@ -905,10 +997,10 @@ export function __resetAgentAwarenessRemoteRegistrationForTest(): void {
   deviceRegistrationGeneration++;
   activeDeviceRegistration = null;
   pendingDeviceRegistration = null;
+  registrationPreferencesOverride = {};
   registrationStatus = "unknown";
   registeredWithPushToken = false;
   androidDeviceReplayedAt = null;
-  deviceOwner = null;
   lastNativePushToken = null;
   nativePushTokenRotations = 0;
   registrationStatusListeners.clear();
@@ -918,11 +1010,12 @@ export function __resetAgentAwarenessRemoteRegistrationForTest(): void {
 }
 
 /**
- * Asks one paired environment to forget this device before the user removes it,
- * so the removed server stops sending notifications and Live Activity updates.
- * Best effort and bounded: an unreachable server must not block removal.
+ * Asks one paired environment to forget this device before the user removes it or switches it
+ * off, so that server stops sending notifications and Live Activity updates. The others keep the
+ * registration. Best effort and bounded: an unreachable server must not block removal.
  */
 export async function unregisterAgentAwarenessDeviceFromEnvironment(
+  environmentId: EnvironmentId,
   unregister: (deviceId: string) => Promise<void>,
 ): Promise<void> {
   const operation = Effect.gen(function* () {
@@ -943,11 +1036,11 @@ export async function unregisterAgentAwarenessDeviceFromEnvironment(
     // request; that record would stop the next registration from reaching the server. Callers then
     // change the registration environments, which starts a fresh registration.
     deviceRegistrationGeneration++;
-    yield* Effect.promise(() =>
-      clearAgentAwarenessRegistrationRecord().catch((error: unknown) => {
-        logRegistrationError("clear registration record failed", error);
-      }),
-    );
+    yield* updateRegistrationRecord((record) => {
+      if (record === null) return null;
+      const { [environmentId]: _forgotten, ...environments } = record.environments;
+      return { ...record, environments };
+    });
     yield* Effect.tryPromise({
       try: () => unregister(deviceId),
       catch: (cause) =>
@@ -1004,7 +1097,9 @@ function observeLiveActivityPushTokens(
   activity.addPushTokenListener((event) => {
     if (!event.pushToken) return;
     runRegistrationInBackground(
-      lock.withPermit(registerLiveActivityPushTokenValue({ activityPushToken: event.pushToken })),
+      retryUnlessTaken(
+        lock.withPermit(registerLiveActivityPushTokenValue({ activityPushToken: event.pushToken })),
+      ),
       "live activity token listener registration failed",
     );
   });
@@ -1033,7 +1128,7 @@ const registerLiveActivityPushTokenValue = Effect.fn(
         }),
     ),
   );
-  const registered = yield* registerLiveActivityWithEnvironment({
+  const registered = yield* registerLiveActivityWithEnvironments({
     deviceId,
     activityPushToken: input.activityPushToken,
   });
@@ -1068,8 +1163,26 @@ function endLocalLiveActivities(context: string): void {
   }
 }
 
+/** Asks again later when no server that drives the card took its token. */
+function retryUnlessTaken<E, R>(registration: Effect.Effect<boolean, E, R>) {
+  return registration.pipe(
+    Effect.tap((registered) =>
+      Effect.sync(() => {
+        if (!registered) scheduleActiveLiveActivityRegistrationRetry();
+      }),
+    ),
+    Effect.tapError(() => Effect.sync(scheduleActiveLiveActivityRegistrationRetry)),
+  );
+}
+
 function scheduleActiveLiveActivityRegistrationRetry(): void {
   if (activeLiveActivityRegistrationRetry || !environmentTransport) {
+    return;
+  }
+  // Every switched-on server leaves the count to another, so none would ever take the token.
+  if (
+    environmentTransport.environmentIds.every((environmentId) => setsCount(environmentId) === false)
+  ) {
     return;
   }
 

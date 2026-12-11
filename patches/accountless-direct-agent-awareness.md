@@ -45,18 +45,24 @@ authorization boundary and is intentionally not removed.
 - Drop legacy relay-managed mobile connections during migration; users pair those environments
   directly instead.
 - Register an iOS device and its Live Activity update token over the authenticated environment RPC.
-  The first reachable saved direct environment that is switched on owns the device registration.
-  Removing a saved environment or switching it off first asks it to forget the device, so it stops
-  pushing to the phone. That request is
+  The device registers the same way with every saved direct environment that is switched on, and
+  sends each its Live Activity token, so each server alerts for its own threads; each server's
+  `T3CODE_APP_ICON_BADGE` decides whether it sets the app icon count and drives the Live Activity
+  ([needs you](needs-you.md)). Removing a saved
+  environment or switching it off first asks it to forget the device, so it stops pushing to the
+  phone. That request is
   best effort and bounded to five seconds, so an unreachable server cannot block removal.
 - Mobile's Notifications settings always use this direct path and never ask for T3 Connect. The
   relay token hooks that upstream's `cloudAccountService.ts` calls in `remoteRegistration.ts` are
   no-ops.
 - Persist device registrations in the paired server's secret store and publish that server's local
-  aggregate directly to APNs (`agentAwareness/LocalAgentAwareness.ts`, `ApnsProvider.ts`).
-  Cross-environment aggregation is intentionally unsupported. Each server knows only its own
-  threads, and the server that owns the device registration is authoritative for the card, the
-  widget's snapshot and the app icon's count.
+  aggregate directly to APNs (`agentAwareness/LocalAgentAwareness.ts`, `ApnsProvider.ts`). Rows
+  come from one server's own threads. Only the count crosses servers: a server set to `sum` reads
+  each linked environment's own thread ids that need the user over its link
+  (`agentAwareness/LinkedNeedsYou.ts`) and counts each thread once with its own. The servers that
+  set the count drive the card and the app icon's count while the app is closed, and the widget
+  reads its snapshot from one of them first. While open, the app counts the threads in its own
+  lists.
 - `agentAwareness/LocalAgentAwarenessPublisher.ts` feeds that aggregate from orchestration v2 thread
   events. It reuses the helpers in upstream's `relay/AgentAwarenessRelay.ts`. A row changes as soon
   as the thread does, and a finished row appears only for work that finished after the server
@@ -73,7 +79,7 @@ authorization boundary and is intentionally not removed.
 
 ## APNs server configuration
 
-Configure every server that may own the iPhone registration with:
+Configure every server that should alert the iPhone with:
 
 ```text
 T3CODE_APNS_TEAM_ID=<10-character Apple team ID>
@@ -84,6 +90,10 @@ T3CODE_APNS_PRIVATE_KEY_FILE=/absolute/path/to/AuthKey_<key-id>.p8
 `T3CODE_APNS_PRIVATE_KEY` may be used instead of the file setting, but never configure both. The
 private key is server-only and must not be committed or embedded in a mobile build. Development and
 locally signed Release apps register sandbox tokens; distribution builds register production tokens.
+
+`T3CODE_APP_ICON_BADGE` sets the count a server's pushes carry: `sum` on one server that stays on,
+`none` on the others, unset counts the server's own threads. A `none` server also leaves the Live
+Activity to the others. Release hosts set it through the `appIconBadge` project parameter.
 
 ## Upstream maintenance
 
