@@ -46,6 +46,12 @@ reminder for it, also when the server was restarting at that moment. A snoozed t
 snooze ends, or an hour after you wake it. At 7 pm in the server's time zone, if anything needs you, one notification says how many
 threads need you and names the one waiting longest. Each server sends its own.
 
+If the server stops being able to alert you, for example because it cannot read what its agents
+did, it tells you once with an **Alerts are stuck** notification after about ten minutes, and again
+if that lasts for hours. Until it recovers, the app and the web sidebar show which machine's alerts
+stopped and since when, while they are connected to that machine; they drop the warning when it
+disconnects. Check its threads yourself meanwhile.
+
 The app icon's badge shows how many threads need you, counting subagents' requests on their
 threads. A server set to `sum` also counts the threads of the servers it links to, each thread
 once, and remembers the threads of one that sleeps or is offline, so the number covers all of them.

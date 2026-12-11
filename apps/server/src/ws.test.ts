@@ -56,6 +56,7 @@ import {
   expandCompactServerConfig,
   expandProviderModelCapabilities,
   type AuthAccessStreamEvent,
+  type ServerConfig,
   type OrchestrationV2AppThread,
   type OrchestrationV2Checkpoint,
   type OrchestrationV2CheckpointScope,
@@ -253,6 +254,7 @@ import {
   subscribeOrchestrationV2Shell,
   subscribeOrchestrationV2Thread,
   WS_RPC_SERVER_OPTIONS,
+  withLateConfigDiscovery,
 } from "./ws.ts";
 
 it("sameProvidersIgnoringCheckedAt ignores volatile check stamps but catches real and legacy snapshot changes", () => {
@@ -337,6 +339,33 @@ it("sameProvidersIgnoringCheckedAt ignores volatile check stamps but catches rea
     ),
   );
 });
+
+it.effect("resends the config when the server's alerts get stuck and when they recover", () =>
+  Effect.gen(function* () {
+    const stalled = { since: "2026-11-25T09:24:00.000Z" };
+    const events = yield* withLateConfigDiscovery(
+      { availableEditors: [], settings: {} } as unknown as ServerConfig,
+      Stream.empty,
+      {
+        resolveAvailableEditors: () => Effect.succeed([]),
+        resolveFileManagerRevealKind: () => Effect.undefined,
+      },
+      { resolveTargets: () => Effect.succeed([]) },
+      { resolve: () => Effect.succeed([]) },
+      Effect.succeed("Test"),
+      Effect.succeedNone,
+      Stream.make(null, stalled, stalled, null),
+    ).pipe(Stream.runCollect);
+
+    assert.deepEqual(
+      Array.from(events).map((event) =>
+        event.type === "snapshot" ? (event.config.needsYouStalled ?? null) : event.type,
+      ),
+      [stalled, null],
+    );
+  }),
+);
+
 const ReplayTestLayer = OrchestrationEventStore.layer.pipe(
   Layer.provideMerge(SqlitePersistence.layerMemory),
 );
@@ -1676,7 +1705,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(McpAppRequests.McpAppRequests)({}),
   Layer.mock(HtmlRenderBridge.HtmlRenderBridge)({}),
   Layer.mock(HtmlRenderIndex.HtmlRenderIndex)({}),
-  Layer.mock(NeedsYouNotifications.NeedsYouNotifications)({}),
+  Layer.mock(NeedsYouNotifications.NeedsYouNotifications)({ stalled: Stream.make(null) }),
   Layer.mock(McpSignIn.McpSignIn)({}),
   Layer.mock(AgentMcpServers.AgentMcpServers)({}),
   Layer.mock(ModelManifest.ModelManifest)({}),
