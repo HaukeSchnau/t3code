@@ -35,6 +35,7 @@ import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
 import * as BackgroundPolicy from "./background/BackgroundPolicy.ts";
 import * as ApnsProvider from "./agentAwareness/ApnsProvider.ts";
+import * as LinkedNeedsYou from "./agentAwareness/LinkedNeedsYou.ts";
 import * as LocalAgentAwareness from "./agentAwareness/LocalAgentAwareness.ts";
 import * as LocalAgentAwarenessPublisher from "./agentAwareness/LocalAgentAwarenessPublisher.ts";
 import * as NeedsYouLedger from "./agentAwareness/NeedsYouLedger.ts";
@@ -1093,6 +1094,7 @@ const layerMakeRoutes = Layer.mergeAll(
     ServerHttp.layerHealthRoute,
     GuestHttp.layer,
     LinkThreadHttp.layer,
+    LinkedNeedsYou.route,
     DeviceHubProxy.layer,
     ServerBrowserStream.routeLayer,
     PreviewTunnel.routeLayer,
@@ -1125,6 +1127,8 @@ const layerMakeRoutes = Layer.mergeAll(
   CapsuleHttp.layer.pipe(Layer.provide(McpOAuth.layerMcpClientAuthenticator)),
   // Reads linked peers' load every few seconds for placement.
   Layer.effectDiscard(Placement.Placement.pipe(Effect.flatMap((placement) => placement.start()))),
+  // A server set to sum the app icon count reads the linked environments' counts.
+  Layer.effectDiscard(LinkedNeedsYou.start),
   // Follows delegated tasks running in linked environments, including after a restart.
   Layer.effectDiscard(
     RemoteDelegation.RemoteDelegation.pipe(Effect.flatMap((remote) => remote.start())),

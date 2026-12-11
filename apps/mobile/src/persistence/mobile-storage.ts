@@ -48,11 +48,12 @@ export class MobileDeviceIdGenerationError extends Schema.TaggedError<MobileDevi
 }
 
 export interface AgentAwarenessRegistrationRecord {
-  readonly identity: string;
-  readonly signature: string;
+  /**
+   * Each environment that holds the device registration, with the registration it took. An empty
+   * one holds a registration it cannot deliver yet, which the phone sends again.
+   */
+  readonly environments: Readonly<Record<string, string>>;
   readonly pushToStartToken?: string;
-  /** The environment that took the registration and sends this device's pushes. */
-  readonly owner?: string;
 }
 
 export interface RecentThreadShortcut {
@@ -154,22 +155,25 @@ export const make = Effect.fn("MobileStorage.make")(function* () {
   const loadAgentAwarenessRegistrationRecord = readJson<AgentAwarenessRegistrationRecord>(
     AGENT_AWARENESS_REGISTRATION_KEY,
   ).pipe(
-    Effect.map((parsed) => {
+    Effect.map((parsed): AgentAwarenessRegistrationRecord | null => {
+      // A record from when the phone registered with one server has none: it registers again.
       if (
         !parsed ||
         typeof parsed !== "object" ||
-        typeof parsed.identity !== "string" ||
-        typeof parsed.signature !== "string"
+        typeof parsed.environments !== "object" ||
+        parsed.environments === null
       ) {
         return null;
       }
       return {
-        identity: parsed.identity,
-        signature: parsed.signature,
+        environments: Object.fromEntries(
+          Object.entries(parsed.environments).filter(
+            ([, signature]) => typeof signature === "string",
+          ),
+        ),
         ...(typeof parsed.pushToStartToken === "string" && parsed.pushToStartToken
           ? { pushToStartToken: parsed.pushToStartToken }
           : {}),
-        ...(typeof parsed.owner === "string" && parsed.owner ? { owner: parsed.owner } : {}),
       };
     }),
   );

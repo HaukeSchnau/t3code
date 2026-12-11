@@ -523,6 +523,22 @@ it.effect("resolves a link at its answering address without waiting out a sleepi
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+it.effect("a resolve that must not hold the peer awake closes its descriptor request", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const b = yield* serveB(box);
+      const a = yield* makeA(laptop);
+      const pairing = yield* b.auth.issuePairingCredential();
+      yield* a.links.link({ url: b.url, pairingCode: pairing.credential, access: "auto" });
+      yield* Ref.set(b.probeConnections, []);
+
+      yield* a.links.resolve(box.environmentId);
+      yield* a.links.resolve(box.environmentId, { keepAlive: false });
+      expect(yield* Ref.get(b.probeConnections)).toEqual(["keep-alive", "close"]);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
 it.effect("tells the agent to link again once the peer revokes the link or it expires", () =>
   Effect.scoped(
     Effect.gen(function* () {

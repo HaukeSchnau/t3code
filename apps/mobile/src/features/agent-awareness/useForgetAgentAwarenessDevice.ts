@@ -24,7 +24,7 @@ export function useForgetAgentAwarenessDevice() {
       Array.from(environmentIds)
         .filter((environmentId) => catalog.entries.get(environmentId)?.enabled === true)
         .map((environmentId) =>
-          unregisterAgentAwarenessDeviceFromEnvironment(async (deviceId) => {
+          unregisterAgentAwarenessDeviceFromEnvironment(environmentId, async (deviceId) => {
             const result = await unregister({ environmentId, input: { deviceId } });
             if (result._tag === "Failure") throw commandFailure(result);
           }),

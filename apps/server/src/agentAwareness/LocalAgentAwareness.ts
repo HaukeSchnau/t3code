@@ -2,6 +2,7 @@ import {
   AgentAwarenessServiceError,
   type AgentAwarenessRegistrationResult,
   type NeedsYouSubjectKind,
+  type ThreadId,
 } from "@t3tools/contracts";
 import {
   RelayAgentActivityAggregateState,
@@ -21,6 +22,7 @@ import * as Semaphore from "effect/Semaphore";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ApnsProvider from "./ApnsProvider.ts";
+import { appIconBadgeSetting } from "./appIconBadgeSetting.ts";
 import type { NeedsYouDeliveryOutcome } from "./NeedsYouLedger.ts";
 
 /** An alert for the phone. */
@@ -309,10 +311,19 @@ export class LocalAgentAwareness extends Context.Service<
       readonly state: RelayAgentActivityState | null;
     }) => Effect.Effect<void, never>;
     /**
-     * How many threads need the user: the app icon badge and the Live Activity's count. Badge
-     * pushes coalesce for a few seconds and catch up any device whose last one failed.
+     * The threads that need the user here; how many is the app icon badge and the Live
+     * Activity's count. Badge pushes coalesce for a few seconds and catch up any device whose
+     * last one failed.
      */
-    readonly setNeedsYouCount: (count: number) => Effect.Effect<void, never>;
+    readonly setNeedsYouThreads: (threadIds: ReadonlyArray<ThreadId>) => Effect.Effect<void, never>;
+    /** This server's own threads that need the user, which linked environments read; null until counted. */
+    readonly ownNeedsYouThreads: Effect.Effect<ReadonlyArray<ThreadId> | null>;
+    /** The linked environments' threads that need the user, which a server set to `sum` counts too. */
+    readonly setLinkedNeedsYouThreads: (
+      threadIds: ReadonlySet<ThreadId>,
+    ) => Effect.Effect<void, never>;
+    /** Sends every device the count again, such as once another server stopped setting it. */
+    readonly resendCount: Effect.Effect<void, never>;
     /** Push tokens of the devices that want this kind of alert. */
     readonly alertTargets: (
       kind: NeedsYouPush["kind"],
@@ -331,6 +342,9 @@ export class LocalAgentAwareness extends Context.Service<
 export const make = Effect.gen(function* () {
   const secrets = yield* ServerSecretStore.ServerSecretStore;
   const apns = yield* ApnsProvider.ApnsProvider;
+  const badgeSetting = yield* appIconBadgeSetting;
+  /** `none` leaves the app icon count and the Live Activity to another server. */
+  const setsCount = badgeSetting !== "none";
   const scope = yield* Effect.scope;
   const storageLock = yield* Semaphore.make(1);
   const publicationLock = yield* Semaphore.make(1);
@@ -348,12 +362,31 @@ export const make = Effect.gen(function* () {
         ),
       ),
   });
+  // A token taken before the server was set to none would let it update or end the card.
+  const tokensDropped = !setsCount && initialDevices.some((device) => device.activityPushToken);
   const devicesRef = yield* Ref.make(
-    new Map(initialDevices.map((device) => [device.registration.deviceId, device])),
+    new Map(
+      initialDevices.map((device) => [
+        device.registration.deviceId,
+        setsCount ? device : { ...device, activityPushToken: null },
+      ]),
+    ),
   );
   const statesRef = yield* Ref.make(new Map<string, RelayAgentActivityState>());
-  const needsYouRef = yield* Ref.make<number | null>(null);
+  const needsYouRef = yield* Ref.make<ReadonlyArray<ThreadId> | null>(null);
+  const linkedNeedsYouRef = yield* Ref.make<ReadonlySet<ThreadId>>(new Set());
   let flushScheduled = false;
+
+  /**
+   * The count this server's pushes set: its own threads, and under `sum` the linked
+   * environments' too. A thread that moved between them counts once.
+   */
+  const badgeCount = Effect.gen(function* () {
+    const own = yield* Ref.get(needsYouRef);
+    if (own === null) return null;
+    if (badgeSetting !== "sum") return own.length;
+    return new Set([...own, ...(yield* Ref.get(linkedNeedsYouRef))]).size;
+  });
 
   const persistDevices = Effect.fn("LocalAgentAwareness.persistDevices")(function* (
     devices: ReadonlyMap<string, StoredDevice>,
@@ -371,6 +404,12 @@ export const make = Effect.gen(function* () {
         ),
       );
   });
+
+  if (tokensDropped) {
+    yield* persistDevices(yield* Ref.get(devicesRef)).pipe(
+      Effect.catch((cause) => Effect.logWarning("Could not drop Live Activity tokens", { cause })),
+    );
+  }
 
   const mutateDevices = <A>(
     update: (devices: Map<string, StoredDevice>) => readonly [A, Map<string, StoredDevice>],
@@ -394,7 +433,7 @@ export const make = Effect.gen(function* () {
       states: [...(yield* Ref.get(statesRef)).values()],
       terminalState,
       nowMs,
-      attentionCount: yield* Ref.get(needsYouRef),
+      attentionCount: yield* badgeCount,
     });
   });
 
@@ -418,7 +457,7 @@ export const make = Effect.gen(function* () {
     readonly terminalState: RelayAgentActivityState | null;
   }) {
     const liveActivityToken = input.device.activityPushToken;
-    if (!apns.configured || !liveActivityToken) return input.device;
+    if (!setsCount || !apns.configured || !liveActivityToken) return input.device;
     const target = deliveryTarget(input.device, liveActivityToken);
     if (!target) return input.device;
     // A count without rows is for the widget; the card ends.
@@ -493,6 +532,7 @@ export const make = Effect.gen(function* () {
 
   const wantsBadge = (device: StoredDevice, count: number) =>
     device.lastBadge !== count &&
+    setsCount &&
     device.registration.preferences.notificationsEnabled &&
     pushTargetOf(device) !== null;
 
@@ -519,7 +559,7 @@ export const make = Effect.gen(function* () {
   /** Brings every device's icon count and Live Activity count to the current one. */
   const flushCount = publicationLock.withPermits(1)(
     Effect.gen(function* () {
-      const count = yield* Ref.get(needsYouRef);
+      const count = yield* badgeCount;
       if (count === null || !apns.configured) return;
       const aggregate = yield* aggregateAt((yield* DateTime.now).epochMilliseconds, null);
       yield* forEachDevice("Accountless badge publication failed", (device) =>
@@ -575,15 +615,39 @@ export const make = Effect.gen(function* () {
     );
   });
 
-  const setNeedsYouCount: LocalAgentAwareness["Service"]["setNeedsYouCount"] = Effect.fn(
-    "LocalAgentAwareness.setNeedsYouCount",
-  )(function* (count) {
-    const changed = (yield* Ref.getAndSet(needsYouRef, count)) !== count;
+  /** Sends the count when it changed, or to a device that has not taken it yet. */
+  const recount = Effect.fn("LocalAgentAwareness.recount")(function* (update: Effect.Effect<void>) {
+    const before = yield* badgeCount;
+    yield* update;
+    const count = yield* badgeCount;
+    if (count === null) return;
     const devices = yield* Ref.get(devicesRef);
-    if (changed || [...devices.values()].some((device) => wantsBadge(device, count))) {
+    if (count !== before || [...devices.values()].some((device) => wantsBadge(device, count))) {
       yield* scheduleFlush;
     }
   });
+
+  const setNeedsYouThreads: LocalAgentAwareness["Service"]["setNeedsYouThreads"] = (threadIds) =>
+    recount(Ref.set(needsYouRef, threadIds));
+
+  const setLinkedNeedsYouThreads: LocalAgentAwareness["Service"]["setLinkedNeedsYouThreads"] = (
+    threadIds,
+  ) => recount(Ref.set(linkedNeedsYouRef, threadIds));
+
+  // A delivery under way writes back the count it started with, so the reset waits for it.
+  const resendCount: LocalAgentAwareness["Service"]["resendCount"] = publicationLock
+    .withPermits(1)(
+      mutateDevices((devices) => {
+        for (const [deviceId, { lastBadge: _sent, ...device }] of devices) {
+          devices.set(deviceId, device);
+        }
+        return [undefined, devices];
+      }),
+    )
+    .pipe(
+      Effect.andThen(scheduleFlush),
+      Effect.catch((cause) => Effect.logWarning("Could not send the count again", { cause })),
+    );
 
   const alertTargets: LocalAgentAwareness["Service"]["alertTargets"] = (kind) =>
     Ref.get(devicesRef).pipe(
@@ -620,7 +684,7 @@ export const make = Effect.gen(function* () {
         ) {
           return "gone" as const;
         }
-        const badge = (yield* Ref.get(needsYouRef)) ?? undefined;
+        const badge = setsCount ? ((yield* badgeCount) ?? undefined) : undefined;
         const urgent = (push.kind === "approval" || push.kind === "input") && !silent;
         const result = yield* apns
           .sendNotification({
@@ -689,6 +753,9 @@ export const make = Effect.gen(function* () {
       });
     }),
     registerLiveActivity: Effect.fn("LocalAgentAwareness.registerLiveActivity")(function* (input) {
+      // The phone sends its token to every server; the one that sets the count drives the card,
+      // so the phone keeps trying until that one took it.
+      if (!setsCount) return { accepted: true, deliveryConfigured: false };
       const device = yield* mutateDevices((devices) => {
         const current = devices.get(input.deviceId);
         if (!current) return [null, devices] as const;
@@ -720,7 +787,10 @@ export const make = Effect.gen(function* () {
     }),
     getSnapshot: currentAggregate.pipe(Effect.map((aggregate) => ({ aggregate }))),
     publish,
-    setNeedsYouCount,
+    setNeedsYouThreads,
+    ownNeedsYouThreads: Ref.get(needsYouRef),
+    setLinkedNeedsYouThreads,
+    resendCount,
     alertTargets,
     deliverAlert,
   });

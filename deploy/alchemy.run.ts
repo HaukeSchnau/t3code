@@ -22,7 +22,9 @@ export default Alchemy.Stack(
       host: "srv-2",
       endpoint: { hostName: "t3.schnau.dev", visibility: "tailnet" },
       secrets: { apnsPrivateKey: "t3code/apns-private-key" },
-      parameters: { apnsKeyId: "LLC3MC4S8K", apnsTeamId: "2243J9RD68" },
+      // srv-2 never sleeps, so it sets the phone's app icon count for every fleet host, adding
+      // their counts to its own (patches/needs-you.md). Fleet sets the others to none.
+      parameters: { apnsKeyId: "LLC3MC4S8K", apnsTeamId: "2243J9RD68", appIconBadge: "sum" },
     });
     return { url: placement.url };
   }),
