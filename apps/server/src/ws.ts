@@ -137,6 +137,7 @@ import {
   type PullRequestRef,
   FOLLOW_UP_WS_METHODS,
   NEEDS_YOU_WS_METHODS,
+  type NeedsYouStalled,
   WS_METHODS,
   WsRpcGroup,
   ForkWsRpcGroup,
@@ -411,7 +412,7 @@ const resolveEditorConfig = Effect.fn("ws.resolveEditorConfig")(function* <E, R>
   };
 });
 
-const withLateConfigDiscovery = <E, R>(
+export const withLateConfigDiscovery = <E, R>(
   config: ClientServerConfig,
   liveUpdates: Stream.Stream<ServerConfigStreamEvent, E, R>,
   launcher: EditorDiscovery,
@@ -419,6 +420,8 @@ const withLateConfigDiscovery = <E, R>(
   directEndpoints: Pick<DirectEndpoints.DirectEndpoints["Service"], "resolve">,
   environmentLabel: Effect.Effect<string>,
   scratchRoot: Effect.Effect<Option.Option<string>>,
+  // Fork (patches/needs-you.md): whether alerts are stuck, now and on each change.
+  needsYouStalled: Stream.Stream<NeedsYouStalled | null>,
   options?: { readonly discoveryDeltas?: boolean },
 ) => {
   const discoveryDeltas = options?.discoveryDeltas === true;
@@ -485,11 +488,18 @@ const withLateConfigDiscovery = <E, R>(
         )
       : Stream.empty;
 
+  const stallChanges = needsYouStalled.pipe(
+    Stream.map((stalled) => ({ type: "needsYouStalled" as const, stalled })),
+  );
+
   return Stream.merge(
     labelledUpdates,
     Stream.merge(
       lateEditorConfig,
-      Stream.merge(lateRemoteOpenTargets, Stream.merge(lateDirectEndpoints, lateScratchRoot)),
+      Stream.merge(
+        lateRemoteOpenTargets,
+        Stream.merge(lateDirectEndpoints, Stream.merge(lateScratchRoot, stallChanges)),
+      ),
     ),
   ).pipe(
     Stream.mapAccum(
@@ -548,6 +558,13 @@ const withLateConfigDiscovery = <E, R>(
           }
           case "scratchRootResolved": {
             const next = { ...current, scratchWorkspaceRoot: event.root };
+            return [next, [{ version: 1, type: "snapshot", config: next }]];
+          }
+          case "needsYouStalled": {
+            if (current.needsYouStalled?.since === event.stalled?.since) return [current, []];
+            const { needsYouStalled: _previous, ...rest } = current;
+            const next =
+              event.stalled === null ? rest : { ...rest, needsYouStalled: event.stalled };
             return [next, [{ version: 1, type: "snapshot", config: next }]];
           }
           case "keybindingsUpdated":
@@ -2198,6 +2215,7 @@ export const layerWsRpc = (
             );
       const usage = yield* UsageService.UsageService;
       const usageLimitSources = yield* UsageLimitSources.UsageLimitSources;
+      const needsYou = yield* NeedsYouNotifications.NeedsYouNotifications;
       const worktreeSetupTracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
       const projectCloneTracker = yield* ProjectCloneTracker.ProjectCloneTracker;
       const repositoryIdentityResolver =
@@ -2546,6 +2564,7 @@ export const layerWsRpc = (
           auth,
           scratchWorkspaceRoot,
           lastEventLoopStall,
+          needsYouStalled,
         } = yield* Effect.all(
           {
             keybindingsConfig: options.omitKeybindings
@@ -2557,6 +2576,7 @@ export const layerWsRpc = (
             auth: serverAuth.getDescriptor(),
             scratchWorkspaceRoot: managedFolders.scratchRoot,
             lastEventLoopStall: eventLoopMonitor.latestNoticeableStall,
+            needsYouStalled: needsYou.stalled.pipe(Stream.runHead, Effect.map(Option.getOrNull)),
           },
           { concurrency: "unbounded" },
         );
@@ -2665,6 +2685,7 @@ export const layerWsRpc = (
           }),
           newProjectsRoot: managedFolders.namedProjectsRoot,
           ...(lastEventLoopStall === undefined ? {} : { lastEventLoopStall }),
+          ...(needsYouStalled === null ? {} : { needsYouStalled }),
           serverTime: DateTime.formatIso(yield* DateTime.now),
         };
       });
@@ -4806,6 +4827,7 @@ export const layerWsRpc = (
                 { resolve: () => directDiscovery.settled },
                 serverEnvironment.getDescriptor.pipe(Effect.map((descriptor) => descriptor.label)),
                 managedFolders.settledScratchRoot,
+                needsYou.stalled,
                 { discoveryDeltas: input.discoveryDeltas === true },
               );
               const events = Stream.concat(

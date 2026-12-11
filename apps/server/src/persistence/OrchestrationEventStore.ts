@@ -45,6 +45,15 @@ export type UnsequencedProjectEvent = ApplicationProjectEvent extends infer Even
     : never
   : never;
 
+/**
+ * A stored agent event this build cannot decode: a type it does not know, such as one a newer
+ * build wrote before a downgrade, or a payload its schema refuses.
+ */
+export interface UnreadableAgentEvent {
+  readonly sequence: number;
+  readonly unreadableType: string;
+}
+
 export class OrchestrationEventStore extends Context.Service<
   OrchestrationEventStore,
   {
@@ -67,6 +76,15 @@ export class OrchestrationEventStore extends Context.Service<
       readonly limit?: number;
       readonly skipUnknownEventTypes?: boolean;
     }) => Stream.Stream<OrchestrationV2StoredEvent, OrchestrationEventStoreError>;
+
+    /** Fork (patches/needs-you.md): readAgentEvents that hands back rows it cannot decode. */
+    readonly readAgentEventsOrUnreadable: (input: {
+      readonly afterSequence: number;
+      readonly throughSequence: number;
+    }) => Stream.Stream<
+      OrchestrationV2StoredEvent | UnreadableAgentEvent,
+      OrchestrationEventStoreError
+    >;
 
     readonly getAgentReplayStats: (input: {
       readonly threadId: ThreadId;
@@ -313,15 +331,19 @@ const makeEventStore = Effect.gen(function* () {
   const committedEvents = yield* PubSub.unbounded<ApplicationStoredEvent>();
   const shellChanges = makeShellChangeLog();
   const promptHints = new Map<string, number>();
+  // Torn JSON in a row or its prompt anchor would fail the whole query; it goes through as it is
+  // and fails only its own decode.
   const restoredPayloadJson = sql`CASE
     WHEN orchestration_events.event_type IN ('subagent.updated', 'turn-item.updated')
+      AND json_valid(orchestration_events.payload_json)
       AND json_type(orchestration_events.payload_json, '$.promptSequence') = 'integer'
     THEN json_set(
       json_remove(orchestration_events.payload_json, '$.promptSequence'),
       '$.prompt',
       (SELECT json_extract(anchor.payload_json, '$.prompt')
        FROM orchestration_events AS anchor
-       WHERE anchor.sequence = json_extract(orchestration_events.payload_json, '$.promptSequence'))
+       WHERE anchor.sequence = json_extract(orchestration_events.payload_json, '$.promptSequence')
+         AND json_valid(anchor.payload_json))
     )
     ELSE orchestration_events.payload_json
   END`;
@@ -563,7 +585,9 @@ const makeEventStore = Effect.gen(function* () {
       ),
     );
 
-  const readAgentEvents: OrchestrationEventStore["Service"]["readAgentEvents"] = (input) => {
+  const readAgentRows = (
+    input: Parameters<OrchestrationEventStore["Service"]["readAgentEvents"]>[0],
+  ) => {
     const totalLimit =
       input?.limit === undefined ? Number.MAX_SAFE_INTEGER : Math.max(0, Math.floor(input.limit));
     if (totalLimit === 0) {
@@ -603,6 +627,11 @@ const makeEventStore = Effect.gen(function* () {
     ).pipe(
       // Query the next page on the reader while this one decodes.
       Stream.bufferArray({ capacity: 1 }),
+    );
+  };
+
+  const readAgentEvents: OrchestrationEventStore["Service"]["readAgentEvents"] = (input) =>
+    readAgentRows(input).pipe(
       input?.skipUnknownEventTypes === true ? Stream.filterEffect(keepKnownEventTypeRow) : identity,
       Stream.mapEffect((row) =>
         rowToV2StoredEvent(row).pipe(
@@ -613,7 +642,23 @@ const makeEventStore = Effect.gen(function* () {
       ),
       Stream.withSpan("OrchestrationEventStore.readAgentEvents"),
     );
-  };
+
+  const readAgentEventsOrUnreadable: OrchestrationEventStore["Service"]["readAgentEventsOrUnreadable"] =
+    (input) =>
+      readAgentRows(input).pipe(
+        // A page stays one batch for the reader, as the strict replay's pages are.
+        Stream.mapArrayEffect((rows) =>
+          Effect.forEach(rows, (row) =>
+            rowToV2StoredEvent(row).pipe(
+              Effect.orElseSucceed((): UnreadableAgentEvent => ({
+                sequence: row.sequence,
+                unreadableType: row.event_type,
+              })),
+            ),
+          ),
+        ),
+        Stream.withSpan("OrchestrationEventStore.readAgentEventsOrUnreadable"),
+      );
 
   const getAgentReplayStats: OrchestrationEventStore["Service"]["getAgentReplayStats"] = (input) =>
     sql<{
@@ -786,6 +831,7 @@ const makeEventStore = Effect.gen(function* () {
     appendProjectEvent,
     appendAgentEvents,
     readAgentEvents,
+    readAgentEventsOrUnreadable,
     getAgentReplayStats,
     getReplayStats,
     latestAgentSequence,

@@ -1425,7 +1425,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         Layer.mock(LocalAgentAwareness.LocalAgentAwareness)({}),
         Layer.mock(LocalPlacement.LocalPlacement)({}),
         Layer.mock(ManagedWorkspaces.ManagedWorkspaces)({}),
-        Layer.mock(NeedsYouNotifications.NeedsYouNotifications)({}),
+        Layer.mock(NeedsYouNotifications.NeedsYouNotifications)({ stalled: Stream.make(null) }),
         Layer.mock(Placement.Placement)({}),
         Layer.mock(ThreadMoves.ThreadMoves)({}),
         Layer.mock(WorldHomeFiles.WorldHomeFiles)({}),
