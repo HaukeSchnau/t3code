@@ -231,7 +231,20 @@ def changes(runtime, record):
 def keep_on_host(runtime, record, relative):
     """Copies the thread's version of one home file into the host's home, then drops it from the
     layer, so the thread reads the host's (now the same) file again."""
+    import fcntl
+
     relative = os.path.normpath(relative or ".")
+    try:
+        lock = (runtime.project_state(record) / "home-keep-lock").open("w")
+    except FileNotFoundError:
+        raise ValueError(f"The thread has no file of its own at ~/{relative} to keep") from None
+    # forget-state takes the same lock, so the layer stays until the file is on the host.
+    with lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        return keep_locked(runtime, record, relative)
+
+
+def keep_locked(runtime, record, relative):
     layer = upper(runtime, record)
     source = layer / relative
     if (relative == "." or Path(relative).is_absolute() or relative.split("/")[0] == ".."
@@ -249,11 +262,7 @@ def keep_on_host(runtime, record, relative):
     if not target.is_relative_to(host_home) or managed(str(target.relative_to(host_home)), record):
         raise ValueError(f"~/{relative} leads outside the thread's home or into its provider state on the host")
     target.parent.mkdir(parents=True, exist_ok=True)
-    import fcntl
-
-    with (runtime.project_state(record) / "home-keep-lock").open("w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        return copy_to_host(layer, source, relative, target)
+    return copy_to_host(layer, source, relative, target)
 
 
 def copy_to_host(layer, source, relative, target):
