@@ -1,7 +1,10 @@
 import { WORKSPACE_MISSING_ERROR_CODE, missingWorkspaceMessage } from "@t3tools/contracts";
 import { classifyCodexManagedError } from "../provider/CodexManagedErrors.ts";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
-import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
+import {
+  lostQuestionsAnsweredBy,
+  projectComposerContextForProvider,
+} from "@t3tools/shared/composerContextReferences";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import {
   CommandId,
@@ -91,6 +94,7 @@ import {
 import { pendingMoveNote } from "../capsules/moveNote.ts";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
+import { quoteMissedReplies } from "./ThreadAskDecider.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import {
   isRestartNoteContinuation,
@@ -1462,6 +1466,7 @@ export const layer: Layer.Layer<
         projectComposerContextForProvider({
           text: providerMessage.text,
           records: providerMessage.context?.records ?? [],
+          lostQuestions: lostQuestionsAnsweredBy(providerMessage.id, projection.thread.asks),
         }),
       );
       const slashCommand = isSlashCommandMessage(providerMessage);
@@ -1688,8 +1693,12 @@ export const layer: Layer.Layer<
               : (yield* projectionStore.getTurnStartHistory(input.threadId, [
                   ...missedRunIds,
                 ])).filter((item) => item.runId !== null && missedRunIds.has(item.runId));
-          const missedItems = missedHistory.filter(
-            (item) => !coveredItemIds.has(item.id) && historicalMessage(item) !== null,
+          const missedItems = quoteMissedReplies(
+            missedHistory.filter(
+              (item) => !coveredItemIds.has(item.id) && historicalMessage(item) !== null,
+            ),
+            projection.thread.asks,
+            providerMessage.id,
           );
           // The resume fallback summary already covers every earlier run in order. A
           // retry copy after it would rank older missed requests as the newest history.

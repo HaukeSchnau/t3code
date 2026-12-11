@@ -203,8 +203,10 @@ function TriageCard(props: {
     thread,
     rows: detail?.visibleTurnItems ?? [],
     requests: detail === null ? null : derivePendingThreadRequests(detail),
+    asks: detail?.thread.asks,
   });
-  const { need, ask, latest, page, question, waitingOn, replyMode, answersHere } = card;
+  const { need, ask, lostQuestion, latest, page, question, waitingOn, replyMode, answersHere } =
+    card;
   const pageView = triagePageView(storedPageView, page?.renderId ?? null);
   if (pageView !== storedPageView) setPageView(pageView);
   // A page further back than the loaded timeline comes from the thread's page index.
@@ -342,6 +344,9 @@ function TriageCard(props: {
             {need.text !== null ? (
               <View className="gap-1 rounded-2xl border border-border bg-card px-4 py-3">
                 <Text className="text-base font-t3-medium text-foreground">{need.text}</Text>
+                {lostQuestion === null ? null : (
+                  <Text className="text-sm text-foreground">{lostQuestion}</Text>
+                )}
                 {ask?.why === undefined ? null : (
                   <Text className="text-sm text-foreground-secondary">{ask.why}</Text>
                 )}

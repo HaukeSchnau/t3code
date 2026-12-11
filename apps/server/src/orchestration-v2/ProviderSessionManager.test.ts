@@ -14,12 +14,13 @@ import {
   type OrchestrationV2ProviderSession,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2RestartCancelledBackgroundWork,
+  type OrchestrationV2RuntimeRequest,
   type OrchestrationV2TurnItem,
   type Project,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
-  type ProviderSessionId,
+  ProviderSessionId,
   ThreadId,
   ServerSettingsError,
   type ThreadToolOverrides,
@@ -3982,6 +3983,7 @@ it.effect("ProviderSessionManagerV2 marks pending runtime requests non-live on r
 
       assert.equal(request?.status, "expired");
       assert.equal(request?.responseCapability.type, "not_resumable");
+      assert.equal(request?.closedByFailure, true);
       assert.equal(requestNode?.status, "failed");
       assert.equal(requestTurnItem?.status, "failed");
     });
@@ -4100,6 +4102,127 @@ it.effect(
     }),
 );
 
+/** The fixture's request as a question-tool question. */
+const asQuestion = (
+  events: ReadonlyArray<OrchestrationV2DomainEvent>,
+): ReadonlyArray<OrchestrationV2DomainEvent> =>
+  events.map((event): OrchestrationV2DomainEvent => {
+    switch (event.type) {
+      case "node.updated":
+        return { ...event, payload: { ...event.payload, kind: "user_input_request" } };
+      case "runtime-request.updated":
+        return { ...event, payload: { ...event.payload, kind: "user_input" } };
+      case "turn-item.updated":
+        return {
+          ...event,
+          payload: {
+            ...event.payload,
+            type: "user_input_request",
+            requestId: event.payload.type === "approval_request" ? event.payload.requestId : "",
+            questions: [{ id: "color", header: "Color", question: "Which color?", options: [] }],
+          } as OrchestrationV2TurnItem,
+        };
+      default:
+        return event;
+    }
+  });
+
+it.effect.each([
+  {
+    name: "an answer",
+    change: { status: "resolved", answers: { color: "Blue" } },
+    status: "resolved",
+  },
+  {
+    name: "a new session's callback",
+    change: {
+      responseCapability: {
+        type: "live",
+        providerSessionId: ProviderSessionId.make("provider-session-replacement"),
+      },
+    },
+    status: "pending",
+  },
+] as const)(
+  "ProviderSessionManagerV2 keeps $name that lands while a failed release writes",
+  ({ change, status }) =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const flaky: FlakyReleaseWrites = {
+        failing: yield* Ref.make<"none" | "session" | "session-and-requests">("none"),
+        failures: yield* Queue.unbounded<void>(),
+        pauseRequestWrites: {
+          paused: yield* Deferred.make<void>(),
+          resume: yield* Deferred.make<void>(),
+        },
+      };
+      const pause = flaky.pauseRequestWrites!;
+      const effect = Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-provider-session-manager-release-answer");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        const pending = yield* makePendingRuntimeRequestEvents({
+          idAllocator,
+          threadId,
+          providerSessionId,
+          providerThread: makeProviderThread({ idAllocator, threadId, providerSessionId, now }),
+          now,
+        });
+        const question = asQuestion(pending.events);
+        // Applied directly: this sink pauses every write with a request in it.
+        for (const event of question) yield* projectionStore.apply(event);
+        yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+        const released = yield* manager
+          .release({ providerSessionId, reason: "runtime_error", detail: "process exited" })
+          .pipe(Effect.forkScoped({ startImmediately: true }));
+        yield* Deferred.await(pause.paused);
+        // It commits after the release read the question as pending on its session.
+        const asked = question.find((event) => event.type === "runtime-request.updated")!;
+        yield* projectionStore.apply({
+          ...asked,
+          id: yield* idAllocator.allocate.event({ threadId, providerSessionId }),
+          payload: {
+            ...(asked.payload as OrchestrationV2RuntimeRequest),
+            ...(change.status === "resolved" ? { resolvedAt: now } : {}),
+            ...change,
+          },
+        } as OrchestrationV2DomainEvent);
+        yield* Deferred.succeed(pause.resume, undefined);
+        yield* Fiber.join(released);
+
+        const projection = yield* projectionStore.getThreadProjection(threadId);
+        const request = projection.runtimeRequests.find(
+          (candidate) => candidate.id === pending.requestId,
+        );
+        assert.equal(request?.status, status);
+        assert.isUndefined(request?.closedByFailure);
+        assert.equal(
+          projection.nodes.find((node) => node.id === pending.nodeId)?.status,
+          "waiting",
+        );
+        assert.equal(
+          projection.turnItems.find(
+            (item) => item.type === "user_input_request" && item.requestId === pending.requestId,
+          )?.status,
+          "waiting",
+        );
+      });
+
+      yield* effect.pipe(
+        Effect.provide(layerTest({ state, idleTimeoutMs: 60_000, flakyReleaseWrites: flaky })),
+      );
+    }),
+);
 it.effect.each(["manual_shutdown", "server_shutdown"] as const)(
   "ProviderSessionManagerV2 preserves questions only for server shutdown (%s)",
   (reason) =>
@@ -4177,6 +4300,7 @@ it.effect.each(["manual_shutdown", "server_shutdown"] as const)(
 
         const preserved = reason === "server_shutdown";
         assert.equal(request?.status, preserved ? "pending" : "cancelled");
+        assert.isUndefined(request?.closedByFailure);
         assert.equal(request?.responseCapability.type, preserved ? "live" : "not_resumable");
         assert.equal(requestNode?.status, preserved ? "waiting" : "cancelled");
         assert.equal(requestTurnItem?.status, preserved ? "waiting" : "cancelled");

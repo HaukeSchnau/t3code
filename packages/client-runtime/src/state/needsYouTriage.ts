@@ -23,7 +23,12 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "./runtime.ts";
-import { oldestOpenAsk, sortThreadsByNeed, threadNeedsYou } from "./threadInbox.ts";
+import {
+  lostQuestionDetail,
+  oldestOpenAsk,
+  sortThreadsByNeed,
+  threadNeedsYou,
+} from "./threadInbox.ts";
 import type { PendingThreadRequests } from "./threadRequests.ts";
 import { effectiveSnoozed, type ThreadSnoozeShell } from "./threadSettled.ts";
 
@@ -498,6 +503,8 @@ export function needsYouCard(input: {
   readonly rows: ReadonlyArray<CardRow>;
   /** The thread's pending requests, or null while its detail loads. */
   readonly requests: PendingThreadRequests | null;
+  /** The thread's asks from its detail, which hold what a lost question asked in full. */
+  readonly asks?: Parameters<typeof lostQuestionDetail>[1];
 }) {
   const need = threadNeedsYou(input.thread);
   const ask = oldestOpenAsk(input.thread);
@@ -522,6 +529,8 @@ export function needsYouCard(input: {
     need,
     /** The ask the card answers: a reply from it carries the ask's id. */
     ask: need?.ask ?? null,
+    /** A lost question's questions and choices beyond the ask's line. */
+    lostQuestion: lostQuestionDetail(need?.ask, input.asks),
     latest: latestAssistantMessage(input.rows),
     page:
       need?.kind === "page" && ask?.source.type === "page"

@@ -12,6 +12,7 @@ import {
   RuntimeRequestId,
   NodeId,
   type ProjectId,
+  type ProviderSessionId,
   ThreadId,
 } from "@t3tools/contracts";
 import * as ProviderCommitBatch from "./ProviderCommitBatch.ts";
@@ -126,6 +127,8 @@ export interface EventSinkV2Shape {
     /** Return no events unless this holds at commit time. */
     readonly onlyIf?: Effect.Effect<boolean>;
     readonly guardPendingUserInputCancellations?: boolean;
+    /** With the guard: a question it ends must still wait on this released session's callback. */
+    readonly releasedProviderSessionId?: ProviderSessionId;
     readonly commandId?: CommandId;
     readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
     readonly moveTurnItemToEnd?: OrchestrationV2TurnItem["id"];
@@ -380,18 +383,22 @@ const layerBase: Layer.Layer<
           );
       });
 
-    // A user can answer after terminal normalization reads the pending request.
-    // Recheck inside the write transaction so stale cleanup cannot erase answers.
+    // A user can answer after terminal normalization or a session release reads the pending
+    // request. Recheck inside the write transaction so stale cleanup cannot erase answers.
     const guardUserInputCancellations =
       /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
-      Effect.fnUntraced(function* (events: ReadonlyArray<OrchestrationV2DomainEvent>) {
+      Effect.fnUntraced(function* (
+        events: ReadonlyArray<OrchestrationV2DomainEvent>,
+        releasedProviderSessionId: ProviderSessionId | undefined,
+      ) {
+        const ends = (status: string) => status === "cancelled" || status === "expired";
         const staleRequests = new Set<RuntimeRequestId>();
         const staleNodes = new Set<NodeId>();
         for (const event of events) {
           if (
             event.type !== "runtime-request.updated" ||
             event.payload.kind !== "user_input" ||
-            event.payload.status !== "cancelled"
+            !ends(event.payload.status)
           )
             continue;
           const current = yield* projectionStore.getRuntimeRequest(
@@ -402,22 +409,27 @@ const layerBase: Layer.Layer<
             current?.status !== "pending" ||
             current.kind !== "user_input" ||
             current.providerTurnId !== event.payload.providerTurnId ||
-            current.responseCapability.type === "message"
+            current.responseCapability.type === "message" ||
+            (releasedProviderSessionId !== undefined &&
+              (current.responseCapability.type !== "live" ||
+                current.responseCapability.providerSessionId !== releasedProviderSessionId))
           ) {
             staleRequests.add(event.payload.id);
             staleNodes.add(event.payload.nodeId);
           }
         }
+        // A release ends a question's node and card as failed when its session failed.
+        const closes = (status: string) => status === "cancelled" || status === "failed";
         return events.filter((event) => {
           switch (event.type) {
             case "runtime-request.updated":
-              return event.payload.status !== "cancelled" || !staleRequests.has(event.payload.id);
+              return !ends(event.payload.status) || !staleRequests.has(event.payload.id);
             case "node.updated":
-              return event.payload.status !== "cancelled" || !staleNodes.has(event.payload.id);
+              return !closes(event.payload.status) || !staleNodes.has(event.payload.id);
             case "turn-item.updated":
               return (
                 event.payload.type !== "user_input_request" ||
-                event.payload.status !== "cancelled" ||
+                !closes(event.payload.status) ||
                 !staleRequests.has(event.payload.requestId)
               );
             default:
@@ -517,7 +529,10 @@ const layerBase: Layer.Layer<
 
     const writeEffect = Effect.fn("orchestrationV2.EventSink.write")(function* (
       input: Parameters<EventSinkV2Shape["writeWithEffects"]>[0] &
-        Pick<Parameters<EventSinkV2Shape["write"]>[0], "moveTurnItemToEnd">,
+        Pick<
+          Parameters<EventSinkV2Shape["write"]>[0],
+          "moveTurnItemToEnd" | "releasedProviderSessionId"
+        >,
     ) {
       yield* Effect.annotateCurrentSpan({
         "orchestration_v2.command_id": input.commandId ?? null,
@@ -554,7 +569,7 @@ const layerBase: Layer.Layer<
             : input.events;
           const normalized = yield* normalizeEvents(
             input.guardPendingUserInputCancellations === true
-              ? yield* guardUserInputCancellations(events)
+              ? yield* guardUserInputCancellations(events, input.releasedProviderSessionId)
               : events,
             input.moveTurnItemToEnd,
           );
@@ -633,7 +648,7 @@ const layerBase: Layer.Layer<
 
             const normalized = yield* normalizeEvents(
               input.guardPendingUserInputCancellations === true
-                ? yield* guardUserInputCancellations(input.events)
+                ? yield* guardUserInputCancellations(input.events, undefined)
                 : input.events,
             );
             const storedEvents = yield* eventStore.append({
@@ -699,7 +714,7 @@ const layerBase: Layer.Layer<
 
           const normalized = yield* normalizeEvents(
             input.guardPendingUserInputCancellations === true
-              ? yield* guardUserInputCancellations(input.events)
+              ? yield* guardUserInputCancellations(input.events, undefined)
               : input.events,
           );
           const storedEvents = yield* eventStore.append({

@@ -1,8 +1,11 @@
 import {
   type AskReplyContextRecord,
+  type MessageId,
   type OrchestrationMessageContext,
   THREAD_ASK_TEXT_MAX_LENGTH,
+  type ThreadAsk,
   type ThreadAskId,
+  type ThreadAskLostQuestion,
   COMPOSER_CONTEXT_LABEL_MAX_CHARS,
   ComposerContextId,
   type ComposerContextKind,
@@ -379,18 +382,25 @@ export function askReplyMessage(
   ask: { readonly id: ThreadAskId; readonly text: string },
   text: string,
 ): { readonly text: string; readonly context: OrchestrationMessageContext } {
-  const record: AskReplyContextRecord = {
+  const record = askReplyRecord(ask, "Answer to");
+  return {
+    text: `${formatComposerContextReference(record)} ${text}`,
+    context: { version: 1, records: [record] },
+  };
+}
+
+function askReplyRecord(
+  ask: { readonly id: ThreadAskId; readonly text: string },
+  labelPrefix: "Answer to" | "Open question",
+): AskReplyContextRecord {
+  return {
     version: 1,
     kind: "ask",
     contextId: toKindScopedComposerContextId("ask", ask.id),
     // The label states the decision, so a server that drops the record still tells the agent.
-    label: `Answer to: ${ask.text}`.slice(0, COMPOSER_CONTEXT_LABEL_MAX_CHARS),
+    label: `${labelPrefix}: ${ask.text}`.slice(0, COMPOSER_CONTEXT_LABEL_MAX_CHARS),
     askId: ask.id,
     text: ask.text.slice(0, THREAD_ASK_TEXT_MAX_LENGTH),
-  };
-  return {
-    text: `${formatComposerContextReference(record)} ${text}`,
-    context: { version: 1, records: [record] },
   };
 }
 
@@ -431,6 +441,102 @@ export function withOnlyAskReply<
   return { ...message, ...(ask === null ? unbound : withAskReply(unbound, ask)) };
 }
 
+/** A question the agent asked with its question tool and lost with its run. */
+export type LostQuestionAsk = Pick<ThreadAsk, "id" | "text"> & {
+  readonly lostQuestion: Pick<ThreadAskLostQuestion, "question">;
+};
+
+/**
+ * The lost questions a message answers (`answeredBy`). The agent gets each one with that message,
+ * so the quote follows the ask when a cancelled or edited reply hands it to another.
+ */
+export function lostQuestionsAnsweredBy(
+  messageId: MessageId,
+  asks: ReadonlyArray<ThreadAsk> | null | undefined,
+): ReadonlyArray<LostQuestionAsk> {
+  return (asks ?? []).flatMap((ask) =>
+    ask.lostQuestion === undefined || ask.answeredBy !== messageId
+      ? []
+      : [{ id: ask.id, text: ask.text, lostQuestion: ask.lostQuestion }],
+  );
+}
+
+export interface LostQuestionQuote {
+  readonly question: string;
+  /** Sent from the ask, so it is the answer. Otherwise the user wrote it elsewhere. */
+  readonly fromAsk: boolean;
+}
+
+const NO_QUOTES: ReadonlyMap<ComposerContextId, LostQuestionQuote> = new Map();
+
+/**
+ * A message with a reference to each lost question it answers, as the agent gets it and the thread
+ * shows it. A reply sent from the ask keeps its own; any other gets one in front.
+ */
+export function withLostQuestionReferences(
+  message: { readonly text: string; readonly records: ReadonlyArray<ComposerContextRecord> },
+  answered: ReadonlyArray<LostQuestionAsk>,
+): {
+  readonly text: string;
+  readonly records: ReadonlyArray<ComposerContextRecord>;
+  readonly quotes: ReadonlyMap<ComposerContextId, LostQuestionQuote>;
+} {
+  if (answered.length === 0)
+    return { text: message.text, records: message.records, quotes: NO_QUOTES };
+  const referenced = new Set(
+    collectComposerContextReferences(message.text).map((reference) => reference.contextId),
+  );
+  let { records } = message;
+  const quotes = new Map<ComposerContextId, LostQuestionQuote>();
+  const inFront: Array<string> = [];
+  const stale = new Set<ComposerContextId>();
+  for (const ask of answered) {
+    const record = askReplyRecord(ask, "Open question");
+    // Its answer only by the record that binds it: the ask's line, stamped open when it arrived.
+    // A stale stamp, such as an edit opened before a cancel handed the ask over, reads as written
+    // elsewhere.
+    const fromAsk =
+      referenced.has(record.contextId) &&
+      records.some(
+        (candidate) =>
+          candidate.contextId === record.contextId &&
+          !("payload" in candidate) &&
+          candidate.kind === "ask" &&
+          candidate.text === ask.text &&
+          askReplyStanding(candidate) === "answer",
+      );
+    quotes.set(record.contextId, { question: ask.lostQuestion.question, fromAsk });
+    if (fromAsk) continue;
+    if (referenced.has(record.contextId)) stale.add(record.contextId);
+    inFront.push(formatComposerContextReference(record));
+    records = [...records.filter((candidate) => candidate.contextId !== record.contextId), record];
+  }
+  // The reply's own "Answer to" reference gives way to the one in front.
+  const body =
+    stale.size === 0
+      ? message.text
+      : replaceComposerContextReferences(message.text, (occurrence) =>
+          stale.has(occurrence.contextId) ? "" : occurrence.source,
+        ).trimStart();
+  // A paragraph of their own, so Markdown that opens the reply (a code fence) still reads as such.
+  const text = inFront.length === 0 ? body : `${inFront.join(" ")}\n\n${body}`;
+  return { text, records, quotes };
+}
+
+/**
+ * How a message stands to the ask its record names, as `askReplyProviderText` tells the agent: sent
+ * as that ask's answer, written elsewhere while the agent's lost question was open, or sent from an
+ * ask that had ended, by a newer ask or otherwise.
+ */
+export function askReplyStanding(
+  record: Pick<AskReplyContextRecord, "status">,
+  quote?: LostQuestionQuote,
+): "answer" | "open_question" | "replaced" | "ended" {
+  if (quote?.fromAsk === false) return "open_question";
+  if (record.status === undefined || record.status === "open") return "answer";
+  return record.status === "replaced" ? "replaced" : "ended";
+}
+
 const ASK_ENDED_AS = {
   answered: "already answered",
   dismissed: "dismissed with No reply needed",
@@ -440,10 +546,29 @@ const ASK_ENDED_AS = {
 } as const;
 
 // The "Yes, approve" that answered a stale ask got applied to another pending step; this says so.
-function askReplyProviderText(record: AskReplyContextRecord): string {
+function askReplyProviderText(record: AskReplyContextRecord, quote?: LostQuestionQuote): string {
   const ask = JSON.stringify(record.text);
+  // The user wrote elsewhere, so the message may be about something else.
+  if (quote?.fromAsk === false) {
+    return [
+      `Your question ${ask} (${record.askId}) was still open when the user wrote this; it may answer it.`,
+      "You asked it with your question tool before your run ended, and the tool call never got its answer. The question in full:",
+      quote.question,
+    ].join("\n");
+  }
   if (record.status === undefined || record.status === "open") {
-    return `The user sent this from your open ask ${ask} (${record.askId}), as its answer.`;
+    // A run that died took the question-tool call with it, so the resumed agent may not have it.
+    const lost =
+      quote === undefined
+        ? []
+        : [
+            "That ask is the question you asked with your question tool before your run ended. The tool call never got its answer; this message is the answer. You asked:",
+            quote.question,
+          ];
+    return [
+      `The user sent this from your open ask ${ask} (${record.askId}), as its answer.`,
+      ...lost,
+    ].join("\n");
   }
   return [
     `The user sent this from your earlier ask ${ask} (${record.askId}), as its answer. When it arrived, that ask was ${ASK_ENDED_AS[record.status]}.`,
@@ -451,7 +576,10 @@ function askReplyProviderText(record: AskReplyContextRecord): string {
   ].join("\n");
 }
 
-function formatComposerContextProviderPayload(record: KnownComposerContextRecord): string {
+function formatComposerContextProviderPayload(
+  record: KnownComposerContextRecord,
+  quote: LostQuestionQuote | undefined,
+): string {
   switch (record.kind) {
     case "image":
     case "file":
@@ -516,7 +644,7 @@ function formatComposerContextProviderPayload(record: KnownComposerContextRecord
     case "html-render":
       return `The page "${record.title}" (html_render ${record.renderId}) wrote this message and sent it when the user clicked in it.`;
     case "ask":
-      return askReplyProviderText(record);
+      return askReplyProviderText(record, quote);
     case "response": {
       const { citation } = record;
       const lines = [
@@ -548,20 +676,24 @@ function formatEnvelopeEntry(
   kind: ComposerContextKind,
   contextId: ComposerContextId,
   record: ComposerContextRecord | undefined,
+  quote: LostQuestionQuote | undefined,
 ): string {
   const open = `<${CONTEXT_ENTRY_TAG} kind="${escapeAttribute(kind)}" id="${escapeAttribute(contextId)}"`;
   if (!record) return `${open} unavailable="true"/>`;
   const body =
     "payload" in record
       ? JSON.stringify(record.payload)
-      : formatComposerContextProviderPayload(record);
+      : formatComposerContextProviderPayload(record, quote);
   return `${open}>\n${escapeComposerContextPayloadText(body)}\n</${CONTEXT_ENTRY_TAG}>`;
 }
 
-export function projectComposerContextForProvider(input: {
+export function projectComposerContextForProvider(message: {
   text: string;
   records: ReadonlyArray<ComposerContextRecord>;
+  /** The lost questions the message answers (`lostQuestionsAnsweredBy`), quoted for the agent. */
+  lostQuestions?: ReadonlyArray<LostQuestionAsk>;
 }): string {
+  const input = withLostQuestionReferences(message, message.lostQuestions ?? []);
   const occurrences = collectComposerContextReferences(input.text);
   if (occurrences.length === 0) return expandAssistantCitationsForProvider(input.text);
   const recordsById = new Map<ComposerContextId, ComposerContextRecord | undefined>();
@@ -593,6 +725,7 @@ export function projectComposerContextForProvider(input: {
       record?.kind ?? occurrence.kind,
       occurrence.contextId,
       record,
+      input.quotes.get(occurrence.contextId),
     );
     entries.push(entry);
   }

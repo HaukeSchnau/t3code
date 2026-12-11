@@ -350,7 +350,10 @@ vi.mock("../features/threads/McpAppWebView", () => ({}));
 vi.mock("../features/layout/AdaptiveWorkspaceLayout", () => ({
   useWorkspacePaneState: () => ({ fileInspector: { supported: false } }),
 }));
-vi.mock("../features/threads/thread-workflow-opening", () => ({ useWorkflowOpening: () => null }));
+vi.mock("../features/threads/thread-workflow-opening", () => ({
+  useWorkflowOpening: () => null,
+  useThreadAsks: () => undefined,
+}));
 vi.mock("../features/threads/useFileChipShare", () => ({ useFileChipShare: () => vi.fn() }));
 vi.mock("../features/threads/ZoomableImagePressable", async () => {
   const { Pressable } = await import("react-native");

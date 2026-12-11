@@ -11729,6 +11729,7 @@
   "1b46d69098c69a88": ["Older ask: ", ["ask"]],
   "f0ae5ea381560bd9": ["Re: ", ["ask"]],
   "68fd884344aa3c8b": "Sent as the answer to this ask",
+  "39fff8ae6037b7bb": "This question was still open when you wrote this. The agent was told your message may answer it.",
   "750cd0e2b0fab13c": "A newer ask had replaced this one when your reply arrived. The agent was told it answers this older ask.",
   "09a45ceeb0de9736": "This ask had already ended when your reply arrived. The agent was told it answers this older ask.",
   "114274f13a0c0d40": "This context is no longer available.",

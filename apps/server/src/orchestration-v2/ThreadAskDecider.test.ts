@@ -8,11 +8,14 @@ import {
   ProjectId,
   ProviderInstanceId,
   RunId,
+  RuntimeRequestId,
   THREAD_ASK_SHOWN_LIMIT,
   ThreadAskId,
   ThreadId,
+  TurnItemId,
   type OrchestrationV2AppThread,
   type OrchestrationV2Run,
+  type OrchestrationV2TurnItem,
   type ThreadAsk,
 } from "@t3tools/contracts";
 import {
@@ -27,6 +30,7 @@ import {
   boundAskReplies,
   decideThreadAskCommand,
   dismissOpenAsks,
+  quoteMissedReplies,
   threadAfterCancelledReply,
   threadAfterUserReply,
   withAskReplyStatus,
@@ -89,13 +93,32 @@ const raise = (id: string, source: ThreadAsk["source"], text = `Ask ${id}`): Thr
   source,
   text,
 });
+const lostQuestion = { requestId: RuntimeRequestId.make("request-1"), question: "Deploy now?" };
+const raiseLost = (id: string, runId: string): ThreadAskCommand => ({
+  type: "thread.ask.raise",
+  commandId: CommandId.make(`raise:${id}`),
+  threadId,
+  askId: ThreadAskId.make(id),
+  source: turnEnd(runId),
+  text: `Ask ${id}`,
+  lostQuestion,
+});
 
 const decide = (
   current: OrchestrationV2AppThread,
   command: ThreadAskCommand,
   latestUserReplyAt: DateTime.Utc | null = null,
-  threadRuns: ReadonlyArray<ReturnType<typeof run>> = runs,
-) => decideThreadAskCommand({ thread: current, command, now, runs: threadRuns, latestUserReplyAt });
+  threadRuns: Parameters<typeof decideThreadAskCommand>[0]["runs"] = runs,
+) =>
+  decideThreadAskCommand({
+    thread: current,
+    command,
+    now,
+    runs: threadRuns,
+    latestUserReplyAt,
+    queuedReplyId: null,
+    waitingReplyIds: new Set(),
+  });
 
 const statuses = (decided: OrchestrationV2AppThread) =>
   (decided.asks ?? []).map((ask) => `${ask.id}:${ask.status}`);
@@ -141,6 +164,25 @@ describe("decideThreadAskCommand", () => {
     expect(decide(current, raise("again", turnEnd("run-2")))).toBe(current);
   });
 
+  it("raises a lost question's ask once its run ended, unless the user wrote after", () => {
+    const failed = [{ ...run("run-2", 2, 20), status: "failed" as const }];
+    const current = thread();
+    expect(decide(current, raiseLost("a", "run-2"), null, [])).toBe(current);
+    expect(decide(current, raiseLost("a", "run-2"), at(21), failed)).toBe(current);
+    const raised = decide(current, raiseLost("a", "run-2"), at(15), failed);
+    expect(statuses(raised)).toEqual(["a:open"]);
+    expect(raised.asks?.[0]?.lostQuestion).toEqual(lostQuestion);
+    expect(decide(raised, raiseLost("a", "run-2"), null, failed)).toBe(raised);
+  });
+
+  it("keeps a lost question beside the detector's asks: neither replaces the other", () => {
+    const lost = decide(thread(), raiseLost("lost", "run-1"));
+    const detected = decide(lost, raise("t", turnEnd("run-2")));
+    expect(statuses(detected)).toEqual(["lost:open", "t:open"]);
+    const later = decide(detected, raise("t2", turnEnd("run-3")));
+    expect(statuses(later)).toEqual(["lost:open", "t:replaced", "t2:open"]);
+  });
+
   it("keeps one ask per page, whose line a later version changes", () => {
     const byRun = (runId: string) => ({ ...page("render-1"), runId: RunId.make(runId) });
     const first = decideThreadAskCommand({
@@ -149,6 +191,8 @@ describe("decideThreadAskCommand", () => {
       now: at(12),
       runs,
       latestUserReplyAt: null,
+      queuedReplyId: null,
+      waitingReplyIds: new Set(),
     });
     // The same decision from another run moves the ask to that run and keeps it waiting.
     const second = decide(first, raise("p2", byRun("run-3"), "Pick a layout"));
@@ -232,6 +276,49 @@ describe("decideThreadAskCommand", () => {
     expect(decided.asks?.at(0)?.id).toBe("old-6");
     expect(decided.asks?.at(-1)?.id).toBe("new");
   });
+
+  it("keeps a lost question until the reply that answers it runs, outside the resolved ones", () => {
+    const lost: ThreadAsk = {
+      ...open("lost", turnEnd("run-1"), 0),
+      lostQuestion,
+      status: "answered",
+      answeredBy: MessageId.make("reply"),
+    };
+    const resolved = Array.from({ length: 20 }, (_, index) => ({
+      ...open(`old-${index}`, page(`render-${index}`), 1),
+      status: "dismissed" as const,
+    }));
+    const raiseAfter = (waiting: ReadonlyArray<string>) =>
+      decideThreadAskCommand({
+        thread: thread({ asks: [lost, ...resolved] }),
+        command: raise("new", page("render-new")),
+        now,
+        runs,
+        latestUserReplyAt: null,
+        queuedReplyId: null,
+        waitingReplyIds: new Set(waiting.map((id) => MessageId.make(id))),
+      }).asks?.map((ask) => ask.id);
+    // Like an open ask, it is always kept and leaves fewer places to the resolved ones.
+    expect(raiseAfter(["reply"])?.slice(0, 2)).toEqual(["lost", "old-2"]);
+    expect(raiseAfter(["other"])?.slice(0, 1)).toEqual(["old-1"]);
+  });
+
+  it("leaves the asks as they are when a reply answers, so none it answered is pruned", () => {
+    const resolved = Array.from({ length: 20 }, (_, index) => ({
+      ...open(`old-${index}`, page(`render-${index}`), 1),
+      status: "dismissed" as const,
+    }));
+    const lost: ThreadAsk = { ...open("lost", turnEnd("run-1"), 0), lostQuestion };
+    const answered = threadAfterUserReply(
+      thread({ asks: [lost, ...resolved] }),
+      MessageId.make("reply"),
+      now,
+    );
+    expect(answered.asks?.map((ask) => [ask.id, ask.status]).slice(0, 1)).toEqual([
+      ["lost", "answered"],
+    ]);
+    expect(answered.asks).toHaveLength(21);
+  });
 });
 
 describe("user replies", () => {
@@ -306,6 +393,55 @@ describe("user replies", () => {
       );
     },
   );
+
+  it("passes a lost question only to a reply the agent has yet to get, else opens it again", () => {
+    const lost: ThreadAsk = { ...open("lost", turnEnd("run-1"), 11), lostQuestion };
+    const decided: ThreadAsk = open("decided", page("render-1"), 12);
+    const answered = threadAfterUserReply(thread({ asks: [lost, decided] }), replyId, now);
+    const handedTo = (reply2: "queued" | "starting" | "running") =>
+      threadAfterCancelledReply(answered, replyId, now, {
+        messages: [reply(replyId, 13, "q1"), reply("reply-2", 14, "q2")],
+        runs: [
+          queuedRun("q1", "queued"),
+          reply2 === "queued"
+            ? queuedRun("q2", "queued")
+            : {
+                id: RunId.make("q2"),
+                status: reply2,
+                startedAt: reply2 === "running" ? at(14) : null,
+              },
+        ],
+      }).asks?.map((ask) => [ask.status, ask.answeredBy]);
+    expect(handedTo("queued")).toEqual([
+      ["answered", "reply-2"],
+      ["answered", "reply-2"],
+    ]);
+    // The agent got reply-2 already, or its turn has built its input, so it would never get the
+    // question with it.
+    for (const started of ["starting", "running"] as const) {
+      expect(handedTo(started)).toEqual([
+        ["open", undefined],
+        ["answered", "reply-2"],
+      ]);
+    }
+  });
+
+  it("passes a cancelled reply's asks over a maintenance command sent after it", () => {
+    const answered = threadAfterUserReply(
+      thread({ asks: [open("t", turnEnd("run-1"), 11)] }),
+      replyId,
+      now,
+    );
+    const passed = threadAfterCancelledReply(answered, replyId, now, {
+      messages: [
+        reply(replyId, 13, "q1"),
+        { ...reply("compact", 14, "q2"), text: "/compact" },
+        reply("reply-2", 15, "q3"),
+      ],
+      runs: [queuedRun("q1", "queued"), queuedRun("q2", "queued"), queuedRun("q3", "queued")],
+    });
+    expect(passed.asks?.[0]?.answeredBy).toBe("reply-2");
+  });
 
   it("changes nothing without open asks", () => {
     const current = thread({ asks: [{ ...open("t", turnEnd("run-1"), 11), status: "dismissed" }] });
@@ -614,5 +750,49 @@ describe("page versions", () => {
     expect(send(elsewhere, fromPage("charts")).bonds).toEqual([]);
     // An app before versions names none: its send stays unbound, as before this change.
     expect(send(earlier, fromPage()).bonds).toBeUndefined();
+  });
+});
+
+describe("quoteMissedReplies", () => {
+  const userMessage = (id: string): OrchestrationV2TurnItem => ({
+    id: TurnItemId.make(`item:${id}`),
+    threadId,
+    runId: RunId.make(`run:${id}`),
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: 1,
+    status: "completed",
+    title: null,
+    startedAt: at(12),
+    completedAt: at(12),
+    updatedAt: at(12),
+    createdBy: "user",
+    creationSource: "web",
+    type: "user_message",
+    messageId: MessageId.make(id),
+    inputIntent: "queued_turn",
+    text: "Tonight, please",
+    attachments: [],
+  });
+  const asks: ReadonlyArray<ThreadAsk> = [
+    {
+      ...open("lost", turnEnd("run-1"), 11),
+      lostQuestion,
+      status: "answered",
+      answeredBy: MessageId.make("reply"),
+    },
+  ];
+  const textOf = (item: OrchestrationV2TurnItem | undefined) =>
+    item?.type === "user_message" ? item.text : undefined;
+
+  it("quotes a lost question with the missed reply that answers it, unless the turn sends it again", () => {
+    const missed = [userMessage("reply"), userMessage("other")];
+    const [reply, other] = quoteMissedReplies(missed, asks, MessageId.make("later"));
+    expect(textOf(reply)).toContain(`The question in full:\n${lostQuestion.question}\n`);
+    expect(textOf(other)).toBe("Tonight, please");
+    expect(quoteMissedReplies(missed, asks, MessageId.make("reply"))).toEqual(missed);
   });
 });

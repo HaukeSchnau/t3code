@@ -10770,6 +10770,7 @@
   "f9c26ab7f31b864b": "Thread",
   "9387a8d2fa579d7d": "Machine",
   "68fd884344aa3c8b": "Sent as the answer to this ask",
+  "39fff8ae6037b7bb": "This question was still open when you wrote this. The agent was told your message may answer it.",
   "750cd0e2b0fab13c": "A newer ask had replaced this one when your reply arrived. The agent was told it answers this older ask.",
   "09a45ceeb0de9736": "This ask had already ended when your reply arrived. The agent was told it answers this older ask.",
   "4430660a0919afca": "Skill",

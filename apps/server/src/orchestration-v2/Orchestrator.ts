@@ -189,6 +189,7 @@ import {
   boundAskReplies,
   decideThreadAskCommand,
   dismissOpenAsks,
+  isAskAnswer,
   threadAfterCancelledReply,
   threadAfterUserReply,
   restampedAskReply,
@@ -197,7 +198,6 @@ import {
   type ThreadAskCommand,
 } from "./ThreadAskDecider.ts";
 import { readRunEnd, threadAfterRunEnded } from "./threadReturn.ts";
-import { isUserReply } from "./userTurn.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import { withCommandMetrics } from "../observability/Metrics.ts";
 import type { OrchestrationEffectRequestV2, PendingOrchestrationEffectV2 } from "./EffectOutbox.ts";
@@ -3991,7 +3991,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     for (const { run, message, steer, afterRunOrdinal } of placed) {
       yield* dispatchWithReceiptEffect({
         type: "message.dispatch",
-        commandId: CommandId.make(`command:unread-steer:${run.id}:${message.id}`),
+        commandId: EffectOutbox.steerFollowUpCommandId(run.id, message.id),
         threadId,
         messageId: message.id,
         steerFollowUpOfRunId: run.id,
@@ -4854,7 +4854,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : undefined;
     const facts =
       turnEndRunId === undefined
-        ? { runs: [], latestUserReplyAt: null }
+        ? { runs: [], latestUserReplyAt: null, queuedReplyId: null }
         : yield* Effect.gen(function* () {
             const { runs } = yield* projectionStore.getThreadRecords(command.threadId, ["runs"], {
               runIds: [
@@ -4865,15 +4865,45 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ],
             });
             const ended = runs.find((run) => run.id === turnEndRunId)?.completedAt ?? null;
+            if (ended === null) return { runs, latestUserReplyAt: null, queuedReplyId: null };
             // Only a reply after the run ended stops its ask, so the read ends there too.
-            const reply =
-              ended === null
-                ? undefined
-                : yield* projectionStore.getLatestUserReply(command.threadId, ended);
-            return { runs, latestUserReplyAt: reply?.createdAt ?? null };
+            const lost = command.type === "thread.ask.raise" && command.lostQuestion !== undefined;
+            const reply = yield* projectionStore.getLatestUserReply(
+              command.threadId,
+              ended,
+              lost ? { queued: "skip" } : undefined,
+            );
+            const queued =
+              lost && reply === undefined
+                ? yield* projectionStore.getLatestUserReply(command.threadId, ended)
+                : undefined;
+            return {
+              runs,
+              latestUserReplyAt: reply?.createdAt ?? null,
+              queuedReplyId: queued?.id ?? null,
+            };
           }).pipe(mapProjectionError);
+    // Only a lost question's ask waits on its reply (`trimAsks`), so other threads skip the read.
+    const waitingReplyIds =
+      (current.asks ?? []).some((ask) => ask.lostQuestion !== undefined) ||
+      (command.type === "thread.ask.raise" && command.lostQuestion !== undefined)
+        ? yield* projectionStore
+            .getThreadRecords(command.threadId, ["runs"], {
+              runStatuses: ["queued", "preparing", "starting"],
+            })
+            .pipe(
+              Effect.map(({ runs }) => new Set(runs.map((run) => run.userMessageId))),
+              mapProjectionError,
+            )
+        : new Set<MessageId>();
     const now = yield* DateTime.now;
-    const thread = decideThreadAskCommand({ thread: current, command, now, ...facts });
+    const thread = decideThreadAskCommand({
+      thread: current,
+      command,
+      now,
+      ...facts,
+      waitingReplyIds,
+    });
     if (thread === current) return;
     yield* emit(
       events,
@@ -8384,7 +8414,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // retry) answers nothing, even a Resume that sends text.
     if (
       command.manualContinuationOfRunId === undefined &&
-      isUserReply({ ...command, role: "user" })
+      isAskAnswer({ ...command, role: "user" })
     ) {
       const now = yield* DateTime.now;
       const answered = threadAfterUserReply(
@@ -13854,47 +13884,68 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           turnItemTypes: ["user_message"],
         })
       : projection;
-    const reopened = threadAfterCancelledReply(thread, queuedRun.userMessageId, now, transcript);
-    if (reopened !== thread) {
+    yield* handOverAsks({
+      command,
+      events,
+      thread,
+      messageId: queuedRun.userMessageId,
+      now,
+      transcript,
+    });
+  });
+
+  /** Passes on the asks a reply answered that the agent will not get as an answer. */
+  const handOverAsks = Effect.fn("Orchestrator.handOverAsks")(function* (input: {
+    readonly command: OrchestrationV2ServerCommand;
+    readonly events: Ref.Ref<Array<OrchestrationV2DomainEvent>>;
+    readonly thread: OrchestrationV2AppThread;
+    readonly messageId: MessageId;
+    readonly now: DateTime.Utc;
+    /** The thread's user messages, their runs and turn items. */
+    readonly transcript: Pick<OrchestrationV2ThreadProjection, "messages" | "runs" | "turnItems">;
+  }) {
+    const { command, thread, now, transcript } = input;
+    const reopened = threadAfterCancelledReply(thread, input.messageId, now, transcript);
+    if (reopened === thread) return;
+    const emitEvent = emit(input.events, command);
+    yield* emitEvent({
+      type: "thread.asks-updated",
+      threadId: thread.id,
+      providerInstanceId: reopened.providerInstanceId,
+      occurredAt: now,
+      payload: reopened,
+    });
+    // A reply bound to an ask the first one had answered was stamped `answered`; now that it
+    // answers the ask, it reads as the answer.
+    for (const ask of reopened.asks ?? []) {
+      const before = thread.asks?.find((candidate) => candidate.id === ask.id);
+      if (ask.answeredBy === undefined || ask.answeredBy === before?.answeredBy) continue;
+      const message = transcript.messages.find((candidate) => candidate.id === ask.answeredBy);
+      if (message === undefined) continue;
+      const context = restampedAskReply(message, reopened.asks);
+      if (context === null) continue;
       yield* emitEvent({
-        type: "thread.asks-updated",
-        threadId: command.threadId,
+        type: "message.updated",
+        threadId: thread.id,
+        ...(message.runId === null ? {} : { runId: message.runId }),
+        ...(message.nodeId === null ? {} : { nodeId: message.nodeId }),
         providerInstanceId: reopened.providerInstanceId,
         occurredAt: now,
-        payload: reopened,
+        payload: { ...message, context, updatedAt: now },
       });
-      // A reply bound to an ask the cancelled one had answered was stamped `answered`; now that it
-      // answers the ask, it reads as the answer.
-      for (const ask of reopened.asks ?? []) {
-        const before = thread.asks?.find((candidate) => candidate.id === ask.id);
-        if (ask.answeredBy === undefined || ask.answeredBy === before?.answeredBy) continue;
-        const message = transcript.messages.find((candidate) => candidate.id === ask.answeredBy);
-        if (message === undefined) continue;
-        const context = restampedAskReply(message, reopened.asks);
-        if (context === null) continue;
+      const item = transcript.turnItems.find(
+        (candidate) => candidate.type === "user_message" && candidate.messageId === message.id,
+      );
+      if (item?.type === "user_message") {
         yield* emitEvent({
-          type: "message.updated",
-          threadId: command.threadId,
-          ...(message.runId === null ? {} : { runId: message.runId }),
-          ...(message.nodeId === null ? {} : { nodeId: message.nodeId }),
+          type: "turn-item.updated",
+          threadId: thread.id,
+          ...(item.runId === null ? {} : { runId: item.runId }),
+          ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
           providerInstanceId: reopened.providerInstanceId,
           occurredAt: now,
-          payload: { ...message, context, updatedAt: now },
+          payload: { ...item, context, updatedAt: now },
         });
-        const item = transcript.turnItems.find(
-          (candidate) => candidate.type === "user_message" && candidate.messageId === message.id,
-        );
-        if (item?.type === "user_message") {
-          yield* emitEvent({
-            type: "turn-item.updated",
-            threadId: command.threadId,
-            ...(item.runId === null ? {} : { runId: item.runId }),
-            ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
-            providerInstanceId: reopened.providerInstanceId,
-            occurredAt: now,
-            payload: { ...item, context, updatedAt: now },
-          });
-        }
       }
     }
   });
@@ -14087,6 +14138,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ...(command.context ? { context: command.context } : {}),
           updatedAt: now,
         }),
+      });
+    }
+    // A command answers no ask, so what the reply answered passes on as when it is cancelled.
+    if (
+      isAskAnswer(queuedMessage) &&
+      !isAskAnswer({
+        ...queuedMessage,
+        text: command.text,
+        attachments: command.attachments ?? queuedMessage.attachments,
+      })
+    ) {
+      yield* handOverAsks({
+        command,
+        events,
+        thread: projection.thread,
+        messageId: queuedMessage.id,
+        now,
+        transcript: projection,
       });
     }
     // Thread deletion only cleans files the thread still references.

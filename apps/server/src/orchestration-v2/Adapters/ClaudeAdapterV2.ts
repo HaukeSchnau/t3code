@@ -951,6 +951,8 @@ export interface ClaudeAgentSdkQuerySession {
   >;
   readonly interrupt: Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
   readonly close: Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
+  /** The query has closed: its process exited or the session closed it. */
+  readonly isClosed: Effect.Effect<boolean>;
 }
 
 type ClaudeQueryStreamExit = Exit.Exit<void, ClaudeAgentSdkQueryRunnerError>;
@@ -1882,6 +1884,8 @@ export const layerQueryRunner: Layer.Layer<
       return { refresh: tracker.refresh, work, settle: tracker.settle, stop };
     };
 
+    let warnedIsClosedMissing = false;
+
     // The open span below is the tracing boundary for both attempts.
     const openQuery = Effect.fnUntraced(function* (input: ClaudeAgentSdkQueryOpenInput) {
       const protocolLogger = makeClaudeAgentSdkProtocolLogger({
@@ -2149,6 +2153,18 @@ export const layerQueryRunner: Layer.Layer<
         ),
       );
 
+      // SDK 0.3.321 aborts a callback's signal both when Claude withdraws the request and when
+      // the query closes; only its untyped Query.isClosed() tells them apart. Remove once the
+      // SDK types it or gives the abort a reason.
+      const isClosed: unknown = Reflect.get(queryRuntime, "isClosed");
+      if (typeof isClosed !== "function" && !warnedIsClosedMissing) {
+        warnedIsClosedMissing = true;
+        yield* Effect.logWarning("orchestration-v2.claude-query-is-closed-missing", {
+          detail:
+            "This Claude Agent SDK has no Query.isClosed(), so a question its process took down reads as withdrawn and raises no lost-question ask.",
+        });
+      }
+
       return {
         messages: Stream.fromAsyncIterable(
           claudeQueryMessages(queryRuntime),
@@ -2413,6 +2429,10 @@ export const layerQueryRunner: Layer.Layer<
               },
             }),
           ),
+        ),
+        isClosed: Effect.sync(
+          () =>
+            typeof isClosed === "function" && Reflect.apply(isClosed, queryRuntime, []) === true,
         ),
         // A job started since the last poll is recorded before the CLI is told to exit.
         close: Effect.suspend(() =>
@@ -14361,6 +14381,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           }
 
           if (toolName === "AskUserQuestion") {
+            const query = (yield* Ref.get(queryContext))?.query;
             const questions = claudeUserInputQuestions(nativeToolInput);
             const artifacts = yield* buildApprovalRequestArtifacts({
               context,
@@ -14414,7 +14435,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 }),
               ),
             );
-            if (!(yield* Deferred.isDone(answers))) yield* cancelWithdrawnRequest(artifacts);
+            // A query that closed took the question down with it, which is no withdrawal: the
+            // session's end closes the question, marked when the session failed.
+            if (
+              !(yield* Deferred.isDone(answers)) &&
+              !(query !== undefined && (yield* query.isClosed))
+            ) {
+              yield* cancelWithdrawnRequest(artifacts);
+            }
             return callbackOptions.signal.aborted
               ? ({
                   behavior: "deny",

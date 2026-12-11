@@ -502,6 +502,36 @@ it.effect("a turn-end ask lands past a cancelled queued reply, an agent's messag
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("a command the user sent after the run ended lets its turn-end ask land", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* setup;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    yield* send(orchestrator, "first");
+    const run = (yield* projections.getThreadProjection(threadId)).runs[0]!;
+    yield* TestClock.adjust("1 minute");
+    const completedAt = yield* DateTime.now;
+    yield* projections.apply({
+      id: EventId.make("event:first-completed"),
+      type: "run.updated",
+      threadId,
+      runId: run.id,
+      occurredAt: completedAt,
+      payload: { ...run, status: "completed", completedAt },
+    });
+    yield* TestClock.adjust("1 minute");
+    yield* send(orchestrator, "compact", { text: "/compact keep the host list" });
+    yield* orchestrator.dispatch({
+      type: "thread.ask.raise",
+      commandId: CommandId.make("raise:turn"),
+      threadId,
+      askId: ThreadAskId.make("turn"),
+      source: { type: "turn_end", runId: run.id },
+      text: "Delete them on those four hosts?",
+    });
+    assert.deepEqual(yield* openAskIds, ["turn"]);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("answering a question card the agent did not wait on answers open asks", () =>
   Effect.gen(function* () {
     const orchestrator = yield* setup;

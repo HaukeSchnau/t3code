@@ -99,6 +99,7 @@ import {
   type RunId,
   type ScheduledTaskId,
   type ScopedThreadRef,
+  type ThreadAsk,
 } from "@t3tools/contracts";
 import type { ToolCallVisibility } from "@t3tools/contracts/settings";
 import { findThreadSearchOccurrences } from "@t3tools/shared/threadSearch";
@@ -116,6 +117,9 @@ import {
   collectComposerContextReferences,
   replaceComposerContextReferences,
   formatComposerContextReference,
+  lostQuestionsAnsweredBy,
+  type LostQuestionQuote,
+  withLostQuestionReferences,
 } from "@t3tools/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
 import { ComposerContextSheet } from "../../components/ComposerContextSheet";
@@ -376,7 +380,11 @@ import {
   environmentThreadShells,
   threadEnvironment,
 } from "../../state/threads";
-import { ThreadWorkflowOpening, useWorkflowOpening } from "./thread-workflow-opening";
+import {
+  ThreadWorkflowOpening,
+  useThreadAsks,
+  useWorkflowOpening,
+} from "./thread-workflow-opening";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useV2ItemSupport } from "../../state/v2-item-support";
 import {
@@ -2241,6 +2249,8 @@ function renderFeedEntry(
     readonly contentWidth: number;
     readonly threadTitle: string;
     readonly workflowOpening: WorkflowOpening | null;
+    /** A reply shows the lost question it answers. */
+    readonly threadAsks: ReadonlyArray<ThreadAsk> | undefined;
     readonly htmlRenderViews: HtmlRenderViews;
     readonly onSelectHtmlRenderVersion: (entryId: string, index: number | undefined) => void;
     readonly onHtmlRenderContentHeight: (attachmentId: string, height: number) => void;
@@ -2524,7 +2534,16 @@ function renderFeedEntry(
     const { message } = entry;
     const isUser = message.role === "user";
     const presentation = resolveUserMessagePresentation(message);
-    const renderedText = presentation.text;
+    // The agent got each lost question this reply answers with it, so the reply names it too.
+    const answered = withLostQuestionReferences(
+      { text: presentation.text, records: message.context?.records ?? [] },
+      isUser ? lostQuestionsAnsweredBy(message.id, props.threadAsks) : [],
+    );
+    const renderedText = answered.text;
+    const renderedContext: OrchestrationMessageContext | undefined =
+      answered.quotes.size === 0
+        ? message.context
+        : { ...message.context, version: 1, records: answered.records };
     const styles = isUser ? markdownStyles.user : markdownStyles.assistant;
     const attachments = message.attachments ?? [];
     const hasReviewCommentContext = presentation.text.includes("<review_comment");
@@ -2835,7 +2854,8 @@ function renderFeedEntry(
                         <UserMessageContent
                           text={renderedText}
                           environmentId={props.environmentId}
-                          context={message.context}
+                          context={renderedContext}
+                          lostQuestions={answered.quotes}
                           markdownStyles={styles}
                           reviewCommentColors={props.reviewCommentColors}
                           skills={props.skills}
@@ -3040,7 +3060,9 @@ function renderFeedEntry(
 type UserMessageContentProps = {
   readonly text: string;
   readonly environmentId: EnvironmentId;
-  readonly context?: OrchestrationMessageContext;
+  readonly context?: OrchestrationMessageContext | undefined;
+  /** The lost questions the message answers, keyed by their records' ids. */
+  readonly lostQuestions?: ReadonlyMap<string, LostQuestionQuote>;
   readonly markdownStyles: MarkdownStyleSet;
   readonly reviewCommentColors: ReviewCommentColors;
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill>;
@@ -3178,6 +3200,7 @@ function UserMessageContent(props: UserMessageContentProps) {
           environmentId={props.environmentId}
           records={props.context?.records}
           record={props.context?.records.find((record) => record.contextId === selected.contextId)}
+          lostQuestion={props.lostQuestions?.get(selected.contextId)}
           onClose={() => setSelected(null)}
         />
       ) : null}
@@ -3447,6 +3470,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   );
   const { listRef, onIsAtEndChange, onHeaderMaterialVisibilityChange } = props;
   const workflowOpening = useWorkflowOpening(props.detailRef);
+  const threadAsks = useThreadAsks(props.detailRef);
   const guestShare = useThreadGuestShare(props.detailRef);
   const deviceType = useDeviceType();
   const duoColumns = useNativeWorkspaceColumnsSupported() && isDuoDevice(deviceType);
@@ -4249,6 +4273,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     contentWidth,
     skills: props.skills,
     workflowOpening,
+    threadAsks,
     htmlRenderViews,
     onQuoteToFollowUp,
   };
@@ -5354,6 +5379,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             skills: props.skills,
             workspaceRoot: props.workspaceRoot,
             workflowOpening,
+            threadAsks,
             htmlRenderViews,
             onSelectHtmlRenderVersion,
             onHtmlRenderContentHeight,

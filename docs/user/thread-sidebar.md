@@ -62,6 +62,16 @@ goes out, the agent is told it answers the older ask, and the message shows **Ol
 happens when a page changed what it asks after you saw it: your reply answers what you saw, and the
 page's new question keeps waiting.
 
+A question that dies with its run stays in **Needs you**. When the agent's process crashes, its
+connection breaks or its turn fails while a question waits, the question takes its place with "The
+agent's session ended; answer to resume", and every question with its choices shows on its triage
+card and in the thread. Its notification takes the place of the failed run's, so you get one, also
+on a snoozed thread or with only failure notifications on. Answer it like any other ask: your reply
+carries the question along, so the agent picks up where it stopped. A question you answered, one the
+agent dropped, and one you stopped the agent on do not come back. When T3 itself restarts while a
+question waits, the question card stays open, and you answer it there. A question whose run died just
+as T3 stopped still shows up in **Needs you** once T3 is back.
+
 Opening a thread does not take it out of **Needs you**. Acting does: reply in the thread, answer
 its question, or choose **No reply needed** when the agent can carry on without you. On web and
 desktop, **No reply needed** is on the row when you hover it, in the thread's menu, and on the line

@@ -9,11 +9,17 @@ import {
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2Run,
   type OrchestrationV2ServerCommand,
+  type OrchestrationV2TurnItem,
   type RunId,
   type ThreadAsk,
   ThreadAskId,
 } from "@t3tools/contracts";
-import { withOnlyAskReply } from "@t3tools/shared/composerContextReferences";
+import {
+  lostQuestionsAnsweredBy,
+  projectComposerContextForProvider,
+  withOnlyAskReply,
+} from "@t3tools/shared/composerContextReferences";
+import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 
@@ -42,12 +48,23 @@ function pageSendOf(
   return context?.records.find(isPageRecord);
 }
 
-/** Keeps every open ask and only the newest resolved ones. */
-function trimAsks(asks: ReadonlyArray<ThreadAsk>): Array<ThreadAsk> {
-  let resolvedBudget = THREAD_ASK_LIMIT - asks.filter((ask) => ask.status === "open").length;
+/**
+ * Keeps every open ask and only the newest resolved ones. A lost question stays while the reply
+ * that answers it waits to run, since the agent gets the question from it with that reply.
+ */
+function trimAsks(
+  asks: ReadonlyArray<ThreadAsk>,
+  waitingReplyIds: ReadonlySet<MessageId>,
+): Array<ThreadAsk> {
+  const outsideBudget = (ask: ThreadAsk) =>
+    ask.status === "open" ||
+    (ask.lostQuestion !== undefined &&
+      ask.answeredBy !== undefined &&
+      waitingReplyIds.has(ask.answeredBy));
+  let resolvedBudget = THREAD_ASK_LIMIT - asks.filter(outsideBudget).length;
   const kept: Array<ThreadAsk> = [];
   for (const ask of asks.toReversed()) {
-    if (ask.status !== "open") {
+    if (!outsideBudget(ask)) {
       if (resolvedBudget <= 0) continue;
       resolvedBudget -= 1;
     }
@@ -55,6 +72,12 @@ function trimAsks(asks: ReadonlyArray<ThreadAsk>): Array<ThreadAsk> {
   }
   return kept.toReversed();
 }
+
+/** A turn-end ask from the detector; a lost question's ask neither replaces one nor is replaced. */
+const isDetectedTurnEnd = (
+  ask: ThreadAsk,
+): ask is ThreadAsk & { readonly source: { readonly type: "turn_end" } } =>
+  ask.source.type === "turn_end" && ask.lostQuestion === undefined;
 
 const resolve = (
   ask: ThreadAsk,
@@ -72,14 +95,21 @@ export function decideThreadAskCommand(input: {
   readonly now: DateTime.Utc;
   /** Only a `turn_end` raise reads these: its run, and the runs of the thread's `turn_end` asks. */
   readonly runs: ReadonlyArray<AskRun>;
-  /** When the user's latest reply arrived (`ProjectionStore.getLatestUserReply`). */
+  /**
+   * When the user's latest reply arrived (`ProjectionStore.getLatestUserReply`); for a lost
+   * question, of the replies no longer queued.
+   */
   readonly latestUserReplyAt: DateTime.Utc | null;
+  /** For a lost question without such a reply: the newest reply still queued after its run. */
+  readonly queuedReplyId: MessageId | null;
+  /** The thread's replies whose runs have yet to run (`trimAsks`). */
+  readonly waitingReplyIds: ReadonlySet<MessageId>;
 }): OrchestrationV2AppThread {
   const { thread, command, now } = input;
   const asks = thread.asks ?? [];
   const withAsks = (next: ReadonlyArray<ThreadAsk>) => ({
     ...thread,
-    asks: trimAsks(next),
+    asks: trimAsks(next, input.waitingReplyIds),
     updatedAt: now,
   });
   if (command.type === "thread.ask.page-version") {
@@ -151,11 +181,32 @@ export function decideThreadAskCommand(input: {
           ? {}
           : { options: command.options }),
         ...(command.why === undefined ? {} : { why: command.why }),
+        ...(command.lostQuestion === undefined ? {} : { lostQuestion: command.lostQuestion }),
         raisedAt: DateTime.formatIso(now),
         status: "open",
       };
       let next: Array<ThreadAsk>;
-      if (source.type === "page") {
+      if (command.lostQuestion !== undefined && source.type === "turn_end") {
+        const endedAt = input.runs.find((run) => run.id === source.runId)?.completedAt ?? null;
+        // Once per question, so No reply needed sticks; and not once the user wrote after it died.
+        if (
+          endedAt === null ||
+          asks.some((ask) => ask.id === command.askId) ||
+          (input.latestUserReplyAt !== null &&
+            DateTime.isGreaterThan(input.latestUserReplyAt, endedAt))
+        ) {
+          return thread;
+        }
+        // The user can still cancel that reply, so it answers the ask as if it had been open, and
+        // cancelling it opens the ask (`threadAfterCancelledReply`).
+        if (input.queuedReplyId !== null) {
+          return withAsks([
+            ...asks,
+            { ...resolve(raised, "answered", now), answeredBy: input.queuedReplyId },
+          ]);
+        }
+        next = [...asks, raised];
+      } else if (source.type === "page") {
         const open = asks.find(
           (ask) =>
             ask.status === "open" &&
@@ -188,13 +239,13 @@ export function decideThreadAskCommand(input: {
           // Once for each run, and never under an ask of a run that ended later, in any status.
           asks.some(
             (ask) =>
-              ask.source.type === "turn_end" &&
+              isDetectedTurnEnd(ask) &&
               (ask.source.runId === source.runId || after(endedAt(ask.source.runId))),
           )
         ) {
           return thread;
         }
-        const open = asks.find((ask) => ask.status === "open" && ask.source.type === "turn_end");
+        const open = asks.find((ask) => ask.status === "open" && isDetectedTurnEnd(ask));
         next = [...asks.map((ask) => (ask === open ? resolve(ask, "replaced", now) : ask)), raised];
       }
       // A new ask needs the user: the thread returns to the inbox, and a settled one comes back.
@@ -291,6 +342,14 @@ export function withPageAskBinding<
 const replyAnswers = (bound: ReadonlyArray<AskReplyBond> | undefined, ask: ThreadAsk) =>
   bound === undefined || bound.some((bond) => bond.askId === ask.id && bond.text === ask.text);
 
+/**
+ * A user reply answers asks; a command (`isSlashCommand`: `/compact`, `/goal`, a provider's own)
+ * does not. A client sends `/compact` just ahead of the reply when the session went stale, and a
+ * lost question's quote ahead of a command would turn it into an ordinary prompt.
+ */
+export const isAskAnswer = (message: Parameters<typeof isUserReply>[0]) =>
+  isUserReply(message) && !isSlashCommand(message);
+
 /** A user-authored message answers every open ask of its thread, or those it names. */
 export function threadAfterUserReply(
   thread: OrchestrationV2AppThread,
@@ -301,12 +360,11 @@ export function threadAfterUserReply(
   const asks = thread.asks ?? [];
   const answered = (ask: ThreadAsk) => ask.status === "open" && replyAnswers(bound, ask);
   if (!asks.some(answered)) return thread;
+  // No trim: answering adds no ask, and a lost question it answers waits on this reply to run.
   return {
     ...thread,
-    asks: trimAsks(
-      asks.map((ask) =>
-        answered(ask) ? { ...resolve(ask, "answered", now), answeredBy: messageId } : ask,
-      ),
+    asks: asks.map((ask) =>
+      answered(ask) ? { ...resolve(ask, "answered", now), answeredBy: messageId } : ask,
     ),
     updatedAt: now,
   };
@@ -316,9 +374,10 @@ type ReplyMessage = Parameters<typeof isUserReply>[0] &
   Pick<OrchestrationV2ConversationMessage, "id" | "runId" | "createdAt">;
 
 /**
- * The user cancelled a queued reply, so the agent never got it. Each ask it answered passes to the
- * user's next reply after that ask, or opens again without one. An ask stays as it is when a newer
- * ask, in any status, took the same place meanwhile.
+ * A queued reply the agent will not get as an answer (cancelled, or edited into a command) passes
+ * each ask it answered to the user's next reply after that ask, else opens it, unless a newer ask
+ * took the same place. A lost question goes only to a reply still queued, with which the agent
+ * gets the question.
  */
 export function threadAfterCancelledReply(
   thread: OrchestrationV2AppThread,
@@ -336,12 +395,12 @@ export function threadAfterCancelledReply(
   }
   const sameSlot = (left: ThreadAsk, right: ThreadAsk) =>
     left.source.type === "turn_end"
-      ? right.source.type === "turn_end"
+      ? isDetectedTurnEnd(left) && isDetectedTurnEnd(right)
       : right.source.type === "page" && right.source.renderId === left.source.renderId;
   // The rule of `ProjectionStore.getLatestUserReply`: a send cancelled before it ran is no reply.
   const replies = transcript.messages
     .filter((message) => {
-      if (message.id === messageId || !isUserReply(message)) return false;
+      if (message.id === messageId || !isAskAnswer(message)) return false;
       const run = transcript.runs.find((candidate) => candidate.id === message.runId);
       return !(run?.status === "cancelled" && run.startedAt === null);
     })
@@ -361,8 +420,9 @@ export function threadAfterCancelledReply(
         DateTime.isGreaterThan(message.createdAt, raisedAt) &&
         replyAnswers(bound, ask) &&
         // A reply bound to the ask takes it only while its run is queued, before the provider reads
-        // its stamp; a run that started, failed or ended keeps what it was told.
-        (bound === undefined || stillQueued(message))
+        // its stamp; a run that started, failed or ended keeps what it was told. So does a lost
+        // question, which the agent gets with the reply that answers it.
+        ((bound === undefined && ask.lostQuestion === undefined) || stillQueued(message))
       );
     });
     if (reply !== undefined) return { ...ask, answeredBy: reply.id };
@@ -420,4 +480,26 @@ export function restampedAskReply(
     return isAskReply(record) && isAskReply(before) && record.status !== before.status;
   });
   return changed ? context : null;
+}
+
+/**
+ * Missed history as a later turn hands it to the agent: a reply brings the lost questions it
+ * answers, as its own prompt would have. The reply that turn sends again quotes them in its prompt.
+ */
+export function quoteMissedReplies(
+  items: ReadonlyArray<OrchestrationV2TurnItem>,
+  asks: ReadonlyArray<ThreadAsk> | undefined,
+  promptMessageId: MessageId,
+): ReadonlyArray<OrchestrationV2TurnItem> {
+  return items.map((item) => {
+    if (item.type !== "user_message" || item.messageId === promptMessageId) return item;
+    const lostQuestions = lostQuestionsAnsweredBy(item.messageId, asks);
+    if (lostQuestions.length === 0) return item;
+    const text = projectComposerContextForProvider({
+      text: item.text,
+      records: item.context?.records ?? [],
+      lostQuestions,
+    });
+    return { ...item, text };
+  });
 }
