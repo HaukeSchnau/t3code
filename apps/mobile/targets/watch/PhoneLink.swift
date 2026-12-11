@@ -21,6 +21,8 @@ final class PhoneLink: NSObject, WCSessionDelegate, @unchecked Sendable {
   /// How a reply left the watch.
   enum ReplyOutcome {
     case sent
+    // Sent as the answer to an ask that had already ended; the agent was told so.
+    case answeredOlderAsk
     // The phone was out of reach, so WatchConnectivity holds the reply until it's back.
     case queued
   }
@@ -70,17 +72,26 @@ final class PhoneLink: NSObject, WCSessionDelegate, @unchecked Sendable {
 
   /// Sends a reply. If the phone is out of reach the reply queues instead of getting lost; the
   /// phone sends it later and posts "Reply not delivered" if that fails.
-  func sendReply(to thread: ThreadRef, replyId: String, text: String) async throws -> ReplyOutcome {
-    let message: [String: Any] = [
+  /// `askId` and `askText` come from an ask's notification, so the reply answers that ask.
+  func sendReply(
+    to thread: ThreadRef,
+    replyId: String,
+    text: String,
+    askId: String? = nil,
+    askText: String? = nil
+  ) async throws -> ReplyOutcome {
+    var message: [String: Any] = [
       "op": "reply",
       "environmentId": thread.environmentId,
       "threadId": thread.threadId,
       "replyId": replyId,
       "replyText": text,
     ]
+    message["askId"] = askId
+    message["askText"] = askText
     do {
-      _ = try await request(message)
-      return .sent
+      let reply = try await request(message)
+      return reply["olderAsk"] as? Bool == true ? .answeredOlderAsk : .sent
     } catch LinkError.unreachable {
       guard WCSession.default.activationState == .activated else { throw LinkError.unreachable }
       WCSession.default.transferUserInfo(message)

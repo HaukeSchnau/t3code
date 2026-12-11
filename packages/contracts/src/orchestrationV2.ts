@@ -52,7 +52,15 @@ import {
 import { AuthMcpClientAccess } from "./auth.ts";
 import { ChatAttachment, ChatImageAttachment } from "./chatAttachment.ts";
 import { ThreadGuestShare } from "./guestShare.ts";
-import { ThreadAsk, ThreadAskSource, ThreadAskText, ThreadOpenAsk } from "./threadAsks.ts";
+import {
+  THREAD_ASK_TEXT_MAX_LENGTH,
+  ThreadAsk,
+  ThreadAskOptions,
+  ThreadAskSource,
+  ThreadAskText,
+  ThreadAskWhy,
+  ThreadOpenAsk,
+} from "./threadAsks.ts";
 import { StoredThreadTags, ThreadTag } from "./threadTags.ts";
 import { ThreadTitleRegenerationOutcome } from "./threadTitle.ts";
 import { ThreadToolOverrides } from "./agentTools.ts";
@@ -2706,6 +2714,11 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   latestUserMessageAt: Schema.NullOr(Schema.DateTimeUtc),
   /** Excludes wakes and agent messages that advance latestUserMessageAt through the user role. */
   latestUserAuthoredMessageAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
+  /**
+   * The same without replies bound to an ask, which answer that ask alone: what moves past a link
+   * card. Absent from older servers.
+   */
+  latestUnboundUserMessageAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   hasActionableProposedPlan: Schema.Boolean,
   pendingBackgroundTasks: Schema.optional(Schema.Array(OrchestrationV2PendingBackgroundTask)).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
@@ -2806,6 +2819,7 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   latestVisibleMessage: Schema.optionalKey(OrchestrationV2ThreadShell.fields.latestVisibleMessage),
   latestUserMessageAt: Schema.optionalKey(OrchestrationV2ThreadShell.fields.latestUserMessageAt),
   latestUserAuthoredMessageAt: OrchestrationV2ThreadShell.fields.latestUserAuthoredMessageAt,
+  latestUnboundUserMessageAt: OrchestrationV2ThreadShell.fields.latestUnboundUserMessageAt,
   hasActionableProposedPlan: Schema.optionalKey(
     OrchestrationV2ThreadShell.fields.hasActionableProposedPlan,
   ),
@@ -3529,6 +3543,7 @@ export const OrchestrationV2ThreadShellJson = OrchestrationV2ThreadShell.mapFiel
   latestVisibleMessage: Schema.NullOr(OrchestrationV2LatestVisibleMessageSummaryJson),
   latestUserMessageAt: Schema.NullOr(Schema.DateTimeUtcFromString),
   latestUserAuthoredMessageAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
+  latestUnboundUserMessageAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
   createdAt: Schema.DateTimeUtcFromString,
   updatedAt: Schema.DateTimeUtcFromString,
   archivedAt: Schema.NullOr(Schema.DateTimeUtcFromString),
@@ -4374,12 +4389,28 @@ const OrchestrationV2InternalCommand = Schema.Union([
     askId: ThreadAskId,
     source: ThreadAskSource,
     text: ThreadAskText,
+    options: Schema.optional(ThreadAskOptions),
+    why: Schema.optional(ThreadAskWhy),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.ask.withdraw"),
     commandId: CommandId,
     threadId: ThreadId,
     renderId: TrimmedNonEmptyString,
+  }),
+  /**
+   * A page published a version (`attachmentId`) and, before anyone can see it, its ask: `ask` the
+   * line it asks, "" when it withdraws the ask, absent when it keeps the page's ask. The page's ask
+   * records what the version showed (`ThreadAsk.shown`).
+   */
+  Schema.Struct({
+    type: Schema.Literal("thread.ask.page-version"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    renderId: TrimmedNonEmptyString,
+    attachmentId: TrimmedNonEmptyString,
+    ask: Schema.optional(Schema.String.check(Schema.isMaxLength(THREAD_ASK_TEXT_MAX_LENGTH))),
+    runId: Schema.optional(RunId),
   }),
   /** The run ended: a run the user started, or a failure, returns the thread (`returnedAt`). */
   Schema.Struct({

@@ -3,14 +3,17 @@ import {
   EnvironmentId,
   MessageId,
   ProviderInstanceId,
+  ThreadAskId,
   ThreadId,
 } from "@t3tools/contracts";
+import { askReplyMessage } from "@t3tools/shared/composerContextReferences";
 import * as Effect from "effect/Effect";
 import { AsyncResult } from "effect/reactivity";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { DurableComposerEntry } from "./durableCommandOutbox";
 import { deliverDurableComposerCommand } from "./durableCommandOutboxDelivery";
+import { pendingAskReplies } from "./state/needsYou";
 import { threadEnvironment } from "./state/threads";
 
 const environmentId = EnvironmentId.make("environment-1");
@@ -117,6 +120,45 @@ describe("deliverDurableComposerCommand", () => {
 
     expect(state.sent.map(({ command }) => command)).toEqual([threadEnvironment.startTurn]);
     expect(state.sent[0]?.input).not.toHaveProperty("modelSelection");
+  });
+
+  it("watches each delivered reply bound to an ask for its stamp, and no other message", async () => {
+    setup({ runtimeMode: "approval-required", interactionMode: "default" });
+    const bound = askReplyMessage(
+      { id: ThreadAskId.make("turn_end:run-1"), text: "Approve the release?" },
+      "Yes",
+    );
+    const entry = (messageId: string, message: { text: string; context?: typeof bound.context }) =>
+      ({
+        id: 1,
+        enqueuedAt: 0,
+        state: { _tag: "Pending" },
+        command: {
+          environmentId,
+          threadId: ThreadId.make("thread-1"),
+          commandId: CommandId.make(`command-${messageId}`),
+          messageId: MessageId.make(messageId),
+          createdAt: "2026-11-20T10:00:00.000Z",
+          ...message,
+          attachments: [],
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          dispatchMode: "queue",
+          titleSeed: message.text,
+          inheritThreadSettings: true,
+        },
+      }) satisfies DurableComposerEntry;
+
+    await deliverDurableComposerCommand(
+      entry("message-plain", { text: "Go ahead" }),
+      async () => {},
+    );
+    await deliverDurableComposerCommand(entry("message-bound", bound), async () => {});
+
+    expect(pendingAskReplies.getSnapshot()).toEqual([
+      { environmentId, threadId: ThreadId.make("thread-1"), messageId: "message-bound" },
+    ]);
   });
 
   it.each([

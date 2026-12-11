@@ -71,3 +71,18 @@ it("keeps presenting dialogs after an older root's Host unmounts", () => {
 
   expect(current.container.textContent).toContain("Saved");
 });
+
+it("runs what waits for the host only once the dialog on screen is answered", () => {
+  const { container } = mountHost();
+  act(() => Dialog.alert("Discard the draft?", undefined, [{ text: "Discard" }]));
+  const answer = renderedClicks.at(-1)!;
+  const waiting = vi.fn(() => Dialog.alert("Sent as the answer to an older ask"));
+  act(() => Dialog.whenIdle(waiting));
+  expect(waiting).not.toHaveBeenCalled();
+  expect(container.textContent).toContain("Discard the draft?");
+
+  act(() => answer());
+
+  expect(waiting).toHaveBeenCalledOnce();
+  expect(container.textContent).toContain("Sent as the answer to an older ask");
+});

@@ -21,6 +21,8 @@ export interface ThreadNowItem {
   readonly title: ReactNode;
   readonly description?: ReactNode;
   readonly actions?: ReactNode;
+  /** A row under the line, such as an ask's options. */
+  readonly children?: ReactNode;
 }
 
 /** One line of thread state above the composer: icon, title, detail, then actions. */
@@ -66,6 +68,7 @@ function ThreadNowLine({
           </ComposerBanner.Actions>
         ) : null}
       </ComposerBanner.Row>
+      {item.children ? <ComposerBanner.Children>{item.children}</ComposerBanner.Children> : null}
     </ComposerBanner.Root>
   );
 }

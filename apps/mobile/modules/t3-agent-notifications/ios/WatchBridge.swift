@@ -61,8 +61,15 @@ final class WatchBridge: NSObject, WCSessionDelegate, @unchecked Sendable {
       guard let agentReply = AgentReply(retry: message) else {
         return reply(Self.error("That reply was empty."))
       }
-      AgentReplyClient.send(agentReply) { failure in
-        reply(failure.map { Self.error($0.message) } ?? ["ok": true])
+      AgentReplyClient.send(agentReply) { outcome in
+        switch outcome {
+        case .failed(let failure):
+          reply(Self.error(failure.message))
+        case .answeredOlderAsk:
+          reply(["ok": true, "olderAsk": true])
+        case .delivered:
+          reply(["ok": true])
+        }
       }
     case "stop":
       stop(message, reply)

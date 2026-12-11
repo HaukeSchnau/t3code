@@ -172,8 +172,11 @@ export function TriagePage() {
             thread={thread}
             threadRef={scopeThreadRef(thread.environmentId, thread.id)}
             draft={session.drafts[needsYouDeckKey(thread)] ?? ""}
+            draftTarget={session.draftTargets[needsYouDeckKey(thread)]}
             sending={sending}
-            onDraftChange={(text) => triageDrafts.set(needsYouDeckKey(thread), text)}
+            onDraftChange={(text, start) =>
+              triageDrafts.set(needsYouDeckKey(thread), text, start ?? undefined)
+            }
             send={(deliver, text) => triageDrafts.send(needsYouDeckKey(thread), deliver, text)}
             sendFromPage={(deliver) => triageDrafts.sendFromPage(needsYouDeckKey(thread), deliver)}
           />

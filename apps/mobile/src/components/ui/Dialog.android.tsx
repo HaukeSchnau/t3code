@@ -44,10 +44,28 @@ type PresentedDialog = DialogRequest & { readonly id: number };
 let presented: PresentedDialog | null = null;
 let nextPresentationId = 0;
 const listeners = new Set<() => void>();
+const idleWaiters: Array<() => void> = [];
 
 function setPresented(next: PresentedDialog | null) {
   presented = next;
   for (const listener of listeners) listener();
+  runIdleWaiters();
+}
+
+function runIdleWaiters() {
+  // A waiter may present a dialog, which leaves the rest waiting.
+  for (;;) {
+    if (presented !== null) return;
+    const next = idleWaiters.shift();
+    if (next === undefined) return;
+    next();
+  }
+}
+
+/** Runs `run` once no dialog is on screen, so it never replaces one the user has not answered. */
+export function whenIdle(run: () => void): void {
+  idleWaiters.push(run);
+  runIdleWaiters();
 }
 
 function submitRequest(dialog: DialogRequest) {

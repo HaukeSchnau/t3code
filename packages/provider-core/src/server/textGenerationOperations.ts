@@ -19,7 +19,7 @@ import {
   sanitizeCommitSubject,
   sanitizePrTitle,
   sanitizeThreadTitle,
-  sanitizeTurnEndAsk,
+  sanitizeTurnEndAskResult,
 } from "./textGenerationUtils.ts";
 
 export const TranscriptionPostProcessingOutput = Schema.Struct({ transcription: Schema.String });
@@ -245,7 +245,7 @@ export function fromRunner(
       modelSelection: input.modelSelection,
       ...buildTurnEndAskPrompt(input),
     });
-    return { waitsOnUser: generated.waitsOnUser, ask: sanitizeTurnEndAsk(generated.ask) };
+    return sanitizeTurnEndAskResult(generated, input.openAsks?.length ?? 0, input.finalMessage);
   });
 
   return {

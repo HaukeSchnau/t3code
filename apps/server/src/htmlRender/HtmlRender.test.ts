@@ -5,8 +5,10 @@ import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts"
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Base64 from "effect/encoding/Base64";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -344,6 +346,86 @@ describe("HtmlRender", () => {
       yield* htmlRender.publish({ localImages: true, threadId, ...page });
       yield* mcpSessions.clear(threadId);
       expect(yield* mcpSessions.takeHtmlRender(threadId, page)).toBe(undefined);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("keeps a version whose ask committed, also when the publish is interrupted", () =>
+    Effect.gen(function* () {
+      // S57: once `beforeShown` committed the version's ask, the version stays whole.
+      const fileSystem = yield* FileSystem.FileSystem;
+      const config = yield* ServerConfig.ServerConfig;
+      const htmlRender = yield* HtmlRender.HtmlRender;
+      const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+      const threadId = ThreadId.make("thread-html-render-commit");
+      yield* mcpSessions.set({
+        environmentId: EnvironmentId.make("html-render-environment"),
+        threadId,
+        providerSessionId: "commit-credential",
+        providerInstanceId: ProviderInstanceId.make("antigravity"),
+        endpoint: "http://localhost:8311/mcp",
+        authorizationHeader: "Bearer commit-token",
+        browserToolsAvailable: false,
+      });
+      const page = { html: "<p>Release</p>", title: "Release", height: 200 };
+      const committed = yield* Deferred.make<string>();
+      const indexing = yield* Deferred.make<void>();
+      const publishing = yield* Effect.forkChild(
+        htmlRender.publish({
+          localImages: true,
+          threadId,
+          ...page,
+          // The ask committed; the index write is still under way.
+          beforeShown: (reference) =>
+            Deferred.succeed(committed, reference.attachmentId).pipe(
+              Effect.andThen(Deferred.await(indexing)),
+            ),
+        }),
+      );
+      const attachmentId = yield* Deferred.await(committed);
+      // The interruption reaches the publish before its index write finishes.
+      yield* Effect.sync(() => publishing.interruptUnsafe());
+      yield* Deferred.succeed(indexing, undefined);
+      yield* Fiber.await(publishing);
+
+      const stored = resolveAttachmentPathById({
+        attachmentsDir: config.attachmentsDir,
+        attachmentId,
+      });
+      expect(yield* fileSystem.exists(stored ?? "")).toBe(true);
+      expect(yield* mcpSessions.takeHtmlRender(threadId, page)).toMatchObject({ attachmentId });
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("keeps the stored version when its ask fails, for the index row that lists it", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const config = yield* ServerConfig.ServerConfig;
+      const htmlRender = yield* HtmlRender.HtmlRender;
+      const threadId = ThreadId.make("thread-html-render-ask-failed");
+      const listed = yield* Deferred.make<string>();
+      const failed = yield* htmlRender
+        .publish({
+          localImages: true,
+          threadId,
+          html: "<p>Release</p>",
+          title: "Release",
+          height: 200,
+          // The index row went in; then the ask could not be recorded.
+          beforeShown: (reference) =>
+            Deferred.succeed(listed, reference.attachmentId).pipe(
+              Effect.andThen(
+                Effect.fail(new HtmlRender.HtmlRenderStoreError({ cause: "refused" })),
+              ),
+            ),
+        })
+        .pipe(Effect.flip);
+      expect(failed._tag).toBe("HtmlRenderStoreError");
+      const attachmentId = yield* Deferred.await(listed);
+      const stored = resolveAttachmentPathById({
+        attachmentsDir: config.attachmentsDir,
+        attachmentId,
+      });
+      expect(yield* fileSystem.exists(stored ?? "")).toBe(true);
     }).pipe(Effect.provide(layerTest)),
   );
 

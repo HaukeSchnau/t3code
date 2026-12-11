@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vite-plus/test";
-import type { ComposerContextId, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import {
+  ThreadAskId,
+  type AskReplyContextRecord,
+  type ComposerContextId,
+  type EnvironmentId,
+  type ThreadId,
+} from "@t3tools/contracts";
+import { askReplyMessage } from "@t3tools/shared/composerContextReferences";
 import type { MessageResolver } from "../i18n/messages";
 import {
+  enrichedContextLinkPresentation,
   enrichedFollowUpLinkPresentation,
   enrichedLinkUrl,
   ENRICHED_INLINE_CODE_LINK_REGEX,
@@ -85,6 +93,21 @@ describe("Enriched link presentation", () => {
         resolve,
       )?.label,
     ).toBe("Ship it · <Done>");
+  });
+
+  it("labels a reply sent from an ask, and says when the ask had ended before it arrived", () => {
+    const { text, context } = askReplyMessage(
+      { id: ThreadAskId.make("ask-1"), text: "Ship the fix?" },
+      "Yes",
+    );
+    const href = /\]\(([^)]+)\)/.exec(text)?.[1] ?? "";
+    const record = context.records[0] as AskReplyContextRecord;
+    const label = (status?: AskReplyContextRecord["status"]) =>
+      enrichedContextLinkPresentation(href, [{ ...record, ...(status ? { status } : {}) }])?.label;
+    expect(label()).toBe("Re: Ship the fix?");
+    expect(label("open")).toBe("Re: Ship the fix?");
+    expect(label("replaced")).toBe("Older ask: Ship the fix?");
+    expect(label("missing")).toBe("Older ask: Ship the fix?");
   });
 
   it("finds each linked thread once and resolves thread records to their own environment", () => {

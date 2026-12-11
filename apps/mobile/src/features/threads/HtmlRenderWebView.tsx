@@ -129,6 +129,8 @@ export interface HtmlRenderBridgeTarget {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly renderId: string;
+  /** The version shown, which each send names, so the server binds it to that version's ask. */
+  readonly attachmentId: string;
   /** Replaces queueing the page's message in the thread's outbox. */
   readonly send?: HtmlRenderSend | undefined;
 }
@@ -265,6 +267,7 @@ function HtmlRenderPage(
       bridge: bridged
         ? {
             renderId: live().bridge.renderId,
+            attachmentId: live().bridge.attachmentId,
             title: live().title,
             send: async (message) => {
               const { environmentId, threadId, send } = live().bridge;
@@ -465,6 +468,7 @@ export function ThreadHtmlRender(props: {
     environmentId: props.environmentId,
     threadId: props.threadId,
     renderId: props.render.attachmentId,
+    attachmentId,
     send: props.triage
       ? triagePageSend({ environmentId: props.environmentId, threadId: props.threadId })
       : undefined,
@@ -508,7 +512,7 @@ export function ThreadHtmlRender(props: {
     props.onSelect(next >= last ? undefined : next);
   };
   useMarkHtmlRenderSeenInView(
-    uri !== null && loadedDocument === documentKey && !failed ? { ...bridge, attachmentId } : null,
+    uri !== null && loadedDocument === documentKey && !failed ? bridge : null,
   );
 
   return (

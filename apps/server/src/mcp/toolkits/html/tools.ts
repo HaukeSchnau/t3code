@@ -120,6 +120,7 @@ const HtmlRenderTool = Tool.make(HTML_RENDER_TOOL_NAME, {
     McpInvocationContext.McpInvocationContext,
     ThreadManagementService.ThreadManagementService,
     HtmlRender.HtmlRender,
+    HtmlRenderIndex.HtmlRenderIndex,
   ],
 })
   .annotate(Tool.Title, "Render HTML")

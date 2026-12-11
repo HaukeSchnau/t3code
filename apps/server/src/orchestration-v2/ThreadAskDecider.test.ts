@@ -1,22 +1,36 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
+  AskReplyContextRecord,
   CommandId,
+  ComposerContextId,
+  type ComposerContextRecord,
   MessageId,
   ProjectId,
   ProviderInstanceId,
   RunId,
+  THREAD_ASK_SHOWN_LIMIT,
   ThreadAskId,
   ThreadId,
   type OrchestrationV2AppThread,
+  type OrchestrationV2Run,
   type ThreadAsk,
 } from "@t3tools/contracts";
+import {
+  askReplyMessage,
+  formatComposerContextReference,
+  withAskReply,
+} from "@t3tools/shared/composerContextReferences";
 import * as DateTime from "effect/DateTime";
+import * as Schema from "effect/Schema";
 
 import {
+  boundAskReplies,
   decideThreadAskCommand,
   dismissOpenAsks,
   threadAfterCancelledReply,
   threadAfterUserReply,
+  withAskReplyStatus,
+  withPageAskBinding,
   type ThreadAskCommand,
 } from "./ThreadAskDecider.ts";
 
@@ -90,6 +104,7 @@ describe("decideThreadAskCommand", () => {
   it("raises a turn-end ask and lets a later run's ask replace it", () => {
     const first = decide(thread(), raise("a", turnEnd("run-2")));
     expect(statuses(first)).toEqual(["a:open"]);
+    expect(first.asks?.[0]).not.toHaveProperty("options");
     const second = decide(first, raise("b", turnEnd("run-3")));
     expect(statuses(second)).toEqual(["a:replaced", "b:open"]);
     expect(second.asks?.[0]?.resolvedAt).toBe(DateTime.formatIso(now));
@@ -126,7 +141,7 @@ describe("decideThreadAskCommand", () => {
     expect(decide(current, raise("again", turnEnd("run-2")))).toBe(current);
   });
 
-  it("updates the text and run of a page's open ask instead of adding another", () => {
+  it("keeps one ask per page, whose line a later version changes", () => {
     const byRun = (runId: string) => ({ ...page("render-1"), runId: RunId.make(runId) });
     const first = decideThreadAskCommand({
       thread: thread(),
@@ -135,14 +150,17 @@ describe("decideThreadAskCommand", () => {
       runs,
       latestUserReplyAt: null,
     });
-    const second = decide(first, raise("p2", byRun("run-3"), "Pick a layout and a color"));
-    expect(second.asks?.map((ask) => [ask.id, ask.text, ask.source, ask.raisedAt])).toEqual([
-      ["p", "Pick a layout and a color", byRun("run-3"), DateTime.formatIso(at(12))],
+    // The same decision from another run moves the ask to that run and keeps it waiting.
+    const second = decide(first, raise("p2", byRun("run-3"), "Pick a layout"));
+    expect(second.asks?.map((ask) => [ask.id, ask.status, ask.source, ask.raisedAt])).toEqual([
+      ["p", "open", byRun("run-3"), DateTime.formatIso(at(12))],
     ]);
-    // The same text from another run still moves the ask to that run.
-    const third = decide(second, raise("p3", byRun("run-4"), "Pick a layout and a color"));
-    expect(third.asks?.[0]?.source).toEqual(byRun("run-4"));
-    expect(decide(third, raise("p4", byRun("run-4"), "Pick a layout and a color"))).toBe(third);
+    expect(decide(second, raise("p3", byRun("run-3"), "Pick a layout"))).toBe(second);
+    // A changed decision keeps the id; a reply that showed the earlier line answers that line.
+    const third = decide(second, raise("p4", byRun("run-4"), "Pick a color"));
+    expect(third.asks?.map((ask) => [ask.id, ask.status, ask.text])).toEqual([
+      ["p", "open", "Pick a color"],
+    ]);
   });
 
   it("returns the thread to the inbox with a new ask, and brings a settled thread back", () => {
@@ -156,12 +174,23 @@ describe("decideThreadAskCommand", () => {
       decided.unsettledAt,
       decided.returnedAt,
     ]).toEqual([null, null, now, DateTime.formatIso(now)]);
-    // A page that only rewords its open ask does not return the thread again.
-    const reworded = decide(
-      { ...decided, returnedAt: "2026-01-01T00:00:00.000Z" },
-      raise("p2", page("render-1"), "Pick one"),
+    // A page that repeats or changes its open decision keeps it waiting, so the thread does not
+    // return again; a page that asks once its ask ended does.
+    const earlier = { ...decided, returnedAt: "2026-01-01T00:00:00.000Z" };
+    expect(decide(earlier, raise("p2", page("render-1"), "Ask p")).returnedAt).toBe(
+      "2026-01-01T00:00:00.000Z",
     );
-    expect(reworded.returnedAt).toBe("2026-01-01T00:00:00.000Z");
+    expect(decide(earlier, raise("p3", page("render-1"), "Pick one")).returnedAt).toBe(
+      "2026-01-01T00:00:00.000Z",
+    );
+    const dismissed = decide(earlier, {
+      type: "thread.ask.dismiss",
+      commandId: CommandId.make("dismiss"),
+      threadId,
+    });
+    expect(decide(dismissed, raise("p4", page("render-1"), "Pick one")).returnedAt).toBe(
+      DateTime.formatIso(now),
+    );
   });
 
   it("withdraws only the open ask of the named page", () => {
@@ -282,5 +311,308 @@ describe("user replies", () => {
     const current = thread({ asks: [{ ...open("t", turnEnd("run-1"), 11), status: "dismissed" }] });
     expect(threadAfterUserReply(current, replyId, now)).toBe(current);
     expect(dismissOpenAsks(current.asks ?? [], now)).toBe(current.asks);
+  });
+});
+
+describe("replies bound to an ask", () => {
+  const replyId = MessageId.make("reply-1");
+  const bound = (...ids: ReadonlyArray<string>) =>
+    ids.map((id) => ({ askId: ThreadAskId.make(id), text: `Ask ${id}` }));
+
+  it("answer only the ask they name, so a reply to an older ask leaves the newer one waiting", () => {
+    const current = thread({
+      asks: [
+        { ...open("old", turnEnd("run-1"), 11), status: "replaced" },
+        open("new", turnEnd("run-2"), 21),
+      ],
+    });
+    expect(threadAfterUserReply(current, replyId, now, bound("old"))).toBe(current);
+    expect(statuses(threadAfterUserReply(current, replyId, now, bound("new")))).toEqual([
+      "old:replaced",
+      "new:answered",
+    ]);
+    expect(statuses(threadAfterUserReply(current, replyId, now))).toEqual([
+      "old:replaced",
+      "new:answered",
+    ]);
+    // The ask's line changed since the user saw it: the reply answers the earlier decision.
+    const earlier = [{ askId: ThreadAskId.make("new"), text: "Ask an earlier line" }];
+    expect(threadAfterUserReply(current, replyId, now, earlier)).toBe(current);
+  });
+
+  it("pass a cancelled reply's ask only to a later reply that may answer it", () => {
+    const later = (id: string, minute: number, asks?: readonly [string]) => ({
+      id: MessageId.make(id),
+      runId: RunId.make(`run:${id}`),
+      role: "user" as const,
+      createdBy: "user" as const,
+      creationSource: "web" as const,
+      text: "Yes",
+      attachments: [],
+      ...(asks === undefined
+        ? {}
+        : {
+            context: askReplyMessage(
+              { id: ThreadAskId.make(asks[0]!), text: `Ask ${asks[0]!}` },
+              "Yes",
+            ).context,
+          }),
+      createdAt: at(minute),
+    });
+    const answered = threadAfterUserReply(
+      thread({ asks: [open("t", turnEnd("run-1"), 11)] }),
+      replyId,
+      now,
+    );
+    const transcript = (
+      message: ReturnType<typeof later>,
+      run: {
+        readonly status: OrchestrationV2Run["status"];
+        readonly startedAt: DateTime.Utc | null;
+      } = {
+        status: "queued",
+        startedAt: null,
+      },
+    ) => ({ messages: [message], runs: [{ id: message.runId, ...run }] });
+    // A reply bound to another ask does not take it over, so the ask opens again.
+    expect(
+      statuses(
+        threadAfterCancelledReply(answered, replyId, now, transcript(later("m", 20, ["x"]))),
+      ),
+    ).toEqual(["t:open"]);
+    expect(
+      threadAfterCancelledReply(answered, replyId, now, transcript(later("m", 20, ["t"]))).asks?.[0]
+        ?.answeredBy,
+    ).toBe(MessageId.make("m"));
+    // A run past the queue keeps what it was told, also one that failed or is starting before
+    // it records a start; the ask opens again.
+    for (const run of [
+      { status: "completed", startedAt: at(20) },
+      { status: "failed", startedAt: null },
+      { status: "starting", startedAt: null },
+    ] as const) {
+      expect(
+        statuses(
+          threadAfterCancelledReply(answered, replyId, now, transcript(later("m", 20, ["t"]), run)),
+        ),
+      ).toEqual(["t:open"]);
+    }
+  });
+});
+
+describe("withAskReplyStatus", () => {
+  const record = (
+    askId: string,
+    status?: AskReplyContextRecord["status"],
+  ): AskReplyContextRecord => ({
+    version: 1,
+    kind: "ask",
+    contextId: ComposerContextId.make(`ask_${askId}`),
+    label: `Ask ${askId}`,
+    askId: ThreadAskId.make(askId),
+    text: `Ask ${askId}`,
+    ...(status === undefined ? {} : { status }),
+  });
+  const reply = (...records: ReadonlyArray<ComposerContextRecord>) => ({
+    text: "Yes, approve",
+    context: { version: 1 as const, records },
+  });
+  const page: ComposerContextRecord = {
+    version: 1,
+    kind: "html-render",
+    contextId: ComposerContextId.make("page"),
+    label: "From Quiz",
+    renderId: "render-1",
+    title: "Quiz",
+  };
+  const asks = [
+    { ...open("old", turnEnd("run-1"), 11), status: "replaced" as const },
+    open("new", turnEnd("run-2"), 21),
+  ];
+
+  it("stamps each ask a reply names with how it stood when the reply arrived", () => {
+    const stamped = withAskReplyStatus(
+      reply(record("old"), record("new", "replaced"), record("gone"), page),
+      asks,
+    );
+    expect(stamped.context.records).toEqual([
+      record("old", "replaced"),
+      // The client's own stamp is not kept.
+      record("new", "open"),
+      record("gone", "missing"),
+      page,
+    ]);
+  });
+
+  it("stamps a reply that saw an earlier line of an open ask as answering that earlier one", () => {
+    const earlier = { ...record("new"), text: "Ask an earlier line" };
+    expect(withAskReplyStatus(reply(earlier), asks).context.records).toEqual([
+      { ...earlier, status: "replaced" },
+    ]);
+  });
+
+  it("stamps a reply the server delivers again as it stood when the reply arrived", () => {
+    // The reply arrived while "new" was open and answered it. The turn ended before it steered in,
+    // so the server sends the stored message again, with no steer follow-up.
+    const replyId = MessageId.make("message:reply");
+    const answered = [asks[0]!, { ...asks[1]!, status: "answered" as const, answeredBy: replyId }];
+    const redelivered = { ...reply(record("new", "open")), messageId: replyId };
+    expect(withAskReplyStatus(redelivered, answered).context.records).toEqual([
+      record("new", "open"),
+    ]);
+    // Another reply to the same ask arrives after it was answered.
+    const later = { ...reply(record("new")), messageId: MessageId.make("message:later") };
+    expect(withAskReplyStatus(later, answered).context.records).toEqual([
+      record("new", "answered"),
+    ]);
+  });
+
+  it("leaves a message that names no ask as it is", () => {
+    const plain = reply(page);
+    expect(withAskReplyStatus(plain, asks)).toBe(plain);
+    const bare = { text: "hi", context: undefined };
+    expect(withAskReplyStatus(bare, asks)).toBe(bare);
+  });
+});
+
+const isAskReply = Schema.is(AskReplyContextRecord);
+
+describe("page versions", () => {
+  const version = (attachmentId: string, ask?: string, renderId = "layouts"): ThreadAskCommand => ({
+    type: "thread.ask.page-version",
+    commandId: CommandId.make(`version:${attachmentId}`),
+    threadId,
+    renderId,
+    attachmentId,
+    ...(ask === undefined ? {} : { ask }),
+  });
+  const publish = (...commands: ReadonlyArray<ThreadAskCommand>) =>
+    commands.reduce((current, command) => decide(current, command), thread());
+  const shown = (decided: OrchestrationV2AppThread) =>
+    (decided.asks ?? []).map((ask) => [
+      ask.id,
+      ask.status,
+      (ask.shown ?? []).map((entry) => `${entry.attachmentId}=${entry.text}`),
+    ]);
+  const fromPage = (versionId?: string, named?: string) => {
+    const record = {
+      version: 1 as const,
+      contextId: ComposerContextId.make("html-render_layouts"),
+      label: "From Layouts",
+      kind: "html-render" as const,
+      renderId: "layouts",
+      title: "Layouts",
+      ...(versionId === undefined ? {} : { versionId }),
+    };
+    const sent = {
+      text: `${formatComposerContextReference(record)} The stepper`,
+      context: { version: 1 as const, records: [record] },
+    };
+    return named === undefined
+      ? sent
+      : withAskReply(sent, { id: ThreadAskId.make(named), text: named });
+  };
+  /** What the send answers once the server bound and stamped it. */
+  const send = (current: OrchestrationV2AppThread, message: ReturnType<typeof fromPage>) => {
+    const sent = withAskReplyStatus(withPageAskBinding(message, current.asks), current.asks);
+    const bonds = boundAskReplies(sent.context);
+    return {
+      bonds,
+      stamps: sent.context.records.flatMap((record) =>
+        isAskReply(record) ? [[record.askId, record.text, record.status]] : [],
+      ),
+      after: statuses(threadAfterUserReply(current, MessageId.make("send"), now, bonds)),
+    };
+  };
+
+  it("records what each version showed, across a changed line, a withdrawal and a new ask", () => {
+    const decided = publish(
+      version("layouts"),
+      version("v2", "Approve B?"),
+      version("v3"),
+      version("v4", "Approve B, now with tests?"),
+      version("v5", ""),
+      version("v6"),
+      version("v7", "Pick C?"),
+    );
+    expect(shown(decided)).toEqual([
+      [
+        "page:v2",
+        "withdrawn",
+        ["v2=Approve B?", "v3=Approve B?", "v4=Approve B, now with tests?", "v5=null", "v6=null"],
+      ],
+      ["page:v7", "open", ["v7=Pick C?"]],
+    ]);
+    // Clients show only the version that showed the ask's current line: none for the withdrawn
+    // ask's null entries, the newest that showed it otherwise.
+    expect(
+      (decided.asks ?? []).map((ask) =>
+        ask.source.type === "page" ? (ask.source.attachmentId ?? null) : null,
+      ),
+    ).toEqual(["v4", "v7"]);
+    const kept = publish(
+      version("layouts", "Pick a layout"),
+      version("v2"),
+      version("v3", "Pick a color"),
+      version("v4"),
+    );
+    expect(kept.asks?.[0]?.source).toMatchObject({ attachmentId: "v4" });
+    const reverted = decide(kept, version("v5", "Pick a layout"));
+    expect(reverted.asks?.[0]?.source).toMatchObject({ attachmentId: "v5" });
+    // Only the newest versions are kept.
+    const many = Array.from({ length: 60 }, (_, index) => version(`k${index}`));
+    const bounded = many.reduce((current, command) => decide(current, command), decided);
+    expect(bounded.asks?.at(-1)?.shown).toHaveLength(THREAD_ASK_SHOWN_LIMIT);
+  });
+
+  it("answers the page's ask only with the line the version showed", () => {
+    const decided = publish(
+      version("layouts", "Pick a layout"),
+      version("v2"),
+      version("v3", "Pick a color"),
+    );
+    expect(send(decided, fromPage("v3")).after).toEqual(["page:layouts:answered"]);
+    // v2 showed the earlier line, whatever ask the client named.
+    expect(send(decided, fromPage("v2", "Pick a color"))).toMatchObject({
+      stamps: [["page:layouts", "Pick a layout", "replaced"]],
+      after: ["page:layouts:open"],
+    });
+  });
+
+  it("answers nothing from a version that showed no line, though a later version asks", () => {
+    // S49: v1 asked nothing; v2 asks "Approve B?".
+    const b = publish(version("layouts"), version("v2", "Approve B?"));
+    expect(send(b, fromPage("layouts"))).toEqual({
+      bonds: [],
+      stamps: [],
+      after: ["page:v2:open"],
+    });
+    // S51: v2 withdrew A while its tool result was pending, and v3 asked C.
+    const c = publish(
+      version("layouts", "Approve A?"),
+      version("v2", ""),
+      version("v3", "Approve C?"),
+    );
+    expect(send(c, fromPage("v2")).after).toEqual(["page:layouts:withdrawn", "page:v3:open"]);
+    // A version no ask recorded, such as one older than the list keeps, answers nothing.
+    expect(send(c, fromPage("v9")).bonds).toEqual([]);
+  });
+
+  it("answers no ask from a version no ask of the page recorded, and leaves older apps be", () => {
+    // S54: a page asked before versions were recorded: its ask waits for another answer.
+    const earlier = thread({
+      asks: [{ ...open("page:layouts", page("layouts"), 1), text: "Pick" }],
+    });
+    expect(send(earlier, fromPage("v2"))).toEqual({
+      bonds: [],
+      stamps: [],
+      after: ["page:layouts:open"],
+    });
+    // Another page's version, named with this page's render id, finds no entry either.
+    const other = publish(version("layouts", "Pick a layout"));
+    const elsewhere = decide(other, version("charts", "Pick a chart", "charts"));
+    expect(send(elsewhere, fromPage("charts")).bonds).toEqual([]);
+    // An app before versions names none: its send stays unbound, as before this change.
+    expect(send(earlier, fromPage()).bonds).toBeUndefined();
   });
 });

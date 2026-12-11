@@ -11,6 +11,7 @@ import {
   ThreadAskId,
   ThreadId,
 } from "@t3tools/contracts";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { htmlRenderFromToolItem, htmlRenderUpdateFromToolItem } from "@t3tools/shared/toolOutput";
 import * as Cause from "effect/Cause";
@@ -152,11 +153,20 @@ export class HtmlRenderIndex extends Context.Service<
     ) => Stream.Stream<HtmlRenderPageChange, HtmlRenderPagesError>;
     /** A change to the thread that page lists may show (its asks, title, deletion). */
     readonly threadChanged: (threadId: ThreadId) => Effect.Effect<void>;
+    /**
+     * Runs `effect` holding the page's lock (by render id). Every writer of a page's ask and index
+     * row holds it across both, so the row never lists a version beside another version's ask.
+     */
+    readonly withPage: <A, E, R>(
+      renderId: string,
+      effect: Effect.Effect<A, E, R>,
+    ) => Effect.Effect<A, E, R>;
   }
 >()("t3/htmlRender/HtmlRenderIndex") {}
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  const pageLocks = yield* KeyedLock.make<string>();
   const changedThreads = yield* PubSub.unbounded<ThreadId>();
   const changed = (threadId: ThreadId) => PubSub.publish(changedThreads, threadId);
 
@@ -311,6 +321,13 @@ const make = Effect.gen(function* () {
           ON json_extract(ask.value, '$.status') = 'open'
           AND json_extract(ask.value, '$.source.type') = 'page'
           AND json_extract(ask.value, '$.source.renderId') = page.render_id
+          -- A page lists its ask only with the version that recorded the ask's line
+          -- (ThreadAsk.shown), never another version's decision.
+          AND EXISTS (
+            SELECT 1 FROM json_each(ask.value, '$.shown') AS shown
+            WHERE json_extract(shown.value, '$.attachmentId') = page.latest_attachment_id
+              AND json_extract(shown.value, '$.text') = json_extract(ask.value, '$.text')
+          )
         WHERE thread.deleted_at IS NULL
           AND ${ofThread ? sql`page.thread_id = ${input.threadId}` : sql`1`}
           AND ${input.renderId === undefined ? sql`1` : sql`page.render_id = ${input.renderId}`}
@@ -390,6 +407,7 @@ const make = Effect.gen(function* () {
     list,
     changes,
     threadChanged,
+    withPage: pageLocks.withLock,
   });
 });
 

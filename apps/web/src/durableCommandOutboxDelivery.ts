@@ -46,6 +46,7 @@ import { readEnvironment } from "./state/environments";
 import { appAtomRegistry } from "./rpc/atomRegistry";
 import { attachmentEnvironment } from "./state/attachments";
 import { readThreadShell } from "./state/entities";
+import { pendingAskReplies } from "./state/needsYou";
 import { environmentServerConfigsAtom } from "./state/server";
 import { readPreparedConnection } from "./state/session";
 import { threadEnvironment } from "./state/threads";
@@ -327,6 +328,7 @@ export async function deliverDurableComposerCommand(
     { reportFailure: false },
   );
   throwOnFailure(result);
+  pendingAskReplies.accepted(command);
   // Placement may have started the thread on another machine: the sent draft follows it there.
   if (command.placement && result._tag === "Success") {
     const sentRef = { environmentId: command.environmentId, threadId: command.threadId };
