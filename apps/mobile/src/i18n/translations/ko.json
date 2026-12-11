@@ -11527,6 +11527,8 @@
   "94085cbbb38a0351": "창 넓히기",
   "d80ba0b64baf79e6": "창 좁히기",
   "8451b629b604f32b": ["너비 ", ["width"], "포인트"],
+  "63e28287901d9efd": [["machine"], "의 알림이 멈췄습니다"],
+  "517fc0362e52e3a8": [["time"], " 이후로 그곳에서 알림을 보낼 수 없습니다."],
   "2a1adc374948a52f": "Nothing needs you",
   "b0a08d2c548e5ce4": "Threads that wait for an answer, a decision or a review show up here.",
   "bd9718b29815cb42": [

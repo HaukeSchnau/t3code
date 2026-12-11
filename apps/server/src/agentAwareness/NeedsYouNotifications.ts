@@ -2,6 +2,8 @@ import {
   askedRunId,
   CommandId,
   type EnvironmentId,
+  isKnownOrchestrationV2EventType,
+  type NeedsYouStalled,
   type NeedsYouSubjectsSnapshot,
   type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
@@ -10,6 +12,7 @@ import {
   type ProjectId,
   type RunId,
   THREAD_ASK_TEXT_MAX_LENGTH,
+  type ThreadAsk,
   type ThreadId,
 } from "@t3tools/contracts";
 import { makeDrainableWorker } from "@t3tools/shared/DrainableWorker";
@@ -22,6 +25,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
@@ -31,6 +35,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import { readRunEnd } from "../orchestration-v2/threadReturn.ts";
 import { userWrotePastLinkCardsAt } from "../orchestration-v2/userTurn.ts";
+import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as LocalAgentAwareness from "./LocalAgentAwareness.ts";
@@ -60,11 +65,35 @@ const HANDLED_END_LIMIT = 2_000;
  * read again from the cursor.
  */
 const RETRY = Schedule.min([Schedule.exponential("1 second"), Schedule.spaced("1 minute")]);
+/** Alerts count as stuck once an event waits unread this long, or a batch failed this often. */
+const STALL_AFTER_MS = 10 * 60_000;
+const STALL_FAILURES = 5;
+/** A stall that goes on alarms each device again this long after APNs took its last alarm. */
+const ALARM_REPEAT_MS = 6 * 60 * 60_000;
+/** An alarm APNs did not answer goes again a minute later, then twice as long each time, to this. */
+const ALARM_RETRY_MAX_MS = 15 * 60_000;
+/** The watch's read of the newest event; one that takes longer counts as failed. */
+const WATCH_READ_TIMEOUT = "30 seconds";
 
 type Shell = OrchestrationV2ThreadShell;
+type GuestMessage = NonNullable<OrchestrationV2AppThread["guestShare"]>["messages"][number];
+type CommittedEvent = OrchestrationV2StoredEvent | OrchestrationEventStore.UnreadableAgentEvent;
 
 const millis = (value: string | DateTime.Utc) =>
   typeof value === "string" ? Date.parse(value) : DateTime.toEpochMillis(value);
+
+/** A time the ledger records. One that is not a time makes its event unreadable. */
+const timeOf = (value: string | DateTime.Utc) => {
+  const at = millis(value);
+  return Number.isFinite(at) ? Effect.succeed(at) : Effect.die(new Error(`Not a time: ${value}`));
+};
+
+const skipped = (type: string, sequence: number, cause?: Cause.Cause<unknown>) =>
+  Effect.logWarning("needs-you skipped an event it cannot read", {
+    type,
+    sequence,
+    ...(cause === undefined ? {} : { cause }),
+  });
 
 type ThreadEvent = Extract<
   OrchestrationV2DomainEvent,
@@ -107,6 +136,79 @@ const THREAD_EVENT_TYPES: ReadonlySet<string> = new Set(
 
 const carriesThread = (event: OrchestrationV2DomainEvent): event is ThreadEvent =>
   THREAD_EVENT_TYPES.has(event.type);
+
+// What the service reads of each event it acts on. Anything else is skipped with a log line
+// instead of failing its batch: a visit's payload read as a thread once stopped every alert.
+const Time = Schema.Union([Schema.String, Schema.DateTimeUtc]);
+const isThreadPayload = Schema.is(
+  Schema.Struct({
+    lineage: Schema.Struct({
+      relationshipToParent: Schema.NullOr(Schema.String),
+      sideChat: Schema.optional(Schema.Boolean),
+      workflowStep: Schema.optional(Schema.Boolean),
+    }),
+    asks: Schema.optional(
+      Schema.Array(
+        Schema.Struct({
+          id: Schema.String,
+          source: Schema.Struct({ type: Schema.String, runId: Schema.optional(Schema.String) }),
+          text: Schema.String,
+          raisedAt: Schema.String,
+          status: Schema.String,
+        }),
+      ),
+    ),
+    guestShare: Schema.optional(
+      Schema.NullOr(
+        Schema.Struct({
+          messages: Schema.Array(
+            Schema.Struct({ id: Schema.String, status: Schema.String, submittedAt: Schema.String }),
+          ),
+        }),
+      ),
+    ),
+  }),
+);
+const isRunPayload = Schema.is(
+  Schema.Struct({ id: Schema.String, status: Schema.String, completedAt: Schema.NullOr(Time) }),
+);
+const isRequestPayload = Schema.is(
+  Schema.Struct({
+    id: Schema.String,
+    kind: Schema.String,
+    status: Schema.String,
+    createdAt: Time,
+  }),
+);
+const isTurnItemPayload = Schema.is(Schema.Struct({ type: Schema.String, status: Schema.String }));
+const isCardPayload = Schema.is(
+  Schema.Struct({
+    id: Schema.String,
+    nodeId: Schema.NullOr(Schema.String),
+    startedAt: Schema.optional(Schema.NullOr(Time)),
+    updatedAt: Time,
+  }),
+);
+
+/** Whether the service can use the event: a type this build knows, carrying what it reads. */
+function readableEvent(event: OrchestrationV2DomainEvent): boolean {
+  if (carriesThread(event)) return isThreadPayload(event.payload);
+  switch (event.type) {
+    case "run.updated":
+      return isRunPayload(event.payload);
+    case "runtime-request.updated":
+      return isRequestPayload(event.payload);
+    case "turn-item.updated":
+      // Only the cards it reads are checked further; streaming items pass on their type.
+      return (
+        isTurnItemPayload(event.payload) &&
+        ((event.payload.type !== "secret_request" && event.payload.type !== "link_request") ||
+          isCardPayload(event.payload))
+      );
+    default:
+      return isKnownOrchestrationV2EventType(event.type);
+  }
+}
 
 /** Whether the event can change what a thread needs, its count or a held completion. */
 export function changesNeeds(event: OrchestrationV2DomainEvent): boolean {
@@ -152,6 +254,8 @@ export class NeedsYouNotifications extends Context.Service<
     readonly recorded: (sequence: number) => Effect.Effect<void>;
     /** Waits until events through `sequence` are recorded and every delivery is done. */
     readonly settle: (sequence: number) => Effect.Effect<void>;
+    /** Whether alerts are stuck, now and on each change, for clients' server status. */
+    readonly stalled: Stream.Stream<NeedsYouStalled | null>;
     readonly start: Effect.Effect<void, never, Scope.Scope>;
   }
 >()("t3/agentAwareness/NeedsYouNotifications") {}
@@ -168,6 +272,7 @@ export const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const ledger = yield* NeedsYouLedger.NeedsYouLedger;
   const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
+  const eventStore = yield* OrchestrationEventStore.OrchestrationEventStore;
   const nowMs = DateTime.now.pipe(Effect.map(DateTime.toEpochMillis));
   // Every thread's current shell, for the count; kept under `serial` below.
   const shells = new Map<ThreadId, Shell>();
@@ -182,6 +287,10 @@ export const make = Effect.gen(function* () {
   let committed = -1;
   // The first start: what began before it is history, also when a later event repeats it.
   let firstStart = 0;
+  // Reads that failed since events last got through, and when the first of them failed.
+  let failures = 0;
+  let failingSince = 0;
+  const stalled = yield* SubscriptionRef.make<NeedsYouStalled | null>(null);
 
   const logged = <A, E, R>(label: string, effect: Effect.Effect<A, E, R>) =>
     effect.pipe(Effect.catchCause((cause) => Effect.logWarning(label, { cause })));
@@ -293,7 +402,9 @@ export const make = Effect.gen(function* () {
     if (verdict === "drop") return { state: "dropped", superseded } as const;
     // Tasks delegated from another environment alert on web only; the phone counts this server's.
     const tokens =
-      shell === null || isTopLevel(shell) ? yield* awareness.alertTargets(subject.kind) : [];
+      shell === null || isTopLevel(shell)
+        ? (yield* awareness.alertTargets(subject.kind)).map((target) => target.token)
+        : [];
     return {
       state: "published",
       tokens,
@@ -366,60 +477,68 @@ export const make = Effect.gen(function* () {
       ended.add(id);
       resolve.add(id);
     };
-    for (const { event } of events) {
+    // A need the thread brought along is new here when it arrived, also after the first start.
+    const timeSince = Effect.fnUntraced(function* (at: string, arrivedAt: string | null) {
+      const time = yield* timeOf(at);
+      return arrivedAt === null ? time : Math.max(time, yield* timeOf(arrivedAt));
+    });
+    const readAsk = Effect.fnUntraced(function* (
+      threadId: ThreadId,
+      ask: ThreadAsk,
+      seenAt: number,
+      arrivedAt: string | null,
+    ) {
+      const id = `ask:${ask.id}`;
+      const run = askedRunId(ask);
+      const changes: Array<() => void> =
+        run === undefined ? [] : [() => supersede.add(`run:${run}`)];
+      if (ask.status !== "open") return [...changes, () => end(id)];
+      const subject: NeedsYouLedger.NewSubject = {
+        id,
+        source: "ask",
+        kind: "input",
+        threadId,
+        sourceThreadId: threadId,
+        at: yield* timeSince(ask.raisedAt, arrivedAt),
+        text: ask.text,
+        replaces: ask.source.type === "turn_end" ? `run:${ask.source.runId}` : undefined,
+      };
+      changes.push(() => {
+        add(subject);
+        if (!openSeenAt.has(id)) openSeenAt.set(id, seenAt);
+        if (ended.has(id)) reopened.add(id);
+      });
+      return changes;
+    });
+    const readGuestMessage = Effect.fnUntraced(function* (
+      threadId: ThreadId,
+      message: GuestMessage,
+      arrivedAt: string | null,
+    ) {
+      const id = `guest:${message.id}`;
+      if (message.status !== "pending") return [() => end(id)];
+      const subject: NeedsYouLedger.NewSubject = {
+        id,
+        source: "guest",
+        kind: "input",
+        threadId,
+        sourceThreadId: threadId,
+        at: yield* timeSince(message.submittedAt, arrivedAt),
+      };
+      return [() => add(subject)];
+    });
+    const readEvent = Effect.fn("NeedsYouNotifications.readEvent")(function* (
+      event: OrchestrationV2DomainEvent,
+    ) {
+      const changes: Array<() => void> = [];
       const threadId = event.threadId;
-      if (carriesThread(event)) {
-        const thread = event.payload;
-        if (!isTopLevel(thread)) continue;
-        // A need the thread brought along is new here when it arrived, also after the first start.
-        const arrivedAt = thread.move?.state === "arrived" ? Date.parse(thread.move.at) : 0;
-        const since = (at: number) => Math.max(at, arrivedAt);
-        // Asks end with any thread change, such as settling, not only with their own event.
-        for (const ask of thread.asks ?? []) {
-          const id = `ask:${ask.id}`;
-          const run = askedRunId(ask);
-          if (run !== undefined) supersede.add(`run:${run}`);
-          if (ask.status !== "open") {
-            end(id);
-            continue;
-          }
-          add({
-            id,
-            source: "ask",
-            kind: "input",
-            threadId,
-            sourceThreadId: threadId,
-            at: since(Date.parse(ask.raisedAt)),
-            text: ask.text,
-            replaces: ask.source.type === "turn_end" ? `run:${ask.source.runId}` : undefined,
-          });
-          if (!openSeenAt.has(id)) openSeenAt.set(id, DateTime.toEpochMillis(event.occurredAt));
-          if (ended.has(id)) reopened.add(id);
-        }
-        if (event.type !== "thread.guest-share-updated") continue;
-        for (const message of thread.guestShare?.messages ?? []) {
-          const id = `guest:${message.id}`;
-          if (message.status !== "pending") {
-            end(id);
-            continue;
-          }
-          add({
-            id,
-            source: "guest",
-            kind: "input",
-            threadId,
-            sourceThreadId: threadId,
-            at: since(Date.parse(message.submittedAt)),
-          });
-        }
-        continue;
-      }
       switch (event.type) {
         case "run.updated": {
           const run = event.payload;
-          if (run.status !== "completed" && run.status !== "failed") break;
+          const status = run.status;
+          if (status !== "completed" && status !== "failed") break;
           if (run.completedAt === null) break;
-          const at = millis(run.completedAt);
+          const at = yield* timeOf(run.completedAt);
           // A run whose workspace preparation failed runs again under its id: each end is its
           // own, and the repeated updates of one end are not.
           const runEnd = `${run.id}@${at}`;
@@ -428,19 +547,21 @@ export const make = Effect.gen(function* () {
           if (shell === null || !isTopLevel(shell)) break;
           const ended = yield* readRunEnd(threads.getThreadRecords, threadId, run.id);
           if (ended === null) break;
-          ends.push(runEnd);
-          if (run.status === "completed") checks.push({ runId: run.id, threadId, endedAt: at });
-          if (run.status === "failed" || (ended.startedByUser && !ended.stopRequested)) {
+          const alerts = status === "failed" || (ended.startedByUser && !ended.stopRequested);
+          changes.push(() => {
+            ends.push(runEnd);
+            if (status === "completed") checks.push({ runId: run.id, threadId, endedAt: at });
+            if (!alerts) return;
             add({
-              id: run.status === "completed" ? `run:${run.id}` : `run:${runEnd}`,
+              id: status === "completed" ? `run:${run.id}` : `run:${runEnd}`,
               source: "run",
-              kind: run.status,
+              kind: status,
               threadId,
               sourceThreadId: threadId,
               at,
             });
             returns.push({ threadId, runId: run.id, end: runEnd });
-          }
+          });
           break;
         }
         case "runtime-request.updated": {
@@ -448,20 +569,23 @@ export const make = Effect.gen(function* () {
           if (request.kind === "auth_refresh") break;
           const id = `request:${request.id}`;
           if (request.status !== "pending") {
-            end(id);
+            changes.push(() => end(id));
             break;
           }
           const kind = request.kind === "user_input" ? "input" : "approval";
+          const at = yield* timeOf(request.createdAt);
           const owner = yield* ownerOf(threadId, kind);
           if (owner === null) break;
-          add({
-            id,
-            source: "request",
-            kind,
-            threadId: owner.id,
-            sourceThreadId: threadId,
-            at: millis(request.createdAt),
-          });
+          changes.push(() =>
+            add({
+              id,
+              source: "request",
+              kind,
+              threadId: owner.id,
+              sourceThreadId: threadId,
+              at,
+            }),
+          );
           break;
         }
         case "turn-item.updated": {
@@ -469,24 +593,60 @@ export const make = Effect.gen(function* () {
           if (item.type !== "secret_request" && item.type !== "link_request") break;
           const id = `request:${item.id}`;
           if (item.status !== "waiting") {
-            end(id);
+            changes.push(() => end(id));
             break;
           }
           if (item.nodeId === null) break;
+          const at = yield* timeOf(item.startedAt ?? item.updatedAt);
           const owner = yield* ownerOf(threadId, "input");
           if (owner === null) break;
-          add({
-            id,
-            source: "request",
-            kind: "input",
-            threadId: owner.id,
-            sourceThreadId: threadId,
-            at: millis(item.startedAt ?? item.updatedAt),
-          });
+          changes.push(() =>
+            add({
+              id,
+              source: "request",
+              kind: "input",
+              threadId: owner.id,
+              sourceThreadId: threadId,
+              at,
+            }),
+          );
           break;
         }
         default:
           break;
+      }
+      return changes;
+    });
+    // An event is read in parts, a thread's asks and guest messages each on its own, and a part
+    // changes the batch only once all of it was read. One the service cannot read, such as an ask
+    // whose raise time is not a time, is skipped, and the rest of its event still counts.
+    const partsOf = (event: OrchestrationV2DomainEvent) => {
+      if (!carriesThread(event)) return [readEvent(event)];
+      const thread = event.payload;
+      if (!isTopLevel(thread)) return [];
+      const seenAt = DateTime.toEpochMillis(event.occurredAt);
+      const arrivedAt = thread.move?.state === "arrived" ? thread.move.at : null;
+      return [
+        // Asks end with any thread change, such as settling, not only with their own event.
+        ...(thread.asks ?? []).map((ask) => readAsk(event.threadId, ask, seenAt, arrivedAt)),
+        ...(event.type === "thread.guest-share-updated"
+          ? (thread.guestShare?.messages ?? []).map((message) =>
+              readGuestMessage(event.threadId, message, arrivedAt),
+            )
+          : []),
+      ];
+    };
+    for (const { sequence, event } of events) {
+      for (const part of partsOf(event)) {
+        const changes = yield* part.pipe(
+          // A read that dies on what the event holds would die again every time; a failure, such
+          // as a database read, fails the batch to be read again.
+          Effect.catchCauseIf(
+            (cause) => !Cause.hasFails(cause) && !Cause.hasInterrupts(cause),
+            (cause) => skipped(event.type, sequence, cause).pipe(Effect.as([])),
+          ),
+        );
+        for (const change of changes) change();
       }
     }
     return {
@@ -518,10 +678,22 @@ export const make = Effect.gen(function* () {
   });
 
   const processEvents = Effect.fn("NeedsYouNotifications.processEvents")(function* (
-    events: ReadonlyArray<OrchestrationV2StoredEvent>,
+    received: ReadonlyArray<CommittedEvent>,
   ) {
-    const last = events.at(-1);
+    const last = received.at(-1);
     if (last === undefined) return;
+    // The cursor still moves past what is skipped, so one event cannot hold up every later one.
+    const events: Array<OrchestrationV2StoredEvent> = [];
+    for (const stored of received) {
+      if ("event" in stored && readableEvent(stored.event)) {
+        events.push(stored);
+        continue;
+      }
+      yield* skipped(
+        "event" in stored ? stored.event.type : stored.unreadableType,
+        stored.sequence,
+      );
+    }
     // Current shells, read once per batch: decisions and the count use the same state.
     const batch = new Map<ThreadId, Shell | null>();
     const shellOf = (threadId: ThreadId) =>
@@ -592,7 +764,7 @@ export const make = Effect.gen(function* () {
         ? [{ id: subject.id, at: derived.openSeenAt.get(subject.id) ?? subject.at }]
         : [];
     });
-    eventsSinceCursor += events.length;
+    eventsSinceCursor += received.length;
     const relevant =
       decided.length > 0 ||
       rearrived.length > 0 ||
@@ -630,7 +802,11 @@ export const make = Effect.gen(function* () {
     // whatever is still due.
     if (relevant || waitingChanged) yield* requestDelivery;
     // Reading again after a failure goes back to the cursor; what was recorded stays recorded.
-    yield* SubscriptionRef.update(processed, (through) => Math.max(through, last.sequence));
+    const through = yield* SubscriptionRef.get(processed);
+    if (last.sequence > through) {
+      failures = 0;
+      yield* SubscriptionRef.set(processed, last.sequence);
+    }
   });
 
   /** Reminders that came due, from current state. */
@@ -699,7 +875,7 @@ export const make = Effect.gen(function* () {
           },
           decision: {
             state: "published",
-            tokens: yield* awareness.alertTargets("digest"),
+            tokens: (yield* awareness.alertTargets("digest")).map((target) => target.token),
             quiet: false,
           },
         },
@@ -864,16 +1040,32 @@ export const make = Effect.gen(function* () {
    */
   const consume = Effect.suspend(() => {
     eventsSinceCursor = 0;
-    return Stream.runForEachArray(threads.streamDomainEventsAfter(committed), (events) =>
-      serial.withPermit(processEvents(events)),
+    // Rows this build cannot decode, such as a newer build's after a downgrade, come back to be
+    // skipped instead of failing the read every time.
+    return Stream.runForEachArray(threads.streamDomainEventsAfter(committed), (batch) =>
+      serial.withPermit(
+        Effect.gen(function* () {
+          const events = batch.filter(
+            (element): element is CommittedEvent => !("caughtUp" in element),
+          );
+          yield* processEvents(events);
+          // The replay caught up: reading works again, also where nothing new happened to read.
+          if (events.length < batch.length) failures = 0;
+        }),
+      ),
     );
   }).pipe(
     Effect.catchCause((cause) =>
       Cause.hasInterruptsOnly(cause)
         ? Effect.interrupt
-        : Effect.logWarning("needs-you events failed; reading again from the cursor", {
-            cause,
-          }).pipe(Effect.andThen(Effect.fail(cause))),
+        : Effect.gen(function* () {
+            if (failures === 0) failingSince = yield* nowMs;
+            failures += 1;
+            yield* Effect.logWarning("needs-you events failed; reading again from the cursor", {
+              cause,
+            });
+            return yield* Effect.fail(cause);
+          }),
     ),
     Effect.retry(RETRY),
   );
@@ -882,6 +1074,130 @@ export const make = Effect.gen(function* () {
     Effect.sleep(TICK_MS).pipe(
       Effect.andThen(serial.withPermit(logged("needs-you tick failed", tick))),
     ),
+  );
+
+  // The newest events the watch saw unread, oldest first, with when it first saw each.
+  let unread: Array<{ readonly sequence: number; readonly seenAt: number }> = [];
+  // When the watch first failed to read the newest event, while it still fails.
+  let blindSince: number | null = null;
+  // While alerts are stuck: since when, and for each device sent the alarm when it is due next and
+  // how many sends in a row APNs did not answer. Keyed by device, so a new token doesn't reset it.
+  // APNs refusing a token bars only that token, so the device's next token still gets it.
+  let alarm: {
+    readonly since: number;
+    readonly due: Map<string, { readonly at: number; readonly misses: number }>;
+    readonly refused: Set<string>;
+  } | null = null;
+
+  /** Straight to the devices, past the ledger and the lock, which the stuck service may hold. */
+  const sendAlarm = Effect.fn("NeedsYouNotifications.sendAlarm")(function* () {
+    const current = alarm;
+    if (current === null) return;
+    const { environmentId, label } = yield* serverEnvironment.getDescriptor;
+    const minutes = Math.max(1, Math.round(((yield* nowMs) - current.since) / 60_000));
+    const hours = Math.round(minutes / 60);
+    const stuckFor =
+      minutes < 120
+        ? `${minutes} ${minutes === 1 ? "minute" : "minutes"}`
+        : `${hours} ${hours === 1 ? "hour" : "hours"}`;
+    const push: LocalAgentAwareness.NeedsYouPush = {
+      title: "Alerts are stuck",
+      body: `Alerts from ${label} stopped ${stuckFor} ago. Threads may be waiting for you.`,
+      environmentId,
+      threadId: "",
+      deepLink: "/",
+      kind: "alarm",
+      collapseKey: "needs-you-stalled",
+    };
+    for (const { deviceId, token } of yield* awareness.alertTargets("alarm")) {
+      // The watch may have cleared it while APNs held the send to an earlier device.
+      if (alarm !== current) return;
+      const due = current.due.get(deviceId);
+      if (current.refused.has(token) || (due !== undefined && due.at > (yield* nowMs))) continue;
+      // Without an APNs answer it goes to that device again, backing off; the collapse id folds
+      // the copies. A device that stopped wanting it was not sent it, and is asked again next time.
+      const outcome = yield* awareness.deliverAlarm({ token, push });
+      if (outcome === "gone") continue;
+      if (outcome === "rejected") {
+        current.refused.add(token);
+        continue;
+      }
+      const misses = outcome === "failed" ? (due?.misses ?? 0) + 1 : 0;
+      const wait =
+        misses === 0 ? ALARM_REPEAT_MS : Math.min(TICK_MS * 2 ** (misses - 1), ALARM_RETRY_MAX_MS);
+      current.due.set(deviceId, { at: (yield* nowMs) + wait, misses });
+    }
+  });
+
+  // One fiber sends alarms, so the watch never waits on APNs; a request during a send asks for
+  // one more.
+  let alarmRequested = false;
+  const alarms = yield* makeDrainableWorker((_: void) =>
+    Effect.suspend(() => {
+      alarmRequested = false;
+      return logged("needs-you alarm failed", sendAlarm());
+    }),
+  );
+  const requestAlarm = Effect.suspend(() => {
+    if (alarmRequested) return Effect.void;
+    alarmRequested = true;
+    return alarms.enqueue(undefined);
+  });
+
+  /**
+   * Watches the event reading from outside it: alerts are stuck once an event waited unread for
+   * ten minutes, the newest event could not be read for as long, or reading failed five times in
+   * a row. It alarms each device once, again only when the stall lasts hours, and clears itself
+   * once nothing waits unread and reading works again.
+   */
+  const watch = Effect.fn("NeedsYouNotifications.watch")(function* () {
+    const now = yield* nowMs;
+    const latest = yield* eventStore.latestAgentSequence().pipe(
+      Effect.timeout(WATCH_READ_TIMEOUT),
+      Effect.catchCause((cause) =>
+        Effect.logWarning("needs-you watch could not read the newest event", { cause }).pipe(
+          Effect.as(null),
+        ),
+      ),
+    );
+    // Read after the query, which can take seconds: reading may have caught up meanwhile.
+    const through = yield* SubscriptionRef.get(processed);
+    unread = unread.filter((entry) => entry.sequence > through);
+    if (latest === null) {
+      blindSince ??= now;
+    } else {
+      blindSince = null;
+      if (latest > (unread.at(-1)?.sequence ?? through)) {
+        unread.push({ sequence: latest, seenAt: now });
+      }
+    }
+    if (alarm === null) {
+      const behindSince = Math.min(unread[0]?.seenAt ?? now, blindSince ?? now);
+      const since = Math.min(
+        now - behindSince >= STALL_AFTER_MS ? behindSince : Infinity,
+        failures >= STALL_FAILURES ? failingSince : Infinity,
+      );
+      if (since === Infinity) return;
+      alarm = { since, due: new Map(), refused: new Set() };
+      const stalledSince = DateTime.formatIso(DateTime.makeUnsafe(since));
+      yield* SubscriptionRef.set(stalled, { since: stalledSince });
+      yield* Effect.logWarning("needs-you alerts are stuck", {
+        since: stalledSince,
+        readThrough: through,
+        latest,
+        failures,
+      });
+    } else if (unread.length === 0 && blindSince === null && failures < STALL_FAILURES) {
+      alarm = null;
+      yield* SubscriptionRef.set(stalled, null);
+      yield* Effect.logInfo("needs-you alerts caught up");
+      return;
+    }
+    yield* requestAlarm;
+  });
+
+  const watching = Effect.forever(
+    Effect.sleep(TICK_MS).pipe(Effect.andThen(logged("needs-you watch failed", watch()))),
   );
 
   const recorded = Effect.fn("NeedsYouNotifications.recorded")(function* (sequence: number) {
@@ -900,6 +1216,7 @@ export const make = Effect.gen(function* () {
       yield* recorded(sequence);
       yield* deliveries.drain;
     }),
+    stalled: SubscriptionRef.changes(stalled),
     start: forkParked(
       Effect.gen(function* () {
         yield* initialize.pipe(
@@ -910,7 +1227,7 @@ export const make = Effect.gen(function* () {
         yield* requestDelivery;
         yield* Effect.all([consume, ticks], { concurrency: "unbounded", discard: true });
       }).pipe(Effect.catchCause((cause) => Effect.logWarning("needs-you stopped", { cause }))),
-    ),
+    ).pipe(Effect.andThen(forkParked(watching))),
   });
 });
 

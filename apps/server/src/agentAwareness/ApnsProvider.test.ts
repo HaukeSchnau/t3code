@@ -224,4 +224,38 @@ describe("accountless APNs provider", () => {
       yield* Deferred.await(closed);
     }).pipe(Effect.scoped),
   );
+  it.effect("fails a request whose stream ends without an answer, so it is retried", () =>
+    Effect.gen(function* () {
+      // An APNs stand-in that ends the stream before sending any headers.
+      const server = NodeHttp2.createServer();
+      server.on("stream", (stream) => stream.close(NodeHttp2.constants.NGHTTP2_NO_ERROR));
+      const port = yield* Effect.acquireRelease(
+        Effect.callback<number>((resume) => {
+          server.listen(0, "127.0.0.1", () => {
+            const address = server.address();
+            resume(Effect.succeed(typeof address === "object" && address ? address.port : 0));
+          });
+        }),
+        () => Effect.callback<void>((resume) => void server.close(() => resume(Effect.void))),
+      );
+      const exit = yield* Effect.exit(
+        sendApnsRequest({
+          origin: `http://127.0.0.1:${port}`,
+          headers: makeApnsHeaders({
+            target: {
+              token: "device-token",
+              bundleId: "com.t3tools.t3code",
+              environment: "sandbox",
+            },
+            providerToken: "provider-token",
+            pushType: "alert",
+            priority: "10",
+          }),
+          payload: { aps: { badge: 1 } },
+          tokenSuffix: "e-token",
+        }),
+      );
+      expect(Exit.isFailure(exit)).toBe(true);
+    }).pipe(Effect.scoped),
+  );
 });

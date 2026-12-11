@@ -12300,6 +12300,8 @@
   "94085cbbb38a0351": "Élargir le volet",
   "d80ba0b64baf79e6": "Rétrécir le volet",
   "8451b629b604f32b": [["width"], " points de large"],
+  "63e28287901d9efd": ["Les alertes sont bloquées sur ", ["machine"]],
+  "517fc0362e52e3a8": ["Depuis ", ["time"], ", rien là-bas ne peut vous prévenir."],
   "2a1adc374948a52f": "Nothing needs you",
   "b0a08d2c548e5ce4": "Threads that wait for an answer, a decision or a review show up here.",
   "bd9718b29815cb42": [

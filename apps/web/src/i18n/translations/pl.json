@@ -25637,6 +25637,12 @@
   "4845d80ee1fe19a3": "Do ustąpienia problemu",
   "8ecce321b138f497": "Na 1 godzinę",
   "ade891d044b9530c": "Do jutra",
+  "466ab2d42d4d0a56": ["Alerty z ", { "i": 1, "v": "v" }, " przestały działać"],
+  "180b22ef87ef170f": [
+    "Od ",
+    { "i": 1, "v": "v" },
+    " nic stamtąd nie może cię powiadomić. Wątki mogą na ciebie czekać."
+  ],
   "7737f15cc36390b8": ", potrzebuje Ciebie",
   "47b0ec14afc8d78e": ", niepowodzenie",
   "d65c42826207b5ea": ", gotowe",

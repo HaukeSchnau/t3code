@@ -264,7 +264,12 @@ export function sendApnsRequest(input: {
         });
         request.once("error", (cause) => finish(() => reject(cause)));
         request.on("end", () => {
-          const status = Number(responseHeaders[":status"] ?? 0);
+          // A stream that ends without an answer is a lost connection, not APNs refusing the token.
+          if (responseHeaders[":status"] === undefined) {
+            finish(() => reject(new Error("APNs ended the stream without answering")));
+            return;
+          }
+          const status = Number(responseHeaders[":status"]);
           finish(() =>
             resolve({
               ok: status >= 200 && status < 300,
