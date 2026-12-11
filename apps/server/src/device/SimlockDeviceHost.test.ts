@@ -15,6 +15,7 @@ import * as Effect from "effect/Effect";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -88,6 +89,7 @@ const fakePool = (
     let renewStatus = 200;
     let statusCode = 200;
     let catalog: unknown = CATALOG;
+    let status: unknown = options.status ?? {};
     let leaseDeadline = Infinity;
     const http = HttpClient.make((request) =>
       Effect.gen(function* () {
@@ -99,7 +101,7 @@ const fakePool = (
         if (request.headers.authorization !== "Bearer agent-token")
           return json({ error: { code: "UNAUTHENTICATED", message: "Unknown bearer token" } }, 401);
         if (url.pathname === "/v1/catalog") return json(catalog);
-        if (url.pathname === "/v1/status") return json(options.status ?? {}, statusCode);
+        if (url.pathname === "/v1/status") return json(status, statusCode);
         if (url.pathname.endsWith("/renew") && options.maxTtlMs !== undefined) {
           if (now >= leaseDeadline) return json({}, 404);
           const body =
@@ -132,6 +134,10 @@ const fakePool = (
             JSON.parse(yield* fs.readFileString(configFile)) as { stateDir: string }
           ).stateDir;
           if (command === "open") {
+            if (options.holdOpen) {
+              yield* Deferred.succeed(options.holdOpen.entered, undefined);
+              yield* Deferred.await(options.holdOpen.proceed);
+            }
             if (options.failOpen) {
               return {
                 stdout: JSON.stringify(options.failOpen),
@@ -143,10 +149,6 @@ const fakePool = (
                 stdoutInvalidUtf8: false,
                 stderrInvalidUtf8: false,
               };
-            }
-            if (options.holdOpen) {
-              yield* Deferred.succeed(options.holdOpen.entered, undefined);
-              yield* Deferred.await(options.holdOpen.proceed);
             }
             const dir = path.join(stateDir, "remote-connections");
             yield* fs.makeDirectory(dir, { recursive: true });
@@ -185,6 +187,9 @@ const fakePool = (
       },
       setStatusCode: (next: number) => {
         statusCode = next;
+      },
+      setStatus: (next: unknown) => {
+        status = next;
       },
     };
   });
@@ -595,6 +600,360 @@ describe("Simlock device host", () => {
       // The failed open freed its slot.
       expect(yield* ready.devices.boot(iphone!).pipe(Effect.flip)).toBeDefined();
       yield* Scope.close(scope, Exit.void);
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  const POOL_WORKERS = [
+    {
+      id: "w-mac",
+      label: "mac",
+      connection: "connected",
+      drained: false,
+      catalog: [{ platform: "ios" }, { platform: "android" }],
+    },
+    {
+      id: "w-linux",
+      label: "linux",
+      connection: "connected",
+      drained: false,
+      catalog: [{ platform: "android" }],
+    },
+  ];
+
+  it.effect(
+    "says the pool was busy, for how long and at which place, when the queue times out",
+    () =>
+      Effect.gen(function* () {
+        const holdOpen = {
+          entered: yield* Deferred.make<void>(),
+          proceed: yield* Deferred.make<void>(),
+        };
+        const pool = yield* fakePool({
+          holdOpen,
+          // agent-device 0.21.43's allocate gives up after 330 s, just before Simlock's queue does.
+          failOpen: {
+            error: {
+              message: "Daemon request timed out",
+              hint: "Verify the remote daemon URL, auth token, and remote host logs.",
+              details: { reason: "daemon_transport_timeout", timeoutMs: 330_000 },
+            },
+          },
+        });
+        const ready = yield* (yield* makeHost(pool, config(), yield* Scope.make())).ensureReady(
+          () => Effect.void,
+        );
+        const [iphone] = (yield* ready.devices.list).devices;
+        const opening = yield* ready.devices.boot(iphone!).pipe(Effect.flip, Effect.forkChild);
+        yield* Deferred.await(holdOpen.entered);
+        const queued = (platform: string, model: string, queuePosition: number) => ({
+          id: `req-${model}`,
+          requesterId: `lease-${model}`,
+          spec: { platform, model },
+          createdAt: 1_000,
+          stage: "queued",
+          queuePosition,
+          workers: [
+            { workerId: "w-mac", reason: "full", capacityReason: "platform-running-limit" },
+            { workerId: "w-linux", reason: "no-driver" },
+          ],
+        });
+        pool.setStatus({
+          workers: POOL_WORKERS,
+          waiting: [queued("android", "Pixel 9", 1), queued("ios", "iPhone 17 Pro", 2)],
+        });
+        yield* TestClock.adjust("320 seconds");
+        // Simlock drops the request once agent-device gives up, which can be before it exits.
+        pool.setStatus({ workers: POOL_WORKERS, waiting: [] });
+        yield* TestClock.adjust("10 seconds");
+        yield* Deferred.succeed(holdOpen.proceed, undefined);
+
+        const failure = yield* Fiber.join(opening);
+        expect(failure.message).toBe(
+          "Device pool is unavailable: it is busy. No iOS device came free in 5m 30s, so nothing was leased. When T3 last checked, this request was at position 2 in Simlock's queue. Simlock says: mac has every iOS slot in use. Try again later.",
+        );
+        expect(pool.ran("close")).toHaveLength(1);
+      }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  it("claims a queued request only when it is the one match, and names what each worker lacks", () => {
+    const pixel = { platform: "android", model: "Pixel 9" } as const;
+    const queued = (createdAt: number, queuePosition: number) => ({
+      id: `req-${createdAt}`,
+      spec: pixel,
+      createdAt,
+      stage: "queued",
+      queuePosition,
+      workers: [
+        { workerId: "w-mac", reason: "full", capacityReason: "global-running-limit" },
+        { workerId: "w-linux", reason: "full", capacityReason: "memory-pressure" },
+        { workerId: "w-lab", reason: "no-free-physical" },
+      ],
+    });
+    const target = { ...pixel, osVersion: undefined };
+    const why = [
+      "mac has every device slot in use",
+      "linux is short on memory",
+      "w-lab has no matching enrolled device free",
+    ];
+    const one = { workers: POOL_WORKERS, waiting: [queued(1_000, 3)] };
+    const two = { workers: POOL_WORKERS, waiting: [queued(1_000, 3), queued(2_000, 4)] };
+
+    expect(SimlockDeviceHost.queueSighting(one, target, 1)).toEqual({
+      stage: "queued",
+      requestId: "req-1000",
+      position: 3,
+      why,
+    });
+    // Two opens of one device, or two requests for it: T3 can't tell whose place is whose.
+    expect(SimlockDeviceHost.queueSighting(one, target, 2)).toEqual({
+      stage: "queued",
+      requestId: undefined,
+      position: undefined,
+      why,
+    });
+    expect(SimlockDeviceHost.queueSighting(two, target, 1)).toMatchObject({ position: undefined });
+    expect(
+      SimlockDeviceHost.queueSighting(
+        { waiting: [{ id: "req-1000", spec: pixel, createdAt: 1_000, stage: "starting" }] },
+        target,
+        1,
+      ),
+    ).toEqual({ stage: "started", requestId: "req-1000" });
+    // Once claimed, the request is followed by its id, whatever else queues for the device.
+    expect(
+      SimlockDeviceHost.queueSighting(
+        {
+          workers: POOL_WORKERS,
+          waiting: [
+            { id: "req-1000", spec: pixel, createdAt: 1_000, stage: "starting" },
+            queued(2_000, 1),
+          ],
+        },
+        target,
+        2,
+        "req-1000",
+      ),
+    ).toEqual({ stage: "started", requestId: "req-1000" });
+    expect(SimlockDeviceHost.queueSighting(two, target, 2, "req-2000")).toMatchObject({
+      requestId: "req-2000",
+      position: 4,
+    });
+    expect(
+      SimlockDeviceHost.queueSighting(one, { ...target, model: "Pixel 8" }, 1),
+    ).toBeUndefined();
+  });
+
+  it.effect("says the pool was busy when Simlock's own queue times out", () =>
+    Effect.gen(function* () {
+      const holdOpen = {
+        entered: yield* Deferred.make<void>(),
+        proceed: yield* Deferred.make<void>(),
+      };
+      const pool = yield* fakePool({
+        holdOpen,
+        failOpen: { error: { message: "Lease request timed out waiting for a device" } },
+        status: { workers: POOL_WORKERS, waiting: [] },
+      });
+      const ready = yield* (yield* makeHost(pool, config(), yield* Scope.make())).ensureReady(
+        () => Effect.void,
+      );
+      const [iphone] = (yield* ready.devices.list).devices;
+      const opening = yield* ready.devices.boot(iphone!).pipe(Effect.flip, Effect.forkChild);
+      yield* Deferred.await(holdOpen.entered);
+      yield* TestClock.adjust("330 seconds");
+      yield* Deferred.succeed(holdOpen.proceed, undefined);
+
+      const failure = yield* Fiber.join(opening);
+      expect(failure.message).toBe(
+        "Device pool is unavailable: it is busy. No iOS device came free in 5m 30s, so nothing was leased. Try again later.",
+      );
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  it.effect("keeps a timeout a boot failure when T3 can't tell which queued request was its", () =>
+    Effect.gen(function* () {
+      const holdOpen = {
+        entered: yield* Deferred.make<void>(),
+        proceed: yield* Deferred.make<void>(),
+      };
+      const pool = yield* fakePool({
+        holdOpen,
+        failOpen: {
+          error: {
+            message: "Daemon request timed out",
+            details: { reason: "daemon_transport_timeout", timeoutMs: 330_000 },
+          },
+        },
+      });
+      const ready = yield* (yield* makeHost(pool, config(), yield* Scope.make())).ensureReady(
+        () => Effect.void,
+      );
+      const [iphone] = (yield* ready.devices.list).devices;
+      const opening = yield* ready.devices.boot(iphone!).pipe(Effect.flip, Effect.forkChild);
+      yield* Deferred.await(holdOpen.entered);
+      // Another client with this token asks for the same device: either request could be this one.
+      const request = (id: string, queuePosition: number) => ({
+        id,
+        spec: { platform: "ios", model: iphone!.name },
+        createdAt: 1_000,
+        stage: "queued",
+        queuePosition,
+      });
+      pool.setStatus({ workers: POOL_WORKERS, waiting: [request("a", 1), request("b", 2)] });
+      yield* TestClock.adjust("330 seconds");
+      yield* Deferred.succeed(holdOpen.proceed, undefined);
+
+      const failure = yield* Fiber.join(opening);
+      expect(failure._tag).toBe("DeviceBootError");
+      expect(failure.message).toContain("Simlock's queue also held requests for this device");
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  it.effect("names the worker that holds a refused phone, not one that only simulates it", () =>
+    Effect.gen(function* () {
+      const workers = (labDrained: boolean) => [
+        {
+          id: "w-mac",
+          label: "mac",
+          connection: "connected",
+          drained: true,
+          catalog: [{ platform: "ios", models: ["iPhone 15"] }],
+        },
+        { id: "w-lab", label: "lab", connection: "connected", drained: labDrained },
+        { id: "w-old", label: "old-lab", connection: "connected", drained: true },
+      ];
+      const iphone15 = (workerId: string, state: string) => ({
+        spec: { platform: "ios", model: "iPhone 15", osVersion: "26.1" },
+        state,
+        physical: true,
+        class: "phone",
+        workerId,
+      });
+      const devices = [iphone15("w-lab", "ready"), iphone15("w-old", "deleted")];
+      const pool = yield* fakePool({
+        failOpen: {
+          error: {
+            code: "INVALID_ARGS",
+            message: "refused by simlock: No worker in the fleet can currently serve this request",
+            details: { reason: "SIMLOCK_UNAVAILABLE" },
+          },
+        },
+        status: { workers: workers(false), devices, waiting: [] },
+      });
+      const ready = yield* (yield* makeHost(pool, config(), yield* Scope.make())).ensureReady(
+        () => Effect.void,
+      );
+      const phone = (yield* ready.devices.list).devices.find((device) => device.physical);
+      pool.setStatus({ workers: workers(true), devices, waiting: [] });
+
+      const failure = yield* ready.devices.boot(phone!).pipe(Effect.flip);
+      expect(failure.message).toContain("Simlock says: lab takes no new leases (drained). Try");
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  it.effect("keeps a timeout after Simlock started the device a boot failure", () =>
+    Effect.gen(function* () {
+      const holdOpen = {
+        entered: yield* Deferred.make<void>(),
+        proceed: yield* Deferred.make<void>(),
+      };
+      const pool = yield* fakePool({
+        holdOpen,
+        failOpen: {
+          error: {
+            message: "Daemon request timed out",
+            details: { reason: "daemon_transport_timeout", timeoutMs: 330_000 },
+          },
+        },
+      });
+      const ready = yield* (yield* makeHost(pool, config(), yield* Scope.make())).ensureReady(
+        () => Effect.void,
+      );
+      const [iphone] = (yield* ready.devices.list).devices;
+      const opening = yield* ready.devices.boot(iphone!).pipe(Effect.flip, Effect.forkChild);
+      yield* Deferred.await(holdOpen.entered);
+      const request = (stage: string) => ({
+        id: "req-1",
+        spec: { platform: "ios", model: iphone!.name },
+        createdAt: 1_000,
+        stage,
+        ...(stage === "queued" ? { queuePosition: 1 } : {}),
+      });
+      pool.setStatus({ workers: POOL_WORKERS, waiting: [request("queued")] });
+      yield* TestClock.adjust("10 seconds");
+      pool.setStatus({ workers: POOL_WORKERS, waiting: [request("starting")] });
+      yield* TestClock.adjust("320 seconds");
+      yield* Deferred.succeed(holdOpen.proceed, undefined);
+
+      const failure = yield* Fiber.join(opening);
+      expect(failure._tag).toBe("DeviceBootError");
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  it.effect("says the pool was busy and which worker is drained when Simlock has no worker", () =>
+    Effect.gen(function* () {
+      const pool = yield* fakePool({
+        // agent-device 0.21.43's words for Simlock's refusal while m1 was drained (11.12.).
+        failOpen: {
+          success: false,
+          error: {
+            code: "INVALID_ARGS",
+            message: "refused by simlock: No worker in the fleet can currently serve this request",
+            hint: "Fix the command arguments; run help <command> for usage.",
+            retriable: true,
+            details: { reason: "SIMLOCK_UNAVAILABLE", requestId: "a8c2cba38e34d2c6" },
+          },
+        },
+        status: {
+          workers: [
+            {
+              ...POOL_WORKERS[0],
+              drained: true,
+              catalog: [{ platform: "ios", models: ["iPhone 17 Pro"] }],
+            },
+            POOL_WORKERS[1],
+            {
+              id: "w-tv",
+              label: "tv",
+              connection: "connected",
+              drained: true,
+              catalog: [{ platform: "ios", models: ["Apple TV 4K"] }],
+            },
+          ],
+          waiting: [],
+        },
+      });
+      const ready = yield* (yield* makeHost(pool, config(), yield* Scope.make())).ensureReady(
+        () => Effect.void,
+      );
+      const [iphone] = (yield* ready.devices.list).devices;
+
+      const failure = yield* ready.devices.boot(iphone!).pipe(Effect.flip);
+      expect(failure.message).toBe(
+        "Device pool is unavailable: it is busy. No worker takes a new iPhone 17 Pro lease right now, so nothing was leased. Simlock says: mac takes no new leases (drained). Try again later.",
+      );
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  it.effect("keeps a timeout that never waited in the queue a boot failure", () =>
+    Effect.gen(function* () {
+      const pool = yield* fakePool({
+        failOpen: {
+          error: {
+            message: "Daemon request timed out",
+            details: { reason: "daemon_transport_timeout", timeoutMs: 90_000 },
+          },
+        },
+        status: { workers: POOL_WORKERS, waiting: [] },
+      });
+      const ready = yield* (yield* makeHost(pool, config(), yield* Scope.make())).ensureReady(
+        () => Effect.void,
+      );
+      const [iphone] = (yield* ready.devices.list).devices;
+
+      const failure = yield* ready.devices.boot(iphone!).pipe(Effect.flip);
+      expect(failure._tag).toBe("DeviceBootError");
+      expect(failure.message).toContain("Daemon request timed out");
     }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 
