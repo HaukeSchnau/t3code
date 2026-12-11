@@ -83,7 +83,47 @@ const Status = Schema.Struct({
   ),
   workers: Schema.optional(
     Schema.Array(
-      Schema.Struct({ id: Schema.String, connection: Schema.String, drained: Schema.Boolean }),
+      Schema.Struct({
+        id: Schema.String,
+        label: Schema.optional(Schema.String),
+        connection: Schema.String,
+        drained: Schema.Boolean,
+        catalog: Schema.optional(
+          Schema.Array(
+            Schema.Struct({
+              platform: Schema.String,
+              models: Schema.optional(Schema.Array(Schema.String)),
+            }),
+          ),
+        ),
+      }),
+    ),
+  ),
+  // Only this token's requests: the gateway hides other agents' ones.
+  waiting: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        id: Schema.String,
+        spec: Schema.Struct({
+          platform: Schema.String,
+          model: Schema.optional(Schema.String),
+          osVersion: Schema.optional(Schema.String),
+          physical: Schema.optional(Schema.Boolean),
+        }),
+        createdAt: Schema.Number,
+        stage: Schema.String,
+        queuePosition: Schema.optional(Schema.Number),
+        reason: Schema.optional(Schema.String),
+        workers: Schema.optional(
+          Schema.Array(
+            Schema.Struct({
+              workerId: Schema.String,
+              reason: Schema.String,
+              capacityReason: Schema.optional(Schema.String),
+            }),
+          ),
+        ),
+      }),
     ),
   ),
 });
@@ -121,6 +161,155 @@ const describeCliFailure = ({ error }: typeof CliFailure.Type) => {
     .filter((part) => part !== undefined)
     .join(" ");
 };
+const isCliFailure = Schema.is(CliFailure);
+const detailReason = (details: unknown) =>
+  typeof details === "object" && details !== null && "reason" in details
+    ? details.reason
+    : undefined;
+
+// A busy pool's failures, which T3 rewords (patches/simlock-busy-pool.md).
+// Simlock refuses a request no worker can serve, such as while its only iOS worker is drained.
+const NO_WORKER = "No worker in the fleet can currently serve this request";
+// Simlock's own end of a queued request. agent-device 0.21.43 rarely relays it: its allocate
+// waits 330 s, as long as Simlock's queue, and gives up first with this transport timeout.
+const QUEUE_TIMEOUT = "timed out waiting for a device";
+const TRANSPORT_TIMEOUT = "daemon_transport_timeout";
+const QUEUE_POLL = Duration.seconds(10);
+
+type PoolStatus = typeof Status.Type;
+
+// Why a worker serves no queued request yet. Reasons that mean it never serves this device, such
+// as `no-driver` on a worker without the platform, are left out.
+const WORKER_REASONS: Record<string, (worker: string, platform: string) => string> = {
+  full: (worker) => `${worker} is full`,
+  busy: (worker) => `${worker} is busy`,
+  drained: (worker) => `${worker} takes no new leases (drained)`,
+  disconnected: (worker) => `${worker} is offline`,
+  "not-ready": (worker) => `${worker} is starting`,
+  updating: (worker) => `${worker} is updating`,
+  unhealthy: (worker) => `${worker} is unhealthy`,
+  "no-free-physical": (worker) => `${worker} has no matching enrolled device free`,
+};
+// What fills a `full` worker.
+const CAPACITY_REASONS: Record<string, (worker: string, platform: string) => string> = {
+  "platform-running-limit": (worker, platform) => `${worker} has every ${platform} slot in use`,
+  "global-running-limit": (worker) => `${worker} has every device slot in use`,
+  "device-limit": (worker) => `${worker} holds as many devices as it may`,
+  "ram-budget": (worker) => `${worker} has no RAM left for another device`,
+  "memory-pressure": (worker) => `${worker} is short on memory`,
+};
+const workerLabel = (status: PoolStatus, id: string) =>
+  status.workers?.find((worker) => worker.id === id)?.label ?? id;
+
+/** A device an open asks Simlock for. */
+interface OpenSpec {
+  readonly platform: DevicePlatform;
+  readonly model: string;
+  readonly osVersion: string | undefined;
+}
+
+/**
+ * What T3 saw of an open in Simlock's status. `queued` without a position is pool-wide: T3 could
+ * not tell which of several matching requests was this open's.
+ */
+export type QueueSighting =
+  | {
+      readonly stage: "queued";
+      /** Simlock's id for the request, once T3 knows it is this open's. */
+      readonly requestId: string | undefined;
+      readonly position: number | undefined;
+      readonly why: ReadonlyArray<string>;
+    }
+  | { readonly stage: "started"; readonly requestId: string };
+
+/**
+ * An open's request in Simlock's status. agent-device names a request only once it sends it, so
+ * T3 claims one only when it is the device's one request and this is T3's one open of it, then
+ * follows it by id. Any other queued request only says the pool is busy.
+ */
+export const queueSighting = (
+  status: PoolStatus,
+  target: OpenSpec,
+  opens: number,
+  claimed?: string,
+): QueueSighting | undefined => {
+  if (claimed !== undefined) {
+    const request = status.waiting?.find((candidate) => candidate.id === claimed);
+    if (!request) return undefined;
+    return request.stage === "queued"
+      ? describeQueued(status, target, request, claimed)
+      : { stage: "started", requestId: claimed };
+  }
+  const requests = (status.waiting ?? []).filter(
+    ({ spec }) =>
+      spec.platform === target.platform &&
+      spec.model === target.model &&
+      spec.osVersion === target.osVersion &&
+      (spec.physical === true) === (target.osVersion !== undefined),
+  );
+  const mine = opens === 1 && requests.length === 1 ? requests[0] : undefined;
+  if (mine && mine.stage !== "queued") return { stage: "started", requestId: mine.id };
+  const request = mine ?? requests.find((candidate) => candidate.stage === "queued");
+  return request && describeQueued(status, target, request, mine?.id);
+};
+
+const describeQueued = (
+  status: PoolStatus,
+  target: OpenSpec,
+  request: NonNullable<PoolStatus["waiting"]>[number],
+  requestId: string | undefined,
+): QueueSighting => {
+  const platform = platformVersion(target.platform, undefined);
+  return {
+    stage: "queued",
+    requestId,
+    position: requestId === undefined ? undefined : request.queuePosition,
+    why: [
+      ...(request.reason === "behind-earlier-request" ? ["earlier requests wait ahead of it"] : []),
+      ...(request.workers ?? []).flatMap(({ workerId, reason, capacityReason }) => {
+        const say =
+          (reason === "full" && capacityReason !== undefined
+            ? CAPACITY_REASONS[capacityReason]
+            : undefined) ?? WORKER_REASONS[reason];
+        return say ? [say(workerLabel(status, workerId), platform)] : [];
+      }),
+    ],
+  };
+};
+
+/** Whether a worker can serve a device: has the enrolled phone, or can create the model. */
+const servesDevice = (status: PoolStatus, target: OpenSpec) => {
+  if (target.osVersion !== undefined) {
+    const holders = new Set(
+      (status.devices ?? [])
+        .filter(
+          // Simlock keeps deleted phones' records but routes nothing to them.
+          ({ physical, spec, state }) =>
+            physical &&
+            state !== "deleted" &&
+            spec.platform === target.platform &&
+            spec.model === target.model &&
+            spec.osVersion === target.osVersion,
+        )
+        .map((device) => device.workerId),
+    );
+    return (worker: NonNullable<PoolStatus["workers"]>[number]) => holders.has(worker.id);
+  }
+  return (worker: NonNullable<PoolStatus["workers"]>[number]) =>
+    worker.catalog?.some(
+      (entry) =>
+        entry.platform === target.platform &&
+        (entry.models === undefined || entry.models.includes(target.model)),
+    ) ?? false;
+};
+
+/** Why the workers that serve a device take no new leases, such as a drained one. */
+const idleWorkers = (status: PoolStatus, target: OpenSpec) =>
+  (status.workers ?? []).filter(servesDevice(status, target)).flatMap((worker) => {
+    const label = worker.label ?? worker.id;
+    if (worker.drained) return [WORKER_REASONS.drained!(label, target.platform)];
+    return worker.connection === "connected" ? [] : [`${label} is ${worker.connection}`];
+  });
 
 interface Lease {
   readonly leaseId: string;
@@ -265,6 +454,8 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
   const hostDir = path.join(server.stateDir, "device", "simlock", hostId);
   const leases = new Map<string, Lease>();
   let starting = 0;
+  // Opens waiting on agent-device's `open`, to tell whether a queued request is one open's.
+  const opening: Array<OpenSpec> = [];
   // Bumped by every stop, so an open that finishes after one returns its lease instead of keeping it.
   let stops = 0;
   const slotLock = yield* Semaphore.make(1);
@@ -368,6 +559,7 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
           onNone: () => `agent-device ${args[0]} failed (exit code ${result.code ?? "none"}).`,
           onSome: describeCliFailure,
         }),
+        Option.getOrUndefined(failure),
       );
     }
     return result.stdout;
@@ -596,19 +788,99 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
     );
     const pending = { session, configPath };
     const stopsAtOpen = stops;
+    const me: OpenSpec = {
+      platform: target.platform,
+      model: target.model,
+      osVersion: target.osVersion,
+    };
+    let openedAt: number | undefined;
+    let settledAt: number | undefined;
+    // Kept across polls that no longer list the request: Simlock drops it once agent-device gives
+    // up, which can be before agent-device exits.
+    let sighting: QueueSighting | undefined;
+    const watchQueue = Effect.gen(function* () {
+      while (true) {
+        yield* Effect.sleep(QUEUE_POLL);
+        const status = yield* request(agentToken, "GET", "/v1/status").pipe(
+          Effect.flatMap(decodeStatus),
+          Effect.option,
+        );
+        if (Option.isNone(status)) continue;
+        const opens = opening.filter(
+          (open) =>
+            open.platform === me.platform &&
+            open.model === me.model &&
+            open.osVersion === me.osVersion,
+        ).length;
+        sighting = queueSighting(status.value, me, opens, sighting?.requestId) ?? sighting;
+      }
+    });
+    /** Says the pool was busy when Simlock had no device for this open, else nothing. */
+    const busyPool = Effect.fn("SimlockDeviceHost.busyPool")(function* (
+      error: DeviceHostUnavailableError,
+    ) {
+      if (!isCliFailure(error.cause)) return Option.none<string>();
+      const { message, details } = error.cause.error;
+      const noWorker = message.includes(NO_WORKER);
+      const queue = sighting?.stage === "queued" ? sighting : undefined;
+      // A transport timeout is a busy pool only when the request T3 saw queued was this open's:
+      // with several opens of one device, the open that timed out may be one Simlock started.
+      const queued =
+        message.includes(QUEUE_TIMEOUT) ||
+        (detailReason(details) === TRANSPORT_TIMEOUT && queue?.requestId !== undefined);
+      if (!noWorker && !queued) return Option.none<string>();
+      const platform = platformVersion(target.platform, undefined);
+      const waited = (settledAt ?? (yield* Clock.currentTimeMillis)) - (openedAt ?? 0);
+      // Simlock refuses when its workers stop taking leases, such as m1 draining for a build,
+      // even a request that waited: their state now says why, not the last queue sighting.
+      const refusedBy = noWorker
+        ? yield* request(agentToken, "GET", "/v1/status").pipe(
+            Effect.flatMap(decodeStatus),
+            Effect.map((status) => idleWorkers(status, me)),
+            Effect.orElseSucceed((): ReadonlyArray<string> => []),
+          )
+        : [];
+      const why = refusedBy.length > 0 ? refusedBy : (queue?.why ?? []);
+      return Option.some(
+        [
+          noWorker && queue === undefined
+            ? `it is busy. No worker takes a new ${target.model} lease right now, so nothing was leased.`
+            : `it is busy. No ${platform} device came free in ${Duration.format(Duration.seconds(Math.round(waited / 1000)))}, so nothing was leased.`,
+          queue?.position === undefined
+            ? undefined
+            : `When T3 last checked, this request was at position ${queue.position} in Simlock's queue.`,
+          why.length > 0 ? `Simlock says: ${why.join("; ")}.` : undefined,
+          "Try again later.",
+        ]
+          .filter((part) => part !== undefined)
+          .join(" "),
+      );
+    });
     return yield* Effect.gen(function* () {
       yield* agentDevice(pending, ["connect", "proxy", "--daemon-base-url", agentDeviceUrl]);
-      yield* agentDevice(
-        pending,
-        [
-          "open",
-          "--platform",
-          target.platform,
-          "--device",
-          target.model,
-          ...(target.osVersion === undefined ? [] : ["--physical", "--os", target.osVersion]),
-        ],
-        { cwd: openDirectory, timeout: OPEN_TIMEOUT },
+      openedAt = yield* Clock.currentTimeMillis;
+      opening.push(me);
+      yield* Effect.raceFirst(
+        agentDevice(
+          pending,
+          [
+            "open",
+            "--platform",
+            target.platform,
+            "--device",
+            target.model,
+            ...(target.osVersion === undefined ? [] : ["--physical", "--os", target.osVersion]),
+          ],
+          { cwd: openDirectory, timeout: OPEN_TIMEOUT },
+        ),
+        watchQueue,
+      ).pipe(
+        Effect.ensuring(
+          Effect.gen(function* () {
+            settledAt = yield* Clock.currentTimeMillis;
+            opening.splice(opening.indexOf(me), 1);
+          }),
+        ),
       );
       const record = yield* fs
         .readFileString(path.join(dir, "remote-connections", `${session}.json`))
@@ -643,17 +915,30 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
               Effect.andThen(fs.remove(dir, { recursive: true, force: true }).pipe(Effect.ignore)),
             ),
       ),
-      Effect.mapError((error) =>
-        error._tag === "DeviceHostUnavailableError"
-          ? new DeviceBootError({
-              hostId,
-              deviceId: device.id,
-              reason: "launch_failed",
-              diagnostics: truncate(error.reason, 1_997),
-              cause: new Error(error.reason),
-            })
-          : error,
-      ),
+      // A busy pool is no boot failure: say so, so agents don't look for a broken device or network.
+      Effect.catchTags({
+        DeviceHostUnavailableError: (error) =>
+          busyPool(error).pipe(
+            Effect.flatMap((busy) =>
+              Effect.fail(
+                Option.isSome(busy)
+                  ? unavailable(busy.value, error)
+                  : new DeviceBootError({
+                      hostId,
+                      deviceId: device.id,
+                      reason: "launch_failed",
+                      diagnostics: truncate(
+                        sighting?.stage === "queued"
+                          ? `${error.reason} Simlock's queue also held requests for this device meanwhile, so the pool may be busy.`
+                          : error.reason,
+                        1_997,
+                      ),
+                      cause: new Error(error.reason),
+                    }),
+              ),
+            ),
+          ),
+      }),
     );
   });
 
