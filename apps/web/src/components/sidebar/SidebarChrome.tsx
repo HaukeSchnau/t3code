@@ -35,6 +35,7 @@ import { SidebarHeaderIconButton } from "./SidebarThreadHeader";
 import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
 import { SidebarEnvironmentModeMenu } from "./SidebarEnvironmentModeMenu";
 import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
+import { SidebarNeedsYouStalledWarning } from "./SidebarNeedsYouStalledWarning";
 import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
 import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUpdatePill";
 
@@ -295,6 +296,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
 export const SidebarChromeFooter = memo(function SidebarChromeFooter() {
   return (
     <SidebarFooter>
+      <SidebarNeedsYouStalledWarning />
       <SidebarProviderUpdatePill />
       <SidebarUpdateArchitectureWarning />
       <SidebarUtilityMenu />

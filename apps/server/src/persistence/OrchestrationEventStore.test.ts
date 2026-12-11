@@ -442,4 +442,71 @@ layer("OrchestrationEventStore", (it) => {
         );
       }),
   );
+
+  it.effect("hands back agent rows it cannot decode or parse, in order and a page per batch", () =>
+    Effect.gen(function* () {
+      const store = yield* OrchestrationEventStore.OrchestrationEventStore;
+      const sql = yield* SqlClient.SqlClient;
+      const streamId = ThreadId.make("unreadable:thread");
+      const insertRow = Effect.fnUntraced(function* (
+        version: number,
+        eventType: string,
+        payload: string,
+      ) {
+        const [row] = yield* sql<{ sequence: number }>`
+          INSERT INTO orchestration_events (
+            event_id, aggregate_kind, stream_id, stream_version, event_type,
+            occurred_at, actor_kind, payload_json, metadata_json, application_event_version
+          ) VALUES (
+            ${`${streamId}:${version}`}, 'thread', ${streamId}, ${version}, ${eventType},
+            '2026-01-06T00:00:00.000Z', 'server', ${payload}, '{}', 2
+          ) RETURNING sequence
+        `;
+        return row!.sequence;
+      });
+      const knownPayload = JSON.stringify({
+        providerSessionId: "session:known",
+        detachedAt: "2026-01-06T00:00:00.000Z",
+      });
+      const baseline = yield* store.latestAgentSequence();
+      const first = yield* insertRow(0, "provider-session.detached", knownPayload);
+      const future = yield* insertRow(1, "thread.future-updated", "{}");
+      const broken = yield* insertRow(2, "thread.metadata-updated", "{}");
+      // Torn JSON in a row whose prompt the read restores, and in the prompt's anchor row.
+      const tornItem = yield* insertRow(3, "turn-item.updated", '{"type":"subagent","prompt');
+      const tornAnchor = yield* insertRow(4, "subagent.updated", '{"prompt":"Plan');
+      const anchored = yield* insertRow(
+        5,
+        "subagent.updated",
+        JSON.stringify({ id: "subagent", promptSequence: tornAnchor }),
+      );
+      const last = yield* insertRow(6, "provider-session.detached", knownPayload);
+      const batches: Array<ReadonlyArray<Record<string, unknown>>> = [];
+      yield* Stream.runForEachArray(
+        store.readAgentEventsOrUnreadable({ afterSequence: baseline, throughSequence: last }),
+        (events) =>
+          Effect.sync(() =>
+            batches.push(
+              events.map((event) =>
+                "event" in event
+                  ? { sequence: event.sequence, type: event.event.type }
+                  : { sequence: event.sequence, unreadable: event.unreadableType },
+              ),
+            ),
+          ),
+      );
+      // One batch, as the strict replay's: the needs-you service reads an ask and its edit in it.
+      assert.deepEqual(batches, [
+        [
+          { sequence: first, type: "provider-session.detached" },
+          { sequence: future, unreadable: "thread.future-updated" },
+          { sequence: broken, unreadable: "thread.metadata-updated" },
+          { sequence: tornItem, unreadable: "turn-item.updated" },
+          { sequence: tornAnchor, unreadable: "subagent.updated" },
+          { sequence: anchored, unreadable: "subagent.updated" },
+          { sequence: last, type: "provider-session.detached" },
+        ],
+      ]);
+    }),
+  );
 });

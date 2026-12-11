@@ -23910,6 +23910,12 @@
   "4845d80ee1fe19a3": "Tills det släpper",
   "8ecce321b138f497": "I 1 timme",
   "ade891d044b9530c": "Till i morgon",
+  "466ab2d42d4d0a56": ["Aviseringar från ", { "i": 1, "v": "v" }, " har stannat"],
+  "180b22ef87ef170f": [
+    "Sedan ",
+    { "i": 1, "v": "v" },
+    " kan inget där meddela dig. Trådar kan vänta på dig."
+  ],
   "7737f15cc36390b8": ", behöver dig",
   "47b0ec14afc8d78e": ", misslyckades",
   "d65c42826207b5ea": ", klar",

@@ -8,6 +8,7 @@ import {
   THREAD_ASK_TEXT_MAX_LENGTH,
   ThreadAskId,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2StoredEvent,
   type OrchestrationV2UserInputQuestion,
   type RunId,
   type RuntimeRequestId,
@@ -283,7 +284,11 @@ const make = Effect.gen(function* () {
           const events = Option.match(after, {
             onNone: () => engine.streamDomainEvents,
             onSome: (sequence) =>
-              engine.streamDomainEventsAfter(sequence).pipe(Stream.map(({ event }) => event)),
+              engine.streamDomainEventsAfter(sequence).pipe(
+                // A row this build can't read, and the caught-up mark, carry no event to act on.
+                Stream.filter((item): item is OrchestrationV2StoredEvent => "event" in item),
+                Stream.map(({ event }) => event),
+              ),
           });
           yield* Stream.runForEach(events, (event) =>
             event.type === "run.updated" || event.type === "runtime-request.updated"

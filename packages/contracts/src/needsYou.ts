@@ -62,6 +62,16 @@ export const NeedsYouSubject = Schema.Struct({
 });
 export type NeedsYouSubject = typeof NeedsYouSubject.Type;
 
+/**
+ * The server's alerts are stuck: an event waited unread for minutes, or reading events keeps
+ * failing. Gone once reading catches up.
+ */
+export const NeedsYouStalled = Schema.Struct({
+  /** When the oldest unread event arrived, or reading first failed. */
+  since: IsoDateTime,
+});
+export type NeedsYouStalled = typeof NeedsYouStalled.Type;
+
 /** The subjects published or resolved recently, oldest version first. */
 export const NeedsYouSubjectsSnapshot = Schema.Struct({
   subjects: Schema.Array(NeedsYouSubject),

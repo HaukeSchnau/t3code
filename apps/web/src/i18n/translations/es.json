@@ -24027,6 +24027,12 @@
   "4845d80ee1fe19a3": "Hasta que se resuelva",
   "8ecce321b138f497": "Durante 1 hora",
   "ade891d044b9530c": "Hasta mañana",
+  "466ab2d42d4d0a56": ["Las alertas se detuvieron en ", { "i": 1, "v": "v" }],
+  "180b22ef87ef170f": [
+    "Desde ",
+    { "i": 1, "v": "v" },
+    ", nada de allí puede avisarte. Puede que haya hilos esperándote."
+  ],
   "7737f15cc36390b8": ", te necesita",
   "47b0ec14afc8d78e": ", con errores",
   "d65c42826207b5ea": ", terminado",

@@ -35,12 +35,21 @@ export interface NeedsYouPush {
   /** The ask it is about and its decision, so a reply from the notification answers that ask. */
   readonly askId?: string | undefined;
   readonly askText?: string | undefined;
-  /** Which switch in the app's notification settings governs it. */
-  readonly kind: NeedsYouSubjectKind;
+  /**
+   * Which switch in the app's notification settings governs it. An `alarm`, that alerts are
+   * stuck, goes to every device with notifications on.
+   */
+  readonly kind: NeedsYouSubjectKind | "alarm";
   /** It takes the place of a failure's alert, so it also goes where failure alerts are on. */
   readonly standsForFailure?: true;
   /** Alerts that take one another's place on the phone share it. */
   readonly collapseKey: string;
+}
+
+/** A device that wants an alert, and the push token it has now. */
+export interface AlertTarget {
+  readonly deviceId: string;
+  readonly token: string;
 }
 
 export interface AlertDelivery<E> {
@@ -250,6 +259,7 @@ function preferenceAllows(
     case "failed":
       return preferences.notifyOnFailure;
     case "digest":
+    case "alarm":
       return true;
   }
 }
@@ -337,11 +347,11 @@ export class LocalAgentAwareness extends Context.Service<
     ) => Effect.Effect<void, never>;
     /** Sends every device the count again, such as once another server stopped setting it. */
     readonly resendCount: Effect.Effect<void, never>;
-    /** Push tokens of the devices that want this kind of alert. */
+    /** The devices that want this kind of alert, with their push tokens. */
     readonly alertTargets: (
       kind: NeedsYouPush["kind"],
       standsForFailure?: true,
-    ) => Effect.Effect<ReadonlyArray<string>, never>;
+    ) => Effect.Effect<ReadonlyArray<AlertTarget>, never>;
     /**
      * Sends one alert to the device with this push token, carrying the current count. `prepare`
      * runs once this alert holds the publication lock, right before the request, and returns the
@@ -350,6 +360,14 @@ export class LocalAgentAwareness extends Context.Service<
     readonly deliverAlert: <E>(
       input: AlertDelivery<E>,
     ) => Effect.Effect<NeedsYouDeliveryOutcome | "cancelled", E>;
+    /**
+     * Sends the alarm that alerts are stuck to the device with this push token. It skips the
+     * publication lock, because what holds that lock may be what is stuck, so it carries no count.
+     */
+    readonly deliverAlarm: (input: {
+      readonly token: string;
+      readonly push: NeedsYouPush;
+    }) => Effect.Effect<NeedsYouDeliveryOutcome>;
   }
 >()("t3/agentAwareness/LocalAgentAwareness") {}
 
@@ -674,12 +692,83 @@ export const make = Effect.gen(function* () {
                   kind,
                   ...(standsForFailure === true ? { standsForFailure } : {}),
                 })
-                ? [target.token]
+                ? [{ deviceId: device.registration.deviceId, token: target.token }]
                 : [];
             })
           : [],
       ),
     );
+
+  /** One alert to the device with this push token, carrying `badge` when there is one. */
+  const sendAlert = Effect.fnUntraced(function* (input: {
+    readonly token: string;
+    readonly push: NeedsYouPush;
+    readonly silent: boolean;
+    readonly badge: number | undefined;
+  }) {
+    const { push, silent, badge } = input;
+    const device = [...(yield* Ref.get(devicesRef)).values()].find(
+      (candidate) => candidate.registration.pushToken === input.token,
+    );
+    const target = device === undefined ? null : pushTargetOf(device);
+    if (
+      !apns.configured ||
+      device === undefined ||
+      target === null ||
+      !alertAllowed(device.registration, push)
+    ) {
+      return "gone" as const;
+    }
+    const urgent = (push.kind === "approval" || push.kind === "input") && !silent;
+    const result = yield* apns
+      .sendNotification({
+        target,
+        title: push.title,
+        body: push.body,
+        environmentId: push.environmentId,
+        threadId: push.threadId,
+        deepLink: push.deepLink,
+        askId: push.askId,
+        askText: push.askText,
+        category: notificationCategory(push.kind),
+        // A blocked agent is worth breaking through Focus for; finished work can wait.
+        interruptionLevel: urgent ? "time-sensitive" : undefined,
+        badge,
+        silent,
+        collapseId: ApnsProvider.apnsCollapseId(push.collapseKey),
+      })
+      .pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Accountless push notification delivery failed", {
+            deviceId: device.registration.deviceId,
+            cause,
+          }).pipe(Effect.as(null)),
+        ),
+      );
+    // No answer: APNs may have the alert or not. It is tried again, and its collapse id
+    // folds a second copy into the first on the phone.
+    if (result === null) return "failed" as const;
+    const dropToken = permanentTokenFailure(result);
+    if (dropToken || (result.ok && badge !== undefined)) {
+      // Only what this send learned, onto the device as stored now: an alarm sends outside the
+      // lock, so other deliveries may have saved meanwhile.
+      yield* mutateDevices((devices) => {
+        const current = devices.get(device.registration.deviceId);
+        if (current?.registration.pushToken === input.token) {
+          devices.set(
+            current.registration.deviceId,
+            dropToken
+              ? { ...current, registration: withPushToken(current.registration, undefined) }
+              : { ...current, lastBadge: badge },
+          );
+        }
+        return [undefined, devices];
+      }).pipe(
+        Effect.catch((cause) => Effect.logWarning("Accountless device update failed", { cause })),
+      );
+    }
+    return deliveryOutcome(result);
+  });
 
   const deliverAlert: LocalAgentAwareness["Service"]["deliverAlert"] = Effect.fn(
     "LocalAgentAwareness.deliverAlert",
@@ -689,61 +778,16 @@ export const make = Effect.gen(function* () {
         // A badge or Live Activity request may have held the lock for seconds: decided now.
         const prepared = yield* prepare;
         if (prepared === null) return "cancelled" as const;
-        const { push, silent } = prepared;
-        const device = [...(yield* Ref.get(devicesRef)).values()].find(
-          (candidate) => candidate.registration.pushToken === token,
-        );
-        const target = device === undefined ? null : pushTargetOf(device);
-        if (
-          !apns.configured ||
-          device === undefined ||
-          target === null ||
-          !alertAllowed(device.registration, push)
-        ) {
-          return "gone" as const;
-        }
         const badge = setsCount ? ((yield* badgeCount) ?? undefined) : undefined;
-        const urgent = (push.kind === "approval" || push.kind === "input") && !silent;
-        const result = yield* apns
-          .sendNotification({
-            target,
-            title: push.title,
-            body: push.body,
-            environmentId: push.environmentId,
-            threadId: push.threadId,
-            deepLink: push.deepLink,
-            askId: push.askId,
-            askText: push.askText,
-            category: notificationCategory(push.kind),
-            // A blocked agent is worth breaking through Focus for; finished work can wait.
-            interruptionLevel: urgent ? "time-sensitive" : undefined,
-            badge,
-            silent,
-            collapseId: ApnsProvider.apnsCollapseId(push.collapseKey),
-          })
-          .pipe(
-            Effect.catchCause((cause) =>
-              Effect.logWarning("Accountless push notification delivery failed", {
-                deviceId: device.registration.deviceId,
-                cause,
-              }).pipe(Effect.as(null)),
-            ),
-          );
-        // No answer: APNs may have the alert or not. It is tried again, and its collapse id
-        // folds a second copy into the first on the phone.
-        if (result === null) return "failed" as const;
-        const updated = withoutToken(device, result);
-        yield* saveDeliveries([
-          {
-            before: device,
-            updated: result.ok && badge !== undefined ? { ...updated, lastBadge: badge } : updated,
-          },
-        ]).pipe(
-          Effect.catch((cause) => Effect.logWarning("Accountless device update failed", { cause })),
-        );
-        return deliveryOutcome(result);
+        return yield* sendAlert({ token, ...prepared, badge });
       }),
     );
+  });
+
+  const deliverAlarm: LocalAgentAwareness["Service"]["deliverAlarm"] = Effect.fn(
+    "LocalAgentAwareness.deliverAlarm",
+  )(function* ({ token, push }) {
+    return yield* sendAlert({ token, push, silent: false, badge: undefined });
   });
 
   return LocalAgentAwareness.of({
@@ -813,6 +857,7 @@ export const make = Effect.gen(function* () {
     resendCount,
     alertTargets,
     deliverAlert,
+    deliverAlarm,
   });
 });
 

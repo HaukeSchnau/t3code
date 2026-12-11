@@ -24117,6 +24117,12 @@
   "4845d80ee1fe19a3": "Jusqu’à résolution",
   "8ecce321b138f497": "Pendant 1 heure",
   "ade891d044b9530c": "Jusqu’à demain",
+  "466ab2d42d4d0a56": ["Les alertes sont bloquées sur ", { "i": 1, "v": "v" }],
+  "180b22ef87ef170f": [
+    "Depuis ",
+    { "i": 1, "v": "v" },
+    ", rien là-bas ne peut vous prévenir. Des fils vous attendent peut-être."
+  ],
   "7737f15cc36390b8": ", a besoin de vous",
   "47b0ec14afc8d78e": ", en échec",
   "d65c42826207b5ea": ", terminé",
