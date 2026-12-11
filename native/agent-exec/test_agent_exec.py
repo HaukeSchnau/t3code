@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import sys
@@ -320,27 +321,30 @@ class ProjectEnvironmentTests(unittest.TestCase):
         log = self.base / "reentries"
         # The environment's /bin/sh. A shell that activation re-entered in stops the loop here.
         shell = self.base / "sh"
+        launcher = Path(runtime.__file__).resolve()
         shell.write_text(f"""#!{bash}
-[ -z "${{IN_ACTIVATION_TOOL-}}" ] || {{ echo "$*" >> {log}; exit 97; }}
+[ -z "${{IN_ACTIVATION_TOOL-}}" ] || {{ echo "$*" >> {shlex.quote(str(log))}; exit 97; }}
 export IN_ACTIVATION_TOOL=1
-exec {sys.executable} {Path(runtime.__file__).resolve()} activate -- sh "$@"
+exec {shlex.quote(sys.executable)} {shlex.quote(str(launcher))} activate -- sh "$@"
 """)
-        (tools / "git").write_text(f"#!{shell}\nexec {git} \"$@\"\n")
+        (tools / "git").write_text(f"#!{shell}\nexec {shlex.quote(git)} \"$@\"\n")
         (tools / "nix").write_text(f"#!{bash}\nexit 1\n")
         for script in [shell, tools / "git", tools / "nix"]:
             script.chmod(0o755)
         repository.mkdir()
         (repository / "flake.nix").write_text("{ outputs = _: { }; }")
+        # A runner inside an environment must not lend the test its own launcher controls, and a
+        # runner inside a git hook must not point the test's git at its own repository (GIT_DIR).
+        inherited = {name: value for name, value in os.environ.items()
+                     if not name.startswith(("AGENT_EXEC_", "GIT_")) and name != "DEVENV_TASK_OUTPUT_FILE"}
         for command in [["init", "-q"], ["add", "flake.nix"],
                         ["-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "-qm", "flake"]]:
-            subprocess.run([git, "-C", str(repository), *command], check=True)
+            subprocess.run([git, "-C", str(repository), *command], check=True, env=inherited)
         base_path = str(tools) + os.pathsep + os.environ["PATH"]
         result = subprocess.run(
-            [sys.executable, Path(runtime.__file__).resolve(), "activate", "--", "sh", "-c", "echo ran"],
+            [sys.executable, launcher, "activate", "--", "sh", "-c", "echo ran"],
             cwd=repository, capture_output=True, text=True, timeout=60,
-            # A runner inside an environment must not lend the test its own launcher controls.
-            env={**{name: value for name, value in os.environ.items()
-                    if not name.startswith("AGENT_EXEC_") and name != "DEVENV_TASK_OUTPUT_FILE"},
+            env={**inherited,
                  "PATH": base_path, "AGENT_EXEC_ROOT": str(repository),
                  "AGENT_EXEC_TOOL_CACHE": str(self.base / "cache"),
                  "AGENT_EXEC_SHARED_TOOL_CACHE": str(self.base / "shared"),
