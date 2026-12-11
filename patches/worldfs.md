@@ -105,7 +105,8 @@ agent-exec runs each thread's agent inside its world (`native/agent-exec/worlds.
   does, under the lock registration takes and after any `home-keep` in progress, and finishes a
   removal that failed after its rename.
   A ROOT with a registration keeps everything. It prints each ROOT's outcome (`removed`,
-  `absent`, `registered`, `failed`), so one call can name many roots.
+  `absent`, `registered`, `failed`), so one call can name many roots; T3 names one root per
+  call, under that root's removal reservation.
 
 T3's side, world projects, thread worlds, Claude's checkout hook and the thread's world state,
 is in [Worlds](worlds.md).

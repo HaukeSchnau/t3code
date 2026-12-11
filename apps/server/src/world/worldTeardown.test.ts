@@ -1,6 +1,12 @@
+// @effect-diagnostics nodeBuiltinImport:off -- agent-exec state directory fixtures.
+import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 import type { WorldThreadRepo, WorldThreadStatus } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 
+import { rootsWithPrivateState } from "../project/SeparateProjectRegistry.ts";
 import {
   rootsToForget,
   SETTLED_STATE_KEPT_MS,
@@ -139,5 +145,36 @@ describe("rootsToForget", () => {
       "/worlds/w/deleted",
     ]);
     expect(forget({ hasState: () => false })).toEqual([]);
+  });
+
+  it("forgets a resumed thread's new state once it settles, though the old state went before", () => {
+    const base = NodeFS.realpathSync(
+      NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-forget-")),
+    );
+    try {
+      const root = NodePath.join(base, "worlds", "w", "resumed");
+      NodeFS.mkdirSync(NodePath.dirname(root), { recursive: true });
+      const id = NodeCrypto.createHash("sha256").update(root).digest("hex").slice(0, 20);
+      const state = NodePath.join(base, "state");
+      const environment = NodePath.join(state, "environments", id);
+      // Each sweep reads agent-exec's state afresh, as ThreadWorlds' forgetStale does.
+      const sweep = (lastActivityMs: number) =>
+        forget({
+          nowMs: lastActivityMs + SETTLED_STATE_KEPT_MS,
+          candidates: [root],
+          users: new Map([[root, [{ active: false, lastActivityMs }]]]),
+          hasState: (candidate) => rootsWithPrivateState([candidate], state).has(candidate),
+        });
+
+      NodeFS.mkdirSync(environment, { recursive: true });
+      expect(sweep(NOW)).toEqual([root]);
+      NodeFS.rmSync(environment, { recursive: true });
+      expect(sweep(NOW)).toEqual([]);
+      // The thread resumed, settled and removed its clean world between two sweeps.
+      NodeFS.mkdirSync(environment, { recursive: true });
+      expect(sweep(NOW + SETTLED_STATE_KEPT_MS)).toEqual([root]);
+    } finally {
+      NodeFS.rmSync(base, { recursive: true, force: true });
+    }
   });
 });
