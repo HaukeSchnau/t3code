@@ -273,6 +273,8 @@ export const CapsuleResidue = Schema.Union([
     command: Schema.String,
     cwd: Schema.optional(Schema.NullOr(Schema.String)),
     ports: Schema.optional(Schema.Array(Schema.Number)),
+    /** The T3 thread it runs for, from the environment T3 gives agents and terminals. */
+    thread: Schema.optional(Schema.String),
   }),
   Schema.Struct({
     kind: Schema.Literal("service"),
@@ -318,6 +320,31 @@ export const exportThreadCapsule = Effect.fn("ThreadWorlds.capsuleExport")(funct
       ),
     ),
   );
+});
+
+const decodeWorldStop = Schema.decodeEffect(
+  Schema.fromJsonString(Schema.Struct({ residue: Schema.Array(CapsuleResidue) })),
+);
+
+/**
+ * `agent-exec world-stop`: stops everything the thread world runs, as `retire` does, keeping its
+ * files, and returns what ran.
+ */
+export const stopThreadWorld = Effect.fn("ThreadWorlds.stop")(function* (root: string) {
+  const launcher = yield* requireLauncher("ThreadWorlds.stop");
+  const output = yield* runWorkspaceCommandOrFail({
+    operation: "ThreadWorlds.stop",
+    command: launcher,
+    args: ["world-stop", root],
+    // Recovery caps the whole step; agent-exec bounds each systemctl stop itself.
+    timeout: "10 minutes",
+  });
+  const stopped = yield* decodeWorldStop(output).pipe(
+    Effect.mapError((cause) =>
+      fail("ThreadWorlds.stop", "agent-exec returned an unreadable list of what ran.", cause),
+    ),
+  );
+  return stopped.residue;
 });
 
 /**

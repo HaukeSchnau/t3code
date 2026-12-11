@@ -69,7 +69,6 @@ import {
 import {
   isInWorlds,
   threadWorldOf,
-  threadWorldRoot,
   worldProjectRoot,
   worldThreadKey,
 } from "../world/threadWorldPaths.ts";
@@ -85,7 +84,7 @@ import {
 } from "./rebalance.ts";
 import { shelvedDirFor } from "./shelvedDir.ts";
 import { worldfsRequest, worldfsSocketPath } from "../world/WorldfsClient.ts";
-import { worldfsCannotMove, worldfsStats } from "../world/worldfsRelease.ts";
+import { worldfsCannotMove, worldfsStats, worldUsers } from "../world/worldfsRelease.ts";
 import { moveNoteText } from "./moveNote.ts";
 import { idleWorldKeys } from "./vouch.ts";
 
@@ -1378,15 +1377,13 @@ const make = Effect.gen(function* () {
     const waitingFor = new Set(Option.getOrUndefined(stats)?.upgrade?.waitingFor ?? []);
     if (waitingFor.size === 0) return;
     const snapshot = yield* threads.getShellSnapshot();
-    // Threads share a world, as a fork does its parent's; the daemon knows it by one key.
-    const usersByRoot = new Map<string, Array<ThreadId>>();
-    for (const shell of [...snapshot.threads, ...snapshot.archivedThreads]) {
-      const root =
-        shell.worktreePath === null
-          ? undefined
-          : threadWorldRoot(config.baseDir, shell.worktreePath);
-      if (root !== undefined) usersByRoot.set(root, [...(usersByRoot.get(root) ?? []), shell.id]);
-    }
+    const usersByRoot = worldUsers(
+      config.baseDir,
+      [...snapshot.threads, ...snapshot.archivedThreads].map((shell) => ({
+        threadId: shell.id,
+        worktreePath: shell.worktreePath,
+      })),
+    );
     // An idle shell still holds its directory in the world, which an upgrade would break.
     const openTerminals = new Set(
       (yield* terminals.listMetadata)
@@ -1397,8 +1394,9 @@ const make = Effect.gen(function* () {
       if (openTerminals.has(threadId)) return true;
       const current = yield* records(threadId).pipe(Effect.option);
       if (Option.isNone(current) || threadRunsWork(current.value)) return true;
+      // A session that is still opening has its provider running in the world already.
       for (const session of current.value.providerSessions) {
-        if (yield* sessions.isLive(session.id)) return true;
+        if (yield* sessions.isLiveOrOpening(session.id)) return true;
       }
       return false;
     });
