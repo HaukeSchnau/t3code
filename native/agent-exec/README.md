@@ -77,7 +77,9 @@ environment, and so does a shell whose caller cleared the launcher's variables,
 as Vite+ does for cached tasks. So does a shell ssh starts for its config's
 `Match exec`, ProxyCommand or LocalCommand: ssh runs them through `$SHELL`, and
 activating there would evaluate the project for every connection git or jj
-opens. `/bin/sh` and `/bin/bash` are compiled
+opens. So does a shell that activation's own tools start, such as a git that is a
+`#!/bin/sh` script: activating there would run that tool again, without bound.
+`/bin/sh` and `/bin/bash` are compiled
 wrappers that re-enter `agent-exec activate`, because tools that follow a
 `#!/bin/sh` line themselves, such as Vite+'s file tracking for cached tasks,
 refuse an interpreter that is a script. Existing processes retain their environment.
