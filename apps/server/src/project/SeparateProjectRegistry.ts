@@ -199,6 +199,40 @@ export async function projectHostPath(cwd: string, filePath: string, stateDirect
   throw new Error("File is not visible in this project environment");
 }
 
+/**
+ * The roots among `roots` that agent-exec keeps private state for: their environment, or a removal
+ * of it that failed after its rename, which `forget-state` finishes. A root is named as agent-exec
+ * names it, by its parent's real path, since a torn-down root itself is gone.
+ */
+export function rootsWithPrivateState(
+  roots: Iterable<string>,
+  stateDirectory?: string,
+): ReadonlySet<string> {
+  const environments = NodePath.join(
+    stateDirectory ?? NodePath.join(NodeOS.homedir(), ".local/state/agent-exec"),
+    "environments",
+  );
+  let names: ReadonlyArray<string>;
+  try {
+    names = NodeFS.readdirSync(environments);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return new Set();
+    throw error;
+  }
+  const ids = new Set(names.map((name) => /^(?:\.removed-)?([0-9a-f]{20})(?:-|$)/.exec(name)?.[1]));
+  const identity = (root: string) => {
+    let parent = NodePath.dirname(NodePath.resolve(root));
+    try {
+      parent = NodeFS.realpathSync(parent);
+    } catch {
+      // A missing parent is named as given, as agent-exec's resolve() names it.
+    }
+    const canonical = NodePath.join(parent, NodePath.basename(root));
+    return NodeCrypto.createHash("sha256").update(canonical).digest("hex").slice(0, 20);
+  };
+  return new Set([...roots].filter((root) => ids.has(identity(root))));
+}
+
 /** Root changes need an explicit runtime migration, rather than silently dropping registration. */
 export async function assertSeparateProjectRootUnchanged(
   projectId: string,
