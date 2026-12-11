@@ -122,7 +122,8 @@ notion of any of it.
   agent-exec still keeps state for (`rootsWithPrivateState`), whose threads that aren't deleted are
   settled or archived and were quiet for three days (`SETTLED_STATE_KEPT_MS`, the wait after which
   the shelf packs a world), or which only deleted threads name, loses its state: `rootsToForget` and
-  `stateExpired` in `world/worldTeardown.ts`. Each root goes to `agent-exec forget-state` on its
+  `stateExpired` in `world/worldTeardown.ts`, run by `forgetStaleWorldState` in
+  `world/worldStateForget.ts`. Each root goes to `agent-exec forget-state` on its
   own, under the removal reservation turn startup waits for, after every thread is read again, since
   a side chat names its parent's root without a turn. A thread that resumes later starts a fresh
   provider session from T3's summary handoff, and a file it wrote to its home that nobody kept on

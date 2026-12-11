@@ -39,7 +39,7 @@ import * as ServerConfig from "../config.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ProjectService from "../project/ProjectService.ts";
-import { readSeparateProject, rootsWithPrivateState } from "../project/SeparateProjectRegistry.ts";
+import { readSeparateProject } from "../project/SeparateProjectRegistry.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
@@ -52,10 +52,7 @@ import {
   runWorkspaceCommand,
   runWorkspaceCommandOrFail,
 } from "../workspace/WorkspaceCommand.ts";
-import {
-  withWorkspaceLease,
-  withWorkspaceRemovalReservation,
-} from "../workspace/workspaceLease.ts";
+import { withWorkspaceLease } from "../workspace/workspaceLease.ts";
 import { looseFiles, removeEmptyTree } from "./looseFiles.ts";
 import {
   type CapsuleResidue,
@@ -98,7 +95,8 @@ import {
   toWorldThreadStatus,
   worldCheckouts,
 } from "./worldStatus.ts";
-import { busyReason, rootsToForget, stateExpired, teardownDecision } from "./worldTeardown.ts";
+import { busyReason, teardownDecision } from "./worldTeardown.ts";
+import { forgetStaleWorldState } from "./worldStateForget.ts";
 import { WorldThreadHooks } from "./WorldThreadHooks.ts";
 import { abandonUndoneTurns } from "./worldTurnHooks.ts";
 
@@ -840,57 +838,20 @@ export const layerBackground = Layer.effectDiscard(
       const deleted = (yield* threads.getThreadWorktreePaths({ deleted: true })).flatMap(
         ({ worktreePath }) => threadWorldRoot(config.baseDir, worktreePath) ?? [],
       );
-      const usersByRoot = yield* threadsByRoot;
-      const candidates = [...deleted, ...tornDown, ...usersByRoot.keys()];
-      const withState = rootsWithPrivateState(candidates, agentExecState);
-      const due = rootsToForget({
-        nowMs: DateTime.toEpochMillis(yield* DateTime.now),
-        candidates,
-        users: new Map(
-          [...usersByRoot].map(([root, users]) => [root, users.map(workspaceUse)] as const),
-        ),
-        hasState: (root) => withState.has(root),
-        onDisk: (root) => NodeFS.existsSync(root),
-      });
-      for (const root of due) {
-        // Turn startup in any workspace under the root waits for this, so no thread resumes
-        // between the second look and forget-state.
-        const outcome = yield* withWorkspaceRemovalReservation(
-          fileSystem,
-          path,
-          root,
-          Effect.gen(function* () {
-            // Every thread again: a side chat started meanwhile names the root without a turn.
-            const uses = ((yield* threadsByRoot).get(root) ?? []).map(workspaceUse);
-            if (
-              NodeFS.existsSync(root) ||
-              !stateExpired(DateTime.toEpochMillis(yield* DateTime.now), uses)
-            ) {
-              return undefined;
-            }
-            const { outcomes, errors } = yield* forgetThreadWorldState([root]).pipe(
-              Effect.provide(context),
-            );
-            if (errors !== "") {
-              yield* Effect.logWarning("A torn-down thread world keeps its private state", {
-                root,
-                reason: errors,
-              });
-            }
-            return outcomes[root];
-          }),
-        ).pipe(
-          Effect.catch((error) =>
-            Effect.logWarning("A torn-down thread world keeps its private state", {
-              root,
-              reason: error.message,
-            }).pipe(Effect.as(undefined)),
+      yield* forgetStaleWorldState({
+        roots: [...deleted, ...tornDown],
+        threadsByRoot: threadsByRoot.pipe(
+          Effect.map(
+            (usersByRoot) =>
+              new Map([...usersByRoot].map(([root, users]) => [root, users.map(workspaceUse)])),
           ),
-        );
-        if (outcome === "removed") {
-          yield* Effect.logInfo("Removed the private state of a torn-down thread world", { root });
-        }
-      }
+        ),
+        stateDirectory: agentExecState,
+        forget: (roots) => forgetThreadWorldState(roots).pipe(Effect.provide(context)),
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
+      );
     });
 
     const sweep = Effect.gen(function* () {
