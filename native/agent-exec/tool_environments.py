@@ -15,18 +15,18 @@ def colocated_jj_repository(root):
     return repository if repository and (repository / ".git").exists() else None
 
 
-def snapshot_untracked_files(root, cache, base_path):
+def snapshot_untracked_files(root, cache, env):
     """Let Nix see new files in a colocated jj repository.
 
     Nix evaluates only files in the Git index, and jj adds new files to that
     index only when it snapshots the working copy. Files jj declines to track,
     such as oversized ones, are remembered so they do not trigger a snapshot on
-    every command.
+    every command. Commands run with activation's environment `env`.
     """
     repository = colocated_jj_repository(root)
     if repository is None:
         return
-    settings = {"capture_output": True, "timeout": 60, "env": {**os.environ, "GIT_OPTIONAL_LOCKS": "0", "PATH": base_path}}
+    settings = {"capture_output": True, "timeout": 60, "env": {**env, "GIT_OPTIONAL_LOCKS": "0"}}
 
     def untracked():
         listing = subprocess.run(
@@ -50,12 +50,17 @@ def snapshot_untracked_files(root, cache, base_path):
         declined.write_text(after)
 
 
-def tracked_fingerprint(root, base_path):
-    """Hash Nix's tracked source view, including unstaged edits and non-Nix inputs."""
+def tracked_fingerprint(root, env):
+    """Hash Nix's tracked source view, including unstaged edits and non-Nix inputs.
+
+    Git runs with activation's environment `env`, whose PATH holds the baseline tools.
+    """
+    base_path = env["PATH"]
+
     def git(*args):
         return subprocess.run(
             ["git", "-C", str(root), *args], capture_output=True, check=True,
-            timeout=30, env={**os.environ, "GIT_OPTIONAL_LOCKS": "0", "PATH": base_path},
+            timeout=30, env={**env, "GIT_OPTIONAL_LOCKS": "0"},
         ).stdout
 
     try:
