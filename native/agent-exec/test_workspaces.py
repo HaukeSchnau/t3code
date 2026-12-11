@@ -206,8 +206,8 @@ class IndependentWorkspaceTests(unittest.TestCase):
         (root / "package.json").write_text("{}")
         (root / "large.bin").write_bytes(b"x" * 1000)
         with patch.object(workspaces.tool_environments.subprocess, "run", wraps=subprocess.run) as run:
-            workspaces.tool_environments.snapshot_untracked_files(root, cache, os.environ["PATH"])
-            workspaces.tool_environments.snapshot_untracked_files(root, cache, os.environ["PATH"])
+            workspaces.tool_environments.snapshot_untracked_files(root, cache, dict(os.environ))
+            workspaces.tool_environments.snapshot_untracked_files(root, cache, dict(os.environ))
         tracked = subprocess.run(
             ["git", "-C", str(repository), "ls-files"], check=True, capture_output=True, text=True
         ).stdout.split()

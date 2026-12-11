@@ -1,6 +1,7 @@
 """Directory views of the isolated directory workspaces earlier versions created, and the removal of
 any registration's checkout and private state."""
 
+import contextlib
 import fcntl
 import json
 import os
@@ -170,12 +171,18 @@ def forget_private_state(runtime, root):
         renamed = (runtime.STATE / "environments").glob(f".removed-{runtime.identity(root)}-*")
         if not runtime.project_state(record).exists() and not any(renamed):
             return "absent"
-        runtime.stop_unit("agent-exec-" + runtime.identity(root))
-        runtime.stop_unit("agent-env-" + runtime.identity(root) + ".slice")
-        # Its union keeps the layer in this state open.
-        runtime.stop_unit("agent-home-" + runtime.identity(root) + ".service")
-        # Another root's stuck removal must not keep failing this one's.
-        remove_private_state(runtime, record, only_own=True)
+        state = runtime.project_state(record)
+        with contextlib.ExitStack() as held:
+            if state.exists():
+                # A file home-keep is copying to the host leaves the layer only once it is there.
+                keep = held.enter_context((state / "home-keep-lock").open("w"))
+                fcntl.flock(keep, fcntl.LOCK_EX)
+            runtime.stop_unit("agent-exec-" + runtime.identity(root))
+            runtime.stop_unit("agent-env-" + runtime.identity(root) + ".slice")
+            # Its union keeps the layer in this state open.
+            runtime.stop_unit("agent-home-" + runtime.identity(root) + ".service")
+            # Another root's stuck removal must not keep failing this one's.
+            remove_private_state(runtime, record, only_own=True)
         return "removed"
 
 
