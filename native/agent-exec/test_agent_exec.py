@@ -1,7 +1,9 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -307,6 +309,45 @@ class ProjectEnvironmentTests(unittest.TestCase):
                           side_effect=lambda _: runtime.resource.getrlimit(runtime.resource.RLIMIT_NOFILE)):
             limit = runtime.start_union("cow", self.base / "layer", self.base / "home", self.base / "mount")
         self.assertEqual(limit, (hard, hard))
+
+    def test_a_shell_that_activation_starts_does_not_activate_again(self):
+        # On 09.12. a `#!/bin/sh` git on the tools' PATH started activation, which ran that git again,
+        # until about 6,300 activations filled the host's memory.
+        repository = self.base / "project"
+        tools = self.base / "tools"
+        tools.mkdir()
+        bash, git = shutil.which("bash"), shutil.which("git")
+        log = self.base / "reentries"
+        # The environment's /bin/sh. A shell that activation re-entered in stops the loop here.
+        shell = self.base / "sh"
+        shell.write_text(f"""#!{bash}
+[ -z "${{IN_ACTIVATION_TOOL-}}" ] || {{ echo "$*" >> {log}; exit 97; }}
+export IN_ACTIVATION_TOOL=1
+exec {sys.executable} {Path(runtime.__file__).resolve()} activate -- sh "$@"
+""")
+        (tools / "git").write_text(f"#!{shell}\nexec {git} \"$@\"\n")
+        (tools / "nix").write_text(f"#!{bash}\nexit 1\n")
+        for script in [shell, tools / "git", tools / "nix"]:
+            script.chmod(0o755)
+        repository.mkdir()
+        (repository / "flake.nix").write_text("{ outputs = _: { }; }")
+        for command in [["init", "-q"], ["add", "flake.nix"],
+                        ["-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "-qm", "flake"]]:
+            subprocess.run([git, "-C", str(repository), *command], check=True)
+        base_path = str(tools) + os.pathsep + os.environ["PATH"]
+        result = subprocess.run(
+            [sys.executable, Path(runtime.__file__).resolve(), "activate", "--", "sh", "-c", "echo ran"],
+            cwd=repository, capture_output=True, text=True, timeout=60,
+            # A runner inside an environment must not lend the test its own launcher controls.
+            env={**{name: value for name, value in os.environ.items()
+                    if not name.startswith("AGENT_EXEC_") and name != "DEVENV_TASK_OUTPUT_FILE"},
+                 "PATH": base_path, "AGENT_EXEC_ROOT": str(repository),
+                 "AGENT_EXEC_TOOL_CACHE": str(self.base / "cache"),
+                 "AGENT_EXEC_SHARED_TOOL_CACHE": str(self.base / "shared"),
+                 "AGENT_EXEC_BASE_PATH": base_path, "AGENT_EXEC_REAL_BASH": bash},
+        )
+        self.assertEqual(result.stdout, "ran\n", result.stderr)
+        self.assertFalse(log.exists(), log.exists() and log.read_text())
 
 
 if __name__ == "__main__":
