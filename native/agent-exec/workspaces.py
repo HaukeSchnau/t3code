@@ -457,6 +457,10 @@ def activate(command):
     cache.mkdir(parents=True, exist_ok=True)
     base_path = os.environ["AGENT_EXEC_BASE_PATH"]
     env = dict(os.environ)
+    # Activation's own tools, such as git, jj and nix, run with this environment. A shell one of
+    # them starts is the environment's /bin/sh, which would activate again and run the same tool
+    # again, without bound: on 09.12. about 6,300 activations filled dev-hauke's memory.
+    env["AGENT_EXEC_ACTIVATING"] = str(root)
     # Nested shells re-enter with their parent's environment. Remove values
     # owned by its previous definition before evaluating the current one.
     for name in env.pop("AGENT_EXEC_PROJECT_VARIABLES", "").split(":"):
@@ -496,9 +500,9 @@ def activate(command):
             if environment_variable(name)
         ))
     elif backend == "flake":
-        tool_environments.snapshot_untracked_files(root, cache, base_path)
+        tool_environments.snapshot_untracked_files(root, cache, env)
         shared = os.environ.get("AGENT_EXEC_SHARED_TOOL_CACHE")
-        shared_key = tool_environments.tracked_fingerprint(root, base_path) if shared else None
+        shared_key = tool_environments.tracked_fingerprint(root, env) if shared else None
         for directory, children, files in (() if shared_key else os.walk(root)):
             children[:] = sorted(
                 n
@@ -571,7 +575,7 @@ def activate(command):
                             "fingerprint": key,
                             "environment": json.loads(result.stdout),
                         }
-                        inputs_unchanged = not generation or tool_environments.tracked_fingerprint(root, base_path) == key
+                        inputs_unchanged = not generation or tool_environments.tracked_fingerprint(root, env) == key
                         if not inputs_unchanged:
                             current["fingerprint"] = "changed-during-evaluation"
                         if shared_result and inputs_unchanged:
@@ -634,7 +638,6 @@ def activate(command):
     if hook:
         # Shells the hook starts, such as a package manager's lifecycle scripts,
         # keep its environment instead of activating again and rerunning the hook.
-        env["AGENT_EXEC_ACTIVATING"] = str(root)
         command = [
             os.environ["AGENT_EXEC_REAL_BASH"],
             "--noprofile",
@@ -644,6 +647,9 @@ def activate(command):
             "agent-environment",
             *command,
         ]
+    else:
+        # The command's own shells activate for the directory they start in.
+        del env["AGENT_EXEC_ACTIVATING"]
     os.execvpe(command[0], command, env)
 
 
