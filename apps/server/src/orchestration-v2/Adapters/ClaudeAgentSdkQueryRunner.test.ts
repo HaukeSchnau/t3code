@@ -14,6 +14,7 @@ import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -171,6 +172,36 @@ it.effect("resumes a session whose history exceeds the status-probe output limit
     assert.equal(querySpy.mock.calls.length, 1);
     assert.equal(querySpy.mock.calls[0]?.[0].options?.resume, FORK_SESSION_ID);
   }).pipe(Effect.provide(Layer.merge(realQueryRunner, NodeServices.layer))),
+);
+
+it.effect("warns once when Claude's SDK has no Query.isClosed()", () =>
+  Effect.gen(function* () {
+    const querySpy = vi
+      .spyOn(ClaudeSdk, "query")
+      .mockImplementation(() => ({ close: vi.fn() }) as unknown as ClaudeSdk.Query);
+    yield* Effect.addFinalizer(() => Effect.sync(() => querySpy.mockRestore()));
+    const warnings: Array<unknown> = [];
+    const runner = yield* ClaudeAgentSdkQueryRunner;
+    const { mcpServers: _mcpServers, ...options } = resumedMcpQueryInput.options;
+    for (const _ of [1, 2]) {
+      const session = yield* runner.open({ ...resumedMcpQueryInput, options }).pipe(
+        Effect.provide(
+          Logger.layer(
+            [
+              Logger.make(({ logLevel, message }) => {
+                if (logLevel === "Warn") warnings.push(message);
+              }),
+            ],
+            { mergeWithExisting: false },
+          ),
+        ),
+      );
+      yield* Effect.addFinalizer(() => session.close.pipe(Effect.orDie));
+      assert.isFalse(yield* session.isClosed);
+    }
+    assert.lengthOf(warnings, 1);
+    assert.include(JSON.stringify(warnings[0]), "claude-query-is-closed-missing");
+  }).pipe(Effect.provide(realQueryRunner)),
 );
 
 it.effect("reopens a stalled MCP registration before delivering the resumed prompt", () =>
@@ -384,7 +415,7 @@ function fakeClaudeCli(script: string): string {
   return cli;
 }
 
-const openFakeCli = (cli: string) =>
+const openFakeCli = (cli: string, options?: Pick<ClaudeSdk.Options, "canUseTool">) =>
   Effect.gen(function* () {
     const runner = yield* ClaudeAgentSdkQueryRunner;
     return yield* runner.open({
@@ -396,6 +427,7 @@ const openFakeCli = (cli: string) =>
         tools: [],
         permissionMode: "default",
         pathToClaudeCodeExecutable: cli,
+        ...options,
       },
     });
   });
@@ -512,6 +544,68 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
       yield* Effect.promise(() => leftoverStarted);
       yield* session.close;
       yield* Effect.promise(() => leftoverStopped);
+    }),
+  );
+
+  // The adapter keeps a question its CLI took down only because `isClosed` tells that abort from
+  // Claude's withdrawal; an SDK that drops it would lose those questions silently.
+  it.live("tells a question Claude withdrew from one its exiting CLI took down", () =>
+    Effect.gen(function* () {
+      const cli = fakeClaudeCli(
+        [
+          'dir=$(dirname "$0")',
+          'cat "$dir/ask-withdrawn"',
+          'read go < "$dir/go"',
+          'cat "$dir/withdraw" "$dir/ask-lost"',
+          'read go < "$dir/go"',
+        ].join("\n"),
+      );
+      const dir = NodePath.dirname(cli);
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => NodeFS.rmSync(dir, { recursive: true, force: true })),
+      );
+      const frame = (name: string, value: unknown) =>
+        NodeFS.writeFileSync(NodePath.join(dir, name), `${JSON.stringify(value)}\n`);
+      const ask = (id: string) => ({
+        type: "control_request",
+        request_id: id,
+        request: {
+          subtype: "can_use_tool",
+          tool_name: "AskUserQuestion",
+          input: { questions: [] },
+          tool_use_id: id,
+        },
+      });
+      frame("ask-withdrawn", ask("withdrawn"));
+      frame("withdraw", { type: "control_cancel_request", request_id: "withdrawn" });
+      frame("ask-lost", ask("lost"));
+      const go = NodePath.join(dir, "go");
+      NodeChildProcess.execFileSync("mkfifo", [go]);
+
+      const asked = {
+        withdrawn: Promise.withResolvers<AbortSignal>(),
+        lost: Promise.withResolvers<AbortSignal>(),
+      };
+      const canUseTool: ClaudeSdk.CanUseTool = (_tool, _input, { signal, toolUseID }) => {
+        if (toolUseID === "withdrawn" || toolUseID === "lost") asked[toolUseID].resolve(signal);
+        return new Promise(() => {});
+      };
+      const session = yield* openFakeCli(cli, { canUseTool }).pipe(Effect.provide(realQueryRunner));
+      yield* Effect.addFinalizer(() => session.close.pipe(Effect.ignore));
+      const aborted = (signal: AbortSignal) =>
+        new Promise<void>((resolve) =>
+          signal.addEventListener("abort", () => resolve(), { once: true }),
+        );
+
+      // What the adapter reads once the callback's signal aborts.
+      const withdrawn = aborted(yield* Effect.promise(() => asked.withdrawn.promise));
+      yield* Effect.promise(() => NodeFS.promises.writeFile(go, "go\n"));
+      yield* Effect.promise(() => withdrawn);
+      assert.isFalse(yield* session.isClosed);
+      const lost = aborted(yield* Effect.promise(() => asked.lost.promise));
+      yield* Effect.promise(() => NodeFS.promises.writeFile(go, "go\n"));
+      yield* Effect.promise(() => lost);
+      assert.isTrue(yield* session.isClosed);
     }),
   );
 

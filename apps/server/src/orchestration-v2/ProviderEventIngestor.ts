@@ -300,6 +300,8 @@ export const layer: Layer.Layer<
       function* (
         input: ProviderEventIngestInput,
         providerTurnId: ProviderTurnId,
+        /** The turn failed, which takes its questions down with it (`LostQuestionAsks`). */
+        failed: boolean,
         threadId = input.threadId,
         retained: ReadonlyArray<RuntimeRequestId> = [],
       ) {
@@ -314,7 +316,12 @@ export const layer: Layer.Layer<
               type: "runtime-request.updated",
               threadId,
               nodeId: request.nodeId,
-              payload: { ...request, status: "cancelled", resolvedAt: now },
+              payload: {
+                ...request,
+                status: "cancelled",
+                resolvedAt: now,
+                ...(failed ? { closedByFailure: true as const } : {}),
+              },
             }),
           );
         }
@@ -561,6 +568,7 @@ export const layer: Layer.Layer<
                   ? yield* dismissNativeUserInputs(
                       input,
                       input.event.providerTurn.id,
+                      input.event.providerTurn.status === "failed",
                       input.event.threadId,
                       input.event.retainedRuntimeRequestIds,
                     )
@@ -694,6 +702,7 @@ export const layer: Layer.Layer<
               const dismissed = yield* dismissNativeUserInputs(
                 input,
                 input.event.providerTurnId,
+                input.event.status === "failed",
                 undefined,
                 input.event.retainedRuntimeRequestIds,
               );

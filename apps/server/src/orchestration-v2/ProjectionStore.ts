@@ -117,6 +117,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as Statement from "effect/sql/Statement";
 
+import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
 import { isSameOrInsideProjectPath, normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import { TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS } from "@t3tools/shared/turnFoldReplies";
@@ -1011,13 +1012,30 @@ export interface ProjectionStoreV2Shape {
     ProjectionStoreV2Error
   >;
   /**
-   * The newest `isUserReply` message by arrival, skipping queued sends cancelled before they ran
+   * Every question a provider failure closed (`closedByFailure`), with its thread and run, and the
+   * sequence they were read at, so a stream from there misses nothing.
+   */
+  readonly getFailureClosedQuestions: () => Effect.Effect<
+    {
+      readonly snapshotSequence: number;
+      readonly questions: ReadonlyArray<{
+        readonly threadId: ThreadId;
+        readonly requestId: RuntimeRequestId;
+        readonly runId: RunId;
+      }>;
+    },
+    ProjectionStoreV2Error
+  >;
+  /**
+   * The newest `isAskAnswer` message by arrival, skipping queued sends cancelled before they ran
    * and replies bound to an ask, which answer only that ask and so never stop a newer one.
-   * With `after`, only a message that arrived later, so the read stops at that point.
+   * With `after`, only a message that arrived later, so the read stops at that point. `skip`
+   * also passes over replies still queued, which the user can yet cancel.
    */
   readonly getLatestUserReply: (
     threadId: ThreadId,
     after?: DateTime.Utc,
+    skip?: { readonly queued: "skip" },
   ) => Effect.Effect<OrchestrationV2ConversationMessage | undefined, ProjectionStoreV2Error>;
   /**
    * What the user had last said by `at`: the newest `isUserReply` message that arrived by then,
@@ -1739,6 +1757,8 @@ const decodeRuntimeRequestPayload = Schema.decodeUnknownEffect(
 const decodeMessagePayload = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2ConversationMessageJsonSchema),
 );
+/** Replies `getLatestUserReply` reads at once while it passes over commands. */
+const LATEST_REPLY_PAGE = 8;
 const decodePlanJson = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2PlanArtifactSchema),
 );
@@ -8126,13 +8146,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         AND json_type(record.value, '$.versionId') IS NOT NULL
       )
     )`;
-    // Mirrors `isUserReply` (userTurn.ts) for stored messages; keep the two in step.
+    // Mirrors `isUserReply` (userTurn.ts) for stored messages; keep the two in step. With
+    // `answers`, the newest that answers asks (`isAskAnswer`): it binds no ask and is no command.
     const latestUserReply = (
       threadId: ThreadId,
       window: { readonly after?: DateTime.Utc; readonly at?: DateTime.Utc },
-      askReplies: "skip" | "include",
-    ) =>
-      sql<PayloadRow>`
+      want: "answers" | "replies",
+      queued: "skip" | "include" = "include",
+    ) => {
+      const page = (offset: number) =>
+        sql<PayloadRow>`
         SELECT message.payload_json FROM orchestration_v2_projection_messages AS message
         LEFT JOIN orchestration_v2_projection_runs AS run ON run.run_id = message.run_id
         WHERE message.thread_id = ${threadId}
@@ -8150,8 +8173,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             AND coalesce(json_array_length(message.payload_json, '$.context.records'), 0) = 0
           )
           AND NOT (run.status IS 'cancelled' AND json_extract(run.payload_json, '$.startedAt') IS NULL)
+          ${queued === "skip" ? sql`AND run.status IS NOT 'queued'` : sql``}
           ${
-            askReplies === "include"
+            want === "replies"
               ? sql``
               : sql`AND NOT EXISTS (
             SELECT 1 FROM json_each(message.payload_json, '$.context.records') AS record
@@ -8159,16 +8183,26 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           )`
           }
         ORDER BY message.created_at DESC, message.message_id DESC
-        LIMIT 1`.pipe(
-        Effect.flatMap(([row]) =>
-          row === undefined ? Effect.undefined : decodeMessagePayload(row.payload_json),
-        ),
-        Effect.mapError(controlReadError(threadId)),
-      );
-    const getLatestUserReply: ProjectionStoreV2Shape["getLatestUserReply"] = (threadId, after) =>
-      latestUserReply(threadId, after === undefined ? {} : { after }, "skip");
+        LIMIT ${want === "replies" ? 1 : LATEST_REPLY_PAGE} OFFSET ${offset}`;
+      // SQLite cannot read text as `isSlashCommand` does, so commands are passed over here.
+      return Effect.gen(function* () {
+        for (let offset = 0; ; offset += LATEST_REPLY_PAGE) {
+          const rows = yield* page(offset);
+          for (const row of rows) {
+            const message = yield* decodeMessagePayload(row.payload_json);
+            if (want === "replies" || !isSlashCommand(message)) return message;
+          }
+          if (rows.length < LATEST_REPLY_PAGE) return undefined;
+        }
+      }).pipe(Effect.mapError(controlReadError(threadId)));
+    };
+    const getLatestUserReply: ProjectionStoreV2Shape["getLatestUserReply"] = (
+      threadId,
+      after,
+      skip,
+    ) => latestUserReply(threadId, after === undefined ? {} : { after }, "answers", skip?.queued);
     const getUserReplyAt: ProjectionStoreV2Shape["getUserReplyAt"] = (threadId, at) =>
-      latestUserReply(threadId, { at }, "include");
+      latestUserReply(threadId, { at }, "replies");
 
     // Up the parents (lineage, else launch) to the top; a loop or a deep chain stops early.
     const orchestrationRoot = Effect.fnUntraced(function* (
@@ -8296,6 +8330,42 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         }),
         Effect.mapError(controlReadError(threadId)),
       );
+
+    const getFailureClosedQuestions = Effect.fn("ProjectionStore.getFailureClosedQuestions")(
+      function* () {
+        const rows = yield* sql<{
+          readonly thread_id: string;
+          readonly runtime_request_id: string;
+          readonly run_id: string;
+        }>`
+          SELECT request.thread_id, request.runtime_request_id, node.run_id
+          FROM orchestration_v2_projection_runtime_requests AS request
+          JOIN orchestration_v2_projection_nodes AS node ON node.node_id = request.node_id
+          WHERE request.kind = 'user_input'
+            AND request.status IN ('cancelled', 'expired')
+            AND json_extract(request.payload_json, '$.closedByFailure') = 1
+            AND node.run_id IS NOT NULL
+        `;
+        const sequence = yield* sql<{ readonly sequence: number | null }>`
+          SELECT MAX(sequence) AS sequence
+          FROM orchestration_events
+            INDEXED BY idx_orchestration_events_application_sequence
+          WHERE application_event_version = 2 AND aggregate_kind = 'thread'
+        `;
+        return {
+          snapshotSequence: sequence[0]?.sequence ?? 0,
+          questions: rows.map((row) => ({
+            threadId: ThreadId.make(row.thread_id),
+            requestId: RuntimeRequestId.make(row.runtime_request_id),
+            runId: RunId.make(row.run_id),
+          })),
+        };
+      },
+      (effect) =>
+        sql
+          .withTransaction(effect)
+          .pipe(Effect.mapError((cause) => new ProjectionStoreSetupError({ cause }))),
+    );
 
     const getDelegatedChildControls: ProjectionStoreV2Shape["getDelegatedChildControls"] = (
       threadId,
@@ -12862,6 +12932,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getLatestUserReply: readOnReader(getLatestUserReply),
       getUserReplyAt: readOnReader(getUserReplyAt),
       getOrchestrationOpenAsks: readOnReader(getOrchestrationOpenAsks),
+      getFailureClosedQuestions: readOnReader(getFailureClosedQuestions),
       canStartQueuedRun: readOnReader(canStartQueuedRun),
       getHeldQueuedRuns: readOnReader(getHeldQueuedRuns),
       getPendingNativeUserInputs: readOnReader(getPendingNativeUserInputs),

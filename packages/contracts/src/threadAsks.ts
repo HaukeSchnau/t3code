@@ -4,6 +4,7 @@ import {
   IsoDateTime,
   MessageId,
   RunId,
+  RuntimeRequestId,
   ThreadAskId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
@@ -48,6 +49,7 @@ export type ThreadAskStatus = typeof ThreadAskStatus.Type;
 export const THREAD_ASK_WHY_MAX_LENGTH = 200;
 export const THREAD_ASK_OPTION_MAX_LENGTH = 60;
 export const THREAD_ASK_OPTIONS_MAX = 5;
+export const THREAD_ASK_QUESTION_MAX_LENGTH = 4_000;
 
 /** One line for the user, phrased as what they must decide or do: the decision. */
 export const ThreadAskText = TrimmedNonEmptyString.check(
@@ -61,6 +63,23 @@ export const ThreadAskOptions = Schema.Array(
 export const ThreadAskWhy = TrimmedNonEmptyString.check(
   Schema.isMaxLength(THREAD_ASK_WHY_MAX_LENGTH),
 );
+/** A lost question in full, which the agent gets with the reply that answers it. */
+export const ThreadAskQuestion = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(THREAD_ASK_QUESTION_MAX_LENGTH),
+);
+
+/**
+ * A question-tool question its run lost unanswered (patches/needs-you.md). Its ask is that run's
+ * `turn_end` ask, so a client that predates lost questions shows it as an ordinary question.
+ */
+export const ThreadAskLostQuestion = Schema.Struct({
+  requestId: RuntimeRequestId,
+  /** Every question with its options. */
+  question: ThreadAskQuestion,
+  /** When the run failed. The ask takes the place of that failure's alert. */
+  failedAt: Schema.optional(IsoDateTime),
+});
+export type ThreadAskLostQuestion = typeof ThreadAskLostQuestion.Type;
 
 export const ThreadAsk = Schema.Struct({
   id: ThreadAskId,
@@ -69,6 +88,8 @@ export const ThreadAsk = Schema.Struct({
   /** Absent on asks without choices and on asks raised before asks carried them. */
   options: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   why: Schema.optional(TrimmedNonEmptyString),
+  /** Thread lists don't carry it. */
+  lostQuestion: Schema.optional(ThreadAskLostQuestion),
   raisedAt: IsoDateTime,
   status: ThreadAskStatus,
   resolvedAt: Schema.optional(IsoDateTime),

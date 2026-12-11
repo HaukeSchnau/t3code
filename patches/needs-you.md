@@ -13,22 +13,76 @@ prose asks waited over two hours or never got a reply.
 
 - An ask is something an agent needs from the user, stored on the thread with a start and an end.
   Visiting the thread never ends it; acting does.
-- Two sources raise asks: a `turn_end` ask when a top-level thread's turn ends waiting on the user,
-  and a `page` ask when a page asks its reader for input: `html_render` and `html_render_update`
+- Two sources raise asks: a `turn_end` ask when a top-level thread's turn ends waiting on the
+  user, and a `page` ask when a page asks its reader for input: `html_render` and `html_render_update`
   take an optional `ask`, one line under 120 characters (longer text is cut), and an update with
   `ask: ""` withdraws it. An update without `ask` leaves the page's ask as it is. A page has one
   ask under one id while it waits: an update that asks a different line changes its text and keeps
   its first raise time. A reply answers an ask only with the line the user saw (below), so an old
-  "Approve the npm release?" never answers "Rotate the registry token?".
+  "Approve the npm release?" never answers "Rotate the registry token?". A question its run lost
+  is a `turn_end` ask of that run that also carries `lostQuestion`.
+- A question survives its session. A question-tool request (`user_input`) that a provider failure
+  closed becomes an ask on a top-level thread once its run ends `failed`, or `cancelled` by a
+  restart that came before the failure was written. The failure marks the request
+  (`closedByFailure`) in the transaction that closes it: a session released for a runtime error,
+  or a provider turn that ended `failed`. Claude's SDK aborts a question's callback both when
+  Claude withdraws it and when the query closes (its process died); only a withdrawal closes the
+  request there, and the session's end closes the other. So a question the user answered, the
+  agent withdrew (also when the run fails later), the user stopped, or a restart kept pending for
+  an answer by message (`ProviderRuntimeRecoveryService`, so the question card stays) never
+  raises, and neither does one whose run went on to complete. The ask has the first question as
+  its line, a single question's options (two to five, not a multi-select, none when a label is
+  too long to send whole, since a choice sends its label), "The agent's session
+  ended; answer to resume." as its why, and `lostQuestion`: the request, every question with its
+  options (`question`), and when the run failed. Past the quote's 4,000 characters only the
+  descriptions shorten, all to the longest length that fits, so the reply keeps every question
+  and label; when not one character of each fits, the descriptions go. Each question raises once,
+  so No reply needed sticks, and not once the user wrote after the run ended. A reply still queued
+  then answers the ask instead, as if the ask had been open when it arrived; cancelling that reply
+  opens the ask. Neither read counts a command (`isSlashCommand`: `/compact`,
+  `/compact <instructions>`, `/goal`, a provider's own), which answers no ask; the store runs that
+  same function over the rows it reads. The detector's known gap below does not apply to lost
+  questions. An archived thread's question still goes to the decider, which drops it and records
+  the raise, so unarchiving never brings back an old question. A lost question's ask neither
+  replaces the detector's turn-end asks nor is replaced by them.
+- No message stores a lost question. When the server builds a message's provider input, at a
+  turn's start or a steer, it quotes each lost question whose ask that message answers
+  (`answeredBy`). A reply sent from the ask reads as its answer, followed by the question its tool
+  call never answered, only while its record binds it as the server stamped it: the ask's line,
+  open when the reply arrived. A record stamped `replaced`, `missing` or with an ended status, such
+  as the one an edit opened before a cancel handed the ask over saves back, never reads as the
+  answer. Any other reply gets a reference in front, on a line of its own with a blank
+  line before the reply so Markdown that opens the reply (a code fence) stays Markdown, that tells
+  the agent the reply may answer the question, then the question in full. So the quote goes
+  wherever `answeredBy` goes: to the reply typed while the ask was open, the queued reply a late
+  raise binds, and the reply a cancel or an edit into a command hands the ask to; an edited reply
+  keeps it. A reply whose turn failed before the agent got it reaches a later turn as missed
+  history, which quotes it the same way, unless that turn sends the reply itself. A lost question
+  passes only to a reply still queued, since the question travels with it and a starting run may
+  have built its input already, so a cancelled reply's lost question opens again rather than go to
+  a reply that started. Its ask stays past the resolved asks' limit while the reply that answers it
+  waits to run, since delivery reads the question from it. A reply that names another ask leaves
+  lost questions open. A quote stored on the reply drifted from the
+  ask in every review round (edits, the cancel hand-over, the 200-record limit, commands, the
+  shell's bindings), so nothing stores it. The question's end and the run's end
+  land in either order, so both trigger the check, and a start raises what a crash kept from being
+  raised. On srv-2 all 15 questions lost in the first weeks were `cancelled` live requests in
+  `failed` runs.
+- Lost questions keep an existing wire shape: an older client reads the ask as its run's turn-end
+  ask and ignores `lostQuestion` and `closedByFailure`, so it shows an ordinary question. Thread
+  lists don't carry `lostQuestion`; the triage card (web and mobile) and the web ask line read it
+  from the thread's detail and show every question with its choices under the line.
 - An ask ends when the user sends a user-authored message to the thread (any client, a
   notification reply, a page's `t3.send`), when the user chooses No reply needed for one ask or all
   of them, when the thread is settled, when the agent withdraws a page ask or asks a different
   line on the same page, or when a newer `turn_end` ask replaces the open one. A later turn that ends without an ask does not end it.
   Messages from agents, the server, notifications, delegated results, scheduled prompts,
-  continuations (Resume, automatic retries) and messages with no text, attachment or context do
-  not end asks.
+  continuations (Resume, automatic retries), commands (`isSlashCommand`) and
+  messages with no text, attachment or context do not end asks. Clients send `/compact` just ahead
+  of a reply to a stale session, so it must leave the asks to that reply.
 - Cancelling the queued reply that answered asks passes them to the user's next reply sent after
-  the ask (a reply bound to an ask takes only that ask, and only while its run is still queued, so a run that started, failed or ended keeps what it was told), or opens them again when there is none, because the agent never got the reply. An ask
+  the ask (a reply bound to an ask takes only that ask, and only while its run is still queued, so a run that started, failed or ended keeps what it was told), or opens them again when there is none, because the agent never got the reply.
+  Editing the queued reply into a command does the same, since a command answers no ask. An ask
   stays as it is when a newer ask, open or ended, took the same place. A bound reply that takes an
   ask this way is stamped again in the same commit, so the agent reads it as the answer.
 - A `turn_end` ask lands only while no user-authored message arrived after its run ended, so a
@@ -133,7 +187,7 @@ prose asks waited over two hours or never got a reply.
   (`isAskBound`, the latest-reply reads, link cards). A send without `versionId`, from an app
   before this change, answers every open ask, as before.
   The record's label states the decision ("Answer to: ..."), so a server from before the record,
-  which drops it, still shows the agent what the reply answers. Clients show the record as a chip ("Re:" or "Older ask:").
+  which drops it, still shows the agent what the reply answers. Clients show the record as a chip ("Re:" or "Older ask:"). A reply that answers a lost question it was not sent from gets the same "Re:" chip from the thread's asks, whose detail says the question was still open, as the agent reads it (`withLostQuestionReferences`, `askReplyStanding`).
   A typed reply or an option from an ask on web and mobile goes out through `replyToAsk`, which
   takes the ask (triage card, the web ask line); a card whose ask is gone sends nothing. Web and
   mobile tell the user when the server's stamp says the ask had ended: the outbox reports each
@@ -345,7 +399,11 @@ prose asks waited over two hours or never got a reply.
   that run set unless the agent withdrew it (PR 2's rule). The completion records that it was
   superseded, for good, so No reply needed never brings it back, on the phone or on a browser
   catching up. It also does not alert once the user wrote in the thread or settled it, or while
-  the thread waits on something else. A failure stays its own alert. While background work or a
+  the thread waits on something else. A failure stays its own alert, except where a lost
+  question's ask takes the place of the failure it was raised for (`lostQuestion.failedAt`), as a
+  turn-end ask takes a completion's: one alert per problem. That ask alerts where the failure
+  would have: it goes to devices with failure alerts on as well as those with question alerts on,
+  and since it is raised after the failure, it wakes any snooze the failure woke. While background work or a
   `t3_watch` watch holds a completion, it waits, also through an outage longer than ten minutes;
   its ten minutes count from the last minute it was seen held, so a long hold still ends in one
   alert, and one whose hold ended unseen, such as during an outage, alerts when it is first seen
@@ -512,8 +570,15 @@ Fork-owned files:
 - `apps/server/src/orchestration-v2/ThreadAskDecider.ts`: raise, replace, guard, withdraw,
   dismiss, answer on reply, reopen on a cancelled reply, dismiss on settle; a raise also stamps
   `returnedAt`. Pure, like
-  `GuestShareDecider.ts`. Keeps every open ask and the newest resolved ones, 20 in all.
+  `GuestShareDecider.ts`. Keeps every open ask, every lost question whose reply waits to run, and
+  the newest resolved ones, 20 in all; only a raise, withdraw or dismiss prunes, since an answer
+  adds no ask.
 - `apps/server/src/orchestration-v2/TurnEndAskDetector.ts`: the reactor on completed runs.
+- `apps/server/src/orchestration-v2/LostQuestionAsks.ts`: the reactor that raises a lost
+  question's ask from the orchestrator's event stream (`run.updated` and
+  `runtime-request.updated`), started in `server.ts` next to `DelegatedTaskQuestionReactor`. On
+  start it raises each failure-closed question without a raise receipt
+  (`ProjectionStore.getFailureClosedQuestions`), then streams from the sequence it read at.
 - `apps/server/src/orchestration-v2/userTurn.ts`: `isUserTurn`, shared by the title refresh and
   asks, and `isUserReply`, a user turn with text, an attachment or context.
 - `evals/thread-asks/`: the detector eval, with cases anonymized from the first ten days'
@@ -740,6 +805,31 @@ Upstream-owned hooks:
   and `T3WatchApp.swift`. The mobile pill shows the decision alone and opens the `Triage` route on
   the thread's card (`needsYouDeckAt`); `floatingStatusTakesTouches` in
   `floating-working-status.ts` lets a status with an `onPress` take the tap.
+- Lost questions: `lostQuestion` on `ThreadAsk` and on `thread.ask.raise` (`threadAsks.ts`,
+  `orchestrationV2.ts`) and `closedByFailure` on the runtime request. The marks:
+  `ProviderSessionManager`'s release for a runtime error and `ProviderEventIngestor`'s dismissal of
+  a failed turn's questions. Claude's question callback (`ClaudeAdapterV2.ts`) skips its
+  withdrawal when the query has closed, read through the SDK's untyped `Query.isClosed()`; the
+  query runner logs `orchestration-v2.claude-query-is-closed-missing` once when the SDK lacks it.
+  `ThreadAskDecider.ts` has the raise rule, keeps lost questions apart from the detector's
+  turn-end asks, passes a cancelled reply's lost question only to a reply still queued, keeps its
+  ask while its reply waits to run (`trimAsks`, fed by `dispatchThreadAsk`), and quotes missed
+  replies for the retry hand-off (`quoteMissedReplies`); `isAskAnswer` keeps commands from
+  answering asks, and `Orchestrator.ts`'s `handOverAsks` runs for a cancel and for an edit into a
+  command. A steer the turn ended before reading goes out again under one receipt
+  (`steerFollowUpCommandId` in `EffectOutbox.ts`) from unread-steer recovery and from the steer
+  effect's fallback in `EffectWorker.ts`, keyed to the run the steer went into, so its quote reaches
+  the agent once; upstream keys the fallback to the effect and to the message's current run. Quoting is in
+  `packages/shared/src/composerContextReferences.ts`: `lostQuestionsAnsweredBy`,
+  `withLostQuestionReferences` and `askReplyProviderText`, which `ProviderTurnStartService.ts` and
+  `ProviderTurnControlService.ts` (a steer) apply, and the web timeline
+  (`resolveUserMessageContext`) and mobile `ThreadFeed.tsx` show. Alerts: `askReplacedFailure`,
+  `standsForFailure` and `failedRunSubjectId` in `needsYouRules.ts`, the supersede of failures in
+  `NeedsYouLedger.ts`, and `standsForFailure` on the push in `LocalAgentAwareness.ts`. The answer views read `lostQuestionDetail` (client-runtime
+  `threadInbox.ts`) through `needsYouCard` and the web ask line (`ThreadActivityBanners.tsx`).
+- The release's question closures go through `EventSink`'s write-time question guard with the
+  released session, so an answer that commits after the release read the question as pending
+  stays, with its node and card.
 - `apps/server/src/orchestration-v2/TurnEndAskDetector.ts`: skips a run that set a page ask, so a
   page that asks and the turn that showed it do not make two asks for one question.
   `threadAsks.ts` adds `runId` to the page source and `ThreadAskDecider.ts` moves it with the text.
@@ -853,6 +943,53 @@ dismiss paths.
   `composerContextReferences.test.ts` (the label that names the decision), provider-core
   `textGenerationPrompts.test.ts` (an offered way out kept), contracts `threadAsks.test.ts` (old
   asks without options, bounds) and `composerContext.test.ts` (the `ask` record).
+- Lost questions: `LostQuestionAsks.test.ts` ends a question and its run as each path leaves them
+  (a session that died, a turn that failed, either order, a restart that cancelled the run first;
+  a Stop, a Stop that then failed, a run that completed, a withdrawal before an unrelated failure,
+  a failed turn whose run completed, an answer, a restart keeping it pending) and checks which
+  raise, a restart raising what a crash lost once, an archived thread's question staying away after
+  unarchiving and a restart, a reply after the failure, a queued one answering the ask until it is
+  cancelled (raised live or by a restart, and a restart before the cancel), that queued reply
+  a `/compact` running ahead of the queued reply or queued after it leaving the reply to answer, as
+  `/compact <instructions>`, `/goal` and a provider's command queued after it do, the ask's text,
+  options, why and `lostQuestion` for one and several questions, a long description shortening
+  while every question and label stays whole, descriptions going when not one character of each
+  fits, no choices when a label is too long, a typed reply answering every open ask while it stays
+  as the user wrote it, a `/compact` sent ahead of the reply staying a command, a reply to a pruned
+  ask leaving the question open, and an answer to one of two lost questions leaving the other open.
+  What the agent gets runs through the effect worker into a capturing adapter: the reply a late
+  raise binds, or one typed while the ask was open, comes with the question and the reply after it
+  without; so do the reply a cancel hands the question to, a reply sent from the ask (as its
+  answer, and not when an edit saved the ended stamp it had before the hand-over), an edited
+  reply, the next reply when the answering one is edited into a command (with
+  none, the ask opens), and replies with 200 context records. `ThreadAskDecider.test.ts` covers the
+  raise rule, lost questions beside the detector's asks, a cancelled reply passing a lost question
+  only to a reply still queued (not a starting one), and never to a command, the lost question kept
+  past the limit while its reply waits, and `quoteMissedReplies`; `LostQuestionAsks.test.ts` also
+  covers a reply reordered ahead that built its turn, a missed reply's quote in the next turn, and
+  20 newer settled asks; `EffectWorker.test.ts` the steer fallback's shared receipt;
+  `ProviderTurnControlService.test.ts` a steered reply with its question; `ProjectionStore.test.ts`
+  that the latest reply passes over exactly what `isSlashCommand` reads as a command, past a run of
+  commands longer than one read; `ThreadAsk.test.ts` a turn-end ask landing past a command sent
+  after its run; shared `composerContextReferences.test.ts` the agent's text either way, a record
+  stamped `replaced`, `missing` or ended, or naming another line, never read as the answer, a reply
+  whose own reference an edit removed, the reference on its own line, `lostQuestionsAnsweredBy` and
+  `askReplyStanding`; web `MessagesTimeline.browser.test.tsx` the chip on the reply that answers
+  and a reply's opening code fence under it. The marks:
+  `ProviderSessionManager.test.ts` (a runtime-error release marks, a shutdown does not, and an
+  answer that lands while a failed release writes stays), `ProviderEventIngestor.test.ts` (a failed
+  turn marks the questions it dismisses), `ClaudeAdapterV2.test.ts` (a question stays open when the
+  query closes under it) and `ClaudeAgentSdkQueryRunner.test.ts` (with the real SDK and a fake CLI,
+  a withdrawn question's callback sees the query open and one whose CLI exits sees it closed; one
+  warning for an SDK without `isClosed`). Alerts:
+  `NeedsYouNotifications.test.ts` (the ask replaces its run's Failed quietly; it alerts on a snoozed
+  thread and on a failures-only device when the Failed never got out), `LocalAgentAwareness.test.ts`
+  (`standsForFailure` passes a question-alerts-off device). Answer views: client-runtime
+  `needsYouTriage.test.ts`. Old clients: the shell and thread payloads of a lost question decode
+  with the contracts of `redesign` before #394 and of #394's head (round 1 proof). Real client
+  (web, round 2): a Claude Haiku question whose process was killed with SIGKILL on a dev server
+  showed in Needs you with its why and options, and its "Tonight at 22:00" option resumed the agent
+  with the question quoted.
 - client-runtime `threadInbox.test.ts` covers the Needs you order. Web `Sidebar.logic.test.ts`
   covers drop targets and plans with the section (no drops in, none out, no row in the pinned or
   inbox order) and asks reading as Input; `Sidebar.drag.test.ts` covers the section staying in
@@ -991,6 +1128,14 @@ dismiss paths.
 - Threads that only message each other (a coordinator and another coordinator's threads) are not
   related, so the same decision can still ask in two orchestrations. In the review, two of the
   three threads that asked about one disk were one orchestration.
+- A retry of the run can ask the same question again: replaying the request uses the same command
+  id, and a fresh pending request takes precedence in Needs you, so the lost ask stays beside it.
+  If a retry can identify the request it replaces, close that lost ask then; equal question text is
+  not enough evidence. fu-a31bc0e6 (a session holder that outlives restarts) removes the cause.
+- Claude's question callback tells a withdrawal from a closed query only through the SDK's untyped
+  `Query.isClosed()`. Without it a question its process took down reads as withdrawn and raises no
+  ask; the runner then warns once, and the real-SDK test fails. Remove the read once the SDK types
+  it or gives the abort a reason.
 
 - APNs: reuse one HTTP/2 session per origin instead of a connection per push. Declined for now;
   the server sends tens of pushes a day.

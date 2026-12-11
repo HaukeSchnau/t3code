@@ -55,6 +55,7 @@ import { ThreadGuestShare } from "./guestShare.ts";
 import {
   THREAD_ASK_TEXT_MAX_LENGTH,
   ThreadAsk,
+  ThreadAskLostQuestion,
   ThreadAskOptions,
   ThreadAskSource,
   ThreadAskText,
@@ -1583,6 +1584,11 @@ export const OrchestrationV2RuntimeRequest = Schema.Struct({
   decision: Schema.optional(ProviderApprovalDecision),
   feedback: Schema.optional(Schema.String),
   answers: Schema.optional(ProviderUserInputAnswers),
+  /**
+   * It ended because its provider session or turn failed, not because the user answered or
+   * stopped it or the agent withdrew it.
+   */
+  closedByFailure: Schema.optional(Schema.Literal(true)),
 });
 export type OrchestrationV2RuntimeRequest = typeof OrchestrationV2RuntimeRequest.Type;
 
@@ -4391,6 +4397,7 @@ const OrchestrationV2InternalCommand = Schema.Union([
     text: ThreadAskText,
     options: Schema.optional(ThreadAskOptions),
     why: Schema.optional(ThreadAskWhy),
+    lostQuestion: Schema.optional(ThreadAskLostQuestion),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.ask.withdraw"),

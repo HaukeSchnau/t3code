@@ -474,6 +474,30 @@ describe("needsYouCard", () => {
     ).toEqual({ reply: null, options: 0, here: false, waitingOn: 1 });
   });
 
+  it("shows every question a lost question's ask stands for, from the thread's asks", () => {
+    const lostThread = thread("lost", { askedAt: NOW });
+    const askId = ThreadAskId.make("turn_end:lost");
+    const asks = (question: string) => [
+      { id: askId, lostQuestion: { requestId: RuntimeRequestId.make("request-1"), question } },
+    ];
+    const line = lostThread.openAsks[0]!.text;
+    // Thread lists carry the line alone; the detail has the questions and choices.
+    expect(needsYouCard({ thread: lostThread, rows: [], requests: null }).lostQuestion).toBeNull();
+    expect(
+      needsYouCard({
+        thread: lostThread,
+        rows: [],
+        requests: null,
+        asks: asks(`${line}\nOptions: Now (at once); Tonight (at 22:00)`),
+      }).lostQuestion,
+    ).toBe("Options: Now (at once); Tonight (at 22:00)");
+    const batch = `1. Deploy: ${line}\n   Options: Now (at once)\n2. Notify: Tell the testers?`;
+    expect(
+      needsYouCard({ thread: lostThread, rows: [], requests: null, asks: asks(batch) })
+        .lostQuestion,
+    ).toBe(batch);
+  });
+
   it("sends answers the way the thread's question card builds them", () => {
     const only = {
       id: "q0",

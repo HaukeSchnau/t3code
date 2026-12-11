@@ -85,6 +85,7 @@ import {
   type RuntimeRequestId,
   type ServerProviderSkill,
   type RunId,
+  type ThreadAsk,
   ThreadId,
 } from "@t3tools/contracts";
 import type { ChildThreadApproval } from "@t3tools/client-runtime/state/thread-requests";
@@ -377,6 +378,8 @@ interface MessagesTimelineProps {
     readonly open?: () => void;
   } | null;
   workflowOpening?: WorkflowOpening | null;
+  /** The thread's asks, so a reply shows the lost question it answers. */
+  threadAsks?: ReadonlyArray<ThreadAsk> | undefined;
   onForkFromRun?: (input: {
     readonly sourceThreadId: ThreadId;
     readonly runId: RunId;
@@ -506,6 +509,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   turnItemSource,
   parentThreadLink = null,
   workflowOpening = null,
+  threadAsks,
   onForkFromRun,
   supportsConversationRollback,
   threadStartCheckpointAvailable = false,
@@ -1737,6 +1741,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     renderHtmlRender,
     turnItemSource,
     workflowOpening,
+    threadAsks,
     onForkFromRun,
     onToggleTurnFold,
     onToggleAttemptFold,

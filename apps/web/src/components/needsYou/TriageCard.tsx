@@ -76,12 +76,23 @@ export function TriageCard(props: {
     reportFailure: false,
   });
 
-  const { need, ask, latest, page, question, waitingOn, replyMode, answersHere, hasOpenAsks } =
-    needsYouCard({
-      thread,
-      rows,
-      requests: structure === null ? null : derivePendingThreadRequests(structure.projection),
-    });
+  const {
+    need,
+    ask,
+    lostQuestion,
+    latest,
+    page,
+    question,
+    waitingOn,
+    replyMode,
+    answersHere,
+    hasOpenAsks,
+  } = needsYouCard({
+    thread,
+    rows,
+    requests: structure === null ? null : derivePendingThreadRequests(structure.projection),
+    asks: structure?.projection.thread.asks,
+  });
   // A page further back than the loaded timeline comes from the thread's page index.
   const indexedPages = useEnvironmentQuery(
     page !== null && needsYouPageFromIndex(page)
@@ -204,6 +215,9 @@ export function TriageCard(props: {
           {need.text !== null ? (
             <div className="flex flex-col gap-1 rounded-card surface-card px-4 py-3">
               <p className="text-label">{need.text}</p>
+              {lostQuestion === null ? null : (
+                <p className="whitespace-pre-wrap wrap-anywhere text-body">{lostQuestion}</p>
+              )}
               {ask?.why === undefined ? null : (
                 <p className="text-body text-muted-foreground">{ask.why}</p>
               )}

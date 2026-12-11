@@ -10994,6 +10994,7 @@
   "f9c26ab7f31b864b": "Hilo",
   "9387a8d2fa579d7d": "Máquina",
   "68fd884344aa3c8b": "Enviado como respuesta a esta pregunta",
+  "39fff8ae6037b7bb": "Esta pregunta seguía abierta cuando escribiste esto. Se le indicó al agente que tu mensaje puede responderla.",
   "750cd0e2b0fab13c": "Cuando llegó tu respuesta, una pregunta más reciente ya había reemplazado a esta. Se le indicó al agente que responde a esta pregunta anterior.",
   "09a45ceeb0de9736": "Esta pregunta ya había terminado cuando llegó tu respuesta. Se le indicó al agente que responde a esta pregunta anterior.",
   "4430660a0919afca": "Skill",
