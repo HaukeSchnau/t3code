@@ -1045,7 +1045,7 @@ describe("Simlock device host", () => {
 
         const refused = yield* open(other, mine.deviceId).pipe(Effect.flip);
         expect(refused.message).toBe(
-          "Device pool is unavailable: Pixel 9 is leased to another thread, and a pool device belongs to the thread that opened it. Open simlock:android:Pixel 9 to lease your own.",
+          "Device pool is unavailable: Pixel 9 belongs to another thread, which leased it. Open simlock:android:Pixel 9 to lease a Pixel 9 of your own.",
         );
         yield* service.close({ threadId: other, deviceId: mine.deviceId, shutdown: true });
         expect(pool.ran("close")).toHaveLength(0);

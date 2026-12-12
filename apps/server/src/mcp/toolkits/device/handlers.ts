@@ -236,10 +236,14 @@ const pickDevice = Effect.fn("handlers.pickDevice")(function* (
     state.sessions.filter(
       (session) => session.hostId === device.hostId && session.deviceId === device.id,
     );
-  // A device another thread has open is its work, and a pool device is its alone: pick one last.
+  // A device another thread has open is its work: pick one last. A pool lease belongs to the
+  // thread that leased it even after that thread closes it, so a pool never offers a free one.
+  const pool = state.hosts.find((host) => host.id === hostId)?.kind === "simlock";
   return (
     candidates.find((device) => holders(device).some((session) => session.threadId === threadId)) ??
-    candidates.find((device) => device.booted && holders(device).length === 0) ??
+    (pool
+      ? undefined
+      : candidates.find((device) => device.booted && holders(device).length === 0)) ??
     candidates.find((device) => !device.booted) ??
     candidates[0]!
   );

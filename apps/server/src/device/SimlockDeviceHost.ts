@@ -957,7 +957,7 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
       ? Effect.void
       : Effect.fail(
           unavailable(
-            `${lease.name} is leased to another thread, and a pool device belongs to the thread that opened it. Open ${lease.model} to lease your own.`,
+            `${lease.name} belongs to another thread, which leased it. Open ${lease.model} to lease a ${lease.name} of your own.`,
           ),
         );
   const operationError = (operation: string) => (cause: unknown) =>

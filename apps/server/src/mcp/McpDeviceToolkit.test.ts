@@ -467,15 +467,22 @@ describe("device targeting across hosts", () => {
   );
 
   it.effect.each([
-    { holder: ThreadId.make("other-thread"), picks: "Pixel_10" },
-    { holder: threadId, picks: "emulator-5554" },
-  ])(
-    "device_open without a device id picks $picks when $holder has the booted one open",
-    ({ holder, picks }) => {
+    { kind: "ssh", holder: "other-thread", picks: "Pixel_10" },
+    { kind: "ssh", holder: "nobody", picks: "emulator-5554" },
+    { kind: "ssh", holder: threadId, picks: "emulator-5554" },
+    // A pool lease its thread closed without returning it still belongs to that thread.
+    { kind: "simlock", holder: "nobody", picks: "Pixel_10" },
+    { kind: "simlock", holder: threadId, picks: "emulator-5554" },
+  ] as const)(
+    "device_open without a device id on $kind picks $picks when $holder has the booted one open",
+    ({ kind, holder, picks }) => {
       const booted = { ...macPixel, id: "emulator-5554", booted: true };
-      const held = { ...session(booted.hostId, booted.id, "android"), threadId: holder };
+      const held =
+        holder === "nobody"
+          ? []
+          : [{ ...session(booted.hostId, booted.id, "android"), threadId: ThreadId.make(holder) }];
       return run(
-        [held],
+        held,
         ({ opened, call }) =>
           Effect.gen(function* () {
             const result = yield* call("device_open", { hostId: "mac-mini", platform: "android" });
@@ -485,8 +492,9 @@ describe("device targeting across hosts", () => {
         {
           list: Effect.succeed({
             ...multiHostState,
+            hosts: [...state.hosts, { ...macHost, kind }],
             devices: [booted, ...multiHostState.devices],
-            sessions: [held],
+            sessions: held,
           }),
         },
       );
