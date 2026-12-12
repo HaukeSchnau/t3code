@@ -1013,8 +1013,12 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
     shutdown: (device) =>
       Option.match(leaseFor(device.id), {
         onNone: () => Effect.void,
+        // Without its renewal, an interrupted release would keep the lease listed and counted.
         onSome: (lease) =>
-          FiberMap.remove(keepAlive, lease.leaseId).pipe(Effect.andThen(release(lease))),
+          FiberMap.remove(keepAlive, lease.leaseId).pipe(
+            Effect.andThen(release(lease)),
+            Effect.uninterruptible,
+          ),
       }),
     screenshot: (device) =>
       Option.match(leaseFor(device.id), {

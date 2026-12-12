@@ -470,7 +470,7 @@ describe("device targeting across hosts", () => {
     { kind: "ssh", holder: "other-thread", picks: "Pixel_10" },
     { kind: "ssh", holder: "nobody", picks: "emulator-5554" },
     { kind: "ssh", holder: threadId, picks: "emulator-5554" },
-    // A pool lease its thread closed without returning it still belongs to that thread.
+    // A booted pool lease nobody has open is one its thread is still opening.
     { kind: "simlock", holder: "nobody", picks: "Pixel_10" },
     { kind: "simlock", holder: threadId, picks: "emulator-5554" },
   ] as const)(
