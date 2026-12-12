@@ -18,6 +18,7 @@ import * as DeviceService from "./DeviceService.ts";
 import * as EasDeviceHost from "./EasDeviceHost.ts";
 
 const APP_ID = "d763fcb8-d37c-41ea-a773-b54a0ab4a454";
+const opener = { threadId: ThreadId.make("thread") };
 
 const config = (overrides: Partial<EasDeviceHostConfig> = {}): EasDeviceHostConfig => ({
   kind: "eas",
@@ -280,7 +281,7 @@ describe("Expo Simulators host", () => {
         ["eas-android", false],
       ]);
 
-      expect(yield* ready.devices.boot(catalog[0]!)).toBe("session-1");
+      expect(yield* ready.devices.boot(catalog[0]!, opener)).toBe("session-1");
       expect(expo.named("T3CreateEasSimulatorSession")[0]?.variables.input).toMatchObject({
         appId: APP_ID,
         platform: "IOS",
@@ -330,7 +331,7 @@ describe("Expo Simulators host", () => {
       const host = yield* makeHost(expo, config({ accessToken: source }), yield* Scope.make());
       const ready = yield* host.ensureReady(() => Effect.void);
       const [catalogDevice] = (yield* ready.devices.list).devices;
-      expect(yield* ready.devices.boot(catalogDevice!)).toBe("session-1");
+      expect(yield* ready.devices.boot(catalogDevice!, opener)).toBe("session-1");
     }).pipe(
       Effect.scoped,
       Effect.provide(layerWith(makeSecretResolver({ "expo#token": "expo-token" }))),
@@ -346,7 +347,7 @@ describe("Expo Simulators host", () => {
       );
       const ready = yield* host.ensureReady(() => Effect.void);
       const [catalogDevice] = (yield* ready.devices.list).devices;
-      const failure = yield* ready.devices.boot(catalogDevice!).pipe(Effect.flip);
+      const failure = yield* ready.devices.boot(catalogDevice!, opener).pipe(Effect.flip);
       expect(failure.message).toContain('secret provider "homelab"');
       expect(expo.named("T3CreateEasSimulatorSession")).toHaveLength(0);
     }).pipe(Effect.scoped, Effect.provide(layer)),
@@ -363,8 +364,8 @@ describe("Expo Simulators host", () => {
       });
       const ready = yield* host.ensureReady(() => Effect.void);
       const [ios, android] = (yield* ready.devices.list).devices;
-      expect(yield* ready.devices.boot(ios!)).toBe("session-1");
-      expect(yield* ready.devices.boot(android!)).toBe("session-2");
+      expect(yield* ready.devices.boot(ios!, opener)).toBe("session-1");
+      expect(yield* ready.devices.boot(android!, opener)).toBe("session-2");
       expect(expo.named("T3CreateEasSimulatorSession")[1]?.variables.input).toMatchObject({
         platform: "ANDROID",
       });
@@ -407,8 +408,8 @@ describe("Expo Simulators host", () => {
       const host = yield* makeHost(expo, config({ maxConcurrentSessions: 1 }), yield* Scope.make());
       const ready = yield* host.ensureReady(() => Effect.void);
       const [catalogDevice] = (yield* ready.devices.list).devices;
-      yield* ready.devices.boot(catalogDevice!);
-      const refused = yield* ready.devices.boot(catalogDevice!).pipe(Effect.flip);
+      yield* ready.devices.boot(catalogDevice!, opener);
+      const refused = yield* ready.devices.boot(catalogDevice!, opener).pipe(Effect.flip);
       expect(refused.message).toBe(
         "Expo Simulators is unavailable: Expo Simulators is limited to 1 running session. Close one in the Device panel first.",
       );
@@ -423,8 +424,8 @@ describe("Expo Simulators host", () => {
       const host = yield* makeHost(expo, config({ maxConcurrentSessions: 2 }), scope);
       const ready = yield* host.ensureReady(() => Effect.void);
       const [catalogDevice] = (yield* ready.devices.list).devices;
-      expect(yield* ready.devices.boot(catalogDevice!)).toBe("session-1");
-      expect(yield* ready.devices.boot(catalogDevice!)).toBe("session-2");
+      expect(yield* ready.devices.boot(catalogDevice!, opener)).toBe("session-1");
+      expect(yield* ready.devices.boot(catalogDevice!, opener)).toBe("session-2");
       expect((yield* ready.devices.list).devices.map((device) => device.id)).toEqual([
         "eas-ios",
         "eas-android",
@@ -457,10 +458,10 @@ describe("Expo Simulators host", () => {
       const host = yield* makeHost(expo, config({ maxConcurrentSessions: 1 }), yield* Scope.make());
       const ready = yield* host.ensureReady(() => Effect.void);
       const [catalogDevice] = (yield* ready.devices.list).devices;
-      yield* ready.devices.boot(catalogDevice!);
+      yield* ready.devices.boot(catalogDevice!, opener);
       yield* ready.devices.shutdown({ id: "session-1", platform: "ios" }).pipe(Effect.flip);
       expect((yield* ready.devices.list).devices.map((device) => device.id)).toContain("session-1");
-      const refused = yield* ready.devices.boot(catalogDevice!).pipe(Effect.flip);
+      const refused = yield* ready.devices.boot(catalogDevice!, opener).pipe(Effect.flip);
       expect(refused.message).toContain("limited to 1 running session");
       stopFails = false;
       yield* ready.devices.list;
