@@ -158,6 +158,11 @@ export interface DeviceOperations {
    * limits), so a session on a device the host stops listing is dropped.
    */
   readonly endsDevices?: boolean;
+  /**
+   * Set by hosts whose device belongs to the thread that opened it (a Simlock lease). Once that
+   * thread closes it nobody may use it, so closing it returns it as `shutdown` would.
+   */
+  readonly closeReturnsDevice?: boolean;
 }
 
 export interface DeviceHostReady {

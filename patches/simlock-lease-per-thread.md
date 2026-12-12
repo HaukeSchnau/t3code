@@ -21,10 +21,14 @@ names the pool model to open instead. Opening the model leases a new device, so 
 open one model end on two devices with two sessions. A thread that holds no session on a lease
 cannot close or return it.
 
+Since nobody else may use a lease, its thread's close returns it even without `shutdown`
+(`DeviceOperations.closeReturnsDevice`). Archiving a thread closes its devices that way, and
+otherwise its leases would hold the pool's slots until their maximum age.
+
 `device_open` without a device id picks the device this thread already has open, then a booted
 device nobody has open, then one that is not booted, and another thread's device only when
-nothing else matches. On a pool host it skips the second step: a lease its thread closed without
-returning it is still that thread's, so the pick leases a new device instead.
+nothing else matches. On a pool host it skips the second step: a booted lease without a session
+is one whose thread is still opening it, so the pick leases a new device instead.
 
 The pick applies to every host. On a local or SSH host, a thread that names only a platform now
 boots another simulator rather than joining one another thread drives. On an Expo host it starts

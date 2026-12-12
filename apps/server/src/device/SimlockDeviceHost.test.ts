@@ -1068,6 +1068,34 @@ describe("Simlock device host", () => {
       ),
   );
 
+  it.effect("returns a pool lease its thread closes, so the next thread can lease one", () =>
+    Effect.gen(function* () {
+      const pool = yield* fakePool();
+      const host = yield* makeHost(pool, config({ maxLeases: 1 }), yield* Scope.make());
+      const service = yield* DeviceService.makeWithHosts(new Map([["pool", host]]));
+      const model = DeviceId.make("simlock:android:Pixel 9");
+      const open = (threadId: ThreadId) =>
+        service.open({ threadId, hostId: "pool", deviceId: model, platform: "android" });
+      const archived = ThreadId.make("archived");
+      yield* open(archived);
+      // Archiving a thread closes its devices without asking for shutdown.
+      yield* service.close({ threadId: archived });
+      expect(pool.ran("close")).toHaveLength(1);
+
+      const next = yield* open(ThreadId.make("next"));
+      expect(next.deviceId).toBe("lease-2");
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          layer,
+          NodePlatformCrypto.layer,
+          ServerSettings.layerTest({ enableDeviceSupport: true, enableAgentDeviceAccess: true }),
+        ),
+      ),
+    ),
+  );
+
   it.effect("finds a lease by the pool model it was opened as, unless two leases share it", () =>
     Effect.gen(function* () {
       const pool = yield* fakePool();

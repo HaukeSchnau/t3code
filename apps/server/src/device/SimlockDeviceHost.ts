@@ -1036,6 +1036,7 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
           }),
       }),
     endsDevices: true,
+    closeReturnsDevice: true,
   };
 
   /**
