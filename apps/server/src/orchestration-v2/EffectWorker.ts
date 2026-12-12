@@ -660,7 +660,8 @@ export const layerExecutor: Layer.Layer<
               ),
             );
           // Archive and delete queue this one per-thread teardown, so it also releases the
-          // thread's device claims; the devices stay booted for other threads.
+          // thread's device claims. Shared devices stay booted for other threads; a pool lease,
+          // which no other thread may use, goes back to the pool.
           case "terminal.cleanup":
             return Effect.partition(
               [
