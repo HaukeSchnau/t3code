@@ -244,7 +244,7 @@ export class DeviceService extends Context.Service<
     readonly retryHost: (hostId: DeviceHostId) => Effect.Effect<DeviceServiceState, DeviceError>;
     readonly open: (
       input: DeviceOpenInput,
-      context?: DeviceHost.DeviceOpenContext,
+      context?: Omit<DeviceHost.DeviceOpenContext, "threadId">,
     ) => Effect.Effect<DeviceSession, DeviceError>;
     readonly close: (input: DeviceCloseInput) => Effect.Effect<void, DeviceError>;
     readonly shutdown: (input: DeviceShutdownInput) => Effect.Effect<void, DeviceError>;
@@ -964,7 +964,8 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
   });
 
   const open: DeviceService["Service"]["open"] = Effect.fn("DeviceService.open")(
-    function* (input, context) {
+    function* (input, place) {
+      const context = { ...place, threadId: input.threadId };
       const host = yield* resolveHost(input.hostId);
       yield* ensurePlatform(host, input.platform);
       const ready = yield* readiness(host.id);
@@ -1035,7 +1036,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
           return yield* missingAfterRefresh(state, host.id, bootedId, bootedPlatform);
         }
       } else if (device.booted) {
-        yield* ready.devices.attach(device);
+        yield* ready.devices.attach(device, context);
       }
       if (hosts.get(host.id) !== host)
         return yield* new DeviceHostUnavailableError({

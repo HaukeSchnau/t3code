@@ -34,6 +34,7 @@ import * as DeviceService from "./DeviceService.ts";
 import * as SimlockDeviceHost from "./SimlockDeviceHost.ts";
 
 const GATEWAY = "https://simlock.test:4700";
+const opener = { threadId: ThreadId.make("thread") };
 
 const config = (overrides: Partial<SimlockDeviceHostConfig> = {}): SimlockDeviceHostConfig => ({
   kind: "simlock",
@@ -247,7 +248,10 @@ describe("Simlock device host", () => {
         ["simlock:android:Pixel 9", "Android 36"],
       ]);
 
-      const leaseId = yield* ready.devices.boot(catalog[1]!, { workspaceRoot: workspace });
+      const leaseId = yield* ready.devices.boot(catalog[1]!, {
+        ...opener,
+        workspaceRoot: workspace,
+      });
       expect(leaseId).toBe("lease-1");
       const [open] = pool.ran("open");
       expect(open?.args.slice(0, 5)).toEqual([
@@ -342,7 +346,7 @@ describe("Simlock device host", () => {
       const ready = yield* host.ensureReady(() => Effect.void);
       const [device] = (yield* ready.devices.list).devices;
 
-      const leaseId = yield* ready.devices.boot(device!, { workspaceRoot: thread });
+      const leaseId = yield* ready.devices.boot(device!, { ...opener, workspaceRoot: thread });
       expect(pool.ran("open")[0]?.cwd).toBe(thread);
       expect(yield* ready.devices.agentEndpoint!(leaseId)).toMatchObject({
         installDirectory: "/home/agent/Schnau",
@@ -398,12 +402,12 @@ describe("Simlock device host", () => {
       const [iPhone, pixel] = (yield* ready.devices.list).devices;
       expect(wakes).toEqual([]);
 
-      yield* ready.devices.boot(pixel!);
+      yield* ready.devices.boot(pixel!, opener);
       expect(wakes).toEqual([{ argv: ["fleet-wake", "simlock", "android"], leased: false }]);
       expect(pool.ran("open")).toHaveLength(1);
 
       wakeExit = 1;
-      const failed = yield* ready.devices.boot(iPhone!).pipe(Effect.flip);
+      const failed = yield* ready.devices.boot(iPhone!, opener).pipe(Effect.flip);
       expect(failed).toMatchObject({
         _tag: "DeviceHostUnavailableError",
         reason: "Could not wake this host. The wake command exited with 1.",
@@ -466,7 +470,10 @@ describe("Simlock device host", () => {
         "iPhone 15 iOS 18.6:beta",
       ]);
 
-      yield* ready.devices.boot(devices.find((device) => device.physical)!);
+      yield* ready.devices.boot(
+        devices.find((device) => device.physical)!,
+        opener,
+      );
       expect(pool.ran("open")[0]?.args.slice(0, 8)).toEqual([
         "open",
         "--platform",
@@ -492,9 +499,9 @@ describe("Simlock device host", () => {
       const host = yield* makeHost(pool, config({ maxLeases: 1 }), scope);
       const ready = yield* host.ensureReady(() => Effect.void);
       const [iphone] = (yield* ready.devices.list).devices;
-      yield* ready.devices.boot(iphone!);
+      yield* ready.devices.boot(iphone!, opener);
 
-      const refused = yield* ready.devices.boot(iphone!).pipe(Effect.flip);
+      const refused = yield* ready.devices.boot(iphone!, opener).pipe(Effect.flip);
       expect(refused.message).toContain("limited to 1 device");
       expect(pool.ran("open")).toHaveLength(1);
       yield* Scope.close(scope, Exit.void);
@@ -594,11 +601,11 @@ describe("Simlock device host", () => {
       const host = yield* makeHost(pool, config(), scope);
       const ready = yield* host.ensureReady(() => Effect.void);
       const [iphone] = (yield* ready.devices.list).devices;
-      const failure = yield* ready.devices.boot(iphone!).pipe(Effect.flip);
+      const failure = yield* ready.devices.boot(iphone!, opener).pipe(Effect.flip);
       expect(String(failure.cause)).toContain("No device matches. Retry.");
       expect(pool.ran("close")).toHaveLength(1);
       // The failed open freed its slot.
-      expect(yield* ready.devices.boot(iphone!).pipe(Effect.flip)).toBeDefined();
+      expect(yield* ready.devices.boot(iphone!, opener).pipe(Effect.flip)).toBeDefined();
       yield* Scope.close(scope, Exit.void);
     }).pipe(Effect.scoped, Effect.provide(layer)),
   );
@@ -643,7 +650,9 @@ describe("Simlock device host", () => {
           () => Effect.void,
         );
         const [iphone] = (yield* ready.devices.list).devices;
-        const opening = yield* ready.devices.boot(iphone!).pipe(Effect.flip, Effect.forkChild);
+        const opening = yield* ready.devices
+          .boot(iphone!, opener)
+          .pipe(Effect.flip, Effect.forkChild);
         yield* Deferred.await(holdOpen.entered);
         const queued = (platform: string, model: string, queuePosition: number) => ({
           id: `req-${model}`,
@@ -758,7 +767,9 @@ describe("Simlock device host", () => {
         () => Effect.void,
       );
       const [iphone] = (yield* ready.devices.list).devices;
-      const opening = yield* ready.devices.boot(iphone!).pipe(Effect.flip, Effect.forkChild);
+      const opening = yield* ready.devices
+        .boot(iphone!, opener)
+        .pipe(Effect.flip, Effect.forkChild);
       yield* Deferred.await(holdOpen.entered);
       yield* TestClock.adjust("330 seconds");
       yield* Deferred.succeed(holdOpen.proceed, undefined);
@@ -789,7 +800,9 @@ describe("Simlock device host", () => {
         () => Effect.void,
       );
       const [iphone] = (yield* ready.devices.list).devices;
-      const opening = yield* ready.devices.boot(iphone!).pipe(Effect.flip, Effect.forkChild);
+      const opening = yield* ready.devices
+        .boot(iphone!, opener)
+        .pipe(Effect.flip, Effect.forkChild);
       yield* Deferred.await(holdOpen.entered);
       // Another client with this token asks for the same device: either request could be this one.
       const request = (id: string, queuePosition: number) => ({
@@ -846,7 +859,7 @@ describe("Simlock device host", () => {
       const phone = (yield* ready.devices.list).devices.find((device) => device.physical);
       pool.setStatus({ workers: workers(true), devices, waiting: [] });
 
-      const failure = yield* ready.devices.boot(phone!).pipe(Effect.flip);
+      const failure = yield* ready.devices.boot(phone!, opener).pipe(Effect.flip);
       expect(failure.message).toContain("Simlock says: lab takes no new leases (drained). Try");
     }).pipe(Effect.scoped, Effect.provide(layer)),
   );
@@ -870,7 +883,9 @@ describe("Simlock device host", () => {
         () => Effect.void,
       );
       const [iphone] = (yield* ready.devices.list).devices;
-      const opening = yield* ready.devices.boot(iphone!).pipe(Effect.flip, Effect.forkChild);
+      const opening = yield* ready.devices
+        .boot(iphone!, opener)
+        .pipe(Effect.flip, Effect.forkChild);
       yield* Deferred.await(holdOpen.entered);
       const request = (stage: string) => ({
         id: "req-1",
@@ -928,7 +943,7 @@ describe("Simlock device host", () => {
       );
       const [iphone] = (yield* ready.devices.list).devices;
 
-      const failure = yield* ready.devices.boot(iphone!).pipe(Effect.flip);
+      const failure = yield* ready.devices.boot(iphone!, opener).pipe(Effect.flip);
       expect(failure.message).toBe(
         "Device pool is unavailable: it is busy. No worker takes a new iPhone 17 Pro lease right now, so nothing was leased. Simlock says: mac takes no new leases (drained). Try again later.",
       );
@@ -951,7 +966,7 @@ describe("Simlock device host", () => {
       );
       const [iphone] = (yield* ready.devices.list).devices;
 
-      const failure = yield* ready.devices.boot(iphone!).pipe(Effect.flip);
+      const failure = yield* ready.devices.boot(iphone!, opener).pipe(Effect.flip);
       expect(failure._tag).toBe("DeviceBootError");
       expect(failure.message).toContain("Daemon request timed out");
     }).pipe(Effect.scoped, Effect.provide(layer)),
@@ -964,7 +979,7 @@ describe("Simlock device host", () => {
       const host = yield* makeHost(pool, config(), scope);
       const ready = yield* host.ensureReady(() => Effect.void);
       const [iphone] = (yield* ready.devices.list).devices;
-      const leaseId = yield* ready.devices.boot(iphone!);
+      const leaseId = yield* ready.devices.boot(iphone!, opener);
 
       yield* TestClock.adjust("2 minutes");
       expect(pool.requests).toContain(`POST /v1/leases/${leaseId}/renew`);
@@ -995,7 +1010,7 @@ describe("Simlock device host", () => {
       );
       const ready = yield* host.ensureReady(() => Effect.void);
       const [iphone] = (yield* ready.devices.list).devices;
-      yield* ready.devices.boot(iphone!);
+      yield* ready.devices.boot(iphone!, opener);
 
       yield* TestClock.adjust("299 seconds");
       expect(pool.ran("close")).toHaveLength(0);
@@ -1004,6 +1019,53 @@ describe("Simlock device host", () => {
       expect(pool.ran("close")).toHaveLength(1);
       yield* Deferred.await(ended);
     }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  it.effect(
+    "gives two threads that open one pool model two leases, and neither acts on the other's",
+    () =>
+      Effect.gen(function* () {
+        const pool = yield* fakePool();
+        const host = yield* makeHost(pool, config(), yield* Scope.make());
+        const service = yield* DeviceService.makeWithHosts(new Map([["pool", host]]));
+        const sweep = ThreadId.make("sweep");
+        const other = ThreadId.make("other");
+        const model = DeviceId.make("simlock:android:Pixel 9");
+        const open = (threadId: ThreadId, deviceId: DeviceId) =>
+          service.open({ threadId, hostId: "pool", deviceId, platform: "android" });
+        const [mine, theirs] = yield* Effect.all([open(sweep, model), open(other, model)], {
+          concurrency: 2,
+        });
+        expect(mine.deviceId).not.toBe(theirs.deviceId);
+        // Agents drive a lease through its own agent-device session, so an install reaches one device.
+        const ready = yield* host.ensureReady(() => Effect.void);
+        const sessionOf = (deviceId: DeviceId) =>
+          ready.devices.agentEndpoint!(deviceId).pipe(Effect.map((endpoint) => endpoint.session));
+        expect(yield* sessionOf(mine.deviceId)).not.toBe(yield* sessionOf(theirs.deviceId));
+
+        const refused = yield* open(other, mine.deviceId).pipe(Effect.flip);
+        expect(refused.message).toBe(
+          "Device pool is unavailable: Pixel 9 is leased to another thread, and a pool device belongs to the thread that opened it. Open simlock:android:Pixel 9 to lease your own.",
+        );
+        yield* service.close({ threadId: other, deviceId: mine.deviceId, shutdown: true });
+        expect(pool.ran("close")).toHaveLength(0);
+        expect((yield* open(sweep, mine.deviceId)).deviceId).toBe(mine.deviceId);
+        expect(
+          (yield* service.state).sessions.map(({ threadId, deviceId }) => ({ threadId, deviceId })),
+        ).toEqual([
+          { threadId: other, deviceId: theirs.deviceId },
+          { threadId: sweep, deviceId: mine.deviceId },
+        ]);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            layer,
+            NodePlatformCrypto.layer,
+            ServerSettings.layerTest({ enableDeviceSupport: true, enableAgentDeviceAccess: true }),
+          ),
+        ),
+      ),
   );
 
   it.effect("finds a lease by the pool model it was opened as, unless two leases share it", () =>

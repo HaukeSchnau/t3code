@@ -466,6 +466,33 @@ describe("device targeting across hosts", () => {
     ),
   );
 
+  it.effect.each([
+    { holder: ThreadId.make("other-thread"), picks: "Pixel_10" },
+    { holder: threadId, picks: "emulator-5554" },
+  ])(
+    "device_open without a device id picks $picks when $holder has the booted one open",
+    ({ holder, picks }) => {
+      const booted = { ...macPixel, id: "emulator-5554", booted: true };
+      const held = { ...session(booted.hostId, booted.id, "android"), threadId: holder };
+      return run(
+        [held],
+        ({ opened, call }) =>
+          Effect.gen(function* () {
+            const result = yield* call("device_open", { hostId: "mac-mini", platform: "android" });
+            expect(result.isError).toBe(false);
+            expect(opened).toEqual([{ hostId: "mac-mini", deviceId: picks }]);
+          }),
+        {
+          list: Effect.succeed({
+            ...multiHostState,
+            devices: [booted, ...multiHostState.devices],
+            sessions: [held],
+          }),
+        },
+      );
+    },
+  );
+
   it.effect(
     "frees a device from a thread that stopped running and names one that is still running",
     () => {

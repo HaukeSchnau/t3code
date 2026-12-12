@@ -7,6 +7,7 @@ import type {
   DevicePlatform,
   DevicePlatformAvailability,
   DeviceSummary,
+  ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -79,8 +80,14 @@ export interface AgentDeviceEndpoint {
 
 export type HostDevice = Omit<DeviceSummary, "hostId">;
 
-/** Where a device is being opened from, for hosts whose devices depend on the project. */
+/** Who opens a device, and from where, for hosts whose devices depend on either. */
 export interface DeviceOpenContext {
+  /**
+   * A host that binds every agent to a device's one session (`AgentDeviceBinding.session`) gives
+   * the device to this thread alone: another thread would act through the opener's session, and
+   * its close would end the opener's device.
+   */
+  readonly threadId: ThreadId;
   readonly workspaceRoot?: string | undefined;
 }
 
@@ -89,7 +96,7 @@ export type AgentDaemonEndpoint = Pick<AgentDeviceEndpoint, "baseUrl" | "token">
 export interface AgentDeviceBinding extends AgentDaemonEndpoint {
   /** Null when the session alone picks the device and selector flags would be refused. */
   readonly agentDeviceId: string | null;
-  /** The one session the device is leased to, shared by every thread. */
+  /** The one session the device is leased to, which only the thread that opened it uses. */
   readonly session?: string;
   /** agent-device state holding that session's connection. */
   readonly stateDir?: string;
@@ -126,10 +133,13 @@ export interface DeviceOperations {
    */
   readonly boot: (
     device: HostDevice,
-    context?: DeviceOpenContext,
+    context: DeviceOpenContext,
   ) => Effect.Effect<string, DeviceOperationError | DeviceBootError | DeviceHostUnavailableError>;
   /** Prepares the stream of a device that is already booted. */
-  readonly attach: (device: HostDevice) => Effect.Effect<void, DeviceOperationError>;
+  readonly attach: (
+    device: HostDevice,
+    context: DeviceOpenContext,
+  ) => Effect.Effect<void, DeviceOperationError | DeviceHostUnavailableError>;
   readonly shutdown: (device: {
     readonly id: string;
     readonly platform: DevicePlatform;

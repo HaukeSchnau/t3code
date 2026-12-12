@@ -83,6 +83,8 @@ Connect to a [Simlock](https://incubator.callstack.com/simlock/) device pool (re
 2. Choose **Add source → Simlock pool** with an agent token (`simlock --gateway token create --role agent`) over HTTPS or Tailscale (give each T3 server its own token; treat it like worker shell access).
 3. Closing a device with **Return device to the pool** releases the lease; simulators and emulators are wiped. Toolbar tools/rotation/screenshots are unavailable in the UI (agents can still invoke them via `device_open`).
 
+A leased device belongs to the thread that opened it. Another thread that opens the same model gets a device of its own, and opening a device another thread leased is refused, so no thread can install into or return another thread's device.
+
 If the pool's workers sleep when idle, give the host a `wakeCommand` in `settings.json` (there's no field for it in Settings). T3 runs it before every lease request with the platform, `ios` or `android`, as its last argument, so it can wake just the workers that platform needs. The command should exit once they're serving. If it fails or runs longer than 3 minutes, opening the device fails. While a worker sleeps, its devices aren't in the list, because the pool lists only connected workers.
 
 ### Enrolled phones and tablets
