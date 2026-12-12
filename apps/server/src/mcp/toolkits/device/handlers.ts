@@ -180,7 +180,9 @@ const pickDevice = Effect.fn("handlers.pickDevice")(function* (
     readonly hosts: ReadonlyArray<DeviceHostSummary>;
     readonly hostStatuses: DeviceServiceState["hostStatuses"];
     readonly devices: ReadonlyArray<DeviceSummary>;
+    readonly sessions: DeviceServiceState["sessions"];
   },
+  threadId: ThreadId,
   input: {
     readonly deviceId?: DeviceId | undefined;
     readonly platform?: DevicePlatform | undefined;
@@ -230,7 +232,21 @@ const pickDevice = Effect.fn("handlers.pickDevice")(function* (
       reason: "Both iOS and Android devices are available; pass platform or deviceId.",
     });
   }
-  return candidates.find((device) => device.booted) ?? candidates[0]!;
+  const holders = (device: DeviceSummary) =>
+    state.sessions.filter(
+      (session) => session.hostId === device.hostId && session.deviceId === device.id,
+    );
+  // A device another thread has open is its work: pick one last. A pool lease belongs to the
+  // thread that leased it, which may not have opened its session yet, so a pool has no free one.
+  const pool = state.hosts.find((host) => host.id === hostId)?.kind === "simlock";
+  return (
+    candidates.find((device) => holders(device).some((session) => session.threadId === threadId)) ??
+    (pool
+      ? undefined
+      : candidates.find((device) => device.booted && holders(device).length === 0)) ??
+    candidates.find((device) => !device.booted) ??
+    candidates[0]!
+  );
 });
 
 /**
@@ -325,7 +341,7 @@ const handlers = {
         });
       }
       const hostId = yield* resolveHostId(state.hosts, input.hostId);
-      const target = yield* pickDevice(state, { ...input, hostId });
+      const target = yield* pickDevice(state, scope.thread.threadId, { ...input, hostId });
       // Resolve consent and agent connectivity before booting or registering a session.
       if (!(yield* devices.agentReadinessIfSupported(target.hostId))) {
         return yield* new DeviceToolUnavailableError({

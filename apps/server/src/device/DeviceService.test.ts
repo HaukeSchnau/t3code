@@ -2103,7 +2103,9 @@ describe("Android boot and stream readiness", () => {
           }),
       );
 
-      const booting = yield* Effect.forkChild(operations.boot(avd));
+      const booting = yield* Effect.forkChild(
+        operations.boot(avd, { threadId: ThreadId.make("thread") }),
+      );
       yield* Deferred.await(bootStarted);
       yield* TestClock.adjust(Duration.seconds(178));
       yield* Deferred.await(bootPollReady);
@@ -2156,7 +2158,9 @@ describe("Android boot and stream readiness", () => {
             };
           }),
       );
-      const booting = yield* Effect.forkChild(operations.boot(avd));
+      const booting = yield* Effect.forkChild(
+        operations.boot(avd, { threadId: ThreadId.make("thread") }),
+      );
       yield* Deferred.await(firstListing);
       yield* TestClock.adjust(Duration.millis(1_500));
       expect(shutdowns).toEqual([]);
@@ -2192,7 +2196,9 @@ describe("Android boot and stream readiness", () => {
             return { code: 0, stdout: "List of devices attached\n", stderr: "" };
           }),
       );
-      const booting = yield* Effect.forkChild(operations.boot(avd));
+      const booting = yield* Effect.forkChild(
+        operations.boot(avd, { threadId: ThreadId.make("thread") }),
+      );
       yield* Deferred.await(firstOmission);
       yield* TestClock.adjust(Duration.millis(1_500));
       const error = yield* Effect.flip(Fiber.join(booting));

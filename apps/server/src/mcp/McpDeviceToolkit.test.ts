@@ -466,6 +466,41 @@ describe("device targeting across hosts", () => {
     ),
   );
 
+  it.effect.each([
+    { kind: "ssh", holder: "other-thread", picks: "Pixel_10" },
+    { kind: "ssh", holder: "nobody", picks: "emulator-5554" },
+    { kind: "ssh", holder: threadId, picks: "emulator-5554" },
+    // A pool lease its thread closed without returning it still belongs to that thread.
+    { kind: "simlock", holder: "nobody", picks: "Pixel_10" },
+    { kind: "simlock", holder: threadId, picks: "emulator-5554" },
+  ] as const)(
+    "device_open without a device id on $kind picks $picks when $holder has the booted one open",
+    ({ kind, holder, picks }) => {
+      const booted = { ...macPixel, id: "emulator-5554", booted: true };
+      const held =
+        holder === "nobody"
+          ? []
+          : [{ ...session(booted.hostId, booted.id, "android"), threadId: ThreadId.make(holder) }];
+      return run(
+        held,
+        ({ opened, call }) =>
+          Effect.gen(function* () {
+            const result = yield* call("device_open", { hostId: "mac-mini", platform: "android" });
+            expect(result.isError).toBe(false);
+            expect(opened).toEqual([{ hostId: "mac-mini", deviceId: picks }]);
+          }),
+        {
+          list: Effect.succeed({
+            ...multiHostState,
+            hosts: [...state.hosts, { ...macHost, kind }],
+            devices: [booted, ...multiHostState.devices],
+            sessions: held,
+          }),
+        },
+      );
+    },
+  );
+
   it.effect(
     "frees a device from a thread that stopped running and names one that is still running",
     () => {

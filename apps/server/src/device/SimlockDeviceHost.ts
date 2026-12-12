@@ -14,6 +14,7 @@ import {
   type ServerSettingsError,
   type SettingsSecretValue,
   type SimlockDeviceHostConfig,
+  type ThreadId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -306,6 +307,10 @@ const idleWorkers = (status: PoolStatus, target: OpenSpec) =>
 
 interface Lease {
   readonly leaseId: string;
+  /** The thread that opened it, the only one that may use it (patches/simlock-lease-per-thread.md). */
+  readonly threadId: ThreadId;
+  /** The pool model it was opened as, which another thread opens to lease its own. */
+  readonly model: string;
   readonly platform: DevicePlatform;
   readonly physical: boolean;
   readonly name: string;
@@ -740,7 +745,7 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
 
   const openLease = Effect.fn("SimlockDeviceHost.openLease")(function* (
     device: DeviceHost.HostDevice,
-    context: DeviceHost.DeviceOpenContext | undefined,
+    context: DeviceHost.DeviceOpenContext,
   ) {
     const target = parseCatalogId(device.id);
     if (!target) {
@@ -773,7 +778,7 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
     );
     // agent-device ties installs to the directory that opened the session. The open runs on the
     // host, and an agent in a project environment, such as a world, may see that directory elsewhere.
-    const openDirectory = context?.workspaceRoot
+    const openDirectory = context.workspaceRoot
       ? yield* fs.realPath(context.workspaceRoot).pipe(Effect.orElseSucceed(() => dir))
       : dir;
     const installDirectory = yield* resolveSeparateProjectProvider(openDirectory, environment).pipe(
@@ -892,6 +897,8 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
         );
       const opened: Lease = {
         leaseId: record.leaseId,
+        threadId: context.threadId,
+        model: device.id,
         platform: target.platform,
         physical: device.physical,
         name: target.model,
@@ -945,6 +952,14 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
   });
 
   const leaseFor = (deviceId: string) => Option.fromNullishOr(leases.get(deviceId));
+  const requireOpener = (lease: Lease, context: DeviceHost.DeviceOpenContext) =>
+    lease.threadId === context.threadId
+      ? Effect.void
+      : Effect.fail(
+          unavailable(
+            `${lease.name} belongs to another thread, which leased it. Open ${lease.model} to lease a ${lease.name} of your own.`,
+          ),
+        );
   const operationError = (operation: string) => (cause: unknown) =>
     new DeviceOperationError({ operation, reason: "request_failed", cause });
 
@@ -981,14 +996,20 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
       })),
     ),
     boot: (device, context) =>
-      leases.has(device.id)
-        ? Effect.succeed(device.id)
-        : Effect.acquireUseRelease(
+      Option.match(leaseFor(device.id), {
+        onSome: (lease) => requireOpener(lease, context).pipe(Effect.as(device.id)),
+        onNone: () =>
+          Effect.acquireUseRelease(
             reserveSlot,
             () => openLease(device, context),
             () => Effect.sync(() => void starting--),
           ),
-    attach: () => Effect.void,
+      }),
+    attach: (device, context) =>
+      Option.match(leaseFor(device.id), {
+        onSome: (lease) => requireOpener(lease, context),
+        onNone: () => Effect.void,
+      }),
     shutdown: (device) =>
       Option.match(leaseFor(device.id), {
         onNone: () => Effect.void,
@@ -1015,6 +1036,7 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
           }),
       }),
     endsDevices: true,
+    closeReturnsDevice: true,
   };
 
   /**
