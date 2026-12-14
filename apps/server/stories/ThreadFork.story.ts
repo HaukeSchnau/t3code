@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
-import { ProviderInstanceId } from "@t3tools/contracts";
+import { MessageId, ProviderInstanceId } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
 
 describe("Spec: Thread Fork, Side Chats & Merge Back", () => {
   const story = Story.make({ name: "thread-fork", threadGroupsEnabled: true });
@@ -300,6 +301,93 @@ describe("Regressions: Fork Recovery", () => {
         Story.turnStarts(child, /REQUIREMENT_ALPHA[\s\S]*implement alpha/),
         Story.emit(Provider.turnCompleted(child)),
         Story.runs(child, ["completed"]),
+      );
+    },
+  );
+});
+
+describe("Fork: Side Chats and Workspace Setup", () => {
+  const story = Story.make({ name: "side-chat-workspace-setup" });
+  type CommandBuilder = ReturnType<typeof Thread.create>;
+
+  /** A thread whose first message waits for a new checkout, as a launch asking for one makes it. */
+  const createPreparing = (
+    threadId: ReturnType<typeof Thread.ref>,
+    strategy: "worktree" | "workspace",
+  ): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: `thread.create with a ${strategy} to prepare`,
+    threadId,
+    build: (ctx, tid) =>
+      Effect.succeed({
+        type: "thread.create" as const,
+        commandId: ctx.nextCommandId("create"),
+        threadId: tid,
+        projectId: ctx.defaultProjectId,
+        title: tid,
+        modelSelection: ctx.defaultModel,
+        runtimeMode: "full-access" as const,
+        interactionMode: "default" as const,
+        branch: null,
+        worktreePath: null,
+        createdBy: "user" as const,
+        creationSource: "web" as const,
+        initialMessage: {
+          messageId: MessageId.make(`${tid}:first`),
+          text: "Parent work",
+          attachments: [],
+          workspaceStrategy:
+            strategy === "worktree"
+              ? { type: "worktree" as const, baseRef: "main" }
+              : { type: "workspace" as const },
+        },
+      }),
+  });
+
+  const failPreparation = (threadId: ReturnType<typeof Thread.ref>): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: "prepared-run.fail",
+    threadId,
+    build: (ctx, tid) =>
+      ctx.orchestrator.getThreadProjection(tid).pipe(
+        Effect.orDie,
+        Effect.map((projection) => ({
+          type: "prepared-run.fail" as const,
+          commandId: ctx.nextCommandId("prepared-run-fail"),
+          threadId: tid,
+          runId: projection.runs[0]!.id,
+          failure: {
+            class: "provider_error" as const,
+            message: "git worktree add failed",
+            code: null,
+            retryable: false,
+          },
+        })),
+      ),
+  });
+
+  it.effect.each([
+    ["worktree", "preparing"],
+    ["worktree", "failed"],
+    ["worktree", "interrupted"],
+    ["workspace", "preparing"],
+    ["workspace", "failed"],
+    ["workspace", "interrupted"],
+  ] as const)(
+    "a side chat waits for the parent's new %s, also after its setup ended (%s)",
+    ([strategy, status]) => {
+      const parent = Thread.ref(`side-chat-setup-parent-${strategy}-${status}`);
+      const sideChat = Thread.ref(`side-chat-setup-child-${strategy}-${status}`);
+      return story(
+        Story.when(createPreparing(parent, strategy)),
+        ...(status === "failed" ? [Story.when(failPreparation(parent))] : []),
+        ...(status === "interrupted" ? [Story.when(Thread.interrupt(parent))] : []),
+        Story.runs(parent, [status]),
+
+        // A side chat started now would work in the project checkout, not the parent's.
+        Story.when(Thread.fork(parent, sideChat, { sideChat: true })),
+        Story.rejected("OrchestratorDispatchError", /has no worktree yet/),
+        Story.absent(sideChat),
       );
     },
   );

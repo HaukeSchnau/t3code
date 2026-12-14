@@ -1,6 +1,9 @@
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderDriverKind } from "@t3tools/contracts";
+import { ProviderDriverKind, type ThreadId } from "@t3tools/contracts";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
+import * as Effect from "effect/Effect";
+
+import type { ProviderEventBuilder } from "../testkit/story/ProviderEvents.ts";
 
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 
@@ -108,4 +111,51 @@ describe("Spec: Provider Sessions", () => {
       }),
     );
   });
+});
+
+describe("Fork: Background Work a Provider Exit Cuts", () => {
+  // A query process exits under a live session after the run's last event (patches/thread-waits.md).
+  const backgroundWorkLost = (threadId: ThreadId, taskId: string): ProviderEventBuilder => ({
+    _tag: "ProviderEventBuilder",
+    label: `background work lost [${taskId}]`,
+    threadId,
+    build: (turn) =>
+      Effect.succeed({
+        events: [
+          {
+            type: "background_work.lost",
+            driver: turn.driver,
+            threadId: turn.threadId,
+            providerThreadId: turn.providerThreadId,
+            tasks: [{ taskId, kind: "command", description: "python3 -m http.server" }],
+          },
+        ],
+        ingested: (event) => event.type === "run.background-work-cancelled",
+      }),
+  });
+
+  it.effect(
+    "[#40147] a provider exit notes when it cancelled the background work and wakes the run",
+    () => {
+      const story = Story.make({ name: "provider-exit-cut-work" });
+      const t1 = Thread.ref("provider-exit-cut-work");
+      return story(
+        Story.runningTurn(t1, "start a dev server"),
+        Story.emit(Provider.turnCompleted(t1)),
+
+        Story.emit(backgroundWorkLost(t1, "dev-server")),
+        Story.projection(t1, (p) => {
+          const work = p.runs[0]?.restartCancelledBackgroundWork ?? [];
+          assert.deepEqual(
+            work.map(({ kind, id }) => ({ kind, id })),
+            [{ kind: "shell", id: "dev-server" }],
+          );
+          // The wake's note names when the exit cut each task.
+          assert.isString(work[0]?.cancelledAt);
+        }),
+        Story.turnStarts(t1, /dev-server/),
+        Story.emit(Provider.turnCompleted(t1)),
+      );
+    },
+  );
 });

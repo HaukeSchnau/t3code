@@ -34,7 +34,10 @@ export interface CommandContext {
   readonly nextMessageId: (prefix: string) => MessageId;
 }
 
-type Built = Effect.Effect<OrchestrationV2Command, StepFailed>;
+type Built = Effect.Effect<
+  Parameters<Orchestrator.OrchestratorV2["Service"]["dispatch"]>[0],
+  StepFailed
+>;
 
 interface CommandBuilderBase {
   readonly _tag: "CommandBuilder";

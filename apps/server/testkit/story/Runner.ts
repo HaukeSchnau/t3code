@@ -53,6 +53,8 @@ export interface StoryOptions extends Pick<
 > {
   readonly name?: string;
   readonly defaultModel?: ModelSelection;
+  /** Optional services the server reads when present, such as the fork's release lease. */
+  readonly services?: Layer.Layer<never>;
 }
 
 export interface StoryRunner<Key extends string> {
@@ -75,6 +77,7 @@ const run = Effect.fn("Story.run")(function* (
     name,
     defaultModel,
     providers,
+    services: _services,
     ...harnessOptions
   }: StoryOptions & {
     readonly providers: ReadonlyArray<readonly [string, StubAdapter.StoryProviderConfig]>;
@@ -551,7 +554,9 @@ export function make(
 ): StoryRunner<string> {
   const providers = Object.entries(options.providers ?? defaultProviders);
   const story = (...steps: ReadonlyArray<Steps>) =>
-    Effect.scoped(run({ ...options, providers }, steps));
+    Effect.scoped(run({ ...options, providers }, steps)).pipe(
+      Effect.provide(options.services ?? Layer.empty),
+    );
   return Object.assign(story, {
     providers: Object.fromEntries(
       providers.map(([key]) => [key, makeProviderOps(ProviderInstanceId.make(key))]),

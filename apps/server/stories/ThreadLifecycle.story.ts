@@ -279,14 +279,20 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
 
       Story.when(Thread.watchPr(t1, 7)),
       Story.shell(t1, (shell) => {
-        assert.deepEqual(shell.pendingBackgroundTasks, [
-          {
-            taskId: "pull-request-watch:github.com/pingdotgg/t3code#7",
-            description: "Watching pull request #7",
-            kind: "monitor",
-            awaited: true,
-          },
-        ]);
+        // Fork (patches/thread-waits.md): every wait says since when.
+        const tasks = shell.pendingBackgroundTasks ?? [];
+        assert.isString(tasks[0]?.startedAt);
+        assert.deepEqual(
+          tasks.map(({ startedAt: _startedAt, ...task }) => task),
+          [
+            {
+              taskId: "pull-request-watch:github.com/pingdotgg/t3code#7",
+              description: "Watching pull request #7",
+              kind: "monitor",
+              awaited: true,
+            },
+          ],
+        );
         assert.equal(
           projectThreadAwarenessV2({ environmentId, project: { title: "Project" }, thread: shell })
             ?.phase,

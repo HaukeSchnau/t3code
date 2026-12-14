@@ -3,6 +3,7 @@ import { ProviderInstanceId, TurnItemId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
+import * as ReleaseLeaseFixtures from "../testkit/ReleaseLeaseFixtures.ts";
 
 describe("Spec: Selection Restart & Account Switches", () => {
   const primaryId = ProviderInstanceId.make("codex_primary");
@@ -334,6 +335,33 @@ describe("Regressions: Selection Restart & Workspace Handoff", () => {
             p.providerTurns.map((turn) => turn.status),
             ["interrupted"],
           );
+        }),
+      );
+    },
+  );
+});
+
+describe("Fork: Release Lease", () => {
+  it.effect(
+    "queues a restart's or steer's message behind the turn while the release lease lives",
+    () => {
+      const story = Story.make({
+        name: "selection-restart-lease",
+        services: ReleaseLeaseFixtures.layer({ heldAfter: "1 minute" }),
+      });
+      const t1 = Thread.ref("selection-restart-lease");
+      return story(
+        Story.runningTurn(t1, "first"),
+
+        // The release updater takes the lease. A restart or steer could cut a new attempt before the
+        // provider took its prompt, so both wait behind the running turn instead.
+        Story.advance("1 minute"),
+        Story.when(Thread.restart(t1, "second")),
+        Story.when(Thread.steer(t1, "third")),
+
+        Story.runs(t1, ["running", "queued", "queued"]),
+        Story.projection(t1, (p) => {
+          assert.isFalse(p.attempts.some((attempt) => attempt.reason === "steering_restart"));
         }),
       );
     },

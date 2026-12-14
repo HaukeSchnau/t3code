@@ -343,7 +343,8 @@ waiting case in `ThreadLaunchService.test.ts`, the drain, admission and hidden c
 `new-task-placement.test.ts`, the Auto task cases in mobile
 `threadOutboxDelivery.permissions.test.ts` and `threadOutboxDelivery.test.ts`,
 `PlacementClones.test.ts`, the daemon case in `worldCatalog.test.ts`, and worldfs
-`TestStatsNamesTheCache`.
+`TestStatsNamesTheCache`. "Fork: Placement Waits Across Restarts" in
+`apps/server/stories/RestartAndRecovery.story.ts` covers a waiting run surviving a restart.
 Admission: the typed-first, wait and Start anyway cases in `LocalPlacement.test.ts`, the admitted
 starts in `EffectOutbox.test.ts`, and `placementWait.test.ts`.
 Delegated tasks: "where a delegated task runs" in `OrchestratorMcpService.test.ts`, the worktree

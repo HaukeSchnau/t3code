@@ -653,7 +653,9 @@ Upstream-owned hooks:
   `thread.auto-settle` while asks are open, accepts ask commands that change nothing, stamps
   `returnedAt` in `thread.return`, and skips idle compaction and restart continuations for a thread
   settled since their service checked it. `thread.settle` cancels a queued completion wake like
-  `queued-run.cancel` does (`dispatchQueuedRunCancel` lost its `disposes: "cohort"` mode).
+  `queued-run.cancel` does (`dispatchQueuedRunCancel` lost its `disposes: "cohort"` mode). No test
+  covers this since upstream deleted `DelegatedCompletionDelivery.test.ts` (#53201): real commands
+  can't hold a completion wake beside a running sibling, so a Story can't reach the state.
   `streamDomainEventsAfter` (also on `ThreadManagementService`) streams from a
   sequence, so the needs-you service resumes from its cursor. It is `EventSink.streamOrUnreadable`:
   subscribed before it reads the newest sequence, like `stream`, with a replay through
@@ -972,8 +974,8 @@ dismiss paths.
   only to a reply still queued (not a starting one), and never to a command, the lost question kept
   past the limit while its reply waits, and `quoteMissedReplies`; `LostQuestionAsks.test.ts` also
   covers a reply reordered ahead that built its turn, a missed reply's quote in the next turn, and
-  20 newer settled asks; `EffectWorker.test.ts` the steer fallback's shared receipt (a steered
-  reply with its question lost its test when upstream deleted `ProviderTurnControlService.test.ts`);
+  20 newer settled asks; `EffectWorker.test.ts` the steer fallback's shared receipt; the "Fork: Lost Questions" story in
+  `apps/server/stories/SteeringAndStop.story.ts` a steered reply carrying its lost question;
   `ProjectionStore.test.ts` that the latest reply passes over exactly what `isSlashCommand` reads as a command, past a run of
   commands longer than one read; `ThreadAsk.test.ts` a turn-end ask landing past a command sent
   after its run; shared `composerContextReferences.test.ts` the agent's text either way, a record

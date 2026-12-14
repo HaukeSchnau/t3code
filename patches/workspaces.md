@@ -107,6 +107,7 @@ workspaces get through thread-scoped file restore in the jj driver (see `jujutsu
 - shared `orchestrationV2ThreadError.ts`: `preparesWorktree` treats an unfinished `workspace`
   preparation like a worktree's. The orchestrator's queue holds and the side-chat guard on server,
   web and mobile use it, so neither queued messages nor side chats start in the project checkout.
+  Test: "Fork: Side Chats and Workspace Setup" in `apps/server/stories/ThreadFork.story.ts`.
 - `ws.ts`: `vcs.removeWorktree` goes through `ManagedWorkspaces.removeWorktree`.
 - `server.ts`: provides the layer. `environment/ServerEnvironment.ts`: advertises the capability.
 - `project/ProjectSetupScriptRunner.ts`: visible setup paths.

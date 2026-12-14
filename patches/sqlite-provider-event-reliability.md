@@ -22,9 +22,8 @@ whether this run still owns the provider thread before interrupting.
 `ownsProviderThread` to upstream's interrupt condition. The run owns the thread unless
 `providerThreadOwnerLost` is set or `shouldFinalizeRun` returns false or fails.
 
-No test covers the guard since upstream deleted `RunExecutionService.test.ts` (#53201); the fork's
-case ("does not interrupt the provider after a failed ingestion loses ownership to a newer run")
-waits for a port to a Story. Upstream's ingestion-failure tests cover the stop.
+Test: "does not interrupt the provider after a failed ingestion loses ownership to a newer run" in
+`apps/server/stories/RunExecution.story.ts`. Upstream's ingestion-failure stories cover the stop.
 
 ## Removal
 

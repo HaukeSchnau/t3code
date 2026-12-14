@@ -48,7 +48,8 @@ control socket and the rules. In short:
     next turn; a process names its thread by the `T3CODE_THREAD_ID` T3 gives agents and
     terminals, and what names none, such as an agent-service, goes to every thread of the world.
     Terminals need nothing more: no shell outlives T3's restart, and the stop ends jobs a user
-    detached in one, so T3's terminal records stay as they are.
+    detached in one, so T3's terminal records stay as they are. Test: "a %s release restart's %s
+    pass stops the worlds worldfs waits on" in `apps/server/stories/RestartAndRecovery.story.ts`.
 
   `upgrade` checks the Release before it answers, because T3 restarts right after a deploy and the
   daemon polls every 30 seconds, and says `checked` once that check finished. An upgrade that waits

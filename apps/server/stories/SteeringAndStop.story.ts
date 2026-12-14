@@ -1,7 +1,15 @@
 import { assert, describe, it } from "@effect/vitest";
-import { EnvironmentId, RuntimeRequestId, ScheduledTaskId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  type OrchestrationV2ServerCommand,
+  RuntimeRequestId,
+  ScheduledTaskId,
+  ThreadAskId,
+  type ThreadId,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
+import { type CommandBuilder, projectionOf } from "../testkit/story/ThreadCommands.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 
@@ -738,4 +746,64 @@ describe("Regressions: Steering & Stop Safety", () => {
       );
     },
   );
+});
+
+describe("Fork: Lost Questions", () => {
+  const story = Story.make({ name: "steer-lost-question" });
+
+  /** The ask `LostQuestionAsks` raises once a failed run took the question down with it. */
+  const raiseLostQuestion = (
+    threadId: ThreadId,
+    requestId: string,
+    question: string,
+  ): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: `thread.ask.raise (lost ${requestId})`,
+    threadId,
+    build: (ctx, tid) =>
+      projectionOf(ctx.orchestrator, tid).pipe(
+        Effect.map((p): OrchestrationV2ServerCommand => ({
+          type: "thread.ask.raise",
+          commandId: ctx.nextCommandId("lost-question"),
+          threadId: tid,
+          askId: ThreadAskId.make(`lost_question:${requestId}`),
+          source: {
+            type: "turn_end",
+            runId: p.runs.find((run) => run.status === "failed")!.id,
+          },
+          text: question.split("\n")[0]!,
+          lostQuestion: { requestId: RuntimeRequestId.make(requestId), question },
+        })),
+      ),
+  });
+
+  it.effect("steers a user's reply in with the lost question it answers", () => {
+    const t1 = Thread.ref("steer-lost-question");
+    return story(
+      Story.runningTurn(t1, "deploy the release"),
+      Story.emit(Provider.userInputRequest(t1, { id: "request-1" })),
+      Story.emit(Provider.turnFailed(t1, { message: "session lost" })),
+      Story.when(
+        raiseLostQuestion(t1, "request-1", "Deploy now or tonight?\nOptions: Now; Tonight"),
+      ),
+
+      // An agent's message is no reply, so the question stays open while its turn runs.
+      Story.when(Thread.send(t1, "check the logs", { createdBy: "agent", creationSource: "mcp" })),
+      Story.turnStarts(t1, /check the logs/),
+
+      // The steered reply answers the ask and brings the agent the question it lost.
+      Story.when(Thread.steer(t1, "Tonight")),
+      Story.call(Provider.steerTurn, {
+        threadId: t1,
+        text: /^[^\n]*\n\nTonight\n[\s\S]*The question in full:\nDeploy now or tonight\?\nOptions: Now; Tonight\n/,
+      }),
+      Story.succeed(Provider.steerTurn),
+      Story.projection(t1, (p) => {
+        const asks = p.thread.asks ?? [];
+        assert.equal(asks.find((ask) => ask.lostQuestion !== undefined)?.status, "answered");
+        // The run's failure ask gave way to its lost question (patches/run-endings.md).
+        assert.equal(asks.find((ask) => ask.failedRun !== undefined)?.status, "replaced");
+      }),
+    );
+  });
 });

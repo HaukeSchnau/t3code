@@ -1,4 +1,9 @@
 import { assert, describe, it } from "@effect/vitest";
+import { EnvironmentId, MessageId } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import { WorldThreadHooks } from "../src/world/WorldThreadHooks.ts";
+import * as ReleaseLeaseFixtures from "../testkit/ReleaseLeaseFixtures.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 
 describe("Spec: Server Restart Continuation & Recovery", () => {
@@ -85,7 +90,7 @@ describe("Spec: Server Restart Continuation & Recovery", () => {
   );
 
   it.effect(
-    "continues a cut run ahead of queued follow-ups, leaving queued follow-ups held",
+    "continues a cut run ahead of queued follow-ups, then runs the queued follow-up",
     () => {
       const t1 = Thread.ref("restart-queued");
       return autoContinueStory(
@@ -93,15 +98,16 @@ describe("Spec: Server Restart Continuation & Recovery", () => {
         Story.when(Thread.queue(t1, "queued follow-up")),
         Story.runs(t1, ["running", "queued"]),
 
-        // Restart cancels run 1 and runs continuation FIRST while keeping the queued follow-up held.
+        // Restart cancels run 1 and runs continuation FIRST. Fork (patches/restart-queue-resume.md):
+        // the continuation releases the restart hold, so the user's queued follow-up runs after it.
         Story.reconcile("startup"),
         Story.turnStarts(t1),
         Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, "queued follow-up"),
 
         Story.projection(t1, (p) => {
-          const queued = p.runs.find((r) => r.status === "queued");
-          assert.isDefined(queued);
-          assert.isTrue(queued.queueHeld);
+          assert.isUndefined(p.runs.find((r) => r.status === "queued"));
+          assert.isUndefined(p.runs.find((r) => r.queueHeld === true));
         }),
       );
     },
@@ -332,4 +338,162 @@ describe("Regressions: Restart Continuation", () => {
       );
     },
   );
+});
+
+describe("Fork: Restart Under the Release Lease", () => {
+  type WorldHooks = ReturnType<typeof WorldThreadHooks.defaultValue>;
+
+  it.effect.each([
+    ["holds", undefined],
+    ["sends again", "idle"],
+  ] as const)(
+    "%s a user's message a restart cut before the provider accepted it, as the release lease planned the restart or not",
+    ([, restartMarked]) => {
+      const story = Story.make({
+        name: `lease-cut-message-${restartMarked ?? "unplanned"}`,
+        continueThreadsAfterServerUpdate: true,
+        services: ReleaseLeaseFixtures.layer(restartMarked === undefined ? {} : { restartMarked }),
+      });
+      const t1 = Thread.ref(`lease-cut-message-${restartMarked ?? "unplanned"}`);
+      return story(
+        Story.runningTurn(t1, "first"),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.when(Thread.send(t1, "follow-up")),
+        Story.call(Provider.startTurn, { threadId: t1, text: "follow-up" }),
+
+        // The process dies before the provider accepts the prompt. A restart the lease planned
+        // sends it again; any other restart holds it for the user to review.
+        Story.reconcile("startup", { abortInFlightCalls: true }),
+        ...(restartMarked === undefined
+          ? [Story.runs(t1, ["completed", "queued:held"])]
+          : [
+              Story.turnStarts(t1, "follow-up"),
+              Story.emit(Provider.turnCompleted(t1)),
+              Story.runs(t1, ["completed", "completed"]),
+            ]),
+      );
+    },
+  );
+
+  it.effect.each([
+    ["forced", "startup", true],
+    ["idle", "startup", false],
+    ["forced", "shutdown", false],
+  ] as const)(
+    "a %s release restart's %s pass stops the worlds worldfs waits on: %s",
+    ([restartMarked, trigger, stops]) => {
+      const t1 = Thread.ref(`worldfs-release-${restartMarked}-${trigger}`);
+      let asked = 0;
+      const worlds = Layer.succeed(WorldThreadHooks, {
+        ...WorldThreadHooks.defaultValue(),
+        followRelease: Effect.fn("WorldThreadHooks.followRelease")(function* (
+          record: Parameters<WorldHooks["followRelease"]>[0],
+        ) {
+          asked += 1;
+          yield* record(t1, [
+            {
+              kind: "process",
+              unit: "agent-command-1.scope",
+              command: "pnpm dev",
+              cwd: "/home/agent/World/Repos/t3code",
+              ports: [5173],
+              thread: t1,
+            },
+            { kind: "service", name: "preview", url: "https://preview.example.dev" },
+          ]);
+        }),
+      });
+      const story = Story.make({
+        name: `worldfs-release-${restartMarked}-${trigger}`,
+        services: Layer.merge(
+          ReleaseLeaseFixtures.layer({ heldAfter: "1 minute", restartMarked }),
+          worlds,
+        ),
+      });
+      return story(
+        Story.runningTurn(t1, "start the dev server"),
+        Story.emit(Provider.turnCompleted(t1)),
+        // A prompt the lease held from starting is the newest run; the note goes on the last
+        // run that started.
+        Story.advance("1 minute"),
+        Story.when(Thread.send(t1, "held by the lease")),
+
+        Story.reconcile(trigger),
+        Story.projection(t1, (p) => {
+          assert.equal(asked, stops ? 1 : 0);
+          // Shells wake no one: the agent reads them on its next turn, as it does a dev server's.
+          assert.deepEqual(
+            p.runs[0]?.restartCancelledBackgroundWork?.map(({ kind, label }) => ({ kind, label })),
+            stops
+              ? [
+                  {
+                    kind: "shell",
+                    label: "`pnpm dev` in /home/agent/World/Repos/t3code (port 5173)",
+                  },
+                  { kind: "shell", label: "service `preview` (was https://preview.example.dev)" },
+                ]
+              : undefined,
+          );
+        }),
+      );
+    },
+  );
+});
+
+describe("Fork: Placement Waits Across Restarts", () => {
+  const story = Story.make({ name: "placement-wait-restart" });
+
+  /** A thread placement put here while its machine had no room, as a placed launch makes it. */
+  const createWaitingForRoom = (threadId: ReturnType<typeof Thread.ref>) => {
+    const environment = { environmentId: EnvironmentId.make("environment:here"), label: "here" };
+    return {
+      _tag: "CommandBuilder" as const,
+      label: "thread.create waiting for room",
+      threadId,
+      build: (
+        ctx: Parameters<ReturnType<typeof Thread.create>["build"]>[0],
+        tid: typeof threadId,
+      ) =>
+        Effect.succeed({
+          type: "thread.create" as const,
+          commandId: ctx.nextCommandId("create"),
+          threadId: tid,
+          projectId: ctx.defaultProjectId,
+          title: tid,
+          modelSelection: ctx.defaultModel,
+          runtimeMode: "full-access" as const,
+          interactionMode: "default" as const,
+          branch: null,
+          worktreePath: null,
+          createdBy: "user" as const,
+          creationSource: "web" as const,
+          placement: {
+            decidedBy: environment,
+            ...environment,
+            reason: "most free memory",
+            candidates: [],
+            decidedAt: "2026-11-24T12:00:00.000Z",
+            waitingSince: "2026-11-24T12:00:00.000Z",
+          },
+          initialMessage: {
+            messageId: MessageId.make(`${tid}:first`),
+            text: "placed work",
+            attachments: [],
+            workspaceStrategy: { type: "worktree" as const, baseRef: "main" },
+          },
+        }),
+    };
+  };
+
+  it.effect("a run waiting for room on its machine waits again after a restart", () => {
+    const t1 = Thread.ref("placement-wait-restart");
+    return story(
+      Story.when(createWaitingForRoom(t1)),
+      Story.runs(t1, ["preparing"]),
+
+      // It has started nothing, so recovery leaves it to wait for room instead of cancelling it.
+      Story.reconcile("startup"),
+      Story.runs(t1, ["preparing"]),
+    );
+  });
 });

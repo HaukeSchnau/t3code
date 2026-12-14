@@ -55,7 +55,8 @@ that stopped making progress, and wakes after a restart only for work the agent 
 - Restart wakes: `isRestartContinuationSource` in `RestartBackgroundNote.ts` and
   `hasOpenBackgroundWork` in `RestartContinuation.ts` wake for every cut task; `isAwaitedWork` keeps
   upstream's meaning for run outcomes. Recovery and the provider-exit path stamp each task's
-  `cancelledAt`, which the note prints.
+  `cancelledAt`, which the note prints (the "Fork: Background Work a Provider Exit Cuts" story in
+  `apps/server/stories/ProviderSessions.story.ts`).
 
 ## Upstream hooks
 

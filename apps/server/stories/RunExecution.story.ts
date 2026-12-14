@@ -615,3 +615,36 @@ describe("Regressions: Run Execution", () => {
     },
   );
 });
+
+describe("Fork: SQLite Provider Event Reliability", () => {
+  const story = Story.make({ name: "run-execution-fork" });
+
+  it.effect(
+    "does not interrupt the provider after a failed ingestion loses ownership to a newer run",
+    () => {
+      const t1 = Thread.ref("stale-ingestion-failure");
+      return story(
+        Story.runningTurn(t1, "first"),
+        // The restart supersedes the first attempt while its interrupt is still in flight.
+        Story.when(Thread.restart(t1, "replacement")),
+        Story.call(Provider.interruptTurn, { threadId: t1 }),
+
+        // The first turn's ingestion fails now. Restarting the runtime would end the turn the
+        // replacement is about to start, so no second interrupt reaches the provider: the story
+        // ends with no provider call left unanswered.
+        Story.emit(Provider.streamFailed(t1, { cause: "SQLITE(5) database is locked" })),
+        Story.succeed(Provider.interruptTurn),
+        Story.projection(t1, (p) => {
+          assert.deepEqual(
+            p.attempts.map((attempt) => attempt.status),
+            ["superseded", "pending"],
+          );
+          assert.deepEqual(
+            p.runs.map((run) => run.status),
+            ["starting"],
+          );
+        }),
+      );
+    },
+  );
+});
