@@ -26,6 +26,9 @@ import { readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
 import { getServerIdleStatus } from "../status/IdleStatus.ts";
 import { authLocationFlags, type CliAuthLocationFlags, resolveCliAuthConfig } from "./config.ts";
 
+// EX_TEMPFAIL. projects-sdk defers a release only on this exit; any other failure rejects it.
+const IDLE_EXIT_NOT_YET = 75;
+
 class StatusLiveServerUnavailableError extends Schema.TaggedError<StatusLiveServerUnavailableError>()(
   "StatusLiveServerUnavailableError",
   { reason: Schema.String },
@@ -338,7 +341,7 @@ export const idleStatusCommand = Command.make("idle", {
           ? Result.succeed(live.status)
           : yield* Effect.result(queryOfflineIdleStatus(flags));
       if (attempted._tag === "Failure") {
-        yield* setExitCode(2);
+        yield* setExitCode(IDLE_EXIT_NOT_YET);
         if (!flags.quiet) {
           const liveFailure =
             attemptedLive._tag === "Failure" ? `${failureMessage(attemptedLive.failure)}; ` : "";
@@ -354,7 +357,7 @@ export const idleStatusCommand = Command.make("idle", {
 
       const status = attempted.success;
       if (!status.idle) {
-        yield* setExitCode(1);
+        yield* setExitCode(IDLE_EXIT_NOT_YET);
       }
       if (!flags.quiet) {
         yield* Console.log(formatIdleStatus(status, { json: flags.json }));

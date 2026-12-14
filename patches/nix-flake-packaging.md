@@ -126,10 +126,11 @@ Its cold-start readiness allowance is 300 seconds.
 
 Release promotion depends on the candidate release's `t3 status idle --drain`. `project.nix` runs
 it as the `wait-for-idle` pre-deploy task (`idleAction` in `flake.nix`). A failed task leaves the
-running release untouched, and `failureMode = "defer"` keeps the new release queued so the updater
-retries later. `--drain` takes the release lease (patches/release-lease.md): the running server
-starts nothing new until the restart, and for up to an hour it takes no placed threads and can go
-idle (patches/fleet-placement.md). A running server that predates the lease route gets the drain
+running release untouched. With `failureMode = "defer"`, exit 75 keeps the new release queued so
+the updater retries later; any other failure, such as a release that crashes on start, rejects it.
+`--drain` takes the release lease (patches/release-lease.md): the running server starts nothing new
+until the restart, and for up to an hour it takes no placed threads and can go idle
+(patches/fleet-placement.md). A running server that predates the lease route gets the drain
 route and the idle check instead, and one that predates both answers 404 and gets only the check.
 The task prints each blocking thread's title and what it waits for, the user's questions and
 approvals first, and the deploy keeps that output as the reason the release waits (`deferred` in
@@ -146,8 +147,9 @@ is running. Upstream has no idle check. `t3 status idle` (`cli/status.ts`),
 `apps/server/src/feedback/FeedbackReport.ts` lists it among the `t3` commands a feedback report may name.
 
 The command asks the running server first and falls back to reading the database. It exits 0 when
-idle, 1 when busy and 2 when the state is unknown. `status/IdleStatus.ts` reads the orchestration
-v2 tables. Startup recovery would end the following work, so each item blocks a restart:
+idle and 75 (EX_TEMPFAIL) when busy or when neither the server nor the database answers, so the
+release waits; a crash exits with another code and fails the release. `status/IdleStatus.ts` reads
+the orchestration v2 tables. Startup recovery would end the following work, so each item blocks a restart:
 
 - runs that are preparing, starting, running or waiting, except a placed thread's run that waits
   for room, which waits again after the restart

@@ -54,6 +54,7 @@
         "wait-for-idle" = {
           action = "idle";
           failureMode = "defer";
+          # Exit 75 (busy or can't tell) defers the release; any other failure rejects it.
           # A release that waited past T3CODE_RELEASE_RESTART_AFTER_HOURS (6 by default) waits up
           # to 10 minutes for running tool calls before it restarts T3 (patches/release-lease.md).
           timeoutSec = 15 * 60;
