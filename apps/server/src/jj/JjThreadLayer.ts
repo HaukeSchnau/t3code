@@ -3,7 +3,7 @@
  * at each turn start, so the agent's own jj commits carry T3 trailers. On launcher hosts it
  * would hide the agent's own jj config, so those agents only get `JJ_OP_USERNAME`.
  */
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- layer file names hash the thread id synchronously.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- layer file names hash the thread id synchronously.
 import * as NodeCrypto from "node:crypto";
 
 import * as Context from "effect/Context";

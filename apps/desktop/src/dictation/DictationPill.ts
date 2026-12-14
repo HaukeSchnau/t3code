@@ -1,4 +1,4 @@
-// @effect-diagnostics globalTimers:off -- The notice timer runs at Electron callback boundaries outside Effect fibers.
+// oxlint-disable effecttsgo/global-timers -- The notice timer runs at Electron callback boundaries outside Effect fibers.
 
 import type { DesktopDictationPill } from "@t3tools/contracts";
 import * as Electron from "electron";

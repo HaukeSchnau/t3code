@@ -1,4 +1,4 @@
-// @effect-diagnostics globalTimers:off -- The hold timer runs at the key helper's callback boundary outside Effect fibers.
+// oxlint-disable effecttsgo/global-timers -- The hold timer runs at the key helper's callback boundary outside Effect fibers.
 
 import {
   DEFAULT_CLIENT_SETTINGS,

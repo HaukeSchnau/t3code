@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off
 import * as NodeUtil from "node:util";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -11,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
@@ -90,8 +90,11 @@ const RETRY = Schedule.min([Schedule.exponential("2 seconds"), Schedule.spaced("
 const main = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const apiKey = yield* Config.String("ANTHROPIC_API_KEY").pipe(Config.withDefault(""));
-  if (!apiKey) return yield* Effect.die(new Error("Set ANTHROPIC_API_KEY in the repo root .env."));
+  const apiKey = yield* Config.Redacted("ANTHROPIC_API_KEY").pipe(
+    Config.withDefault(Redacted.make("")),
+  );
+  if (!Redacted.value(apiKey))
+    return yield* Effect.die(new Error("Set ANTHROPIC_API_KEY in the repo root .env."));
   const client = (yield* HttpClient.HttpClient).pipe(
     HttpClient.filterStatus((status) => status !== 529),
     HttpClient.retryTransient({
@@ -108,7 +111,10 @@ const main = Effect.gen(function* () {
     schema: unknown,
   ) {
     const response = yield* HttpClientRequest.post("https://api.anthropic.com/v1/messages").pipe(
-      HttpClientRequest.setHeaders({ "x-api-key": apiKey, "anthropic-version": "2023-06-01" }),
+      HttpClientRequest.setHeaders({
+        "x-api-key": Redacted.value(apiKey),
+        "anthropic-version": "2023-06-01",
+      }),
       HttpClientRequest.bodyJson({
         model,
         max_tokens: 4_096,

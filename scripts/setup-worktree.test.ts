@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- exercises the dependency bootstrap before Effect is available.
+// oxlint-disable effecttsgo/node-builtin-import -- exercises the dependency bootstrap before Effect is available.
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as HostProcess from "@t3tools/shared/HostProcess";

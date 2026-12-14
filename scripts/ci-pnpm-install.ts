@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off - standalone CI step, run before dependencies exist.
+// oxlint-disable effecttsgo/node-builtin-import -- standalone CI step, run before dependencies exist.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 

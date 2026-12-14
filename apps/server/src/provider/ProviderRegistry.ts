@@ -1758,6 +1758,7 @@ export const layerEmpty: Layer.Layer<ProviderRegistry> = Layer.succeed(
     invalidateModelCaches: Effect.fn("ProviderRegistry.invalidateModelCaches")(() => Effect.void),
     refreshModelCatalog: Effect.void,
     refreshUsageLimits: Effect.fn("ProviderRegistry.refreshUsageLimits")(() => Effect.void),
+    readUsageLimits: Effect.fn("ProviderRegistry.readUsageLimits")(() => Effect.succeed([])),
     getProviderMaintenanceCapabilitiesForInstance: Effect.fn(
       "ProviderRegistry.getProviderMaintenanceCapabilitiesForInstance",
     )(() => Effect.die("ProviderRegistry.layerEmpty: maintenance capabilities unavailable")),

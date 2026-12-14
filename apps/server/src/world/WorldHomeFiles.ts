@@ -22,13 +22,14 @@ const make = Effect.gen(function* () {
   const vcsStatus = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
 
   const keep = Effect.fn("WorldHomeFiles.keep")(function* (input: WorldKeepHomeFileInput) {
-    const thread = yield* threads
-      .findThread(input.threadId)
-      .pipe(
-        Effect.mapError(
-          () => new WorldHomeFileError({ message: `Could not read thread ${input.threadId}.` }),
-        ),
-      );
+    const thread = yield* threads.findThread(input.threadId).pipe(
+      Effect.tapError((cause) =>
+        Effect.logWarning(`Could not read thread ${input.threadId}.`, { cause }),
+      ),
+      Effect.mapError(
+        () => new WorldHomeFileError({ message: `Could not read thread ${input.threadId}.` }),
+      ),
+    );
     if (thread === null || thread.deletedAt !== null) {
       return yield* new WorldHomeFileError({ message: `Thread ${input.threadId} was not found.` });
     }

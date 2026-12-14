@@ -226,6 +226,7 @@ export const readCodexUsageLimits = Effect.fn("readCodexUsageLimits")(function* 
   const path = yield* Path.Path;
   const auth = yield* fs.readFileString(path.join(homePath, "auth.json")).pipe(
     Effect.flatMap(decodeCodexAuthFile),
+    Effect.tapError((cause) => Effect.logDebug("Could not read the Codex login file.", { cause })),
     Effect.mapError(
       () => new UsageLimitsReadError({ detail: "No Codex login file to read usage from." }),
     ),

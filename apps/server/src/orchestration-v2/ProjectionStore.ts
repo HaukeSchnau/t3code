@@ -8777,11 +8777,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               Effect.orElseSucceed(() => []),
             );
           }).pipe(
-            Effect.flatMap((groups) =>
-              orchestrationRoot(threadId, parent).pipe(
-                Effect.map((rootThreadId) => ({ rootThreadId, groups: groups.flat() })),
-              ),
-            ),
+            Effect.zipWith(orchestrationRoot(threadId, parent), (groups, rootThreadId) => ({
+              rootThreadId,
+              groups: groups.flat(),
+            })),
           );
         }),
         Effect.mapError(controlReadError(threadId)),

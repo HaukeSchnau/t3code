@@ -92,93 +92,89 @@ const rejected = (error: Error) =>
     Effect.andThen(Effect.fail(new EnvironmentHttpBadRequestError({ message: error.message }))),
   );
 
-export const layer = HttpApiBuilder.group(
-  EnvironmentHttpApi,
-  "server",
-  Effect.fnUntraced(function* (handlers) {
-    return handlers
-      .handle(
-        "idleStatus",
-        Effect.fn("environment.server.idleStatus")(function* (args) {
-          yield* annotateEnvironmentRequest(args.endpoint.name);
-          yield* requireEnvironmentScope(AuthOrchestrationReadScope);
-          return yield* getServerIdleStatus().pipe(
-            Effect.catch((cause) => failEnvironmentInternal("internal_error", cause)),
-          );
-        }),
-      )
-      .handle(
-        "drain",
-        Effect.fn("environment.server.drain")(function* (args) {
-          yield* annotateEnvironmentRequest(args.endpoint.name);
-          yield* requireEnvironmentScope(AuthEnvironmentMaintainScope);
-          yield* (yield* Placement.Placement).drain;
-        }),
-      )
-      .handle(
-        "releaseLease",
-        Effect.fn("environment.server.releaseLease")(function* (args) {
-          yield* annotateEnvironmentRequest(args.endpoint.name);
-          yield* requireEnvironmentScope(AuthEnvironmentMaintainScope);
-          return yield* releaseLease(args.payload).pipe(
-            Effect.catch((cause) => failEnvironmentInternal("internal_error", cause)),
-          );
-        }),
-      )
-      .handle(
-        "settings",
-        Effect.fn("environment.server.settings")(function* (args) {
-          yield* annotateEnvironmentRequest(args.endpoint.name);
-          yield* requireEnvironmentScope(AuthOrchestrationReadScope);
-          return yield* readSettingsSnapshot().pipe(
-            Effect.catchTags({
-              ServerSettingsError: rejected,
-            }),
-          );
-        }),
-      )
-      .handle(
-        "patchSettings",
-        Effect.fn("environment.server.patchSettings")(function* (args) {
-          yield* annotateEnvironmentRequest(args.endpoint.name);
-          for (const scope of requiredScopesForServerSettingsPatch(args.payload.patch)) {
-            yield* requireEnvironmentScope(scope);
-          }
-          return yield* patchStoredSettings(args.payload.patch).pipe(
-            Effect.catchTags({
-              ServerSettingsError: rejected,
-            }),
-          );
-        }),
-      )
-      .handle(
-        "applySettings",
-        Effect.fn("environment.server.applySettings")(function* (args) {
-          yield* annotateEnvironmentRequest(args.endpoint.name);
-          yield* requireEnvironmentScope(AuthSettingsWriteScope);
-          yield* requireEnvironmentScope(AuthProvidersManageScope);
-          return yield* applyStoredSettings(args.payload).pipe(
-            Effect.catchTags({
-              ServerSettingsError: rejected,
-              SettingsDocumentError: rejected,
-            }),
-          );
-        }),
-      )
-      .handle(
-        "storageCleanup",
-        Effect.fn("environment.server.storageCleanup")(function* (args) {
-          yield* annotateEnvironmentRequest(args.endpoint.name);
-          const dryRun = args.payload.dryRun === true;
-          // The same scope as the clients' Delete now; a preview only reads.
-          yield* requireEnvironmentScope(
-            dryRun ? AuthOrchestrationReadScope : AuthSettingsWriteScope,
-          );
-          const storageCleanup = yield* StorageCleanup.StorageCleanup;
-          return yield* (dryRun ? storageCleanup.preview : storageCleanup.runNow).pipe(
-            Effect.catchTags({ ServerSettingsError: rejected }),
-          );
-        }),
-      );
-  }),
+export const layer = HttpApiBuilder.group(EnvironmentHttpApi, "server", (handlers) =>
+  handlers
+    .handle(
+      "idleStatus",
+      Effect.fn("environment.server.idleStatus")(function* (args) {
+        yield* annotateEnvironmentRequest(args.endpoint.name);
+        yield* requireEnvironmentScope(AuthOrchestrationReadScope);
+        return yield* getServerIdleStatus().pipe(
+          Effect.catch((cause) => failEnvironmentInternal("internal_error", cause)),
+        );
+      }),
+    )
+    .handle(
+      "drain",
+      Effect.fn("environment.server.drain")(function* (args) {
+        yield* annotateEnvironmentRequest(args.endpoint.name);
+        yield* requireEnvironmentScope(AuthEnvironmentMaintainScope);
+        yield* (yield* Placement.Placement).drain;
+      }),
+    )
+    .handle(
+      "releaseLease",
+      Effect.fn("environment.server.releaseLease")(function* (args) {
+        yield* annotateEnvironmentRequest(args.endpoint.name);
+        yield* requireEnvironmentScope(AuthEnvironmentMaintainScope);
+        return yield* releaseLease(args.payload).pipe(
+          Effect.catch((cause) => failEnvironmentInternal("internal_error", cause)),
+        );
+      }),
+    )
+    .handle(
+      "settings",
+      Effect.fn("environment.server.settings")(function* (args) {
+        yield* annotateEnvironmentRequest(args.endpoint.name);
+        yield* requireEnvironmentScope(AuthOrchestrationReadScope);
+        return yield* readSettingsSnapshot().pipe(
+          Effect.catchTags({
+            ServerSettingsError: rejected,
+          }),
+        );
+      }),
+    )
+    .handle(
+      "patchSettings",
+      Effect.fn("environment.server.patchSettings")(function* (args) {
+        yield* annotateEnvironmentRequest(args.endpoint.name);
+        for (const scope of requiredScopesForServerSettingsPatch(args.payload.patch)) {
+          yield* requireEnvironmentScope(scope);
+        }
+        return yield* patchStoredSettings(args.payload.patch).pipe(
+          Effect.catchTags({
+            ServerSettingsError: rejected,
+          }),
+        );
+      }),
+    )
+    .handle(
+      "applySettings",
+      Effect.fn("environment.server.applySettings")(function* (args) {
+        yield* annotateEnvironmentRequest(args.endpoint.name);
+        yield* requireEnvironmentScope(AuthSettingsWriteScope);
+        yield* requireEnvironmentScope(AuthProvidersManageScope);
+        return yield* applyStoredSettings(args.payload).pipe(
+          Effect.catchTags({
+            ServerSettingsError: rejected,
+            SettingsDocumentError: rejected,
+          }),
+        );
+      }),
+    )
+    .handle(
+      "storageCleanup",
+      Effect.fn("environment.server.storageCleanup")(function* (args) {
+        yield* annotateEnvironmentRequest(args.endpoint.name);
+        const dryRun = args.payload.dryRun === true;
+        // The same scope as the clients' Delete now; a preview only reads.
+        yield* requireEnvironmentScope(
+          dryRun ? AuthOrchestrationReadScope : AuthSettingsWriteScope,
+        );
+        const storageCleanup = yield* StorageCleanup.StorageCleanup;
+        return yield* (dryRun ? storageCleanup.preview : storageCleanup.runNow).pipe(
+          Effect.catchTags({ ServerSettingsError: rejected }),
+        );
+      }),
+    ),
 );

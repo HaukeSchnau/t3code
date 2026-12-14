@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- thread worlds are host directories.
+// oxlint-disable effecttsgo/node-builtin-import -- thread worlds are host directories.
 /**
  * T3's side of fleet worlds (patches/worlds.md): a project per configured world, a thread world
  * per thread, Claude's checkout hook, the thread's world state, and teardown that never loses

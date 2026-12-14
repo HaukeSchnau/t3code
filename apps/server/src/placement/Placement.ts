@@ -699,6 +699,7 @@ const make = Effect.gen(function* () {
     Effect.withSpan("Placement.resumeWaiting"),
     // Until it reads once, a thread that waited before the restart would never start.
     Effect.tapCause((cause) => Effect.logWarning("Placement could not resume waits", cause)),
+    // oxlint-disable-next-line t3code/no-unbounded-retry -- see above; forked parked, so shutdown ends it
     Effect.retry(Schedule.spaced(RESUME_RETRY_INTERVAL)),
   );
 

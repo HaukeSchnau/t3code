@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- project registrations use the launcher's SHA-256 contract.
+// oxlint-disable effecttsgo/node-builtin-import -- project registrations use the launcher's SHA-256 contract.
 import * as NodeCrypto from "node:crypto";
 import { describe, expect, it } from "@effect/vitest";
 import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";

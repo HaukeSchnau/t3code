@@ -531,6 +531,9 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
             beforePeer,
             (result) =>
               decodeResult(result).pipe(
+                Effect.tapError((cause) =>
+                  Effect.logWarning("A linked environment's answer did not decode.", { cause }),
+                ),
                 Effect.mapError(
                   () =>
                     new OrchestratorMcpFailure({

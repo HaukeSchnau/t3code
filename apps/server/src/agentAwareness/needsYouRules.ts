@@ -229,7 +229,7 @@ export function reminderDueAt(
 export function dueNeedsYouDigest(
   nowMs: number,
 ): { readonly id: string; readonly dueAt: number } | null {
-  // @effect-diagnostics-next-line globalDate:off - The digest follows the local wall clock.
+  // oxlint-disable-next-line effecttsgo/global-date -- The digest follows the local wall clock.
   const due = new Date(nowMs);
   due.setHours(DIGEST_HOUR, 0, 0, 0);
   if (due.getTime() > nowMs) return null;

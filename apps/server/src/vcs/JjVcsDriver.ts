@@ -3,7 +3,7 @@
  * addressable after jj rewrites it. Refs map to commits in `.jj/t3/checkpoints`, so jj's history
  * carries no T3 objects.
  */
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- checkpoint file names hash the ref synchronously.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- checkpoint file names hash the ref synchronously.
 import * as NodeCrypto from "node:crypto";
 
 import * as DateTime from "effect/DateTime";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- the test signs with a real EC key pair and stalls a real HTTP/2 request.
+// oxlint-disable effecttsgo/node-builtin-import -- the test signs with a real EC key pair and stalls a real HTTP/2 request.
 import * as NodeCrypto from "node:crypto";
 import * as NodeHttp2 from "node:http2";
 

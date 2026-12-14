@@ -1048,6 +1048,7 @@ export const make = Effect.gen(function* () {
             Effect.tapError((cause) =>
               Effect.logWarning("needs-you subjects read failed", { cause }),
             ),
+            // oxlint-disable-next-line t3code/no-unbounded-retry -- a subscriber must get this change's subjects; its unsubscribe interrupts the retry
             Effect.retry(RETRY),
             Effect.orDie,
           ),
@@ -1090,6 +1091,7 @@ export const make = Effect.gen(function* () {
             return yield* Effect.fail(cause);
           }),
     ),
+    // oxlint-disable-next-line t3code/no-unbounded-retry -- background consumer: it resumes from its cursor until the service fiber is interrupted, and `stalled` reports the outage
     Effect.retry(RETRY),
   );
 
@@ -1244,6 +1246,7 @@ export const make = Effect.gen(function* () {
       Effect.gen(function* () {
         yield* initialize.pipe(
           Effect.tapError((cause) => Effect.logWarning("needs-you start failed", { cause })),
+          // oxlint-disable-next-line t3code/no-unbounded-retry -- needs-you cannot run before it seeds; the parked service fiber's interruption ends it
           Effect.retry(RETRY),
         );
         yield* ledger.markReady;

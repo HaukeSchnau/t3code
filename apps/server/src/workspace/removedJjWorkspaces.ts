@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- a record's file name is a hash of its workspace path.
+// oxlint-disable effecttsgo/node-builtin-import -- a record's file name is a hash of its workspace path.
 /**
  * jj workspaces that storage cleanup removed while a thread may still resume in them. Turn start
  * recreates one at the commit it was on (patches/workspaces.md).

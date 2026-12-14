@@ -397,11 +397,7 @@ describe("CodexAdapterV2 thread launch", () => {
       });
       const factory = yield* CodexAdapterV2.CodexAppServerClientFactory.pipe(
         Effect.provide(
-          CodexAdapterV2.layerAppServerClientFactory.pipe(
-            Layer.provide(
-              Layer.mock(PortScanner.PortDiscovery)({ trackAgent: () => () => undefined }),
-            ),
-          ),
+          CodexAdapterV2.layerAppServerClientFactory.pipe(Layer.provide(PortScanner.layerTest)),
         ),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Effect.provideService(

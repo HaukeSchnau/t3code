@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off - standalone read-only JJ CLI.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- standalone read-only JJ CLI.
 
 import * as NodeChildProcess from "node:child_process";
 import * as NodePath from "node:path";

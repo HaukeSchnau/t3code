@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- marker lookups are synchronous filesystem probes.
+// oxlint-disable effecttsgo/node-builtin-import -- marker lookups are synchronous filesystem probes.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 

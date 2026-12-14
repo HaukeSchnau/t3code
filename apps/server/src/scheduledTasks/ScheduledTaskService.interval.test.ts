@@ -33,7 +33,7 @@ const dependencies = Layer.mergeAll(
   ManagedPolicy.layerTest(),
   Layer.mock(ThreadLaunchService.ThreadLaunchService)({
     launch: () => Effect.die("synthetic dispatch failure"),
-    resolveClientWorkspaceStrategy: (input) => Effect.succeed(input.workspaceStrategy),
+    resolveClientWorkspaceStrategy: () => Effect.succeed({ type: "root" }),
   }),
   Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
     namedProjectsRoot: "/projects",

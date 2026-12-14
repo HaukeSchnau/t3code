@@ -455,6 +455,9 @@ const make = Effect.gen(function* () {
         placementWaitEnded: true,
       })
       .pipe(
+        Effect.tapError((cause) =>
+          Effect.logWarning("Could not record that the thread may start.", { cause }),
+        ),
         Effect.mapError(
           () => new PlacementError({ message: "Could not record that the thread may start." }),
         ),

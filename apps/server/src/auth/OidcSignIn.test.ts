@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - The fake issuer signs ID tokens with node:crypto.
+// oxlint-disable effecttsgo/node-builtin-import -- The fake issuer signs ID tokens with node:crypto.
 import * as NodeCrypto from "node:crypto";
 import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";

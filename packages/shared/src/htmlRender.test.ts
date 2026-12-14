@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Runs the page bridge in a VM context instead of a browser.
 import * as NodeVM from "node:vm";
 import { describe, expect, it, vi } from "vite-plus/test";
 

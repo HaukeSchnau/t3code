@@ -1825,6 +1825,9 @@ const make = Effect.gen(function* () {
           Effect.flatMap((live) =>
             live
               ? threadManagement.getThreadShell(parent.thread.id).pipe(
+                  Effect.tapError((cause) =>
+                    Effect.logWarning("Could not read the calling thread.", { cause }),
+                  ),
                   Effect.mapError(
                     () => new PlacementError({ message: "Could not read the calling thread." }),
                   ),

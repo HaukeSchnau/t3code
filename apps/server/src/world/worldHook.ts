@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- shell paths resolve like the shell resolves them.
+// oxlint-disable effecttsgo/node-builtin-import -- shell paths resolve like the shell resolves them.
 /**
  * Claude Code's PreToolUse hook for a thread world: before a Bash command
  * starts, check out every world repo it will run in, so installs, builds and dev servers never

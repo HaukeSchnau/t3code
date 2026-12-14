@@ -187,16 +187,14 @@ export const make = Effect.gen(function* () {
     token: string,
   ) {
     const verifyWith = (keys: Jwks.KeySet) =>
-      Jwks.makeLocal(keys).pipe(
-        Effect.flatMap((jwks) =>
-          Jwt.verifyWithKeySet(IdTokenClaims, token, {
-            issuer: config.issuer,
-            audience: config.clientId,
-            algorithms: ["RS256", "ES256"],
-            clockTolerance: "30 seconds",
-            requiredClaims: ["exp", "sub"],
-          }).pipe(Effect.provideService(Jwks.Jwks, jwks)),
-        ),
+      Jwt.verifyWithKeySet(IdTokenClaims, token, {
+        issuer: config.issuer,
+        audience: config.clientId,
+        algorithms: ["RS256", "ES256"],
+        clockTolerance: "30 seconds",
+        requiredClaims: ["exp", "sub"],
+      }).pipe(
+        Effect.provideServiceEffect(Jwks.Jwks, Jwks.makeLocal(keys)),
         Effect.provideService(Signature.Signature, signature),
       );
     const fresh = fetchKeySet(document.jwks_uri).pipe(Effect.flatMap(verifyWith));

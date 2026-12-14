@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- recursive removal needs chmod and lstat fallbacks.
+// oxlint-disable effecttsgo/node-builtin-import -- recursive removal needs chmod and lstat fallbacks.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 

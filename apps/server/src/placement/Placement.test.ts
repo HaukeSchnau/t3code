@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- the wake script and its marker live in a temp dir.
+// oxlint-disable effecttsgo/node-builtin-import -- the wake script and its marker live in a temp dir.
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
@@ -218,7 +218,7 @@ const withPeer = <A, E>(
     const services = Layer.mergeAll(
       Layer.mock(LocalPlacement.LocalPlacement)({ report: () => Effect.succeed(here) }),
       Layer.mock(PeerLinks.PeerLinks)({
-        enabled: Effect.succeed(true),
+        disabled: undefined,
         stored: Effect.sync(() => (linked() ? [peer] : [])),
         get: () => Effect.sync(() => (linked() ? Option.some(peer) : Option.none())),
         // A suspended machine already fails here, when its descriptor does not answer.

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - read by Vitest configs, outside any Effect runtime.
+// oxlint-disable effecttsgo/node-builtin-import -- read by Vitest configs, outside any Effect runtime.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 

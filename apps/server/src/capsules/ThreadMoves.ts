@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- capsules are host directories and tar files.
+// oxlint-disable effecttsgo/node-builtin-import -- capsules are host directories and tar files.
 /**
  * Moving a world thread to another host between turns, and shelving one on this host
  * (patches/capsules.md, schnau/t3code#301). The source drives a move over its peer link to the

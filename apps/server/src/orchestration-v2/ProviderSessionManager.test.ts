@@ -1221,17 +1221,17 @@ it.effect(
           events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
         });
         // An MCP sign-in reopens the session without a turn; the world registers first.
+        const worldHooks = yield* WorldThreadHooks;
         const opening = yield* manager
           .open({ threadId, providerSessionId, modelSelection, runtimePolicy })
           .pipe(
-            Effect.provide(
-              Layer.mock(WorldThreadHooks)({
-                ensure: () =>
-                  Deferred.succeed(registered, undefined).pipe(
-                    Effect.andThen(Deferred.await(proceed)),
-                  ),
-              }),
-            ),
+            Effect.provideService(WorldThreadHooks, {
+              ...worldHooks,
+              ensure: () =>
+                Deferred.succeed(registered, undefined).pipe(
+                  Effect.andThen(Deferred.await(proceed)),
+                ),
+            }),
             Effect.forkChild,
           );
         yield* Deferred.await(registered);

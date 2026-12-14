@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off - standalone repository CLI.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- standalone repository CLI.
 
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";

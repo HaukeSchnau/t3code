@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - tests the standalone repository CLI.
 import { assert, describe, it } from "@effect/vitest";
 
 import { parseExpectedHashes, updatePnpmDepsHashes } from "./refresh-pnpm-deps-hashes.ts";

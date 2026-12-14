@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- workspace kinds are recognised from on-disk markers.
+// oxlint-disable effecttsgo/node-builtin-import -- workspace kinds are recognised from on-disk markers.
 /**
  * The fork's workspaces next to upstream's Git worktrees (patches/workspaces.md). jj repositories
  * get a jj workspace; Git projects and plain directories keep upstream's worktrees and task

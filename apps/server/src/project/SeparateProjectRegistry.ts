@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- shared on-disk launcher protocol uses canonical paths and SHA-256 identities.
+// oxlint-disable effecttsgo/node-builtin-import -- shared on-disk launcher protocol uses canonical paths and SHA-256 identities.
 import * as Schema from "effect/Schema";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";

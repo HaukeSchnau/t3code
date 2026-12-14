@@ -569,6 +569,7 @@ export const make = Effect.gen(function* () {
             error,
           }),
         ),
+        // oxlint-disable-next-line t3code/no-unbounded-retry -- an open watch must follow its thread; closing the watch interrupts the retry
         Effect.retry(Schedule.spaced("5 seconds")),
         Effect.orDie,
       ),
@@ -869,6 +870,7 @@ export const make = Effect.gen(function* () {
       Effect.tapError((error) =>
         Effect.logWarning("Watch lifecycle subscription failed", { error }),
       ),
+      // oxlint-disable-next-line t3code/no-unbounded-retry -- without it archived threads keep open watches; forked in the service scope, so shutdown ends it
       Effect.retry(Schedule.spaced("5 seconds")),
       Effect.ignore,
       Effect.forkIn(scope),

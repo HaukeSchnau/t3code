@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- the reservation needs an exclusive create, which Effect's FileSystem does not expose.
+// oxlint-disable effecttsgo/node-builtin-import -- the reservation needs an exclusive create, which Effect's FileSystem does not expose.
 /**
  * Names for managed workspace directories. A name is derived once from the
  * creation-time seed and never follows later title changes, because terminals,
