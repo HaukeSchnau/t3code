@@ -23157,6 +23157,7 @@
   "6b24800eb19dce6d": "Registros rotados",
   "d2ec244eb75fd586": "Artefactos del navegador",
   "48e859087f485c1d": ["Se eliminaría: ", ["reason"]],
+  "086be435a72493b3": ["No se pudo comprobar: ", ["reason"]],
   "0b2846737a68e589": ["Se conservaría: ", ["reason"]],
   "13e7faef464f6529": [
     [
@@ -23215,7 +23216,15 @@
   "a375dcd0b23c850d": "Vista previa",
   "78b926809086135f": "Eliminando…",
   "13d078f8b571281a": "Eliminar ahora",
-  "96ae4a5c0a96e79d": [["removed"], " se eliminarían, ", ["kept"], " se conservarían"],
+  "90230dfbbfd4d4b1": [
+    "Para eliminar: ",
+    ["removed"],
+    ", para conservar: ",
+    ["kept"],
+    ", con errores: ",
+    ["failed"]
+  ],
+  "96ae4a5c0a96e79d": ["Para eliminar: ", ["removed"], ", para conservar: ", ["kept"]],
   "658e08b27c9e0eeb": "Última ejecución",
   "4b2f52e1b5de48cb": "Actualiza los entornos seleccionados para usar la limpieza de almacenamiento, o elige una máquina que la admita.",
   "322ac4ef68a717f0": "Varía entre las máquinas seleccionadas",

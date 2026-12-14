@@ -3912,12 +3912,11 @@ describe("managed workspaces", () => {
             expect.objectContaining({
               title: "Workspace kept",
               message: expect.stringMatching(
-                new RegExp(
-                  `^Kept workspace settled-task\\. Change [a-z]+ is not on a remote bookmark or tag\\. It is at ${workspace}\\.$`,
-                ),
+                /^Kept workspace settled-task\. Change [a-z]+ is not on a remote bookmark or tag\. /,
               ),
             }),
           ]);
+          expect(fixture.notices()[0]?.message.endsWith(`It is at ${workspace}.`)).toBe(true);
         }),
       ),
     );
@@ -3994,6 +3993,38 @@ describe("managed workspaces", () => {
             "Workspace removed",
           ]);
           expect(new Set(notices.map((notice) => notice.id)).size).toBe(1);
+        }),
+      ),
+    );
+
+    it.effect("writes no notice while a thread waits out a grace its own notice restarted", () =>
+      runCleanupTest(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(NOW_MS);
+          const fixture = yield* cleanupFixture({ ...DEFAULT_SERVER_SETTINGS.storageCleanup });
+          const { workspace, pushFeature } = yield* jjFixture(fixture);
+          yield* pushFeature;
+          fixture.setThreads([settledShell(workspace)]);
+          fixture.setOpenSessionCwd(workspace);
+          const publish = yield* eventQueue(fixture);
+          yield* publish(settled);
+          yield* afterGrace(fixture);
+          // The projection moves the thread's updatedAt to the notice it just got.
+          fixture.setThreads([{ ...settledShell(workspace), updatedAt: at(70_000) }]);
+          yield* TestClock.adjust("10 seconds");
+          // Another session's stop checks every queued settlement.
+          yield* publish({
+            id: EventId.make("event:session:other"),
+            type: "provider-session.updated",
+            threadId: ThreadId.make("thread-2"),
+            occurredAt: at(80_000),
+            payload: { status: "stopped", cwd: "/elsewhere" },
+          } as unknown as OrchestrationV2DomainEvent);
+          yield* fixture.service.drain;
+          yield* afterGrace(fixture);
+          expect(fixture.notices().map((notice) => notice.message)).toEqual([
+            `Kept workspace settled-task for now. Provider session is still open. It is at ${workspace}.`,
+          ]);
         }),
       ),
     );

@@ -378,7 +378,9 @@ function CleanupResults({
                     ? entry.reason
                     : entry.outcome === "removed"
                       ? gt`Would remove: ${{ reason: entry.reason }}`
-                      : gt`Would keep: ${{ reason: entry.reason }}`}
+                      : entry.outcome === "failed"
+                        ? gt`Could not check: ${{ reason: entry.reason }}`
+                        : gt`Would keep: ${{ reason: entry.reason }}`}
                 </span>
                 <span className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 border-l border-border/60 pl-3">
                   <span>
@@ -656,7 +658,10 @@ function CleanupSection() {
               label:
                 summaries.find(({ environment }) => environment.environmentId === environmentId)
                   ?.label ?? environmentId,
-              counts: gt`${{ removed: report.counts.removed }} would be removed, ${{ kept: report.counts.kept }} kept`,
+              counts:
+                report.counts.failed > 0
+                  ? gt`${{ removed: report.counts.removed }} would be removed, ${{ kept: report.counts.kept }} kept, ${{ failed: report.counts.failed }} failed`
+                  : gt`${{ removed: report.counts.removed }} would be removed, ${{ kept: report.counts.kept }} kept`,
             })),
             connectedEnvironments.length,
             messages,

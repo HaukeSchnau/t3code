@@ -166,15 +166,12 @@ export const layer = HttpApiBuilder.group(EnvironmentHttpApi, "server", (handler
       "storageCleanup",
       Effect.fn("environment.server.storageCleanup")(function* (args) {
         yield* annotateEnvironmentRequest(args.endpoint.name);
-        const dryRun = args.payload.dryRun === true;
-        // The same scope as the clients' Delete now; a preview only reads.
-        yield* requireEnvironmentScope(
-          dryRun ? AuthOrchestrationReadScope : AuthSettingsWriteScope,
-        );
+        // The clients' scope: a preview also snapshots jj workspaces and fetches default branches.
+        yield* requireEnvironmentScope(AuthSettingsWriteScope);
         const storageCleanup = yield* StorageCleanup.StorageCleanup;
-        return yield* (dryRun ? storageCleanup.preview : storageCleanup.runNow).pipe(
-          Effect.catchTags({ ServerSettingsError: rejected }),
-        );
+        return yield* (
+          args.payload.dryRun === true ? storageCleanup.preview : storageCleanup.runNow
+        ).pipe(Effect.catchTags({ ServerSettingsError: rejected }));
       }),
     ),
 );
