@@ -297,7 +297,9 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Delete now"),
     to: "/settings/maintenance",
     scope: "environment-defaults",
-    searchTerms: [msg("storage cleanup run now results report removed kept failed")],
+    searchTerms: [
+      msg("storage cleanup run now preview dry run results report removed kept failed"),
+    ],
   },
   {
     id: "storage-worktrees",
@@ -307,7 +309,7 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [
       msg("Delete worktrees with deleted threads"),
       msg(
-        "disk storage automatic delete deleted archived threads old inactive merged settled unchanged worktrees retention days project inherit off custom local changes kept branches thread history commits default branch",
+        "disk storage automatic delete deleted archived threads old inactive merged settled settles pushed unchanged worktrees workspaces retention days project inherit off custom local changes kept branches thread history commits default branch",
       ),
     ],
   },
