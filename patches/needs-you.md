@@ -104,7 +104,8 @@ prose asks waited over two hours or never got a reply.
 - Clients decide what a thread needs with one rule, `threadNeedsYou`: the thread's own approval,
   question or secret/link request first, then a subagent's request, a guest's message, and the
   oldest ask. Run state does not matter, so a working thread whose page asks still needs the user.
-  Failed runs are not needs.
+  A failed run is a need only through the `turn_end` ask with `failedRun` that the server raises
+  when nothing resumes it (patches/run-endings.md).
 - A `turn_end` ask is written for someone who has not read the thread: its text is the decision
   in one line, and it carries the choices the agent offered (`options`, two to five short replies
   in the user's words) and one line of why (`why`). Both are optional, so asks from before them,
@@ -400,8 +401,9 @@ prose asks waited over two hours or never got a reply.
   superseded, for good, so No reply needed never brings it back, on the phone or on a browser
   catching up. It also does not alert once the user wrote in the thread or settled it, or while
   the thread waits on something else. A failure stays its own alert, except where a lost
-  question's ask takes the place of the failure it was raised for (`lostQuestion.failedAt`), as a
-  turn-end ask takes a completion's: one alert per problem. That ask alerts where the failure
+  question's ask or a failed run's ask takes the place of the failure it was raised for
+  (`lostQuestion.failedAt`, `failedRun.failedAt`), as a turn-end ask takes a completion's: one
+  alert per problem. A failure T3 resumes does not alert (patches/run-endings.md). That ask alerts where the failure
   would have: it goes to devices with failure alerts on as well as those with question alerts on,
   and since it is raised after the failure, it wakes any snooze the failure woke. While background work or a
   `t3_watch` watch holds a completion, it waits, also through an outage longer than ten minutes;

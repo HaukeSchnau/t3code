@@ -257,13 +257,17 @@ export interface SubjectState {
 export const failedRunSubjectId = (runId: string, endedAtMs: number) => `run:${runId}@${endedAtMs}`;
 
 /**
- * The failure alert a lost question's ask takes the place of, as a turn-end ask takes its run's
- * Done. Only the exit it was raised for: a run that failed again has another subject.
+ * The failure alert a lost question's or a failed run's ask takes the place of, as a turn-end ask
+ * takes its run's Done. Only the exit it was raised for: a run that failed again has another subject.
  */
-export const askReplacedFailure = (ask: Pick<ThreadAsk, "source" | "lostQuestion">) =>
-  ask.lostQuestion?.failedAt === undefined || ask.source.type !== "turn_end"
+export const askReplacedFailure = (
+  ask: Pick<ThreadAsk, "source" | "lostQuestion" | "failedRun">,
+) => {
+  const failedAt = ask.failedRun?.failedAt ?? ask.lostQuestion?.failedAt;
+  return failedAt === undefined || ask.source.type !== "turn_end"
     ? undefined
-    : failedRunSubjectId(ask.source.runId, Date.parse(ask.lostQuestion.failedAt));
+    : failedRunSubjectId(ask.source.runId, Date.parse(failedAt));
+};
 
 /**
  * An ask that took a failure's place also goes where failure alerts are on. A snooze needs nothing

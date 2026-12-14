@@ -76,10 +76,9 @@ type ThreadNeedsYouInput = Pick<
 };
 
 /**
- * What the thread needs from the user, or null: the one rule every list, count, notification and
- * triage view uses. The thread's own request comes first because it blocks the agent, then a
- * subagent's, a guest's, and the oldest ask. Run state does not matter: a working thread whose
- * page asks still needs the user. A failed run is not a need; it keeps its Failed status.
+ * What the thread needs from the user, or null, for every list, count, notification and triage
+ * view: its own request, then a subagent's, a guest's, and the oldest ask, whatever its run state.
+ * A failed run needs the user only through the ask raised when nothing resumes it (`failedRun`).
  */
 export function threadNeedsYou(thread: ThreadNeedsYouInput): ThreadNeed | null {
   const request = thread.source?.pendingRuntimeRequest ?? null;

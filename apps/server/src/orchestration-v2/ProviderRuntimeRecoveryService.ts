@@ -29,11 +29,8 @@ import { residueLabel } from "../capsules/moveNote.ts";
 import type { CapsuleResidue } from "../world/ThreadWorldLauncher.ts";
 import { WorldThreadHooks } from "../world/WorldThreadHooks.ts";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
-import {
-  restartContinuationBlocked,
-  restartContinuationRun,
-  restartStopRequested,
-} from "./RestartContinuation.ts";
+import { restartContinuationBlocked, restartContinuationRun } from "./RestartContinuation.ts";
+import { runStopRequested } from "./runEnding.ts";
 import { isBufferedProviderNotification } from "./NotificationMailbox.ts";
 import { queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
 import {
@@ -477,7 +474,7 @@ export const make = Effect.gen(function* () {
       for (const run of unattendedRuns) {
         if (
           restartContinuationBlocked(projection, run, now, false) ||
-          (yield* restartStopRequested(projections.getThreadRecords, projection.thread, run).pipe(
+          (yield* runStopRequested(projections.getThreadRecords, projection.thread, run).pipe(
             Effect.mapError(
               (cause) =>
                 new ProviderRuntimeRecoveryError({

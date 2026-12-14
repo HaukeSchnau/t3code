@@ -135,6 +135,21 @@ it("counts a prompted mid-turn or chained continuation as delivering the note", 
   );
 });
 
+it("prompts a failed run's resume with its note, and lets a start retry resume natively", () => {
+  const failed = run(1, claudeThread, { status: "failed" });
+  const resume = run(2, claudeThread, { restartContinuationOfRunId: failed.id });
+  assert.isTrue(isRestartNoteContinuation(resume, [failed, resume], [turnFor(failed)], []));
+  const cut = run(1, claudeThread, { status: "cancelled" });
+  const unstartedResume = run(2, claudeThread, {
+    status: "failed",
+    restartContinuationOfRunId: cut.id,
+  });
+  const retry = run(3, claudeThread, { restartContinuationOfRunId: unstartedResume.id });
+  assert.isFalse(
+    isRestartNoteContinuation(retry, [cut, unstartedResume, retry], [turnFor(cut)], []),
+  );
+});
+
 // regression: #34401 Stop interrupted a parent's delegated tasks without telling its agent
 it("tells the next completed turn about delegated tasks its Stop interrupted, once", () => {
   const at = (minute: number) => DateTime.makeUnsafe(`2026-10-03T10:0${minute}:00.000Z`);

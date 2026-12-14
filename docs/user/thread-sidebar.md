@@ -72,6 +72,14 @@ agent dropped, and one you stopped the agent on do not come back. When T3 itself
 question waits, the question card stays open, and you answer it there. A question whose run died just
 as T3 stopped still shows up in **Needs you** once T3 is back.
 
+A run that dies is not left waiting either. When the agent's process crashes or runs out of
+memory, its connection drops, or a turn fails before the agent got it, T3 resumes the run once by
+itself and tells the agent what happened, so it checks what finished before going on. A run that
+fails for another reason, or fails again after that resume, shows in **Needs you** with the failure
+in one line and **Continue where you left off**. A run you stopped, and one that hit a usage limit,
+are not resumed this way. A failure T3 resumes does not notify you. Turning off **Continue threads
+after restarts** also turns this resume off, so those failures land in **Needs you** instead.
+
 Opening a thread does not take it out of **Needs you**. Acting does: reply in the thread, answer
 its question, or choose **No reply needed** when the agent can carry on without you. On web and
 desktop, **No reply needed** is on the row when you hover it, in the thread's menu, and on the line
@@ -87,7 +95,7 @@ threads need you. The number stays until you act on them; looking at a thread or
 clear it.
 
 Notifications follow the same idea. You hear about a thread when it starts needing you, including
-a guest's message, and when a run fails. A finished turn notifies you only when you started it with a message of your own, and
+a guest's message, and when a run fails and T3 does not resume it. A finished turn notifies you only when you started it with a message of your own, and
 right away. If it turns out to end on a question, the question takes the finished notification's
 place without a second sound. Turns that a wake, a watcher, another agent or a scheduled task
 started end quietly, unless they end on a question. They leave the thread where it was in the list.

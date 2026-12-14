@@ -1,6 +1,7 @@
 import {
   isDeliveredProviderTurn,
   type NodeId,
+  type OrchestrationV2ProviderFailure,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2PendingBackgroundTask,
   type OrchestrationV2ProviderThread,
@@ -21,7 +22,7 @@ type Attempt = Pick<OrchestrationV2RunAttempt, "id" | "runId">;
 
 const MAX_LABEL_LENGTH = 160;
 
-function compactLabel(value: unknown, maxLength = MAX_LABEL_LENGTH): string | undefined {
+export function compactLabel(value: unknown, maxLength = MAX_LABEL_LENGTH): string | undefined {
   if (typeof value !== "string") return undefined;
   const text = value.replaceAll(/\s+/g, " ").trim();
   if (text.length === 0) return undefined;
@@ -139,6 +140,30 @@ export function cancelledRosterTaskWork(task: OrchestrationV2PendingBackgroundTa
     id: task.taskId,
     ...(task.awaited === true ? { awaited: true as const } : {}),
   };
+}
+
+export const CONTINUE_PROMPT =
+  "Continue where you left off. Your last turn was cut short, so a command or other action it started may have finished or may still be running. Before you repeat one that changes state, confirm it did not take effect and is not still running; if you cannot tell, say so instead of repeating it.";
+
+const MAX_REPORTED_FAILURE_LENGTH = 300;
+
+/**
+ * The turn T3 starts to resume a failed run once (`runEnding`): what took it down, the
+ * background work it lost, then `CONTINUE_PROMPT`. Model-facing: evals/mcp-tool-use RESUME cases.
+ */
+export function failedRunContinuationText(
+  failure: Pick<OrchestrationV2ProviderFailure, "message"> | null,
+  lostWork: ReadonlyArray<Work>,
+): string {
+  const reported =
+    failure === null ? undefined : compactLabel(failure.message, MAX_REPORTED_FAILURE_LENGTH);
+  return [
+    `Note: your last turn failed before it finished${reported === undefined ? "" : ` (T3 Code reported: ${reported})`}, and T3 Code resumed it once on its own. Check what that turn actually finished before you build on it.`,
+    ...(lostWork.length === 0
+      ? []
+      : [restartCancelledBackgroundWorkNote(lostWork, "provider_exit")]),
+    CONTINUE_PROMPT,
+  ].join("\n\n");
 }
 
 const MAX_NOTE_ENTRIES = 10;
@@ -550,16 +575,23 @@ function continuationNote(
   };
 }
 
+/**
+ * The continuation carries its own text rather than resuming the cut turn natively: a restart's
+ * note, or a failed run's resume (`failedRunContinuationText`). A start retry resumes natively.
+ */
 export function isRestartNoteContinuation(
   run: Pick<OrchestrationV2Run, "restartContinuationOfRunId">,
   runs: ReadonlyArray<OrchestrationV2Run>,
-  providerTurns: ReadonlyArray<Pick<ProviderTurnState, "runAttemptId" | "status">>,
+  providerTurns: ReadonlyArray<
+    Pick<ProviderTurnState, "runAttemptId" | "status" | "promptDropped">
+  >,
   attempts: ReadonlyArray<Attempt>,
 ): boolean {
-  return (
-    run.restartContinuationOfRunId !== undefined &&
-    isNoteContinuation(run, continuationLookup(runs, providerTurns, attempts))
-  );
+  if (run.restartContinuationOfRunId === undefined) return false;
+  const source = runs.find((candidate) => candidate.id === run.restartContinuationOfRunId);
+  if (source?.status === "failed" && !continuationFailedBeforePrompt(source, providerTurns))
+    return true;
+  return isNoteContinuation(run, continuationLookup(runs, providerTurns, attempts));
 }
 
 function isNoteContinuation(
