@@ -34,6 +34,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import { readRunEnd } from "../orchestration-v2/threadReturn.ts";
+import { readRunEnding } from "../orchestration-v2/runEnding.ts";
 import { userWrotePastLinkCardsAt } from "../orchestration-v2/userTurn.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -511,7 +512,7 @@ export const make = Effect.gen(function* () {
         at: yield* timeSince(ask.raisedAt, arrivedAt),
         text: ask.text,
         replaces:
-          ask.lostQuestion !== undefined
+          ask.lostQuestion !== undefined || ask.failedRun !== undefined
             ? failure
             : ask.source.type === "turn_end"
               ? `run:${ask.source.runId}`
@@ -559,9 +560,16 @@ export const make = Effect.gen(function* () {
           if (at < firstStart || handledEnds.has(runEnd)) break;
           const shell = yield* shellOf(threadId);
           if (shell === null || !isTopLevel(shell)) break;
-          const ended = yield* readRunEnd(threads.getThreadRecords, threadId, run.id);
+          // A failure T3 resumes is not news; if the resume does not happen, its ask alerts.
+          const ended =
+            status === "failed"
+              ? yield* readRunEnding(threads.getThreadRecords, threadId, run.id)
+              : yield* readRunEnd(threads.getThreadRecords, threadId, run.id);
           if (ended === null) break;
-          const alerts = status === "failed" || (ended.startedByUser && !ended.stopRequested);
+          const alerts =
+            "ending" in ended
+              ? ended.ending?.type !== "resumable"
+              : ended.startedByUser && !ended.stopRequested;
           changes.push(() => {
             ends.push(runEnd);
             if (status === "completed") checks.push({ runId: run.id, threadId, endedAt: at });

@@ -108,6 +108,10 @@ const PROVIDER_FAILURE_REASONS: Record<ProviderAdapterFailureReason, string> = {
 function curatedCauseMessages(cause: unknown): {
   readonly known: string | undefined;
   readonly category: string | undefined;
+  /** The provider's process died: Claude's adapter names these codes too. */
+  readonly processExit?: "process_killed_by_signal" | "process_exited_nonzero" | "process_exited";
+  /** Only the user can fix it (sign in, choose another model), so starting again fails the same way. */
+  readonly userMustFix?: true;
 } {
   const seen = new Set<unknown>();
   let category: (typeof PROVIDER_FAILURE_CATEGORIES)[string];
@@ -136,6 +140,12 @@ function curatedCauseMessages(cause: unknown): {
             category: categoryMessage(),
           };
         case "AcpModelSelectionError":
+        case "CursorModelUnavailableError":
+          return {
+            known: stringField(cause, "message"),
+            category: categoryMessage(),
+            userMustFix: true,
+          };
         case "ClaudeBackgroundWorkBlocksQueryReplacementError":
         case "ClaudeAppendSystemPromptFileError":
         case "ClaudeAppendSystemPromptMissingValueError":
@@ -144,7 +154,6 @@ function curatedCauseMessages(cause: unknown): {
         case "ClaudeCodeRootRefusalError":
         case "ClaudeCodeStartupExitError":
         case "ClaudeConversationNotFoundError":
-        case "CursorModelUnavailableError":
         case "CodexGoalObjectiveTooLongError":
         case "CodexAppServerUnresponsiveError":
         case "CodexAppServerRetiredError":
@@ -198,6 +207,11 @@ function curatedCauseMessages(cause: unknown): {
           return {
             known: `${stage}. ${guidance}`,
             category: categoryMessage(),
+            processExit: processExitStatus(cause).startsWith(" after signal")
+              ? "process_killed_by_signal"
+              : processExitStatus(cause) === "" || processExitStatus(cause) === " with code 0"
+                ? "process_exited"
+                : "process_exited_nonzero",
           };
         }
         // ACP reserves -32000 for auth_required; the agent's own text is not shown.
@@ -207,6 +221,7 @@ function curatedCauseMessages(cause: unknown): {
             known:
               "The provider needs you to sign in. Sign in from its provider settings or with its own CLI or app, then retry the turn.",
             category: categoryMessage(),
+            userMustFix: true,
           };
         case "ContextHandoffDeliveryUncertainError":
           return {
@@ -343,16 +358,21 @@ export function makeProviderFailure(input: {
     ? REQUEST_TOO_LARGE_MESSAGE
     : (input.message ?? curated.known ?? curated.category ?? DEFAULT_PROVIDER_FAILURE_MESSAGE);
   const message = boundedText(rawMessage, MAX_PROVIDER_FAILURE_MESSAGE_LENGTH);
-  const rawCode = input.code ?? stringField(input.cause, "code") ?? null;
+  const rawCode = input.code ?? curated.processExit ?? stringField(input.cause, "code") ?? null;
   const code =
     rawCode === null ? null : boundedText(rawCode, MAX_PROVIDER_FAILURE_CODE_LENGTH) || null;
   const verificationUrl = Option.getOrUndefined(decodeVerificationUrl(input.verificationUrl));
 
   return {
-    class: input.class ?? "unknown",
+    // A process that died is a transport failure whatever stage reported it (`runEnding`).
+    class:
+      curated.processExit !== undefined &&
+      (input.class === undefined || input.class === "provider_error" || input.class === "unknown")
+        ? "transport_error"
+        : (input.class ?? "unknown"),
     message: message || DEFAULT_PROVIDER_FAILURE_MESSAGE,
     code,
-    retryable: requestTooLarge ? false : (input.retryable ?? null),
+    retryable: requestTooLarge || curated.userMustFix === true ? false : (input.retryable ?? null),
     ...(input.class === "usage_limit" &&
     input.resetAt != null &&
     Number.isFinite(Date.parse(input.resetAt))

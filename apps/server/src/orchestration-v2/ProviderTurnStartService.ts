@@ -903,6 +903,8 @@ export const layer: Layer.Layer<
           readonly error: Error;
           readonly message?: string;
           readonly code?: string;
+          /** Whether another start may get through (`runEnding`); unknown when absent. */
+          readonly retryable?: boolean;
         }) {
           yield* settleRunBeforeStart({
             run,
@@ -922,6 +924,7 @@ export const layer: Layer.Layer<
                 message: failed.message ?? startFailureMessage(failed.error),
                 class: "provider_error",
                 code: failed.code,
+                ...(failed.retryable === undefined ? {} : { retryable: failed.retryable }),
               }),
             },
           });
@@ -1304,7 +1307,7 @@ export const layer: Layer.Layer<
           error: failure,
           ...(workspaceMissing
             ? { code: WORKSPACE_MISSING_ERROR_CODE, message: failure.message }
-            : {}),
+            : { retryable: !requiresSignIn }),
         });
         return;
       }
@@ -1456,6 +1459,7 @@ export const layer: Layer.Layer<
           signal: "provider-thread-load-failure",
           title: "Provider turn failed to start",
           error: loaded.failure,
+          retryable: true,
         });
         return undefined;
       });

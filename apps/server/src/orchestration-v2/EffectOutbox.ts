@@ -45,8 +45,11 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     type: Schema.Literal("provider-runtime.continue"),
     sourceRunId: RunId,
     processLossCount: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
-    /** Set when the provider process exited under a live server; absent means a server restart. */
-    cause: Schema.optional(Schema.Literal("provider_exit")),
+    /**
+     * `provider_exit`: the provider process exited under a live server. `run_failed`: the run
+     * failed (`runEnding`), so T3 resumes it once or puts it in Needs you. Absent: a server restart.
+     */
+    cause: Schema.optional(Schema.Literals(["provider_exit", "run_failed"])),
   }),
   Schema.Struct({
     type: Schema.Literal("provider-session.detach"),

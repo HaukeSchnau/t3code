@@ -34,6 +34,7 @@ import {
   threadAfterCancelledReply,
   threadAfterUserReply,
   withAskReplyStatus,
+  withdrawFailedRunAsks,
   withPageAskBinding,
   type ThreadAskCommand,
 } from "./ThreadAskDecider.ts";
@@ -318,6 +319,79 @@ describe("decideThreadAskCommand", () => {
       ["lost", "answered"],
     ]);
     expect(answered.asks).toHaveLength(21);
+  });
+});
+
+describe("failed-run asks", () => {
+  const failedRun = { failedAt: DateTime.formatIso(at(20)) };
+  const raiseFailed = (id: string, runId: string): ThreadAskCommand => ({
+    type: "thread.ask.raise",
+    commandId: CommandId.make(`raise:${id}`),
+    threadId,
+    askId: ThreadAskId.make(id),
+    source: turnEnd(runId),
+    text: "Run failed: Killed: out of memory.",
+    options: ["Continue where you left off"],
+    failedRun,
+  });
+  const failedRuns = [
+    { ...run("run-1", 1, 10), status: "failed" as const },
+    { ...run("run-2", 2, 20), status: "failed" as const },
+  ];
+
+  it("raises once per failure, and not once the user wrote after it", () => {
+    const raised = decide(thread(), raiseFailed("f", "run-2"), null, failedRuns);
+    expect(statuses(raised)).toEqual(["f:open"]);
+    expect(raised.asks?.[0]?.failedRun).toEqual(failedRun);
+    expect(raised.returnedAt).toBe(raised.asks?.[0]?.raisedAt);
+    const dismissed = decide(raised, {
+      type: "thread.ask.dismiss",
+      commandId: CommandId.make("dismiss:f"),
+      threadId,
+      askId: ThreadAskId.make("f"),
+    });
+    expect(decide(dismissed, raiseFailed("f", "run-2"), null, failedRuns)).toBe(dismissed);
+    expect(decide(thread(), raiseFailed("f", "run-2"), at(21), failedRuns).asks).toBeUndefined();
+  });
+
+  it("keeps one failure waiting, and gives way to the run's lost question", () => {
+    const older = decide(thread(), raiseFailed("old", "run-1"), null, failedRuns);
+    expect(statuses(decide(older, raiseFailed("new", "run-2"), null, failedRuns))).toEqual([
+      "old:replaced",
+      "new:open",
+    ]);
+    const lost = decide(older, raiseLost("lost", "run-1"), null, failedRuns);
+    expect(statuses(lost)).toEqual(["old:replaced", "lost:open"]);
+    expect(decide(lost, raiseFailed("again", "run-1"), null, failedRuns)).toBe(lost);
+  });
+
+  it("opens again when its queued reply is cancelled, unless a newer failure waits", () => {
+    const replyId = MessageId.make("reply-1");
+    const answered = threadAfterUserReply(
+      decide(thread(), raiseFailed("old", "run-1"), null, failedRuns),
+      replyId,
+      now,
+    );
+    const cancel = (current: OrchestrationV2AppThread) =>
+      statuses(threadAfterCancelledReply(current, replyId, now, { messages: [], runs: [] }));
+    expect(cancel(answered)).toEqual(["old:open"]);
+    const newer = decide(answered, raiseFailed("new", "run-2"), null, failedRuns);
+    expect(cancel(newer)).toEqual(["old:answered", "new:open"]);
+  });
+
+  it("neither replaces a detected turn-end ask nor is replaced by one", () => {
+    const failed = decide(thread(), raiseFailed("f", "run-1"), null, failedRuns);
+    const detected = decide(failed, raise("detected", turnEnd("run-2")));
+    expect(statuses(detected)).toEqual(["f:open", "detected:open"]);
+  });
+
+  it("ends when a run that started after the failure completed", () => {
+    const failed = decide(thread(), raiseFailed("f", "run-2"), null, failedRuns);
+    const asks = failed.asks ?? [];
+    expect(withdrawFailedRunAsks(asks, { startedAt: at(19) }, now)).toBe(asks);
+    expect(
+      withdrawFailedRunAsks(asks, { startedAt: at(21) }, now).map((ask) => ask.status),
+    ).toEqual(["withdrawn"]);
   });
 });
 
