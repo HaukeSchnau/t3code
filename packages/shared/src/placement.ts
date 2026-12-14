@@ -56,6 +56,66 @@ function memoryPressureNote(resources: HostResourcesSnapshot): string | null {
 }
 
 /**
+ * What agents have left (the least of `MemAvailable`, the agents slice's headroom and the budget
+ * above it), what one thread is admitted by, and how many fit after launches in flight.
+ */
+function agentMemoryRoom(load: AgentLoad) {
+  const { agents } = load.resources;
+  let memoryRoom = load.resources.availableMemoryBytes;
+  let agentMemory = AGENT_MEMORY_BYTES;
+  if (agents) {
+    if (agents.memoryMaxBytes !== undefined) {
+      memoryRoom = Math.min(memoryRoom, agents.memoryMaxBytes - agents.memoryCurrentBytes);
+    }
+    if (agents.budget !== undefined) {
+      memoryRoom = Math.min(memoryRoom, agents.budget.limitBytes - agents.budget.usedBytes);
+    }
+    if (agents.running > 0) {
+      agentMemory = Math.max(agentMemory, agents.memoryCurrentBytes / agents.running);
+    }
+    // An agent's average now hides its peaks; a thread's slice remembers them.
+    agentMemory = Math.max(agentMemory, agents.threadPeakBytes ?? 0);
+  }
+  // A project whose threads need less than the host's heaviest is sized by its own: on 6 Dec tower
+  // showed 3.9 GiB free and no slot. One that needs more still gets in where the host's own
+  // measure admits it, and ranks by its own size below.
+  const threadMemory =
+    load.threadMemoryBytes === undefined
+      ? agentMemory
+      : Math.max(AGENT_MEMORY_BYTES, load.threadMemoryBytes);
+  const admitMemory = Math.min(agentMemory, threadMemory);
+  // Launches on their way are sized by the host's own measure; their projects aren't known here.
+  const roomLeft = memoryRoom - (load.launchesInFlight ?? 0) * agentMemory;
+  return {
+    memoryRoom,
+    threadMemory,
+    admitMemory,
+    roomLeft,
+    memorySlots: Math.floor(roomLeft / admitMemory),
+  };
+}
+
+const gibibytes = (bytes: number) => (Math.max(0, bytes) / GiB).toFixed(1);
+
+function memoryFullNote(memory: ReturnType<typeof agentMemoryRoom>): string {
+  return `has ${gibibytes(memory.memoryRoom)} GiB free for agents, ${gibibytes(memory.admitMemory)} per thread`;
+}
+
+/**
+ * Why one more agent does not fit in this host's memory, or null when it does: `freeAgentSlots`'s
+ * memory bounds, without its CPU, agent-limit and release bounds. Every agent start waits for it
+ * (patches/fleet-placement.md); a start that waits for a CPU or a release would protect nothing,
+ * since neither kills work.
+ */
+export function agentMemoryNote(load: AgentLoad): string | null {
+  const memory = agentMemoryRoom(load);
+  const pressured = memoryPressureNote(load.resources);
+  if (pressured !== null)
+    return `${pressured}, ${gibibytes(memory.memoryRoom)} GiB free for agents`;
+  return memory.memorySlots < 1 ? memoryFullNote(memory) : null;
+}
+
+/**
  * How many more agents fit, by memory, idle cores and the host's own limit, with why none does.
  * Launches in flight have not used memory or CPU yet, so they count against every bound. A host
  * with a free slot is admissible; `preference` also scales its slots down as memory pressure rises,
@@ -98,36 +158,9 @@ export function freeAgentSlots(load: AgentLoad): {
   if (load.agentLimit != null && running + inFlight >= load.agentLimit) {
     return none(`at its limit of ${load.agentLimit} agents`);
   }
-  let memoryRoom = resources.availableMemoryBytes;
-  let agentMemory = AGENT_MEMORY_BYTES;
-  if (agents) {
-    if (agents.memoryMaxBytes !== undefined) {
-      memoryRoom = Math.min(memoryRoom, agents.memoryMaxBytes - agents.memoryCurrentBytes);
-    }
-    if (agents.budget !== undefined) {
-      memoryRoom = Math.min(memoryRoom, agents.budget.limitBytes - agents.budget.usedBytes);
-    }
-    if (agents.running > 0) {
-      agentMemory = Math.max(agentMemory, agents.memoryCurrentBytes / agents.running);
-    }
-    // An agent's average now hides its peaks; a thread's slice remembers them.
-    agentMemory = Math.max(agentMemory, agents.threadPeakBytes ?? 0);
-  }
-  // A project whose threads need less than the host's heaviest is sized by its own: on 6 Dec tower
-  // showed 3.9 GiB free and no slot. One that needs more still gets in where the host's own
-  // measure admits it, and ranks by its own size below.
-  const threadMemory =
-    load.threadMemoryBytes === undefined
-      ? agentMemory
-      : Math.max(AGENT_MEMORY_BYTES, load.threadMemoryBytes);
-  const admitMemory = Math.min(agentMemory, threadMemory);
-  // Launches on their way are sized by the host's own measure; their projects aren't known here.
-  const roomLeft = memoryRoom - inFlight * agentMemory;
-  const memorySlots = Math.floor(roomLeft / admitMemory);
-  if (memorySlots < 1) {
-    const free = (Math.max(0, memoryRoom) / GiB).toFixed(1);
-    return none(`has ${free} GiB free for agents, ${(admitMemory / GiB).toFixed(1)} per thread`);
-  }
+  const memory = agentMemoryRoom(load);
+  const { threadMemory, roomLeft, memorySlots } = memory;
+  if (memorySlots < 1) return none(memoryFullNote(memory));
   const cpuSlots = resources.cpuCount * (1 - cpuBusy) - inFlight;
   if (cpuSlots < 1) return none("has no idle cores");
   const limitSlots =

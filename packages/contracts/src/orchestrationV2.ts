@@ -110,7 +110,7 @@ import {
 } from "./providerRuntime.ts";
 import { ThreadTokenUsageSnapshot } from "./providerRuntime.ts";
 import { ManagedWorkspaceLaunchStrategy } from "./workspace.ts";
-import { ThreadPlacement } from "./placement.ts";
+import { ThreadPlacement, ThreadRoomWait } from "./placement.ts";
 import { ThreadMove } from "./capsules.ts";
 import { ThreadWorldRepo } from "./world.ts";
 
@@ -615,6 +615,8 @@ export const OrchestrationV2AppThread = Schema.Struct({
   delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
   // Fork (patches/fleet-placement.md): where placement put the thread and why.
   placement: Schema.optional(ThreadPlacement),
+  // Fork (patches/fleet-placement.md): a run waiting for memory here before its agent starts.
+  roomWait: Schema.optional(Schema.NullOr(ThreadRoomWait)),
   // Fork (patches/worlds.md): the repos the thread checked out in its world.
   worldRepos: Schema.optional(Schema.Array(ThreadWorldRepo)),
   // Fork (patches/capsules.md): a move to another host or a shelve, while one is under way or after.
@@ -2673,6 +2675,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
   // Fork (patches/fleet-placement.md): where placement put the thread and why.
   placement: Schema.optional(ThreadPlacement),
+  // Fork (patches/fleet-placement.md): a run waiting for memory here before its agent starts.
+  roomWait: Schema.optional(Schema.NullOr(ThreadRoomWait)),
   // Fork (patches/worlds.md): the repos the thread checked out in its world.
   worldRepos: Schema.optional(Schema.Array(ThreadWorldRepo)),
   // Fork (patches/capsules.md): a move to another host or a shelve.
@@ -2847,6 +2851,7 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   titleRegeneration: OrchestrationV2ThreadShell.fields.titleRegeneration,
   lastTitleRegeneration: OrchestrationV2ThreadShell.fields.lastTitleRegeneration,
   placement: OrchestrationV2ThreadShell.fields.placement,
+  roomWait: OrchestrationV2ThreadShell.fields.roomWait,
   worldRepos: OrchestrationV2ThreadShell.fields.worldRepos,
   move: OrchestrationV2ThreadShell.fields.move,
   latestRunStartedByUser: OrchestrationV2ThreadShell.fields.latestRunStartedByUser,
@@ -3964,6 +3969,8 @@ export const OrchestrationV2Command = Schema.Union([
     placementWaitEnded: Schema.optional(Schema.Literal(true)),
     /** Only the server sets this: a retried launch that found no room records its wait. */
     placement: Schema.optional(ThreadPlacement),
+    /** Only the server sets this: a run's agent waits for memory here (null: none waits). */
+    roomWait: Schema.optional(Schema.NullOr(ThreadRoomWait)),
     /** Only the server sets this, from the thread world's state (patches/worlds.md). */
     worldRepos: Schema.optional(Schema.Array(ThreadWorldRepo)),
   }),

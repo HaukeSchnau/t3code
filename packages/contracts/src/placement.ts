@@ -7,6 +7,7 @@ import {
   NonNegativeInt,
   PositiveInt,
   ProjectId,
+  RunId,
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
@@ -113,6 +114,17 @@ export const ThreadPlacement = Schema.Struct({
   threadMemoryBytes: Schema.optional(NonNegativeInt),
 });
 export type ThreadPlacement = typeof ThreadPlacement.Type;
+
+/** A run whose agent waits for memory on this thread's machine before it starts. */
+export const ThreadRoomWait = Schema.Struct({
+  runId: RunId,
+  since: IsoDateTime,
+  /** The machine's label. */
+  label: TrimmedNonEmptyString,
+  /** Why it has no room, with how much memory agents have left. */
+  reason: Schema.String,
+});
+export type ThreadRoomWait = typeof ThreadRoomWait.Type;
 
 export const PlacementPreviewInput = Schema.Struct({
   projectId: ProjectId,

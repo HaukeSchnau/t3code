@@ -1757,18 +1757,6 @@ const make = Effect.gen(function* () {
         ? here
         : { ...here, placement: delegationPlacement(choice.placement) };
     }
-    // A delegation never waits for room, and its parent here waits on it. Started on a full or
-    // updating peer it would keep that one busy too, so it runs beside its parent instead.
-    if (choice.placement.waitingSince !== null) {
-      yield* placement.value.abandon(choice);
-      return {
-        ...here,
-        placement: {
-          ...choice.placement.decidedBy,
-          reason: `${choice.placement.reason}; a task never waits for room, so it runs here`,
-        },
-      };
-    }
     // A host without the repository clones it first.
     const placedTarget = yield* placement.value
       .prepareTarget(

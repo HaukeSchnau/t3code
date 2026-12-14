@@ -1,11 +1,20 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { EnvironmentId, ProjectId, ThreadId, type HostResourcesSnapshot } from "@t3tools/contracts";
+import {
+  CommandId,
+  EnvironmentId,
+  ProjectId,
+  RunId,
+  ThreadId,
+  type HostResourcesSnapshot,
+  type OrchestrationV2ServerCommand,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -14,6 +23,7 @@ import { afterEach, beforeEach, vi } from "vite-plus/test";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProcessRunner from "../processRunner.ts";
@@ -65,6 +75,8 @@ const layerFor = (
   reads: Ref.Ref<number>,
   hidden: Ref.Ref<ReadonlyArray<ProjectId>>,
   projects: Ref.Ref<ReadonlyArray<unknown>>,
+  host: Ref.Ref<HostResourcesSnapshot | undefined>,
+  commands: Ref.Ref<ReadonlyArray<OrchestrationV2ServerCommand>>,
 ) =>
   LocalPlacement.layer.pipe(
     Layer.provide(
@@ -79,7 +91,9 @@ const layerFor = (
         Layer.mock(HostResources.HostResources)({
           threadSlices: Effect.succeed(setup.slices ?? []),
           read: Ref.getAndUpdate(reads, (count) => count + 1).pipe(
-            Effect.flatMap((count) => {
+            Effect.zip(Ref.get(host)),
+            Effect.flatMap(([count, set]) => {
+              if (set !== undefined) return Effect.succeed(set);
               const resources = setup.resources ?? [idle];
               const next = resources[Math.min(count, resources.length - 1)];
               return next === "fail" || next === undefined
@@ -111,8 +125,9 @@ const layerFor = (
         Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
         NodeCrypto.layer,
         Layer.mock(ThreadManagement.ThreadManagementService)({
-          getThreadShell: () =>
+          getThreadShell: (threadId) =>
             Effect.succeed({
+              activeRunId: `${threadId}-run`,
               placement: {
                 waitingSince:
                   setup.waitingSince === undefined
@@ -121,13 +136,21 @@ const layerFor = (
                 threadMemoryBytes: setup.threadMemoryBytes,
               },
             } as never),
-          dispatch: () =>
+          dispatch: (command) =>
             setup.endWaitFails === true
               ? Effect.fail("not committed" as never)
-              : Ref.update(endedWaits, (count) => count + 1).pipe(Effect.as({} as never)),
+              : Ref.update(commands, (all) => [...all, command]).pipe(
+                  Effect.andThen(
+                    "placementWaitEnded" in command
+                      ? Ref.update(endedWaits, (count) => count + 1)
+                      : Effect.void,
+                  ),
+                  Effect.as({} as never),
+                ),
         }),
       ),
     ),
+    Layer.provideMerge(EffectOutbox.layer),
     Layer.provideMerge(SqlitePersistence.layerMemory),
     Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-local-placement-" })),
     Layer.provideMerge(NodeServices.layer),
@@ -144,6 +167,10 @@ const withPlacement = <A, E>(
       readonly hidden: Ref.Ref<ReadonlyArray<ProjectId>>;
       /** What `listPage` lists. */
       readonly projects: Ref.Ref<ReadonlyArray<unknown>>;
+      /** Once set, what every read of the host's resources returns. */
+      readonly host: Ref.Ref<HostResourcesSnapshot | undefined>;
+      /** Every command placement dispatched. */
+      readonly commands: Ref.Ref<ReadonlyArray<OrchestrationV2ServerCommand>>;
     },
   ) => Effect.Effect<A, E, Layer.Success<ReturnType<typeof layerFor>>>,
 ) =>
@@ -152,14 +179,18 @@ const withPlacement = <A, E>(
     const reads = yield* Ref.make(0);
     const hidden = yield* Ref.make<ReadonlyArray<ProjectId>>([]);
     const projects = yield* Ref.make<ReadonlyArray<unknown>>([]);
+    const host = yield* Ref.make<HostResourcesSnapshot | undefined>(undefined);
+    const commands = yield* Ref.make<ReadonlyArray<OrchestrationV2ServerCommand>>([]);
     return yield* Effect.gen(function* () {
       return yield* body(yield* LocalPlacement.LocalPlacement, {
         endedWaits,
         reads,
         hidden,
         projects,
+        host,
+        commands,
       });
-    }).pipe(Effect.provide(layerFor(setup, endedWaits, reads, hidden, projects)));
+    }).pipe(Effect.provide(layerFor(setup, endedWaits, reads, hidden, projects, host, commands)));
   });
 
 const insertRun = (threadId: string, ordinal: number, status: string) =>
@@ -172,6 +203,110 @@ const insertRun = (threadId: string, ordinal: number, status: string) =>
         '2026-11-24T12:00:00.000Z', '{}')
     `;
   });
+
+/** A run waiting to start, answering a message with that provenance. */
+const queueStart = (thread: string, message: Record<string, unknown>) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const runId = RunId.make(`${thread}-run`);
+    const messageId = `${thread}-message`;
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_runs
+        (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
+      VALUES (${runId}, ${thread}, 1, 'codex', 'starting', '2026-12-14T12:00:00.000Z',
+        ${JSON.stringify({ userMessageId: messageId })})
+    `;
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_messages
+        (message_id, thread_id, run_id, role, streaming, created_at, updated_at, payload_json)
+      VALUES (${messageId}, ${thread}, ${runId}, 'user', 0, '2026-12-14T12:00:00.000Z',
+        '2026-12-14T12:00:00.000Z', ${JSON.stringify(message)})
+    `;
+    yield* (yield* EffectOutbox.EffectOutboxV2).enqueue([
+      {
+        id: `effect:${thread}`,
+        commandId: CommandId.make(`command:${thread}`),
+        threadId: ThreadId.make(thread),
+        request: { type: "provider-turn.start", runId },
+      },
+    ]);
+    return runId;
+  });
+
+const typedMessage = { createdBy: "user", creationSource: "web" };
+const wakeMessage = { createdBy: "agent", creationSource: "mcp" };
+
+const memoryFor = (agents: number): HostResourcesSnapshot => ({
+  ...idle,
+  // An agent is sized at 1.4 GiB at least.
+  availableMemoryBytes: Math.round((agents * 1.4 + 0.2) * GiB),
+});
+
+it.effect("starts the turn the user typed before an agent's wake, once memory frees", () =>
+  withPlacement({}, (placement, { host }) =>
+    Effect.gen(function* () {
+      yield* Ref.set(host, memoryFor(0));
+      const wake = yield* queueStart("thread-wake", wakeMessage);
+      yield* TestClock.adjust("1 second");
+      // A schedule Hauke made sends its prompt as his, but nobody typed it.
+      yield* queueStart("thread-scheduled", { ...typedMessage, scheduledTaskId: "task-1" });
+      yield* TestClock.adjust("1 second");
+      const typed = yield* queueStart("thread-typed", typedMessage);
+      assert.deepEqual(yield* placement.admitStarts, []);
+      assert.equal((yield* placement.report()).waiting, 3);
+      // Memory for one agent: the typed turn goes first, and its start holds that memory.
+      yield* Ref.set(host, memoryFor(1));
+      assert.deepEqual(yield* placement.admitStarts, [typed]);
+      assert.deepEqual(yield* placement.admitStarts, [typed]);
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const claimed = yield* outbox.claimNext({ workerId: "test", admittedTurnStarts: [typed] });
+      assert.equal(Option.getOrUndefined(claimed)?.threadId, "thread-typed");
+      // Its agent had time to show what it holds; the next fits by what the host measures.
+      yield* TestClock.adjust("1 minute");
+      assert.deepEqual(yield* placement.admitStarts, [wake]);
+    }),
+  ),
+);
+
+it.effect("shows a waiting turn why, and starts it anyway on request", () =>
+  withPlacement({ waitingSince: null }, (placement, { host, commands }) =>
+    Effect.gen(function* () {
+      yield* Ref.set(host, memoryFor(0));
+      const wake = yield* queueStart("thread-wake", wakeMessage);
+      yield* TestClock.adjust("3 seconds");
+      const shown = (yield* Ref.get(commands)).flatMap((command) =>
+        command.type === "thread.metadata.update" && command.roomWait != null
+          ? [command.roomWait]
+          : [],
+      );
+      // The mock never records it, so every check writes it again.
+      assert.deepEqual(
+        [...new Set(shown.map(({ runId, label, reason }) => `${runId} ${label} ${reason}`))],
+        [`${wake} here has 0.2 GiB free for agents, 1.4 per thread`],
+      );
+      yield* placement.startNow(ThreadId.make("thread-wake"));
+      assert.deepEqual(yield* placement.admitStarts, [wake]);
+      const last = (yield* Ref.get(commands)).at(-1);
+      assert.deepEqual(last?.type === "thread.metadata.update" ? last.roomWait : undefined, null);
+    }),
+  ),
+);
+
+it.effect("lets Start anyway on a placed thread start its run without a second wait", () =>
+  withPlacement({}, (placement, { host }) =>
+    Effect.gen(function* () {
+      yield* Ref.set(host, memoryFor(0));
+      const threadId = ThreadId.make("thread-placed");
+      const waiter = yield* placement.awaitRoom(threadId, 0).pipe(Effect.forkChild);
+      yield* Effect.yieldNow;
+      yield* placement.startNow(threadId);
+      yield* Fiber.join(waiter);
+      // Its workspace is ready; the same run's agent starts although memory is still short.
+      const run = yield* queueStart("thread-placed", typedMessage);
+      assert.deepEqual(yield* placement.admitStarts, [run]);
+    }),
+  ),
+);
 
 it.effect("counts a preparing run the room check read, not a waiter that joined after it", () =>
   withPlacement({}, (placement) =>
