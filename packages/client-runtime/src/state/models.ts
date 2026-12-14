@@ -218,6 +218,8 @@ export interface EnvironmentThreadShell {
   readonly workflowRun: OrchestrationV2ThreadShell["workflowRun"] | null;
   /** Where placement started the thread and why (patches/fleet-placement.md). */
   readonly placement: OrchestrationV2ThreadShell["placement"] | null;
+  /** A run whose agent waits for memory on the thread's machine (patches/fleet-placement.md). */
+  readonly roomWait: OrchestrationV2ThreadShell["roomWait"] | null;
   /** The repos the thread checked out in its world (patches/worlds.md); empty outside worlds. */
   readonly worldRepos: NonNullable<OrchestrationV2ThreadShell["worldRepos"]>;
   /** A move to another host or a shelve (patches/capsules.md), while under way or after. */
@@ -412,6 +414,7 @@ export function presentThreadShell(
     handoff: thread.handoff ?? null,
     workflowRun: thread.workflowRun ?? null,
     placement: thread.placement ?? null,
+    roomWait: thread.roomWait ?? null,
     worldRepos: thread.worldRepos ?? [],
     move: thread.move ?? null,
     activeProviderThreadId: thread.activeProviderThreadId,

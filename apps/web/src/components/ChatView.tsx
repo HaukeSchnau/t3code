@@ -3209,7 +3209,8 @@ export default function ChatView(props: ChatViewProps) {
     placementWait === null
       ? null
       : placementWaitBannerItem({
-          placement: placementWait.placement,
+          label: placementWait.label,
+          reason: placementWait.reason,
           busy: placementWaitBusy,
           canOperate: canOperateThread,
           onStartNow: startWaitingThreadNowStable,
@@ -4281,12 +4282,18 @@ export default function ChatView(props: ChatViewProps) {
                   }
                   activeTurnStartedAt={activeWorkStartedAt}
                   providerStartingLabel={
-                    providerStartingRun?.providerStartingLabelMsg
-                      ? messages(providerStartingRun.providerStartingLabelMsg)
-                      : null
+                    placementWait !== null
+                      ? messages(
+                          msg({
+                            context: "thread status: placed thread waits for a free agent slot",
+                          })`Waiting for room`,
+                        )
+                      : providerStartingRun?.providerStartingLabelMsg
+                        ? messages(providerStartingRun.providerStartingLabelMsg)
+                        : null
                   }
                   providerStarting={
-                    providerStartingRun?.providerStartingLabelMsg
+                    placementWait === null && providerStartingRun?.providerStartingLabelMsg
                       ? (providerStartingRun.providerStarting ?? null)
                       : null
                   }
