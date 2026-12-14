@@ -69,8 +69,9 @@ workspaces get through thread-scoped file restore in the jj driver (see `jujutsu
 
 ## Contract
 
-- `OrchestrationV2ThreadLaunchWorkspaceStrategy` gains `{ type: "workspace", baseRef?,
-  startFromOrigin? }` (`packages/contracts/src/workspace.ts`). Decoding drops the `isolated` and
+- `OrchestrationV2ThreadLaunchWorkspaceStrategy` and the `workspaceStrategy` union of
+  `OrchestrationV2ThreadLaunchInput`, which upstream builds separately, gain `{ type: "workspace",
+  baseRef?, startFromOrigin? }` (`packages/contracts/src/workspace.ts`). Decoding drops the `isolated` and
   `profile` that older clients and saved launches may carry, and mobile ignores them in queued
   messages, so such a launch gets a plain workspace, or in a plain folder without a task folder
   the same refusal as any `workspace` launch there. The server also routes a plain `worktree` launch on a jj project to a jj workspace, so upstream clients and agents never
@@ -131,7 +132,8 @@ workspaces get through thread-scoped file restore in the jj driver (see `jujutsu
   `lib/projectThreadStartTurn.ts`, `state/thread-outbox-model.ts`, `state/threadOutboxDelivery.ts`,
   `settings/scheduledTaskDraft.ts`, `settings/SettingsScheduledTasksRouteScreen.tsx`; fork-owned `NewTaskWorkspacePickerRouteScreen.tsx` and
   `managed-workspaces.ts`.
-- Test harnesses of `ThreadLaunchService` and `WorktreeMcpService` provide a mock layer.
+- The `ThreadLaunchService` test fixture provides a `ManagedWorkspaces` stub that routes like a Git
+  project; the `WorktreeMcpService` harness provides a mock layer.
 
 ## Not carried over
 

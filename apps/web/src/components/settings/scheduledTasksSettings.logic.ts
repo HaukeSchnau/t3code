@@ -2,10 +2,6 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { isWebhookDedupeTemplate } from "@t3tools/contracts";
 import {
-  filterSearchableThreads,
-  threadTitleMatchesQuery,
-} from "@t3tools/client-runtime/state/thread-search";
-import {
   EnvironmentId,
   MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
   type ProjectId,
@@ -13,15 +9,14 @@ import {
   type ScheduledTask,
   type ScheduledTaskSchedule,
   type ScheduledTaskThreadMode,
+  type ScheduledTaskSendMode,
   type ScheduledTaskUpsertSchedule,
   scheduledTaskThreadMode,
   type ModelSelection,
   type RuntimeMode,
   type ProviderInteractionMode,
   type ServerSettings,
-  type ThreadId,
 } from "@t3tools/contracts";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
   scheduledTaskWorkspaceChoice,
   scheduledTaskWorkspaceStrategy,
@@ -35,6 +30,7 @@ import {
   type WebhookFilterDraft,
 } from "@t3tools/client-runtime/scheduled-task-webhook";
 import { scheduleTimeZoneLabel } from "@t3tools/client-runtime/scheduled-task-time-zone";
+import { weekdayShortLabel as sharedWeekdayShortLabel } from "@t3tools/client-runtime/weekday-label";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { msg, type Msg } from "gt-react";
 
@@ -54,10 +50,7 @@ import type { ResolvedSettingsScope } from "./settingsScope";
 
 /** Abbreviated weekday name, 0 = Sunday. */
 export function weekdayShortLabel(day: number, locale: string = getActiveLocale()): string {
-  // 2024-01-07 was a Sunday.
-  return new Intl.DateTimeFormat(locale, { weekday: "short", timeZone: "UTC" }).format(
-    new Date(Date.UTC(2024, 0, 7 + day)),
-  );
+  return sharedWeekdayShortLabel(day, locale);
 }
 
 export function scheduleLabel(
@@ -155,6 +148,7 @@ export interface DraftState {
   /** The thread the form opened with, so a save can tell a cleared destination from an unbound one. */
   readonly savedThreadId: string;
   readonly threadMode: ScheduledTaskThreadMode;
+  readonly sendMode: ScheduledTaskSendMode;
   readonly workspaceMode: WorkspaceMode;
   readonly baseRef: string;
   readonly startFromOrigin: boolean;
@@ -167,6 +161,7 @@ export interface DraftState {
   readonly modelSelection: ModelSelection | null;
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;
+  readonly gateScript: string;
   readonly signatureEnabled: boolean;
   readonly signatureHeader: string;
   readonly signatureEncoding: "hex" | "base64";
@@ -334,9 +329,18 @@ export function scheduleFromDraft(draft: DraftState): ScheduledTaskUpsertSchedul
   };
 }
 
+function workspaceDraft(strategy: ScheduledTask["workspaceStrategy"]) {
+  const workspace = scheduledTaskWorkspaceChoice(strategy);
+  return {
+    workspaceMode: workspace.mode,
+    baseRef: workspace.mode === "worktree" ? workspace.baseRef : "",
+    startFromOrigin: workspace.startFromOrigin,
+    existingWorktreePath: workspace.checkoutPath,
+  } satisfies Partial<DraftState>;
+}
+
 export function taskToDraft(task: ScheduledTask): DraftState {
   const schedule = task.schedule;
-  const workspace = scheduledTaskWorkspaceChoice(task.workspaceStrategy);
   const filters = webhookFilterDrafts(schedule.type === "webhook" ? schedule.filters : undefined);
   const weekdays =
     schedule.type === "fixed_time" && schedule.weekdays && schedule.weekdays.length > 0
@@ -359,14 +363,13 @@ export function taskToDraft(task: ScheduledTask): DraftState {
     threadId: task.threadId ?? "",
     savedThreadId: task.threadId ?? "",
     threadMode: scheduledTaskThreadMode(task),
-    workspaceMode: workspace.mode,
-    baseRef: workspace.mode === "worktree" ? workspace.baseRef : "",
-    startFromOrigin: workspace.startFromOrigin,
-    existingWorktreePath: workspace.checkoutPath,
+    sendMode: task.sendMode,
+    ...workspaceDraft(task.workspaceStrategy),
     savedWorkspace: { projectId: task.projectId, strategy: task.workspaceStrategy },
     modelSelection: task.modelSelection,
     runtimeMode: task.runtimeMode,
     interactionMode: task.interactionMode,
+    gateScript: task.gateScript ?? "",
     ...(schedule.type === "webhook" && schedule.signature !== null
       ? {
           signatureEnabled: true,
@@ -391,18 +394,6 @@ export function taskToDraft(task: ScheduledTask): DraftState {
   };
 }
 
-export function moveDraftToThread(
-  draft: DraftState,
-  thread: { readonly id: ThreadId; readonly projectId: ProjectId },
-): DraftState {
-  return {
-    ...draft,
-    threadId: thread.id,
-    projectId: thread.projectId,
-    threadMode: draft.threadMode === "new_thread" ? "continue" : draft.threadMode,
-  };
-}
-
 /** Leaves the thread but keeps the mode. Matches MCP: new threads stay out of the shared checkout. */
 export function unbindDraftFromThread(draft: DraftState): DraftState {
   if (!draft.threadId) return draft;
@@ -415,30 +406,23 @@ export function unbindDraftFromThread(draft: DraftState): DraftState {
   };
 }
 
-export function changeDraftProject(draft: DraftState, projectId: string): DraftState {
+/** Back in the task's own project, its saved thread and workspace return; a read-only picker can't offer them. */
+export function changeDraftProject(
+  draft: DraftState,
+  projectId: string,
+  saved: Pick<ScheduledTask, "projectId" | "threadId" | "workspaceStrategy"> | null = null,
+): DraftState {
   if (projectId === draft.projectId) return draft;
+  if (saved && projectId === saved.projectId) {
+    const restored = {
+      ...draft,
+      ...workspaceDraft(saved.workspaceStrategy),
+      projectId,
+      threadId: saved.threadId ?? "",
+    };
+    return draft.threadMode === "new_thread" ? unbindDraftFromThread(restored) : restored;
+  }
   return { ...unbindDraftFromThread(draft), projectId, baseRef: "", existingWorktreePath: "" };
-}
-
-/** Threads a task can move to. The current one is left out; the picker always shows it. */
-export function scheduledTaskDestinationThreads(
-  threads: ReadonlyArray<EnvironmentThreadShell>,
-  target: {
-    readonly environmentId: EnvironmentId;
-    readonly projectId: string;
-    readonly currentThreadId: ThreadId | null;
-    readonly query: string;
-  },
-): ReadonlyArray<EnvironmentThreadShell> {
-  return filterSearchableThreads(threads)
-    .filter(
-      (thread) =>
-        thread.environmentId === target.environmentId &&
-        thread.projectId === target.projectId &&
-        thread.id !== target.currentThreadId &&
-        threadTitleMatchesQuery(thread.title, target.query),
-    )
-    .toSorted((left, right) => right.updatedAt.localeCompare(left.updatedAt));
 }
 
 export function scheduledTaskDefaultModel(

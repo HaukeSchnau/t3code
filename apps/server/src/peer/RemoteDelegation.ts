@@ -274,6 +274,7 @@ const make = Effect.gen(function* () {
       const parent = yield* threads.getThreadRecords(scope.thread.threadId, ["runs"]).pipe(
         Effect.mapError(
           () =>
+            // oxlint-disable-next-line t3code/require-error-cause -- MCP wire failure with no cause field; any failed read is reported as thread not found
             new OrchestratorMcpFailure({
               code: "thread_not_found",
               message: "The calling thread was not found.",
@@ -295,13 +296,6 @@ const make = Effect.gen(function* () {
       }
       const parentNodeId = parentRun.rootNodeId;
       const { target } = input;
-      // A worktree there branches from a commit the caller found on the project's remote.
-      if (input.isolation === "worktree" && input.worktreeBase === undefined) {
-        return yield* new OrchestratorMcpFailure({
-          code: "invalid_request",
-          message: 'isolation "worktree" there needs a commit on the project\'s remote.',
-        });
-      }
       // The provider and model inherit as they do for a task here. Another
       // provider there has no model to inherit, so the caller names one.
       const inherited = parent.thread.modelSelection;
@@ -367,26 +361,27 @@ const make = Effect.gen(function* () {
       const key = input.clientRequestId ?? (yield* random.uuidV4());
       const task = taskPrompt(input);
       const title = input.title ?? parent.thread.title;
-      const launched = yield* forwarding.call(
-        scope,
-        ProjectToolkit.tools.t3_thread_launch,
-        target.environmentId,
-        {
+      const launched = yield* forwarding
+        .call(scope, ProjectToolkit.tools.t3_thread_launch, target.environmentId, {
           projectId,
           title,
           modelSelection: { instanceId, model, ...(options === undefined ? {} : { options }) },
           ...(runtimeMode === undefined ? {} : { runtimeMode }),
           ...(interactionMode === undefined ? {} : { interactionMode }),
-          message: task,
-          ...(input.worktreeBase === undefined
-            ? {}
-            : {
+          // A remote worktree branches from the caller's published commit when it found one, else
+          // from the peer project's default branch, fetching only its configured remote.
+          ...(input.worktreeBase !== undefined
+            ? {
                 workspaceStrategy: {
-                  type: "worktree",
+                  type: "worktree" as const,
                   baseRef: input.worktreeBase,
                   startFromOrigin: true,
                 },
-              }),
+              }
+            : input.isolation === "worktree"
+              ? { workspaceStrategy: { type: "worktree" as const, startFromOrigin: true } }
+              : {}),
+          message: task,
           clientRequestId: `delegate:${scope.thread.threadId}:${key}`,
           // The thread there shows it is this thread's subagent, with a way back.
           delegatedFrom: {
@@ -394,8 +389,21 @@ const make = Effect.gen(function* () {
             threadId: parent.thread.id,
             title: parent.thread.title,
           },
-        },
-      );
+        })
+        .pipe(
+          Effect.catchIf(
+            (error) =>
+              input.isolation === "worktree" &&
+              error.code === "invalid_request" &&
+              error.message.includes("baseRef"),
+            () =>
+              new OrchestratorMcpFailure({
+                code: "invalid_request",
+                message:
+                  'This linked environment does not yet support isolation "worktree" on delegate_task. Update the peer, omit isolation, or use t3_thread_launch with environmentId and an explicit workspaceStrategy.baseRef.',
+              }),
+          ),
+        );
       const link = yield* links.get(target.environmentId).pipe(
         Effect.map(Option.getOrUndefined),
         Effect.orElseSucceed(() => undefined),
@@ -639,7 +647,8 @@ const make = Effect.gen(function* () {
 
   /**
    * Stops the task there. A follow-up whose run there is still queued shares the thread with
-   * other runs, so only that run is cancelled; anything else is stopped as `stopThere` does.
+   * other runs, so only that run is cancelled, as is one too old to be listed that is not the
+   * thread's active run; anything else is stopped as `stopThere` does.
    * A run whose status cannot be read fails the stop rather than stopping the whole thread.
    */
   const stopTaskThere = (
@@ -657,11 +666,14 @@ const make = Effect.gen(function* () {
         runLimit: 50,
       })
       .pipe(
-        Effect.map((read) =>
-          read.recentRuns.some((run) => run.runId === runId && run.status === "queued"),
+        Effect.map(
+          (read) =>
+            read.recentRuns.find((run) => run.runId === runId)?.status === "queued" ||
+            (read.thread.activeRunId !== runId &&
+              !read.recentRuns.some((run) => run.runId === runId)),
         ),
-        Effect.flatMap((queued) =>
-          queued
+        Effect.flatMap((runScoped) =>
+          runScoped
             ? forwarding
                 .interruptThread(scope, remote.environmentId, {
                   threadId: remote.threadId,

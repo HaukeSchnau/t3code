@@ -40,7 +40,6 @@ export interface ProjectThreadStartTurnSpec {
   readonly startFromOrigin: boolean;
   /** Tracked repositories a new worktree takes, by path; absent leaves the choice to the server. */
   readonly worktreeRepositories?: ReadonlyArray<string>;
-  readonly worktreeBranchName: string;
   /** Fork: a new server-managed workspace instead of a Git worktree (patches/workspaces.md). */
   readonly managedWorkspace?: {} | undefined;
   /** The server's placement picks the machine (patches/fleet-placement.md). */
@@ -92,7 +91,6 @@ export function buildProjectThreadStartTurnInput(spec: ProjectThreadStartTurnSpe
               projectCwd: spec.projectCwd,
               // The launch needs a base ref; the server ignores it for a plain project folder.
               baseBranch: spec.branch ?? "HEAD",
-              branch: spec.worktreeBranchName,
               ...(spec.startFromOrigin ? { startFromOrigin: true } : {}),
               ...(spec.worktreeRepositories === undefined
                 ? {}

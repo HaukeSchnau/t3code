@@ -345,7 +345,7 @@ waiting case in `ThreadLaunchService.test.ts`, the drain, admission and hidden c
 `PlacementClones.test.ts`, the daemon case in `worldCatalog.test.ts`, and worldfs
 `TestStatsNamesTheCache`.
 Admission: the typed-first, wait and Start anyway cases in `LocalPlacement.test.ts`, the admitted
-starts in `FoundationPersistence.test.ts`, and `placementWait.test.ts`.
+starts in `EffectOutbox.test.ts`, and `placementWait.test.ts`.
 Delegated tasks: "where a delegated task runs" in `OrchestratorMcpService.test.ts`, the worktree
 case in `RemoteDelegation.test.ts`, the commit bases in `ThreadLaunchService.test.ts` and
 `JjWorkspaces.test.ts`, and the eval cases `tt-host-bound-delegate-names-here` and

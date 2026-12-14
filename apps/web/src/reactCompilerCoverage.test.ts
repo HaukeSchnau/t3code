@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - compiles real source files on disk.
+// oxlint-disable effecttsgo/node-builtin-import -- compiles real source files on disk.
 // calder: always, since it compiles every source file under src, not only its imports.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";

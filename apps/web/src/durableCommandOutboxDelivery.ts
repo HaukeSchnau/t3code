@@ -251,6 +251,7 @@ export async function deliverDurableComposerCommand(
     attachmentUploadsCapabilityKnown: true,
     supportsAttachmentUploads: supportsUploads,
     maxFileAttachmentBytes: capabilities.fileAttachments?.maxUploadBytes ?? null,
+    environmentId: command.environmentId,
   });
   if (fileBlockReason !== null) {
     throw new CommandOutboxDeliveryError({ classification: "permanent", message: fileBlockReason });

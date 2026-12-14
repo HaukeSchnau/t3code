@@ -136,7 +136,9 @@ The other mobile deltas live in upstream-owned files, so check each one survives
   `canLinkEnvironmentToConnect` managed-policy gate (#27197) and its sign-in and relay-link flows
   only guard T3 Connect, so the screen keeps the fork's flow. Upstream's translations and its
   notifications-ready check (#26557), which needs a push token as well as a registration, still
-  apply.
+  apply. So does its "Only when a thread needs you" switch (#53147): the direct registration sends
+  it as `notifyOnCompletion`, which `LocalAgentAwareness.ts` honours. Its failure notice names a
+  paired server instead of T3 Connect.
 - `features/settings/SettingsRouteScreen.tsx`: the Notifications row in `LocalSettingsRouteScreen`'s
   connections list.
 - `connection/migration.ts`: drops legacy relay-managed connections.

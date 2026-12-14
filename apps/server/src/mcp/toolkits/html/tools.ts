@@ -19,12 +19,10 @@ import * as HtmlRenderIndex from "../../../htmlRender/HtmlRenderIndex.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
-const Html = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(512_000)).annotate({
-  description: "Inline HTML.",
-});
+const Html = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(512_000));
 
 const HtmlPath = Schema.String.annotate({
-  description: "Absolute .html file path.",
+  description: "Absolute path to a full HTML document, not a fragment.",
 });
 
 const pageSource = { path: Schema.optional(HtmlPath), html: Schema.optional(Html) };

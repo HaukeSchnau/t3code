@@ -50,6 +50,14 @@ import {
 } from "./ThreadNotificationCoordinator.logic";
 import { isThreadPoppedOut, isThreadPopoutFocused, revealThreadPopout } from "../threadPopoutStore";
 import { toastManager } from "./ui/toast";
+import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
+import {
+  buildSidebarProjectSnapshots,
+  resolveSidebarProjectScope,
+} from "../sidebarProjectGrouping";
+import { useUiStateStore } from "../uiStateStore";
+import { environmentProjects } from "../state/projects";
+import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
 
 /** Threads in Needs you across every environment, which the tab title and badges show. */
 export const needsYouCountAtom = Atom.make(0).pipe(
@@ -98,6 +106,15 @@ export function startThreadNotifications(
     { readonly unsubscribe: () => void; readonly retry: () => void }
   >();
   let notificationSequence = 0;
+  let scopedProjectKeys: ReadonlySet<string> | null = null;
+  const inProjectScope = (environmentId: EnvironmentId, thread: { readonly projectId: string }) =>
+    scopedProjectKeys === null || scopedProjectKeys.has(`${environmentId}:${thread.projectId}`);
+  const shellThread = (environmentId: EnvironmentId, threadId: ThreadId) => {
+    const shell = registry.get(environmentShell.stateValueAtom(environmentId));
+    return Option.isSome(shell.snapshot)
+      ? shell.snapshot.value.threads.find((thread) => thread.id === threadId)
+      : undefined;
+  };
 
   // Toasts by thread key, so hiding or opening a thread, or removing its environment, closes them.
   const openToasts = new Map<string, Array<{ readonly id: ToastId; readonly tag: string }>>();
@@ -131,7 +148,16 @@ export function startThreadNotifications(
     const live = registry.get(environmentThreadShells.anyEnvironmentHidingAtom)
       ? new Set(registry.get(environmentThreadShells.threadRefsAtom).map(threadKey))
       : null;
-    const shouldClose = (key: string) => hidden.has(key) || (live !== null && !live.has(key));
+    const shouldClose = (key: string) => {
+      const ref = parseThreadKey(key);
+      const thread =
+        scopedProjectKeys === null ? undefined : shellThread(ref.environmentId, ref.threadId);
+      return (
+        hidden.has(key) ||
+        (live !== null && !live.has(key)) ||
+        (scopedProjectKeys !== null && (!thread || !inProjectScope(ref.environmentId, thread)))
+      );
+    };
     closeToasts(shouldClose);
     for (const [tag, entry] of pending) {
       if (!shouldClose(threadKey(entry))) continue;
@@ -179,10 +205,7 @@ export function startThreadNotifications(
    * open in it, until it opens or the stream resolves it.
    */
   const presentableThread = (environmentId: EnvironmentId, subject: NeedsYouSubject) => {
-    const shell = registry.get(environmentShell.stateValueAtom(environmentId));
-    const raw = Option.isSome(shell.snapshot)
-      ? shell.snapshot.value.threads.find((thread) => thread.id === subject.threadId)
-      : undefined;
+    const raw = shellThread(environmentId, subject.threadId);
     if (raw === undefined) return "waiting" as const;
     const subagentRequest =
       registry
@@ -199,6 +222,7 @@ export function startThreadNotifications(
     if (
       thread.archivedAt !== null ||
       registry.get(environmentThreadShells.hiddenThreadKeysAtom).has(key) ||
+      (subject.source !== "digest" && !inProjectScope(environmentId, thread)) ||
       (subject.source !== "digest" &&
         !failureWoke &&
         effectiveSnoozed(thread, { now: new Date().toISOString() }))
@@ -634,7 +658,32 @@ export function startThreadNotifications(
   // Snoozes end without a shell change.
   const countInterval = setInterval(updateNeedsYou, 60_000);
 
+  const syncProjectScope = () => {
+    const settings = selectProjectGroupingSettings(getClientSettings());
+    const groups = buildSidebarProjectSnapshots({
+      projects: registry.get(environmentProjects.projectsAtom),
+      settings,
+      groupScratchProjects: true,
+      primaryEnvironmentId: registry.get(primaryEnvironmentIdAtom),
+      resolveEnvironmentLabel: () => null,
+    });
+    const scope = resolveSidebarProjectScope({
+      groups,
+      keys: useUiStateStore.getState().sidebarProjectScopeKeys,
+      settings,
+    });
+    scopedProjectKeys = scope.groups.length === 0 ? null : scope.projectKeys;
+    closeHiddenPending();
+  };
+  const unsubscribeProjectScope = useUiStateStore.subscribe((state, previous) => {
+    if (state.sidebarProjectScopeKeys !== previous.sidebarProjectScopeKeys) syncProjectScope();
+  });
+  const unsubscribeProjects = [
+    registry.subscribe(environmentProjects.projectsAtom, syncProjectScope),
+    registry.subscribe(primaryEnvironmentIdAtom, syncProjectScope),
+  ];
   const onSettings = () => {
+    syncProjectScope();
     applyMode();
     syncEnvironments();
   };
@@ -656,6 +705,8 @@ export function startThreadNotifications(
 
   return () => {
     unsubscribeSettings();
+    unsubscribeProjectScope();
+    for (const unsubscribe of unsubscribeProjects) unsubscribe();
     unsubscribeEnvironmentIds();
     for (const unsubscribe of unsubscribeHidden) unsubscribe();
     unsubscribeRoute();

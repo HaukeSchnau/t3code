@@ -77,6 +77,18 @@ vi.mock(import("../state/needsYou"), () => ({
   needsYouSubjectsAtom: ((target: { readonly environmentId: string }) =>
     subjectsAtom(target.environmentId)) as never,
 }));
+vi.mock(import("../state/projects"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    environmentProjects: {
+      ...actual.environmentProjects,
+      get projectsAtom() {
+        return projectsAtom as never;
+      },
+    },
+  };
+});
 vi.mock(import("../hooks/useSettings"), async (original) => ({
   ...(await original()),
   subscribeClientSettings: ((listener: () => void) => {
@@ -86,6 +98,8 @@ vi.mock(import("../hooks/useSettings"), async (original) => ({
   getClientSettings: (() => ({
     notificationMode: state.mode,
     inAppNotificationsEnabled: state.inApp,
+    sidebarProjectGroupingMode: "repository",
+    sidebarProjectGroupingOverrides: {},
   })) as never,
 }));
 vi.mock(import("../threadNotifications"), async (original) => ({
@@ -95,6 +109,7 @@ vi.mock(import("../threadNotifications"), async (original) => ({
   setNotificationBadge: state.badge,
 }));
 
+import { useUiStateStore } from "../uiStateStore";
 import { startThreadNotifications } from "./ThreadNotificationCoordinator";
 
 let registry: AtomRegistry.AtomRegistry;
@@ -108,6 +123,19 @@ const environmentIdsAtom = Atom.make<ReadonlyArray<string>>([]);
 const noRequestsAtom = Atom.make(new Map());
 const noDelegatedAtom = Atom.make<ReadonlySet<string>>(new Set<string>());
 const listedShellsAtom = Atom.make<ReadonlyArray<EnvironmentThreadShell>>([]);
+const projectsAtom = Atom.make(
+  ["project", "other"].map((id) => ({
+    id,
+    environmentId: "one",
+    title: id,
+    workspaceRoot: `/repo/${id}`,
+    repositoryIdentity: null,
+    defaultModelSelection: null,
+    createdAt: "2026-09-13T07:00:00.000Z",
+    updatedAt: "2026-09-13T07:00:00.000Z",
+    scripts: [],
+  })),
+);
 state.shells = { set: (id, value) => registry.set(shellAtom(id), value) };
 
 class TestNotification extends EventTarget {
@@ -287,6 +315,8 @@ function setup() {
   state.mode = "notifications";
   state.inApp = false;
   state.settingsListeners.clear();
+  useUiStateStore.setState({ sidebarProjectScopeKeys: [] });
+  stack.defer(() => useUiStateStore.setState({ sidebarProjectScopeKeys: [] }));
   registry.set(environmentIdsAtom, ["one", "two"]);
   state.shells.set("one", shell());
   state.shells.set("two", shell());
@@ -689,4 +719,33 @@ it("opening a thread or removing its environment closes only its in-app toasts, 
   state.inApp = false;
   app.changeSettings();
   expect(state.closeToast.mock.calls.slice(3)).toEqual([["one-other"]]);
+});
+
+it("follows this tab's project filter without replaying suppressed alerts", async () => {
+  await using app = setup();
+  app.start();
+  const first = subject("run:r", 1, { source: "run", kind: "completed" });
+
+  useUiStateStore.setState({ sidebarProjectScopeKeys: ["one:/repo/other"] });
+  await publish("one", first);
+  expect(titles()).toEqual([]);
+  expect(state.sound).not.toHaveBeenCalled();
+
+  useUiStateStore.setState({ sidebarProjectScopeKeys: [] });
+  await claimsSettled();
+  expect(titles()).toEqual([]);
+
+  await publish("one", first, subject("run:next", 2, { source: "run", kind: "completed" }));
+  expect(titles()).toEqual(["Thread completed"]);
+
+  useUiStateStore.setState({ sidebarProjectScopeKeys: ["one:/repo/other"] });
+  expect(TestNotification.sent[0]!.close).toHaveBeenCalled();
+});
+
+it("notifies like the sidebar when the filtered project has not loaded", async () => {
+  await using app = setup();
+  useUiStateStore.setState({ sidebarProjectScopeKeys: ["offline:/repo/elsewhere"] });
+  app.start();
+  await publish("one", subject("run:r", 1, { source: "run", kind: "completed" }));
+  expect(titles()).toEqual(["Thread completed"]);
 });

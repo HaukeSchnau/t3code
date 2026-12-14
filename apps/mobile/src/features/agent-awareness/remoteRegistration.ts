@@ -503,9 +503,10 @@ const registerDeviceWithEnvironments = Effect.fn(
     );
     if (outcome._tag === "Failure") {
       lastError = outcome.failure;
-      // Whatever it held, it still holds while it does not answer.
+      // Whatever it held, it still holds while it does not answer. A changed registration it
+      // may have taken before the answer was lost is sent again.
       const before = held[environmentId];
-      if (before !== undefined) environments[environmentId] = before;
+      if (before !== undefined) environments[environmentId] = before === signature ? before : "";
       continue;
     }
     // It holds the registration, and is asked again until it can deliver.

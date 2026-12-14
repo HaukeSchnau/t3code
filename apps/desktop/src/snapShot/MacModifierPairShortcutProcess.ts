@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- This macOS platform boundary spawns the native modifier-key watcher with Node.
+// oxlint-disable effecttsgo/node-builtin-import -- This macOS platform boundary spawns the native modifier-key watcher with Node.
 
 import * as NodeChildProcess from "node:child_process";
 

@@ -22,6 +22,7 @@ const { Children, harness } = vi.hoisted(() => ({
 }));
 
 vi.mock("react-native", () => ({
+  ActivityIndicator: () => null,
   View: Children,
   Pressable: Children,
   Linking: { openSettings: vi.fn() },
@@ -105,6 +106,7 @@ vi.mock("../layout/workspace/workspace-selection-store", () => ({
 }));
 vi.mock("../cloud/publicConfig", () => ({ hasCloudPublicConfig: () => false }));
 vi.mock("./oidcSignIn", () => ({ pairWithOidcSignIn: async () => null }));
+vi.mock("../layout/account-presentation", () => ({ openAccount: vi.fn() }));
 vi.mock("./CloudEnvironmentRows", () => ({ CloudEnvironmentRows: () => null }));
 vi.mock("./environmentSections", () => ({
   splitEnvironmentSections: () => ({ connectedCloudEnvironments: [] }),

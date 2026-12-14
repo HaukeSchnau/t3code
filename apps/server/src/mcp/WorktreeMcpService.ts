@@ -29,6 +29,7 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
 import * as ManagedWorkspaces from "../workspace/ManagedWorkspaces.ts";
 import { managedWorkspaceHandoff } from "./ManagedWorkspaceHandoff.ts";
@@ -201,6 +202,15 @@ const make = Effect.gen(function* () {
       // A thread that cannot be read might be below Full access.
       Effect.orElseSucceed((): TaskFolders.ProjectCommands => "agent-below-full-access"),
     );
+    // The repository's hooks are its own code: below Full access, Git starts none of them.
+    const withRepositoryHooksNow = Effect.provideServiceEffect(
+      GitVcsDriver.RepositoryHooks,
+      projectCommandsNow.pipe(
+        Effect.map((policy): GitVcsDriver.RepositoryHooksPolicy =>
+          policy === "permitted" ? { _tag: "all" } : { _tag: "none" },
+        ),
+      ),
+    );
 
     // jj and directory projects get managed workspaces (patches/workspaces.md).
     // A project that tracks repositories moves into a task folder: its own folder, which need
@@ -289,7 +299,10 @@ const make = Effect.gen(function* () {
     if (startFromOrigin && projectIsRepository) {
       const resolvedRemoteBase = yield* gitWorkflow
         .fetchWorktreeBaseCommit({ cwd: projectCwd, refName: baseRef })
-        .pipe(asOperationFailed(`Unable to fetch the remote base of '${baseRef}'`));
+        .pipe(
+          withRepositoryHooksNow,
+          asOperationFailed(`Unable to fetch the remote base of '${baseRef}'`),
+        );
       if (resolvedRemoteBase !== null) {
         worktreeBaseRef = resolvedRemoteBase.commitSha;
         baseRefName = `refs/remotes/${resolvedRemoteBase.remoteRefName}`;
@@ -347,7 +360,7 @@ const make = Effect.gen(function* () {
                         };
                       }),
                     ),
-          ).pipe(asOperationFailed("Unable to create the worktree")),
+          ).pipe(withRepositoryHooksNow, asOperationFailed("Unable to create the worktree")),
         );
         const worktreePath = worktree.path;
 
@@ -385,7 +398,7 @@ const make = Effect.gen(function* () {
                   projectCommands: projectCommandsNow,
                   deleteBranch: worktree.refName,
                 }),
-        ).pipe(Effect.ignoreCause({ log: true }));
+        ).pipe(withRepositoryHooksNow, Effect.ignoreCause({ log: true }));
 
         const recheckAndBind = Effect.gen(function* () {
           // A concurrent UI binding may have landed during git work; do not orphan a second worktree.

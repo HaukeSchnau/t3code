@@ -54,6 +54,7 @@ interface ComposerPrimaryActionsProps {
   followUpBehavior?: "queue" | "steer";
   canSteer?: boolean;
   alternateShortcutLabel?: string | null;
+  stopShortcutLabel?: string | null;
   /** Dictation is running; Send finishes it and submits once the transcript lands. */
   voiceInputActive?: boolean;
   isSendBusy: boolean;
@@ -148,6 +149,7 @@ function StopGenerationButton({
   canOperateThread,
   canPauseTurn,
   insidePendingAction,
+  stopShortcutLabel,
   preserveComposerFocusOnPointerDown,
   onStopRequested,
   onInterrupt,
@@ -157,6 +159,7 @@ function StopGenerationButton({
   /** The interrupted run can continue without a message, so Stop reads as Pause. */
   canPauseTurn: boolean;
   insidePendingAction: boolean;
+  stopShortcutLabel: string | null;
   preserveComposerFocusOnPointerDown: boolean;
   onStopRequested: () => void;
   onInterrupt: () => void;
@@ -193,7 +196,9 @@ function StopGenerationButton({
           ? gt`Stopping…`
           : canPauseTurn
             ? gt({ context: "verb, pauses the running agent" })`Pause`
-            : gt({ context: "verb, stops the running agent" })`Interrupt`
+            : stopShortcutLabel
+              ? gt`Interrupt (${{ shortcut: stopShortcutLabel }})`
+              : gt({ context: "verb, stops the running agent" })`Interrupt`
       }
     >
       {canPauseTurn ? (
@@ -210,6 +215,7 @@ function StopGenerationButton({
 /** The collapsed mobile composer's Stop, shown in place of `children` while a turn can be stopped. */
 export function CollapsedComposerStopAction({
   children,
+  stopShortcutLabel = null,
   canOperateThread,
   canInterrupt,
   canPauseTurn = false,
@@ -219,6 +225,7 @@ export function CollapsedComposerStopAction({
   onInterrupt,
 }: {
   children: ReactNode;
+  stopShortcutLabel?: string | null;
   canOperateThread: boolean;
   canInterrupt: boolean;
   canPauseTurn?: boolean;
@@ -228,12 +235,19 @@ export function CollapsedComposerStopAction({
   onInterrupt: () => void;
 }) {
   const [stopPhase, setStopPhase] = useStopPhase({ runId, canInterrupt, canOperateThread });
+  const guardLandedClick: MouseEventHandler = (event) => {
+    if (stopPhase === "landed") event.stopPropagation();
+  };
   if (
     !(canInterrupt || stopPhase === "pending" || stopPhase === "timedOut") ||
     hasSendableContent ||
     isEditingQueuedMessage
   ) {
-    return children;
+    return (
+      <span className="contents" onClickCapture={guardLandedClick}>
+        {children}
+      </span>
+    );
   }
   return (
     <span
@@ -246,6 +260,7 @@ export function CollapsedComposerStopAction({
         canOperateThread={canOperateThread}
         canPauseTurn={canPauseTurn}
         insidePendingAction={false}
+        stopShortcutLabel={stopShortcutLabel}
         preserveComposerFocusOnPointerDown
         onStopRequested={() => setStopPhase("pending")}
         onInterrupt={onInterrupt}
@@ -266,6 +281,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   followUpBehavior = "steer",
   canSteer = true,
   alternateShortcutLabel = null,
+  stopShortcutLabel = null,
   voiceInputActive = false,
   isSendBusy,
   isSendHeld = false,
@@ -315,6 +331,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
       canOperateThread={canOperateThread}
       canPauseTurn={canPauseTurn}
       insidePendingAction={insidePendingAction}
+      stopShortcutLabel={stopShortcutLabel}
       preserveComposerFocusOnPointerDown={preserveComposerFocusOnPointerDown}
       onStopRequested={() => setStopPhase("pending")}
       onInterrupt={onInterrupt}

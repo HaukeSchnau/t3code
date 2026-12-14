@@ -113,7 +113,7 @@ function resolveSidebarProjectScopeKey(input: {
   return group?.projectKey ?? (input.canClearMissingScope ? null : input.key);
 }
 
-function resolveSidebarProjectScopeKeys(input: {
+export function resolveSidebarProjectScopeKeys(input: {
   readonly groups: ReadonlyArray<SidebarProjectSnapshot>;
   readonly keys: ReadonlyArray<string>;
   readonly settings?: ProjectGroupingSettings;

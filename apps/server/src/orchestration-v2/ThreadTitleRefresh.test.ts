@@ -25,7 +25,7 @@ import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import * as ThreadTitleRefresh from "./ThreadTitleRefresh.ts";
 import * as ThreadTitleRegeneration from "./ThreadTitleRegenerationService.ts";
-import { layerWithRegistry } from "./testkit/ProviderReplayHarness.ts";
+import { layerWithRegistry } from "../../testkit/ProviderReplayHarness.ts";
 
 const projectId = ProjectId.make("project:title-refresh");
 const modelSelection = {
@@ -104,7 +104,8 @@ function makeHarness(
   return {
     layer: Layer.mergeAll(
       dependencies,
-      ThreadTitleRegeneration.layer.pipe(Layer.provide(dependencies)),
+      // The harness builds this layer too; fresh keeps that instance's real project store out.
+      Layer.fresh(ThreadTitleRegeneration.layer).pipe(Layer.provide(dependencies)),
     ).pipe(Layer.provide(NodeServices.layer)),
     generateThreadTitle,
   };

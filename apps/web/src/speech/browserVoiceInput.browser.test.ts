@@ -132,7 +132,6 @@ it("retains all PCM until stop, retries batch audio, and captures preferences be
     getTranscriptionOptions: () => options,
     getMicrophoneId: () => "",
     onLevel() {},
-    onDurationLimit() {},
     onText() {},
     onError,
   });
@@ -234,7 +233,6 @@ it("keeps recording when the voice connection drops, then transcribes and retrie
     getTranscriptionOptions: () => DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
     getMicrophoneId: () => "",
     onLevel() {},
-    onDurationLimit() {},
     onText() {},
     onError: (message, code) => interrupt(message, null, code),
   });
@@ -283,7 +281,6 @@ it("streams the opening audio in order when the destination becomes ready during
     {
       getMicrophoneId: () => "",
       onLevel() {},
-      onDurationLimit() {},
       onError() {},
     },
     async () => {
@@ -300,7 +297,7 @@ it("streams the opening audio in order when the destination becomes ready during
   };
   const transcription = await platform.transcriber.prepare({ signal: abort.signal });
   await platform.recorder.prepareToRecordAsync(abort.signal);
-  platform.recorder.record({ forDuration: 1 });
+  platform.recorder.record();
   const opening = new Float32Array([0.1]);
   const continuing = new Float32Array([0.2]);
   microphone.feed(opening);
@@ -320,7 +317,6 @@ it("transcribes the kept recording when live transcription fails while finishing
     {
       getMicrophoneId: () => "",
       onLevel() {},
-      onDurationLimit() {},
       onError() {},
     },
     async (_options, _canStream, streamFailed) => ({
@@ -344,7 +340,7 @@ it("transcribes the kept recording when live transcription fails while finishing
   };
   const transcription = await platform.transcriber.prepare({ signal: abort.signal });
   await platform.recorder.prepareToRecordAsync(abort.signal);
-  platform.recorder.record({ forDuration: 1 });
+  platform.recorder.record();
   await vi.waitFor(() => expect(transcription.streaming).toBeDefined());
   microphone.feed(new Float32Array([0.1]));
   await platform.recorder.stop();
@@ -401,7 +397,6 @@ it.each([
       }),
       getMicrophoneId: () => "",
       onLevel() {},
-      onDurationLimit() {},
       onText() {},
       onError() {},
     });

@@ -139,7 +139,7 @@ export const makePoll = Effect.gen(function* () {
   });
 
   return Effect.gen(function* () {
-    const linked = (yield* links.enabled) ? yield* links.stored : [];
+    const linked = links.disabled === undefined ? yield* links.stored : [];
     const before = new Map(reads);
     const current = new Set<string>(linked.map((link) => link.environmentId));
     for (const environmentId of reads.keys()) {

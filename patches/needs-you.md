@@ -230,7 +230,8 @@ prose asks waited over two hours or never got a reply.
   thread works, so a web notification for "Input needed" also fires when an ask is raised.
 - **No reply needed** dismisses every open ask of a thread from the web row (hover and context
   menu), the thread header menu, and the mobile row (the swipe action that replaces Settle, and
-  the long-press menu). It sits next to Snooze.
+  the long-press menu). It sits next to Snooze. Upstream's `apps/mobile-nitro` has no such
+  button, so its row leaves out a swipe it can't show.
 - The thread view shows the thread's oldest open ask when the thread has no request of its own:
   on web as the attention line at the end of the timeline, on mobile in the status pill above the
   composer. On web a `turn_end` ask shows its text; a page ask reads "<page title> is waiting for
@@ -681,7 +682,7 @@ Upstream-owned hooks:
 - `apps/server/src/orchestration-v2/ThreadSettlementService.ts`: open asks block auto-settle; a
   newer ask ends a snooze; `unsettledAt` joins the anchor a finished pull request must be newer
   than to settle the thread (`pullRequestSettles`).
-- `AgentAwarenessRelay.ts`, `GuestShareService.ts`, `testkit/OrchestratorScenario.ts`, client-runtime
+- `AgentAwarenessRelay.ts`, `GuestShareService.ts`, `apps/server/testkit/OrchestratorScenario.ts`, client-runtime
   `orchestrationV2Projection.ts`: the new event and command in their switches. The relay's event
   filter publishes `thread.asks-updated`.
 - `TurnEndAskDetector.ts` reads the completed runs the needs-you service records instead of its
@@ -971,9 +972,9 @@ dismiss paths.
   only to a reply still queued (not a starting one), and never to a command, the lost question kept
   past the limit while its reply waits, and `quoteMissedReplies`; `LostQuestionAsks.test.ts` also
   covers a reply reordered ahead that built its turn, a missed reply's quote in the next turn, and
-  20 newer settled asks; `EffectWorker.test.ts` the steer fallback's shared receipt;
-  `ProviderTurnControlService.test.ts` a steered reply with its question; `ProjectionStore.test.ts`
-  that the latest reply passes over exactly what `isSlashCommand` reads as a command, past a run of
+  20 newer settled asks; `EffectWorker.test.ts` the steer fallback's shared receipt (a steered
+  reply with its question lost its test when upstream deleted `ProviderTurnControlService.test.ts`);
+  `ProjectionStore.test.ts` that the latest reply passes over exactly what `isSlashCommand` reads as a command, past a run of
   commands longer than one read; `ThreadAsk.test.ts` a turn-end ask landing past a command sent
   after its run; shared `composerContextReferences.test.ts` the agent's text either way, a record
   stamped `replaced`, `missing` or ended, or naming another line, never read as the answer, a reply

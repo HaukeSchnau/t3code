@@ -53,7 +53,6 @@ const makePeers = Effect.gen(function* () {
   >([]);
   const renewals = yield* Ref.make<ReadonlyArray<string>>([]);
   const links = PeerLinks.PeerLinks.of({
-    enabled: Effect.succeed(true),
     stored: Ref.get(linked).pipe(Effect.map((names) => names.map(linkTo))),
     resolve: (environmentId, options) =>
       Effect.gen(function* () {

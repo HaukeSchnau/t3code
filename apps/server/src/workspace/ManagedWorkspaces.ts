@@ -149,10 +149,12 @@ export class ManagedWorkspaces extends Context.Service<
     readonly discard: (path: string) => Effect.Effect<void, ManagedWorkspaceError>;
     /**
      * Explicit deletion. Managed workspaces refuse while an active or running
-     * thread uses them; other paths go to upstream's Git worktree removal.
+     * thread uses them; other paths go to `otherwise`, upstream's removal, which
+     * defaults to its Git worktree removal.
      */
     readonly removeWorktree: (
       input: VcsRemoveWorktreeInput,
+      otherwise?: Effect.Effect<void, GitCommandError>,
     ) => Effect.Effect<void, ManagedWorkspaceError | GitCommandError>;
   }
 >()("t3/workspace/ManagedWorkspaces") {}
@@ -518,9 +520,9 @@ const make = Effect.gen(function* () {
 
   const removeWorktree: ManagedWorkspaces["Service"]["removeWorktree"] = Effect.fn(
     "ManagedWorkspaces.removeWorktree",
-  )(function* (input) {
+  )(function* (input, otherwise) {
     const root = yield* managedRootOf(input.path);
-    if (root === null) return yield* git.removeWorktree(input);
+    if (root === null) return yield* otherwise ?? git.removeWorktree(input);
     yield* assertUnused(root);
     yield* deleteManaged(root, input.cwd);
   });

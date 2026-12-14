@@ -39,20 +39,24 @@ merge conflicts easier to reason about.
   onward therefore runs under a different id (upstream 054, 055 and 056 run as 77, 78 and 79;
   upstream 057 to 066 run as 82 to 91, 067 to 069 as 92 to 94, 070 to 072 as 96 to 98, 073 to
   081 as 100 to 108, 082 to 111 as 117 to 146, after fork 115 and 116, 112 to 125 as 149 to
-  162, after fork 147 and 148, 126 as 164, after fork 163, and 127 to 133 as 167 to 173, after
-  fork 165 and 166; fork-only migrations such as 95, 99, 109 to 116, 147, 148, 163, 165 and 166
-  take the ids around them), and some source filenames share a numeric prefix with a fork migration. Keep upstream's filenames and point the fork's registry
+  162, after fork 147 and 148, 126 as 164, after fork 163, 127 to 133 as 167 to 173, after
+  fork 165 and 166, and 134 to 144 as 176 to 186, after fork 174 and 175; fork-only migrations
+  such as 95, 99, 109 to 116, 147, 148, 163, 165, 166, 174 and 175 take the ids around them).
+  Upstream's `LONG_MIGRATION_IDS` lists upstream ids too; map each by name, and some source filenames share a numeric prefix with a fork migration. Keep upstream's filenames and point the fork's registry
   ids at them, so a sync never sees a rename as a delete. Upstream migration tests and
   `apps/server/scripts/migrate-dev-db.test.ts` hardcode upstream ids; rewrite them to the fork
   ids. `migrate-dev-db.ts` itself reads the registry, so its slot collision check uses fork ids.
 - 164 was `redesign`'s alone until the 9 Dec sync, while `main` builds ran 165 and 166. Such a
-  ledger has no 164, which the migrator would skip and `assertV2MigrationsCanRun` rejects, so
-  `reconcileScheduledTaskPendingOutcomeId` runs 164 and records it first.
+  ledger has no 164, which the migrator would skip, so `reconcileScheduledTaskPendingOutcomeId`
+  runs 164 and records it. Old `redesign` builds also recorded `CapsuleMoves` at 149, which
+  `reconcileCapsuleMovesId` drops. Upstream's `checkMigrationHistory` only reads the ledger and
+  runs before either repair, so it checks the history with both repairs applied in memory
+  (`withScheduledTaskPendingOutcome`, `withoutRedesignCapsuleMoves`).
 - `ORCHESTRATION_V2_MIGRATION_ID` in `Migrations.ts` holds the fork id of upstream's
   `OrchestrationV2` migration (78). `runMigrations` uses it where upstream uses
-  `FIRST_V2_MIGRATION_ID` (55): it decides when to call `reconcileV2PreviewMigration` and
-  `assertV2MigrationsCanRun`. The assert fails startup when the migrator would skip a V2 migration,
-  that is, when an id from 78 up to the highest recorded one carries another name. The reconcile
+  `FIRST_V2_MIGRATION_ID` (55): `checkMigrationHistory` fails startup when the migrator would skip
+  a V2 migration, that is, when an id from 78 up to the highest recorded one carries another name,
+  or when the ledger records a V2-range id this build doesn't know. `reconcileV2PreviewMigration`
   only rewrites ledgers that recorded `OrchestrationV2` at 53 or 54, which upstream preview builds
   did, so it does nothing on fork databases. Its upstream tests seed such preview ledgers, so the
   fork replaces them with one test that proves the reconcile is a no-op on a fork ledger. Move the

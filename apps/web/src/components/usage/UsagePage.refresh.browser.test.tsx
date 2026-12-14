@@ -118,9 +118,17 @@ function presentation(phase = "connected") {
 
 const setPresentations = (entries: ReadonlyArray<readonly [EnvironmentId, object]>) =>
   act(() => appAtomRegistry.set(state.presentations, new Map(entries) as Presentations));
-const setNow = (iso: string) => vi.mocked(Date.now).mockReturnValue(Date.parse(iso));
+// Limits also read the minute tick, which uses `new Date()`, so the whole Date is mocked.
+const setNow = (iso: string) => vi.setSystemTime(new Date(iso));
+function mockNow(iso: string) {
+  setNow(iso);
+  return { [Symbol.dispose]: () => vi.useRealTimers() };
+}
 const resetsIn = (countdown: string) =>
-  page.getByRole("button", { name: `codex: 60% left, resets in ${countdown}`, exact: false });
+  page
+    .getByRole("cell")
+    .filter({ hasText: "60% left" })
+    .filter({ hasText: `resets in ${countdown}` });
 const refreshButton = () => page.getByRole("button", { name: "Refresh limits" });
 const selectMetric = (label: string) => userEvent.click(page.getByRole("button", { name: label }));
 
@@ -154,7 +162,7 @@ it.each([
 ])(
   "refreshes the visible limits countdown from the %s toolbar without switching tabs, even when quota is unchanged",
   async (_layout, width) => {
-    using _now = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-09-11T12:00:00Z"));
+    using _now = mockNow("2026-09-11T12:00:00Z");
     using test = await setup();
     await page.viewport(width, 900);
     await using _screen = await renderUsagePage();
@@ -173,7 +181,7 @@ it.each([
 );
 
 it("uses the current time when returning to limits from tokens", async () => {
-  using _now = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-09-11T12:00:00Z"));
+  using _now = mockNow("2026-09-11T12:00:00Z");
   using _test = await setup();
   await using _screen = await renderUsagePage();
   await selectMetric("Tokens");
@@ -185,7 +193,7 @@ it("uses the current time when returning to limits from tokens", async () => {
 });
 
 it("refreshes each time Limits opens, once per StrictMode mount", async () => {
-  using _now = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-09-11T12:00:00Z"));
+  using _now = mockNow("2026-09-11T12:00:00Z");
   using _test = await setup("tokens");
   await using _screen = await renderUsagePage({ strict: true });
   expect(state.refreshProviders).not.toHaveBeenCalled();
@@ -199,7 +207,7 @@ it("refreshes each time Limits opens, once per StrictMode mount", async () => {
 });
 
 it("waits for connection and refreshes new environments during a slow refresh", async () => {
-  using _now = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-09-11T12:00:00Z"));
+  using _now = mockNow("2026-09-11T12:00:00Z");
   using test = await setup();
   const { environmentId } = test;
   await setPresentations([[environmentId, presentation("disconnected")]]);
@@ -228,7 +236,7 @@ it("waits for connection and refreshes new environments during a slow refresh", 
 
 it("keeps manual refresh busy until the already-running automatic check settles", async () => {
   let finishRefresh!: () => void;
-  using _now = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-09-11T12:00:00Z"));
+  using _now = mockNow("2026-09-11T12:00:00Z");
   using _test = await setup();
   state.refreshProviders.mockImplementationOnce(
     () => new Promise((resolve) => (finishRefresh = () => resolve(undefined))),

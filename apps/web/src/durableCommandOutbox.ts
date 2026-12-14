@@ -87,7 +87,8 @@ const DurableThreadBootstrap = Schema.Struct({
     Schema.Struct({
       requireWorktree: Schema.optionalKey(Schema.Boolean),
       projectCwd: Schema.String,
-      baseBranch: Schema.String,
+      baseBranch: Schema.optionalKey(Schema.String),
+      plainProjectBaseBranch: Schema.optionalKey(Schema.String),
       branch: Schema.optionalKey(Schema.String),
       startFromOrigin: Schema.optionalKey(Schema.Boolean),
       repositories: Schema.optionalKey(Schema.Array(Schema.Struct({ path: Schema.String }))),
@@ -467,7 +468,9 @@ export interface DurableComposerSend {
   } | null;
   readonly prepareWorktree: {
     readonly projectCwd: string;
-    readonly baseBranch: string;
+    /** Absent for a folder without Git, which may name the branch to start the repository on. */
+    readonly baseBranch?: string;
+    readonly plainProjectBaseBranch?: string;
     readonly startFromOrigin: boolean;
     /** Tracked repositories the worktree takes; absent leaves the choice to the server. */
     readonly repositories?: ReadonlyArray<{ readonly path: string }>;
@@ -513,7 +516,12 @@ function threadBootstrap(
         : {
             prepareWorktree: {
               projectCwd: send.prepareWorktree.projectCwd,
-              baseBranch: send.prepareWorktree.baseBranch,
+              ...(send.prepareWorktree.baseBranch === undefined
+                ? {}
+                : { baseBranch: send.prepareWorktree.baseBranch }),
+              ...(send.prepareWorktree.plainProjectBaseBranch === undefined
+                ? {}
+                : { plainProjectBaseBranch: send.prepareWorktree.plainProjectBaseBranch }),
               ...(send.prepareWorktree.startFromOrigin ? { startFromOrigin: true } : {}),
               ...(send.prepareWorktree.repositories
                 ? { repositories: send.prepareWorktree.repositories }

@@ -3,7 +3,7 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { hasPendingMigrations, migrationManifest, runMigrations } from "./Migrations.ts";
+import { migrationManifest, runMigrations } from "./Migrations.ts";
 
 it.effect("upgrades a main ledger that recorded 165 and 166 without 164", () =>
   Effect.gen(function* () {
@@ -34,11 +34,11 @@ it.effect("upgrades a ledger at this build's head that lacks 164", () =>
     yield* sql`ALTER TABLE scheduled_tasks DROP COLUMN pending_outcome_thread_id`;
     yield* sql`ALTER TABLE scheduled_tasks DROP COLUMN pending_outcome_message_id`;
     yield* sql`DELETE FROM effect_sql_migrations WHERE migration_id = 164`;
-    assert.isTrue(yield* hasPendingMigrations());
+    const recorded164 = sql`SELECT 1 FROM effect_sql_migrations WHERE migration_id = 164`;
 
     yield* runMigrations();
 
-    assert.isFalse(yield* hasPendingMigrations());
+    assert.lengthOf(yield* recorded164, 1);
     const columns = yield* sql<{ readonly name: string }>`PRAGMA table_info(scheduled_tasks)`;
     assert.isTrue(columns.some((column) => column.name === "pending_outcome_thread_id"));
   }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),

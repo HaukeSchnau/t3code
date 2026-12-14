@@ -6,5 +6,14 @@
     // A cold check takes minutes; Calder keeps tsconfig.tsbuildinfo between runs.
     "incremental": true
   },
-  "include": ["src", "vite.config.ts", "scripts", "integration", "../../scripts/lib"]
+  "include": [
+    "src",
+    "stories",
+    "replays",
+    "testkit",
+    "vite.config.ts",
+    "scripts",
+    "benchmarks",
+    "../../scripts/lib"
+  ]
 }

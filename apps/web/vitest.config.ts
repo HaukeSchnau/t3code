@@ -141,7 +141,7 @@ const browserTestProject = {
 const unitTestProjects = [
   // Most files share one module graph per worker: a fresh one per file took more CPU than
   // their tests.
-  defineProject({
+  {
     extends: true,
     test: {
       name: "unit",
@@ -151,10 +151,10 @@ const unitTestProjects = [
       setupFiles: unitSetupFiles,
       ...timeouts,
     },
-  }),
+  } satisfies TestProjectInlineConfiguration,
   // Files that mock or stub get a VM context each, in workers that run many files. A process
   // per file cost most of the suite's CPU.
-  defineProject({
+  {
     extends: true,
     test: {
       name: "unit-vm",
@@ -164,8 +164,8 @@ const unitTestProjects = [
       setupFiles: unitSetupFiles,
       ...timeouts,
     },
-  }),
-  defineProject({
+  } satisfies TestProjectInlineConfiguration,
+  {
     extends: true,
     test: {
       name: "unit-isolated",
@@ -173,7 +173,7 @@ const unitTestProjects = [
       setupFiles: unitSetupFiles,
       ...timeouts,
     },
-  }),
+  } satisfies TestProjectInlineConfiguration,
 ];
 
 export default defineConfig(async (configEnv) => {

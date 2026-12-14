@@ -45,9 +45,7 @@ ${draft.text.slice(0, cursor)}
 </composer_before>${selectionBlock}
 <composer_after>
 ${draft.text.slice(selectionEnd)}
-</composer_after>
-
-Return only a JSON object with a single "transcription" string containing the cleaned transcript. This response format overrides any output-format instructions above. Do not include Markdown fences or commentary.`;
+</composer_after>`;
 }
 
 /** Builds the prompt for a spoken instruction that rewrites the selection or writes text at the cursor. */

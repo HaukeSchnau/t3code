@@ -73,7 +73,7 @@ A cap alone lets a session that keeps growing swap at its ceiling: Claude sessio
 8 GiB over hours of back-to-back turns, and their swap slowed the whole host. So when a turn opens
 a live session whose scope holds more than half its memory cap or 1.5 GiB, whichever is lower
 (`AgentScope.memory`: anonymous memory and swap, page cache left out), `ProviderSessionManager`
-releases it first, as it does when Linked environments changed, and the turn resumes the thread
+releases it first, and the turn resumes the thread
 natively in a fresh process. The fixed size exists because half a large cap is never reached: on
 2 Dec dev-hauke's 8 GiB cap put half at 4 GiB, and its agents ran out of memory with a dozen
 sessions of 1 to 2.4 GB. `T3CODE_AGENT_SESSION_RECYCLE_AT` sets a host's own size, such as `1G`
