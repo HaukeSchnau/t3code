@@ -9,6 +9,7 @@ import * as Electron from "electron";
 // Servers accept `t3code://` returns for mobile already. The window catches the redirect before
 // it leaves, so the result never reaches the OS handler that would open it as an app link.
 const RETURN_TO = "t3code://oidc";
+const RETURN_URL = new URL(RETURN_TO);
 // A provider that keeps a session in cookies then signs a later silent attempt in too.
 const PARTITION = "persist:oidc-sign-in";
 const SILENT_TIMEOUT = Duration.seconds(30);
@@ -64,9 +65,12 @@ export const signInWithOidc = Effect.fn("DesktopOidcSignIn.signInWithOidc")(func
       resume(Effect.succeed(result));
     };
     const intercept = (event: Electron.Event, target: string) => {
-      if (!target.startsWith(`${RETURN_TO}?`) && !target.startsWith(`${RETURN_TO}#`)) return;
+      const url = URL.parse(target);
+      // `t3code` is registered as a standard scheme, so Chromium reports this return as
+      // `t3code://oidc/?…`, with a root path the server never sent.
+      if (url?.protocol !== RETURN_URL.protocol || url.host !== RETURN_URL.host) return;
       event.preventDefault();
-      finish(readOidcSignInResult(new URL(target), { origin, clientState }));
+      finish(readOidcSignInResult(url, { origin, clientState }));
     };
     window.webContents.on("will-redirect", intercept);
     window.webContents.on("will-navigate", intercept);
