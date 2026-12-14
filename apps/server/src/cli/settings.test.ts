@@ -222,7 +222,7 @@ it.live("idle --drain takes the release lease, and still answers servers without
         : server.fetch(input, init);
     };
     const answered = yield* idle(older);
-    assert.equal(answered.exitCode, 1);
+    assert.equal(answered.exitCode, 75);
     assert.equal(
       answered.stdout,
       "T3 Code is busy with 1 thread:\n(thread-asking) waits for an answer to its question",
