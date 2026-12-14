@@ -365,6 +365,20 @@ describe("failed-run asks", () => {
     expect(decide(lost, raiseFailed("again", "run-1"), null, failedRuns)).toBe(lost);
   });
 
+  it("opens again when its queued reply is cancelled, unless a newer failure waits", () => {
+    const replyId = MessageId.make("reply-1");
+    const answered = threadAfterUserReply(
+      decide(thread(), raiseFailed("old", "run-1"), null, failedRuns),
+      replyId,
+      now,
+    );
+    const cancel = (current: OrchestrationV2AppThread) =>
+      statuses(threadAfterCancelledReply(current, replyId, now, { messages: [], runs: [] }));
+    expect(cancel(answered)).toEqual(["old:open"]);
+    const newer = decide(answered, raiseFailed("new", "run-2"), null, failedRuns);
+    expect(cancel(newer)).toEqual(["old:answered", "new:open"]);
+  });
+
   it("neither replaces a detected turn-end ask nor is replaced by one", () => {
     const failed = decide(thread(), raiseFailed("f", "run-1"), null, failedRuns);
     const detected = decide(failed, raise("detected", turnEnd("run-2")));

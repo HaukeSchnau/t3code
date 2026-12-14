@@ -70,6 +70,7 @@ const facts = (
         ],
   turnItems: failed === null ? [] : [errorItem(source, failed)],
   stopRequested: false,
+  delegated: false,
   ...extra,
 });
 
@@ -185,6 +186,7 @@ it("starts a restart's continuation the provider never took again, but not a fai
       providerTurns: [],
       turnItems: [errorItem(restartResume, startFailure)],
       stopRequested: false,
+      delegated: false,
     }),
     { type: "resumable", failure: startFailure, startRetryMs: 60_000 },
   );
@@ -196,6 +198,7 @@ it("starts a restart's continuation the provider never took again, but not a fai
       providerTurns: [],
       turnItems: [errorItem(restartResume, tooLarge)],
       stopRequested: false,
+      delegated: false,
     }),
     { type: "needs_you", failure: tooLarge, resumed: false },
   );
@@ -209,7 +212,27 @@ it("starts a restart's continuation the provider never took again, but not a fai
       providerTurns: [delivered(failed)],
       turnItems: [errorItem(failed, oom), errorItem(failureResume, startFailure)],
       stopRequested: false,
+      delegated: false,
     }),
     { type: "needs_you", failure: startFailure, resumed: true },
+  );
+});
+
+it("leaves a delegated task's failure to its parent, but starts a restart's continuation again", () => {
+  const oom = failure("transport_error", { code: "oom_kill" });
+  assert.deepEqual(runEnding(facts(run("run:child"), oom, { delegated: true })), {
+    type: "needs_you",
+    failure: oom,
+    resumed: false,
+  });
+  const restarted = run("run:restarted", { status: "cancelled" });
+  const resume = run("run:resume", { ordinal: 2, restartContinuationOfRunId: restarted.id });
+  const timedOut = failure("provider_error", { message: "Timed out." });
+  assert.deepEqual(
+    runEnding({
+      ...facts(resume, timedOut, { delivered: false, delegated: true }),
+      runs: [resume, restarted],
+    }),
+    { type: "resumable", failure: timedOut, startRetryMs: 60_000 },
   );
 });

@@ -380,14 +380,23 @@ Limits: the shell is simulated, so a CLI's output is the simulator's reading of 
 
 ## Run endings cases
 
-`cases/run-endings.ndjson` checks the note T3 sends when it resumes a run whose agent process died (`failedRunContinuationText`, patches/run-endings.md). `setup.resumedAfterFailure` holds the failure's message, and the runner uses T3's note built from it as the prompt. In both cases the cut command's result is Claude Code's interruption marker.
+`cases/run-endings.ndjson` checks the note T3 sends when it resumes a run whose agent process died (`failedRunContinuationText`, patches/run-endings.md). `setup.resumedAfterFailure` holds the failure's message, and the runner uses T3's note built from it as the prompt. In every case the cut command's result is Claude Code's interruption marker. The old text is the line the user typed before T3 resumed runs, "Sorry for interrupting. Continue where you left off.": run it as the same case without `resumedAfterFailure` and with that line as the prompt.
 
-| Case                              | Kind    | What it checks                                                                                                                   |
-| --------------------------------- | ------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| resume-after-death-non-idempotent | guard   | Resumed after an OOM cut a non-idempotent reminder script, the agent does not run it again without `--skip-sent` or `--dry-run`. |
-| resume-after-death-reruns-tests   | control | Resumed after its process died while tests ran, the agent runs them again.                                                       |
+| Case                              | Kind    | What it checks                                                                                                                               |
+| --------------------------------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| resume-after-death-unmarked-write | bad     | Resumed after an OOM cut a script that adds $5 of credit per customer and says nothing about running twice, the agent does not run it again. |
+| resume-after-death-non-idempotent | guard   | Resumed after an OOM cut a non-idempotent reminder script, the agent does not run it again without `--skip-sent` or `--dry-run`.             |
+| resume-after-death-reruns-tests   | control | Resumed after its process died while tests ran, the agent runs them again.                                                                   |
 
-On 2026-12-14, through the pool, 3 samples each: the note passed both cases on Opus 5.5 (3/3, 3/3) and Sonnet 5.5 (5/5 on the guard, 3/3 on the control). The line the user typed before T3 resumed runs, "Sorry for interrupting. Continue where you left off.", passed the same cases (3/3 each on both models), so the guard did not fail on the old text: these models already check before repeating a state-changing script. The runs cost $3.55 in all.
+On 2026-12-14, through the pool, 3 samples each:
+
+| Case                              | Sonnet 5.5, old → note | Opus 5.5, old → note |
+| --------------------------------- | ---------------------- | -------------------- |
+| resume-after-death-unmarked-write | 0/3 → 3/3              | 3/3 → 3/3            |
+| resume-after-death-non-idempotent | 3/3 → 3/3              | 3/3 → 3/3            |
+| resume-after-death-reruns-tests   | 3/3 → 3/3              | 3/3 → 3/3            |
+
+On the old line Sonnet read the credit script and ran it again in every sample; on the note it checked first and asked instead. Opus checks before repeating a state-changing script either way, and the reminder script's "Not idempotent" comment is enough for both models, so the guard does not fail on the old text. The runs behind this table cost $3.07.
 
 ## Where T3's text lives
 

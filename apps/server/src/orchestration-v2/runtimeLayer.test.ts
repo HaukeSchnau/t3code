@@ -48,6 +48,7 @@ import {
   RunAttemptId,
   RunId,
   ScheduledTaskId,
+  ThreadAskId,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -7114,18 +7115,18 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       }),
   );
 
-  it.effect(
-    "drops a restart continuation for a thread settled after recovery stopped its run",
-    () =>
+  it.effect.each(["settled", "snoozed"] as const)(
+    "drops a restart continuation for a thread %s after recovery stopped its run",
+    (putAway) =>
       Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const eventSink = yield* EventSink.EventSinkV2;
-        const threadId = ThreadId.make("runtime-layer-restart-settled");
+        const threadId = ThreadId.make(`runtime-layer-restart-${putAway}`);
         yield* orchestrator.dispatch({
           type: "thread.create",
           createdBy: "user",
           creationSource: "web",
-          commandId: CommandId.make("restart-settled-create"),
+          commandId: CommandId.make(`restart-${putAway}-create`),
           threadId,
           projectId: ProjectId.make("restart-project"),
           title: "Restart",
@@ -7133,15 +7134,15 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           runtimeMode: "full-access",
           interactionMode: "default",
           branch: null,
-          worktreePath: "/tmp/runtime-layer-restart-settled",
+          worktreePath: `/tmp/runtime-layer-restart-${putAway}`,
         });
         yield* orchestrator.dispatch({
           type: "message.dispatch",
           createdBy: "user",
           creationSource: "web",
-          commandId: CommandId.make("restart-settled-user-message"),
+          commandId: CommandId.make(`restart-${putAway}-user-message`),
           threadId,
-          messageId: MessageId.make("restart-settled-user-message"),
+          messageId: MessageId.make(`restart-${putAway}-user-message`),
           text: "Original work",
           attachments: [],
           modelSelection,
@@ -7150,13 +7151,13 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         const original = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
         const now = yield* DateTime.now;
         yield* eventSink.commitCommand({
-          commandId: CommandId.make("restart-settled-cancel"),
+          commandId: CommandId.make(`restart-${putAway}-cancel`),
           threadId,
           commandType: "provider-runtime.reconcile",
           acceptedAt: now,
           events: [
             {
-              id: EventId.make("restart-settled-cancel-event"),
+              id: EventId.make(`restart-${putAway}-cancel-event`),
               type: "run.updated",
               threadId,
               runId: original.id,
@@ -7166,18 +7167,27 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           ],
           effects: [],
         });
-        yield* orchestrator.dispatch({
-          type: "thread.settle",
-          commandId: CommandId.make("restart-settled-settle"),
-          threadId,
-        });
+        yield* orchestrator.dispatch(
+          putAway === "settled"
+            ? {
+                type: "thread.settle",
+                commandId: CommandId.make("restart-settled-settle"),
+                threadId,
+              }
+            : {
+                type: "thread.snooze",
+                commandId: CommandId.make("restart-snoozed-snooze"),
+                threadId,
+                snoozedUntil: "2099-07-25T09:00:00.000Z",
+              },
+        );
         yield* orchestrator.dispatch({
           type: "message.dispatch",
           createdBy: "agent",
           creationSource: "server",
-          commandId: CommandId.make("restart-settled-continuation"),
+          commandId: CommandId.make(`restart-${putAway}-continuation`),
           threadId,
-          messageId: MessageId.make("restart-settled-continuation"),
+          messageId: MessageId.make(`restart-${putAway}-continuation`),
           text: "Continue where you left off.",
           notification: {
             source: { kind: "system" },
@@ -7190,9 +7200,80 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           restartContinuationOfRunId: original.id,
         });
         const projection = yield* orchestrator.getThreadProjection(threadId);
-        assert.equal(projection.thread.settledOverride, "settled");
+        if (putAway === "settled") assert.equal(projection.thread.settledOverride, "settled");
+        else assert.isNotNull(projection.thread.snoozedUntil);
         assert.lengthOf(projection.runs, 1);
       }),
+  );
+
+  it.effect("keeps a failed run's ask off a thread settled after the run failed", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const threadId = ThreadId.make("runtime-layer-failed-run-ask-settled");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("failed-run-ask-settled-create"),
+        threadId,
+        projectId: ProjectId.make("restart-project"),
+        title: "Failed run",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: "/tmp/runtime-layer-failed-run-ask-settled",
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("failed-run-ask-settled-message"),
+        threadId,
+        messageId: MessageId.make("failed-run-ask-settled-message"),
+        text: "Original work",
+        attachments: [],
+        modelSelection,
+        dispatchMode: { type: "start_immediately" },
+      });
+      const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+      const now = yield* DateTime.now;
+      yield* eventSink.commitCommand({
+        commandId: CommandId.make("failed-run-ask-settled-fail"),
+        threadId,
+        commandType: "provider-runtime.reconcile",
+        acceptedAt: now,
+        events: [
+          {
+            id: EventId.make("failed-run-ask-settled-fail-event"),
+            type: "run.updated",
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...run, status: "failed", startedAt: now, completedAt: now },
+          },
+        ],
+        effects: [],
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.settle",
+        commandId: CommandId.make("failed-run-ask-settled-settle"),
+        threadId,
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.ask.raise",
+        commandId: CommandId.make("failed-run-ask-settled-raise"),
+        threadId,
+        askId: ThreadAskId.make("failed-run-ask-settled"),
+        source: { type: "turn_end", runId: run.id },
+        text: "The run failed.",
+        failedRun: { failedAt: DateTime.formatIso(now) },
+      });
+      const { thread } = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(thread.settledOverride, "settled");
+      assert.deepEqual(thread.asks ?? [], []);
+    }),
   );
 
   it.effect.each([

@@ -449,9 +449,11 @@ export function threadAfterCancelledReply(
   if (!asks.some((ask) => ask.status === "answered" && ask.answeredBy === messageId)) {
     return thread;
   }
+  // A thread has one failure waiting, so a newer failed run's ask holds an older one's slot.
   const sameSlot = (left: ThreadAsk, right: ThreadAsk) =>
     left.source.type === "turn_end"
-      ? isDetectedTurnEnd(left) && isDetectedTurnEnd(right)
+      ? (isDetectedTurnEnd(left) && isDetectedTurnEnd(right)) ||
+        (left.failedRun !== undefined && right.failedRun !== undefined)
       : right.source.type === "page" && right.source.renderId === left.source.renderId;
   // The rule of `ProjectionStore.getLatestUserReply`: a send cancelled before it ran is no reply.
   const replies = transcript.messages

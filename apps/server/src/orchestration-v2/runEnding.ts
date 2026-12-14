@@ -1,4 +1,5 @@
 import {
+  isDelegatedAppThread,
   isOrchestrationV2WorkActive,
   type OrchestrationV2ProviderFailure,
   type OrchestrationV2ProviderTurn,
@@ -35,6 +36,7 @@ export type RunEnding =
   /**
    * The failure was not the turn's, so T3 resumes it once. `failure` is what the agent hears about.
    * `startRetryMs`: the provider never took the resuming turn's prompt, so it starts again then.
+   * A delegated task's own failure is not resumed: its parent hears of it and decides.
    */
   | {
       readonly type: "resumable";
@@ -42,8 +44,9 @@ export type RunEnding =
       readonly startRetryMs: number | null;
     }
   /**
-   * A person has to look at it. `resumed`: it already was T3's automatic resume of a failed run.
-   * A failure without an error item, and an interruption nobody asked for, have no `failure`.
+   * A person has to look at it, or for a delegated task its parent. `resumed`: it already was T3's
+   * automatic resume of a failed run. A failure without an error item, and an interruption nobody
+   * asked for, have no `failure`.
    */
   | {
       readonly type: "needs_you";
@@ -65,6 +68,8 @@ export interface RunEndingFacts {
   /** At least those runs' error items. */
   readonly turnItems: Parameters<typeof latestRootProviderFailure>[1];
   readonly stopRequested: boolean;
+  /** The run's thread reports to the parent that delegated it. */
+  readonly delegated: boolean;
 }
 
 /**
@@ -134,7 +139,7 @@ export function runEnding(facts: RunEndingFacts): RunEnding | null {
   const resumed =
     facts.runs.find((candidate) => candidate.id === run.restartContinuationOfRunId)?.status ===
     "failed";
-  return failure !== null && !resumed && notTheTurnsFault(failure)
+  return failure !== null && !resumed && !facts.delegated && notTheTurnsFault(failure)
     ? { type: "resumable", failure, startRetryMs: null }
     : { type: "needs_you", failure, resumed };
 }
@@ -231,6 +236,7 @@ export const readRunEnding = Effect.fn("runEnding.read")(function* <E>(
     providerTurns,
     turnItems,
     stopRequested: yield* runStopRequested(read, thread, run),
+    delegated: isDelegatedAppThread(thread),
   });
   return { thread, run, ending };
 });

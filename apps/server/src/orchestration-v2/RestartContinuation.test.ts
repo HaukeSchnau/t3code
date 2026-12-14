@@ -176,7 +176,7 @@ it.effect.each(["completed", "waiting", "cancelled"] as const)(
               recoverDelegatedTask: () => Effect.void,
               dispatch: (command) => {
                 commands.push(command);
-                return Effect.succeed({} as never);
+                return Effect.succeed({ storedEvents: [] } as never);
               },
             }),
             ServerSettings.layerTest({ continueThreadsAfterServerUpdate: true }),
@@ -412,7 +412,7 @@ it.effect("does not duplicate delivery and yields to newer user work or opt-out"
         commands.push(command);
         if (command.type === "message.dispatch")
           projection = { ...projection, messages: [{ id: command.messageId } as never] };
-        return Effect.succeed({} as never);
+        return Effect.succeed({ storedEvents: [] } as never);
       },
     });
     const layerEnabled = Layer.merge(
@@ -740,7 +740,7 @@ it.effect("does not cancel or resume a run that completes while shutdown intent 
             dispatch: () =>
               Effect.sync(() => {
                 dispatched = true;
-                return {} as never;
+                return { storedEvents: [] } as never;
               }),
           }),
         ),
@@ -764,7 +764,7 @@ const continuationDispatches = (
             recoverDelegatedTask: () => Effect.void,
             dispatch: (command) => {
               if (command.type === "message.dispatch") dispatches.push(command);
-              return Effect.succeed({} as never);
+              return Effect.succeed({ storedEvents: [] } as never);
             },
           }),
           ServerSettings.layerTest({ continueThreadsAfterServerUpdate: true }),
@@ -1364,12 +1364,18 @@ describe("a failed run", () => {
       readonly continueThreads?: boolean;
       readonly sourceRunId?: RunId;
       readonly cause?: "run_failed" | "provider_exit";
+      /** False: the command accepts the resume without starting a run. */
+      readonly startsRun?: boolean;
+      readonly afterDispatch?: (
+        projection: OrchestrationV2ThreadProjection,
+      ) => OrchestrationV2ThreadProjection;
     } = {},
   ) =>
     Effect.gen(function* () {
       const commands: Array<
         Parameters<ThreadManagementService.ThreadManagementService["Service"]["dispatch"]>[0]
       > = [];
+      let current = projection;
       yield* continueRestartedRun({
         threadId,
         sourceRunId: options.sourceRunId ?? runId,
@@ -1378,11 +1384,15 @@ describe("a failed run", () => {
         Effect.provide(
           Layer.merge(
             Layer.mock(ThreadManagementService.ThreadManagementService)({
-              getThreadRecords: () => Effect.succeed(projection),
+              getThreadRecords: () => Effect.succeed(current),
               recoverDelegatedTask: () => Effect.void,
               dispatch: (command) => {
                 commands.push(command);
-                return Effect.succeed({} as never);
+                current = options.afterDispatch?.(current) ?? current;
+                const started = command.type === "message.dispatch" && options.startsRun !== false;
+                return Effect.succeed({
+                  storedEvents: started ? [{ event: { type: "run.created" } }] : [],
+                } as never);
               },
             }),
             ServerSettings.layerTest({
@@ -1405,6 +1415,30 @@ describe("a failed run", () => {
       assert.include(command.text, "Check what that turn actually finished");
       assert.include(command.text, "Before you repeat one that changes state");
     }),
+  );
+
+  it.effect(
+    "asks when its resume was accepted without starting, unless the thread was put away",
+    () =>
+      Effect.gen(function* () {
+        const notStarted = yield* answer(failedRun(), { startsRun: false });
+        assert.deepEqual(
+          notStarted.map((command) => command.type),
+          ["message.dispatch", "thread.ask.raise"],
+        );
+        const archived = yield* answer(failedRun(), {
+          startsRun: false,
+          afterDispatch: (projection) =>
+            ({
+              ...projection,
+              thread: { ...projection.thread, archivedAt: now },
+            }) as unknown as OrchestrationV2ThreadProjection,
+        });
+        assert.deepEqual(
+          archived.map((command) => command.type),
+          ["message.dispatch"],
+        );
+      }),
   );
 
   it.effect("goes to Needs you when it failed again after its resume", () =>
@@ -1499,8 +1533,8 @@ describe("a failed run", () => {
           { ...failed.runs[0]!, id: RunId.make("run:later"), ordinal: 2, status: "running" },
         ],
       } as unknown as OrchestrationV2ThreadProjection;
-      const refused = { class: "provider_error", message: "Flagged.", code: "cyberPolicy" };
-      const delegated = failedRun(refused);
+      // A process death, which a top-level thread would resume: the parent hears of it instead.
+      const delegated = failedRun();
       const child = {
         ...delegated,
         thread: {

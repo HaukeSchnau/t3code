@@ -2,11 +2,11 @@
 
 ## Requirement
 
-A run that dies is never left unanswered. T3 resumes it once by itself when the failure was not
-the turn's own, and otherwise, or when that resume fails too, the thread shows in Needs you with
-the failure in one line and a one-tap continue. A delegated task reports the failure to its parent
-instead. A run someone stopped (the user, the watchdog's force stop, a parent's cancel), a usage
-limit and an overloaded Codex model stay with their own paths.
+A run that dies is never left unanswered. T3 resumes it once by itself when the failure was not the
+turn's own, and otherwise, or when that resume fails too, the thread shows in Needs you with the
+failure in one line and a one-tap continue. A delegated task's failure goes to its parent instead,
+which decides whether to send it on. A run someone stopped (the user, the watchdog's force stop, a
+parent's cancel), a usage limit and an overloaded Codex model stay with their own paths.
 
 ## Why upstream doesn't meet it
 
@@ -21,22 +21,24 @@ and every interrupted run (54) carried a Stop request.
 ## Implementation
 
 `runEnding` in `apps/server/src/orchestration-v2/runEnding.ts` decides how a run ended, once, for
-everything that acts on it: completed, stopped, recovering (usage limit, Codex overload),
-resumable, or needs you. A failure is resumable when its producer marks it retryable, or when it
-is a transport or unknown failure (process death, a dropped stream) that its producer did not mark
-not retryable. A run that already was T3's resume of a failed run needs you, also when that resume
-failed before the provider took it. An interrupted run without a Stop request needs you too. Force
-stop kills the process before it settles the run, so both of its paths (the settle, and the
-interrupt when no provider turn exists yet) record the Stop on a run the killed process already
-failed, and a failed-run ask is refused for a run with a Stop.
+everything that acts on it: completed, stopped, recovering (usage limit, Codex overload), resumable,
+or needs you. A failure is resumable when its producer marks it retryable, or when it is a transport
+or unknown failure (process death, a dropped stream) that its producer did not mark not retryable,
+and its thread is not a delegated task. A run that already was T3's resume of a failed run needs
+you, also when that resume failed before the provider took it. An interrupted run without a Stop
+request needs you too. Force stop kills the process before it settles the run, so both of its paths
+(the settle, and the interrupt when no provider turn exists yet) record the Stop on a run the killed
+process already failed. A failed-run ask is refused for a run with a Stop, and on a thread settled,
+archived or deleted since, so it never brings a settled thread back.
 
-- `Orchestrator.answerFailedRun`, run from the terminal run reaction before the parent hears of
-  the failure, writes a `provider-runtime.continue` effect with cause `run_failed`: under the
-  restart continuation's id for a resumable run, so a delegated task stays open and its thread
-  unsettled (patches/restart-continuation-settlement.md), or under `effect:failed-run:<run>@<end>`
-  for a top-level run that needs you. It replaces the start retry for continuations the provider
-  never took, which it carries on with their cause and crash budget. Every failed source goes
-  through `runEnding`, whichever effect woke it, so only a restart's continuation starts again.
+- `Orchestrator.answerFailedRun`, run from the terminal run reaction, writes a
+  `provider-runtime.continue` effect with cause `run_failed`: under the restart continuation's id
+  for a resumable run, or under `effect:failed-run:<run>@<end>` for a top-level run that needs you.
+  A delegated task's failure is not resumed, so its parent never gets a result that a queued resume
+  would contradict; a restart's start retry still keeps its task open
+  (patches/restart-continuation-settlement.md). It replaces the start retry for continuations the
+  provider never took, which it carries on with their cause and crash budget. Every failed source
+  goes through `runEnding`, whichever effect woke it, so only a restart's continuation starts again.
 - A process exit records the background work it cut on the run, as before, but wakes the run only
   when its turn already ended. A live turn ends from that exit: a failure is answered above, and a
   completion is woken by `Orchestrator.wakeCutWork`, which runs on the completion and on the
@@ -46,15 +48,19 @@ failed, and a failed-run ask is refused for a run with a Stop.
   started, someone stopped the run, a request waits, or the thread was archived, deleted or
   settled. It resumes with `failedRunContinuationText`, which names the failure and asks the agent
   to check what finished, when the thread is not snoozed, its provider is the run's and
-  `continueThreadsAfterServerUpdate` is on, inside the restart chain's cap. A maintenance command
+  `continueThreadsAfterServerUpdate` is on, inside the restart chain's cap. Only a resume that
+  started counts: the message command rechecks the thread, a snooze included, and accepts a
+  resume it no longer allows without starting it, which then raises the ask unless the thread was
+  answered or put away since. A maintenance command
   such as `/compact` is not resumed; the user's gets the ask. Otherwise it raises the
   run's `turn_end` ask with `failedRun`: an older client reads it as an ordinary question. A run
   whose workspace never prepared gets no continue option, since a reply would run in the project
   checkout; the thread's Retry prepares it.
 - The ask decider raises one ask per failure, not once the user wrote after it, keeps one failure
-  open per thread, and gives way to the run's lost question (patches/needs-you.md). A run that
-  started after the failure and completed ends the ask (`withdrawFailedRunAsks`), unless it was
-  maintenance such as idle compaction.
+  open per thread (also when a queued reply that answered an older one is cancelled), and gives way
+  to the run's lost question (patches/needs-you.md). A run that started after the failure and
+  completed ends the ask (`withdrawFailedRunAsks`), unless it was maintenance such as idle
+  compaction.
 - Failure alerts (`NeedsYouNotifications`) skip a resumable failure, so a resume makes no sound;
   the ask alerts in its place, as a lost question's does (`askReplacedFailure`).
 - Producers say what is transient: provider-core reports a provider process that exited (ACP,
@@ -64,16 +70,18 @@ failed, and a failed-run ask is refused for a run with a Stop.
   to load retryable. A failed run's resume carries its own text, so Codex gets it as a prompt
   (`isRestartNoteContinuation`).
 
-`runEnding.test.ts` holds the outcome table, `RestartContinuation.test.ts` the resume and the
-ask, `ThreadAskDecider.test.ts` the ask's lifetime, `ThreadStop.test.ts` Force stop losing the race
-to the failure, and `ProviderSessionManager.test.ts` the exit during a live turn. `evals/mcp-tool-use/cases/run-endings.ndjson`
-checks that an agent resumed after its process died mid-script checks what finished before running
-a non-idempotent script again.
+`runEnding.test.ts` holds the outcome table, `RestartContinuation.test.ts` the resume and the ask,
+`ThreadAskDecider.test.ts` the ask's lifetime, `ThreadStop.test.ts` Force stop losing the race to
+the failure, and `ProviderSessionManager.test.ts` the exit during a live turn.
+`evals/mcp-tool-use/cases/run-endings.ndjson` checks that an agent resumed after its process died
+mid-script checks what finished before running a non-idempotent script again.
 
 ## Removal
 
 Delete this once upstream resumes runs that die for reasons outside the turn and shows the rest as
 needs. A single run supervisor (follow-up fu-5c1793a6) would own `runEnding` and the effects above,
-and close two known gaps: a server exit between a run's failure and its answer leaves the failure
-unanswered, and another reaction can report a delegated child's failure to its parent before the
-child's resume is queued (as it could for a restart continuation's start retry before).
+and close three known gaps: a server exit between a run's failure and its answer leaves the failure
+unanswered; work a process exit cut is recorded by the session's release, which can land after a
+failed run's resume was written without it, and later turns then count that note as delivered;
+and another reaction can report a delegated child to its parent before a restart's start retry is
+queued, as before this change.

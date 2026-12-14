@@ -225,7 +225,7 @@ const continuationsEnabled = Effect.fn("RestartContinuation.continuationsEnabled
   );
 });
 
-/** Starts the turn that continues `source`; false when the thread's provider cannot run it now. */
+/** Starts the turn that continues `source`; false when it did not start. */
 const dispatchContinuation = Effect.fn("RestartContinuation.dispatchContinuation")(function* (
   threadId: ThreadId,
   source: OrchestrationV2Run,
@@ -254,7 +254,10 @@ const dispatchContinuation = Effect.fn("RestartContinuation.dispatchContinuation
       restartContinuationOfRunId: source.id,
     })
     .pipe(
-      Effect.as(true),
+      // The command accepts a continuation the thread no longer allows without starting a run.
+      Effect.map(({ storedEvents }) =>
+        storedEvents.some(({ event }) => event.type === "run.created"),
+      ),
       // Disabled instances, and threads above a policy ceiling, cannot resume; still run success
       // cleanup so delegated children recover without futile retries.
       Effect.catchTags({
@@ -330,6 +333,24 @@ type ContinuationProjection = ProjectionRecords<
   "messages" | "runs" | "providerTurns" | "attempts" | "runtimeRequests" | "turnItems"
 >;
 
+/** Someone answered the failure, or put its thread away. A Stop refuses the ask itself. */
+const failedRunAnswered = (
+  projection: Pick<ContinuationProjection, "thread" | "runs" | "runtimeRequests">,
+  source: OrchestrationV2Run,
+) =>
+  projection.thread.archivedAt !== null ||
+  projection.thread.deletedAt !== null ||
+  projection.thread.settledOverride === "settled" ||
+  projection.runs.some(
+    (run) =>
+      run.id !== source.id &&
+      run.status !== "queued" &&
+      !cancelledBeforeStart(run) &&
+      runRanAfter(run, source),
+  ) ||
+  // A pending request already needs the user.
+  projection.runtimeRequests.some((request) => request.status === "pending");
+
 /**
  * A failed run (`runEnding`): resumed once when the failure was not the turn's, otherwise put in
  * Needs you. Nothing happens once someone answered it, stopped it or put its thread away.
@@ -342,22 +363,8 @@ const continueFailedRun = Effect.fn("RestartContinuation.continueFailedRun")(fun
 ) {
   const threads = yield* ThreadManagementService.ThreadManagementService;
   if (ending?.type !== "resumable" && ending?.type !== "needs_you") return;
-  const { thread } = projection;
-  if (
-    thread.archivedAt !== null ||
-    thread.deletedAt !== null ||
-    thread.settledOverride === "settled" ||
-    projection.runs.some(
-      (run) =>
-        run.id !== source.id &&
-        run.status !== "queued" &&
-        !cancelledBeforeStart(run) &&
-        runRanAfter(run, source),
-    ) ||
-    // A pending request already needs the user.
-    projection.runtimeRequests.some((request) => request.status === "pending")
-  )
-    return;
+  let { thread } = projection;
+  if (failedRunAnswered(projection, source)) return;
   const sourceMessage = (yield* threads.getThreadRecords(input.threadId, ["messages"], {
     messageIds: [source.userMessageId],
   })).messages.find((message) => message.id === source.userMessageId);
@@ -396,6 +403,10 @@ const continueFailedRun = Effect.fn("RestartContinuation.continueFailedRun")(fun
       )
     )
       return;
+    // The thread changed while the resume was decided; it may have been answered or put away.
+    const current = yield* threads.getThreadRecords(input.threadId, ["runs", "runtimeRequests"]);
+    if (failedRunAnswered(current, source)) return;
+    thread = current.thread;
   }
   yield* raiseFailedRunAsk(thread, source, ending);
 });

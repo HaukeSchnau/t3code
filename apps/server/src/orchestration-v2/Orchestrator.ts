@@ -4962,12 +4962,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.type === "thread.ask.raise" && command.source.type === "turn_end"
         ? command.source.runId
         : undefined;
-    // A Stop that landed after the failed run was answered still holds (`runEnding`).
+    // A Stop, or a settle, archive or delete, that landed after the failed run was answered still
+    // holds (`runEnding`): raising an ask would bring a settled thread back.
     if (
       command.type === "thread.ask.raise" &&
       command.failedRun !== undefined &&
       turnEndRunId !== undefined &&
-      (yield* stopReachedRun(command, command.threadId, turnEndRunId))
+      (current.settledOverride === "settled" ||
+        current.archivedAt !== null ||
+        current.deletedAt !== null ||
+        (yield* stopReachedRun(command, command.threadId, turnEndRunId)))
     )
       return;
     const facts =
@@ -8444,6 +8448,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
         projection.thread.settledOverride === "settled" ||
+        // A snooze set since the continuation was decided holds too (`restartContinuationBlocked`).
+        (projection.thread.snoozedUntil != null &&
+          DateTime.isGreaterThan(projection.thread.snoozedUntil, yield* DateTime.now)) ||
         projection.thread.providerInstanceId !== source.providerInstanceId ||
         projection.runs.some(
           (run) =>
