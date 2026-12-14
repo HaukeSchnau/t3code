@@ -229,6 +229,28 @@ export class EffectOutboxError extends Schema.TaggedError<EffectOutboxError>()(
 
 const isEffectOutboxError = Schema.is(EffectOutboxError);
 
+/**
+ * Fork (patches/fleet-placement.md): whether the row aliased `message` is one the user typed, not a
+ * schedule's prompt, a notification, a delegated task's completion or a send the server made in
+ * their name. Recovery holds the same messages for Resume.
+ */
+export const messageUserTyped = (sql: SqlClient.SqlClient) => sql`(
+  json_extract(message.payload_json, '$.createdBy') = 'user'
+  AND json_extract(message.payload_json, '$.creationSource') IS NOT 'server'
+  AND json_extract(message.payload_json, '$.scheduledTaskId') IS NULL
+  AND json_extract(message.payload_json, '$.notification') IS NULL
+  AND json_extract(message.payload_json, '$.delegatedCompletion') IS NULL
+)`;
+
+export interface WaitingTurnStart {
+  readonly threadId: ThreadId;
+  readonly runId: RunId;
+  /** The user typed the message the run answers. */
+  readonly typed: boolean;
+  /** When the start was queued. */
+  readonly since: DateTime.Utc;
+}
+
 export interface EffectOutboxV2Shape {
   readonly awaitAvailable: Effect.Effect<void>;
   readonly notifyAvailable: (count?: number) => Effect.Effect<void>;
@@ -273,11 +295,19 @@ export interface EffectOutboxV2Shape {
     readonly maxRunningTitleGenerations?: number;
     /** Fork: a release lease lives, so turn starts wait (patches/release-lease.md). */
     readonly excludeTurnStarts?: boolean;
+    /** Fork: only these runs' turn starts have room (patches/fleet-placement.md). */
+    readonly admittedTurnStarts?: ReadonlyArray<RunId>;
   }) => Effect.Effect<Option.Option<OrchestrationEffectV2>, EffectOutboxError>;
   readonly nextClaimableAt: (input?: {
     readonly maxRunningTitleGenerations?: number;
     readonly excludeTurnStarts?: boolean;
+    readonly admittedTurnStarts?: ReadonlyArray<RunId>;
   }) => Effect.Effect<Option.Option<DateTime.Utc>, EffectOutboxError>;
+  /**
+   * Fork (patches/fleet-placement.md): turn starts a worker could claim now, ignoring memory
+   * admission, with a turn the user typed first and then the oldest.
+   */
+  readonly waitingTurnStarts: Effect.Effect<ReadonlyArray<WaitingTurnStart>, EffectOutboxError>;
   readonly succeed: (input: {
     readonly effectId: string;
     readonly workerId: string;
@@ -368,6 +398,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
       excludeRestartContinuations = false,
       maxRunningTitleGenerations?: number,
       excludeTurnStarts = false,
+      admittedTurnStarts?: ReadonlyArray<RunId>,
     ) =>
       sql`
         ${
@@ -416,6 +447,14 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               candidate.effect_type = 'provider-turn.interrupt'
               AND active.effect_type = 'provider-turn.steer'
             )
+            -- Fork: stopping a native subagent must not wait behind a start held for memory,
+            -- which the subagent may be the one holding (patches/fleet-placement.md).
+            AND NOT (
+              candidate.effect_type = 'provider-turn.interrupt'
+              AND json_type(candidate.payload_json, '$.subagent') IS 'object'
+              AND active.effect_type = 'provider-turn.start'
+              AND active.status = 'pending'
+            )
         )
         AND ${
           maxRunningTitleGenerations === undefined
@@ -434,6 +473,16 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           // A restart replaces a running turn, which the restart continuation carries on, so it
           // goes on under the lease; holding it would lose the user's new prompt.
           excludeTurnStarts ? sql`candidate.effect_type != 'provider-turn.start'` : sql`1 = 1`
+        }
+        AND ${
+          admittedTurnStarts === undefined
+            ? sql`1 = 1`
+            : admittedTurnStarts.length === 0
+              ? sql`candidate.effect_type != 'provider-turn.start'`
+              : sql`(
+                  candidate.effect_type != 'provider-turn.start'
+                  OR json_extract(candidate.payload_json, '$.runId') IN ${sql.in(admittedTurnStarts)}
+                )`
         }
       `;
 
@@ -667,6 +716,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           excludeRestartContinuations = false,
           maxRunningTitleGenerations,
           excludeTurnStarts = false,
+          admittedTurnStarts,
         }) {
           const now = yield* DateTime.now;
           const nowIso = DateTime.formatIso(now);
@@ -687,6 +737,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
                 excludeRestartContinuations,
                 maxRunningTitleGenerations,
                 excludeTurnStarts,
+                admittedTurnStarts,
               )}
                 AND ${excludeRestartContinuations ? sql`candidate.effect_type != 'provider-runtime.continue'` : sql`1 = 1`}
               ORDER BY candidate.available_at ASC, candidate.created_at ASC, candidate.effect_id ASC
@@ -724,9 +775,11 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         function* ({
           maxRunningTitleGenerations,
           excludeTurnStarts = false,
+          admittedTurnStarts,
         }: {
           readonly maxRunningTitleGenerations?: number;
           readonly excludeTurnStarts?: boolean;
+          readonly admittedTurnStarts?: ReadonlyArray<RunId>;
         } = {}) {
           const rows = yield* sql<{ readonly available_at: string | null }>`
             SELECT MIN(candidate.available_at) AS available_at
@@ -736,6 +789,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               false,
               maxRunningTitleGenerations,
               excludeTurnStarts,
+              admittedTurnStarts,
             )}
           `.pipe(NodeSqliteClient.readOnly, Effect.withTracerEnabled(false));
           const availableAt = rows[0]?.available_at;
@@ -753,6 +807,42 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           isEffectOutboxError(cause)
             ? cause
             : new EffectOutboxError({ operation: "next-claimable", cause }),
+        ),
+      ),
+      waitingTurnStarts: Effect.gen(function* () {
+        const nowIso = DateTime.formatIso(yield* DateTime.now);
+        const rows = yield* sql<{
+          readonly thread_id: string;
+          readonly run_id: string;
+          readonly typed: number;
+          readonly created_at: string;
+        }>`
+          SELECT
+            candidate.thread_id,
+            json_extract(candidate.payload_json, '$.runId') AS run_id,
+            EXISTS (
+              SELECT 1
+              FROM orchestration_v2_projection_runs AS run
+              JOIN orchestration_v2_projection_messages AS message
+                ON message.message_id = json_extract(run.payload_json, '$.userMessageId')
+              WHERE run.run_id = json_extract(candidate.payload_json, '$.runId')
+                AND ${messageUserTyped(sql)}
+            ) AS typed,
+            candidate.created_at
+          FROM orchestration_v2_effect_outbox AS candidate
+          WHERE ${claimableCandidatePredicate(nowIso)}
+            AND candidate.effect_type = 'provider-turn.start'
+          ORDER BY typed DESC, candidate.created_at ASC, candidate.effect_id ASC
+        `.pipe(NodeSqliteClient.readOnly, Effect.withTracerEnabled(false));
+        return rows.map((row): WaitingTurnStart => ({
+          threadId: ThreadId.make(row.thread_id),
+          runId: RunId.make(row.run_id),
+          typed: row.typed === 1,
+          since: DateTime.makeUnsafe(row.created_at),
+        }));
+      }).pipe(
+        Effect.mapError(
+          (cause) => new EffectOutboxError({ operation: "waiting-turn-starts", cause }),
         ),
       ),
       succeed: Effect.fn("EffectOutbox.succeed")(

@@ -1,6 +1,7 @@
 /**
  * This environment's side of placement (patches/fleet-placement.md): the load it reports to
- * linked peers, and the threads placed here that wait for room before they start.
+ * linked peers, the threads placed here that wait for room before they start, and the memory
+ * admission every agent start here waits for.
  */
 import {
   type ChatFileAttachment,
@@ -15,12 +16,14 @@ import {
   type PlacementReport,
   ProjectId,
   repositoryGroupingKeyOf,
+  type RunId,
   type ThreadId,
   type ThreadPlacement,
+  type ThreadRoomWait,
 } from "@t3tools/contracts";
 import { cloneUrlProtocol } from "@t3tools/shared/cloneUrl";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { freeAgentSlots } from "@t3tools/shared/placement";
+import { agentMemoryNote, freeAgentSlots } from "@t3tools/shared/placement";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -39,6 +42,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -81,11 +85,27 @@ const PEAK_HISTORY_MS = 14 * 24 * 60 * 60_000;
 // A thread whose slice still runs changed within this; a dev server can run on in it for days.
 const SLICE_OWNER_WINDOW_MS = 7 * 24 * 60 * 60_000;
 
+// An admitted start counts at a full agent's size until its agent shows in the host's memory, as
+// a launch placement sent does (`SENT_LAUNCH_TTL_MS`), so a burst cannot all fit into the room of
+// one agent. Longer holds back turns while memory is plentiful: on 14 Dec dev-hauke sized an agent
+// at 5.7 GiB with 17.8 GiB free, three starts per window.
+const START_SETTLE_MS = 20_000;
+// How often a waiting thread's reason may be rewritten with the memory agents have left.
+const ROOM_WAIT_REFRESH_MS = 60_000;
+
 interface Waiter {
   readonly since: number;
   readonly release: Deferred.Deferred<void>;
   /** The size its placement gave it (`ThreadPlacement.threadMemoryBytes`). */
   readonly threadMemoryBytes: number | undefined;
+  /** The user typed the message its run answers. */
+  readonly typed: boolean;
+}
+
+interface ShownWait {
+  readonly runId: RunId;
+  readonly reason: string;
+  readonly writtenAt: number;
 }
 
 /** `relative` inside `root`, or nothing when it would leave it or touch `.git`. */
@@ -134,8 +154,15 @@ export class LocalPlacement extends Context.Service<
     >;
     /** Resolves when the thread may start: room freed up here, or someone said start anyway. */
     readonly awaitRoom: (threadId: ThreadId, since: number) => Effect.Effect<void>;
-    /** Starts a waiting thread now, whatever the load. */
+    /** Starts a waiting thread, or its run waiting for memory, now, whatever the load. */
     readonly startNow: (threadId: ThreadId) => Effect.Effect<void, PlacementError>;
+    /**
+     * Admits turn starts waiting for room while one more agent fits this host's memory, and
+     * returns the runs whose starts the effect worker may claim.
+     */
+    readonly admitStarts: Effect.Effect<ReadonlyArray<RunId>>;
+    /** The runs whose starts are admitted now, without admitting more. */
+    readonly admittedStarts: Effect.Effect<ReadonlyArray<RunId>>;
     /**
      * A project for a repository this host lacks: a clone that borrows objects
      * from the worlds mirror when one has the repository, with the sender's ignored files.
@@ -167,9 +194,18 @@ const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const path = yield* Path.Path;
   const servesWorlds = isolatedWorkspacesAvailable(platform, yield* HostProcess.Environment);
+  const outbox = yield* EffectOutbox.EffectOutboxV2;
   const waiters = yield* Ref.make<ReadonlyMap<ThreadId, Waiter>>(new Map());
   const admission = yield* Semaphore.make(1);
   const admitted = yield* Ref.make(0);
+  // Admitted turn starts, by when their agent's memory window began: a launch in flight each.
+  const startReservations = yield* Ref.make<ReadonlyMap<RunId, number>>(new Map());
+  // Runs whose start skips the wait: Start anyway on a placed thread covers its first start too.
+  const forcedStarts = yield* Ref.make<ReadonlySet<RunId>>(new Set());
+  // Turn starts that wait for memory, as the last admission saw them.
+  const waitingStarts = yield* Ref.make<ReadonlyArray<EffectOutbox.WaitingTurnStart>>([]);
+  // What each thread shows of its wait, read from the threads once, then kept here.
+  const shownWaits = yield* Ref.make<ReadonlyMap<ThreadId, ShownWait> | undefined>(undefined);
   // Wall time, so a night tower spent suspended ends the drain it slept through.
   const drained = yield* Ref.make({ since: 0, until: 0 });
   const releaseLease = yield* Effect.serviceOption(ReleaseLease.ReleaseLease);
@@ -222,8 +258,12 @@ const make = Effect.gen(function* () {
     }),
   );
 
-  const activeRuns = sql<{ readonly thread_id: ThreadId; readonly status: string }>`
-    SELECT thread_id, status
+  const activeRuns = sql<{
+    readonly run_id: RunId;
+    readonly thread_id: ThreadId;
+    readonly status: string;
+  }>`
+    SELECT run_id, thread_id, status
     FROM orchestration_v2_projection_runs
     WHERE status IN ('preparing', 'starting', 'running', 'waiting')
   `;
@@ -344,56 +384,67 @@ const make = Effect.gen(function* () {
     ),
   );
 
-  const report: LocalPlacement["Service"]["report"] = Effect.fn("LocalPlacement.report")(
-    function* (match) {
-      const descriptor = yield* environment.getDescriptor;
-      const settings = yield* settingsService.getSettings.pipe(Effect.orDie);
-      // Unknown occupancy is no room: the report fails rather than claim an empty host.
-      const runs = yield* activeRuns.pipe(Effect.orDie);
-      // Read after the runs, so a waiter whose run the query missed is never subtracted.
-      const queued = yield* Ref.get(waiters);
-      const running = runs.filter((run) => run.status !== "preparing").length;
-      const preparing = runs.filter(
-        (run) => run.status === "preparing" && !queued.has(run.thread_id),
-      ).length;
-      const since = yield* drainingSince;
-      const projectId: ProjectId | null | undefined =
-        match === undefined
-          ? undefined
-          : yield* projectFor(match).pipe(Effect.orElseSucceed(() => null));
-      const peak = projectId == null ? undefined : yield* projectPeakBytes(projectId);
-      return {
-        environmentId: descriptor.environmentId,
-        label: descriptor.label,
-        platform,
-        weight: settings.placementWeight,
-        agentLimit: settings.placementAgentLimit,
-        resources: yield* hostResources.read,
-        runningAgents: running,
-        // Waiting threads hold a preparing run, but start no agent until they leave the queue.
-        launchesInFlight: preparing + (yield* Ref.get(admitted)),
-        waiting: queued.size,
-        worlds: servesWorlds ? Object.keys(settings.worlds) : [],
-        // The hydrate route refuses below full access, so a host under a lower ceiling says so.
-        // Cold clones and their env-file guards are built for POSIX hosts only.
-        canClone:
-          platform !== "win32" &&
-          (settingsService.managedPolicy?.limits?.maxRuntimeMode ?? "full-access") ===
-            "full-access",
-        providers: (yield* providerRegistry.getProviders).flatMap((provider) =>
-          provider.enabled && provider.installed ? [provider.instanceId] : [],
-        ),
-        updating: yield* updating,
-        ...(since === undefined
-          ? {}
-          : { drainingSince: DateTime.formatIso(DateTime.makeUnsafe(since)) }),
-        // A world thread can move here from another host (patches/capsules.md).
-        capsules: servesWorlds,
-        ...(projectId === undefined ? {} : { projectId }),
-        ...(peak === undefined ? {} : { projectPeakBytes: peak }),
-      } satisfies PlacementReport;
-    },
-  );
+  /** This host's report, with how many of its launches in flight are runs still preparing. */
+  const measure = Effect.fn("LocalPlacement.measure")(function* (match?: PlacementMatch) {
+    const descriptor = yield* environment.getDescriptor;
+    const settings = yield* settingsService.getSettings.pipe(Effect.orDie);
+    // Unknown occupancy is no room: the report fails rather than claim an empty host.
+    const runs = yield* activeRuns.pipe(Effect.orDie);
+    // Read after the runs, so a waiter whose run the query missed is never subtracted.
+    const queued = yield* Ref.get(waiters);
+    const startsQueued = new Set((yield* Ref.get(waitingStarts)).map((start) => start.runId));
+    const reservations = yield* Ref.get(startReservations);
+    const now = yield* Clock.currentTimeMillis;
+    const running = runs.filter(
+      (run) =>
+        run.status !== "preparing" &&
+        !startsQueued.has(run.run_id) &&
+        !reservations.has(run.run_id),
+    ).length;
+    const preparing = runs.filter(
+      (run) => run.status === "preparing" && !queued.has(run.thread_id),
+    ).length;
+    const starting = [...reservations.values()].filter((at) => now - at < START_SETTLE_MS).length;
+    const since = yield* drainingSince;
+    const projectId: ProjectId | null | undefined =
+      match === undefined
+        ? undefined
+        : yield* projectFor(match).pipe(Effect.orElseSucceed(() => null));
+    const peak = projectId == null ? undefined : yield* projectPeakBytes(projectId);
+    const report = {
+      environmentId: descriptor.environmentId,
+      label: descriptor.label,
+      platform,
+      weight: settings.placementWeight,
+      agentLimit: settings.placementAgentLimit,
+      resources: yield* hostResources.read,
+      runningAgents: running,
+      // Waiting threads hold a preparing or starting run, but start no agent until admitted.
+      launchesInFlight: preparing + starting + (yield* Ref.get(admitted)),
+      waiting: queued.size + startsQueued.size,
+      worlds: servesWorlds ? Object.keys(settings.worlds) : [],
+      // The hydrate route refuses below full access, so a host under a lower ceiling says so.
+      // Cold clones and their env-file guards are built for POSIX hosts only.
+      canClone:
+        platform !== "win32" &&
+        (settingsService.managedPolicy?.limits?.maxRuntimeMode ?? "full-access") === "full-access",
+      providers: (yield* providerRegistry.getProviders).flatMap((provider) =>
+        provider.enabled && provider.installed ? [provider.instanceId] : [],
+      ),
+      updating: yield* updating,
+      ...(since === undefined
+        ? {}
+        : { drainingSince: DateTime.formatIso(DateTime.makeUnsafe(since)) }),
+      // A world thread can move here from another host (patches/capsules.md).
+      capsules: servesWorlds,
+      ...(projectId === undefined ? {} : { projectId }),
+      ...(peak === undefined ? {} : { projectPeakBytes: peak }),
+    } satisfies PlacementReport;
+    return { report, preparing };
+  });
+
+  const report: LocalPlacement["Service"]["report"] = (match) =>
+    measure(match).pipe(Effect.map((measured) => measured.report));
 
   const endWait = (threadId: ThreadId) =>
     threads
@@ -427,36 +478,235 @@ const make = Effect.gen(function* () {
     if (waiter !== undefined) yield* Deferred.succeed(waiter.release, undefined);
   }, Effect.uninterruptible);
 
-  /** Why this host has no room for one more agent, or null when it has. */
-  /** Why this host has no room for a thread of that size (`ThreadPlacement`), or null. */
-  const noRoomFor = (threadMemoryBytes?: number) =>
-    report().pipe(
-      Effect.map((load) => {
-        const room = freeAgentSlots({ ...load, threadMemoryBytes });
-        return room.slots >= 1 ? null : (room.note ?? "has no room");
-      }),
-      Effect.catchDefect((defect) =>
-        Effect.logWarning("Placement could not read this host's load", defect).pipe(
-          Effect.as("could not read its load"),
+  /** This host's load, or none when it cannot be read: unknown occupancy is no room. */
+  const readLoad = measure().pipe(
+    Effect.asSome,
+    Effect.catchDefect((defect) =>
+      Effect.logWarning("Placement could not read this host's load", defect).pipe(
+        Effect.as(Option.none<{ readonly report: PlacementReport; readonly preparing: number }>()),
+      ),
+    ),
+  );
+
+  /**
+   * Why this host has no room for a newly placed thread of that size (`ThreadPlacement`), or null.
+   * Turns that wait for memory here count against it, so a new thread does not go ahead of them.
+   */
+  const noRoomFor = Effect.fn("LocalPlacement.noRoomFor")(function* (threadMemoryBytes?: number) {
+    const load = yield* readLoad;
+    if (Option.isNone(load)) return "could not read its load";
+    const room = freeAgentSlots({
+      ...load.value.report,
+      launchesInFlight: load.value.report.launchesInFlight + (yield* Ref.get(waitingStarts)).length,
+      threadMemoryBytes,
+    });
+    return room.slots >= 1 ? null : (room.note ?? "has no room");
+  });
+
+  const reserveStart = (runId: RunId, now: number) =>
+    Ref.update(startReservations, (current) => new Map(current).set(runId, now));
+
+  /**
+   * Admits waiting work while it fits, what the user typed first, then the longest waiting. A
+   * placed thread waiting to prepare also needs placement's CPU, limit and release bounds; memory
+   * is what all share, so nothing passes the first in line that memory holds back.
+   */
+  const admitWaiting = Effect.fn("LocalPlacement.admitWaiting")(function* (
+    // Only the periodic check releases placed threads: their record is a dispatch, which the
+    // effect worker's claim must not wait on.
+    releaseWaiters: boolean,
+  ) {
+    const starts = yield* outbox.waitingTurnStarts.pipe(
+      Effect.catch((cause) =>
+        Effect.logWarning("Placement could not read the turns waiting to start", cause).pipe(
+          Effect.as<ReadonlyArray<EffectOutbox.WaitingTurnStart>>([]),
         ),
       ),
     );
+    const now = yield* Clock.currentTimeMillis;
+    const pending = new Set(starts.map((start) => start.runId));
+    // An admitted start's window begins once it is claimed, however long the claim took.
+    yield* Ref.update(
+      startReservations,
+      (current) =>
+        new Map(
+          [...current].flatMap(([runId, at]): ReadonlyArray<readonly [RunId, number]> =>
+            pending.has(runId) ? [[runId, now]] : now - at < START_SETTLE_MS ? [[runId, at]] : [],
+          ),
+        ),
+    );
+    const forced = yield* Ref.get(forcedStarts);
+    const admittedStarts = new Set<RunId>();
+    for (const start of starts) {
+      if (!forced.has(start.runId)) continue;
+      yield* reserveStart(start.runId, now);
+      admittedStarts.add(start.runId);
+    }
+    yield* Ref.set(forcedStarts, new Set([...forced].filter((runId) => !pending.has(runId))));
+    const reserved = yield* Ref.get(startReservations);
+    const queue = [
+      ...starts
+        .filter((start) => !reserved.has(start.runId))
+        .map((start) => ({
+          typed: start.typed,
+          since: DateTime.toEpochMillis(start.since),
+          start,
+        })),
+      ...[...(yield* Ref.get(waiters))].map(([threadId, waiter]) => ({
+        typed: waiter.typed,
+        since: waiter.since,
+        waiter: { threadId, threadMemoryBytes: waiter.threadMemoryBytes },
+      })),
+    ].toSorted(
+      (left, right) => Number(right.typed) - Number(left.typed) || left.since - right.since,
+    );
+    let note: string | null = null;
+    for (const entry of queue) {
+      const load = yield* readLoad;
+      if (Option.isNone(load)) {
+        note = "could not read its load";
+        break;
+      }
+      if ("start" in entry) {
+        // A typed turn never waits on another run's setup, which is measured as it goes; agent
+        // work still leaves the room a preparing thread was admitted for.
+        note = agentMemoryNote({
+          ...load.value.report,
+          launchesInFlight:
+            load.value.report.launchesInFlight - (entry.start.typed ? load.value.preparing : 0),
+        });
+        if (note !== null) break;
+        yield* reserveStart(entry.start.runId, now);
+        admittedStarts.add(entry.start.runId);
+        continue;
+      }
+      const sized = { ...load.value.report, threadMemoryBytes: entry.waiter.threadMemoryBytes };
+      note = agentMemoryNote(sized);
+      if (note !== null) break;
+      if (freeAgentSlots(sized).slots < 1) continue;
+      if (!releaseWaiters) break;
+      // Without its record the waiter stays queued, and the next check tries again.
+      yield* release(entry.waiter.threadId).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("Placement could not record that a thread may start", error),
+        ),
+      );
+    }
+    const admitted = yield* Ref.get(startReservations);
+    yield* Ref.set(
+      waitingStarts,
+      starts.filter((start) => !admitted.has(start.runId)),
+    );
+    return { admitted: admittedStarts.size, note };
+  });
 
-  /** Starts the longest-waiting thread whenever there is room for one more agent. */
-  const admitNext = Effect.gen(function* () {
-    const first = [...(yield* Ref.get(waiters)).entries()].toSorted(
-      ([, left], [, right]) => left.since - right.since,
-    )[0];
-    if (first === undefined) return;
-    yield* admission.withPermits(1)(
-      Effect.gen(function* () {
-        if ((yield* noRoomFor(first[1].threadMemoryBytes)) === null) yield* release(first[0]);
-      }),
+  const reservedStarts = Ref.get(startReservations).pipe(
+    Effect.map((reserved): ReadonlyArray<RunId> => [...reserved.keys()]),
+  );
+
+  const admitStarts: LocalPlacement["Service"]["admitStarts"] = admission
+    .withPermits(1)(admitWaiting(false))
+    .pipe(Effect.andThen(reservedStarts));
+
+  const readShownWaits = Effect.gen(function* () {
+    const known = yield* Ref.get(shownWaits);
+    if (known !== undefined) return known;
+    const rows = yield* sql<{
+      readonly thread_id: ThreadId;
+      readonly run_id: RunId;
+      readonly reason: string;
+    }>`
+      SELECT thread_id,
+        json_extract(payload_json, '$.roomWait.runId') AS run_id,
+        json_extract(payload_json, '$.roomWait.reason') AS reason
+      FROM orchestration_v2_projection_threads
+      WHERE deleted_at IS NULL AND json_type(payload_json, '$.roomWait') = 'object'
+    `;
+    const loaded = new Map(
+      rows.map((row) => [row.thread_id, { runId: row.run_id, reason: row.reason, writtenAt: 0 }]),
+    );
+    yield* Ref.set(shownWaits, loaded);
+    return loaded;
+  });
+
+  const writeRoomWait = Effect.fn("LocalPlacement.writeRoomWait")(function* (
+    threadId: ThreadId,
+    roomWait: ThreadRoomWait | null,
+  ) {
+    const now = yield* Clock.currentTimeMillis;
+    const shown = new Map(yield* readShownWaits);
+    // A wait that cannot be cleared, such as a deleted thread's, is not retried forever.
+    if (roomWait === null) shown.delete(threadId);
+    yield* Ref.set(shownWaits, shown);
+    yield* threads.dispatch({
+      type: "thread.metadata.update",
+      commandId: CommandId.make(`placement:room-wait:${threadId}:${now}`),
+      threadId,
+      roomWait,
+    });
+    if (roomWait !== null) {
+      yield* Ref.update(shownWaits, (current) =>
+        new Map(current).set(threadId, {
+          runId: roomWait.runId,
+          reason: roomWait.reason,
+          writtenAt: now,
+        }),
+      );
+    }
+  });
+
+  /**
+   * Shows each thread whose turn waits for memory why, with what agents have left, and clears the
+   * wait of every thread whose turn no longer waits.
+   */
+  const showRoomWaits = Effect.fn("LocalPlacement.showRoomWaits")(function* (note: string | null) {
+    const shown = yield* readShownWaits;
+    const firstByThread = new Map<ThreadId, EffectOutbox.WaitingTurnStart>();
+    for (const start of yield* Ref.get(waitingStarts)) {
+      if (!firstByThread.has(start.threadId)) firstByThread.set(start.threadId, start);
+    }
+    const label = (yield* environment.getDescriptor).label;
+    const now = yield* Clock.currentTimeMillis;
+    const reason = note ?? "has no room";
+    for (const [threadId, start] of firstByThread) {
+      const current = shown.get(threadId);
+      if (
+        current?.runId === start.runId &&
+        (current.reason === reason || now - current.writtenAt < ROOM_WAIT_REFRESH_MS)
+      ) {
+        continue;
+      }
+      yield* writeRoomWait(threadId, {
+        runId: start.runId,
+        since: DateTime.formatIso(start.since),
+        label,
+        reason,
+      }).pipe(Effect.ignoreCause({ log: true }));
+    }
+    for (const threadId of shown.keys()) {
+      if (firstByThread.has(threadId)) continue;
+      yield* writeRoomWait(threadId, null).pipe(Effect.ignoreCause({ log: true }));
+    }
+  });
+
+  /** Forgets Start anyway for runs that ended before their start came. */
+  const dropEndedForcedStarts = Effect.gen(function* () {
+    const forced = yield* Ref.get(forcedStarts);
+    if (forced.size === 0) return;
+    const active = new Set((yield* activeRuns).map((run) => run.run_id));
+    yield* Ref.update(
+      forcedStarts,
+      (current) => new Set([...current].filter((runId) => active.has(runId))),
     );
   });
 
   // One check per interval for the life of the server; a failed check is no room this time.
-  yield* admitNext.pipe(
+  yield* Effect.gen(function* () {
+    const { admitted: started, note } = yield* admission.withPermits(1)(admitWaiting(true));
+    if (started > 0) yield* outbox.notifyAvailable(started);
+    yield* showRoomWaits(note);
+    yield* dropEndedForcedStarts;
+  }).pipe(
     Effect.catchCause((cause) => Effect.logWarning("Placement could not check for room", cause)),
     Effect.repeat(Schedule.spaced(ROOM_CHECK_INTERVAL)),
     Effect.forkScoped,
@@ -470,11 +720,23 @@ const make = Effect.gen(function* () {
         Effect.gen(function* () {
           const shell = yield* threads.getThreadShell(threadId).pipe(Effect.orDie);
           if (shell?.placement?.waitingSince == null) return false;
+          const typed = yield* sql<{ readonly typed: number }>`
+            SELECT EXISTS (
+              SELECT 1
+              FROM orchestration_v2_projection_runs AS run
+              JOIN orchestration_v2_projection_messages AS message
+                ON message.message_id = json_extract(run.payload_json, '$.userMessageId')
+              WHERE run.thread_id = ${threadId}
+                AND run.status = 'preparing'
+                AND ${EffectOutbox.messageUserTyped(sql)}
+            ) AS typed
+          `.pipe(Effect.orDie);
           yield* Ref.update(waiters, (current) =>
             new Map(current).set(threadId, {
               since,
               release: deferred,
               threadMemoryBytes: shell.placement?.threadMemoryBytes,
+              typed: typed[0]?.typed === 1,
             }),
           );
           return true;
@@ -485,8 +747,44 @@ const make = Effect.gen(function* () {
     },
   );
 
-  const startNow: LocalPlacement["Service"]["startNow"] = (threadId) =>
-    admission.withPermits(1)(release(threadId));
+  const startNow: LocalPlacement["Service"]["startNow"] = Effect.fn("LocalPlacement.startNow")(
+    function* (threadId) {
+      const forced = yield* admission.withPermits(1)(
+        Effect.gen(function* () {
+          const shell = yield* threads
+            .getThreadShell(threadId)
+            .pipe(Effect.mapError(() => failure("Could not read the waiting thread.")));
+          // Also before its preparation registered as a waiter.
+          if ((yield* Ref.get(waiters)).has(threadId) || shell?.placement?.waitingSince != null) {
+            const runId = shell?.activeRunId;
+            if (runId != null) {
+              yield* Ref.update(forcedStarts, (current) => new Set(current).add(runId));
+            }
+            yield* release(threadId);
+            return false;
+          }
+          const reserved = yield* Ref.get(startReservations);
+          const start = (yield* outbox.waitingTurnStarts.pipe(
+            Effect.mapError(() => failure("Could not read the turns waiting to start.")),
+          )).find((candidate) => candidate.threadId === threadId && !reserved.has(candidate.runId));
+          if (start === undefined) {
+            yield* release(threadId);
+            return false;
+          }
+          yield* reserveStart(start.runId, yield* Clock.currentTimeMillis);
+          yield* Ref.update(waitingStarts, (current) =>
+            current.filter((candidate) => candidate.runId !== start.runId),
+          );
+          return true;
+        }),
+      );
+      if (!forced) return;
+      yield* outbox.notifyAvailable();
+      yield* writeRoomWait(threadId, null).pipe(
+        Effect.mapError(() => failure("Could not record that the thread may start.")),
+      );
+    },
+  );
 
   const admit: LocalPlacement["Service"]["admit"] = Effect.fn("LocalPlacement.admit")(
     function* (placement, options) {
@@ -948,6 +1246,8 @@ const make = Effect.gen(function* () {
     admit,
     awaitRoom,
     startNow,
+    admitStarts,
+    admittedStarts: reservedStarts,
     hydrate,
   });
 });

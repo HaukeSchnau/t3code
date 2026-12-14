@@ -31,6 +31,7 @@ import * as ProviderTurnStartService from "./ProviderTurnStartService.ts";
 import * as RuntimeRequestService from "./RuntimeRequestService.ts";
 import * as ThreadTitleRegenerationService from "./ThreadTitleRegenerationService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
+import * as LocalPlacement from "../placement/LocalPlacement.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ReleaseLease from "../status/ReleaseLease.ts";
 import { continueRestartedRun } from "./RestartContinuation.ts";
@@ -863,6 +864,29 @@ export const layerWithOptions = (
       ) => Effect.Effect<A, E, R> = Option.isSome(releaseLease)
         ? releaseLease.value.admitTurnStarts
         : (claim) => claim(false);
+      // Fork (patches/fleet-placement.md): a turn start also waits in the outbox until its agent
+      // fits this host's memory; only the starts placement admitted are claimed. Read per claim:
+      // placement is built beside the runtime layer, and the daemon runs where both are.
+      const turnStartsFilter = (
+        excluded: boolean,
+        // Claims admit what fits; reading the next deadline only reads what was admitted.
+        admit: boolean,
+      ): Effect.Effect<{
+        readonly excludeTurnStarts?: boolean;
+        readonly admittedTurnStarts?: ReadonlyArray<RunId>;
+      }> =>
+        excluded
+          ? Effect.succeed({ excludeTurnStarts: true })
+          : Effect.serviceOption(LocalPlacement.LocalPlacement).pipe(
+              Effect.flatMap((placement) =>
+                Option.isNone(placement)
+                  ? Effect.succeed({})
+                  : Effect.map(
+                      admit ? placement.value.admitStarts : placement.value.admittedStarts,
+                      (admittedTurnStarts) => ({ admittedTurnStarts }),
+                    ),
+              ),
+            );
       const maxAttempts = Math.max(1, options.maxAttempts ?? 5);
       const wasCancelled = (effectId: string) =>
         outbox.get(effectId).pipe(
@@ -961,7 +985,9 @@ export const layerWithOptions = (
         function* (filter: ClaimFilter = {}) {
           const claimExit = yield* Effect.exit(
             admitTurnStarts((excluded) =>
-              outbox.claimNext({ workerId, ...filter, excludeTurnStarts: excluded }),
+              Effect.flatMap(turnStartsFilter(excluded, true), (turnStarts) =>
+                outbox.claimNext({ workerId, ...filter, ...turnStarts }),
+              ),
             ),
           );
           yield* increment(orchestrationEffectClaimsTotal, {
@@ -1082,7 +1108,7 @@ export const layerWithOptions = (
           function* (input) {
             return yield* outbox.nextClaimableAt({
               ...input,
-              excludeTurnStarts: yield* excludeTurnStarts,
+              ...(yield* turnStartsFilter(yield* excludeTurnStarts, false)),
             });
           },
           Effect.mapError(

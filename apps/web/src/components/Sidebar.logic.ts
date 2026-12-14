@@ -4,6 +4,7 @@ import {
   resolveThreadConnectionStatus,
   resolveThreadWorkingStartedAt,
 } from "@t3tools/client-runtime/state/models";
+import { placementWaitOf } from "@t3tools/client-runtime/state/placement-wait";
 import { threadNeedsYou } from "@t3tools/client-runtime/state/thread-inbox";
 import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
 import {
@@ -1145,6 +1146,7 @@ type SidebarThreadStatusInput = Pick<
 > & {
   readonly pendingBackgroundTasks?: SidebarThreadSummary["pendingBackgroundTasks"];
   readonly placement?: SidebarThreadSummary["placement"];
+  readonly roomWait?: SidebarThreadSummary["roomWait"];
 };
 
 export function resolveSidebarThreadStatus(thread: SidebarThreadStatusInput): SidebarThreadStatus {
@@ -1168,10 +1170,16 @@ export function resolveSidebarThreadStatus(thread: SidebarThreadStatusInput): Si
   if (thread.runtime?.status === "running" && thread.blockedOnThreadWait === true) {
     return "waiting";
   }
-  if (thread.runtime?.status === "preparing") {
-    // A placed thread waits for a free agent slot here, and Start anyway can end the wait.
-    return thread.placement?.waitingSince != null ? "room" : "preparing";
+  if (
+    placementWaitOf({
+      placement: thread.placement ?? null,
+      roomWait: thread.roomWait ?? null,
+      runtime: thread.runtime,
+    }) !== null
+  ) {
+    return "room";
   }
+  if (thread.runtime?.status === "preparing") return "preparing";
   if (
     thread.runtime !== null &&
     ["queued", "starting", "running", "waiting"].includes(thread.runtime.status)

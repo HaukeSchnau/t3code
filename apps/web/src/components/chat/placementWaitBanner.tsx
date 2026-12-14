@@ -1,4 +1,3 @@
-import type { ThreadPlacement } from "@t3tools/contracts";
 import { msg, T } from "gt-react";
 import { HourglassIcon } from "lucide-react";
 
@@ -6,9 +5,11 @@ import type { MessageResolver } from "../../i18n/messages";
 import { Button } from "../ui/button";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 
-/** A placed thread waiting for room on its machine; its first run has not started (decision 1). */
+/** A thread waiting for room on its machine (`placementWaitOf`). */
 export function placementWaitBannerItem(input: {
-  readonly placement: ThreadPlacement;
+  /** The machine's label. */
+  readonly label: string;
+  readonly reason: string;
   readonly busy: boolean;
   /** A read-only connection sees the wait without its actions. */
   readonly canOperate: boolean;
@@ -17,12 +18,12 @@ export function placementWaitBannerItem(input: {
   readonly resolve: MessageResolver;
 }): ComposerBannerStackItem {
   return {
-    id: `placement-wait:${input.placement.environmentId}`,
+    id: "placement-wait",
     variant: "info",
     group: "environment",
     icon: <HourglassIcon />,
-    title: input.resolve(msg`Waiting for room on ${{ machine: input.placement.label }}`),
-    description: input.placement.reason,
+    title: input.resolve(msg`Waiting for room on ${{ machine: input.label }}`),
+    description: input.reason,
     ...(!input.canOperate
       ? {}
       : {

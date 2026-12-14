@@ -2365,6 +2365,7 @@ export function threadShellFromProjection(
     ...(projection.thread.placement === undefined
       ? {}
       : { placement: projection.thread.placement }),
+    ...(projection.thread.roomWait == null ? {} : { roomWait: projection.thread.roomWait }),
     ...(projection.thread.worldRepos === undefined
       ? {}
       : { worldRepos: projection.thread.worldRepos }),
@@ -2715,6 +2716,7 @@ function shellFromState(input: {
     ...(input.state.thread.placement === undefined
       ? {}
       : { placement: input.state.thread.placement }),
+    ...(input.state.thread.roomWait == null ? {} : { roomWait: input.state.thread.roomWait }),
     ...(input.state.thread.worldRepos === undefined
       ? {}
       : { worldRepos: input.state.thread.worldRepos }),

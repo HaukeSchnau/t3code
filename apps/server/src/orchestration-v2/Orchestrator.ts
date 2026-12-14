@@ -955,7 +955,8 @@ function askedForLinkedMachine(
   return hint !== "" && hint === normalize(linked.hint) && hint === normalize(linked.linkedLabel);
 }
 
-function isWorldReposOnlyUpdate(
+/** A world's repos and a wait for room are the server's view, not activity on the thread. */
+function isServerViewOnlyUpdate(
   command: Extract<OrchestrationV2Command, { readonly type: "thread.metadata.update" }>,
 ): boolean {
   const {
@@ -964,9 +965,13 @@ function isWorldReposOnlyUpdate(
     threadId: _threadId,
     expectedWorktreePath: _expectedWorktreePath,
     worldRepos,
+    roomWait,
     ...rest
   } = command;
-  return worldRepos !== undefined && Object.values(rest).every((value) => value === undefined);
+  return (
+    (worldRepos !== undefined || roomWait !== undefined) &&
+    Object.values(rest).every((value) => value === undefined)
+  );
 }
 
 // A workspace change detaches the session, which can settle the calling run at once. Queuing its
@@ -5889,6 +5894,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ? { placement: { ...thread.placement, waitingSince: null } }
               : {}),
             ...(command.placement === undefined ? {} : { placement: command.placement }),
+            ...(command.roomWait === undefined ? {} : { roomWait: command.roomWait }),
             ...(command.worldRepos === undefined ? {} : { worldRepos: command.worldRepos }),
             ...(command.linkedPullRequest === undefined
               ? {}
@@ -5922,8 +5928,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               : command.regenerateTitle === false || command.title !== undefined
                 ? { titleRegeneration: null }
                 : {}),
-            // Recording a world's repos observes the thread; it must not reorder the sidebar.
-            updatedAt: isWorldReposOnlyUpdate(command) ? thread.updatedAt : now,
+            // Recording what the server observes of the thread must not reorder the sidebar.
+            updatedAt: isServerViewOnlyUpdate(command) ? thread.updatedAt : now,
           };
         }
         case "thread.pull-request.link":

@@ -143,6 +143,47 @@ the project, and never waits for room.
   the machine has a free slot (checked every 3 seconds, oldest first) or someone calls
   `placement.startNow`. Either ends the wait with `thread.metadata.update { placementWaitEnded }`.
   Stopping the run (the composer's stop, or archiving) cancels the wait.
+- **Admission.** Every agent start on a host waits until one more agent fits its memory: a thread's
+  first run, later turns, wakes, restart continuations and delegated tasks all start through a
+  `provider-turn.start` outbox effect, and the effect worker claims one only after
+  `LocalPlacement.admitStarts` admits it. From 11 Nov to 11 Dec host overload hurt 17% of
+  Hauke's threads; on 9 Dec the kernel killed 66 processes on dev-hauke, and seven children
+  started at once on srv-2 were killed. He ruled out memory or process caps per agent session on
+  10 Dec and chose waiting in his December retro, so running work is never stopped, capped or
+  killed to make room.
+  - The measure is placement's memory measure (`agentMemoryNote`): memory pressure under its limit
+    and room for one agent of the host's size. CPU, the agent limit and a release drain stay
+    placement's: they kill nothing, and m1 shares its CPU with CI builds. A later turn on a session
+    whose process lives is measured the same way: its tools are what grow. Runs still preparing
+    don't count against a typed turn, whose wait would otherwise follow another thread's setup;
+    agent work still leaves them the room they were admitted for. On 14 Dec, at normal
+    pressure, m1 measured 8.5 GiB and the laptop 6.4 GiB from `vm_stat`, so Macs keep the measure.
+  - A waiting start stays pending in the outbox, which survives restarts and holds no worker; a
+    Stop cancels it as it does under the release lease, and stopping a native subagent on that
+    thread goes ahead of it. The thread shows `roomWait` (the machine, why, and the memory agents
+    have left, rewritten at most once a minute), and the composer and thread list show it like a
+    placed thread's wait, with Start anyway and Cancel. Start anyway on a placed thread also lets
+    its run's start skip the wait.
+  - Order: what the user typed first (`messageUserTyped`: not a schedule's prompt, a notification,
+    a delegated completion or a send the server made, as recovery decides), then the longest
+    waiting, across turn starts and placed threads waiting to prepare. Once the first in line does
+    not fit memory, nothing behind it starts; a placed thread that waits for the CPU, its limit or
+    a release lets turns behind it that fit go first. The effect worker admits starts as it
+    claims; only the 3-second check releases placed threads, since their record is a dispatch. A
+    new placed launch counts waiting turns against the host, so it goes elsewhere rather than
+    ahead of them.
+  - An admitted start counts as a launch in flight at a full agent's size for 20 seconds from its
+    claim, as a launch placement sent does, so a burst cannot all fit into the room of one agent
+    (on 9 Dec seven children started on srv-2 at once). Growth after that shows as memory and
+    pressure, which hold the next starts; nothing predicts it.
+  - No deadlock: a parent waiting on its children holds only the memory its process measures, not
+    a slot. T3's delegation ends the parent's turn while it waits (`delegate_task` returns at once,
+    `t3_thread_wait` within 45 seconds with a `next` that ends the turn), and an idle session's
+    process is released two minutes after its turn (thirty for providers that cannot resume), so
+    the parent's memory comes back and its children start; its wake is an ordinary start, and the
+    child that finished freed the room it needs. A child whose result its parent has not taken
+    keeps its process for up to 4 hours (`maxIdlePinMs`); while only such processes fill a host,
+    the parent's wake waits for that pin or for Start anyway.
 - **Bouncing.** The chosen machine admits a placed launch as it creates the thread
   (`LocalPlacement.admit`). Without room it refuses (`PlacementNoRoom`, carried in
   `ThreadLaunchError` as `admit-placement` and over the link as the `placement_full` failure),
@@ -239,7 +280,8 @@ the project, and never waits for room.
   memory); a replay after a restart can start the thread a second time. A follow-up queued during
   the launch goes to the thread wherever it started (`placedDraftThreadRef`). The header's `ThreadPlacementChip` shows where and why with
   every candidate; `placementWaitBannerItem` shows the wait with Start anyway and Cancel (the
-  run's stop), and the sidebar row reads "Waiting for room" instead of "Setting up".
+  run's stop), and the sidebar row reads "Waiting for room" instead of "Setting up". Both read
+  `placementWaitOf`, which covers a placed thread before it prepares and a run waiting for memory.
   Settings → Load balancing edits each machine's weight and agent limit.
 - Mobile shows the reason in the thread header, the wait in `PlacementWaitCard` and "Waiting for
   room" on the thread's row. A new task's
@@ -252,10 +294,19 @@ the project, and never waits for room.
 
 ## Limits
 
-- A delegated task never waits for room. When no machine has room it starts here, beside its
-  parent, which already runs and waits on it, so it keeps no full or updating peer busy. Placed on
-  a peer with room it starts there at once without a placement record, since remote delegation
-  forwards through `/mcp`, which cannot carry the stamp.
+- A delegated task placed on a peer starts there without a placement record, since remote
+  delegation forwards through `/mcp`, which cannot carry the stamp. When no machine has room it
+  goes where placement prefers and waits there at its turn start, like any start.
+- A steer that restarts a running turn starts its new attempt without admission: its old agent
+  stops first, so it adds none, except when it switches away from a provider whose one process
+  serves several threads (Codex) to a session not yet open. Holding the restart until room would
+  need its own wait before the interrupt; a start held between the interrupt and the new prompt
+  is the state patches/release-lease.md calls unrecoverable.
+- A turn the user typed that waits for memory when the server stops is held for Resume after the
+  restart, as any unstarted message of the user is, unless the release lease stopped it. A waiting
+  notification wake, such as a watch's last one, is not sent again, as under the release lease.
+  A release never restarts a host while a start waits, since the idle check counts it as busy;
+  a crash or a forced restart can.
 - A delegated task placed on a peer works in that machine's checkout, without the parent's
   uncommitted edits, as an explicit remote delegation does. A `worktree` task there gets a worktree
   of the parent's commit, which the peer fetches by id from its primary remote (Git, or `jj git
@@ -293,6 +344,8 @@ waiting case in `ThreadLaunchService.test.ts`, the drain, admission and hidden c
 `threadOutboxDelivery.permissions.test.ts` and `threadOutboxDelivery.test.ts`,
 `PlacementClones.test.ts`, the daemon case in `worldCatalog.test.ts`, and worldfs
 `TestStatsNamesTheCache`.
+Admission: the typed-first, wait and Start anyway cases in `LocalPlacement.test.ts`, the admitted
+starts in `FoundationPersistence.test.ts`, and `placementWait.test.ts`.
 Delegated tasks: "where a delegated task runs" in `OrchestratorMcpService.test.ts`, the worktree
 case in `RemoteDelegation.test.ts`, the commit bases in `ThreadLaunchService.test.ts` and
 `JjWorkspaces.test.ts`, and the eval cases `tt-host-bound-delegate-names-here` and

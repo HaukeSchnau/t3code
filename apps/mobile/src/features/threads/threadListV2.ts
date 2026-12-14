@@ -16,6 +16,7 @@ import {
   threadWokeAt,
   type SnoozePreset,
 } from "@t3tools/client-runtime/state/thread-settled";
+import { placementWaitOf } from "@t3tools/client-runtime/state/placement-wait";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { resolveThreadProviderStack } from "@t3tools/client-runtime/state/models";
 import {
@@ -313,7 +314,7 @@ export function resolveThreadListV2WokeAt(
 export function resolveThreadListV2Status(
   thread: ThreadListStatusInput &
     Pick<EnvironmentThreadShell, "pendingUserInputAt" | "openAsks"> &
-    Partial<Pick<EnvironmentThreadShell, "placement">>,
+    Partial<Pick<EnvironmentThreadShell, "placement" | "roomWait">>,
 ): ThreadListV2Status {
   const status = resolveThreadListStatus(thread);
   if (status === "approval" || status === "input") return status;
@@ -326,8 +327,15 @@ export function resolveThreadListV2Status(
     case "page":
       return "input";
   }
-  // A placed thread waits for a free agent slot, and Start anyway can end the wait.
-  if (status === "preparing" && thread.placement?.waitingSince != null) return "room";
+  if (
+    placementWaitOf({
+      placement: thread.placement ?? null,
+      roomWait: thread.roomWait ?? null,
+      runtime: thread.runtime,
+    }) !== null
+  ) {
+    return "room";
+  }
   return status;
 }
 
