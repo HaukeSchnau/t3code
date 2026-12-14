@@ -67,8 +67,9 @@ archived or deleted since, so it never brings a settled thread back.
   Codex app server) as a transport failure with Claude's process codes; Claude's adapter marks a
   turn that ended on repeated API errors, a 499 or a 5xx retryable; turn start marks a session that
   failed to open, other than for a missing workspace or sign-in, and a provider thread that failed
-  to load retryable. A failed run's resume carries its own text, so Codex gets it as a prompt
-  (`isRestartNoteContinuation`).
+  to load retryable. `makeProviderFailure` keeps what only the user can fix not retryable whatever
+  the stage says: a sign-in, and a model the agent rejected (ACP, Grok Build). A failed run's
+  resume carries its own text, so Codex gets it as a prompt (`isRestartNoteContinuation`).
 
 `runEnding.test.ts` holds the outcome table, `RestartContinuation.test.ts` the resume and the ask,
 `ThreadAskDecider.test.ts` the ask's lifetime, `ThreadStop.test.ts` Force stop losing the race to

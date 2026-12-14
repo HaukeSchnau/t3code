@@ -110,8 +110,8 @@ function curatedCauseMessages(cause: unknown): {
   readonly category: string | undefined;
   /** The provider's process died: Claude's adapter names these codes too. */
   readonly processExit?: "process_killed_by_signal" | "process_exited_nonzero" | "process_exited";
-  /** Only the user can fix it, so starting again fails the same way. */
-  readonly signInRequired?: true;
+  /** Only the user can fix it (sign in, choose another model), so starting again fails the same way. */
+  readonly userMustFix?: true;
 } {
   const seen = new Set<unknown>();
   let category: (typeof PROVIDER_FAILURE_CATEGORIES)[string];
@@ -140,6 +140,12 @@ function curatedCauseMessages(cause: unknown): {
             category: categoryMessage(),
           };
         case "AcpModelSelectionError":
+        case "CursorModelUnavailableError":
+          return {
+            known: stringField(cause, "message"),
+            category: categoryMessage(),
+            userMustFix: true,
+          };
         case "ClaudeBackgroundWorkBlocksQueryReplacementError":
         case "ClaudeAppendSystemPromptFileError":
         case "ClaudeAppendSystemPromptMissingValueError":
@@ -148,7 +154,6 @@ function curatedCauseMessages(cause: unknown): {
         case "ClaudeCodeRootRefusalError":
         case "ClaudeCodeStartupExitError":
         case "ClaudeConversationNotFoundError":
-        case "CursorModelUnavailableError":
         case "CodexGoalObjectiveTooLongError":
         case "CodexAppServerUnresponsiveError":
         case "CodexAppServerRetiredError":
@@ -216,7 +221,7 @@ function curatedCauseMessages(cause: unknown): {
             known:
               "The provider needs you to sign in. Sign in from its provider settings or with its own CLI or app, then retry the turn.",
             category: categoryMessage(),
-            signInRequired: true,
+            userMustFix: true,
           };
         case "ContextHandoffDeliveryUncertainError":
           return {
@@ -367,8 +372,7 @@ export function makeProviderFailure(input: {
         : (input.class ?? "unknown"),
     message: message || DEFAULT_PROVIDER_FAILURE_MESSAGE,
     code,
-    retryable:
-      requestTooLarge || curated.signInRequired === true ? false : (input.retryable ?? null),
+    retryable: requestTooLarge || curated.userMustFix === true ? false : (input.retryable ?? null),
     ...(input.class === "usage_limit" &&
     input.resetAt != null &&
     Number.isFinite(Date.parse(input.resetAt))

@@ -305,15 +305,19 @@ it("reports a provider process that died as a transport failure, as Claude's ada
   assert.include(exited({ signal: "SIGKILL" }).message, "exited after signal SIGKILL");
 });
 
-it("never marks a failure that needs the user to sign in retryable", () => {
-  const failure = makeProviderFailure({
-    cause: {
-      _tag: "ProviderAdapterOpenSessionError",
-      cause: { _tag: "AcpRequestError", code: -32000 },
-    },
-    class: "provider_error",
-    retryable: true,
-  });
-  assert.equal(failure.retryable, false);
-  assert.include(failure.message, "sign in");
+it("never marks a failure only the user can fix retryable", () => {
+  const openFailure = (cause: Record<string, unknown>) =>
+    makeProviderFailure({
+      cause: { _tag: "ProviderAdapterOpenSessionError", cause },
+      class: "provider_error",
+      retryable: true,
+    });
+  const signIn = openFailure({ _tag: "AcpRequestError", code: -32000 });
+  assert.equal(signIn.retryable, false);
+  assert.include(signIn.message, "sign in");
+  for (const _tag of ["AcpModelSelectionError", "CursorModelUnavailableError"]) {
+    const modelRejected = openFailure({ _tag, message: 'The agent did not accept the model "m".' });
+    assert.equal(modelRejected.retryable, false, _tag);
+    assert.equal(modelRejected.message, 'The agent did not accept the model "m".');
+  }
 });
