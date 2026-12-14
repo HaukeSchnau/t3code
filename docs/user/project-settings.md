@@ -37,14 +37,16 @@ Configure worktrees in **Settings → Worktrees** (environment default or projec
 
 ### Storage cleanup
 
-Enable automatic cleanup in **Settings → Worktrees → Cleanup** (off by default; runs on startup, on change, and hourly). Projects can set **Automatic worktree cleanup** to **Inherit**, **Off**, or **Custom**.
+Enable automatic cleanup in **Settings → Worktrees → Cleanup** (runs on startup, on change, and hourly). Every rule but one is off by default. Projects can set **Automatic worktree cleanup** to **Inherit**, **Off**, or **Custom**.
+
+- **When a thread settles** (on by default): about a minute after a thread settles, T3 removes the worktree or jj workspace it created for the thread, once the work in it is pushed or merged. A thread that still has uncommitted changes, unpushed commits, a running provider session, or another thread in its worktree keeps it. Either way the thread gets a note naming the worktree and why it went or stayed. This rule covers threads that settle while the server runs; worktrees of threads that settled earlier go when you click **Delete now**.
 
 - **Triggers**: Inactive days, days after settlement (`0` = next cleanup), merged PRs (including GitHub squash/rebase merges into the default branch), or settled/archived threads with no commits beyond the default branch.
 - **Safety**: Active sessions and shared worktrees are never removed. **Keep worktrees with local changes** defaults to **Uncommitted changes** (protects tracked edits and untracked files; removes ignored files like `.env`/build output). Choose **Any local files** (also protects ignored files except `node_modules`) or **Edited tracked files** (protects tracked edits only).
 - **Delete with deleted threads**: Enable **Delete worktrees with deleted threads** to automatically clean up safe worktrees once their last thread is deleted.
 - **jj workspaces**: The same rules apply to the workspaces T3 creates for jj projects. Before removing one, cleanup snapshots its working copy and keeps it when any change in it is on no remote bookmark or tag, or when jj could not snapshot a file, such as one over jj's size limit for new files. Merge cleanup counts a workspace as merged when every pull request linked to its threads is closed and at least one was merged. Starting another turn recreates the workspace on the same commits. Isolated workspaces are removed only when their thread is deleted.
 - **Scratch folders**: Inactive and settled rules, and deletion cleanup, also apply to [no-project scratch folders](./thread-sidebar.md#start-without-a-project) (skipped if they contain a Git repo or enabled scheduled task). Because scratch files aren't in Git, deleted files cannot be recovered.
-- **Manual run**: Click **Delete now** to run rules immediately and inspect what was removed, kept, or orphaned (untracked folders are listed but never auto-deleted).
+- **Manual run**: Click **Delete now** to run rules immediately and inspect what was removed, kept, or orphaned (untracked folders are listed but never auto-deleted). Click **Preview** first, or run `t3 storage cleanup --dry-run` on the server's machine, to list what it would remove and why it keeps the rest, without changing anything.
 - **Captures and logs**: Browser captures and rotated logs have separate machine-wide retention periods.
 
 ## Keep the default branch current

@@ -1,4 +1,4 @@
-# Storage cleanup of managed workspaces
+# Storage cleanup of managed workspaces and settled threads
 
 Upstream's storage cleanup (`apps/server/src/storageCleanup.ts`) removes Git worktrees in the
 worktree folders and the folders of No project threads. The fork's managed workspaces
@@ -46,15 +46,69 @@ that left about 100 jj workspaces of 3 to 9 GB each, most of them for settled th
   with the same checks as an inactive one: under the default keep rule only a folder holding
   nothing but `node_modules` goes.
 
+## Removal when a thread settles
+
+Upstream removes a settled thread's worktree only after a set number of days, whatever its commits,
+since `git worktree remove` keeps the branch. Agents in this fork make many jj workspaces, and each
+stale copy carries an AGENTS.md that misleads the next agent to open it. So the `worktreeOnSettle`
+rule removes a thread's workspace as soon as it settles once nothing would be lost. Upstream keeps
+every cleanup rule off by default; this one is on, and contracts' `settings.test.ts` says so. A
+sweep the rule does not cover skips a workspace when no other rule is on, rather than reporting it
+kept.
+
+- A `thread.settled` event queues the thread. About a minute later, after the settle-script grace,
+  cleanup checks that thread's workspace alone under this rule only; the retention rules wait for
+  the next sweep, so a settlement never removes anything this rule would keep. A provider
+  session stopping and each hourly sweep check the queued threads again, so a workspace kept only
+  until something stops goes once it has. The queue lives in memory; after a restart, those threads
+  wait for **Delete now** or the other rules.
+- It removes only workspaces T3 created: jj workspaces under `<baseDir>/workspaces` and Git
+  worktrees in the managed worktree folders. A jj workspace goes when the inspection above finds no
+  change missing from a remote. A Git worktree goes when its commit is on a remote-tracking ref or
+  in the default branch (the project's branch when there is no remote), and never with uncommitted
+  changes, even under **Edited tracked files**.
+  Scratch folders and task folders have no history that says what landed, so the rule leaves them
+  to the others. Every other keep rule still applies: running work, live sessions and terminals,
+  shared workspaces and project checkouts inside them. A subagent or side chat in the same
+  workspace that has not settled keeps it until it settles too.
+- The decision is a `system_notice` on the thread's latest run, one per run
+  (`runSignalTurnItem(runId, "workspace-cleanup")`), so a later decision replaces it. Kept or failed
+  is a warning; removed is info. A keep that waits on something that ends by itself, such as an open
+  session, says "for now", and the thread is checked again when that ends.
+- Automatic sweeps apply the rule only to queued threads. **Delete now** applies it to every settled
+  thread and notes each removal in its thread, but not each keep, which would write into every old
+  thread. That keeps the first deploy of the rule from sweeping away the workspaces of every thread
+  settled before it, and leaves that to someone who previewed it.
+
+## Preview
+
+`server.runStorageCleanup` with `dryRun: true`, the web **Preview** button next to **Delete now**,
+and `t3 storage cleanup --dry-run` run the same worktree pass as **Delete now** but stop before each
+removal and report it as `removed` in a report marked `dryRun`. They skip what changes anything:
+checkpoint refs, leftover Git metadata, browser artifacts and logs, branch reconciliation, the
+removed-workspace records, and the latest-report broadcast. jj still snapshots each working copy, as
+any jj command does, and Git still fetches the default branch. A preview reports task folders as
+kept, since their checkouts are only inspected while they are removed. `t3 storage cleanup` without
+the flag runs **Delete now**.
+
 ## Upstream hooks
 
+- `storageCleanup.ts`: the settle rule (`WorktreePass`, `pendingSettlements`, `finishSettlements`,
+  `noteSettleOutcome`), the preview (`preview`, `removedInPreview`), and the worker's request kinds.
+  The layer now needs `EventSinkV2` and `IdAllocatorV2` for the notes.
+- contracts `settings.ts` (`worktreeOnSettle`, `StorageCleanupReport.dryRun`), `rpc.ts` (the
+  `dryRun` payload), `environment.ts` (the `worktreeOnSettle` capability), `environmentHttp.ts` and
+  `status/http.ts` (`POST /api/server/storage-cleanup`), fork-owned `cli/storage.ts`, and web
+  `StorageSettings.tsx` (the rule's switch and **Preview**). shared `projectSettings.ts` and
+  `serverSettings.ts` carry the rule through project overrides.
 - `storageCleanup.ts`: upstream's deleted-thread filter also admits a thread without a branch
-  whose folder is a managed workspace; `managedWorkspaceRoot` and the managed-workspace block
+  whose folder is a managed workspace; `managedWorkspaceRoot`, for any thread whose folder is in
+  `<baseDir>/workspaces`, branch or not, and the managed-workspace block
   before the task-folder block; `measureWorktree`'s `"jj"` mode, which treats the workspace's own `.git` and `.jj` as part
   of it; `ignoredFilesReason`, split out of `localChangesReason`; the layer provides
   `ProcessRunner` for jj and agent-exec.
-- `workspace/restoreMissingWorktree.ts`: `recreateJjWorkspace` before the No project folder for a
-  thread without a branch. `WorktreeRecreateError.branch` is optional for it. The spawner is read
+- `workspace/restoreMissingWorktree.ts`: `recreateJjWorkspace` before anything else, since a jj
+  workspace thread names a branch once its bookmark is pushed. `WorktreeRecreateError.branch` is optional for it. The spawner is read
   with `Effect.serviceOption`, so the layer keeps upstream's requirements.
 - Fork-owned: `workspace/JjWorkspaces.ts` (`inspectJjWorkspace`, `jjWorkspaceName`, `revisions` on
   `createJjWorkspace`, whose failure cleanup forgets only a workspace registered at its
@@ -65,6 +119,8 @@ that left about 100 jj workspaces of 3 to 9 GB each, most of them for settled th
 
 - Workspaces no thread names are not reported as orphans, unlike folders in the worktree folders.
 - Placement clones (`fleet-placement.md`) are not cleaned up yet.
+- Checkouts agents make by hand with `jj workspace add` or `git worktree add` are not T3's, so no
+  rule removes them.
 
 ## Removal
 
@@ -73,4 +129,5 @@ Drop the deleted No project folder change once upstream's deletion cleanup cover
 
 ## Verification
 
-`storageCleanup.test.ts` "managed workspaces", and `workspace/restoreMissingWorktree.test.ts`.
+`storageCleanup.test.ts` "managed workspaces" (with "when a thread settles") and "settle rule for
+Git worktrees", and `workspace/restoreMissingWorktree.test.ts`.
