@@ -113,6 +113,7 @@ export function withCreationProvenance(
       const {
         placementWaitEnded: _placementWaitEnded,
         placement: _placement,
+        roomWait: _roomWait,
         worldRepos: _worldRepos,
         ...rest
       } = command;

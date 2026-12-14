@@ -21,6 +21,7 @@ import {
   ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
+  ProviderTurnId,
   RunAttemptId,
   RunId,
   ThreadId,
@@ -2936,7 +2937,7 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
   );
 
   it.effect(
-    "leaves turn starts pending while the release lease lives, and other work goes on",
+    "leaves turn starts pending while the release lease lives or memory has no room, and other work goes on",
     () =>
       Effect.gen(function* () {
         const outbox = yield* EffectOutbox.EffectOutboxV2;
@@ -2962,9 +2963,58 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
         assert.isTrue(Option.isNone(yield* outbox.claimNext(leased)));
         // An idle worker sleeps until the lease could have ended, not until the start is due.
         assert.isTrue(Option.isNone(yield* outbox.nextClaimableAt({ excludeTurnStarts: true })));
-        const start = yield* outbox.claimNext({ workerId: "worker" });
+        // Memory admission names the starts that have room; any other waits the same way.
+        assert.isTrue(
+          Option.isNone(yield* outbox.claimNext({ workerId: "worker", admittedTurnStarts: [] })),
+        );
+        assert.isTrue(Option.isNone(yield* outbox.nextClaimableAt({ admittedTurnStarts: [] })));
+        // Stopping a native subagent on that thread does not wait behind the held start.
+        yield* outbox.enqueue([
+          {
+            id: "effect:release-lease-subagent-stop",
+            commandId,
+            threadId: ThreadId.make("thread:release-lease-start"),
+            request: {
+              type: "provider-turn.interrupt",
+              providerSessionId: ProviderSessionId.make("session:release-lease"),
+              providerThreadId: ProviderThreadId.make("provider-thread:release-lease"),
+              providerTurnId: ProviderTurnId.make("provider-turn:release-lease"),
+              subagent: { id: NodeId.make("subagent:release-lease"), nativeTaskId: "task-1" },
+            },
+          },
+        ]);
+        const stop = yield* outbox.claimNext({ workerId: "worker", admittedTurnStarts: [] });
+        assert.equal(Option.getOrUndefined(stop)?.request.type, "provider-turn.interrupt");
+        yield* outbox.succeed({
+          effectId: "effect:release-lease-subagent-stop",
+          workerId: "worker",
+        });
+        // An ordinary interrupt keeps its place behind the start.
+        yield* outbox.enqueue([
+          {
+            id: "effect:release-lease-turn-stop",
+            commandId,
+            threadId: ThreadId.make("thread:release-lease-start"),
+            request: {
+              type: "provider-turn.interrupt",
+              providerSessionId: ProviderSessionId.make("session:release-lease"),
+              providerThreadId: ProviderThreadId.make("provider-thread:release-lease"),
+              providerTurnId: ProviderTurnId.make("provider-turn:release-lease"),
+            },
+          },
+        ]);
+        assert.isTrue(
+          Option.isNone(yield* outbox.claimNext({ workerId: "worker", admittedTurnStarts: [] })),
+        );
+        const start = yield* outbox.claimNext({
+          workerId: "worker",
+          admittedTurnStarts: [RunId.make("run:release-lease")],
+        });
         assert.equal(Option.getOrUndefined(start)?.request.type, "provider-turn.start");
         yield* outbox.succeed({ effectId: "effect:release-lease-start", workerId: "worker" });
+        const turnStop = yield* outbox.claimNext({ workerId: "worker" });
+        assert.equal(Option.getOrUndefined(turnStop)?.id, "effect:release-lease-turn-stop");
+        yield* outbox.succeed({ effectId: "effect:release-lease-turn-stop", workerId: "worker" });
       }),
   );
 

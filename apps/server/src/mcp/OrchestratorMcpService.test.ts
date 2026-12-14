@@ -2732,79 +2732,6 @@ describe("OrchestratorMcpService provider resolution", () => {
       }),
   );
 
-  it.effect("an auto delegation that would wait for room runs beside its parent", () =>
-    Effect.gen(function* () {
-      const abandoned = yield* Ref.make(0);
-      const dispatched = yield* Ref.make<ReadonlyArray<{ readonly type: string }>>([]);
-      const peer = EnvironmentId.make("environment:mcp-providers-updating-peer");
-      const layerDependencies = Layer.mergeAll(
-        NodeServices.layer,
-        NodeCrypto.layer,
-        Layer.mock(ThreadManagementService.ThreadManagementService)({
-          hasReceipt: () => Effect.succeed(false),
-          getThreadShell: () => Effect.succeed({ activeRunId: parentRunId } as never),
-          getThreadRecords: (threadId) =>
-            Effect.succeed(threadId === parentThreadId ? parentProjection([]) : childProjection),
-          dispatch: (command) =>
-            Ref.update(dispatched, (commands) => [...commands, command]).pipe(
-              Effect.as({ sequence: 1, storedEvents: [] } as never),
-            ),
-        }),
-        providerRegistryLayer([
-          providerSnapshot({
-            instanceId: codexInstanceId,
-            driver: ProviderDriverKind.make("codex"),
-            model: "gpt-5.4",
-          }),
-        ]),
-        adapterRegistryLayer([codexInstanceId]),
-        Layer.mock(ProjectService.ProjectService)({
-          getById: () => Effect.succeedSome({ id: projectId, workspaceRoot: "/repo" } as never),
-        }),
-        Layer.mock(SecretRequests.SecretRequests)({}),
-        Layer.mock(RemoteDelegation.RemoteDelegation)({}),
-        Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
-        // The peer it would wait on is updating; starting there would keep it busy.
-        Layer.mock(Placement.Placement)({
-          decide: () =>
-            Effect.succeed({
-              _tag: "Peer",
-              environmentId: peer,
-              target: { projectId },
-              placement: {
-                decidedBy: { environmentId: scope.environmentId, label: "here" },
-                environmentId: peer,
-                label: "srv-2",
-                reason: "no machine has room; srv-2 is updating",
-                candidates: [],
-                decidedAt: "2026-11-26T00:00:00.000Z",
-                waitingSince: "2026-11-26T00:00:00.000Z",
-              },
-            } as const),
-          abandon: () => Ref.update(abandoned, (count) => count + 1),
-        }),
-        ServerSettings.layerTest(),
-      );
-
-      yield* Effect.gen(function* () {
-        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-        // These mocks end the local start once it has requested the task here.
-        yield* service
-          .delegateTask(scope, {
-            task: "Summarize the diff.",
-            target: { environmentId: EnvironmentId.make("auto") },
-            mode: "async",
-          })
-          .pipe(Effect.ignore);
-        assert.equal(yield* Ref.get(abandoned), 1);
-        assert.deepEqual(
-          (yield* Ref.get(dispatched)).map((command) => command.type),
-          ["delegated_task.request"],
-        );
-      }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))));
-    }),
-  );
-
   describe("where a delegated task runs", () => {
     const peer = EnvironmentId.make("environment:mcp-providers-roomy-peer");
     const peerProjectId = ProjectId.make("project:mcp-providers-on-the-peer");
@@ -2856,9 +2783,12 @@ describe("OrchestratorMcpService provider resolution", () => {
         choosesPeer = true,
         running = true,
         retried = false,
+        waiting = false,
       }: {
         readonly published?: boolean;
         readonly choosesPeer?: boolean;
+        /** Whether no machine has room, so the task waits where placement prefers. */
+        readonly waiting?: boolean;
         /** Whether the parent thread has an active run, which a background subagent's may not. */
         readonly running?: boolean;
         /** Whether an earlier attempt already delegated it to a linked environment. */
@@ -2923,7 +2853,13 @@ describe("OrchestratorMcpService provider resolution", () => {
                         _tag: "Peer",
                         environmentId: peer,
                         target: { projectId: peerProjectId },
-                        placement: peerPlacement,
+                        placement: waiting
+                          ? {
+                              ...peerPlacement,
+                              reason: "no machine has room; srv-2 has 0.9 GiB free for agents",
+                              waitingSince: "2026-12-14T12:00:00.000Z",
+                            }
+                          : peerPlacement,
                       } as const)
                     : ({
                         _tag: "Here",
@@ -2973,6 +2909,18 @@ describe("OrchestratorMcpService provider resolution", () => {
           placement: Option.getOrUndefined(result)?.placement,
         };
       });
+
+    it.effect("a task with no machine to fit goes where placement prefers, to wait there", () =>
+      Effect.gen(function* () {
+        const placed = yield* delegate({ isolation: "worktree" }, { waiting: true });
+        assert.deepEqual(placed.delegated, [{ environmentId: peer, worktreeBase: parentCommit }]);
+        assert.isFalse(placed.startedHere);
+        assert.equal(
+          placed.placement?.reason,
+          "no machine has room; srv-2 has 0.9 GiB free for agents",
+        );
+      }),
+    );
 
     it.effect("a worktree task goes to the machine with room, on the commit it started from", () =>
       Effect.gen(function* () {

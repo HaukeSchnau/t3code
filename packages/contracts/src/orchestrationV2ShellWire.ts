@@ -126,6 +126,7 @@ export const THREAD_SHELL_WIRE_POLICY = {
   titleRegeneration: "null",
   lastTitleRegeneration: "null",
   placement: "keep",
+  roomWait: "keep",
   worldRepos: "keep",
   move: "keep",
   latestRunStartedByUser: "keep",
