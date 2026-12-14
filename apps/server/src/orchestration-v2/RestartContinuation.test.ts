@@ -1,4 +1,4 @@
-import { assert, it } from "@effect/vitest";
+import { assert, describe, it } from "@effect/vitest";
 import {
   MessageId,
   NodeId,
@@ -1318,3 +1318,222 @@ it.effect.each([
       );
     }),
 );
+
+describe("a failed run", () => {
+  const oom = {
+    class: "transport_error",
+    message: "Killed: out of memory.",
+    code: "oom_kill",
+    retryable: null,
+  };
+  const failedRun = (
+    failure: Record<string, unknown> = oom,
+    extra: Record<string, unknown> = {},
+  ) => {
+    const base = makeProjection();
+    const run = {
+      ...base.runs[0]!,
+      status: "failed",
+      completedAt: now,
+      startedAt: now,
+      rootNodeId: NodeId.make("node:root"),
+      userMessageId: MessageId.make("message:user"),
+      ...extra,
+    };
+    return {
+      ...base,
+      runs: [run],
+      providerTurns: [{ ...base.providerTurns[0]!, status: "failed", promptDropped: false }],
+      turnItems: [
+        {
+          id: "turn-item:error",
+          type: "error",
+          status: "failed",
+          runId,
+          nodeId: run.rootNodeId,
+          ordinal: 1,
+          updatedAt: now,
+          failure,
+        },
+      ],
+    } as unknown as OrchestrationV2ThreadProjection;
+  };
+  const answer = (
+    projection: OrchestrationV2ThreadProjection,
+    options: {
+      readonly continueThreads?: boolean;
+      readonly sourceRunId?: RunId;
+      readonly cause?: "run_failed" | "provider_exit";
+    } = {},
+  ) =>
+    Effect.gen(function* () {
+      const commands: Array<
+        Parameters<ThreadManagementService.ThreadManagementService["Service"]["dispatch"]>[0]
+      > = [];
+      yield* continueRestartedRun({
+        threadId,
+        sourceRunId: options.sourceRunId ?? runId,
+        cause: options.cause ?? "run_failed",
+      }).pipe(
+        Effect.provide(
+          Layer.merge(
+            Layer.mock(ThreadManagementService.ThreadManagementService)({
+              getThreadRecords: () => Effect.succeed(projection),
+              recoverDelegatedTask: () => Effect.void,
+              dispatch: (command) => {
+                commands.push(command);
+                return Effect.succeed({} as never);
+              },
+            }),
+            ServerSettings.layerTest({
+              continueThreadsAfterServerUpdate: options.continueThreads ?? true,
+            }),
+          ),
+        ),
+      );
+      return commands;
+    });
+
+  it.effect("resumes once, telling the agent what failed and to check what finished", () =>
+    Effect.gen(function* () {
+      const [command, ...rest] = yield* answer(failedRun());
+      assert.deepEqual(rest, []);
+      assert.equal(command?.type, "message.dispatch");
+      if (command?.type !== "message.dispatch") return;
+      assert.equal(command.restartContinuationOfRunId, runId);
+      assert.include(command.text, "(T3 Code reported: Killed: out of memory.)");
+      assert.include(command.text, "Check what that turn actually finished");
+      assert.include(command.text, "Before you repeat one that changes state");
+    }),
+  );
+
+  it.effect("goes to Needs you when it failed again after its resume", () =>
+    Effect.gen(function* () {
+      const first = failedRun();
+      const resumeId = RunId.make("run:resume");
+      const resume = {
+        ...first.runs[0]!,
+        id: resumeId,
+        ordinal: 2,
+        activeAttemptId: RunAttemptId.make("attempt:resume"),
+        restartContinuationOfRunId: runId,
+      };
+      const projection = {
+        ...first,
+        runs: [first.runs[0]!, resume],
+        providerTurns: [
+          ...first.providerTurns,
+          { ...first.providerTurns[0]!, runAttemptId: resume.activeAttemptId },
+        ],
+        turnItems: [...first.turnItems, { ...first.turnItems[0]!, runId: resumeId }],
+      } as unknown as OrchestrationV2ThreadProjection;
+      const commands = yield* answer(projection, { sourceRunId: resumeId });
+      assert.lengthOf(commands, 1);
+      const ask = commands[0]!;
+      assert.equal(ask.type, "thread.ask.raise");
+      if (ask.type !== "thread.ask.raise") return;
+      assert.deepEqual(ask.source, { type: "turn_end", runId: resumeId });
+      assert.equal(ask.text, "Run failed: Killed: out of memory.");
+      assert.equal(ask.why, "It failed again after T3 Code resumed it once.");
+      assert.deepEqual(ask.options, ["Continue where you left off"]);
+      assert.deepEqual(ask.failedRun, { failedAt: DateTime.formatIso(now) });
+    }),
+  );
+
+  it.effect("does not resume a resume the provider never took, whichever effect wakes it", () =>
+    Effect.gen(function* () {
+      const first = failedRun();
+      const resumeId = RunId.make("run:resume");
+      const resume = {
+        ...first.runs[0]!,
+        id: resumeId,
+        ordinal: 2,
+        startedAt: null,
+        activeAttemptId: RunAttemptId.make("attempt:resume"),
+        restartContinuationOfRunId: runId,
+      };
+      const projection = {
+        ...first,
+        runs: [first.runs[0]!, resume],
+        turnItems: [...first.turnItems, { ...first.turnItems[0]!, runId: resumeId }],
+      } as unknown as OrchestrationV2ThreadProjection;
+      for (const cause of ["run_failed", "provider_exit"] as const)
+        assert.deepEqual(
+          (yield* answer(projection, { sourceRunId: resumeId, cause })).map(
+            (command) => command.type,
+          ),
+          ["thread.ask.raise"],
+        );
+    }),
+  );
+
+  it.effect("asks instead of resuming when the turn caused it or continuing is off", () =>
+    Effect.gen(function* () {
+      const refused = { class: "provider_error", message: "Flagged.", code: "cyberPolicy" };
+      for (const commands of [
+        yield* answer(failedRun(refused)),
+        yield* answer(failedRun(), { continueThreads: false }),
+      ]) {
+        assert.deepEqual(
+          commands.map((command) => command.type),
+          ["thread.ask.raise"],
+        );
+      }
+    }),
+  );
+
+  it.effect("does nothing once someone stopped or answered it, or for a delegated task", () =>
+    Effect.gen(function* () {
+      const failed = failedRun();
+      const stopped = {
+        ...failed,
+        turnItems: [
+          ...failed.turnItems,
+          { id: "turn-item:stop", runId, type: "run_interrupt_request", status: "completed" },
+        ],
+      } as unknown as OrchestrationV2ThreadProjection;
+      const answered = {
+        ...failed,
+        runs: [
+          ...failed.runs,
+          { ...failed.runs[0]!, id: RunId.make("run:later"), ordinal: 2, status: "running" },
+        ],
+      } as unknown as OrchestrationV2ThreadProjection;
+      const refused = { class: "provider_error", message: "Flagged.", code: "cyberPolicy" };
+      const delegated = failedRun(refused);
+      const child = {
+        ...delegated,
+        thread: {
+          ...delegated.thread,
+          lineage: {
+            parentThreadId: ThreadId.make("thread:parent"),
+            relationshipToParent: "subagent",
+          },
+        },
+      } as unknown as OrchestrationV2ThreadProjection;
+      for (const projection of [stopped, answered, child])
+        assert.deepEqual(yield* answer(projection), []);
+    }),
+  );
+
+  it.effect("asks a workspace that never prepared to be retried from the thread", () =>
+    Effect.gen(function* () {
+      const commands = yield* answer(
+        failedRun(
+          {
+            class: "validation_error",
+            message: "Workspace preparation failed during provision worktree.",
+            code: "workspace_preparation_failed",
+            retryable: false,
+          },
+          { startedAt: null, workspacePreparation: { type: "worktree", baseRef: "main" } },
+        ),
+      );
+      const ask = commands[0];
+      assert.equal(ask?.type, "thread.ask.raise");
+      if (ask?.type !== "thread.ask.raise") return;
+      assert.isUndefined(ask.options);
+      assert.equal(ask.why, "Retry the workspace preparation from the thread.");
+    }),
+  );
+});

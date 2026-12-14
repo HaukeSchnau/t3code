@@ -284,3 +284,36 @@ it.effect("keys terminal failure items by provider turn across retries and fallb
     assert.equal(firstAttempt.ordinal, 101);
   }).pipe(Effect.provide(IdAllocator.layer)),
 );
+
+it("reports a provider process that died as a transport failure, as Claude's adapter does", () => {
+  const exited = (fields: Record<string, unknown>) =>
+    makeProviderFailure({
+      cause: {
+        _tag: "ProviderAdapterEventStreamError",
+        cause: { _tag: "AcpProcessExitedError", ...fields },
+      },
+      class: "provider_error",
+    });
+  assert.deepInclude(exited({ signal: "SIGKILL" }), {
+    class: "transport_error",
+    code: "process_killed_by_signal",
+  });
+  assert.deepInclude(exited({ code: 137 }), {
+    class: "transport_error",
+    code: "process_exited_nonzero",
+  });
+  assert.include(exited({ signal: "SIGKILL" }).message, "exited after signal SIGKILL");
+});
+
+it("never marks a failure that needs the user to sign in retryable", () => {
+  const failure = makeProviderFailure({
+    cause: {
+      _tag: "ProviderAdapterOpenSessionError",
+      cause: { _tag: "AcpRequestError", code: -32000 },
+    },
+    class: "provider_error",
+    retryable: true,
+  });
+  assert.equal(failure.retryable, false);
+  assert.include(failure.message, "sign in");
+});

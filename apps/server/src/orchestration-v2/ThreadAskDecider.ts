@@ -12,6 +12,7 @@ import {
   type OrchestrationV2TurnItem,
   type RunId,
   type ThreadAsk,
+  type ThreadAskFailedRun,
   ThreadAskId,
 } from "@t3tools/contracts";
 import {
@@ -73,11 +74,24 @@ function trimAsks(
   return kept.toReversed();
 }
 
-/** A turn-end ask from the detector; a lost question's ask neither replaces one nor is replaced. */
+/**
+ * A turn-end ask from the detector. A lost question's ask and a failed run's neither replace one
+ * nor are replaced by one.
+ */
 const isDetectedTurnEnd = (
   ask: ThreadAsk,
 ): ask is ThreadAsk & { readonly source: { readonly type: "turn_end" } } =>
-  ask.source.type === "turn_end" && ask.lostQuestion === undefined;
+  ask.source.type === "turn_end" && ask.lostQuestion === undefined && ask.failedRun === undefined;
+
+/** The open failed-run ask of `runId`, or of any run when `runId` is undefined. */
+const isOpenFailedRun = (
+  ask: ThreadAsk,
+  runId?: RunId,
+): ask is ThreadAsk & { readonly failedRun: ThreadAskFailedRun } =>
+  ask.status === "open" &&
+  ask.failedRun !== undefined &&
+  ask.source.type === "turn_end" &&
+  (runId === undefined || ask.source.runId === runId);
 
 const resolve = (
   ask: ThreadAsk,
@@ -182,6 +196,7 @@ export function decideThreadAskCommand(input: {
           : { options: command.options }),
         ...(command.why === undefined ? {} : { why: command.why }),
         ...(command.lostQuestion === undefined ? {} : { lostQuestion: command.lostQuestion }),
+        ...(command.failedRun === undefined ? {} : { failedRun: command.failedRun }),
         raisedAt: DateTime.formatIso(now),
         status: "open",
       };
@@ -197,15 +212,41 @@ export function decideThreadAskCommand(input: {
         ) {
           return thread;
         }
+        // The question is what the failed run needs from the user, so it takes the failure's place.
+        const withoutFailure = asks.map((ask) =>
+          isOpenFailedRun(ask, source.runId) ? resolve(ask, "replaced", now) : ask,
+        );
         // The user can still cancel that reply, so it answers the ask as if it had been open, and
         // cancelling it opens the ask (`threadAfterCancelledReply`).
         if (input.queuedReplyId !== null) {
           return withAsks([
-            ...asks,
+            ...withoutFailure,
             { ...resolve(raised, "answered", now), answeredBy: input.queuedReplyId },
           ]);
         }
-        next = [...asks, raised];
+        next = [...withoutFailure, raised];
+      } else if (command.failedRun !== undefined && source.type === "turn_end") {
+        const endedAt = input.runs.find((run) => run.id === source.runId)?.completedAt ?? null;
+        // Once per failure, not once the user wrote after it, and not beside its lost question.
+        if (
+          endedAt === null ||
+          asks.some(
+            (ask) =>
+              ask.id === command.askId ||
+              (ask.lostQuestion !== undefined &&
+                ask.source.type === "turn_end" &&
+                ask.source.runId === source.runId),
+          ) ||
+          (input.latestUserReplyAt !== null &&
+            DateTime.isGreaterThan(input.latestUserReplyAt, endedAt))
+        ) {
+          return thread;
+        }
+        // A thread has one failure waiting: a newer one takes an older one's place.
+        next = [
+          ...asks.map((ask) => (isOpenFailedRun(ask) ? resolve(ask, "replaced", now) : ask)),
+          raised,
+        ];
       } else if (source.type === "page") {
         const open = asks.find(
           (ask) =>
@@ -273,6 +314,21 @@ export function decideThreadAskCommand(input: {
         : thread;
     }
   }
+}
+
+/** A run that started after a failure and completed ends that failure's ask: the thread went on. */
+export function withdrawFailedRunAsks(
+  asks: ReadonlyArray<ThreadAsk>,
+  completed: Pick<OrchestrationV2Run, "startedAt">,
+  now: DateTime.Utc,
+): ReadonlyArray<ThreadAsk> {
+  const { startedAt } = completed;
+  if (startedAt === null) return asks;
+  const moot = (ask: ThreadAsk) =>
+    isOpenFailedRun(ask) && Date.parse(ask.failedRun.failedAt) < DateTime.toEpochMillis(startedAt);
+  return asks.some(moot)
+    ? asks.map((ask) => (moot(ask) ? resolve(ask, "withdrawn", now) : ask))
+    : asks;
 }
 
 /** Settling a thread ends its open asks. */

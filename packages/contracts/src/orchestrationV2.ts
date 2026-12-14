@@ -56,6 +56,7 @@ import {
   THREAD_ASK_TEXT_MAX_LENGTH,
   ThreadAsk,
   ThreadAskLostQuestion,
+  ThreadAskFailedRun,
   ThreadAskOptions,
   ThreadAskSource,
   ThreadAskText,
@@ -4405,6 +4406,7 @@ const OrchestrationV2InternalCommand = Schema.Union([
     options: Schema.optional(ThreadAskOptions),
     why: Schema.optional(ThreadAskWhy),
     lostQuestion: Schema.optional(ThreadAskLostQuestion),
+    failedRun: Schema.optional(ThreadAskFailedRun),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.ask.withdraw"),

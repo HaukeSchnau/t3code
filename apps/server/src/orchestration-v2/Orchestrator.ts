@@ -17,7 +17,11 @@ import {
   usageLimitBlockedRun,
 } from "@t3tools/shared/orchestrationV2ThreadError";
 import { isCodexOverloadFailure, isMessageFreeTurn } from "@t3tools/shared/codexTurnContinuation";
-import { threadIssueKeysEqual } from "@t3tools/contracts";
+import {
+  isDelegatedAppThread,
+  isListedThreadLineage,
+  threadIssueKeysEqual,
+} from "@t3tools/contracts";
 import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-definitions/registry";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 import {
@@ -163,8 +167,6 @@ import {
 import { notificationTurnItem } from "@t3tools/provider-core/server/notification";
 import {
   cancelledBeforeStart,
-  continuationFailedBeforePrompt,
-  continuationStartRetryDelayMs,
   delegatedTaskAwaitsWork,
   delegatedTaskResultRun,
   delegatedTaskRuns,
@@ -190,6 +192,7 @@ import {
   decideThreadAskCommand,
   dismissOpenAsks,
   isAskAnswer,
+  withdrawFailedRunAsks,
   threadAfterCancelledReply,
   threadAfterUserReply,
   restampedAskReply,
@@ -198,6 +201,7 @@ import {
   type ThreadAskCommand,
 } from "./ThreadAskDecider.ts";
 import { readRunEnd, threadAfterRunEnded } from "./threadReturn.ts";
+import { readRunEnding } from "./runEnding.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import { withCommandMetrics } from "../observability/Metrics.ts";
 import type { OrchestrationEffectRequestV2, PendingOrchestrationEffectV2 } from "./EffectOutbox.ts";
@@ -3752,58 +3756,136 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     );
 
-  const readContinuationStartRetry = Effect.fnUntraced(function* (
+  // Fork (patches/run-endings.md): a failed run T3 resumes once, or puts in Needs you. A pending
+  // continuation keeps a delegated task open, so this is written before the parent hears.
+  const answerFailedRun = Effect.fn("Orchestrator.answerFailedRun")(function* (
     threadId: ThreadId,
     runId: RunId,
   ) {
-    const projection = yield* projectionStore.getThreadRecords(
-      threadId,
-      ["runs", "providerTurns", "turnItems"],
-      { turnItemTypes: ["error"], turnItemRunIds: [runId] },
+    const ended = yield* readRunEnding(projectionStore.getThreadRecords, threadId, runId);
+    if (ended === null || ended.ending === null) return;
+    const { thread, run, ending } = ended;
+    if (ending.type === "resumable") {
+      // A start retry is not a new failure: it carries the cause and crash budget forward.
+      const previous =
+        ending.startRetryMs === null || run.restartContinuationOfRunId === undefined
+          ? undefined
+          : Option.getOrUndefined(
+              yield* effectOutbox.get(
+                `effect:restart-continuation:${run.restartContinuationOfRunId}`,
+              ),
+            )?.request;
+      const carried = previous?.type === "provider-runtime.continue" ? previous : undefined;
+      const cause = ending.startRetryMs === null ? "run_failed" : carried?.cause;
+      yield* writeSystemEvents(
+        [],
+        [
+          {
+            id: `effect:restart-continuation:${run.id}`,
+            commandId: CommandId.make(
+              ending.startRetryMs === null
+                ? `command:failed-run-continuation:${run.id}`
+                : `command:restart-continuation-retry:${run.id}`,
+            ),
+            threadId,
+            request: {
+              type: "provider-runtime.continue",
+              sourceRunId: run.id,
+              ...(carried?.processLossCount === undefined
+                ? {}
+                : { processLossCount: carried.processLossCount }),
+              ...(cause === undefined ? {} : { cause }),
+            },
+            ...(ending.startRetryMs === null
+              ? {}
+              : {
+                  availableAt: DateTime.add(yield* DateTime.now, {
+                    milliseconds: ending.startRetryMs,
+                  }),
+                }),
+          },
+        ],
+      );
+      return;
+    }
+    if (
+      ending.type !== "needs_you" ||
+      run.completedAt === null ||
+      !isListedThreadLineage(thread.lineage) ||
+      isDelegatedAppThread(thread)
+    )
+      return;
+    const failure = `${run.id}@${DateTime.toEpochMillis(run.completedAt)}`;
+    yield* writeSystemEvents(
+      [],
+      [
+        {
+          id: `effect:failed-run:${failure}`,
+          commandId: CommandId.make(`command:failed-run:${failure}`),
+          threadId,
+          request: { type: "provider-runtime.continue", sourceRunId: run.id, cause: "run_failed" },
+        },
+      ],
     );
-    const run = projection.runs.find((candidate) => candidate.id === runId);
-    if (run === undefined) return;
-    const delayMs = continuationStartRetryDelayMs(run, projection);
-    if (delayMs !== undefined) return { run, delayMs };
   });
 
-  // Under load a resumed provider can time out before taking the prompt; the restart still owes the turn.
-  const retryContinuationStart = Effect.fn("Orchestrator.retryContinuationStart")(function* (
+  // A process exit that cut this run's background work while its turn was live left its wake to
+  // the run's ending (ProviderSessionManager.writeReleasedWorkNote).
+  const wakeCutWork = Effect.fn("Orchestrator.wakeCutWork")(function* (
     threadId: ThreadId,
-    runId: RunId,
+    run: Pick<OrchestrationV2Run, "id">,
   ) {
-    if (yield* projectionStore.hasRunInterruptRequest(threadId, runId)) return;
-    const retry = yield* readContinuationStartRetry(threadId, runId);
-    if (retry === undefined) return;
-    const { run, delayMs } = retry;
-    const commandId = CommandId.make(`command:restart-continuation-retry:${run.id}`);
-    // A start retry is not a crash: carry the crash budget forward unchanged.
-    const previous =
-      run.restartContinuationOfRunId === undefined
-        ? undefined
-        : Option.getOrUndefined(
-            yield* effectOutbox.get(
-              `effect:restart-continuation:${run.restartContinuationOfRunId}`,
-            ),
-          )?.request;
-    const processLossCount =
-      previous?.type === "provider-runtime.continue" ? previous.processLossCount : undefined;
+    // The completion's payload can predate the event that recorded the cut work.
+    const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
+      runIds: [run.id],
+    });
+    const current = runs.find((candidate) => candidate.id === run.id);
+    if (
+      current?.status !== "completed" ||
+      (current.restartCancelledBackgroundWork ?? []).length === 0
+    )
+      return;
     yield* writeSystemEvents(
       [],
       [
         {
           id: `effect:restart-continuation:${run.id}`,
-          commandId,
+          commandId: CommandId.make(`command:provider-exit-continuation:${run.id}`),
           threadId,
           request: {
             type: "provider-runtime.continue",
             sourceRunId: run.id,
-            ...(processLossCount === undefined ? {} : { processLossCount }),
+            cause: "provider_exit",
           },
-          availableAt: DateTime.add(yield* DateTime.now, { milliseconds: delayMs }),
         },
       ],
     );
+  });
+
+  // A run that started after a failure and completed means the thread went on without a reply.
+  const endFailedRunAsks = Effect.fn("Orchestrator.endFailedRunAsks")(function* (
+    threadId: ThreadId,
+    run: OrchestrationV2Run,
+  ) {
+    const thread = yield* projectionStore.getThread(threadId);
+    const current = thread.asks ?? [];
+    const asks = withdrawFailedRunAsks(current, run, yield* DateTime.now);
+    if (asks === current) return;
+    const message = (yield* projectionStore.getThreadRecords(threadId, ["messages"], {
+      messageIds: [run.userMessageId],
+    })).messages[0];
+    // Idle compaction and other maintenance run on their own; they do not answer a failure.
+    if (message === undefined || isNativeMaintenanceCommand(message)) return;
+    const now = yield* DateTime.now;
+    yield* writeSystemEvents([
+      {
+        type: "thread.asks-updated",
+        threadId,
+        providerInstanceId: thread.providerInstanceId,
+        occurredAt: now,
+        payload: { ...thread, asks, updatedAt: now },
+      },
+    ]);
   });
 
   // A hold waits for a person to review what they queued. Nobody reviews messages from agents,
@@ -4880,6 +4962,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.type === "thread.ask.raise" && command.source.type === "turn_end"
         ? command.source.runId
         : undefined;
+    // A Stop that landed after the failed run was answered still holds (`runEnding`).
+    if (
+      command.type === "thread.ask.raise" &&
+      command.failedRun !== undefined &&
+      turnEndRunId !== undefined &&
+      (yield* stopReachedRun(command, command.threadId, turnEndRunId))
+    )
+      return;
     const facts =
       turnEndRunId === undefined
         ? { runs: [], latestUserReplyAt: null, queuedReplyId: null }
@@ -8339,10 +8429,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const source = projection.runs.find((run) => run.id === command.restartContinuationOfRunId);
       if (
         !source ||
-        !(
-          isRestartContinuationSource(source, projection.providerTurns) ||
-          continuationFailedBeforePrompt(source, projection.providerTurns)
-        ) ||
+        // A failed source resumes only as its ending allows (`runEnding`), start retries included.
+        !(source.status === "failed"
+          ? (yield* readRunEnding(
+              projectionStore.getThreadRecords,
+              command.threadId,
+              source.id,
+            ).pipe(
+              Effect.mapError(
+                (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+              ),
+            ))?.ending?.type === "resumable"
+          : isRestartContinuationSource(source, projection.providerTurns)) ||
         projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
         projection.thread.settledOverride === "settled" ||
@@ -15105,7 +15203,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const markStoppedRun = Effect.fnUntraced(function* (input: {
     readonly command: Extract<
       OrchestrationV2ServerCommand,
-      { readonly type: "run.interrupt" | "thread.stop" }
+      { readonly type: "run.interrupt" | "thread.stop" | "thread.background-work.settle" }
     >;
     readonly events: Ref.Ref<Array<OrchestrationV2DomainEvent>>;
     readonly thread: OrchestrationV2AppThread;
@@ -15297,8 +15395,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       // A resumed queue can have a lower ordinal than a pending continuation source.
       // Stop must reach those sources even when interrupting the resumed run succeeds.
       if (
-        (run.status === "cancelled" ||
-          (run.status === "failed" && run.restartContinuationOfRunId !== undefined)) &&
+        (run.status === "cancelled" || run.status === "failed") &&
         (yield* awaitsRestartContinuation(run).pipe(mapDispatchError(input.command)))
       ) {
         yield* markStoppedRun({ ...input, thread, run });
@@ -15542,6 +15639,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           effects,
           now,
         });
+      } else if (stoppedRun.status === "failed") {
+        // Force stop kills the process first, so its failure can land before this; the Stop
+        // still holds, and T3 must not resume the run (`runEnding`).
+        yield* markStoppedRun({ command, events, thread: projection.thread, run: stoppedRun, now });
       }
       // A new turn may have started since Stop; its work is not this Stop's.
       if (runs.some((run) => run.id !== stoppedRun.id && isLiveRun(run))) {
@@ -16055,6 +16156,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         !isActiveRun(run) &&
         run.status !== "queued"
       ) {
+        // The killed process can fail the run first; the Stop still holds (`runEnding`).
+        if (run.status === "failed") {
+          yield* markStoppedRun({ command, events, thread: projection.thread, run, now });
+        }
         return;
       }
       return yield* new OrchestratorDispatchError({
@@ -19034,13 +19139,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }
           const continuation = yield* getRestartContinuation(run).pipe(mapDispatchError(command));
           // The failure reactor may not have acquired this lock to queue its retry yet.
-          const owesContinuation = Option.isSome(continuation)
-            ? isPendingRestartContinuation(continuation.value)
-            : run.status === "failed" &&
-              run.restartContinuationOfRunId !== undefined &&
-              (yield* readContinuationStartRetry(command.threadId, run.id).pipe(
-                mapDispatchError(command),
-              )) !== undefined;
+          const owesContinuation =
+            Option.exists(continuation, isPendingRestartContinuation) ||
+            (run.status === "failed" &&
+              (yield* readRunEnding(
+                projectionStore.getThreadRecords,
+                command.threadId,
+                run.id,
+              ).pipe(mapDispatchError(command)))?.ending?.type === "resumable");
           if (!owesContinuation) return { run };
           if (run.rootNodeId === null || run.providerThreadId === null) {
             return yield* new OrchestratorDispatchError({
@@ -19121,18 +19227,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const awaitingCapture = terminal && (yield* awaitsCheckpointCapture(run));
       if (awaitingCapture) yield* reactAfterFailedCapture(stored);
       if (terminal && !awaitingCapture) {
-        // Before the parent hears of the failure: a pending continuation keeps the task open.
-        if (run.status === "failed" && run.restartContinuationOfRunId !== undefined) {
-          yield* threadDispatch.withLock(threadId, retryContinuationStart(threadId, run.id)).pipe(
-            Effect.catchCause((cause) =>
-              Effect.logWarning("Failed to schedule a restart continuation retry", {
-                threadId,
-                runId: run.id,
-                cause,
-              }),
-            ),
-          );
-        }
         yield* threadDispatch
           .withLock(
             threadId,
@@ -19183,6 +19277,42 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               Effect.logWarning("Failed to start the next queued V2 run", { threadId, cause }),
             ),
           );
+      }
+      // Before the parent hears of the failure: a pending continuation keeps the task open.
+      if (
+        terminal &&
+        !awaitingCapture &&
+        (run.status === "failed" || run.status === "interrupted")
+      ) {
+        yield* threadDispatch.withLock(threadId, answerFailedRun(threadId, run.id)).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Failed to answer a failed run", {
+              threadId,
+              runId: run.id,
+              cause,
+            }),
+          ),
+        );
+      }
+      if (terminal && !awaitingCapture && run.status === "completed") {
+        yield* threadDispatch.withLock(threadId, wakeCutWork(threadId, run)).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Failed to wake a run for its cut background work", {
+              threadId,
+              runId: run.id,
+              cause,
+            }),
+          ),
+        );
+        yield* threadDispatch.withLock(threadId, endFailedRunAsks(threadId, run)).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Failed to end a failed run's ask", {
+              threadId,
+              runId: run.id,
+              cause,
+            }),
+          ),
+        );
       }
       yield* updateDelegatedParentTask(threadId, run.id);
     },
@@ -19253,6 +19383,38 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
       Stream.runForEach((stored) =>
         threadReactions.run(stored.event.threadId, handleRunUpdate(stored)),
+      ),
+      withoutParentSpan,
+      Effect.forkScoped,
+    );
+
+  // The exit's note and the run's completion land in either order; whichever comes second wakes
+  // the run (`wakeCutWork`).
+  yield* eventSink
+    .stream({
+      afterSequence: terminalEventsAfterSequence,
+      eventType: "run.background-work-cancelled",
+    })
+    .pipe(
+      Stream.runForEach((stored) =>
+        stored.event.type === "run.background-work-cancelled" && stored.event.runId !== undefined
+          ? threadReactions.run(
+              stored.event.threadId,
+              threadDispatch
+                .withLock(
+                  stored.event.threadId,
+                  wakeCutWork(stored.event.threadId, { id: stored.event.runId }),
+                )
+                .pipe(
+                  Effect.catchCause((cause) =>
+                    Effect.logWarning("Failed to wake a run for its cut background work", {
+                      threadId: stored.event.threadId,
+                      cause,
+                    }),
+                  ),
+                ),
+            )
+          : Effect.void,
       ),
       withoutParentSpan,
       Effect.forkScoped,

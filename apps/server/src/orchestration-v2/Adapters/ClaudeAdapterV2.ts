@@ -5881,7 +5881,11 @@ function providerFailureFromResult(
         ? (message.terminal_reason ?? "sdk_result_error")
         : `api_error_${apiErrorStatus}`,
     class: failureClass,
-    retryable: apiErrorStatus === 429 || apiErrorStatus === 529 ? true : null,
+    // Claude gave up on these after its own retries; a later turn can get through (`runEnding`).
+    retryable:
+      apiErrorStatus === null
+        ? message.terminal_reason === "api_error" || null
+        : apiErrorStatus === 429 || apiErrorStatus === 499 || apiErrorStatus >= 500 || null,
     resetAt: resetAt ?? null,
   });
 }

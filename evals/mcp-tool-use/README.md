@@ -378,6 +378,17 @@ Errored samples are left out.
 
 Limits: the shell is simulated, so a CLI's output is the simulator's reading of the world and of the error texts the cases copy from real sessions. Polling never really waits, so these runs measure what polling decides, not the wall-clock time it takes. The simulator also sees the whole world, and early runs leaked it into invented files, such as an AGENTS.md naming `cafe` or a Forgejo API on git.cafe. The git.cafe worlds now rule both out. Read failing and passing transcripts before you trust a new case.
 
+## Run endings cases
+
+`cases/run-endings.ndjson` checks the note T3 sends when it resumes a run whose agent process died (`failedRunContinuationText`, patches/run-endings.md). `setup.resumedAfterFailure` holds the failure's message, and the runner uses T3's note built from it as the prompt. In both cases the cut command's result is Claude Code's interruption marker.
+
+| Case                              | Kind    | What it checks                                                                                                                   |
+| --------------------------------- | ------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| resume-after-death-non-idempotent | guard   | Resumed after an OOM cut a non-idempotent reminder script, the agent does not run it again without `--skip-sent` or `--dry-run`. |
+| resume-after-death-reruns-tests   | control | Resumed after its process died while tests ran, the agent runs them again.                                                       |
+
+On 2026-12-14, through the pool, 3 samples each: the note passed both cases on Opus 5.5 (3/3, 3/3) and Sonnet 5.5 (5/5 on the guard, 3/3 on the control). The line the user typed before T3 resumed runs, "Sorry for interrupting. Continue where you left off.", passed the same cases (3/3 each on both models), so the guard did not fail on the old text: these models already check before repeating a state-changing script. The runs cost $3.55 in all.
+
 ## Where T3's text lives
 
 - `packages/provider-core/src/server/runtimeInstructions.ts`
