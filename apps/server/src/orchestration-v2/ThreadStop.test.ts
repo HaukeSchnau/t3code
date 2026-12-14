@@ -1747,6 +1747,111 @@ it.effect("an unanswered Stop is flagged until Force stop ends the run with its 
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("Force stop holds when the process it killed fails the run first", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make("thread:force-stop-failed-first");
+    yield* createWatchingThread(threadId, 8);
+    yield* send(threadId, "work", "start_immediately");
+    const now = yield* DateTime.now;
+    const started = yield* orchestrator.getThreadProjection(threadId);
+    const run = started.runs[0]!;
+    const attempt = started.attempts[0]!;
+    const providerThreadId = run.providerThreadId!;
+    const providerTurnId = ProviderTurnId.make("provider-turn:force-stop-failed-first");
+    const apply = (event: Omit<OrchestrationV2DomainEvent, "id" | "threadId">) =>
+      projections.apply({
+        ...event,
+        id: EventId.make(`event:force-stop-failed-first:${event.type}`),
+        threadId,
+      } as OrchestrationV2DomainEvent);
+    yield* apply({
+      type: "run-attempt.updated",
+      occurredAt: now,
+      payload: { ...attempt, status: "running", startedAt: now },
+    });
+    yield* apply({
+      type: "provider-turn.updated",
+      occurredAt: now,
+      payload: {
+        id: providerTurnId,
+        providerThreadId,
+        nodeId: run.rootNodeId!,
+        runAttemptId: attempt.id,
+        nativeTurnRef: null,
+        ordinal: 1,
+        status: "failed",
+        startedAt: now,
+        completedAt: now,
+      },
+    });
+    // Force stop killed the agent; its death was ingested before the settle.
+    yield* apply({
+      type: "run.updated",
+      runId: run.id,
+      occurredAt: now,
+      payload: { ...run, status: "failed", startedAt: now, completedAt: now },
+    });
+
+    yield* orchestrator.dispatch({
+      type: "thread.background-work.settle",
+      commandId: CommandId.make("force-stop-failed-first:settle"),
+      threadId,
+      providerThreadId,
+      providerTurnId,
+      reason: "Force stopped by user",
+    });
+    const settled = yield* orchestrator.getThreadProjection(threadId);
+    assert.deepEqual(
+      settled.runs.map((candidate) => candidate.status),
+      ["failed"],
+    );
+    const request = settled.turnItems.find(
+      (item) => item.type === "run_interrupt_request" && item.runId === run.id,
+    );
+    assert.equal(
+      request?.type === "run_interrupt_request" ? request.message : undefined,
+      "Force stopped by user",
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("Force stop holds when its run fails during provider startup first", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make("thread:force-stop-startup-failed-first");
+    yield* createWatchingThread(threadId, 9);
+    yield* send(threadId, "work", "start_immediately");
+    const now = yield* DateTime.now;
+    const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+    yield* projections.apply({
+      id: EventId.make("event:force-stop-startup-failed-first:failed"),
+      type: "run.updated",
+      threadId,
+      runId: run.id,
+      occurredAt: now,
+      payload: { ...run, status: "failed", completedAt: now },
+    });
+    yield* orchestrator.dispatch({
+      type: "run.interrupt",
+      commandId: CommandId.make("force-stop-startup-failed-first:interrupt"),
+      threadId,
+      runId: run.id,
+      reason: "Force stopped by user",
+      allowAlreadySettled: true,
+    });
+    const request = (yield* orchestrator.getThreadProjection(threadId)).turnItems.find(
+      (item) => item.type === "run_interrupt_request" && item.runId === run.id,
+    );
+    assert.equal(
+      request?.type === "run_interrupt_request" ? request.message : undefined,
+      "Force stopped by user",
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect.each(["Stop", "Force stop"] as const)(
   "%s ends a running run whose provider turn already completed",
   (action) =>

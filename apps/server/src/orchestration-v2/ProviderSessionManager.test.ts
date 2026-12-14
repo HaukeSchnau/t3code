@@ -3612,7 +3612,7 @@ it.effect.each(["a runtime whose tasks can outlive it", "server shutdown"] as co
 );
 
 // regression: #40147 a provider process exit lost settled runs' background work with no note or wake
-it.effect.each(["stream failure", "detach"] as const)(
+it.effect.each(["stream failure", "detach", "stream failure during a live turn"] as const)(
   "ProviderSessionManagerV2 notes and wakes the run whose background work a %s cancels",
   (release) =>
     Effect.gen(function* () {
@@ -3623,6 +3623,7 @@ it.effect.each(["stream failure", "detach"] as const)(
         const idAllocator = yield* IdAllocator.IdAllocatorV2;
         const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
         const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const live = release === "stream failure during a live turn";
         const { threadId, providerSessionId, providerThreads, seededToolCalls } =
           yield* openSessionWithBackgroundCommand("provider-session-manager-exit-note");
         const now = yield* DateTime.now;
@@ -3648,10 +3649,10 @@ it.effect.each(["stream failure", "detach"] as const)(
                 userMessageId: MessageId.make("message:provider-session-manager-exit-note"),
                 rootNodeId,
                 activeAttemptId: null,
-                status: "completed",
+                status: live ? "running" : "completed",
                 requestedAt: now,
                 startedAt: now,
-                completedAt: now,
+                completedAt: live ? null : now,
                 checkpointId: null,
                 contextHandoffId: null,
               },
@@ -3686,11 +3687,13 @@ it.effect.each(["stream failure", "detach"] as const)(
             Stream.take(1),
             Stream.runDrain,
           );
-          assert.deepStrictEqual(Option.getOrUndefined(yield* continuation)?.request, {
-            type: "provider-runtime.continue",
-            sourceRunId: runId,
-            cause: "provider_exit",
-          });
+          // A live turn ends from the exit; its ending answers or wakes it (`runEnding`).
+          assert.deepStrictEqual(
+            Option.getOrUndefined(yield* continuation)?.request,
+            live
+              ? undefined
+              : { type: "provider-runtime.continue", sourceRunId: runId, cause: "provider_exit" },
+          );
         }
         const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"]);
         // The exit stamps when it cut each task, which the wake's note names.

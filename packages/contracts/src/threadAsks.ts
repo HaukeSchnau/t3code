@@ -81,6 +81,16 @@ export const ThreadAskLostQuestion = Schema.Struct({
 });
 export type ThreadAskLostQuestion = typeof ThreadAskLostQuestion.Type;
 
+/**
+ * A run that failed and that nothing resumed (patches/needs-you.md). Its ask is that run's
+ * `turn_end` ask, so a client that predates it shows an ordinary question.
+ */
+export const ThreadAskFailedRun = Schema.Struct({
+  /** When the run failed. The ask takes the place of that failure's alert. */
+  failedAt: IsoDateTime,
+});
+export type ThreadAskFailedRun = typeof ThreadAskFailedRun.Type;
+
 export const ThreadAsk = Schema.Struct({
   id: ThreadAskId,
   source: ThreadAskSource,
@@ -90,6 +100,7 @@ export const ThreadAsk = Schema.Struct({
   why: Schema.optional(TrimmedNonEmptyString),
   /** Thread lists don't carry it. */
   lostQuestion: Schema.optional(ThreadAskLostQuestion),
+  failedRun: Schema.optional(ThreadAskFailedRun),
   raisedAt: IsoDateTime,
   status: ThreadAskStatus,
   resolvedAt: Schema.optional(IsoDateTime),

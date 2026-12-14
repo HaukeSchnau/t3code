@@ -1573,6 +1573,10 @@ export const layerWithOptions = (
                 ),
               },
             });
+            // A live turn ends from this exit; its ending answers or wakes it (`runEnding`). A wake
+            // now would find it running, do nothing and take the id that answer needs.
+            if (run.status === "preparing" || run.status === "starting" || run.status === "running")
+              continue;
             effects.push({
               id: `effect:restart-continuation:${run.id}`,
               commandId: CommandId.make(`command:provider-exit-continuation:${run.id}`),
