@@ -188,6 +188,11 @@
                 export pnpm_config_fetch_timeout=300000
               ''
               + prePnpmInstall;
+              # pnpm leaves an empty clone cache on macOS and not on Linux; with it, the store
+              # archive and its fixed-output hash would differ per platform.
+              postInstall = ''
+                rm -rf "$storePath"/v11/dir-clone-cache
+              '';
               version = packageJson.version;
               fetcherVersion = 4;
               pnpmWorkspaces = workspaces;

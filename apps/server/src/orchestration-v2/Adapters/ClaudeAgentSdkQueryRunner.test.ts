@@ -841,7 +841,11 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
   it.effect("stops the CLI when the server that started it goes away", () =>
     Effect.gen(function* () {
       const cli = fakeClaudeCli(
-        ["trap '' TERM", 'exec /bin/sleep 600 > "$(dirname "$0")/alive"'].join("\n"),
+        [
+          "trap '' TERM",
+          "PATH=/usr/bin:/bin:/run/current-system/sw/bin",
+          'exec sleep 600 > "$(dirname "$0")/alive"',
+        ].join("\n"),
       );
       const dir = NodePath.dirname(cli);
       const shadowSleep = NodePath.join(dir, "bin", "sleep");

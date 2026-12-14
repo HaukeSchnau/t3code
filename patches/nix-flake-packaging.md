@@ -42,6 +42,9 @@ fetch takes the whole `t3...` closure too: the deploy injects the server's works
 own dependencies must be in the offline store. The runtime
 uses pnpm's current injected-workspace deploy algorithm with the dedicated `pnpm-deploy-lock.yaml`; the normal
 `pnpm-lock.yaml` and workspace configuration retain linked-workspace semantics for development installs.
+One set of fetch hashes serves every system, so the store archive must not depend on the build host: on
+macOS pnpm leaves an empty `v11/dir-clone-cache` that Linux never has, and `mkPnpmDeps` removes it before
+nixpkgs archives the store (`release-aarch64-darwin` failed on a hash mismatch without it).
 pnpm installs only the build platform's optional packages (its default `supportedArchitectures`), preventing foreign
 Claude and native prebuilds from entering the result. `node-pty` is rebuilt explicitly because it needs a
 platform-specific native module and its generic install script cannot run during the broad script-free

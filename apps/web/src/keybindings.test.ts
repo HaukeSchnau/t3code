@@ -164,11 +164,6 @@ const DEFAULT_BINDINGS = compile([
     command: "modelPicker.toggle",
     whenAst: whenNot(whenIdentifier("terminalFocus")),
   },
-  {
-    shortcut: modShortcut(".", { shiftKey: true }),
-    command: "composer.increaseEffort",
-    whenAst: whenNot(whenIdentifier("terminalFocus")),
-  },
   { shortcut: modShortcut("o", { shiftKey: true }), command: "chat.new" },
   { shortcut: modShortcut("n", { shiftKey: true }), command: "chat.newLocal" },
   { shortcut: modShortcut("o"), command: "editor.openFavorite" },
@@ -253,19 +248,6 @@ describe("split/new/close terminal shortcuts", () => {
         platform: "Win32",
         context: { terminalOpen: true, terminalFocus: false },
       }),
-    );
-  });
-});
-
-describe("reasoning effort shortcut", () => {
-  it("matches the shifted period key by physical key code", () => {
-    assert.strictEqual(
-      resolveShortcutCommand(
-        event({ key: ">", code: "Period", metaKey: true, shiftKey: true }),
-        DEFAULT_BINDINGS,
-        { platform: "MacIntel", context: { terminalFocus: false } },
-      ),
-      "composer.increaseEffort",
     );
   });
 });

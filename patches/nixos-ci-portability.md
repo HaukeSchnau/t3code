@@ -75,6 +75,14 @@ that is a set of separate programs, dash as `/bin/sh`, x86-64 or Apple silicon, 
 - `scripts/aur-release.test.ts`: the fake `gh` starts with `#!/usr/bin/env bash` instead of `#!/bin/bash`.
 - `apps/server/src/process/NonBlockingSpawner.test.ts`: the absolute-path command is `/bin/sh` instead of
   `/bin/true`, which NixOS does not have.
+- `apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts`: the watcher that stops a Claude CLI's
+  process group looks for `sleep` in `/usr/bin:/bin:/run/current-system/sw/bin` before the inherited
+  PATH. Upstream lists only `/usr/bin:/bin`, so on NixOS the lookup fell through to the inherited PATH,
+  where a hung mount could stall it before the KILL, the case upstream's order guards against. This also
+  matters on the fork's NixOS production hosts. In `ClaudeAgentSdkQueryRunner.test.ts`, the fake CLI of
+  "stops the CLI when the server that started it goes away" sets the same PATH for its `sleep` and
+  `dirname` instead of calling `/bin/sleep`, while the watcher keeps upstream's PATH with the shadow
+  `sleep` first, so the test still fails when the watcher misses the system's `sleep`.
 - `apps/server/src/project/ProjectSetupScriptRunner.test.ts`: the POSIX completion tests run `bash` from
   PATH instead of `/bin/bash`, which NixOS does not have. The runner itself uses the terminal's shell, and
   the terminal manager already falls back to `bash` on PATH.

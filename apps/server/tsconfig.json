@@ -2,9 +2,7 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "types": ["node"],
-    "lib": ["ESNext", "esnext.disposable"],
-    // A cold check takes minutes; Calder keeps tsconfig.tsbuildinfo between runs.
-    "incremental": true
+    "lib": ["ESNext", "esnext.disposable"]
   },
   "include": [
     "src",

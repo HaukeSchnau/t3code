@@ -300,6 +300,9 @@ export default defineConfig({
       "apps/mobile/uniwind-types.d.ts",
       // These re-export nitrogen output, which exists only after a native prepare.
       "apps/mobile-nitro/Modules/**/*.nitro.ts",
+      // Fork: own dependency sets the workspace doesn't install; Calder checks its config itself.
+      ".calder/**",
+      "deploy/**",
     ],
     plugins: [
       "eslint",

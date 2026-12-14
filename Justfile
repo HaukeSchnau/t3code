@@ -10,18 +10,13 @@ default:
     @just --list
 
 # The complete local gate, one group after another; Calder runs these checks side by side.
-qa: qa-nix-deps qa-static qa-typecheck-clients qa-typecheck-rest qa-test-non-server qa-test-server qa-release
+qa: qa-nix-deps qa-static qa-test-non-server qa-test-server qa-release
 
+# The Effect build of Oxlint also reports type errors; Astro files need their own check.
 qa-static:
     ./node_modules/.bin/vp fmt --check
-    ./node_modules/.bin/vp lint --report-unused-disable-directives --threads 1
-
-qa-typecheck-clients:
-    ./node_modules/.bin/vp run --cache --concurrency-limit 1 --filter @t3tools/web --filter @t3tools/mobile typecheck
-
-qa-typecheck-rest:
-    ./node_modules/.bin/vp run --filter @t3tools/desktop ensure:electron
-    ./node_modules/.bin/vp run --cache --concurrency-limit 1 --filter './apps/*' --filter './packages/*' --filter './infra/*' --filter './scripts' --filter './oxlint-plugin-t3code' --filter '!@t3tools/web' --filter '!@t3tools/mobile' typecheck
+    ./node_modules/.bin/effect-tsgo vp lint --report-unused-disable-directives --threads 1
+    ./node_modules/.bin/vp run --filter @t3tools/marketing typecheck
 
 qa-test-non-server:
     ./node_modules/.bin/vp run --filter @t3tools/desktop ensure:electron

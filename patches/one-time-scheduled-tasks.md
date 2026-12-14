@@ -17,7 +17,11 @@ repeated failures, and tells the agent thread that created a task when its runs 
 - A run that launches a new thread is recorded as succeeded at launch, because due tasks run one
   at a time and preparation can take minutes. `ThreadLaunchInput.preparation` is a `Deferred` that
   `ThreadLaunchService` completes when the background preparation ends. The scheduler watches it in
-  its own scope. A cancelled preparation fails it too. A preparation that ends after a later run
+  its own scope. A cancelled preparation fails it too, and so does a launch whose run was
+  interrupted or cancelled before preparation was scheduled, which would otherwise count as set
+  up. A replayed launch (its message was already accepted) still succeeds, since it finds the run
+  stopped even when the user stopped it long after setup finished; only the call that created the
+  run reports setup as cancelled. A preparation that ends after a later run
   started still updates the failure count, so the count follows the order preparations end in. It
   rewrites the run's record to failed only while that run is the latest. A task deleted and
   recreated under the same id ignores the old task's preparations. Preparation that resumes after

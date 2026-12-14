@@ -121,5 +121,5 @@ merge conflicts easier to reason about.
 - `pnpm run fork:lockfile` keeps the canonical lockfile, deploy lock, and fixed-output Nix hashes in
   one workflow. `just qa-nix-deps` provides the fast, non-mutating dependency-store check used
   near the start of CI.
-- Run focused tests, lint, and package typechecks for the paths reconciled by the sync. CI owns the
+- Run focused tests and `effect-tsgo vp check` (lint and type errors) for the paths reconciled by the sync. CI owns the
   repository-wide suite unless a maintainer explicitly requests it.

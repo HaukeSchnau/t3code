@@ -464,12 +464,12 @@ const CLAUDE_CONVERSATION_NOT_FOUND = "No conversation found with session ID:";
 
 // fd 4 gates the launch until the server has recorded the process it is about to become.
 // The shell enters the cwd itself: as a native cwd, a mount that hangs chdir freezes the server.
-// The watcher finds `sleep` in the system directories first: an inherited PATH entry on a hung
-// mount would stall its lookup before the KILL, leaving a CLI that ignores TERM alive.
+// The watcher finds `sleep` in the system directories (NixOS's profile too) first: an inherited
+// PATH entry on a hung mount would stall its lookup before the KILL, sparing a CLI ignoring TERM.
 const CLAUDE_GROUP_WATCH_SCRIPT = [
   "read -r _ <&4 || exit 1",
   "exec 4<&-",
-  "{ trap '' TERM; PATH=/usr/bin:/bin${PATH:+:$PATH}; read -r _ <&3; kill -TERM 0; sleep 5; kill -KILL 0; } </dev/null >/dev/null 2>&1 &",
+  "{ trap '' TERM; PATH=/usr/bin:/bin:/run/current-system/sw/bin${PATH:+:$PATH}; read -r _ <&3; kill -TERM 0; sleep 5; kill -KILL 0; } </dev/null >/dev/null 2>&1 &",
   'cd -P -- "$1" || exit 125',
   "shift",
   'exec "$@" 3<&-',
@@ -17828,7 +17828,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               server,
             }) {
               const fail = () =>
-                // oxlint-disable-next-line t3code/require-error-cause -- RPC wire error with no cause field; clients show only this detail
                 new ProviderMcpSignInError({
                   server,
                   detail: `Claude couldn't start the sign-in to ${server}.`,

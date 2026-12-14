@@ -58,24 +58,8 @@ try {
   NodeFS.writeFileSync(workspacePath, workspace);
 }
 
-try {
-  NodeFS.writeFileSync(deployLockPath, generated);
-  const formatter = NodeChildProcess.spawnSync(
-    NodePath.resolve(root, "node_modules/.bin/vp"),
-    ["check", "--fix", "--no-lint", "pnpm-deploy-lock.yaml"],
-    { cwd: root, stdio: "inherit" },
-  );
-  if (formatter.error) throw formatter.error;
-  if (formatter.status !== 0) {
-    throw new Error(
-      `Vite+ formatter exited with status ${formatter.status ?? `signal ${formatter.signal}`}`,
-    );
-  }
-  generated = NodeFS.readFileSync(deployLockPath);
-} catch (error) {
-  NodeFS.writeFileSync(deployLockPath, deployLock);
-  throw error;
-}
+// vite.config.ts keeps pnpm-deploy-lock.yaml out of formatting, so pnpm's output is the file.
+NodeFS.writeFileSync(deployLockPath, generated);
 
 if (check) {
   NodeFS.writeFileSync(deployLockPath, deployLock);
