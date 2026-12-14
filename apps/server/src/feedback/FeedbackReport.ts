@@ -165,6 +165,9 @@ const T3_CLI_COMMANDS: ReadonlyArray<string> = [
   "t3 settings get",
   "t3 settings patch",
   "t3 settings apply",
+  // Fork: `t3 storage cleanup` (patches/storage-cleanup.md).
+  "t3 storage",
+  "t3 storage cleanup",
   "t3 thread",
   "t3 thread list",
   "t3 thread start",
