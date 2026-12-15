@@ -388,6 +388,8 @@ type SettleOutcome = {
   readonly entries: ReadonlyArray<StorageCleanupReportEntry>;
   /** Kept for something that ends by itself, such as an open provider session. */
   readonly waiting: boolean;
+  /** Kept only until the settle grace ends; a notice would update the thread and restart it. */
+  readonly inGrace: boolean;
 };
 
 export class StorageCleanup extends Context.Service<
@@ -1746,6 +1748,7 @@ const make = Effect.gen(function* () {
         continue;
       const firstEntry = entries.length;
       let candidateWaiting = false;
+      let candidateInGrace = false;
       const members = deleted ? [thread, ...group] : group;
       const project = deleted
         ? { workspaceRoot: thread.workspaceRoot }
@@ -1847,8 +1850,10 @@ const make = Effect.gen(function* () {
               now - Math.max(DateTime.toEpochMillis(member.updatedAt), activityAt) <
                 SETTLE_SCRIPT_GRACE_MS,
           )
-        )
+        ) {
+          candidateInGrace = true;
           return keep(waitForStop("settled moments ago"));
+        }
         const old =
           !deleted &&
           settings.worktreeAfterDays !== null &&
@@ -2557,6 +2562,7 @@ const make = Effect.gen(function* () {
           thread,
           entries: entries.slice(firstEntry),
           waiting: candidateWaiting,
+          inGrace: candidateInGrace,
         });
     }
     // A preview changes nothing, and a settlement check leaves sweep-wide work to sweeps.
@@ -2591,6 +2597,7 @@ const make = Effect.gen(function* () {
     now: number,
     rotatedLogs: boolean,
     removed: { files: number; bytes: number },
+    dryRun: boolean,
   ) {
     if (days === null || !(yield* fs.exists(root))) return removed;
     // A symlinked parent (a linked T3 home) is fine; a symlinked folder is not.
@@ -2614,7 +2621,7 @@ const make = Effect.gen(function* () {
             const current = (yield* settingsService.getSettings).storageCleanup;
             if ((rotatedLogs ? current.logsAfterDays : current.browserArtifactsAfterDays) !== days)
               return;
-            yield* fs.remove(target);
+            if (!dryRun) yield* fs.remove(target);
             removed.files++;
             removed.bytes += reclaimableFileBytes(stat);
           }
@@ -2827,12 +2834,10 @@ const make = Effect.gen(function* () {
   let deletions = 0;
   let sweptDeletions = 0;
   // Settlements since this server started that the settle rule has not decided yet, with the
-  // time their settle grace ends.
+  // time their settle grace ends. That time also tells a settlement from a later one.
   const pendingSettlements = new Map<ThreadId, number>();
-  const readySettlements = (now: number) =>
-    new Set(
-      [...pendingSettlements].flatMap(([threadId, readyAt]) => (readyAt <= now ? [threadId] : [])),
-    );
+  const readySettlements = (now: number): ReadonlyMap<ThreadId, number> =>
+    new Map([...pendingSettlements].filter(([, readyAt]) => readyAt <= now));
 
   // The last notice written per thread, so a recheck that decides the same writes nothing.
   const notedSettlements = new Map<ThreadId, string>();
@@ -2902,6 +2907,8 @@ const make = Effect.gen(function* () {
         ],
       });
       notedSettlements.set(threadId, noted);
+      // The notice updates the thread, which restarts the grace a waiting check counts from.
+      if (outcome.waiting) yield* armSettlementCheck;
     },
     (effect, outcome) =>
       effect.pipe(
@@ -2917,21 +2924,26 @@ const make = Effect.gen(function* () {
   // Tells the thread what the settle rule decided, again once something it waited on ends. A sweep
   // over every settlement tells older threads only about removals.
   const finishSettlements = Effect.fn("StorageCleanup.finishSettlements")(function* (
-    checked: ReadonlySet<ThreadId>,
+    checked: ReadonlyMap<ThreadId, number>,
     outcomes: ReadonlyArray<SettleOutcome>,
   ) {
+    // A thread settled again during the pass waits for its own check.
+    const current = (threadId: ThreadId) =>
+      checked.has(threadId) && pendingSettlements.get(threadId) === checked.get(threadId);
     const waiting = new Set(
       outcomes.flatMap((outcome) => (outcome.waiting ? [outcome.settledThreadId] : [])),
     );
     for (const outcome of outcomes) {
       if (
-        pendingSettlements.has(outcome.settledThreadId) ||
-        outcome.entries.some((entry) => entry.outcome === "removed")
+        !outcome.inGrace &&
+        (current(outcome.settledThreadId) ||
+          outcome.entries.some((entry) => entry.outcome === "removed"))
       )
         yield* noteSettleOutcome(outcome);
       if (!outcome.waiting) notedSettlements.delete(outcome.thread.id);
     }
-    for (const threadId of checked) if (!waiting.has(threadId)) pendingSettlements.delete(threadId);
+    for (const threadId of checked.keys())
+      if (!waiting.has(threadId) && current(threadId)) pendingSettlements.delete(threadId);
   });
 
   const checkSettlements = Effect.fn("StorageCleanup.checkSettlements")(function* () {
@@ -2941,7 +2953,7 @@ const make = Effect.gen(function* () {
     const serverSettings = yield* settingsService.getSettings;
     const { settleOutcomes } = yield* cleanWorktrees(serverSettings, now, [], "automatic", {
       dryRun: false,
-      settled: ready,
+      settled: new Set(ready.keys()),
       onlySettled: true,
     });
     yield* finishSettlements(ready, settleOutcomes);
@@ -2956,7 +2968,8 @@ const make = Effect.gen(function* () {
     const serverSettings = yield* settingsService.getSettings;
     const settings = serverSettings.storageCleanup;
     const entries: StorageCleanupReportEntry[] = [];
-    const settled = trigger === "manual" ? ("all" as const) : readySettlements(now);
+    const ready = readySettlements(now);
+    const settled = trigger === "manual" ? ("all" as const) : new Set(ready.keys());
     if (!dryRun)
       yield* cleanCheckpointRefs().pipe(
         Effect.catch((cause) => Effect.logWarning("checkpoint ref cleanup failed", { cause })),
@@ -2999,7 +3012,8 @@ const make = Effect.gen(function* () {
             files: null,
           });
           yield* Effect.logWarning("worktree cleanup failed", { error });
-          return { waiting: true, kept: [], settleOutcomes: [] };
+          // A pass that failed decided nothing, so its settlements stay pending.
+          return { waiting: true, kept: [], settleOutcomes: null };
         }),
       ),
     );
@@ -3007,10 +3021,8 @@ const make = Effect.gen(function* () {
       deletedWorktreeWaits = deletedWorktrees.waiting;
       keptDeletedWorktrees = deletedWorktrees.kept;
       sweptDeletions = deletionsAtStart;
-      yield* finishSettlements(
-        settled === "all" ? readySettlements(now) : settled,
-        deletedWorktrees.settleOutcomes,
-      );
+      if (deletedWorktrees.settleOutcomes !== null)
+        yield* finishSettlements(ready, deletedWorktrees.settleOutcomes);
     }
     for (const category of [
       {
@@ -3028,25 +3040,35 @@ const make = Effect.gen(function* () {
         singularLabel: "rotated log",
       },
     ]) {
-      if (category.days === null || dryRun) continue;
+      if (category.days === null) continue;
       const removed = { files: 0, bytes: 0 };
-      yield* cleanFiles(category.root, category.days, now, category.kind === "logs", removed).pipe(
-        Effect.map(({ files, bytes }) =>
-          entries.push({
+      yield* cleanFiles(
+        category.root,
+        category.days,
+        now,
+        category.kind === "logs",
+        removed,
+        dryRun,
+      ).pipe(
+        Effect.map(({ files, bytes }) => {
+          const label = files === 1 ? category.singularLabel : category.label;
+          return entries.push({
             kind: category.kind,
             outcome: files > 0 ? "removed" : "kept",
             reason:
               files === 0
                 ? "No expired files"
-                : `Removed ${files} ${files === 1 ? category.singularLabel : category.label}`,
+                : dryRun
+                  ? `${files} expired ${label}`
+                  : `Removed ${files} ${label}`,
             path: null,
             projectPath: null,
             threadId: null,
             threadTitle: null,
             bytes: files > 0 ? bytes : null,
             files: files > 0 ? files : null,
-          }),
-        ),
+          });
+        }),
         Effect.catch((error) =>
           Effect.gen(function* () {
             entries.push({
@@ -3128,6 +3150,11 @@ const make = Effect.gen(function* () {
     return yield* Deferred.await(completion);
   });
   const settlementTimers = yield* FiberSet.make<void>();
+  // A little past the grace, which counts from the thread's own update time. Typed, because the
+  // notes that call it run inside the worker it feeds.
+  const armSettlementCheck: Effect.Effect<unknown> = Effect.sleep(
+    SETTLE_SCRIPT_GRACE_MS + 5_000,
+  ).pipe(Effect.andThen(requestSettlementCheck), FiberSet.run(settlementTimers));
 
   const start = Effect.fn("StorageCleanup.start")(function* () {
     const changes = yield* settingsService.subscribeChanges;
@@ -3183,11 +3210,7 @@ const make = Effect.gen(function* () {
         return Clock.currentTimeMillis.pipe(
           Effect.flatMap((now) => {
             pendingSettlements.set(event.threadId, now + SETTLE_SCRIPT_GRACE_MS);
-            // A little past the grace, which counts from the thread's own update time.
-            return Effect.sleep(SETTLE_SCRIPT_GRACE_MS + 5_000).pipe(
-              Effect.andThen(requestSettlementCheck),
-              FiberSet.run(settlementTimers),
-            );
+            return armSettlementCheck;
           }),
           Effect.asVoid,
         );

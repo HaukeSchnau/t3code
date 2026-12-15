@@ -21765,6 +21765,7 @@
   "6b24800eb19dce6d": "Journaux archivés",
   "d2ec244eb75fd586": "Artefacts du navigateur",
   "48e859087f485c1d": ["Serait supprimé : ", ["reason"]],
+  "086be435a72493b3": ["Vérification impossible : ", ["reason"]],
   "0b2846737a68e589": ["Serait conservé : ", ["reason"]],
   "13e7faef464f6529": [
     [
@@ -21823,7 +21824,15 @@
   "a375dcd0b23c850d": "Aperçu",
   "78b926809086135f": "Suppression…",
   "13d078f8b571281a": "Supprimer maintenant",
-  "96ae4a5c0a96e79d": [["removed"], " seraient supprimés, ", ["kept"], " conservés"],
+  "90230dfbbfd4d4b1": [
+    "À supprimer : ",
+    ["removed"],
+    ", à conserver : ",
+    ["kept"],
+    ", en échec : ",
+    ["failed"]
+  ],
+  "96ae4a5c0a96e79d": ["À supprimer : ", ["removed"], ", à conserver : ", ["kept"]],
   "658e08b27c9e0eeb": "Dernière exécution",
   "4b2f52e1b5de48cb": "Mettez à jour les environnements sélectionnés pour utiliser le nettoyage du stockage, ou choisissez une machine qui le prend en charge.",
   "322ac4ef68a717f0": "Varie selon les machines sélectionnées",
