@@ -23211,6 +23211,7 @@
   "6b24800eb19dce6d": "Rotierte Logs",
   "d2ec244eb75fd586": "Browser-Artefakte",
   "48e859087f485c1d": ["Würde entfernen: ", ["reason"]],
+  "086be435a72493b3": ["Konnte nicht geprüft werden: ", ["reason"]],
   "0b2846737a68e589": ["Würde behalten: ", ["reason"]],
   "13e7faef464f6529": [
     [
@@ -23269,7 +23270,15 @@
   "a375dcd0b23c850d": "Vorschau",
   "78b926809086135f": "Wird gelöscht…",
   "13d078f8b571281a": "Jetzt löschen",
-  "96ae4a5c0a96e79d": [["removed"], " würden entfernt, ", ["kept"], " behalten"],
+  "90230dfbbfd4d4b1": [
+    "Zu entfernen: ",
+    ["removed"],
+    ", zu behalten: ",
+    ["kept"],
+    ", fehlgeschlagen: ",
+    ["failed"]
+  ],
+  "96ae4a5c0a96e79d": ["Zu entfernen: ", ["removed"], ", zu behalten: ", ["kept"]],
   "658e08b27c9e0eeb": "Letzte Ausführung",
   "4b2f52e1b5de48cb": "Aktualisiere die ausgewählten Umgebungen, um die Speicherbereinigung zu nutzen, oder wähle einen Rechner, der sie unterstützt.",
   "322ac4ef68a717f0": "Unterschiedlich auf den ausgewählten Rechnern",

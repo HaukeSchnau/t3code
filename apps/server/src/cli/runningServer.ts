@@ -82,6 +82,8 @@ const neverConnected = (cause: unknown) => {
 const isUnanswered = (cause: unknown) =>
   Cause.isTimeoutError(cause) ||
   (HttpClientError.isHttpClientError(cause) && cause.response === undefined);
+/** The request reached the server but got no answer, so the server may have made the change. */
+export const mayHaveApplied = (cause: unknown) => !neverConnected(cause) && isUnanswered(cause);
 
 /**
  * Makes a change through the running server, so the server applies it and its clients see it.

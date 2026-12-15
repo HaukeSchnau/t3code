@@ -74,7 +74,9 @@ kept.
 - The decision is a `system_notice` on the thread's latest run, one per run
   (`runSignalTurnItem(runId, "workspace-cleanup")`), so a later decision replaces it. Kept or failed
   is a warning; removed is info. A keep that waits on something that ends by itself, such as an open
-  session, says "for now", and the thread is checked again when that ends.
+  session, says "for now", and the thread is checked again when that ends. Writing a notice updates
+  the thread, which restarts the settle grace, so each "for now" notice also schedules a check after
+  the grace. A keep that waits only for that grace writes no notice, so notices never feed it.
 - Automatic sweeps apply the rule only to queued threads. **Delete now** applies it to every settled
   thread and notes each removal in its thread, but not each keep, which would write into every old
   thread. That keeps the first deploy of the rule from sweeping away the workspaces of every thread
@@ -83,18 +85,20 @@ kept.
 ## Preview
 
 `server.runStorageCleanup` with `dryRun: true`, the web **Preview** button next to **Delete now**,
-and `t3 storage cleanup --dry-run` run the same worktree pass as **Delete now** but stop before each
-removal and report it as `removed` in a report marked `dryRun`. They skip what changes anything:
-checkpoint refs, leftover Git metadata, browser artifacts and logs, branch reconciliation, the
-removed-workspace records, and the latest-report broadcast. jj still snapshots each working copy, as
-any jj command does, and Git still fetches the default branch. A preview reports task folders as
-kept, since their checkouts are only inspected while they are removed. `t3 storage cleanup` without
-the flag runs **Delete now**.
+and `t3 storage cleanup --dry-run` run the same pass as **Delete now** but stop before each
+removal, of a workspace or an expired capture or log, and report it as `removed` in a report marked
+`dryRun`. They skip what changes anything else: checkpoint refs, leftover Git metadata, branch
+reconciliation, the removed-workspace records, and the latest-report broadcast. jj still snapshots
+each working copy, as any jj command does, and Git still fetches the default branch, so a preview
+needs the same `settings:write` scope as **Delete now**. A preview reports task folders as kept,
+since their checkouts are only inspected while they are removed. `t3 storage cleanup` without the
+flag runs **Delete now**.
 
 ## Upstream hooks
 
 - `storageCleanup.ts`: the settle rule (`WorktreePass`, `pendingSettlements`, `finishSettlements`,
-  `noteSettleOutcome`), the preview (`preview`, `removedInPreview`), and the worker's request kinds.
+  `noteSettleOutcome`), the preview (`preview`, `removedInPreview`, and `cleanFiles`'s `dryRun`),
+  and the worker's request kinds.
   The layer now needs `EventSinkV2` and `IdAllocatorV2` for the notes.
 - contracts `settings.ts` (`worktreeOnSettle`, `StorageCleanupReport.dryRun`), `rpc.ts` (the
   `dryRun` payload), `environment.ts` (the `worktreeOnSettle` capability), `environmentHttp.ts` and

@@ -41,13 +41,19 @@ export function installHttp1FetchDispatcher(): void {
   undici.setGlobalDispatcher(makeHttp1Dispatcher(undici));
 }
 
-/** For a request whose answer waits on long work, such as a storage cleanup over every workspace. */
-export function untimedFetchInit(): RequestInit {
-  const undici = requireUndici("undici") as typeof Undici;
-  // undici's own default gives up on response headers after five minutes.
+/**
+ * For a request whose answer waits on long work, such as a storage cleanup over every workspace.
+ * Node 22/24's built-in fetch rejects this undici's dispatchers, so it comes with undici's fetch.
+ */
+export function untimedFetch() {
+  const undici = loadUndici();
   return {
-    dispatcher: new undici.Agent({ headersTimeout: 0, bodyTimeout: 0 }),
-  } as unknown as RequestInit;
+    fetch: undici.fetch as unknown as typeof globalThis.fetch,
+    // undici's own default gives up on response headers after five minutes.
+    init: {
+      dispatcher: new undici.Agent({ headersTimeout: 0, bodyTimeout: 0 }),
+    } as unknown as RequestInit,
+  };
 }
 
 /** Avoids uncaught idle-timeout errors on h2 streams (https://github.com/nodejs/undici/issues/5936). */
