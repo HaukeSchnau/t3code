@@ -87,8 +87,8 @@ lane never expire, and a follow-up stays open while any of its parts is open.
 
 Each environment keeps its own follow-ups unless the server's `T3CODE_FOLLOW_UP_HOME` names another
 environment's id. Environments that name the same home share one store: agents on any of them read
-and write it, and the app shows it once. Each of them needs Linked environments switched on and a
-link to the home (see [Link another environment](./remote-access.md#link-another-environment)).
+and write it, and the app shows it once. Each of them needs a link to the home (see
+[Link another environment](./remote-access.md#link-another-environment)).
 
 The app shows the stores of the environments you have switched on, so an environment mode that
 switches between work and personal machines also switches between their follow-ups.

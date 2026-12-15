@@ -1,4 +1,3 @@
-// @effect-diagnostics globalJsonInEffect:off - JSON string literals embed paths safely into generated JavaScript.
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveNodeExecutable } from "@t3tools/shared/nodeRuntime";
 import * as Effect from "effect/Effect";
@@ -12,11 +11,15 @@ const STALE_RUNTIME =
 
 const quoteShell = (value: string) => "'" + value.replaceAll("'", "'\"'\"'") + "'";
 
-/** agent-device 0.21.43's flags that take a value, so the launcher can find the command past them. */
+/**
+ * agent-device 0.22.0's flags that take a value, so the launcher can find the command past them.
+ * Enum aliases such as `--system`, `--in-app` and `--all` set their value themselves and take none.
+ */
 const VALUE_FLAGS: ReadonlyArray<string> = [
   "--activity",
   "--android-device-allowlist",
   "--app",
+  "--app-url",
   "--appium-version",
   "--artifact",
   "--artifacts-dir",
@@ -45,11 +48,13 @@ const VALUE_FLAGS: ReadonlyArray<string> = [
   "--device",
   "--device-baseline",
   "--device-mode",
+  "--device-needs",
   "--device-orientation",
   "--dsym",
   "--duration-ms",
   "-e",
   "--env",
+  "--form",
   "--fps",
   "--from",
   "--geo-location",
@@ -75,11 +80,14 @@ const VALUE_FLAGS: ReadonlyArray<string> = [
   "--level",
   "--listen-host",
   "--locale",
+  "--max-minutes",
   "--max-passes",
   "--max-steps",
+  "--max-usd",
   "--metro-host",
   "--metro-kind",
   "--metro-port",
+  "--needs",
   "--network-profile",
   "--on-error",
   "--os",
@@ -154,13 +162,14 @@ const VALUE_FLAGS: ReadonlyArray<string> = [
   "--ttl-ms",
   "--udid",
   "--until",
+  "--vendor",
   "--wait",
 ];
 
-// Help gets no bound flags (agent-device reads --config even for help). agent-device 0.21.31 refuses some
-// bound flags per command; connect/disconnect/auth/daemon would replace T3's connection. It reports a
-// sandboxed shell and a dropped tunnel alike, so check the daemon first. A shell with its own network
-// reaches a loopback daemon at `loopbackAlias`, read on every run because a reconnect moves the port.
+// Help gets no bound flags (agent-device reads --config even for help); only args before `--` are flags.
+// agent-device refuses some bound flags per command; connect/disconnect/auth/daemon would replace T3's
+// connection; device status reads this machine's claims. A sandboxed shell looks like a dropped tunnel, so
+// check the daemon first, at `loopbackAlias` when the shell has its own network (read per run: ports move).
 const launcherSource = (
   node: string,
   entryPath: string,

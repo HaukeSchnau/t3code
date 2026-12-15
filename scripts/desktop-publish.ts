@@ -16,7 +16,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
-// @effect-diagnostics-next-line nodeBuiltinImport:off - a temp file name needs no Crypto service.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- a temp file name needs no Crypto service.
 import * as NodeCrypto from "node:crypto";
 
 class DesktopPublishError extends Schema.TaggedError<DesktopPublishError>()("DesktopPublishError", {

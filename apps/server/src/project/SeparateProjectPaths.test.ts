@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- exercises the host namespace registry with real temporary files.
+// oxlint-disable effecttsgo/node-builtin-import -- exercises the host namespace registry with real temporary files.
 import { it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 import * as NodeAssert from "node:assert/strict";

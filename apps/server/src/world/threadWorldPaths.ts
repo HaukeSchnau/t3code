@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- thread worlds are identified by their host path.
+// oxlint-disable effecttsgo/node-builtin-import -- thread worlds are identified by their host path.
 /**
  * Where worlds live on the host. A world's project root is `<baseDir>/worlds/<world>`, and each
  * thread's world is a directory below it that agent-exec shows the thread at the world's path.

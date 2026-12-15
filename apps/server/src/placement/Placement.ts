@@ -203,7 +203,7 @@ const decodeRefusal = Schema.decodeUnknownOption(
  */
 export const ForwardedUpload = Schema.Union([
   ChatImageAttachment.mapFields(Struct.omit(["id", "source"])),
-  ChatFileAttachment.mapFields(Struct.omit(["id", "source"])),
+  ChatFileAttachment.to.mapFields(Struct.omit(["id", "source"])),
 ]);
 const encodeUpload = Schema.encodeSync(Schema.fromJsonString(ForwardedUpload));
 /** The pending upload the peer stored, which the launch names in place of this machine's. */
@@ -581,7 +581,7 @@ const make = Effect.gen(function* () {
     link: Effect.Success<ReturnType<typeof resolve>>,
     access?: "full-access",
   ) {
-    const enabled = yield* links.enabled;
+    const enabled = links.disabled === undefined;
     // Read last, right before the send: whether the user still has this link.
     const stored = yield* links.get(link.link.environmentId).pipe(
       Effect.map(Option.getOrUndefined),
@@ -699,6 +699,7 @@ const make = Effect.gen(function* () {
     Effect.withSpan("Placement.resumeWaiting"),
     // Until it reads once, a thread that waited before the restart would never start.
     Effect.tapCause((cause) => Effect.logWarning("Placement could not resume waits", cause)),
+    // oxlint-disable-next-line t3code/no-unbounded-retry -- see above; forked parked, so shutdown ends it
     Effect.retry(Schedule.spaced(RESUME_RETRY_INTERVAL)),
   );
 
@@ -706,22 +707,23 @@ const make = Effect.gen(function* () {
 
   const drain: Placement["Service"]["drain"] = Effect.gen(function* () {
     const since = yield* local.drainingSince;
-    const peerReports = (yield* links.enabled.pipe(Effect.orElseSucceed(() => false)))
-      ? yield* readRoster.pipe(
-          Effect.andThen(Ref.get(peers)),
-          Effect.flatMap((known) =>
-            Effect.forEach(
-              [...known.entries()],
-              ([environmentId, state]) =>
-                probe(environmentId, state.label).pipe(
-                  Effect.option,
-                  Effect.map(Option.getOrUndefined),
-                ),
-              { concurrency: "unbounded" },
+    const peerReports =
+      links.disabled === undefined
+        ? yield* readRoster.pipe(
+            Effect.andThen(Ref.get(peers)),
+            Effect.flatMap((known) =>
+              Effect.forEach(
+                [...known.entries()],
+                ([environmentId, state]) =>
+                  probe(environmentId, state.label).pipe(
+                    Effect.option,
+                    Effect.map(Option.getOrUndefined),
+                  ),
+                { concurrency: "unbounded" },
+              ),
             ),
-          ),
-        )
-      : [];
+          )
+        : [];
     const draining = peerReports.flatMap((report) =>
       report?.drainingSince === undefined
         ? []
@@ -943,7 +945,7 @@ const make = Effect.gen(function* () {
             : 1,
       refused: request.refused?.get(self.environmentId),
     };
-    const enabled = yield* links.enabled;
+    const enabled = links.disabled === undefined;
     if (enabled) yield* readRoster;
     const peerEntries = enabled ? [...(yield* Ref.get(peers)).entries()] : [];
     const peerOptions = yield* Effect.forEach(
@@ -1137,7 +1139,7 @@ const make = Effect.gen(function* () {
       request.mayWake !== undefined &&
       (decided.decision === null ? decided.stays === null : decided.decision.wait) &&
       // Asked again now: the probes take seconds, and a wake runs a command on this host.
-      (yield* links.enabled.pipe(Effect.orElseSucceed(() => false))) &&
+      links.disabled === undefined &&
       (yield* request.mayWake) &&
       (yield* wake(decided.asleep))
     ) {

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - plain local servers stand in for LAN services.
+// oxlint-disable effecttsgo/node-builtin-import -- plain local servers stand in for LAN services.
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
@@ -7,6 +7,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
 import * as Base64 from "effect/encoding/Base64";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -48,7 +49,18 @@ const layerHtmlRender = (
     ),
     Layer.provideMerge(McpProviderSessions.layer),
     Layer.provide(
-      Layer.mock(HtmlRenderIndex.HtmlRenderIndex)({ recordPublished: () => Effect.void }),
+      Layer.succeed(
+        HtmlRenderIndex.HtmlRenderIndex,
+        HtmlRenderIndex.HtmlRenderIndex.of({
+          recordPublished: () => Effect.void,
+          isPage: () => Effect.die("This test indexes no pages."),
+          markSeen: () => Effect.die("This test indexes no pages."),
+          list: () => Effect.die("This test indexes no pages."),
+          changes: () => Stream.die("This test indexes no pages."),
+          threadChanged: () => Effect.void,
+          withPage: (_renderId, effect) => effect,
+        }),
+      ),
     ),
     Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-html-render-" })),
     Layer.provideMerge(NodeServices.layer),

@@ -7,6 +7,7 @@ import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import { makeForegroundWorkTracker } from "../orchestration-v2/foregroundWork.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import {
@@ -96,9 +97,12 @@ export const make = Effect.gen(function* () {
           ),
         ),
       );
+      const isForegroundItem = makeForegroundWorkTracker();
       yield* forkParked(
         Stream.runForEach(threads.streamDomainEvents, (event) =>
-          shouldPublishAgentAwarenessEvent(event) ? worker.enqueue(event.threadId) : Effect.void,
+          shouldPublishAgentAwarenessEvent(event, isForegroundItem(event))
+            ? worker.enqueue(event.threadId)
+            : Effect.void,
         ),
       );
     }),

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- real subprocess protocol fixture.
+// oxlint-disable effecttsgo/node-builtin-import -- real subprocess protocol fixture.
 import { assert, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";

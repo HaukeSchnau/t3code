@@ -19,22 +19,28 @@ every subscription's room at a glance without opening Usage.
   login, whatever login `auth.json` holds. Upstream does this now (`codexRoutesSpendNativeQuota` in
   `CodexProvider.ts`), so the fork's own `model_provider` check is gone.
 - Below the selected provider, the row lists every other driver on the environment that has
-  readable limits, from its own login or a hub, pooled like Usage → Limits. Those groups always
-  carry a caption with the provider's name, and the selected provider's group does once any follow.
+  readable limits, from its own login or a hub, pooled like Usage → Limits. Each driver gets one of
+  upstream's collapsible provider groups, with readings whose reset has passed left out, as
+  upstream does for the selected provider's hub pool.
 - Each row projects its window until every account has refilled once, at the pace its hub accounts
   spent over the last window length (a week for a weekly window) once the server has read them for
-  most of one. A pool gets no projection before then; a lone window uses the pace its fill shows.
+  most of one. A pool gets no projection before then, and its row says how many days it has
+  measured; a lone window uses the pace its fill shows.
   It answers two questions: does the pool run dry before a refill lands, and does an account reset
   with room left? The bar is solid for room the pace uses, dashed for room that resets unused, and
   amber for room it is short, with a notch at what the pace needs. The tooltip says when it runs
-  out, what resets unused, and how much faster or slower stays covered. Claude's model-scoped
-  weeklies, such as Fable's, get no projection; Hauke doesn't plan around them.
+  out, what resets unused, and how much faster or slower stays covered. A projection that runs dry
+  marks the row ahead (warning tone, rising arrow) in place of upstream's pace guess. Upstream
+  splits a weekly pool into one row per account; a projected pool keeps one row for the whole pool
+  above them. With "show used" on, the bar keeps upstream's plain fill and only the tooltip
+  projects. Claude's model-scoped weeklies, such as Fable's, get no projection; Hauke doesn't plan
+  around them.
 
 ## Implementation
 
 `otherDriverPools` in `apps/web/src/components/chat/ThreadDetailsUsage.logic.ts` is fork-owned.
-`ThreadDetailsUsage.tsx` renders its windows as `PoolRow`s under `DriverCaption`s, beside
-upstream's rows for the selected instance.
+`ThreadDetailsUsage.tsx` appends its windows to upstream's grouped rows, and `limitReading` adds
+the projection that `LimitRow` draws and explains (`ProjectionLines`).
 
 `projectLimitWindows` and `projectionPaces` in `packages/shared/src/usageLimits.ts` are fork-owned.
 They spend a pool the way infra's claude-pool priorities route it

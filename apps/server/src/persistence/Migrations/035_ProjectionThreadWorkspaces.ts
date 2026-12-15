@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off
-// @effect-diagnostics globalJsonInEffect:off
+// oxlint-disable effecttsgo/node-builtin-import -- a migrated workspace is named after its worktree directory.
+// oxlint-disable effecttsgo/global-json-in-effect -- the metadata column gets a constant JSON object.
 import * as NodePath from "node:path";
 
 import * as Effect from "effect/Effect";

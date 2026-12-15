@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- setup runs before any Effect runtime exists.
+// oxlint-disable effecttsgo/node-builtin-import -- setup runs before any Effect runtime exists.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

@@ -101,7 +101,6 @@ export function useStartFollowUpThread(input: {
         branch: null,
         worktreePath: null,
         startFromOrigin: false,
-        worktreeBranchName: "",
       }),
     });
     const startFailure = failureMessage(started);

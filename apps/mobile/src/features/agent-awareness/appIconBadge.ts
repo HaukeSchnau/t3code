@@ -1,4 +1,3 @@
-// @effect-diagnostics globalTimers:off - The badge refreshes on plain timers outside an Effect runtime.
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { threadsNeedingYou } from "@t3tools/client-runtime/state/thread-inbox";
 import { threadMovedAway } from "@t3tools/client-runtime/state/thread-moves";

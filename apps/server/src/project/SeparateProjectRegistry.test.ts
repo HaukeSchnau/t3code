@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- filesystem boundary integration fixtures.
+// oxlint-disable effecttsgo/node-builtin-import -- filesystem boundary integration fixtures.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";

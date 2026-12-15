@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- snapshots follow attachmentStore's path and id helpers.
+// oxlint-disable effecttsgo/node-builtin-import -- snapshots follow attachmentStore's path and id helpers.
 import * as NodeCrypto from "node:crypto";
 import * as NodePath from "node:path";
 

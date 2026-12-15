@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- repo paths are shown relative to the world.
+// oxlint-disable effecttsgo/node-builtin-import -- repo paths are shown relative to the world.
 import * as NodePath from "node:path";
 
 import type {

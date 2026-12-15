@@ -86,7 +86,7 @@ it.effect.each([
         revisions: [commit],
       });
 
-      const restore = yield* makeRestoreMissingWorktree;
+      const restore = yield* makeRestoreMissingWorktree(() => Effect.void);
       const result = yield* restore({
         id: ThreadId.make("thread:settled"),
         projectId,

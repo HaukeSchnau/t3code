@@ -18,7 +18,7 @@ const install = Setup.make("install", {
     Files.of("scripts/ci-pnpm-install.ts"),
   ),
   run: cmd`node scripts/ci-pnpm-install.ts`,
-  keep: ["node_modules", ".pnpm-store", "*.tsbuildinfo"],
+  keep: ["node_modules", ".pnpm-store"],
   path: ["node_modules/.bin"],
 });
 
@@ -30,17 +30,24 @@ const deps = ["web", "server", "runtime"].map((part) =>
 /** A command line of several steps. */
 const sh = (script: string, ...args: ReadonlyArray<string>) => cmd`bash -c ${script} sh ${args}`;
 
+/** The import aliases of the root Vitest config and the web app's tsconfig. */
+const aliases = {
+  "~": "apps/web/src",
+  "expo-crypto": "apps/mobile/src/test-support/expo-crypto.ts",
+};
+
 /**
- * oxlint's React Compiler rules need 6.3 GiB for ChatView's 4,250-line component, no other file 2 GiB, so
- * ChatView lints in a step of its own, which Calder gives an agent with room for it, and `static` fits the
- * tower's 4.5 GiB (patches/fast-project-qa.md).
+ * oxlint's React Compiler rules need 6.1 GiB for ChatView's 4,250-line component, so ChatView lints in
+ * a step of its own and `static` holds about 8.8 GiB, not 15 (patches/fast-project-qa.md). Lint is
+ * type-aware and reports type errors, and only the Effect build of Oxlint (`effect-tsgo`) reads the
+ * config. `vp check --no-lint` would type-check everything a second time, so formatting runs alone.
  */
 const chatView = "apps/web/src/components/ChatView.tsx";
 
 const check = Task.make("static", {
   shell,
   setup: install,
-  run: sh('vp check --no-lint && vp lint --threads=2 --ignore-pattern="$1"', chatView),
+  run: sh('vp fmt --check && effect-tsgo vp lint --threads=2 --ignore-pattern="$1"', chatView),
 }).pipe(Step.timeout("30 minutes"));
 
 const lintChatView = Task.make("lint-chat-view", {
@@ -51,6 +58,7 @@ const lintChatView = Task.make("lint-chat-view", {
       chatView,
       "oxlint-plugin-t3code",
       "tsconfig.base.json",
+      "tsconfig.effect.json",
       "apps/web/tsconfig.json",
       // @shadcn/lint reads these: the stylesheet for known classes, the primitives for no-restyle.
       "apps/web/components.json",
@@ -58,8 +66,9 @@ const lintChatView = Task.make("lint-chat-view", {
     ),
     Files.glob("apps/web/src/components/ui/**"),
     Files.imports("vite.config.ts"),
+    Files.imports([chatView], { aliases, types: true }),
   ),
-  run: cmd`vp lint ${chatView}`,
+  run: cmd`effect-tsgo vp lint ${chatView}`,
 }).pipe(Step.timeout("15 minutes"));
 
 /** Unused files, dependencies and exports. */
@@ -171,12 +180,6 @@ const githubScripts = Task.make("github-scripts", {
   ),
 }).pipe(Step.timeout("10 minutes"));
 
-/** The import aliases of the root Vitest config and the web app's tsconfig. */
-const aliases = {
-  "~": "apps/web/src",
-  "expo-crypto": "apps/mobile/src/test-support/expo-crypto.ts",
-};
-
 /** The root Vitest config's setup files, which most packages' suites run with. */
 const setupFiles = [
   "packages/shared/src/testing/longTempDir.ts",
@@ -199,7 +202,7 @@ const testServer = Vitest.files({
   ...suite,
   name: "test-server",
   dir: "apps/server",
-  tests: ["**/*.test.ts"],
+  tests: ["**/*.test.ts", "**/*.story.ts"],
   inputs: Files.union(
     Files.of("vitest.config.ts", "apps/server/vitest.config.ts"),
     Files.imports([
@@ -381,103 +384,14 @@ const testScripts = Task.make("test-scripts", {
   run: cmd`vp run --filter ./scripts test ${workers}`,
 }).pipe(Step.timeout("30 minutes"));
 
-/**
- * Typechecks of package groups, one package at a time, each when its packages' tsconfigs or what
- * their sources import, types included, changed. `sources` are what the tsconfigs include. `args`
- * go to each package's typecheck script.
- */
-const typecheck = (
-  name: string,
-  dirs: ReadonlyArray<string>,
-  sources: ReadonlyArray<string>,
-  args: ReadonlyArray<string> = [],
-) =>
-  Task.make(`typecheck-${name}`, {
-    shell,
-    setup: install,
-    inputs: Files.union(
-      Files.of(
-        "tsconfig.base.json",
-        "tsconfig.effect.json",
-        ...dirs.map((dir) => `${dir}/tsconfig.json`),
-      ),
-      Files.imports(sources, { aliases, types: true }),
-    ),
-    run: cmd`vp run --cache --concurrency-limit 1 ${filters(dirs)} typecheck ${args}`,
-  }).pipe(Step.timeout("30 minutes"));
-
-const corePackages = [
-  "packages/client-runtime",
-  "packages/contracts",
-  "packages/shared",
-  "packages/effect-acp",
-  "packages/effect-codex-app-server",
-  "packages/ssh",
-  "packages/tailscale",
-];
-
-const typechecks = [
-  // The server checks alone and with one checker: a cold check peaked at 4.7 GB with tsc-rs's
-  // default checkers and 3.1 GB with one, against a Calder worker's 4.5 GB.
-  typecheck(
-    "server",
-    ["apps/server", "evals"],
-    [
-      "apps/server/src/**/*.ts",
-      "apps/server/scripts/**/*.ts",
-      "apps/server/integration/**/*.ts",
-      "apps/server/vite.config.ts",
-      "evals/**/*.ts",
-      "scripts/lib/**/*.ts",
-    ],
-    ["--checkers", "1"],
-  ),
-  typecheck(
-    "web",
-    ["apps/web"],
-    [
-      "apps/web/src/**/*.ts",
-      "apps/web/src/**/*.tsx",
-      "apps/web/vite/**/*.ts",
-      "apps/web/test/**/*.ts",
-      "apps/web/vite.config.ts",
-      "apps/web/vercel.ts",
-      "apps/web/scripts/warm-dep-cache.ts",
-      "scripts/lib/public-config.ts",
-      "scripts/lib/third-party-licenses.ts",
-    ],
-  ),
-  typecheck("mobile", ["apps/mobile"], ["apps/mobile/**/*.ts", "apps/mobile/**/*.tsx"]),
-  typecheck(
-    "desktop",
-    ["apps/desktop"],
-    ["apps/desktop/src/**/*.ts", "apps/desktop/vite.config.ts", "scripts/lib/**/*.ts"],
-  ),
-  typecheck("packages", corePackages, [
-    ...corePackages.map((dir) => `${dir}/src/**/*.ts`),
-    "packages/effect-acp/scripts/**/*.ts",
-    "packages/effect-acp/test/**/*.ts",
-    "packages/effect-codex-app-server/scripts/**/*.ts",
-    "packages/effect-codex-app-server/test/**/*.ts",
-  ]),
-  typecheck(
-    "integrations",
-    integrationPackages,
-    integrationPackages.map((dir) => `${dir}/src/**/*.ts`),
-  ),
+/** `astro check` of the marketing site, whose .astro files the lint pass doesn't type-check. */
+const typecheckMarketing = Task.make("typecheck-marketing", {
+  shell,
+  setup: install,
   // Astro checks .astro files, whose imports aren't followed, so marketing counts as a whole.
-  typecheck(
-    "tools",
-    ["infra/relay", "infra/task-cache", "scripts", "oxlint-plugin-t3code", "apps/marketing"],
-    [
-      "infra/relay/**/*.ts",
-      "infra/task-cache/**/*.ts",
-      "scripts/**/*.ts",
-      "oxlint-plugin-t3code/**/*.ts",
-      "apps/marketing/**/*",
-    ],
-  ),
-];
+  inputs: Files.imports(["apps/marketing/**/*"], { aliases, types: true }),
+  run: cmd`vp run --filter ./apps/marketing typecheck`,
+}).pipe(Step.timeout("15 minutes"));
 
 /** Runs the release workflows' scripts against copies of the manifests, lockfile and patches. */
 const releaseSmoke = Task.make("release-smoke", {
@@ -683,7 +597,7 @@ export default Project.standard({
     lintMobile,
     githubScripts,
     prAssets,
-    ...typechecks,
+    typecheckMarketing,
     testServer,
     testWeb,
     testWebBrowser,

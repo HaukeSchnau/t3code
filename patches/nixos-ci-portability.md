@@ -30,8 +30,8 @@ that is a set of separate programs, dash as `/bin/sh`, x86-64 or Apple silicon, 
 - `packages/provider-opencode/src/server/OpenCodeServerLedger.test.ts` and
   `apps/server/src/cloud/RelayClientLedger.test.ts`: Linux runs the macOS `ps` path only
   where `/bin/ps` exists.
-- `apps/server/src/provider/antigravityUsageLimits.test.ts`: the fake `agy` reads its token with the
-  shell's `read` instead of `cat`, because the probe runs it with `PATH=/usr/bin:/bin`.
+- `apps/server/src/provider/antigravityUsageLimits.test.ts`: the fake `agy` reads its token files with
+  the shell's `read` instead of `cat` or `grep`, because the probe runs it with `PATH=/usr/bin:/bin`.
 - `apps/server/src/peer/PeerLinks.test.ts`: the two tests that reach a peer as `localhost.` skip under
   Calder (`CALDER=1`). The peer MCP client resolves that name with the system resolver, and NixOS reaches
   glibc's `myhostname` and `resolve` modules only through nscd, which Calder's job sandbox lacks, so
@@ -40,8 +40,6 @@ that is a set of separate programs, dash as `/bin/sh`, x86-64 or Apple silicon, 
   `/usr/bin:/bin`, because it calls `touch` and `rm`.
 - `apps/server/src/provider/VendorCliInstallation.test.ts`: the fixture links `cat`, `chmod` and the
   other tools it needs from `PATH`, not `/bin` or `/usr/bin`.
-- `apps/server/src/orchestration-v2/Adapters/AcpRegistryAdapterV2.test.ts`: the registry fixture also lists
-  `linux-aarch64`.
 - `apps/server/src/preview/ServerBrowserPage.test.ts`, `ServerBrowser.test.ts`
   and `apps/web/scripts/verify-built-boot.ts`: every Chromium they launch is `T3CODE_BROWSER_TEST_CHROMIUM` when it
   is set. `packages/shared/src/testing/providerEnv.ts` keeps that variable on its `KEPT_ENV` list,
@@ -77,6 +75,14 @@ that is a set of separate programs, dash as `/bin/sh`, x86-64 or Apple silicon, 
 - `scripts/aur-release.test.ts`: the fake `gh` starts with `#!/usr/bin/env bash` instead of `#!/bin/bash`.
 - `apps/server/src/process/NonBlockingSpawner.test.ts`: the absolute-path command is `/bin/sh` instead of
   `/bin/true`, which NixOS does not have.
+- `apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts`: the watcher that stops a Claude CLI's
+  process group looks for `sleep` in `/usr/bin:/bin:/run/current-system/sw/bin` before the inherited
+  PATH. Upstream lists only `/usr/bin:/bin`, so on NixOS the lookup fell through to the inherited PATH,
+  where a hung mount could stall it before the KILL, the case upstream's order guards against. This also
+  matters on the fork's NixOS production hosts. In `ClaudeAgentSdkQueryRunner.test.ts`, the fake CLI of
+  "stops the CLI when the server that started it goes away" sets the same PATH for its `sleep` and
+  `dirname` instead of calling `/bin/sleep`, while the watcher keeps upstream's PATH with the shadow
+  `sleep` first, so the test still fails when the watcher misses the system's `sleep`.
 - `apps/server/src/project/ProjectSetupScriptRunner.test.ts`: the POSIX completion tests run `bash` from
   PATH instead of `/bin/bash`, which NixOS does not have. The runner itself uses the terminal's shell, and
   the terminal manager already falls back to `bash` on PATH.

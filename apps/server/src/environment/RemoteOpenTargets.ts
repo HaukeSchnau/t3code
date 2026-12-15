@@ -1,4 +1,5 @@
 import { type RemoteOpenTarget } from "@t3tools/contracts";
+import { isLocalLoopbackHost, isTailnetHost } from "@t3tools/shared/hostClassification";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import { readTailscaleSshEnabled, readTailscaleStatus } from "@t3tools/tailscale";
@@ -11,6 +12,8 @@ import { ServerConfig } from "../config.ts";
 import { makeStaleWhileRevalidate } from "./staleWhileRevalidate.ts";
 
 const SSH_PORT = 22;
+// Host addresses carry no zone, so dialing one leaves through an arbitrary interface.
+const IPV6_LINK_LOCAL = /^fe[89ab][0-9a-f]:/i;
 const TARGETS_CACHE_TTL = "60 seconds";
 
 export class RemoteOpenTargets extends Context.Service<
@@ -28,6 +31,11 @@ export const make = Effect.gen(function* () {
   const net = yield* NetService.NetService;
   const { remoteOpenHost } = yield* ServerConfig;
 
+  const sshdListensOnAny = (addresses: Iterable<string>) =>
+    Effect.forEach(addresses, (address) => net.hasListenerOnHost(SSH_PORT, address), {
+      concurrency: "unbounded",
+    }).pipe(Effect.map((listening) => listening.includes(true)));
+
   const discoverTargets = Effect.gen(function* () {
     // The operator's ssh alias resolves user, port and key through the viewer's ~/.ssh/config,
     // so it skips probing and carries no username.
@@ -35,12 +43,6 @@ export const make = Effect.gen(function* () {
       return [{ kind: "configured", host: remoteOpenHost }] satisfies Array<RemoteOpenTarget>;
     }
 
-    // Check both loopback families: sshd can be bound IPv6-only.
-    const sshdListening = yield* Effect.zipWith(
-      net.hasListenerOnHost(SSH_PORT, "127.0.0.1"),
-      net.hasListenerOnHost(SSH_PORT, "::1"),
-      (ipv4, ipv6) => ipv4 || ipv6,
-    );
     const username = yield* HostProcess.Username;
 
     const tailscaleStatus = yield* readTailscaleStatus.pipe(
@@ -49,19 +51,20 @@ export const make = Effect.gen(function* () {
     );
     const magicDnsName =
       tailscaleStatus?.running === false ? null : (tailscaleStatus?.magicDnsName ?? null);
+    const hostAddresses = [...(yield* yield* HostProcess.Addresses)];
+    // Status lists only IPv4; take the tailnet IPv6 address from the interfaces.
+    const tailnetAddresses = new Set([
+      ...(tailscaleStatus?.tailnetIpv4Addresses ?? []),
+      ...hostAddresses.filter(isTailnetHost),
+    ]);
 
     const targets: Array<RemoteOpenTarget> = [];
 
-    if (!sshdListening) {
-      // sshd may listen only on the tailnet address (ListenAddress), and Tailscale SSH
-      // needs no local sshd; tailscaled alone does not prove an SSH route.
-      if (magicDnsName === null) return targets;
-      const tailnetSshdListening = yield* Effect.forEach(
-        tailscaleStatus?.tailnetIpv4Addresses ?? [],
-        (address) => net.hasListenerOnHost(SSH_PORT, address),
-      ).pipe(Effect.map((listening) => listening.includes(true)));
+    // Probe the addresses each peer dials: sshd may be bound (ListenAddress) to
+    // loopback, the LAN or the tailnet alone, and Tailscale SSH needs no sshd.
+    if (magicDnsName !== null) {
       const sshRoute =
-        tailnetSshdListening ||
+        (yield* sshdListensOnAny(tailnetAddresses)) ||
         (yield* readTailscaleSshEnabled.pipe(
           Effect.orElseSucceed(() => false),
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
@@ -73,16 +76,18 @@ export const make = Effect.gen(function* () {
           ...(username === null ? {} : { username }),
         });
       }
-      return targets;
     }
 
-    if (magicDnsName !== null) {
-      targets.push({
-        kind: "tailscale",
-        host: magicDnsName,
-        ...(username === null ? {} : { username }),
-      });
-    }
+    // Dialing a VPN tunnel address can loop inside the VPN client (Zscaler on macOS).
+    const tunnelAddresses = yield* yield* HostProcess.TunnelAddresses;
+    const lanAddresses = hostAddresses.filter(
+      (address) =>
+        !isLocalLoopbackHost(address) &&
+        !IPV6_LINK_LOCAL.test(address) &&
+        !tailnetAddresses.has(address) &&
+        !tunnelAddresses.has(address),
+    );
+    if (!(yield* sshdListensOnAny(lanAddresses))) return targets;
 
     // hostname() may be an FQDN; mDNS always uses <first-label>.local.
     const hostname = yield* HostProcess.Hostname;

@@ -59,7 +59,7 @@ import { needsYouThreads, shellNeed } from "./needsYouRules.ts";
 const environmentId = EnvironmentId.make("environment");
 const instanceId = ProviderInstanceId.make("codex");
 // Local wall-clock times: reminders and the digest follow the server's time zone.
-// @effect-diagnostics-next-line globalDate:off - A time in the test process's own time zone.
+// oxlint-disable-next-line effecttsgo/global-date -- A time in the test process's own time zone.
 const local = (hour: number, minute = 0) => new Date(2026, 10, 19, hour, minute).getTime();
 const utc = (millis: number) => DateTime.makeUnsafe(millis);
 const iso = (millis: number) => DateTime.formatIso(utc(millis));

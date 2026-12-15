@@ -6,7 +6,8 @@ Agents lease simulators and emulators from the fleet's Simlock pool through `dev
 the pool had no free device, agents read a network fault and went looking for one:
 
 - A request beyond the pool's devices waits in Simlock's queue for up to 330 s. agent-device
-  0.21.43 gives its lease allocate the same 330 s and starts it first, so it always gives up
+  0.22.0, as 0.21.43 before it, gives its lease allocate the same 330 s (a 300 s allocation budget
+  plus a 30 s margin) and starts it first, so it always gives up
   before Simlock answers, with "Daemon request timed out … Verify the remote daemon URL". Simlock's
   own "timed out waiting for a device" never arrives.
 - m1 drains itself on the gateway while its builder slots are full, such as during a store build

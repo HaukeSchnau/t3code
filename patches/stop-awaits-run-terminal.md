@@ -19,7 +19,5 @@ waits, bounded by upstream's 2-second timeout. A turn without a run attempt wait
 ## Removal
 
 Once upstream also waits for the attempt of a turn that had already ended, take its
-`ProviderTurnControlService.ts` as is and delete this file. Then drop the test "Stop waits for the
-run's terminal when its turn ended before Stop loaded it" in `ProviderTurnControlService.test.ts`,
-and the `makeProviderThread` and `makeRuntime` helpers if nothing else uses them. Upstream's
-`ProjectionControlReads.test.ts` covers the running-turn case.
+`ProviderTurnControlService.ts` as is and delete this file. Then drop the fork's `afterTurnEnded` Stop in
+`ProjectionControlReads.test.ts`, which covers this case beside upstream's running-turn case.

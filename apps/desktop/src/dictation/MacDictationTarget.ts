@@ -1,5 +1,4 @@
-// @effect-diagnostics globalTimers:off -- Helper timeouts run at child-process callback boundaries outside Effect fibers.
-// @effect-diagnostics nodeBuiltinImport:off -- This macOS platform boundary runs short osascript helpers with Node.
+// oxlint-disable effecttsgo/node-builtin-import -- This macOS platform boundary runs short osascript helpers with Node.
 
 import * as NodeChildProcess from "node:child_process";
 

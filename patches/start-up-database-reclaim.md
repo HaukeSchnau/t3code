@@ -23,7 +23,7 @@ opens its database. Another server or doctor therefore never repairs alongside i
 - the database does not use incremental auto_vacuum,
 - at least 1 GiB of it is free pages,
 - no `reclaim-failed` file is left from an earlier attempt (one it cannot read counts), and
-- `reclaimSpaceShortfall` finds room for the copies.
+- `checkReclaimSpace` finds room for the copies.
 
 It writes `reclaim-failed` once `compact` holds the database exclusively and removes it on
 success, so an attempt refused as in use never touches the marker of a repair that holds the file.

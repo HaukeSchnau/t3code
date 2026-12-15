@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- log maintenance runs in plain Promises over node:fs handles and Dirents
 /**
  * Metadata-only provider event logging (patches/provider-event-metadata-logging.md). Native and
  * canonical views share one globally rotated file and its write state; payload values are never

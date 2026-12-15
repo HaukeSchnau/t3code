@@ -55,7 +55,8 @@ that stopped making progress, and wakes after a restart only for work the agent 
 - Restart wakes: `isRestartContinuationSource` in `RestartBackgroundNote.ts` and
   `hasOpenBackgroundWork` in `RestartContinuation.ts` wake for every cut task; `isAwaitedWork` keeps
   upstream's meaning for run outcomes. Recovery and the provider-exit path stamp each task's
-  `cancelledAt`, which the note prints.
+  `cancelledAt`, which the note prints (the "Fork: Background Work a Provider Exit Cuts" story in
+  `apps/server/stories/ProviderSessions.story.ts`).
 
 ## Upstream hooks
 
@@ -64,8 +65,8 @@ that stopped making progress, and wakes after a restart only for work the agent 
   `agent_watches` rows and every shell, settlement and awareness read passes them on;
   `may_be_live` counts an open watch.
 - `apps/server/src/orchestration-v2/RestartContinuation.ts`: wakes for every cut task. The
-  restart tables in `runtimeLayer.test.ts` and `RestartContinuation.test.ts` expect a lost unmarked
-  monitor or shell to continue, where upstream (#24610) expects it not to.
+  restart table in `runtimeLayer.test.ts` expects a lost unmarked monitor or shell to continue,
+  where upstream (#24610) expects it not to.
 - `packages/contracts/src/orchestrationV2.ts`: `cancelledAt` on restart-cancelled work.
 - `apps/server/src/server.ts`: provides `WaitWatchdog.layer`.
 - Client presentation in `packages/client-runtime/src/state/models.ts` (`waitCheckInAt`) and

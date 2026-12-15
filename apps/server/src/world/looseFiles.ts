@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- walks a thread world on the host.
+// oxlint-disable effecttsgo/node-builtin-import -- walks a thread world on the host.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 

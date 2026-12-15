@@ -19,8 +19,7 @@ web client.
 
 Remove this patch when upstream provides an equivalent configurable web settings shortcut.
 
-## Reasoning effort default
-
-The fork also gives upstream's `composer.increaseEffort` command a default binding,
-`mod+shift+.` with `when: "!terminalFocus"`, in `packages/shared/src/keybindings.ts`. Upstream ships
-the command without a default. Drop the fork default if upstream adds one.
+The server still renames a user's `reasoningEffort.cycle` rule, the fork's old effort command, to
+`composer.increaseEffort` (`RENAMED_KEYBINDING_COMMANDS` in `apps/server/src/keybindings.ts`).
+Upstream's own defaults, `ctrl+shift+,` and `ctrl+shift+.`, replaced the fork's `mod+shift+.`
+default.

@@ -65,7 +65,8 @@ export function subagentUserWait(
     request.kind !== "auth_refresh" &&
     (request.kind !== "user_input" || request.userOnly === true) &&
     // The activity run stays set when a follow-up is queued behind a blocked run.
-    thread.activityRunStatus != null
+    // A link card still asks the user after the run that posted it ends.
+    (thread.activityRunStatus != null || request.kind === "user_input")
   ) {
     return { id: request.id, waitsForInput: request.kind === "user_input" };
   }
@@ -117,6 +118,7 @@ export interface ProjectThreadAwarenessV2Input {
     | "lineage"
     | "latestRunBackgroundWake"
     | "latestRunStartedByUser"
+    | "latestRunQuiet"
     | "latestRunStopRequested"
     | "modelSelection"
     | "openAsks"
@@ -141,10 +143,13 @@ export function projectThreadAwarenessV2(
   if (phase === null) {
     return null;
   }
-  // A stopped run, or one the user did not start (a wake, another agent, a schedule), ends quietly.
+  // A stopped run, a scheduled check that said nothing, or a run the user did not start (a wake,
+  // another agent, a schedule) ends quietly.
   if (
     phase === "completed" &&
-    (thread.latestRunStopRequested === true || thread.latestRunStartedByUser === false)
+    (thread.latestRunStopRequested === true ||
+      thread.latestRunQuiet === true ||
+      thread.latestRunStartedByUser === false)
   ) {
     return null;
   }

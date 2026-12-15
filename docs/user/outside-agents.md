@@ -8,7 +8,7 @@ Open the command palette (`Cmd/Ctrl+K`) and run **Use T3 Code in another app (MC
 
 - Cloud assistants (like ChatGPT or Claude) require **T3 Connect** enabled on the environment, or a public address of your own (below).
 - **Your own public address**: if a reverse proxy already serves the environment on a public `https://` name, start the server with `T3CODE_PUBLIC_MCP_URL=https://<public-name>/mcp`. The wizard and every MCP URL then offer that address, and the app approves sign-ins with a one-time code. The proxy only needs to pass `/mcp`, `/.well-known/oauth-*`, `/oauth/mcp/*`, and the approval page `/connect-agent` with its `/assets`, `GET /api/auth/session` and `/.well-known/t3/environment`. It must keep the request's `Host` and send `X-Forwarded-Proto: https`, since the sign-in addresses the server announces come from them.
-- To also reach other machines through the same connection, enable **Settings → Labs → Linked environments** and [link them](./remote-access.md#link-another-environment).
+- To also reach other machines through the same connection, [link them](./remote-access.md#link-another-environment).
 - To copy the raw MCP endpoint (`https://<environment-address>/mcp`) of the machine you are on, use **MCP URL** in **Settings → Sharing & access**: it is your own public address when one is set, else the T3 Connect address when the tunnel is on, otherwise a `localhost` or `https://` address. For a saved remote environment, open its menu in **Settings → Environments → Copy MCP URL**. OAuth requires `https://` or `localhost` (plain `http://` LAN/Tailscale addresses cannot complete OAuth).
 
 ### CLI clients and ChatGPT
@@ -49,8 +49,11 @@ On the server machine itself, drive threads directly without OAuth:
 id=$(t3 thread start . "Find why the tests are slow")
 t3 thread send "$id" "Now fix it" --wait
 t3 thread show "$id"
+t3 thread configure "$id" --provider codex --model gpt-5.5
 t3 thread list
 ```
 
 - Pass `--worktree <base-branch>`, `--title` / `--generate-title`, `--provider <id> --model <slug>`, `--option id=value` (e.g. `reasoningEffort=high` for Codex, `effort=high` for Claude), or `-` to read the prompt from stdin.
 - `--wait` prints the reply and exits `1` on failure/stop or `2` when waiting for user input. Add `--json` for structured output including the thread ID.
+- `t3 thread configure` prints a thread's provider and model. With `--provider` and `--model` (and `--option`), it saves them right away, as the `t3_thread_configure` tool does. A running turn keeps its model, and the next turn uses the new one. A running turn blocks a provider change.
+- `t3 thread list` shows a thread that asked a question as `needs input`. `t3 thread send` answers that question instead of queuing a new turn.

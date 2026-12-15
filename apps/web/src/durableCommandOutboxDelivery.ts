@@ -63,7 +63,7 @@ function uploadFailure(error: unknown): CommandOutboxDeliveryError {
   });
 }
 
-// @effect-diagnostics-next-line extendsNativeError:off - a fetch rejection the upload cycle returns as a value.
+// oxlint-disable-next-line effecttsgo/extends-native-error -- a fetch rejection the upload cycle returns as a value.
 class UploadRejectedError extends Error {
   constructor(readonly status: number) {
     super(`The environment refused the upload (${status}).`);
@@ -251,6 +251,7 @@ export async function deliverDurableComposerCommand(
     attachmentUploadsCapabilityKnown: true,
     supportsAttachmentUploads: supportsUploads,
     maxFileAttachmentBytes: capabilities.fileAttachments?.maxUploadBytes ?? null,
+    environmentId: command.environmentId,
   });
   if (fileBlockReason !== null) {
     throw new CommandOutboxDeliveryError({ classification: "permanent", message: fileBlockReason });

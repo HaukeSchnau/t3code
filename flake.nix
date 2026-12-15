@@ -66,9 +66,9 @@
           pkgs,
           preferLocalWebBuild ? false,
           pnpmDepsHashes ? {
-            web = "sha256-cXJKZMsPVutdAwmaCzhhsqrKA6zzXcjOaSgCXM1/3hU=";
-            server = "sha256-iOhO6VAzzIi9E4Bj5xFEJFdlk6/eLqXXymOGIeftpFk=";
-            runtime = "sha256-iOhO6VAzzIi9E4Bj5xFEJFdlk6/eLqXXymOGIeftpFk=";
+            web = "sha256-hnj+MtNkwTcYaCZUecBU40ZyC39UYUC6QzuHlO6Uwi0=";
+            server = "sha256-8or7ElSgeCTXwGkyh2RlOmKmi4GZY7id5rk1wlZoyGY=";
+            runtime = "sha256-8or7ElSgeCTXwGkyh2RlOmKmi4GZY7id5rk1wlZoyGY=";
           },
         }:
         let
@@ -188,6 +188,11 @@
                 export pnpm_config_fetch_timeout=300000
               ''
               + prePnpmInstall;
+              # pnpm leaves an empty clone cache on macOS and not on Linux; with it, the store
+              # archive and its fixed-output hash would differ per platform.
+              postInstall = ''
+                rm -rf "$storePath"/v11/dir-clone-cache
+              '';
               version = packageJson.version;
               fetcherVersion = 4;
               pnpmWorkspaces = workspaces;

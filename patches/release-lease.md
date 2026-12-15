@@ -101,6 +101,10 @@ threads (patches/thread-waits.md). Below 6 hours the updater still waits for an 
   `serverRuntimeStartup.ts`: the shutdown finalizer records the lease first.
 - `packages/contracts`: `ServerReleaseLease*` and the `releaseLease` endpoint.
 - `flake.nix` (`idleAction`) and `project.nix` (`wait-for-idle` timeout).
+- Tests: the "Fork: Release Lease" story in `apps/server/stories/SelectionRestart.story.ts` (a
+  restart or steer queues behind the turn) and "Fork: Restart Under the Release Lease" in
+  `RestartAndRecovery.story.ts` (recovery holds or sends again a message the restart cut, by the
+  restart mark). `apps/server/testkit/ReleaseLeaseFixtures.ts` stands in for the updater's lease.
 
 ## Removal
 

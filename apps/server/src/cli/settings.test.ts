@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - CLI integration uses temporary Node paths.
+// oxlint-disable effecttsgo/node-builtin-import -- CLI integration uses temporary Node paths.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
@@ -40,7 +40,12 @@ import * as ServerStatusHttp from "../status/http.ts";
 import * as ReleaseLease from "../status/ReleaseLease.ts";
 import * as StorageCleanup from "../storageCleanup.ts";
 
-const layerCliRuntime = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer);
+const layerCliRuntime = Layer.mergeAll(
+  NodeServices.layer,
+  NodeCrypto.layer,
+  NetService.layer,
+  FetchHttpClient.layer,
+);
 const ORIGIN = "http://127.0.0.1:3773";
 
 const runCli = (args: ReadonlyArray<string>) =>

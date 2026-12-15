@@ -24,10 +24,9 @@ plus the fork lockfile checks.
   extending it, so follow a `redesign` push in `calder runs` by its commit.
 - `.#ci` contains only the tools needed to prepare and verify a checkout.
 - Calder (`.calder/ci.ts`) runs each QA task in a persistent workspace slot. The `install` setup
-  installs dependencies once per lockfile state and keeps
-  `node_modules`, with Vite+'s task cache and Vitest's module cache, and TypeScript build info
-  between tasks; each task starts from a copy of the prepared workspace. Build output doesn't carry
-  over, since a task would read what another revision built.
+  installs dependencies once per lockfile state and keeps `node_modules`, with Vite+'s task cache
+  and Vitest's module cache, between tasks; each task starts from a copy of the prepared workspace.
+  Build output doesn't carry over, since a task would read what another revision built.
 - CI installs the committed lockfile with `--frozen-lockfile --trust-lockfile`, matching Nix release
   builds. Dependency changes retain normal pnpm policy checks when resolving the lockfile; CI does
   not recheck every locked version against live registry metadata. That pnpm 11.10 verification
@@ -43,24 +42,30 @@ plus the fork lockfile checks.
   on incremental installs.
 - Server-test temporary files live below T3 Code's persistent CI cache. The worker's private `/tmp`
   is intentionally small and cannot hold concurrent copies of realistic workspaces.
-- `.calder/ci.ts` runs the QA tools directly, one step each: `vp check` for formatting and linting,
+- `.calder/ci.ts` runs the QA tools directly, one step each: formatting and the type-aware lint,
   split in two (next bullet), `knip:check`, the generated GraphQL drift checks (`graphql`), `build:desktop` with the preload
   verifier and upstream's built web client boot check (`desktop-build`), `cargo fmt --check` and `cargo test` of the three Rust crates upstream
-  checks (`rust`), `lint:mobile`, the `.github/scripts` tests, upstream's PR-asset rejection, seven
-  typecheck groups, a test step for each package with a sizeable suite, one for the small packages,
+  checks (`rust`), `lint:mobile`, the `.github/scripts` tests, upstream's PR-asset rejection, the
+  marketing site's `astro check`, a test step for each package with a sizeable suite, one for the small packages,
   one for the repository scripts, the release smoke, and the fork and deploy lockfile checks.
-- `static` runs `vp check` on every file but `apps/web/src/components/ChatView.tsx`, with two lint
-  threads, and `lint-chat-view` lints that file alone with the same config. oxlint's React Compiler
-  rules need about 6.3 GiB for ChatView's single 4,250-line component, because the compiler's
-  async-callable inference keeps a state per basic block, while no other file takes 2 GiB. Whole, the
-  step held up to 8.4 GiB, more than the tower's or srv-2's CI jobs hold, and crawled into its 30-minute
-  timeout there. Split, `static` peaks at 2.5 GiB and runs anywhere. `lint-chat-view` runs only when
-  ChatView or the lint config changed, and Calder sends it to an agent with room for it. Upstream runs the
-  whole `vp check` on 8-vCPU runners with room for it. Splitting the component in the fork would
-  conflict with nearly every sync: upstream changed ChatView in 106 commits in the 30 days to 5 Dec.
-  Turning the compiler rules off for ChatView, as #354 and #358 did, dropped their coverage of the most-edited
-  component, and Hauke chose to keep it. Remove the split once oxlint lints ChatView in under about
-  3 GiB.
+- Lint is type-aware and reports type errors (`lint.options.typeCheck`), which is how upstream
+  checks types since it removed the packages' `typecheck` scripts. Only the Effect build of Oxlint
+  reads the config, so both lint steps run `effect-tsgo vp lint`; stock `vp check` and `vp lint` fail
+  on its `effecttsgo` plugin. `vp check --no-lint` still type-checks, so `static` checks formatting
+  with `vp fmt --check` and types once, in the lint.
+- `static` lints every file but `apps/web/src/components/ChatView.tsx`, with two lint threads, and
+  `lint-chat-view` lints that file alone with the same config. oxlint's React Compiler rules need
+  about 6.1 GiB for ChatView's single 4,250-line component, because the compiler's async-callable
+  inference keeps a state per basic block. Measured on dev-hauke on 14 Dec with `GOMEMLIMIT` as
+  Calder sets it for a 4.5 GiB worker, `static` held 8.8 GiB (8.2 in one process) and took 80 s, and
+  `lint-chat-view` 6.1 GiB and 67 s; the server's program alone takes 4.7 GiB. Neither fits the
+  tower's 4.5 GiB jobs, so Calder runs both where their measured peak fits, on dev-hauke. Together
+  they would hold about 15 GiB in one job. `lint-chat-view` runs only when ChatView, what it imports
+  (types included) or the lint config changed. Upstream runs the whole `vp check` on 8-vCPU runners
+  with room for it. Splitting the component in the fork would conflict with nearly every sync:
+  upstream changed ChatView in 106 commits in the 30 days to 5 Dec. Turning the compiler rules off
+  for ChatView, as #354 and #358 did, dropped their coverage of the most-edited component, and Hauke
+  chose to keep it. Remove the split once oxlint lints ChatView in under about 3 GiB.
 - `desktop-launch` runs upstream's desktop launch check (`scripts/smoke-desktop-app.ts`) on m1,
   because npm's Electron doesn't run on NixOS. It packages an unsigned macOS app (`--target dir`)
   and launches it in m1's GUI session, where the Calder agent runs, against
@@ -144,18 +149,9 @@ plus the fork lockfile checks.
   they run on every change. The release smoke and the lockfile checks depend only on what the
   install reads (manifests, lockfiles, workspace file and patches) and the scripts and configs
   they run.
-- Typecheck groups are keyed by their tsconfigs, the root `tsconfig.base.json` and
-  `tsconfig.effect.json`, what the tsconfigs include and everything it imports, types included. Each group checks its packages one at a time with Vite+'s task cache. The server checks
-  with `--checkers 1`, which only the Calder step passes. `evals` imports server sources, so it
-  shares that group and limit. With tsc-rs, before upstream moved to tsrs, a cold check of the server
-  peaked at 4.7 GB with the default checkers and 3.1 GB with one, against a Calder worker's 4.5 GB.
-  It also checks incrementally: its `tsconfig.json` sets `incremental`, and Calder keeps
-  `apps/server/tsconfig.tsbuildinfo` between runs. On srv-2 a cold tsc-rs check with one checker
-  took about 110 s and an unchanged one 8 s. Vite+ never caches it because it rewrites the build info it read.
-  Remove `incremental` if upstream makes the server incremental or composite, and the checker limit
-  once Calder can budget memory per step.
+- `typecheck-marketing` runs `astro check`, which the lint doesn't cover for `.astro` files. It
+  reads the whole site, since Calder doesn't follow an `.astro` file's imports.
 - `apps/server/src/testUtils/gitConfig.setup.ts` appends its git settings once per process instead
   of once per test file, so server tests can later share a worker without growing every git
   child's environment.
-- Cancelling a run kills each task's process group 10 seconds after TERM. The tsrs typecheck exits
-  on TERM.
+- Cancelling a run kills each task's process group 10 seconds after TERM.

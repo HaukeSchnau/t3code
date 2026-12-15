@@ -21,8 +21,9 @@ Apple's push service. No account is involved, and the app does not need to stay 
    The key stays on the server.
 
    With several servers, pick one that stays on to set the app icon's number for all of them,
-   and start it with `T3CODE_APP_ICON_BADGE=sum`. It needs **Linked environments** on and a link
-   to each of the others. Start the others with `T3CODE_APP_ICON_BADGE=none`.
+   and start it with `T3CODE_APP_ICON_BADGE=sum`. It needs a
+   [link](./remote-access.md#link-another-environment) to each of the others. Start the others
+   with `T3CODE_APP_ICON_BADGE=none`.
 
 3. On the iPhone, open **Settings → Notifications** and turn on **Device Notifications**. Turn on
    **Live Activity Updates** to follow work from the Lock Screen and Dynamic Island.

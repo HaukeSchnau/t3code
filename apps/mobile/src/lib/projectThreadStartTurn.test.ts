@@ -37,7 +37,6 @@ describe("project thread title", () => {
       branch: null,
       worktreePath: null,
       startFromOrigin: false,
-      worktreeBranchName: "unused",
     } satisfies ProjectThreadStartTurnSpec;
     const input = buildProjectThreadStartTurnInput(spec);
 
@@ -74,15 +73,15 @@ describe("project thread title", () => {
       worktreePath: null,
       startFromOrigin: false,
       worktreeRepositories: ["/workspace/api"],
-      worktreeBranchName: "t3/new",
     });
 
     expect(input.bootstrap.prepareWorktree).toEqual({
       projectCwd: "/workspace",
       baseBranch: "HEAD",
-      branch: "t3/new",
       repositories: [{ path: "/workspace/api" }],
     });
+    // The server names an unnamed worktree's branch with the project's naming settings.
+    expect(input.bootstrap.prepareWorktree).not.toHaveProperty("branch");
   });
 });
 
@@ -105,7 +104,6 @@ describe("managed workspace bootstrap", () => {
       branch: null,
       worktreePath: null,
       startFromOrigin: false,
-      worktreeBranchName: "t3code/0a1b2c3d",
     };
     // Messages queued by older builds still carry `isolated` and `profile`; they launch plain.
     const input = buildProjectThreadStartTurnInput({
@@ -118,7 +116,7 @@ describe("managed workspace bootstrap", () => {
     });
     expect(input.bootstrap).not.toHaveProperty("prepareWorktree");
     expect(buildProjectThreadStartTurnInput({ ...spec, branch: "main" }).bootstrap).toMatchObject({
-      prepareWorktree: { baseBranch: "main", branch: "t3code/0a1b2c3d" },
+      prepareWorktree: { baseBranch: "main" },
     });
   });
 });

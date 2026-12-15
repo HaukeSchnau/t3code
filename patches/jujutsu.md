@@ -71,7 +71,7 @@ handling, because the maintainer and their agents work in jj repositories.
   in `GitWorkflowService.ts` because its registry only detects Git; the fork keeps them as
   `gitCompatible` checks, so a jj repository without a Git worktree still fails cleanly.
 - `checkpointing/CheckpointStore.ts` (`isCheckpointable`), `orchestration-v2/CheckpointService.ts`.
-- `orchestration-v2/RunExecutionService.ts` (turn start hook; failed runs enqueue a capture),
+- `orchestration-v2/RunExecutionService.ts` (turn start hook),
   `CheckpointCaptureService.ts` (seal before capture; failed runs keep their status),
   `CheckpointRestoreSafety.ts`, `CheckpointRollbackService.ts`, and `Orchestrator.ts` (a fork's
   own workspace and its merge-back), all through `orchestration-v2/VcsTurnHooks.ts`.

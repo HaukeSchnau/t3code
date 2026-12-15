@@ -71,9 +71,11 @@ archived or deleted since, so it never brings a settled thread back.
   the stage says: a sign-in, and a model the agent rejected (ACP, Grok Build). A failed run's
   resume carries its own text, so Codex gets it as a prompt (`isRestartNoteContinuation`).
 
-`runEnding.test.ts` holds the outcome table, `RestartContinuation.test.ts` the resume and the ask,
-`ThreadAskDecider.test.ts` the ask's lifetime, `ThreadStop.test.ts` Force stop losing the race to
-the failure, and `ProviderSessionManager.test.ts` the exit during a live turn.
+`runEnding.test.ts` holds the outcome table, `apps/server/stories/RunEndings.story.ts` the resume,
+the ask and Force stop losing the race to the failure, `ThreadAskDecider.test.ts` the ask's
+lifetime, and `runtimeLayer.test.ts` the threads put away before a resume or an ask. The exit
+during a live turn has no test: upstream's Story testing (#53201) pruned the session manager case it
+extended, and stories cannot fail a provider's event stream yet.
 `evals/mcp-tool-use/cases/run-endings.ndjson` checks that an agent resumed after its process died
 mid-script checks what finished before running a non-idempotent script again.
 

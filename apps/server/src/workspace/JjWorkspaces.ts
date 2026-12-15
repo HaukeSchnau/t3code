@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- realpath and marker lookups are synchronous filesystem probes.
+// oxlint-disable effecttsgo/node-builtin-import -- realpath and marker lookups are synchronous filesystem probes.
 /**
  * jj workspaces as managed workspaces. `jj workspace add` shares the repository store, so changes
  * are visible across workspaces without pushing. In a colocated repository jj also creates the

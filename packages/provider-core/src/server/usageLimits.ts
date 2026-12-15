@@ -211,6 +211,9 @@ export const fetchUsageLimitsBody = Effect.fn("fetchUsageLimitsBody")(function* 
   }
   const text = yield* response.text.pipe(Effect.timeout("10 seconds"), Effect.mapError(unanswered));
   return yield* input.decode(text).pipe(
+    Effect.tapError((cause) =>
+      Effect.logWarning(`${input.provider} sent an unexpected usage response.`, { cause }),
+    ),
     Effect.mapError(
       () =>
         new UsageLimitsReadError({

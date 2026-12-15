@@ -1,4 +1,4 @@
-// @effect-diagnostics globalTimers:off - plain Promise code shared by React clients; debounces run outside any Effect runtime.
+// oxlint-disable effecttsgo/global-timers -- plain Promise code shared by React clients; debounces run outside any Effect runtime.
 import type { EnvironmentId, HtmlRenderState, ThreadId } from "@t3tools/contracts";
 
 export interface HtmlRenderStateTarget {

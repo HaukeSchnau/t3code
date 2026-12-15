@@ -152,17 +152,29 @@ function BackgroundWorkRow(props: {
     <View className="flex-row items-center gap-3 border-b border-border py-3.5">
       <SymbolView
         name={
-          item.kind === "subagent" ? "person.2" : item.kind === "monitor" ? "clock" : "terminal"
+          item.needsUserAction
+            ? "user.exclamation"
+            : item.kind === "subagent"
+              ? "person.2"
+              : item.kind === "monitor"
+                ? "clock"
+                : "terminal"
         }
         size={15}
-        tintColorClassName="accent-foreground-muted"
+        tintColorClassName={item.needsUserAction ? "accent-foreground" : "accent-foreground-muted"}
         type="monochrome"
       />
       <View className="min-w-0 flex-1">
         <Text className="font-t3-medium text-sm text-foreground">{item.label}</Text>
         <Text className="text-xs text-foreground-muted">
+          {item.needsUserAction ? (
+            <T>
+              Waiting on you · <Var>{m(KIND_LABELS[item.kind])}</Var>
+            </T>
+          ) : (
+            m(KIND_LABELS[item.kind])
+          )}
           {[
-            m(KIND_LABELS[item.kind]),
             item.startedAt === undefined
               ? null
               : gt`since ${{ time: formatWaitTime(item.startedAt) }}`,
@@ -171,7 +183,8 @@ function BackgroundWorkRow(props: {
               : gt`expected by ${{ time: formatWaitTime(item.expectedBy) }}`,
           ]
             .filter((part) => part !== null)
-            .join(" · ")}
+            .map((part) => ` · ${part}`)
+            .join("")}
         </Text>
       </View>
       {openTarget === null ? null : (

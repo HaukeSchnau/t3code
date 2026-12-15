@@ -16,6 +16,7 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -42,7 +43,7 @@ import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ThreadSettlementService from "./ThreadSettlementService.ts";
-import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 
 const driver = ProviderDriverKind.make("claudeAgent");
 const instanceId = ProviderInstanceId.make("claudeAgent");
@@ -129,6 +130,11 @@ const makeAdapter = (cwd: string): ProviderAdapter.ProviderAdapterV2["Service"] 
     }),
 });
 
+class SettlementWorker extends Context.Service<
+  SettlementWorker,
+  Effect.Success<typeof ThreadSettlementService.make>
+>()("t3/orchestration-v2/RestartDelegatedRuns.test/SettlementWorker") {}
+
 it.effect("a release restart continues every delegated task it cut and settles none", () =>
   Effect.gen(function* () {
     const cwd = yield* checkpointWorkspace("restart-delegated-runs");
@@ -156,10 +162,7 @@ it.effect("a release restart continues every delegated task it cut and settles n
       ),
     );
     // The server's settlement worker, with what it reads besides the threads left out.
-    const settlement = Layer.effect(
-      ThreadSettlementService.ThreadSettlementServiceV2,
-      ThreadSettlementService.make,
-    ).pipe(
+    const settlement = Layer.effect(SettlementWorker, ThreadSettlementService.make).pipe(
       Layer.provide(
         Layer.mergeAll(
           runtime,
@@ -260,7 +263,7 @@ it.effect("a release restart continues every delegated task it cut and settles n
       );
       yield* providerRuntimeRecovery.reconcile("shutdown");
       yield* providerRuntimeRecovery.recover;
-      const settlementWorker = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+      const settlementWorker = yield* SettlementWorker;
       yield* settlementWorker.start();
       yield* Queue.take(candidateReads);
       yield* settlementWorker.drain;
@@ -278,6 +281,10 @@ it.effect("a release restart continues every delegated task it cut and settles n
           `${threadId} goes on in a new run`,
         );
       }
-    }).pipe(Effect.provide(Layer.mergeAll(runtime, recovery, settlement)));
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(runtime, recovery, settlement).pipe(Layer.provide(NodeCrypto.layer)),
+      ),
+    );
   }),
 );

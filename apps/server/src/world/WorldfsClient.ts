@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- the worldfs control socket is a Unix socket with one JSON line each way.
 /**
  * The worldfs daemon's control socket (`native/worldfs/README.md`). T3's server runs in the
  * host mount namespace, so it calls as the host and names the thread explicitly.
