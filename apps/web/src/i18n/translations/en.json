@@ -21443,6 +21443,7 @@
   "6b24800eb19dce6d": "Rotated logs",
   "d2ec244eb75fd586": "Browser artifacts",
   "48e859087f485c1d": ["Would remove: ", ["reason"]],
+  "086be435a72493b3": ["Could not check: ", ["reason"]],
   "0b2846737a68e589": ["Would keep: ", ["reason"]],
   "13e7faef464f6529": [
     [
@@ -21494,6 +21495,14 @@
   "a375dcd0b23c850d": "Preview",
   "78b926809086135f": "Deleting…",
   "13d078f8b571281a": "Delete now",
+  "90230dfbbfd4d4b1": [
+    ["removed"],
+    " would be removed, ",
+    ["kept"],
+    " kept, ",
+    ["failed"],
+    " failed"
+  ],
   "96ae4a5c0a96e79d": [["removed"], " would be removed, ", ["kept"], " kept"],
   "658e08b27c9e0eeb": "Last run",
   "4b2f52e1b5de48cb": "Update the selected environments to use storage cleanup, or choose a machine that supports it.",

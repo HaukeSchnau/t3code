@@ -1,8 +1,4 @@
-import {
-  AuthOrchestrationReadScope,
-  AuthSettingsWriteScope,
-  type StorageCleanupReport,
-} from "@t3tools/contracts";
+import { AuthSettingsWriteScope, type StorageCleanupReport } from "@t3tools/contracts";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -14,10 +10,10 @@ import { FetchHttpClient } from "effect/http";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../config.ts";
-import { untimedFetchInit } from "../outboundHttp.ts";
+import { untimedFetch } from "../outboundHttp.ts";
 import { readLiveServerRuntimeState } from "../serverRuntimeState.ts";
 import { authLocationFlags, resolveCliAuthConfig } from "./config.ts";
-import { serverClient } from "./runningServer.ts";
+import { mayHaveApplied, serverClient } from "./runningServer.ts";
 
 class StorageCleanupCliError extends Schema.TaggedError<StorageCleanupCliError>()(
   "StorageCleanupCliError",
@@ -48,7 +44,7 @@ function formatStorageCleanupReport(
   );
   const { removed, kept, failed } = report.counts;
   const summary = report.dryRun
-    ? `Preview: ${removed} would be removed, ${kept} kept, ${failed} failed. Nothing was changed.`
+    ? `Preview: ${removed} would be removed, ${kept} kept, ${failed} failed. Nothing was removed.`
     : `${removed} removed, ${kept} kept, ${failed} failed.`;
   const omitted =
     report.omittedCount > 0 ? [`${report.omittedCount} more results are not listed.`] : [];
@@ -80,19 +76,29 @@ const cleanupCommand = Command.make("cleanup", {
             detail: "No running T3 Code server answered. Cleanup runs inside the server.",
           });
         const origin = running.value.origin;
-        const report = yield* serverClient(origin, [
-          flags.dryRun ? AuthOrchestrationReadScope : AuthSettingsWriteScope,
-        ]).pipe(
+        const untimed = untimedFetch();
+        // A fetch provided from outside, such as a test's, stays.
+        const fetch = yield* FetchHttpClient.Fetch;
+        const report = yield* serverClient(origin, [AuthSettingsWriteScope]).pipe(
           Effect.flatMap((client) =>
             client.server
               .storageCleanup({ headers: {}, payload: { dryRun: flags.dryRun } })
-              .pipe(Effect.provideService(FetchHttpClient.RequestInit, untimedFetchInit())),
+              .pipe(
+                Effect.provideService(
+                  FetchHttpClient.Fetch,
+                  fetch === globalThis.fetch ? untimed.fetch : fetch,
+                ),
+                Effect.provideService(FetchHttpClient.RequestInit, untimed.init),
+              ),
           ),
           Effect.scoped,
           Effect.mapError(
             (cause) =>
               new StorageCleanupCliError({
-                detail: `The T3 Code server at ${origin} failed: ${cause.message}`,
+                detail:
+                  !flags.dryRun && mayHaveApplied(cause)
+                    ? `The T3 Code server at ${origin} did not reply, so cleanup may have partly run. Check the current state before you retry.`
+                    : `The T3 Code server at ${origin} failed: ${cause.message}`,
                 cause,
               }),
           ),

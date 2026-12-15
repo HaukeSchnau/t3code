@@ -235,7 +235,7 @@ it.live("storage cleanup --dry-run lists the server's preview and never runs cle
       [
         "would remove  /ws/landed (Landed): Its changes are on a remote",
         "would keep  /ws/unpushed (Unpushed): Change kxyz is not on a remote bookmark or tag",
-        "Preview: 1 would be removed, 1 kept, 0 failed. Nothing was changed.",
+        "Preview: 1 would be removed, 1 kept, 0 failed. Nothing was removed.",
       ].join("\n"),
     );
     assert.equal(yield* Ref.get(runs), 0);
@@ -353,6 +353,12 @@ it.live(
         dryRun: true,
       });
       assert.equal(deniedApply.status, 403);
+      // A preview also snapshots jj workspaces and fetches, so it needs Delete now's scope.
+      const deniedPreview = yield* server.call("POST", "/api/server/storage-cleanup", reader, {
+        dryRun: true,
+      });
+      assert.equal(deniedPreview.status, 403);
+      assert.equal(deniedPreview.body.requiredPermission, "settings:write");
 
       const rejected = yield* server.call("POST", "/api/server/settings", writer, {
         patch: { secretProviders: { vault: { kind: "nope", label: "Vault", config: {} } } },
