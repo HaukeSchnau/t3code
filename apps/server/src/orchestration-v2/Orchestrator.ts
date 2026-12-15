@@ -296,6 +296,7 @@ import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAda
 import * as ServerSettings from "../serverSettings.ts";
 import * as ReleaseLease from "../status/ReleaseLease.ts";
 import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
+import { UsageLimitHubRoom } from "../usage/UsageLimitSources.ts";
 
 const isMessageQuestionAnswer = Schema.is(
   Schema.Union([TrimmedNonEmptyString, Schema.NonEmptyArray(TrimmedNonEmptyString)]),
@@ -444,6 +445,19 @@ export class OrchestratorSteerBlockedByQuestionError extends Schema.TaggedError<
   }
 }
 
+/**
+ * A usage-limit continuation that cannot start yet. It records no receipt, so the same command id
+ * can start the recovery once nothing holds it back.
+ */
+export class OrchestratorLimitContinuationDeferredError extends Schema.TaggedError<OrchestratorLimitContinuationDeferredError>()(
+  "OrchestratorLimitContinuationDeferredError",
+  { commandId: CommandId, threadId: ThreadId },
+) {
+  override get message(): string {
+    return `Thread ${this.threadId} cannot start its usage-limit continuation yet.`;
+  }
+}
+
 const isOrchestratorDispatchError = Schema.is(OrchestratorDispatchError);
 
 /** The ceiling refusal under however many dispatch errors wrapped it on the way out. */
@@ -512,6 +526,7 @@ export const OrchestratorV2Error = Schema.Union([
   OrchestratorProviderSelectionBusyError,
   OrchestratorRuntimeModeAboveCeilingError,
   OrchestratorSteerBlockedByQuestionError,
+  OrchestratorLimitContinuationDeferredError,
 ]);
 export type OrchestratorV2Error = typeof OrchestratorV2Error.Type;
 
@@ -2028,6 +2043,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const worktreeSetupTracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
   const projectionStore = yield* ProjectionStoreV2;
   const effectOutbox = yield* EffectOutbox.EffectOutboxV2;
+  const hubRoom = yield* UsageLimitHubRoom;
   const releaseLease = yield* Effect.serviceOption(ReleaseLease.ReleaseLease);
   const releaseLeaseHeld = Option.isSome(releaseLease)
     ? releaseLease.value.held
@@ -9145,7 +9161,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const run = usageLimitBlockedRun(projection.runs, projection.turnItems, null);
       const recovery = projection.thread.limitRecovery;
       const now = yield* DateTime.now;
-      if (
+      const resetAhead =
+        recovery != null && Date.parse(recovery.resetAt) > DateTime.toEpochMillis(now);
+      // The worker's resume at the reset can arrive just before it when the clock steps back. Its
+      // stable id must stay unspent, so it waits instead of being judged as an early wake.
+      const resumeAtReset = command.commandId.startsWith("limit-resume:");
+      // Before its reset, a continuation runs only on room the hub reads now for the thread's
+      // current instance and model, so neither a client nor a stale sweep can start it early.
+      const early = resetAhead && !resumeAtReset;
+      // An early wake may end the snooze the recovery set for its reset, never one the user set.
+      const snoozeBlocks =
+        projection.thread.snoozedUntil != null &&
+        DateTime.toEpochMillis(projection.thread.snoozedUntil) > DateTime.toEpochMillis(now) &&
+        !(
+          early &&
+          recovery?.snooze === true &&
+          DateTime.toEpochMillis(projection.thread.snoozedUntil) === Date.parse(recovery.resetAt)
+        );
+      const obsolete =
         run?.id !== command.usageLimitContinuationOfRunId ||
         threadShellFromProjection(projection).lastErrorClass !== "usage_limit" ||
         !recovery?.autoResume ||
@@ -9153,14 +9186,33 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         recovery.runId !== run.id ||
         recovery.resetAt !==
           usageLimitRecoveryResetAt(run, projection.runs, projection.turnItems) ||
-        Date.parse(recovery.resetAt) > DateTime.toEpochMillis(now) ||
-        projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
         projection.thread.settledOverride === "settled" ||
-        projection.thread.providerInstanceId !== run.providerInstanceId ||
+        projection.thread.providerInstanceId !== run.providerInstanceId;
+      // Unarchiving, the move resolving or the thread moving back brings back the same recovery
+      // request, so its id waits unspent. A moving thread would queue the continuation, which an
+      // aborted move cannot start, and a moved one would record a rejection.
+      if (
+        !obsolete &&
+        ((resetAhead && resumeAtReset) ||
+          projection.thread.archivedAt !== null ||
+          threadMoveHoldsRuns(projection.thread))
+      ) {
+        return yield* new OrchestratorLimitContinuationDeferredError({
+          commandId: command.commandId,
+          threadId: command.threadId,
+        });
+      }
+      if (
+        obsolete ||
         projection.runtimeRequests.some((request) => request.status === "pending") ||
-        (projection.thread.snoozedUntil != null &&
-          DateTime.toEpochMillis(projection.thread.snoozedUntil) > DateTime.toEpochMillis(now))
+        snoozeBlocks ||
+        (early &&
+          !(yield* hubRoom.hasRoom(
+            projection.thread.providerInstanceId,
+            projection.thread.modelSelection.model,
+            DateTime.toEpochMillis(run.completedAt ?? now),
+          )))
       ) {
         yield* emit(
           events,
@@ -9171,7 +9223,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           occurredAt: now,
           payload: {
             ...projection.thread,
-            ...(recovery?.autoResume &&
+            // A refused early wake keeps the request, so the resume at the reset still matches it.
+            ...(!early &&
+            recovery?.autoResume &&
             recovery.requestId === command.usageLimitRecoveryRequestId &&
             recovery.runId === command.usageLimitContinuationOfRunId &&
             (projection.thread.archivedAt !== null ||
@@ -20088,10 +20142,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.type === "message.dispatch" &&
       command.usageLimitContinuationOfRunId !== undefined
     ) {
+      const now = yield* DateTime.now;
       const [candidate] = yield* projectionStore
         .getLimitRecoveryCandidates({
           threadId: command.threadId,
-          now: yield* DateTime.now,
+          now,
           autoResume: false,
           snooze: false,
         })
@@ -20099,6 +20154,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const recovery = candidate?.limitRecovery;
       if (
         recovery?.autoResume &&
+        // A declined early wake replays its receipt until the reset; its request must stay.
+        Date.parse(recovery.resetAt) <= DateTime.toEpochMillis(now) &&
         recovery.runId === command.usageLimitContinuationOfRunId &&
         recovery.requestId === command.usageLimitRecoveryRequestId &&
         !(yield* projectionStore
@@ -20241,11 +20298,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           Effect.gen(function* () {
             // Refusals depend on modes or an open question the user can change; a recorded rejection
             // would block the retry.
-            // The needs-you service sends a failed `thread.return` again under the same id.
+            // The needs-you service sends a failed `thread.return` again under the same id, and the
+            // limit recovery worker a deferred continuation.
             if (
               cause._tag === "OrchestratorThreadAboveModeLimitError" ||
               cause._tag === "OrchestratorRuntimeModeAboveCeilingError" ||
               cause._tag === "OrchestratorSteerBlockedByQuestionError" ||
+              cause._tag === "OrchestratorLimitContinuationDeferredError" ||
               command.type === "thread.return"
             ) {
               return yield* cause;
@@ -21472,16 +21531,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             thread.limitRecovery.resetAt === input.limitRecovery.resetAt
           )
             return;
-          // An automatic arm never shortens a snooze the user chose.
-          const keepsSnooze =
+          const now = yield* DateTime.now;
+          // A snooze the user set after the sweep read its candidate keeps its own deadline.
+          const userSnoozed =
             thread.snoozedUntil != null &&
-            DateTime.toEpochMillis(thread.snoozedUntil) > Date.parse(input.limitRecovery.resetAt);
+            DateTime.toEpochMillis(thread.snoozedUntil) > DateTime.toEpochMillis(now);
           let command = {
             type: "thread.metadata.update",
             ...input,
-            limitRecovery: keepsSnooze
-              ? { ...input.limitRecovery, snooze: false }
-              : input.limitRecovery,
+            ...(userSnoozed ? { limitRecovery: { ...input.limitRecovery, snooze: false } } : {}),
           } as const;
           const receipt = yield* commandReceipts
             .getByCommandId(input.commandId)

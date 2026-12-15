@@ -274,6 +274,7 @@ export type ProjectionLimitRecoveryCandidate = Pick<
   | "updatedAt"
   | "limitRecovery"
   | "snoozedUntil"
+  | "modelSelection"
 > & {
   /** Set when the latest run is a continuation the provider refused with no later reset. */
   readonly refusedContinuationOfRunId?: RunId;
@@ -7632,14 +7633,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   OR NOT ${laterReset}
                 )
                 AND json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
+                -- Armed threads still waiting for their reset come too: their hub may have room.
                 AND (
                   ${booleanInt(options.includePendingResumes === true)}
+                  OR json_extract(t.payload_json, '$.snoozedUntil') IS NULL
+                  OR julianday(json_extract(t.payload_json, '$.snoozedUntil')) <= julianday(${DateTime.formatIso(options.now)})
                   OR (
-                    julianday(json_extract(t.payload_json, '$.limitRecovery.resetAt')) <= julianday(${DateTime.formatIso(options.now)})
-                    AND (
-                      json_extract(t.payload_json, '$.snoozedUntil') IS NULL
-                      OR julianday(json_extract(t.payload_json, '$.snoozedUntil')) <= julianday(${DateTime.formatIso(options.now)})
-                    )
+                    json_extract(t.payload_json, '$.limitRecovery.snooze') = 1
+                    AND julianday(json_extract(t.payload_json, '$.snoozedUntil')) = julianday(json_extract(t.payload_json, '$.limitRecovery.resetAt'))
                   )
                 )
               )
@@ -7677,6 +7678,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             AND NOT EXISTS (
               SELECT 1 FROM orchestration_v2_projection_runtime_requests request
               WHERE request.thread_id = t.thread_id AND request.status = 'pending'
+            )
+            -- The orchestrator defers the continuation of a moving or moved thread; the move's end
+            -- or the thread's return re-runs the sweep. Settlement still sees its recovery.
+            AND (
+              ${booleanInt(options.includePendingResumes === true)}
+              OR COALESCE(json_extract(t.payload_json, '$.move.state'), '') NOT IN ('moving', 'moved')
             )`
             }
           ORDER BY t.thread_id
@@ -7720,6 +7727,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             pendingRuntimeRequest: null,
             limitRecovery: thread.limitRecovery ?? null,
             snoozedUntil: thread.snoozedUntil ?? null,
+            modelSelection: thread.modelSelection,
           });
         }
         return candidates;

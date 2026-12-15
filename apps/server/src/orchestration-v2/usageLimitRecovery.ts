@@ -1,11 +1,20 @@
-import { CommandId, MessageId, type OrchestrationV2Command } from "@t3tools/contracts";
+import {
+  CommandId,
+  MessageId,
+  type OrchestrationV2Command,
+  type OrchestrationV2LimitRecovery,
+  type RunId,
+  type ThreadId,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import type * as ProjectionStore from "./ProjectionStore.ts";
 
 export const MAX_OVERDUE_ARM_MS = 24 * 60 * 60 * 1000;
 
+type ProjectionLimitRecoveryCandidate = ProjectionStore.ProjectionLimitRecoveryCandidate;
+
 export function limitRecoveryCommand(
-  thread: ProjectionStore.ProjectionLimitRecoveryCandidate,
+  thread: ProjectionLimitRecoveryCandidate,
   autoResume: boolean,
   nowMs: number,
   snooze = false,
@@ -57,16 +66,67 @@ export function limitRecoveryCommand(
     (thread.snoozedUntil != null && DateTime.toEpochMillis(thread.snoozedUntil) > nowMs)
   )
     return null;
+  return continuation(thread.id, thread.latestRunId, recovery, "limit-resume", identity);
+}
+
+/**
+ * The continuation for an armed thread still waiting for its reset, sent once its hub reads room.
+ * Its own command id lets a declined early wake leave the resume at the reset to happen.
+ */
+export function limitRecoveryEarlyResume(
+  thread: ProjectionLimitRecoveryCandidate,
+  nowMs: number,
+): OrchestrationV2Command | null {
+  const recovery = thread.limitRecovery;
+  const resetMs = Date.parse(thread.usageLimitResetAt ?? "");
+  if (
+    thread.status !== "failed" ||
+    thread.lastErrorClass !== "usage_limit" ||
+    !thread.latestRunId ||
+    thread.archivedAt !== null ||
+    thread.settledOverride === "settled" ||
+    thread.pendingRuntimeRequest !== null ||
+    !recovery?.autoResume ||
+    recovery.runId !== thread.latestRunId ||
+    recovery.resetAt !== thread.usageLimitResetAt ||
+    !(resetMs > nowMs)
+  )
+    return null;
+  const snoozedMs =
+    thread.snoozedUntil == null ? null : DateTime.toEpochMillis(thread.snoozedUntil);
+  if (
+    snoozedMs !== null &&
+    snoozedMs > nowMs &&
+    !(recovery.snooze === true && snoozedMs === resetMs)
+  )
+    return null;
+  return continuation(
+    thread.id,
+    thread.latestRunId,
+    recovery,
+    "limit-early",
+    `${thread.id}:${thread.latestRunId}:${resetMs}`,
+  );
+}
+
+function continuation(
+  threadId: ThreadId,
+  runId: RunId,
+  recovery: OrchestrationV2LimitRecovery,
+  prefix: "limit-resume" | "limit-early",
+  identity: string,
+): OrchestrationV2Command {
   const deliveryIdentity = `${identity}:${recovery.requestId ?? "legacy"}`;
   return {
     type: "message.dispatch",
-    commandId: CommandId.make(`limit-resume:${deliveryIdentity}`),
-    messageId: MessageId.make(`limit-resume:${deliveryIdentity}`),
-    threadId: thread.id,
-    usageLimitContinuationOfRunId: thread.latestRunId,
+    commandId: CommandId.make(`${prefix}:${deliveryIdentity}`),
+    messageId: MessageId.make(`${prefix}:${deliveryIdentity}`),
+    threadId,
+    usageLimitContinuationOfRunId: runId,
     ...(recovery.requestId === undefined
       ? {}
       : { usageLimitRecoveryRequestId: recovery.requestId }),
+    ...(prefix === "limit-early" ? { usageLimitHubHasRoom: true } : {}),
     text: "Continue where you left off.",
     attachments: [],
     dispatchMode: { type: "start_immediately" },
