@@ -29,24 +29,21 @@ it.layer(NodeServices.layer)("AntigravityClientFiles", (it) => {
         }).pipe(Effect.match({ onFailure: (e) => e.message, onSuccess: (r) => r.content }));
 
       assert.equal(yield* read(fileSystem), "inside");
-      // The agent puts a link in place of the folder while T3 opens the file, then restores it.
-      const swapped = path.join(root, "swapped");
-      const whileSwapped = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-        Effect.gen(function* () {
-          yield* fileSystem.rename(notes, swapped);
-          yield* fileSystem.symlink(outside, notes);
-          return yield* effect;
-        }).pipe(
-          Effect.ensuring(
-            fileSystem
-              .remove(notes)
-              .pipe(Effect.andThen(fileSystem.rename(swapped, notes)), Effect.orDie),
-          ),
-        );
+      // Swap the folder after resolving the request and before the descriptor is opened.
       const racing: FileSystem.FileSystem = {
         ...fileSystem,
-        open: (file, options) => whileSwapped(fileSystem.open(file, options)),
-        readFile: (file) => whileSwapped(fileSystem.readFile(file)),
+        realPath: (file) =>
+          fileSystem
+            .realPath(file)
+            .pipe(
+              Effect.tap(() =>
+                file === workspace
+                  ? fileSystem
+                      .rename(notes, path.join(root, "swapped"))
+                      .pipe(Effect.andThen(fileSystem.symlink(outside, notes)))
+                  : Effect.void,
+              ),
+            ),
       };
       assert.equal(
         yield* read(racing),
