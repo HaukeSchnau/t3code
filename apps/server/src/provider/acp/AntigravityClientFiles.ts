@@ -76,27 +76,58 @@ export const readAntigravityClientTextFile = Effect.fn("AntigravityClientFiles.r
     readonly request: EffectAcpSchema.ReadTextFileRequest;
   }): Effect.fn.Return<EffectAcpSchema.ReadTextFileResponse, EffectAcpErrors.AcpError> {
     const filePath = yield* resolveClientFilePath({ ...input, requestPath: input.request.path });
-    const info = yield* input.fileSystem
-      .stat(filePath)
-      .pipe(
-        Effect.mapError(() =>
-          EffectAcpErrors.AcpRequestError.resourceNotFound(
-            `File '${input.request.path}' not found.`,
-          ),
+    const notFound = EffectAcpErrors.AcpRequestError.resourceNotFound(
+      `File '${input.request.path}' not found.`,
+    );
+    const bytes = yield* Effect.gen(function* () {
+      const file = yield* input.fileSystem
+        .open(filePath, { flag: "r", noFollow: true })
+        .pipe(Effect.mapError(() => notFound));
+      const info = yield* file.stat.pipe(Effect.mapError(() => notFound));
+      if (info.type !== "File" || Number(info.size) > CLIENT_FILE_MAX_BYTES) {
+        return yield* EffectAcpErrors.AcpRequestError.invalidParams(
+          `File '${input.request.path}' is not a readable text file under ${CLIENT_FILE_MAX_BYTES} bytes.`,
+        );
+      }
+      // The agent can swap a directory on the path for a link after the check above, so the
+      // opened file must still be the one at the checked path.
+      const checked = yield* input.fileSystem.realPath(filePath).pipe(
+        Effect.flatMap((real) =>
+          real === filePath ? input.fileSystem.stat(real).pipe(Effect.option) : Effect.succeedNone,
         ),
+        Effect.orElseSucceed(Option.none),
       );
-    if (info.type !== "File" || Number(info.size) > CLIENT_FILE_MAX_BYTES) {
+      if (
+        Option.isNone(checked) ||
+        checked.value.dev !== info.dev ||
+        Option.getOrUndefined(checked.value.ino) !== Option.getOrUndefined(info.ino)
+      ) {
+        return yield* EffectAcpErrors.AcpRequestError.invalidParams(
+          `Path '${input.request.path}' is outside the session workspace.`,
+        );
+      }
+      const chunks: Array<Uint8Array> = [];
+      let total = 0;
+      while (total <= CLIENT_FILE_MAX_BYTES) {
+        const chunk = yield* file.readAlloc(64 * 1024);
+        if (Option.isNone(chunk)) return Buffer.concat(chunks);
+        chunks.push(chunk.value);
+        total += chunk.value.length;
+      }
       return yield* EffectAcpErrors.AcpRequestError.invalidParams(
         `File '${input.request.path}' is not a readable text file under ${CLIENT_FILE_MAX_BYTES} bytes.`,
       );
-    }
-    const bytes = yield* input.fileSystem
-      .readFile(filePath)
-      .pipe(
-        Effect.mapError(() =>
-          EffectAcpErrors.AcpRequestError.internalError(`Could not read '${input.request.path}'.`),
-        ),
-      );
+    }).pipe(
+      Effect.scoped,
+      Effect.catchTags({
+        PlatformError: () =>
+          Effect.fail(
+            EffectAcpErrors.AcpRequestError.internalError(
+              `Could not read '${input.request.path}'.`,
+            ),
+          ),
+      }),
+    );
     const text = yield* Effect.try({
       try: () => new TextDecoder("utf-8", { fatal: true }).decode(bytes),
       catch: () =>

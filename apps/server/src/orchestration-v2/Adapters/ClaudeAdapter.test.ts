@@ -797,6 +797,7 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
         launcher: "/bin/agent-exec",
         hostCwd: "/srv/projects/app",
         cwd: "/home/agent/app",
+        scratch: "/state/tmp",
         endpoint: (endpoint) => endpoint.replace("127.0.0.1", "10.0.2.2"),
       },
     });
@@ -1694,12 +1695,13 @@ describe("ClaudeAdapter separate projects", () => {
               launcher: "/bin/agent-exec",
               hostCwd,
               cwd: "/home/agent/app",
+              scratch: "/state/tmp",
               endpoint: (endpoint) => endpoint,
             },
           );
           assert.equal(options.cwd, "/home/agent/app");
           assert.equal(options.pathToClaudeCodeExecutable, "/bin/agent-exec");
-          assert.deepEqual(options.executableArgs, ["auto", "--cwd", hostCwd, "--", "claude"]);
+          assert.deepEqual(options.executableArgs, ["exec", "--cwd", hostCwd, "--", "claude"]);
 
           const spawn = options.spawnClaudeCodeProcess;
           assert.isDefined(spawn);

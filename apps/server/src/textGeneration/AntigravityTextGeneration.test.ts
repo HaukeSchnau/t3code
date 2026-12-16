@@ -72,6 +72,7 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
   const enteredPrompt = yield* Deferred.make<void>();
   const state = {
     workspaces: [] as Array<string>,
+    projects: [] as Array<string>,
     closed: [] as Array<string>,
     prompts: [] as Array<Parameters<TextRuntime["prompt"]>[0]>,
     selectedModels: [] as Array<string>,
@@ -90,10 +91,17 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
 
   const withProcess: AntigravityTextGenerationOptions["withProcess"] = (_stop, task) => task;
 
-  const makeRuntime: AntigravityTextGenerationOptions["makeRuntime"] = (cwd) =>
+  // Stands in for the project environment's /tmp, which the driver chooses for a separate project.
+  const scratch = path.join(root, "scratch");
+  yield* fs.makeDirectory(scratch);
+  const makeWorkingDirectory: AntigravityTextGenerationOptions["makeWorkingDirectory"] = () =>
+    fs.makeTempDirectoryScoped({ directory: scratch, prefix: "t3-antigravity-text-" });
+
+  const makeRuntime: AntigravityTextGenerationOptions["makeRuntime"] = ({ cwd, project }) =>
     Effect.gen(function* () {
       const events = yield* Queue.unbounded<AcpSessionRuntime.AcpSessionRuntimeEvent>();
       state.workspaces.push(cwd);
+      state.projects.push(project);
       expect(yield* fs.readDirectory(cwd).pipe(Effect.orDie)).toEqual([]);
       yield* Effect.addFinalizer(() =>
         Effect.gen(function* () {
@@ -247,6 +255,7 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
 
   const textGeneration = yield* makeAntigravityTextGeneration({
     profileDirectory,
+    makeWorkingDirectory,
     makeRuntime,
     withProcess,
   });
@@ -328,6 +337,8 @@ it.layer(NodeServices.layer)("AntigravityTextGeneration", (it) => {
       });
       expect(new Set(fixture.state.workspaces).size).toBe(4);
       expect(fixture.state.workspaces).not.toContain(fixture.projectDirectory);
+      // Each run starts in the project's environment, from a disposable directory of its own.
+      expect(fixture.state.projects).toEqual(Array(4).fill(fixture.projectDirectory));
       expect(fixture.state.nativeFilesAtClose).toEqual([true, true, true, true]);
       expect(fixture.state.selectedModes).toEqual(["default", "default", "default", "default"]);
       expect(fixture.state.selectedModels).toEqual(Array(4).fill(modelSelection.model));

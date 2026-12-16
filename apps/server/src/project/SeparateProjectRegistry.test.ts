@@ -5,11 +5,13 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { afterEach, expect } from "vite-plus/test";
 import { it } from "@effect/vitest";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import {
   assertSeparateProjectDriver,
   executionLauncherForCwd,
+  projectScratchDirectory,
   resolveSeparateProjectProvider,
   separateProjectPolicy,
 } from "./ProjectExecution.ts";
@@ -120,6 +122,14 @@ it.effect("launches registered providers on the host while they address the agen
     });
     const unrelated = { cwd: base };
     expect(separateProjectPolicy(project, unrelated)).toBe(unrelated);
+    // A helper run's working directory is in the environment's /tmp, which it sees at this path.
+    const scratch = NodePath.join(state, "environments", id, "tmp");
+    const helperDirectory = yield* projectScratchDirectory(cwd, environment, "t3-helper-").pipe(
+      Effect.scoped,
+      Effect.provide(NodeServices.layer),
+    );
+    expect(NodePath.dirname(helperDirectory)).toBe(scratch);
+    expect(project?.scratch).toBe(scratch);
     expect(yield* resolveSeparateProjectProvider(base, environment)).toBeUndefined();
     expect(yield* resolveSeparateProjectProvider(null, environment)).toBeUndefined();
     const missingLauncher = yield* Effect.result(
@@ -129,9 +139,10 @@ it.effect("launches registered providers on the host while they address the agen
 
     yield* assertSeparateProjectDriver("codex", cwd, environment);
     yield* assertSeparateProjectDriver("claudeAgent", cwd, environment);
+    yield* assertSeparateProjectDriver("antigravity", cwd, environment);
     yield* assertSeparateProjectDriver("opencode", base, environment);
     const rejected = yield* Effect.flip(assertSeparateProjectDriver("opencode", cwd, environment));
-    expect(rejected.reason.description).toContain("only supports Codex and Claude");
+    expect(rejected.reason.description).toContain("only supports Codex, Claude and Antigravity");
   }),
 );
 

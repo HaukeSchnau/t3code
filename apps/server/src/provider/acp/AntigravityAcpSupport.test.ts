@@ -22,6 +22,7 @@ import {
   makeAntigravityAcpRuntime,
   readAntigravityProfileMcpNames,
 } from "./AntigravityAcpSupport.ts";
+import { separateProjectAcpSpawn } from "../../project/ProjectExecution.ts";
 
 const modelConfig = {
   id: "model",
@@ -625,6 +626,94 @@ describe("readAntigravityProfileMcpNames", () => {
         expect(sessionNews).toEqual([
           ["t3-code", "other"],
           ["t3-code", "other"],
+        ]);
+      }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+});
+
+describe("Antigravity in a separate project", () => {
+  it.effect(
+    "starts agy through the launcher from the host checkout and shows it the environment",
+    () =>
+      Effect.gen(function* () {
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const mockAgentPath = yield* path.fromFileUrl(
+          new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
+        );
+        const hostCwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-ag-separate-" });
+        const requestLog = path.join(hostCwd, "requests.ndjson");
+        const launches = path.join(hostCwd, "launches");
+        const launcher = path.join(hostCwd, "agent-exec");
+        yield* fs.writeFileString(
+          launcher,
+          `#!/bin/sh\nprintf '%s|' "$PWD" "$@" > ${JSON.stringify(launches)}\ncd "$3" && shift 4 && exec "$@"\n`,
+        );
+        yield* fs.chmod(launcher, 0o755);
+        const project = {
+          launcher,
+          hostCwd,
+          cwd: "/home/agent/project",
+          scratch: path.join(hostCwd, "tmp"),
+          endpoint: (url: string) => url.replace("127.0.0.1", "10.0.2.2"),
+        };
+        const endpoint = "http://127.0.0.1:4000/mcp";
+        const runtime = yield* makeAntigravityAcpRuntime({
+          cwd: project.cwd,
+          mcpEndpoint: project.endpoint,
+          childProcessSpawner,
+          spawn: separateProjectAcpSpawn(
+            {
+              command: process.execPath,
+              args: [mockAgentPath],
+              cwd: hostCwd,
+              env: {
+                ...process.env,
+                T3_ACP_ANTIGRAVITY: "1",
+                T3_ACP_REQUEST_LOG_PATH: requestLog,
+                T3_ACP_MCP_ENDPOINT: endpoint,
+              },
+              extendEnv: false,
+            },
+            project,
+          ),
+          mcpServers: [
+            {
+              name: "t3-code",
+              command: "t3",
+              args: [],
+              env: [{ name: "T3_ACP_MCP_ENDPOINT", value: endpoint }],
+            },
+            { type: "http", name: "user", url: "http://127.0.0.1:5000/mcp", headers: [] },
+          ],
+        });
+        yield* runtime.start();
+
+        const launch = (yield* fs.readFileString(launches)).split("|");
+        expect(launch.slice(1, 6)).toEqual(["exec", "--cwd", hostCwd, "--", process.execPath]);
+        expect(launch[0]).not.toBe(hostCwd);
+        const sessionNew = (yield* fs.readFileString(requestLog))
+          .trim()
+          .split("\n")
+          .map(
+            (line) =>
+              JSON.parse(line) as {
+                method?: string;
+                params?: { cwd?: string; mcpServers?: ReadonlyArray<unknown> };
+              },
+          )
+          .find((request) => request.method === "session/new");
+        expect(sessionNew?.params?.cwd).toBe("/home/agent/project");
+        expect(sessionNew?.params?.mcpServers).toEqual([
+          {
+            type: "stdio",
+            name: "t3-code",
+            command: "t3",
+            args: [],
+            env: [{ name: "T3_ACP_MCP_ENDPOINT", value: "http://10.0.2.2:4000/mcp" }],
+          },
+          { type: "http", name: "user", url: "http://10.0.2.2:5000/mcp", headers: [] },
         ]);
       }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );

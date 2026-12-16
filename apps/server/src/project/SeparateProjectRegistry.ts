@@ -108,6 +108,8 @@ export async function projectProviderView(cwd: string, stateDirectory?: string) 
     cwd: workspace?.visibleRoot
       ? NodePath.join(workspace.visibleRoot, NodePath.relative(record.root, record.canonicalCwd))
       : cwd,
+    /** The environment's /tmp, which agent-exec also mounts at this host path inside it. */
+    scratch: NodePath.join(record.state, "tmp"),
     endpoint: (endpoint: string) => {
       if (!workspace) return endpoint;
       const url = new URL(endpoint);

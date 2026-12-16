@@ -228,6 +228,160 @@ class ProjectEnvironmentTests(unittest.TestCase):
         # bwrap applies --clearenv before the descriptor's --setenv arguments.
         self.assertLess(launched["args"].index("--clearenv"), launched["args"].index("--args"))
 
+    def antigravity_profile(self):
+        profile = self.base / "home/.t3/userdata/providers/antigravity" / ("a" * 64)
+        acp = profile / "antigravity-acp"
+        (acp / "conversations").mkdir(parents=True)
+        (acp / "bin").mkdir()
+        (acp / "settings.json").write_text("{}")
+        (acp / "antigravity-oauth-token").write_text("token")
+        (profile / "config").mkdir()
+        (profile / "AGENTS.md").symlink_to(self.base / "home/.gemini/AGENTS.md")
+        (self.base / "home/.gemini").mkdir()
+        (self.base / "home/.gemini/AGENTS.md").write_text("rules")
+        return profile
+
+    def test_only_an_antigravity_launch_gets_its_profile(self):
+        record = self.register(self.base / "project")
+        record["home"] = str(self.base / "home")
+        profile = self.antigravity_profile()
+        with (
+            patch.dict(runtime.os.environ, {"GEMINI_HOME": str(profile)}),
+            patch.object(runtime.os, "execvp") as execute,
+        ):
+            runtime.launch(record, record["root"], ["true"])
+        self.assertNotIn(str(profile), execute.call_args.args[1])
+        self.assertNotIn(str(self.base / "home/.gemini/AGENTS.md"), execute.call_args.args[1])
+
+    def test_antigravity_shares_only_what_t3_reads_and_keeps_host_configuration_read_only(self):
+        record = self.register(self.base / "project")
+        home = self.base / "home"
+        record["home"] = str(home)
+        profile = runtime.antigravity_profile(str(self.antigravity_profile()))
+        acp = profile / "antigravity-acp"
+        executable = home / ".local/bin/agy"
+        executable.parent.mkdir(parents=True)
+        executable.touch(mode=0o755)
+        gemini = home / ".gemini"
+        rules = gemini / "config/rules"
+        skills = gemini / "config/skills"
+        cli_skills = gemini / "antigravity-cli/skills"
+        for directory in (rules, skills, cli_skills):
+            directory.mkdir(parents=True)
+        (gemini / "GEMINI.md").touch()
+        (gemini / "config/mcp_config.json").write_text("{}")
+        with (
+            patch.object(runtime.os, "execvp") as execute,
+            patch.object(runtime.os, "set_inheritable") as inherit,
+        ):
+            runtime.launch(record, record["root"], [str(executable)], antigravity=profile)
+        args = execute.call_args.args[1]
+        args = args[:args.index("--chdir")]
+
+        def mount(target):
+            index = len(args) - 1 - args[::-1].index(str(target))
+            return args[index - 2 : index + 1]
+
+        for target in (executable, rules, skills, cli_skills, gemini / "GEMINI.md", gemini / "config/mcp_config.json"):
+            self.assertEqual(mount(target), ["--ro-bind", str(target), str(target)])
+        tmpfs = args.index("--tmpfs", args.index(str(home)))
+        # Over the private home, which hides the rest of the host's.
+        self.assertEqual(args[tmpfs - 2 : tmpfs + 2], ["--perms", "0700", "--tmpfs", str(profile)])
+        self.assertEqual(mount(profile / "config"), ["--ro-bind", str(profile / "config"), str(profile / "config")])
+        self.assertEqual(mount(profile / "AGENTS.md"), ["--symlink", str(home / ".gemini/AGENTS.md"), str(profile / "AGENTS.md")])
+        self.assertEqual(mount(acp / "settings.json"), ["--ro-bind", str(acp / "settings.json"), str(acp / "settings.json")])
+        for name in runtime.ANTIGRAVITY_SHARED:
+            self.assertEqual(mount(acp / name), ["--bind", str(acp / name), str(acp / name)])
+        self.assertTrue((acp / "log/t3").is_dir())
+        # agy's own runtime state, such as the helper it runs from bin, stays on the tmpfs.
+        self.assertNotIn(str(acp / "bin"), args)
+        token = args.index(str(acp / "antigravity-oauth-token"))
+        self.assertEqual(args[token - 4 : token - 1], ["--perms", "0600", "--file"])
+        fd = int(args[token - 1])
+        self.assertEqual(os.read(fd, 100), b"token")
+        self.assertIn((fd, True), [call.args for call in inherit.call_args_list])
+
+    def test_antigravity_uses_only_the_account_selected_by_the_session_marker(self):
+        profile = self.antigravity_profile()
+        acp = profile / "antigravity-acp"
+        legacy = acp / "antigravity-oauth-token"
+        unified = acp / "antigravity-oauth-token-unified"
+        marker = acp / "antigravity-oauth-token-unified-session"
+        unified.write_text("active")
+        marker.touch()
+
+        def sign_in_files():
+            args, fds = [], []
+            runtime.bind_antigravity(args, profile, fds)
+            for fd in fds:
+                self.addCleanup(os.close, fd)
+            return {Path(args[i + 2]) for i, arg in enumerate(args) if arg == "--file"}
+
+        with patch.dict(os.environ, {"AGY_UNIFIED_LOGIN": "off"}):
+            self.assertEqual(sign_in_files(), {legacy})
+        with patch.dict(os.environ, {"AGY_UNIFIED_LOGIN": ""}):
+            self.assertEqual(sign_in_files(), {unified, marker})
+            unified.unlink()
+            self.assertEqual(sign_in_files(), set())
+
+    def test_the_launcher_refuses_a_profile_t3_does_not_make(self):
+        profile = self.antigravity_profile()
+        self.assertEqual(runtime.antigravity_profile(str(profile)), profile)
+        link = self.base / "home/.t3/userdata/providers/antigravity" / ("b" * 64)
+        link.symlink_to(self.base / "home")
+        for path in [str(self.base / "home"), str(link), str(profile) + "/", "providers/antigravity/" + "a" * 64]:
+            with self.assertRaises(ValueError):
+                runtime.antigravity_profile(path)
+
+    def test_exec_refuses_a_directory_without_a_registration(self):
+        with (
+            patch.object(sys, "argv", ["agent-exec", "exec", "--cwd", str(self.base), "--", "true"]),
+            patch.object(runtime.os, "execvpe") as execute,
+        ):
+            with self.assertRaises(ValueError):
+                runtime.main()
+        execute.assert_not_called()
+
+    def test_a_workspace_passes_antigravitys_variables_only_to_antigravity(self):
+        record = self.register(self.base / "project")
+        record["home"] = str(self.base / "home")
+        record["workspace"] = {
+            "profile": "familiar",
+            "baseProfile": str(self.base / "baseline"),
+            "sourceRoot": str(self.base / "source"),
+            "visibleRoot": str(self.base / "home/project"),
+        }
+        launched = []
+
+        def run_scope(args, unit, fds):
+            environment_fd = int(args[args.index("--args") + 1])
+            launched.append(os.read(environment_fd, 1 << 20).decode().split("\0"))
+            return 0
+
+        agy = {
+            "GEMINI_HOME": str(self.base / "home/.t3/userdata/providers/antigravity" / ("a" * 64)),
+            "SSH_CONNECTION": "127.0.0.1 0 127.0.0.1 0",
+            "AGY_ACP_FORCE_FILE_STORAGE": "1",
+        }
+        with (
+            patch.dict(runtime.os.environ, {"AGENT_EXEC_DEVENV": "/bin/true"}),
+            patch.object(runtime.workspaces, "ensure_network", return_value=[]),
+            patch.object(runtime.workspaces, "ensure_process_namespace",
+                         return_value={"pid": os.getpid(), "runtime": "/tmp/runtime"}),
+            patch.object(runtime.workspaces, "provider_config"),
+            patch.object(runtime.workspaces, "run_scope", side_effect=run_scope),
+            patch.object(runtime.home_layer, "ensure", return_value=self.base / "home-view"),
+        ):
+            with patch.dict(runtime.os.environ, agy):
+                runtime.launch(record, record["root"], ["agy"], antigravity=self.antigravity_profile())
+            with patch.dict(runtime.os.environ, agy):
+                runtime.launch(record, record["root"], ["bash"])
+        for key, value in agy.items():
+            index = launched[0].index(key)
+            self.assertEqual(launched[0][index - 1 : index + 2], ["--setenv", key, value])
+        for key in agy:
+            self.assertNotIn(key, launched[1])
+
     def test_a_retained_workspace_runs_the_launchers_nix_over_its_pinned_baseline(self):
         record = self.register(self.base / "project")
         record["home"] = str(self.base / "home")
