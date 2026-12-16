@@ -30,7 +30,8 @@ import {
   enrichedThreadLinkPresentation,
 } from "../lib/enrichedLinkPresentation";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
-import { m, type MessageResolver } from "../i18n/messages";
+import { mSource } from "gt-react-native";
+import type { MessageResolver } from "../i18n/messages";
 
 function chipCustomization(
   chip: ReturnType<typeof enrichedContextLinkPresentation>,
@@ -58,7 +59,7 @@ export function enrichedThreadLinkCustomization(href: string) {
 
 export function enrichedFollowUpLinkCustomization(
   linked: LinkedFollowUp | undefined,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ) {
   return chipCustomization(enrichedFollowUpLinkPresentation(linked, resolve));
 }

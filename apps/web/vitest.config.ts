@@ -33,7 +33,9 @@ const vmIncompatible = vmIncompatibleTestFiles(isolated, [
 // and websocket subscription lifecycles. Under the full monorepo test
 // run, those async tests can exceed Vitest's default 5s budget.
 const timeouts = { hookTimeout: 15_000, testTimeout: 15_000 };
+const unitResolve = { alias: [{ find: /^gt-react$/, replacement: "gt-react/testing" }] };
 const unitSetupFiles = [
+  "./test/i18n.ts",
   "../../packages/shared/src/testing/longTempDir.ts",
   "../../packages/shared/src/testing/providerEnv.ts",
   "../../packages/shared/src/testing/gitEnv.ts",
@@ -143,6 +145,7 @@ const unitTestProjects = [
   // their tests.
   {
     extends: true,
+    resolve: unitResolve,
     test: {
       name: "unit",
       include,
@@ -156,6 +159,7 @@ const unitTestProjects = [
   // per file cost most of the suite's CPU.
   {
     extends: true,
+    resolve: unitResolve,
     test: {
       name: "unit-vm",
       include: isolated,
@@ -167,6 +171,7 @@ const unitTestProjects = [
   } satisfies TestProjectInlineConfiguration,
   {
     extends: true,
+    resolve: unitResolve,
     test: {
       name: "unit-isolated",
       include: vmIncompatible,

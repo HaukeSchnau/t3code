@@ -13,6 +13,7 @@ import {
   type OrchestrationV2DelegatedFrom,
   type OrchestrationV2WorkflowOrigin,
   type OrchestrationV2LinkOrigin,
+  type OrchestrationV2LinkedSender,
   type OrchestrationV2ProviderThreadNativeMetadata,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
@@ -107,6 +108,7 @@ export interface ThreadLaunchInitialMessage {
   readonly messageId?: MessageId;
   readonly scheduledTaskId?: ScheduledTaskId;
   readonly senderThreadId?: ThreadId;
+  readonly linkedSender?: OrchestrationV2LinkedSender;
   readonly text: string;
   readonly attachments: ReadonlyArray<ChatAttachment>;
   readonly context?: import("@t3tools/contracts").OrchestrationMessageContext | undefined;
@@ -748,6 +750,8 @@ const make = Effect.gen(function* () {
         projectId: project.id,
         projectRoot: project.workspaceRoot,
         strategy: requestedInput.workspaceStrategy,
+        // Nobody is there to choose repositories for a scheduled run.
+        uncapped: requestedInput.initialMessage?.scheduledTaskId !== undefined,
       })
       .pipe(Effect.mapError(mapError(requestedInput, "provision-worktree", threadId)));
     const input: PreparationInput = { ...requestedInput, workspaceStrategy: resolved.strategy };
@@ -1865,6 +1869,9 @@ const make = Effect.gen(function* () {
             ...(input.initialMessage.senderThreadId === undefined
               ? {}
               : { senderThreadId: input.initialMessage.senderThreadId }),
+            ...(input.initialMessage.linkedSender === undefined
+              ? {}
+              : { linkedSender: input.initialMessage.linkedSender }),
             attachments: input.initialMessage.attachments,
             ...(input.initialMessage.context ? { context: input.initialMessage.context } : {}),
             ...(input.initialMessage.outputSchema === undefined
@@ -2280,6 +2287,9 @@ const make = Effect.gen(function* () {
               initialMessage: {
                 text: message.text,
                 attachments: message.attachments,
+                ...(message.scheduledTaskId === undefined
+                  ? {}
+                  : { scheduledTaskId: message.scheduledTaskId }),
                 ...(message.context ? { context: message.context } : {}),
                 ...(run.outputSchema === undefined ? {} : { outputSchema: run.outputSchema }),
               },

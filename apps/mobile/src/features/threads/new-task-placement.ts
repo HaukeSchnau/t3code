@@ -1,7 +1,7 @@
 import type { PlacementPreview, PlacementPreviewResult } from "@t3tools/contracts";
-import { msg } from "gt-react-native";
+import { mSource, msg } from "gt-react-native";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 /** Auto on a new task: the server's placement picks its machine on send (patches/fleet-placement.md). */
 export interface NewTaskPlacement {
@@ -63,7 +63,7 @@ export function resolveNewTaskPlacement(input: {
 export function newTaskPlacementLabel(
   placement: NewTaskPlacement,
   sourceLabel: string,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   if (placement.staysHere) {
     return resolve(msg`Auto → ${{ machine: sourceLabel }} (stays here)`);

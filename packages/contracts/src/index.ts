@@ -78,6 +78,7 @@ export * from "./usage.ts";
 export * from "./scheduledTask.ts";
 export * from "./followUps.ts";
 export * from "./needsYou.ts";
+export * from "./homeWidget.ts";
 export * from "./milestones.ts";
 export * from "./workflow.ts";
 export * from "./worktreeMcp.ts";

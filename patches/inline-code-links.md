@@ -27,9 +27,12 @@ autolinking, which forces the user to copy and paste it into a browser.
   already links a raw HTML `<code>`'s address inside it. `wordsHast.test.ts` covers the cases.
 - Mobile renders Markdown with `react-native-enriched-markdown`. Upstream rewrites file-path code
   spans into Markdown links before rendering (`markdownForNativeRendering`), which gives them link
-  pills and the iOS link menu but drops code styling. The fork only widens that rewrite's pattern to
-  `ENRICHED_INLINE_CODE_LINK_REGEX` (upstream's file-path pattern plus `INLINE_CODE_WEB_LINK_PATTERN`,
-  in `apps/mobile/src/lib/enrichedLinkPresentation.ts`). The span becomes the link URL, so
+  pills and the iOS link menu but drops code styling. The fork only widens that rewrite's pattern:
+  `enrichedInlineCodeLinkRegexFor` (in `apps/mobile/src/lib/enrichedLinkPresentation.ts`) adds
+  `INLINE_CODE_WEB_LINK_PATTERN` to upstream's per-host `inlineCodeFileLinkRegexFor`. Upstream read
+  the host's drive-path capability from which pattern object it got, so the fork made that a question
+  to the pattern (`inlineCodeLinksDrivePaths` in `markdownLinks.ts`), which a widened pattern still
+  answers. The span becomes the link URL, so
   `enrichedLinkUrl` gives a bare host its `https://` scheme in `EnrichedMarkdownText.tsx`'s press and
   menu handlers and in `useEnrichedLinkVariants`.
 

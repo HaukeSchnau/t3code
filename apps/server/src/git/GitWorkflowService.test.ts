@@ -10,47 +10,56 @@ import * as FileSystem from "effect/FileSystem";
 
 import * as ServerConfig from "../config.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
-import * as GitManager from "./GitManager.ts";
 import * as GitWorkflowService from "./GitWorkflowService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("GitWorkflowService", (it) => {
-  it.effect("reports a jj repository without Git as not a Git repository", () =>
-    Effect.gen(function* () {
+  it.effect("reports a jj repository without Git as not a Git repository", () => {
+    const jjOnly: VcsDriverRegistry.VcsDriverHandle = {
+      kind: "jj",
+      repository: {
+        kind: "jj",
+        rootPath: "/jj-repo",
+        metadataPath: "/jj-repo/.jj",
+        freshness: {
+          source: "live-local",
+          observedAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
+          expiresAt: Option.none(),
+        },
+      },
+      driver: {} as VcsDriverRegistry.VcsDriverHandle["driver"],
+      gitCompatible: false,
+    };
+    return Effect.gen(function* () {
       const workflow = yield* GitWorkflowService.GitWorkflowService;
       const root = yield* workflow.repositoryRoot("/jj-repo");
 
       assert.equal(root, null);
     }).pipe(
       Effect.provide(
-        GitWorkflowService.layer.pipe(
+        GitWorkflowService.layerGitOnly.pipe(
           Layer.provide(
-            Layer.mock(VcsDriverRegistry.VcsDriverRegistry)({
-              detect: () =>
-                Effect.succeed({
-                  kind: "jj",
-                  repository: {
-                    kind: "jj",
-                    rootPath: "/jj-repo",
-                    metadataPath: "/jj-repo/.jj",
-                    freshness: {
-                      source: "live-local",
-                      observedAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
-                      expiresAt: Option.none(),
-                    },
-                  },
-                  driver: {} as VcsDriverRegistry.VcsDriverHandle["driver"],
-                  gitCompatible: false,
-                }),
-            }),
+            Layer.succeed(
+              VcsDriverRegistry.VcsDriverRegistry,
+              VcsDriverRegistry.VcsDriverRegistry.of({
+                get: () => Effect.succeed(jjOnly.driver),
+                detect: () => Effect.succeed(jjOnly),
+                resolve: () => Effect.succeed(jjOnly),
+              }),
+            ),
           ),
-          Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
-          Layer.provide(Layer.mock(GitManager.GitManager)({})),
+          Layer.provide(GitVcsDriver.layer),
+          Layer.provide(VcsProcess.layer),
+          Layer.provide(
+            ServerConfig.layerTest(process.cwd(), { prefix: "t3-jj-only-" }).pipe(
+              Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+            ),
+          ),
         ),
       ),
-    ),
-  );
+    );
+  });
 
   it.effect("finds a name among the refs of every namespace", () =>
     Effect.gen(function* () {
@@ -75,17 +84,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("GitWorkflowServi
     }).pipe(
       Effect.scoped,
       Effect.provide(
-        GitWorkflowService.layer.pipe(
-          Layer.provide(
-            Layer.mock(VcsDriverRegistry.VcsDriverRegistry)({
-              resolve: () =>
-                Effect.succeed({
-                  kind: "git",
-                  gitCompatible: true,
-                } as VcsDriverRegistry.VcsDriverHandle),
-            }),
-          ),
-          Layer.provide(Layer.mock(GitManager.GitManager)({})),
+        GitWorkflowService.layerGitOnly.pipe(
+          Layer.provide(VcsDriverRegistry.layer),
           Layer.provideMerge(GitVcsDriver.layer),
           Layer.provideMerge(VcsProcess.layer),
           Layer.provideMerge(

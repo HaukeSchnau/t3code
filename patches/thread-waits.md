@@ -66,7 +66,8 @@ that stopped making progress, and wakes after a restart only for work the agent 
   `may_be_live` counts an open watch.
 - `apps/server/src/orchestration-v2/RestartContinuation.ts`: wakes for every cut task. The
   restart table in `runtimeLayer.test.ts` expects a lost unmarked monitor or shell to continue,
-  where upstream (#24610) expects it not to.
+  where upstream (#24610) expects it not to. So does the idle session exit story in
+  `apps/server/stories/RunExecution.story.ts`, where upstream wakes only for awaited work.
 - `packages/contracts/src/orchestrationV2.ts`: `cancelledAt` on restart-cancelled work.
 - `apps/server/src/server.ts`: provides `WaitWatchdog.layer`.
 - Client presentation in `packages/client-runtime/src/state/models.ts` (`waitCheckInAt`) and

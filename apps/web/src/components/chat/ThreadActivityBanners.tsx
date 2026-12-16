@@ -25,7 +25,7 @@ import { childThreadInputsTitle } from "@t3tools/client-runtime/state/threads";
 import { commandDisplayText } from "@t3tools/client-runtime/work-log/command-label";
 import { isAgentWatchTask } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
-import { msg, T, Var } from "gt-react";
+import { mSource, msg, T, Var } from "gt-react";
 import {
   CircleDashedIcon,
   CircleStopIcon,
@@ -38,7 +38,7 @@ import {
   TriangleAlertIcon,
 } from "lucide-react";
 import { Fragment } from "react";
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { tickLiveDuration, tickTextContent } from "~/lib/tickTextContent";
 import { isMacPlatform } from "~/lib/utils";
 import { BackgroundWorkDetails } from "./BackgroundWorkDetails";
@@ -73,7 +73,7 @@ export function childInputNowItem(
       intent?: SideThreadOpenIntent,
     ) => void;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): (ThreadNowItem & { readonly waitingLabel: string }) | null {
   const { childThreadInputs, onOpenThread } = input;
   const first = childThreadInputs[0];
@@ -146,7 +146,7 @@ export function askNowItem(
     /** An option of the ask went out; the others wait until the ask ends or the send failed. */
     readonly answering?: boolean;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ThreadNowItem {
   const { ask, page, onOpenPage, onJumpToPage, onDismiss, onAnswer } = input;
   const renderId = ask.source.type === "page" ? ask.source.renderId : null;
@@ -217,7 +217,7 @@ export function goalNowItem(
     readonly isWorking: boolean;
     readonly onSendCommand: (text: string, failureMessage: string) => Promise<void>;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ThreadNowItem {
   const { isWorking, onSendCommand } = input;
   const presentation = presentProviderGoal(input.goal, isWorking, resolve);
@@ -273,6 +273,7 @@ export function goalNowItem(
 
 /** A Stop the provider has not finished; Force stop once it stops answering. */
 export function runStopNowItem(input: {
+  readonly resolve: MessageResolver;
   readonly threadId: ThreadId;
   readonly stop: RunStopPresentation;
   readonly canForceStop: boolean;
@@ -298,7 +299,7 @@ export function runStopNowItem(input: {
     ) : undefined,
     actions: (
       <>
-        <span ref={tickLiveDuration(requestedAtMs, m)} className="tabular-nums" />
+        <span ref={tickLiveDuration(requestedAtMs, input.resolve)} className="tabular-nums" />
         {unresponsive && input.canForceStop ? (
           <InlineButton disabled={input.forceStopping} onClick={input.onForceStop}>
             {input.forceStopping ? <T>Force stopping...</T> : <T>Force stop</T>}
@@ -315,7 +316,7 @@ export function runStopNowItem(input: {
  */
 export function backgroundWorkNowItems(
   input: BackgroundWorkNowInput,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): { readonly userAction: ThreadNowItem | null; readonly background: ThreadNowItem | null } {
   const forUser = input.tasks.filter((task) => task.needsUserAction === true);
   const background = input.tasks.filter((task) => task.needsUserAction !== true);
@@ -448,7 +449,7 @@ function backgroundWorkNowItem(
     actions: (
       <>
         {startedAtMs === null ? null : (
-          <span ref={tickLiveDuration(startedAtMs, m)} className="tabular-nums" />
+          <span ref={tickLiveDuration(startedAtMs, resolve)} className="tabular-nums" />
         )}
         {checkInAt === null ? null : (
           <span
@@ -488,7 +489,7 @@ export function branchMismatchBannerItem(
     readonly onRestore: () => void;
     readonly onDismiss: () => void;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ComposerBannerStackItem {
   const { mismatch } = input;
   const branchTooltip = (

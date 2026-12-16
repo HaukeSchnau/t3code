@@ -4,16 +4,16 @@
  * repository keep upstream's worktree flow.
  */
 import { workspaceLabel } from "@t3tools/client-runtime/state/workspaces";
-import { msg } from "gt-react-native";
+import { mSource, msg } from "gt-react-native";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 export function managedWorkspaceDisplayLabel(
   input: {
     readonly workspaceMode: "local" | "worktree";
     readonly worktreePath: string | null;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   if (input.workspaceMode === "worktree") return resolve(msg("New workspace"));
   return input.worktreePath === null

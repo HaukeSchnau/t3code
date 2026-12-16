@@ -2,12 +2,11 @@ import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime"
 import { placementWaitOf } from "@t3tools/client-runtime/state/placement-wait";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId } from "@t3tools/contracts";
-import { msg, useGT } from "gt-react-native";
+import { msg, useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
-import { m } from "../../i18n/messages";
 import { serverEnvironment } from "../../state/server";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -28,6 +27,7 @@ export function PlacementWaitCard({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const gt = useGT();
+  const m = useMessages();
   const wait = placementWaitOf(thread);
   if (wait === null) return null;
   const { label, reason, cancelRunId } = wait;

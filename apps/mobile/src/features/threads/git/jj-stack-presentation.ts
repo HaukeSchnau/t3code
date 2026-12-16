@@ -4,9 +4,9 @@ import {
   type JjStackView,
 } from "@t3tools/client-runtime/state/vcs";
 import type { VcsStatusResult } from "@t3tools/contracts";
-import { msg } from "gt-react-native";
+import { mSource, msg } from "gt-react-native";
 
-import { m, type MessageResolver } from "../../../i18n/messages";
+import type { MessageResolver } from "../../../i18n/messages";
 
 /** The thread's jj stack, or null when the workspace is not a jj repository. */
 export function jjStackViewFromStatus(
@@ -24,7 +24,7 @@ export function jjBreadcrumb(view: JjStackView): string {
 }
 
 /** Where Push would land: the push target's bookmark, or that it has none yet. */
-export function jjPushState(view: JjStackView, resolve: MessageResolver = m): string {
+export function jjPushState(view: JjStackView, resolve: MessageResolver = mSource): string {
   const target = view.pushTarget;
   if (target === null) {
     return resolve(msg("Nothing to push"));

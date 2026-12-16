@@ -1,3 +1,4 @@
+import { mSource } from "gt-react-native";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { RecentThreadShortcut } from "../../persistence/imperative";
@@ -19,6 +20,7 @@ describe("buildShortcutActions", () => {
     const actions = buildShortcutActions(
       [{ environmentId: "env 1", threadId: "thread/2", title: "Spaced out" }],
       "android",
+      mSource,
     );
     const hrefs = actions.map((action) => action.params?.href);
     expect(hrefs).toEqual(["/new", "/follow-ups/new", "/threads/env%201/thread%2F2"]);

@@ -23,12 +23,13 @@ import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { chooseSetupSpeechModel, encodeSpeechWav } from "@t3tools/shared/speech";
 import { useNavigate } from "@tanstack/react-router";
 import * as Option from "effect/Option";
-import { msg, useGT } from "gt-react";
+import { translatableMessage } from "@t3tools/client-runtime/errors";
+import { type M, useMessages, msg, useGT } from "gt-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { toastManager } from "../components/ui/toast";
-import { m } from "../i18n/messages";
+
 import {
   useClientSettings,
   useClientSettingsHydrated,
@@ -54,6 +55,7 @@ import {
   useRetainedVoiceInputSession,
   useVoiceInputSessionActivity,
   useVoiceInputSessionSnapshot,
+  type VoiceInputSessionActivity,
   type VoiceInputTarget,
 } from "./voiceInputSession";
 
@@ -117,10 +119,15 @@ type HookInput = {
   readonly offerSetup?: boolean | undefined;
   /** The editor shows a first-use model download beside its mic, so setup skips the dialog. */
   readonly inlineSetup?: boolean | undefined;
-  /** False for editors that show neither the level nor live text, sparing them the many updates a second. */
+  /** False for editors that do not show live text, sparing them its updates and the stream's partial text. */
   readonly readsActivity?: boolean | undefined;
+  readonly allowDraftEdits?: boolean;
+  /** True for editors that draw the microphone level from this hook; each level re-renders them. */
+  readonly readsLevel?: boolean | undefined;
   /** False keeps the transcript off the cleanup provider even when cleanup is on; the model test uses it. */
   readonly cleanup?: boolean | undefined;
+  readonly waitForDraft?: VoiceInputTarget["waitForDraft"];
+  readonly waitForSubmission?: VoiceInputTarget["waitForSubmission"];
   readonly readDraft: () => DraftInput;
   readonly commitDraft: (
     text: string,
@@ -145,11 +152,14 @@ type HookInput = {
 };
 
 /** Why a spoken command can't run on the draft's environment, or null when it can. */
-function commandBlocker(environment: {
-  readonly supported: boolean;
-  readonly reachable: boolean;
-  readonly label: string | undefined;
-}): string | null {
+function commandBlocker(
+  environment: {
+    readonly supported: boolean;
+    readonly reachable: boolean;
+    readonly label: string | undefined;
+  },
+  m: M,
+): string | null {
   const name = environment.label;
   if (!readCleanupGrant())
     return m(msg("Spoken commands use transcript cleanup. Turn it on in Voice settings."));
@@ -218,11 +228,15 @@ export function useVoiceTranscriptionDestination() {
   };
 }
 
-function reportCommandFailure(message: string) {
+function reportCommandFailure(message: string, m: M) {
   toastManager.add({ type: "warning", title: m(msg("Spoken command")), description: message });
 }
 
+const selectPreview = (activity: VoiceInputSessionActivity) => activity.preview;
+const selectLevel = (activity: VoiceInputSessionActivity) => activity.level;
+
 export function useEnvironmentSpeechInput(input: HookInput) {
+  const m = useStableCallback(useMessages());
   const navigate = useNavigate();
   const [rawAudioChoice, setRawAudioChoice] = useRawAudioChoice();
   const destination = useVoiceTranscriptionDestination();
@@ -274,9 +288,15 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   });
   const snapshot = useVoiceInputSessionSnapshot(session);
   const owns = snapshot.target?.ownerKey === input.ownerKey;
-  const activity = useVoiceInputSessionActivity(
+  const preview = useVoiceInputSessionActivity(
     input.readsActivity === false ? null : session,
     input.ownerKey,
+    selectPreview,
+  );
+  const level = useVoiceInputSessionActivity(
+    input.readsLevel ? session : null,
+    input.ownerKey,
+    selectLevel,
   );
   const state = owns ? snapshot.state : IDLE_VOICE_STATE;
   const retryingDictation =
@@ -441,15 +461,18 @@ export function useEnvironmentSpeechInput(input: HookInput) {
             if (!live() || current.disabled || !current.attachAudio) {
               throw new VoiceTranscriptionError({
                 code: "unavailable",
-                message: m(msg("This draft is no longer available.")),
+                ...translatableMessage(msg("This draft is no longer available.")),
               });
             }
             await current.attachAudio(encodeSpeechWav(samples));
           }
         : null,
       label: latestRef.current.input.label ?? null,
-      persistent: !rawAudio && persistent !== null,
+      persistent: persistent !== null,
       open: persistent?.open ?? null,
+      waitForSubmission: latestRef.current.input.waitForSubmission,
+      waitForDraft: (signal) =>
+        live() ? latestRef.current.input.waitForDraft?.(signal) : undefined,
       readDraft: () => {
         if (live()) return latestRef.current.input.readDraft();
         const text = persistent?.readStoredText();
@@ -468,9 +491,11 @@ export function useEnvironmentSpeechInput(input: HookInput) {
         intent: () => intentRef.current,
         prepareCleanup: (intent) =>
           latestRef.current.input.prepareCleanup?.(intent) ?? Promise.resolve(null),
-        commandBlocker: () => commandBlocker(latestRef.current.commandEnvironment),
+        commandBlocker: () => commandBlocker(latestRef.current.commandEnvironment, m),
         onCommandFailure: (message) =>
-          (latestRef.current.input.onCommandFailure ?? reportCommandFailure)(message),
+          latestRef.current.input.onCommandFailure
+            ? latestRef.current.input.onCommandFailure(message)
+            : reportCommandFailure(message, m),
       },
     };
   });
@@ -615,9 +640,11 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       )
         return;
       const intent = options?.intent ?? "dictate";
-      const blocked = intent === "command" ? commandBlocker(commandEnvironment) : null;
+      const blocked = intent === "command" ? commandBlocker(commandEnvironment, m) : null;
       if (blocked) {
-        (latestRef.current.input.onCommandFailure ?? reportCommandFailure)(blocked);
+        if (latestRef.current.input.onCommandFailure)
+          latestRef.current.input.onCommandFailure(blocked);
+        else reportCommandFailure(blocked, m);
         return;
       }
       intentRef.current = intent;
@@ -757,26 +784,31 @@ export function useEnvironmentSpeechInput(input: HookInput) {
 
   const ownerKey = input.ownerKey;
   const recordingActive = voiceInputBlocksSubmission(state);
-  const recordingLevel = Math.round(activity.level * 10) / 10;
-  const previewText =
-    activity.preview && (state.phase === "recording" || state.phase === "transcribing")
-      ? `${activity.preview.committed}${activity.preview.tentative}`
-      : null;
+  const phase = state.phase;
+  const gesture = recordingIntent === "command" ? "command" : "dictate";
+  // Reads the level outside render, so a composer that draws none does not re-render for each one.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mirrors this editor's recording into the store the desktop pill reads, outside React
   useEffect(() => {
-    publishRecording(
-      ownerKey,
-      recordingActive
-        ? {
-            ownerKey,
-            phase: state.phase,
-            gesture: recordingIntent === "command" ? "command" : "dictate",
-            level: recordingLevel,
-            preview: previewText,
-          }
-        : null,
-    );
-  }, [ownerKey, recordingActive, state.phase, recordingIntent, recordingLevel, previewText]);
+    if (!recordingActive || !owns || session === null) {
+      publishRecording(ownerKey, null);
+      return;
+    }
+    const publish = () => {
+      const activity = session.getActivity();
+      publishRecording(ownerKey, {
+        ownerKey,
+        phase,
+        gesture,
+        level: Math.round(activity.level * 10) / 10,
+        preview:
+          activity.preview && (phase === "recording" || phase === "transcribing")
+            ? `${activity.preview.committed}${activity.preview.tentative}`
+            : null,
+      });
+    };
+    publish();
+    return session.subscribeActivity(publish);
+  }, [ownerKey, recordingActive, owns, session, phase, gesture]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- an editor that unmounts mid-recording leaves no stale entry behind
   useEffect(() => () => publishRecording(ownerKey, null), [ownerKey]);
 
@@ -831,15 +863,15 @@ export function useEnvironmentSpeechInput(input: HookInput) {
         }
       : {}),
     state,
-    preview:
-      state.phase === "recording" || state.phase === "transcribing" ? activity.preview : null,
-    level: activity.level,
+    preview: state.phase === "recording" || state.phase === "transcribing" ? preview : null,
+    level,
     recordingStartedAt: owns ? snapshot.recordingStartedAt : null,
     draftHadText: owns && snapshot.draftHadText,
     preparing: state.phase === "preparing",
     busyElsewhere,
     blocksSubmission: voiceInputBlocksSubmission(state),
-    freezesEditor: voiceInputBlocksSubmission(state),
+    freezesEditor:
+      voiceInputBlocksSubmission(state) && (!input.allowDraftEdits || snapshot.sendPending),
     start,
     /** Changes what a running recording becomes, for a modifier added during a held key. */
     retarget: useStableCallback((intent: SpeechPostProcessingIntent) => {

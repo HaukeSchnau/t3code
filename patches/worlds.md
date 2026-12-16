@@ -228,7 +228,7 @@ around them:
   row, a row's world props), `shortcuts/chatRouteCommands.ts` (the lens's New thread),
   `sidebar/SidebarThreadRow.tsx` (first line, stripe, machine); mobile `ThreadGitControls.tsx`,
   `new-task-flow-provider.tsx`, `HomeScreen.tsx`, `HomeRouteScreen.tsx`,
-  `ThreadNavigationSidebar.tsx`, `thread-list-v2-items.tsx`, `AdaptiveWorkspaceLayout.tsx` and
+  `ThreadNavigationSidebar.tsx`, `thread-list-items.tsx`, `AdaptiveWorkspaceLayout.tsx` and
   `new-task-project-selection.ts` (the lens's New), `homeThreadList.ts` and every caller of
   `resolveHomeProjectFilterScope`; client-runtime `state/workspaces.ts`, `state/models.ts`,
   `state/projectGrouping.ts` (one key), `state/vcs.ts` (the keep command), and the keep tool's

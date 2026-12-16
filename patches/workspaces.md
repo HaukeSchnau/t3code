@@ -101,9 +101,9 @@ workspaces get through thread-scoped file restore in the jj driver (see `jujutsu
   `resolveClientWorkspaceStrategy` runs a client's `worktree` request in a folder without Git at
   the project root when the folder has no task folder plan; it asks `launchBackendFor` too, so a
   jj project or thread world keeps the request and gets its managed workspace.
-  `scheduledTasks/ScheduledTaskService.ts` resolves a `worktree` strategy through it on save and
-  when the task fires, instead of upstream's `isNonGitProject` check, so a task in a task folder or
-  jj project keeps its strategy.
+  Upstream's `scheduledTasks/ScheduledTaskService.ts` resolves a `worktree` task in a folder
+  without Git through it on save and when the task fires, so a task in a jj project keeps its
+  strategy without fork code there.
 - shared `orchestrationV2ThreadError.ts`: `preparesWorktree` treats an unfinished `workspace`
   preparation like a worktree's. The orchestrator's queue holds and the side-chat guard on server,
   web and mobile use it, so neither queued messages nor side chats start in the project checkout.

@@ -276,12 +276,13 @@ export class CaptureShortcutConfig {
       await NodeFSP.chmod(temporary, root.stat.mode & 0o777);
       if (desktop === "niri") {
         // Niri resolves includes against the selected path, not a dotfile symlink's target.
-        const validationDirectory = await NodeFSP.realpath(NodePath.dirname(root.path)).catch(() =>
+        const validationPath = NodePath.join(
           NodePath.dirname(root.path),
+          NodePath.basename(temporary),
         );
-        const validationPath = NodePath.join(validationDirectory, NodePath.basename(temporary));
-        if (NodePath.resolve(validationPath) === NodePath.resolve(temporary)) {
-          await this.tools.validateNiri(temporary);
+        // A symlinked parent folder reaches the same file under another name.
+        if ((await NodeFSP.realpath(NodePath.dirname(root.path))) === directory) {
+          await this.tools.validateNiri(validationPath);
         } else {
           await NodeFSP.symlink(temporary, validationPath);
           try {

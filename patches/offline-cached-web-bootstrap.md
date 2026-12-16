@@ -53,7 +53,7 @@ runtime while discovery is unavailable.
 - Auth bootstrap tests cover the transient allowlist, fail-closed statuses, target binding, secret-free storage,
   and invalid/expired/corrupt proof.
 - Revalidation controller tests cover 30-day chunked expiry, promotion, ejection, retry interruption, and wakeups.
-- Platform tests cover persisted descriptor decoding and replacement, while the real environment-registry test
+- Platform tests cover persisted descriptor decoding and replacement, while the client-runtime `ConnectionLifecycle` story
   proves changed-id runtime/cache isolation.
 - Browser evidence covers server stop, cold page reload with cached content, then automatic recovery without a
   fatal root route or stuck freshness banner.

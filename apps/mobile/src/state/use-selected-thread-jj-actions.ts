@@ -3,9 +3,7 @@ import { useCallback, useMemo } from "react";
 import type { JjAction, JjRunActionResult } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
-import { msg, plural, part } from "gt-react-native";
-
-import { m } from "../i18n/messages";
+import { msg, plural, part, useMessages } from "gt-react-native";
 
 import { appAtomRegistry } from "./atom-registry";
 import { useAtomCommand } from "./use-atom-command";
@@ -21,6 +19,7 @@ export function useSelectedThreadJjActions() {
   const refreshStatus = useAtomCommand(vcsEnvironment.refreshStatus, { reportFailure: false });
   const { selectedThread } = useThreadSelection();
   const { selectedThreadCwd } = useSelectedThreadWorktree();
+  const m = useMessages();
 
   const runJjAction = useCallback(
     async (action: JjAction, label: string): Promise<JjRunActionResult | null> => {
@@ -69,7 +68,7 @@ export function useSelectedThreadJjActions() {
       });
       return result.value;
     },
-    [jjRunAction, selectedThread, selectedThreadCwd],
+    [jjRunAction, m, selectedThread, selectedThreadCwd],
   );
 
   const refresh = useCallback(async () => {

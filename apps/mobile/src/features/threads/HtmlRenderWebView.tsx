@@ -32,7 +32,7 @@ import {
 } from "@t3tools/shared/htmlRender";
 import * as Clipboard from "expo-clipboard";
 import * as Predicate from "effect/Predicate";
-import { msg, T, useGT } from "gt-react-native";
+import { getMessages, msg, T, useGT, type Msg } from "gt-react-native";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Platform, Pressable, View, type ColorValue } from "react-native";
 import { useKeyboardState } from "react-native-keyboard-controller";
@@ -43,7 +43,6 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { useContentTopInset } from "../../components/ui/useBarInset";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { AppText as Text } from "../../components/ui/AppText";
-import { m } from "../../i18n/messages";
 import { mobileHtmlRenderTheme } from "../../lib/htmlRenderTheme";
 import { uuidv4 } from "../../lib/uuid";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
@@ -93,10 +92,11 @@ window.__t3HtmlRenderReceive=function(m){live&&frame.contentWindow&&frame.conten
 frame.src=${JSON.stringify(src).replace(/</g, "\\u003c")};})();</script></body></html>`;
 }
 
-const confirm = (title: string, message: string, canRemember: boolean) =>
-  new Promise<"allow" | "remember" | "decline">((resolve) => {
+const confirm = async (title: Msg, message: string, canRemember: boolean) => {
+  const m = await getMessages();
+  return new Promise<"allow" | "remember" | "decline">((resolve) => {
     Dialog.alert(
-      title,
+      m(title),
       message,
       [
         { text: m(msg("Cancel")), style: "cancel", onPress: () => resolve("decline") },
@@ -109,6 +109,7 @@ const confirm = (title: string, message: string, canRemember: boolean) =>
       { cancelable: true, onDismiss: () => resolve("decline") },
     );
   });
+};
 
 const commandFailure = (result: {
   readonly cause: Parameters<typeof squashAtomCommandFailure>[0]["cause"];
@@ -296,7 +297,7 @@ function HtmlRenderPage(
             },
             confirm: ({ page, tool, arguments: args, canRemember }) =>
               confirm(
-                m(msg`Allow ${{ page }} to run ${{ tool }}?`),
+                msg`Allow ${{ page }} to run ${{ tool }}?`,
                 JSON.stringify(args, null, 2),
                 canRemember,
               ),
