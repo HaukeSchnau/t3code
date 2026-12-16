@@ -1,3 +1,4 @@
+import * as NodeSqlite from "node:sqlite";
 import * as NodeURL from "node:url";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -374,6 +375,31 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         expect(earlier?.conversationId).toBe("older");
         expect(earlier?.steps?.at(-1)?.text).toBe("marker 4242 found");
         expect((yield* read(old.profile, sibling.nativeTaskId))[0]?.steps?.length).toBe(3);
+        // The completed child is no longer a live sibling when another permission prompt repeats it.
+        const database = new NodeSqlite.DatabaseSync(
+          path.join(migrated, "antigravity-acp", "conversations", `${ROOT}.db`),
+        );
+        try {
+          database
+            .prepare("INSERT INTO steps (idx, step_type, step_payload) VALUES (4, 127, ?)")
+            .run(
+              invokeStep({
+                callId: "repeat",
+                launches: [LAUNCH],
+                children: [{ id: "repeated", logUri: old.logUri.replace(CHILD, "repeated") }],
+              }),
+            );
+        } finally {
+          database.close();
+        }
+        const repeated = yield* readAntigravitySubagentTranscript({
+          profileDirectory: old.profile,
+          rootSessionId: ROOT,
+          nativeTaskId: "new-permission",
+          launch,
+          siblings: [sibling],
+        });
+        expect(repeated.entries).toEqual([]);
       }),
   );
 
