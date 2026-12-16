@@ -67,6 +67,8 @@ it("starts an ACP agent through the launcher, with its MCP endpoint and slice in
         launcher: "/bin/agent-exec",
         hostCwd: "/host/project",
         cwd: "/home/agent/project",
+        id: "0123456789abcdef0123",
+        listenerAddress: async () => "127.64.1.2",
         scratch: "/state/tmp",
         endpoint: (url) => url.replace("127.0.0.1", "10.0.2.2"),
         slice: "app-t3code-agents-world.slice",

@@ -1129,7 +1129,7 @@ export const readAntigravitySubagentTranscript = Effect.fn("readAntigravitySubag
   }): Effect.fn.Return<SubagentTranscript> {
     if (!NATIVE_ID.test(input.rootSessionId)) return { entries: [] };
     const read = async (): Promise<SubagentTranscript> => {
-      const profileRoot = await antigravityProfileRoot(input.profileDirectory);
+      const profileRoot = await antigravityProfileRoot(input.profileDirectory, input.rootSessionId);
       if (profileRoot === undefined) return { entries: [] };
       const record = await resolveAntigravityInvokeRecord(profileRoot, input);
       if (record === undefined) return { entries: [] };
@@ -1196,7 +1196,7 @@ export const readAntigravityChildWork = Effect.fn("readAntigravityChildWork")(fu
   if (!NATIVE_ID.test(input.rootSessionId)) return [];
   const resolved = yield* Effect.tryPromise({
     try: async () => {
-      const profileRoot = await antigravityProfileRoot(input.profileDirectory);
+      const profileRoot = await antigravityProfileRoot(input.profileDirectory, input.rootSessionId);
       if (profileRoot === undefined) return undefined;
       const record = await resolveAntigravityInvokeRecord(profileRoot, input);
       return record === undefined ? undefined : { profileRoot, record };
@@ -1867,7 +1867,7 @@ export const readAntigravityExecutedModel = Effect.fn("readAntigravityExecutedMo
   function* (input: { readonly profileDirectory: string; readonly sessionId: string }) {
     if (!NATIVE_ID.test(input.sessionId)) return undefined;
     const read = async (): Promise<string | undefined> => {
-      const profileRoot = await antigravityProfileRoot(input.profileDirectory);
+      const profileRoot = await antigravityProfileRoot(input.profileDirectory, input.sessionId);
       if (profileRoot === undefined) return undefined;
       const transcript = await antigravityManagedPath(
         profileRoot,
@@ -1921,7 +1921,7 @@ export const readAntigravityPendingReply = Effect.fn("readAntigravityPendingRepl
   function* (input: { readonly profileDirectory: string; readonly sessionId: string }) {
     if (!NATIVE_ID.test(input.sessionId)) return false;
     const read = async (): Promise<boolean> => {
-      const profileRoot = await antigravityProfileRoot(input.profileDirectory);
+      const profileRoot = await antigravityProfileRoot(input.profileDirectory, input.sessionId);
       if (profileRoot === undefined) return false;
       if (await hasUnreadWakingInboxMessage(profileRoot, input.sessionId)) return true;
       const lastStep = await readLastTranscriptLine(profileRoot, input.sessionId);
@@ -1964,7 +1964,7 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
     const nothing: AntigravityChildrenAtWork = { atWork: [], parked: [], ended: [] };
     if (!NATIVE_ID.test(input.rootSessionId) || input.toolCallIds.length === 0) return nothing;
     const read = async (): Promise<AntigravityChildrenAtWork> => {
-      const profileRoot = await antigravityProfileRoot(input.profileDirectory);
+      const profileRoot = await antigravityProfileRoot(input.profileDirectory, input.rootSessionId);
       if (profileRoot === undefined) return nothing;
       const detachedChildIds =
         input.parkedChildrenOnly === true
@@ -2153,7 +2153,7 @@ export const readAntigravityDetachedChildrenAtWork = Effect.fn(
       readonly prompt: string;
       parked: boolean;
     }> = [];
-    const profileRoot = await antigravityProfileRoot(input.profileDirectory);
+    const profileRoot = await antigravityProfileRoot(input.profileDirectory, input.rootSessionId);
     if (profileRoot === undefined) return children;
     const childIds = await listDetachedChildIds(profileRoot, input.rootSessionId);
     if (childIds === undefined || childIds.length === 0) return children;
@@ -2339,7 +2339,7 @@ export const readAntigravityPromptBackgroundActivity = Effect.fn(
 }): Effect.fn.Return<AcpPromptBackgroundActivity | undefined> {
   if (!NATIVE_ID.test(input.rootSessionId)) return undefined;
   const read = async (): Promise<AcpPromptBackgroundActivity | undefined> => {
-    const profileRoot = await antigravityProfileRoot(input.profileDirectory);
+    const profileRoot = await antigravityProfileRoot(input.profileDirectory, input.rootSessionId);
     if (profileRoot === undefined) return undefined;
     const swarmMembers = await readDiskSwarmMembersByConversationId(
       profileRoot,

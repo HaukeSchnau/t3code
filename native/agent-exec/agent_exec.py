@@ -181,7 +181,36 @@ def antigravity_profile(path):
     return profile
 
 
-def bind_antigravity(args, profile, fds):
+def import_antigravity_session(acp, project, session):
+    """Resume a pre-partition session without exposing the rest of the instance to agy."""
+    if not re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", session):
+        raise ValueError("Invalid Antigravity session id")
+    owner = acp / "session-projects" / session
+    if owner.exists():
+        if owner.read_text() != project.parent.name:
+            raise ValueError("Antigravity session belongs to another project")
+        return
+    database = acp / "conversations" / (session + ".db")
+    if not database.is_file() or database.is_symlink():
+        return
+    # Only the session T3 asked to resume is migrated. Keep the original for rollback.
+    for name in ("brain", "annotations", "conversations"):
+        source = acp / name
+        if not source.is_dir() or source.is_symlink():
+            continue
+        for entry in source.glob(session + "*"):
+            if not (entry.name == session or entry.name.startswith(session + ".")):
+                continue
+            target = project / name / entry.name
+            if entry.is_symlink() or os.path.lexists(target):
+                continue
+            if entry.is_dir():
+                shutil.copytree(entry, target, symlinks=True)
+            elif entry.is_file():
+                shutil.copy2(entry, target, follow_symlinks=False)
+
+
+def bind_antigravity(args, profile, fds, project_id, *, helper=False, resume=None):
     """agy's own state lives on a tmpfs for this launch. The host's configuration is read-only, its
     sign-in a copy, and only the files T3 reads are shared, so nothing the environment writes is
     run or followed by T3 or a host-side agy."""
@@ -195,9 +224,16 @@ def bind_antigravity(args, profile, fds):
             bind(args, entry, entry)
     args += ["--perms", "0700", "--dir", str(acp)]
     bind(args, acp / "settings.json")
-    for name in ANTIGRAVITY_SHARED:
-        (acp / name).mkdir(mode=0o700, parents=True, exist_ok=True)
-        bind(args, acp / name, writable=True)
+    if not helper:
+        project = acp / "projects" / project_id / "antigravity-acp"
+        for name in ANTIGRAVITY_SHARED:
+            source = project / name
+            source.mkdir(mode=0o700, parents=True, exist_ok=True)
+            if source.resolve(strict=True) != source:
+                raise ValueError("Invalid Antigravity project directory")
+            bind(args, source, acp / name, writable=True)
+        if resume:
+            import_antigravity_session(acp, project, resume)
     # agy can keep two accounts. Match its session selection in antigravityUsageLimits.ts.
     legacy = acp / "antigravity-oauth-token"
     unified = acp / "antigravity-oauth-token-unified"
@@ -357,7 +393,7 @@ def hosts_file(host_hosts=Path("/etc/hosts")):
     return "\n".join(kept) + "\n"
 
 
-def launch(record, cwd, command, *, project=None, antigravity=None):
+def launch(record, cwd, command, *, project=None, antigravity=None, agy_helper=False, agy_resume=None):
     runtime = sys.modules[__name__]
     project_files.ensure(runtime, record)
     project_files.isolate_devenv_cwd(runtime, record, cwd)
@@ -666,7 +702,8 @@ def launch(record, cwd, command, *, project=None, antigravity=None):
                 "antigravity-cli/skills",
             ]:
                 bind(args, host_home / ".gemini" / name)
-        bind_antigravity(args, antigravity, passed_fds)
+        bind_antigravity(args, antigravity, passed_fds, identity(record["root"]),
+                         helper=agy_helper, resume=agy_resume)
     if not workspace:
         # Non-credential account preferences and settings can remain private.
         for source, destination in [
@@ -1272,6 +1309,9 @@ def main():
                                   "and a lock wait may last (default: 900)")
         command.add_argument("--antigravity-profile",
                              help="T3's Antigravity profile for this launch of agy, set up in the environment")
+        command.add_argument("--antigravity-project", help="Require the project selected before launch")
+        command.add_argument("--antigravity-helper", action="store_true", help="Discard helper sessions on exit")
+        command.add_argument("--antigravity-resume", help="Native session T3 is resuming")
         command.add_argument("command", nargs=argparse.REMAINDER)
     server = sub.add_parser("bridge")
     server.add_argument("--root", required=True)
@@ -1391,7 +1431,10 @@ def main():
         record = lookup(args.cwd)
         if record and not os.environ.get("AGENT_EXEC_INSIDE"):
             antigravity = args.antigravity_profile and antigravity_profile(args.antigravity_profile)
-            return launch(record, args.cwd, command, antigravity=antigravity)
+            if args.antigravity_project and args.antigravity_project != identity(record["root"]):
+                raise ValueError("Antigravity project changed before launch")
+            return launch(record, args.cwd, command, antigravity=antigravity,
+                          agy_helper=args.antigravity_helper, agy_resume=args.antigravity_resume)
         elif args.operation == "exec" and not record:
             raise ValueError("No separate environment registered here")
         else:

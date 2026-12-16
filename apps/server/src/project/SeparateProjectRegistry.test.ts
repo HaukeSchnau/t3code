@@ -17,6 +17,7 @@ import {
 } from "./ProjectExecution.ts";
 import {
   isSeparateProject,
+  projectHostPath,
   assertSeparateProjectRootUnchanged,
   rootsWithPrivateState,
 } from "./SeparateProjectRegistry.ts";
@@ -26,6 +27,8 @@ const encodeRegistration = Schema.encodeEffect(
     Schema.Struct({
       version: Schema.Number,
       root: Schema.String,
+      home: Schema.optional(Schema.String),
+      network: Schema.optional(Schema.Struct({ address: Schema.String })),
       projectId: Schema.optional(Schema.String),
       workspace: Schema.optional(Schema.Struct({ visibleRoot: Schema.String })),
     }),
@@ -59,7 +62,19 @@ it.effect(
       const id = NodeCrypto.createHash("sha256").update(root).digest("hex").slice(0, 20);
       NodeFS.writeFileSync(
         NodePath.join(state, "projects", `${id}.json`),
-        yield* encodeRegistration({ version: 1, root, projectId: "project-1" }),
+        yield* encodeRegistration({
+          version: 1,
+          root,
+          home: "/home/agent",
+          projectId: "project-1",
+        }),
+      );
+      const attachments = "/home/agent/custom/userdata/attachments";
+      const translate = (file: string) =>
+        Effect.promise(() => projectHostPath(root, file, state, attachments));
+      expect(yield* translate(attachments + "/a.txt")).toBe(attachments + "/a.txt");
+      expect(yield* translate(attachments + "-other/a.txt")).toBe(
+        NodePath.join(state, "environments", id, "home/custom/userdata/attachments-other/a.txt"),
       );
       expect(
         yield* Effect.promise(() => isSeparateProject(NodePath.join(root, "src"), state)),
@@ -128,7 +143,19 @@ it.effect("launches registered providers on the host while they address the agen
       Effect.scoped,
       Effect.provide(NodeServices.layer),
     );
-    expect(NodePath.dirname(helperDirectory)).toBe(scratch);
+    expect(NodePath.dirname(helperDirectory.cwd)).toBe(scratch);
+    expect(helperDirectory.project?.hostCwd).toBe(cwd);
+    const registration = NodePath.join(state, "projects", `${id}.json`);
+    NodeFS.writeFileSync(
+      registration,
+      yield* encodeRegistration({
+        version: 1,
+        root,
+        workspace: { visibleRoot: "/home/agent/project" },
+        network: { address: "127.64.1.2" },
+      }),
+    );
+    expect(yield* Effect.promise(() => project!.listenerAddress())).toBe("127.64.1.2");
     expect(project?.scratch).toBe(scratch);
     expect(yield* resolveSeparateProjectProvider(base, environment)).toBeUndefined();
     expect(yield* resolveSeparateProjectProvider(null, environment)).toBeUndefined();
@@ -143,6 +170,9 @@ it.effect("launches registered providers on the host while they address the agen
     yield* assertSeparateProjectDriver("opencode", base, environment);
     const rejected = yield* Effect.flip(assertSeparateProjectDriver("opencode", cwd, environment));
     expect(rejected.reason.description).toContain("only supports Codex, Claude and Antigravity");
+    NodeFS.unlinkSync(registration);
+    expect(yield* Effect.promise(() => project!.listenerAddress())).toBeUndefined();
+    expect(helperDirectory.project?.launcher).toBe("/bin/agent-exec");
   }),
 );
 

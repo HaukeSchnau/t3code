@@ -135,9 +135,12 @@ export const projectScratchDirectory = Effect.fn("ProjectExecution.scratchDirect
 ) {
   const fs = yield* FileSystem.FileSystem;
   const separate = yield* resolveSeparateProjectProvider(project, environment);
-  if (separate === undefined) return yield* fs.makeTempDirectoryScoped({ prefix });
-  yield* fs.makeDirectory(separate.scratch, { recursive: true });
-  return yield* fs.makeTempDirectoryScoped({ directory: separate.scratch, prefix });
+  if (separate) yield* fs.makeDirectory(separate.scratch, { recursive: true });
+  const cwd = yield* fs.makeTempDirectoryScoped({
+    prefix,
+    ...(separate ? { directory: separate.scratch } : {}),
+  });
+  return { cwd, project: separate ?? null };
 });
 
 export type SeparateProjectProvider = NonNullable<

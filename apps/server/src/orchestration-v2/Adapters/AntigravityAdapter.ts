@@ -64,6 +64,8 @@ import {
   normalizeAntigravityToolCall,
 } from "../../provider/acp/AntigravityProtocol.ts";
 import { isAntigravitySignInRequiredError } from "../../provider/antigravityAuthSupport.ts";
+import { antigravityProjectProfile } from "../../provider/acp/AntigravityProfilePaths.ts";
+import type { SeparateProjectProvider } from "../../project/ProjectExecution.ts";
 import { projectHostPath } from "../../project/SeparateProjectRegistry.ts";
 import {
   AcpProviderCapabilities,
@@ -100,7 +102,11 @@ export type AntigravityAdapterRuntimeInput = Omit<
   readonly processEnvironment?: NodeJS.ProcessEnv;
   readonly profileMcpLogFile?: string;
   /** The project a helper run works for, from its own disposable `cwd`. */
-  readonly project?: string;
+  readonly project?: SeparateProjectProvider | null;
+};
+
+export type AntigravityRuntime = AcpSessionRuntime.AcpSessionRuntime["Service"] & {
+  readonly separateProject?: SeparateProjectProvider;
 };
 
 export interface AntigravityAdapterOptions {
@@ -109,7 +115,7 @@ export interface AntigravityAdapterOptions {
   readonly makeRuntime: (
     input: AntigravityAdapterRuntimeInput,
   ) => Effect.Effect<
-    AcpSessionRuntime.AcpSessionRuntime["Service"],
+    AntigravityRuntime,
     EffectAcpErrors.AcpError | ProviderSetupError,
     Scope.Scope
   >;
@@ -175,7 +181,13 @@ export function makeAntigravityAcpAdapterFlavor(
     cwd === null
       ? Effect.succeed(filePath)
       : Effect.tryPromise({
-          try: () => projectHostPath(cwd, filePath, options.agentExecState),
+          try: () =>
+            projectHostPath(
+              cwd,
+              filePath,
+              options.agentExecState,
+              options.host.paths.attachmentsDir,
+            ),
           catch: (cause) =>
             new EffectAcpErrors.AcpRequestError({
               code: -32602,
@@ -256,9 +268,17 @@ export function makeAntigravityAcpAdapterFlavor(
           ) {
             const stopped = yield* Deferred.make<void>();
             stopProfileMcpWait = stopped;
+            const project = runtime.separateProject;
+            const log = project
+              ? options.path.join(
+                  antigravityProjectProfile(profileDirectory, project.id),
+                  options.path.relative(profileDirectory, profileMcpLogFile),
+                )
+              : profileMcpLogFile;
             const ready = yield* waitForAntigravityProfileMcpServers(
               profileDirectory,
-              profileMcpLogFile,
+              log,
+              project?.listenerAddress,
             ).pipe(
               Effect.provideService(FileSystem.FileSystem, options.fileSystem),
               Effect.provideService(Path.Path, options.path),
