@@ -50,6 +50,11 @@ export function moveBlocker(
   records: GateRecords,
   /** The move asking, which its own `moving` state must not block. */
   ownMoveId?: string,
+  /**
+   * All threads moving atomically together with this Task World. A finished delegated or subagent
+   * thread whose parent is in this set moves alongside its parent instead of blocking the group.
+   */
+  coMovingThreadIds?: ReadonlySet<string>,
 ): string | undefined {
   const move = records.thread.move;
   if (move?.state === "moving" && move.moveId !== ownMoveId) return "it is already moving";
@@ -76,10 +81,18 @@ export function moveBlocker(
   ) {
     return "a task it delegated is still running";
   }
+  if (records.thread.workflowRun !== undefined) {
+    return "it is a delegated task or workflow step, which stays with the thread that started it";
+  }
+  const delegatedParentId = records.thread.delegatedFrom?.threadId;
+  const subagentParentId =
+    records.thread.lineage.relationshipToParent === "subagent"
+      ? records.thread.lineage.parentThreadId
+      : null;
   if (
-    records.thread.lineage.relationshipToParent === "subagent" ||
-    records.thread.delegatedFrom !== undefined ||
-    records.thread.workflowRun !== undefined
+    (delegatedParentId !== undefined && !coMovingThreadIds?.has(delegatedParentId)) ||
+    (records.thread.lineage.relationshipToParent === "subagent" &&
+      (subagentParentId == null || !coMovingThreadIds?.has(subagentParentId)))
   ) {
     return "it is a delegated task or workflow step, which stays with the thread that started it";
   }

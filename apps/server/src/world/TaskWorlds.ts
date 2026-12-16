@@ -1199,3 +1199,192 @@ export function taskWorldInstructions(input: {
     `- Use \`world_status\` to check dirty/unpushed work and active worker worktrees. Teardown refuses to delete unpushed work.`,
   ].join("\n");
 }
+
+/** Validates a Task World slug against the strict single-segment pattern (no traversal). */
+export function isValidTaskWorldSlug(slug: string): boolean {
+  return SLUG_PATTERN.test(slug);
+}
+
+/**
+ * Canonicalizes a host path through existing symlinks (e.g. macOS `/var` -> `/private/var` or
+ * symlinked `worldsDir`), preserving non-existent tail segments when the directory is shelved or
+ * not yet created.
+ */
+export function canonicalTaskWorldPath(inputPath: string): string {
+  const resolved = NodePath.resolve(inputPath);
+  const suffix: Array<string> = [];
+  let cursor = resolved;
+  for (;;) {
+    try {
+      const real = NodeFS.realpathSync(cursor);
+      return suffix.length === 0 ? real : NodePath.join(real, ...suffix.reverse());
+    } catch {
+      const parent = NodePath.dirname(cursor);
+      if (parent === cursor) return resolved;
+      suffix.push(NodePath.basename(cursor));
+      cursor = parent;
+    }
+  }
+}
+
+const isContainedRelative = (rel: string): boolean =>
+  rel !== "" && rel !== ".." && !rel.startsWith(`..${NodePath.sep}`) && !NodePath.isAbsolute(rel);
+
+/**
+ * Translates a thread's `worktreePath` when a Task World moves between hosts with different
+ * home prefixes (e.g. Linux `/home/user/worlds/<slug>` <-> macOS `/Users/user/worlds/<slug>`),
+ * preserving any relative worker or repo subpath and handling symlinked source roots.
+ */
+export function rewriteTaskWorldPath(
+  worktreePath: string | null,
+  sourceRoot: string,
+  targetRoot: string,
+  sourceAltRoots: ReadonlyArray<string> = [],
+): string | null {
+  if (worktreePath === null) return null;
+  const target = NodePath.resolve(targetRoot);
+  const candidatePaths = [NodePath.resolve(worktreePath)];
+  const canonicalWorktree = canonicalTaskWorldPath(worktreePath);
+  if (canonicalWorktree !== candidatePaths[0]) candidatePaths.push(canonicalWorktree);
+  const roots = new Set<string>([
+    NodePath.resolve(sourceRoot),
+    canonicalTaskWorldPath(sourceRoot),
+    ...sourceAltRoots.flatMap((r) => [NodePath.resolve(r), canonicalTaskWorldPath(r)]),
+  ]);
+  for (const candidate of candidatePaths) {
+    for (const root of roots) {
+      if (candidate === root) return target;
+      const rel = NodePath.relative(root, candidate);
+      if (isContainedRelative(rel)) {
+        return NodePath.join(target, rel);
+      }
+    }
+  }
+  return worktreePath;
+}
+
+/**
+ * Resolves a Task World's slug and canonical root directory from a `cwd` even after the Task World
+ * directory has been removed on disk (e.g. while shelved), picking the longest matching configured
+ * worlds root when roots nest.
+ */
+export function shelvedTaskWorldMatch(
+  cwd: string,
+  worldsRoots: ReadonlyArray<string>,
+): { readonly slug: string; readonly worldRoot: string } | undefined {
+  const canonicalCwd = canonicalTaskWorldPath(cwd);
+  let best:
+    | { readonly rootLen: number; readonly slug: string; readonly worldRoot: string }
+    | undefined;
+  for (const root of worldsRoots) {
+    const canonicalRoot = canonicalTaskWorldPath(root);
+    const rel = NodePath.relative(canonicalRoot, canonicalCwd);
+    if (!isContainedRelative(rel)) continue;
+    const first = rel.split(NodePath.sep)[0];
+    if (first === undefined || !SLUG_PATTERN.test(first)) continue;
+    if (best === undefined || canonicalRoot.length > best.rootLen) {
+      best = {
+        rootLen: canonicalRoot.length,
+        slug: first,
+        worldRoot: NodePath.join(canonicalRoot, first),
+      };
+    }
+  }
+  return best === undefined ? undefined : { slug: best.slug, worldRoot: best.worldRoot };
+}
+
+/**
+ * Verifies that `root` is a direct, non-symlink child directory `<worldsRoot>/<slug>` of one of
+ * `worldsRoots` before any destructive removal or automatic lifecycle action. Checks `lstatSync`
+ * on the unresolved `root` path first so a symlink standing at `root` pointing to another
+ * configured world is always rejected.
+ */
+export function isConfinedTaskWorldRoot(root: string, worldsRoots: ReadonlyArray<string>): boolean {
+  const resolved = NodePath.resolve(root);
+  try {
+    const unresolvedStat = NodeFS.lstatSync(resolved);
+    if (unresolvedStat.isSymbolicLink() || !unresolvedStat.isDirectory()) return false;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") return false;
+  }
+  const match = shelvedTaskWorldMatch(resolved, worldsRoots);
+  if (match === undefined) return false;
+  const canonical = canonicalTaskWorldPath(resolved);
+  if (canonical !== match.worldRoot) return false;
+  try {
+    const st = NodeFS.lstatSync(canonical);
+    if (st.isSymbolicLink() || !st.isDirectory()) return false;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") return false;
+  }
+  return true;
+}
+
+const CliPackResponse = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      slug: Schema.String,
+      area: Schema.String,
+      repoCount: Schema.Number,
+      archiveBytes: Schema.Number,
+    }),
+  ),
+);
+
+const CliUnpackResponse = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      path: Schema.String,
+    }),
+  ),
+);
+
+/** Packs a Task World into a Slim Capsule (`capsule.json` + `world.tar.gz`) via `world pack`. */
+export const packTaskWorld = Effect.fn("TaskWorlds.pack")(function* (input: {
+  readonly worldDir: string;
+  readonly outDir: string;
+}) {
+  const environment = yield* HostProcess.Environment;
+  const bin = resolveWorldBinary(environment);
+  const output = yield* runWorkspaceCommandOrFail({
+    operation: "TaskWorlds.pack",
+    command: bin,
+    args: ["pack", "--out", input.outDir, "--json", "--", input.worldDir],
+    timeout: "30 minutes",
+  });
+  return yield* CliPackResponse(output).pipe(
+    Effect.mapError((cause) =>
+      fail("TaskWorlds.pack", "world pack returned unreadable JSON.", cause),
+    ),
+  );
+});
+
+/** Unpacks a Slim Capsule into `toDir` and rebinds alternates to this host's mirrors. */
+export const unpackTaskWorld = Effect.fn("TaskWorlds.unpack")(function* (input: {
+  readonly fromDir: string;
+  readonly toDir: string;
+  readonly cacheDir?: string | undefined;
+}) {
+  const environment = yield* HostProcess.Environment;
+  const bin = resolveWorldBinary(environment);
+  const cacheDir = input.cacheDir ?? environment.WORLDS_CACHE_ROOT;
+  const output = yield* runWorkspaceCommandOrFail({
+    operation: "TaskWorlds.unpack",
+    command: bin,
+    args: [
+      "unpack",
+      "--from",
+      input.fromDir,
+      "--to",
+      input.toDir,
+      ...(cacheDir ? ["--cache", cacheDir] : []),
+      "--json",
+    ],
+    timeout: "30 minutes",
+  });
+  return yield* CliUnpackResponse(output).pipe(
+    Effect.mapError((cause) =>
+      fail("TaskWorlds.unpack", "world unpack returned unreadable JSON.", cause),
+    ),
+  );
+});

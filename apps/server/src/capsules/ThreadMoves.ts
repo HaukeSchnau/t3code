@@ -33,8 +33,10 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
@@ -56,7 +58,10 @@ import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
 import { runWorkspaceCommandOrFail } from "../workspace/WorkspaceCommand.ts";
-import { withWorkspaceLease } from "../workspace/workspaceLease.ts";
+import {
+  withWorkspaceLease,
+  withWorkspaceRemovalReservation,
+} from "../workspace/workspaceLease.ts";
 import {
   CapsuleResidue,
   exportThreadCapsule,
@@ -72,17 +77,32 @@ import {
   worldProjectRoot,
   worldThreadKey,
 } from "../world/threadWorldPaths.ts";
-import { type CapsuleRecord, exportThreadRecord, importThreadRecord } from "./CapsuleRecord.ts";
+import {
+  canonicalTaskWorldPath,
+  configuredWorldsDir,
+  findTaskWorld,
+  isConfinedTaskWorldRoot,
+  isT3ManagedTaskWorld,
+  isValidTaskWorldSlug,
+  packTaskWorld,
+  readTaskWorldManifest,
+  removeTaskWorld,
+  rewriteTaskWorldPath,
+  shelvedTaskWorldMatch,
+  unpackTaskWorld,
+} from "../world/TaskWorlds.ts";
+import { type CapsuleRecord, exportThreadRecord, importThreadRecords } from "./CapsuleRecord.ts";
 import { moveBlocker, threadRunsWork } from "./moveGate.ts";
 import {
   AFTER_MOVE_MS,
   CANDIDATES_PER_CHECK,
   FULL_CHECKS_BEFORE_MOVE,
   REBALANCE_INTERVAL,
+  isTaskWorldGroupIdle,
   rebalanceCandidates,
   sharesWorld,
 } from "./rebalance.ts";
-import { shelvedDirFor } from "./shelvedDir.ts";
+import { shelvedDirFor, taskWorldShelfDirFor } from "./shelvedDir.ts";
 import { worldfsRequest, worldfsSocketPath } from "../world/WorldfsClient.ts";
 import { worldfsCannotMove, worldfsStats, worldUsers } from "../world/worldfsRelease.ts";
 import { SETTLED_STATE_KEPT_MS } from "../world/worldTeardown.ts";
@@ -126,11 +146,34 @@ const Detail = Schema.Struct({
   closedTerminals: Schema.optional(Schema.Number),
   residue: Schema.optional(Schema.Array(Schema.Unknown)),
   continuation: Schema.optional(Schema.String),
+  kind: Schema.optional(Schema.Literals(["worldfs", "task"])),
+  slug: Schema.optional(Schema.String),
+  sourceRoot: Schema.optional(Schema.String),
+  sourceAltRoot: Schema.optional(Schema.String),
+  threadIds: Schema.optional(Schema.Array(Schema.String)),
 });
 type Detail = typeof Detail.Type;
 const DetailJson = Schema.fromJsonString(Detail);
 const decodeDetail = Schema.decodeUnknownSync(DetailJson);
 const encodeDetail = Schema.encodeSync(DetailJson);
+
+const rowThreadIds = (row: MoveRow): ReadonlyArray<ThreadId> => {
+  const detail = decodeDetail(row.detail_json);
+  const ids = [row.thread_id as ThreadId];
+  for (const id of detail.threadIds ?? []) {
+    if (!ids.includes(id as ThreadId)) ids.push(id as ThreadId);
+  }
+  return ids;
+};
+
+const isTaskRow = (row: MoveRow): boolean => decodeDetail(row.detail_json).kind === "task";
+
+const pathInsideRoot = (candidate: string | null, root: string): boolean => {
+  if (candidate === null) return false;
+  const resolved = canonicalTaskWorldPath(candidate);
+  const resolvedRoot = canonicalTaskWorldPath(root);
+  return resolved === resolvedRoot || resolved.startsWith(`${resolvedRoot}${NodePath.sep}`);
+};
 
 const fail = (message: string) => new ThreadMoveError({ message });
 
@@ -184,6 +227,7 @@ export class ThreadMoves extends Context.Service<
     readonly activate: (input: {
       readonly moveId: string;
       readonly record: CapsuleRecord;
+      readonly records?: ReadonlyArray<CapsuleRecord> | undefined;
       readonly closedTerminals?: number | undefined;
       readonly attachments?: ReadonlyArray<CapsuleAttachment> | undefined;
     }) => Effect.Effect<CapsuleStepResult>;
@@ -193,6 +237,8 @@ export class ThreadMoves extends Context.Service<
 
 const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
+  const fs = yield* FileSystem.FileSystem;
+  const pathService = yield* Path.Path;
   const settingsService = yield* ServerSettings.ServerSettingsService;
   const threads = yield* ThreadManagement.ThreadManagementService;
   const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
@@ -209,6 +255,8 @@ const make = Effect.gen(function* () {
 
   // Moves this process is still running, so the reconcile loop leaves them alone.
   const running = new Set<string>();
+  // Task World canonical roots currently being shelved, serialized against `prepareMove`.
+  const shelvingRoots = new Set<string>();
   const capsulesDir = NodePath.join(config.baseDir, "capsules");
   const outgoingDir = (moveId: string) => NodePath.join(capsulesDir, "outgoing", moveId);
   const incomingDir = (moveId: string) => NodePath.join(capsulesDir, "incoming", moveId);
@@ -304,28 +352,130 @@ const make = Effect.gen(function* () {
       ])
       .pipe(Effect.mapError((cause) => fail(`Could not read the thread: ${String(cause)}`)));
 
-  /** The thread's world on this host, or a refusal that says why it can't move. */
+  /** The thread's world on this host (legacy `worldfs` or Path C Task World), or a refusal. */
   const worldOf = Effect.fn("ThreadMoves.worldOf")(function* (worktreePath: string | null) {
     const settings = yield* settingsService.getSettings.pipe(
       Effect.mapError(() => fail("Could not read this host's settings.")),
     );
-    const world =
+    const legacy =
       worktreePath === null
         ? undefined
         : threadWorldOf(config.baseDir, settings.worlds, worktreePath);
-    if (world === undefined) {
-      return yield* fail(
-        "Only threads in a world move as capsules. A repository thread moves by handoff: t3_thread_handoff, or Continue on another machine in its menu.",
-      );
+    if (legacy !== undefined) {
+      return { kind: "worldfs" as const, ...legacy };
     }
-    return world;
+    if (worktreePath !== null && !isInWorlds(config.baseDir, worktreePath)) {
+      const found = findTaskWorld(worktreePath);
+      if (found !== undefined) {
+        const worldSettings = settings.worlds[found.manifest.area];
+        if (worldSettings === undefined) {
+          return yield* fail(`This host doesn't serve the ${found.manifest.area} area.`);
+        }
+        const worldsDir = configuredWorldsDir(worldSettings);
+        const canonicalRoot = canonicalTaskWorldPath(found.root);
+        const configuredRoot = NodePath.join(NodePath.resolve(worldsDir), found.manifest.slug);
+        if (
+          !isConfinedTaskWorldRoot(canonicalRoot, [worldsDir]) ||
+          NodePath.basename(canonicalRoot) !== found.manifest.slug
+        ) {
+          return yield* fail(
+            "Only Task Worlds stored under this host's configured worlds directory can move as capsules.",
+          );
+        }
+        return {
+          kind: "task" as const,
+          id: found.manifest.area,
+          root: canonicalRoot,
+          altRoot:
+            found.root !== canonicalRoot
+              ? found.root
+              : configuredRoot !== canonicalRoot
+                ? configuredRoot
+                : undefined,
+          slug: found.manifest.slug,
+          settings: worldSettings,
+        };
+      }
+    }
+    return yield* fail(
+      "Only threads in a world move as capsules. A repository thread moves by handoff: t3_thread_handoff, or Continue on another machine in its menu.",
+    );
   });
 
-  const blocker = (threadId: ThreadId, ownMoveId?: string) =>
+  /** All live, un-moved threads attached to a Task World root (lead + workers/forks). */
+  const attachedTaskWorldThreads = Effect.fn("ThreadMoves.attachedTaskWorldThreads")(function* (
+    taskWorldRoot: string,
+    primaryThreadId?: ThreadId,
+  ) {
+    const snapshot = yield* threads
+      .getShellSnapshot()
+      .pipe(
+        Effect.mapError((cause) => fail(`Could not list threads in Task World: ${String(cause)}`)),
+      );
+    const attached = [...snapshot.threads, ...snapshot.archivedThreads].filter(
+      (shell) => shell.move?.state !== "moved" && pathInsideRoot(shell.worktreePath, taskWorldRoot),
+    );
+    const ids: Array<ThreadId> = primaryThreadId === undefined ? [] : [primaryThreadId];
+    for (const shell of attached) {
+      if (!ids.includes(shell.id)) ids.push(shell.id);
+    }
+    return { ids, shells: attached };
+  });
+
+  const blocker = (
+    threadId: ThreadId,
+    ownMoveId?: string,
+    coMovingThreadIds?: ReadonlySet<string>,
+  ) =>
     records(threadId).pipe(
-      Effect.map((current) => moveBlocker(current, ownMoveId)),
+      Effect.map((current) => moveBlocker(current, ownMoveId, coMovingThreadIds)),
       Effect.orElseSucceed(() => "the thread could not be read"),
     );
+
+  const groupBlocker = Effect.fn("ThreadMoves.groupBlocker")(function* (
+    threadIds: ReadonlyArray<ThreadId>,
+    ownMoveId?: string,
+  ) {
+    const coMoving = threadIds.length > 1 ? new Set<string>(threadIds) : undefined;
+    for (const tid of threadIds) {
+      const reason = yield* blocker(tid, ownMoveId, coMoving);
+      if (reason !== undefined) {
+        return tid === threadIds[0] ? reason : `collaborating thread ${tid}: ${reason}`;
+      }
+    }
+    return undefined;
+  });
+
+  const configuredTaskWorldsRoots = Effect.gen(function* () {
+    const settings = yield* settingsService.getSettings.pipe(Effect.option);
+    const roots = new Set<string>([configuredWorldsDir(undefined)]);
+    if (Option.isSome(settings)) {
+      for (const worldSettings of Object.values(settings.value.worlds)) {
+        roots.add(configuredWorldsDir(worldSettings));
+      }
+    }
+    return [...roots];
+  });
+
+  /** Removes a Task World directory on teardown/cleanup, failing closed outside configured roots. */
+  const removeTaskWorldRoot = Effect.fn("ThreadMoves.removeTaskWorldRoot")(function* (
+    root: string,
+  ) {
+    const roots = yield* configuredTaskWorldsRoots;
+    if (!isConfinedTaskWorldRoot(root, roots)) {
+      return yield* fail(`Refusing to remove directory outside configured worlds roots: ${root}`);
+    }
+    const canonical = canonicalTaskWorldPath(root);
+    if (!NodeFS.existsSync(canonical)) return;
+    if (readTaskWorldManifest(canonical) !== undefined) {
+      yield* removeTaskWorld(canonical, true).pipe(
+        Effect.provide(processContext),
+        Effect.mapError((error) => fail(error.message)),
+      );
+      return;
+    }
+    yield* removeDir(canonical);
+  });
 
   const post = Effect.fn("ThreadMoves.post")(function* <A, I>(
     to: EnvironmentId,
@@ -445,26 +595,36 @@ const make = Effect.gen(function* () {
   /** Attachments of messages queued after the capsule was packed travel with the activation. */
   const lateAttachments = (row: MoveRow) =>
     Effect.sync(() => {
-      const packed = new Set(
-        attachmentNames(row.thread_id, NodePath.join(outgoingDir(row.move_id), "attachments")),
-      );
-      return attachmentNames(row.thread_id, config.attachmentsDir)
-        .filter((name) => !packed.has(name))
-        .map((name) => ({
-          name,
-          data: NodeFS.readFileSync(NodePath.join(config.attachmentsDir, name)).toString("base64"),
-        }));
+      const outAttachmentsDir = NodePath.join(outgoingDir(row.move_id), "attachments");
+      const files: Array<CapsuleAttachment> = [];
+      for (const tid of rowThreadIds(row)) {
+        const packed = new Set(attachmentNames(tid, outAttachmentsDir));
+        for (const name of attachmentNames(tid, config.attachmentsDir)) {
+          if (packed.has(name)) continue;
+          files.push({
+            name,
+            data: NodeFS.readFileSync(NodePath.join(config.attachmentsDir, name)).toString(
+              "base64",
+            ),
+          });
+        }
+      }
+      return files;
     });
 
-  const writeAttachments = (threadId: string, files: ReadonlyArray<CapsuleAttachment>) =>
+  const writeAttachments = (
+    threadIds: ReadonlyArray<string>,
+    files: ReadonlyArray<CapsuleAttachment>,
+  ) =>
     Effect.sync(() => {
-      const segment = toSafeThreadAttachmentSegment(threadId);
-      // The peer names them: only plain file names of this thread's attachments land here.
+      const segments = threadIds
+        .map((id) => toSafeThreadAttachmentSegment(id))
+        .filter((segment): segment is string => segment !== null);
+      // The peer names them: only plain file names of these threads' attachments land here.
       const safe = files.filter(
         (file) =>
-          segment !== null &&
           NodePath.basename(file.name) === file.name &&
-          file.name.startsWith(`${segment}-`),
+          segments.some((segment) => file.name.startsWith(`${segment}-`)),
       );
       if (safe.length > 0) NodeFS.mkdirSync(config.attachmentsDir, { recursive: true });
       for (const file of safe) {
@@ -515,43 +675,53 @@ const make = Effect.gen(function* () {
     detail: Partial<ThreadMove> = {},
   ) {
     yield* setRowState(row.move_id, "source", stepName);
-    yield* setMove(row.thread_id as ThreadId, {
+    const reason = decodeDetail(row.detail_json).reason;
+    const at = yield* now;
+    const movePayload: ThreadMove = {
       state: "moving",
       moveId: row.move_id,
       environmentId: row.peer_environment_id as EnvironmentId,
       label: row.peer_label,
       step: stepName,
-      ...(decodeDetail(row.detail_json).reason === undefined
-        ? {}
-        : { reason: decodeDetail(row.detail_json).reason }),
-      at: yield* now,
+      ...(reason === undefined ? {} : { reason }),
+      at,
       ...detail,
-    });
+    };
+    for (const tid of rowThreadIds(row)) {
+      yield* setMove(tid, movePayload);
+    }
   });
 
   /**
-   * Undoes a move that never flipped: the thread stays here and runs again. A restart replays it
-   * from `aborting`; once the thread is free here, only the target's copy is left to discard.
+   * Undoes a move that never flipped: the thread(s) stay here and run again. A restart replays it
+   * from `aborting`; once the thread(s) are free here, only the target's copy is left to discard.
    */
   const abortSource = Effect.fn("ThreadMoves.abortSource")(function* (row: MoveRow, error: string) {
     yield* Effect.logWarning("A thread move was undone", { moveId: row.move_id, error });
     yield* setRowState(row.move_id, "source", "aborting", error);
-    // Clearing a hold that never came is a no-op, so a failure here is worth another try.
-    yield* releaseThreadCapsule(row.root).pipe(
-      Effect.provide(processContext),
-      Effect.mapError((cause) => fail(`Could not let the thread run here again: ${cause.message}`)),
-    );
+    if (!isTaskRow(row)) {
+      // Clearing a hold that never came is a no-op, so a failure here is worth another try.
+      yield* releaseThreadCapsule(row.root).pipe(
+        Effect.provide(processContext),
+        Effect.mapError((cause) =>
+          fail(`Could not let the thread run here again: ${cause.message}`),
+        ),
+      );
+    }
     yield* removeDir(outgoingDir(row.move_id));
     yield* Effect.sync(() => NodeFS.rmSync(`${outgoingDir(row.move_id)}.tar`, { force: true }));
-    yield* recordMove(row.thread_id as ThreadId, {
-      state: "failed",
-      moveId: row.move_id,
-      environmentId: row.peer_environment_id as EnvironmentId,
-      label: row.peer_label,
-      error,
-      at: yield* now,
-    });
-    yield* resumeQueue(row.thread_id as ThreadId);
+    const at = yield* now;
+    for (const tid of rowThreadIds(row)) {
+      yield* recordMove(tid, {
+        state: "failed",
+        moveId: row.move_id,
+        environmentId: row.peer_environment_id as EnvironmentId,
+        label: row.peer_label,
+        error,
+        at,
+      });
+      yield* resumeQueue(tid);
+    }
     yield* setRowState(row.move_id, "source", "discarding", error);
     yield* discardOnTarget(row);
   });
@@ -588,6 +758,7 @@ const make = Effect.gen(function* () {
   /** Offer, stop, pack, copy and unpack, then the flip. Everything before the flip undoes. */
   const runSource = Effect.fn("ThreadMoves.runSource")(function* (row: MoveRow) {
     const threadId = row.thread_id as ThreadId;
+    const threadIds = rowThreadIds(row);
     const world = yield* worldOf((yield* records(threadId)).thread.worktreePath);
     const offer = yield* post(
       row.peer_environment_id as EnvironmentId,
@@ -595,6 +766,14 @@ const make = Effect.gen(function* () {
       {
         moveId: row.move_id,
         threadId,
+        ...(world.kind === "task"
+          ? {
+              kind: "task" as const,
+              slug: world.slug,
+              threadIds,
+              ...(world.altRoot === undefined ? {} : { sourceAltRoot: world.altRoot }),
+            }
+          : { kind: "worldfs" as const }),
         world: world.id,
         root: world.root,
         worldPath: world.settings.path,
@@ -623,26 +802,52 @@ const make = Effect.gen(function* () {
         );
     }
     yield* step(row, "stop");
-    const blocked = yield* blocker(threadId, row.move_id);
+    if (world.kind === "task") {
+      // Re-verify no new collaborating thread joined the Task World after prepareMove.
+      const currentAttached = yield* attachedTaskWorldThreads(world.root, threadId);
+      const planned = new Set<string>(threadIds);
+      if (currentAttached.ids.some((id) => !planned.has(id))) {
+        return yield* fail(
+          "A new thread joined this Task World while the move was starting; retry once it settles.",
+        );
+      }
+    }
+    const blocked = yield* groupBlocker(threadIds, row.move_id);
     if (blocked !== undefined) return yield* fail(`The thread can't move now: ${blocked}.`);
-    // A worldfs that can't hold refuses here, before the session and terminals stop.
-    yield* holdThreadCapsule(world.root).pipe(
-      Effect.provide(processContext),
-      Effect.mapError((error) => fail(error.message)),
-    );
-    const closedTerminals = yield* stopThread(threadId);
+    if (world.kind === "worldfs") {
+      // A worldfs that can't hold refuses here, before the session and terminals stop.
+      yield* holdThreadCapsule(world.root).pipe(
+        Effect.provide(processContext),
+        Effect.mapError((error) => fail(error.message)),
+      );
+    }
+    let closedTerminals = 0;
+    for (const tid of threadIds) {
+      closedTerminals += yield* stopThread(tid);
+    }
 
     yield* step(row, "pack");
     const dir = outgoingDir(row.move_id);
     yield* removeDir(dir);
     yield* makeDir(dir);
-    const exported = yield* exportThreadCapsule(world.root, dir).pipe(
-      Effect.provide(processContext),
-      Effect.mapError((error) => fail(error.message)),
-    );
-    const detail = { ...decodeDetail(row.detail_json), residue: exported.residue, closedTerminals };
+    let residue: ReadonlyArray<unknown> = [];
+    if (world.kind === "task") {
+      yield* packTaskWorld({ worldDir: world.root, outDir: dir }).pipe(
+        Effect.provide(processContext),
+        Effect.mapError((error) => fail(error.message)),
+      );
+    } else {
+      const exported = yield* exportThreadCapsule(world.root, dir).pipe(
+        Effect.provide(processContext),
+        Effect.mapError((error) => fail(error.message)),
+      );
+      residue = exported.residue;
+    }
+    const detail = { ...decodeDetail(row.detail_json), residue, closedTerminals };
     yield* setRowDetail(row.move_id, "source", detail);
-    yield* copyAttachments(row.thread_id, config.attachmentsDir, NodePath.join(dir, "attachments"));
+    for (const tid of threadIds) {
+      yield* copyAttachments(tid, config.attachmentsDir, NodePath.join(dir, "attachments"));
+    }
     const tar = `${dir}.tar`;
     yield* run("ThreadMoves.pack", "tar", ["-C", dir, "-cf", tar, "."]);
     const bytes = NodeFS.statSync(tar).size;
@@ -667,44 +872,63 @@ const make = Effect.gen(function* () {
       }
       yield* Effect.sleep(UNPACK_POLL);
     }
+    if (world.kind === "task") {
+      // Re-verify no new collaborating thread attached while packing, copying, or unpacking.
+      const currentAttached = yield* attachedTaskWorldThreads(world.root, threadId);
+      const planned = new Set<string>(threadIds);
+      if (currentAttached.ids.some((id) => !planned.has(id))) {
+        return yield* fail(
+          "A new thread joined this Task World while the move was in progress; retry once it settles.",
+        );
+      }
+    }
     yield* flip(row);
   });
 
   /**
-   * The one write that hands the thread over: `moved` closes the thread here. Only then does the
-   * row say `flipped`, which makes a restart activate the target instead of undoing the move.
+   * Commits the durable `flipping` point of no return first so a crash midway through recording
+   * `moved` across collaborating threads always finishes flipping instead of undoing a partial flip.
    */
   const flip = Effect.fn("ThreadMoves.flip")(function* (row: MoveRow) {
-    yield* recordMove(row.thread_id as ThreadId, {
+    yield* setRowState(row.move_id, "source", "flipping");
+    const reason = decodeDetail(row.detail_json).reason;
+    const at = yield* now;
+    const movedPayload: ThreadMove = {
       state: "moved",
       moveId: row.move_id,
       environmentId: row.peer_environment_id as EnvironmentId,
       label: row.peer_label,
-      ...(decodeDetail(row.detail_json).reason === undefined
-        ? {}
-        : { reason: decodeDetail(row.detail_json).reason }),
-      at: yield* now,
-    });
+      ...(reason === undefined ? {} : { reason }),
+      at,
+    };
+    for (const tid of rowThreadIds(row)) {
+      yield* recordMove(tid, movedPayload);
+    }
     yield* setRowState(row.move_id, "source", "flipped");
     yield* activateOnTarget(row);
   });
 
-  /** The rows travel after the flip, when a moved thread takes no message and starts no run. */
+  /** The rows travel after the flip, when moved threads take no message and start no run. */
   const activateOnTarget = Effect.fn("ThreadMoves.activateOnTarget")(function* (row: MoveRow) {
-    const record = yield* exportThreadRecord(row.thread_id).pipe(
-      Effect.provide(sqlContext),
-      Effect.mapError((error) => fail(error.message)),
+    const threadIds = rowThreadIds(row);
+    const exportedRecords = yield* Effect.forEach(threadIds, (tid) =>
+      exportThreadRecord(tid).pipe(
+        Effect.provide(sqlContext),
+        Effect.mapError((error) => fail(error.message)),
+      ),
     );
+    const latestRow = yield* readRow(row.move_id, "source");
+    const closedTerminals = latestRow?.detail_json
+      ? (decodeDetail(latestRow.detail_json).closedTerminals ?? 0)
+      : 0;
     const result = yield* post(
       row.peer_environment_id as EnvironmentId,
       CAPSULE_ACTIVATE_PATH,
       {
         moveId: row.move_id,
-        record,
-        closedTerminals: (yield* readRow(row.move_id, "source"))?.detail_json
-          ? (decodeDetail((yield* readRow(row.move_id, "source"))!.detail_json).closedTerminals ??
-            0)
-          : 0,
+        record: exportedRecords[0]!,
+        ...(exportedRecords.length > 1 ? { records: exportedRecords } : {}),
+        closedTerminals,
         attachments: yield* lateAttachments(row),
       },
       CapsuleStepResultSchema,
@@ -719,20 +943,32 @@ const make = Effect.gen(function* () {
   });
 
   const cleanUpSource = Effect.fn("ThreadMoves.cleanUpSource")(function* (row: MoveRow) {
-    yield* retireMovedThreadWorld(row.root).pipe(
-      Effect.provide(processContext),
-      Effect.catch((error) =>
-        Effect.logWarning("The moved thread's world stays here for now", {
-          root: row.root,
-          reason: error.message,
-        }),
-      ),
-    );
+    if (isTaskRow(row)) {
+      yield* removeTaskWorldRoot(row.root).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("The moved Task World stays here for now", {
+            root: row.root,
+            reason: error.message,
+          }),
+        ),
+      );
+    } else {
+      yield* retireMovedThreadWorld(row.root).pipe(
+        Effect.provide(processContext),
+        Effect.catch((error) =>
+          Effect.logWarning("The moved thread's world stays here for now", {
+            root: row.root,
+            reason: error.message,
+          }),
+        ),
+      );
+    }
     yield* removeDir(outgoingDir(row.move_id));
     yield* Effect.sync(() => NodeFS.rmSync(`${outgoingDir(row.move_id)}.tar`, { force: true }));
     yield* setRowState(row.move_id, "source", "done");
     yield* Effect.logInfo("A thread moved away", {
       threadId: row.thread_id,
+      threadCount: rowThreadIds(row).length,
       to: row.peer_label,
     });
   });
@@ -743,52 +979,81 @@ const make = Effect.gen(function* () {
     state: "offered" | "scheduled",
   ) {
     if (input.environmentId === environmentId) return yield* fail("The thread already runs here.");
-    // Before the move is recorded: a daemon that can't hold or pack would leave it moving.
-    const cannot = yield* worldfsCannotMove(environmentLabel);
-    if (cannot !== undefined) return yield* fail(cannot);
     const current = yield* records(input.threadId);
-    if (state === "offered") {
-      const blocked = moveBlocker(current);
-      if (blocked !== undefined) return yield* fail(`The thread can't move now: ${blocked}.`);
-    }
     const world = yield* worldOf(current.thread.worktreePath);
-    const link = Option.getOrUndefined(
-      yield* links.get(input.environmentId).pipe(Effect.mapError((error) => fail(error.message))),
-    );
-    if (link === undefined) return yield* fail("This host has no link to that environment.");
-    if (link.access !== "full-access") {
-      return yield* fail(`The link to ${link.label} needs full access to move a thread there.`);
+    if (world.kind === "worldfs") {
+      // Before the move is recorded: a daemon that can't hold or pack would leave it moving.
+      const cannot = yield* worldfsCannotMove(environmentLabel);
+      if (cannot !== undefined) return yield* fail(cannot);
     }
-    const row: MoveRow = {
-      move_id: yield* randomUuidV4,
-      role: "source",
-      thread_id: input.threadId,
-      peer_environment_id: input.environmentId,
-      peer_label: link.label,
-      root: world.root,
-      world: world.id,
-      state,
-      detail_json: encodeDetail({
-        reason: input.reason,
-        ...(input.continuation === undefined ? {} : { continuation: input.continuation }),
-      }),
-      error: null,
-    };
-    // The unique index admits one unfinished move per thread, so the later of two callers fails.
-    const claimed = yield* insertRow(row).pipe(
-      Effect.as(true),
-      Effect.catchDefect(() => Effect.succeed(false)),
-    );
-    if (!claimed) {
-      const [pending] = yield* sql<{ readonly move_id: string }>`
-        SELECT move_id FROM capsule_moves
-        WHERE thread_id = ${input.threadId} AND role = 'source'
-          AND state NOT IN ('done', 'aborted', 'discarding')
-      `.pipe(Effect.orDie);
-      if (pending === undefined) return yield* Effect.die("Could not record the move.");
-      return yield* fail("The thread is already moving.");
-    }
-    return row;
+    const claimRow = Effect.gen(function* () {
+      if (world.kind === "task" && shelvingRoots.has(world.root)) {
+        return yield* fail("This Task World is currently being shelved.");
+      }
+      const threadIds =
+        world.kind === "task"
+          ? (yield* attachedTaskWorldThreads(world.root, input.threadId)).ids
+          : [input.threadId];
+      if (state === "offered") {
+        const blocked = yield* groupBlocker(threadIds);
+        if (blocked !== undefined) return yield* fail(`The thread can't move now: ${blocked}.`);
+      }
+      const link = Option.getOrUndefined(
+        yield* links.get(input.environmentId).pipe(Effect.mapError((error) => fail(error.message))),
+      );
+      if (link === undefined) return yield* fail("This host has no link to that environment.");
+      if (link.access !== "full-access") {
+        return yield* fail(`The link to ${link.label} needs full access to move a thread there.`);
+      }
+      const row: MoveRow = {
+        move_id: yield* randomUuidV4,
+        role: "source",
+        thread_id: input.threadId,
+        peer_environment_id: input.environmentId,
+        peer_label: link.label,
+        root: world.root,
+        world: world.id,
+        state,
+        detail_json: encodeDetail({
+          reason: input.reason,
+          kind: world.kind,
+          ...(world.kind === "task"
+            ? {
+                slug: world.slug,
+                sourceRoot: world.root,
+                ...(world.altRoot === undefined ? {} : { sourceAltRoot: world.altRoot }),
+                threadIds,
+              }
+            : {}),
+          ...(input.continuation === undefined ? {} : { continuation: input.continuation }),
+        }),
+        error: null,
+      };
+      // Unique indexes enforce one unfinished move per thread and per canonical world root.
+      const claimed = yield* insertRow(row).pipe(
+        Effect.as(true),
+        Effect.catchDefect(() => Effect.succeed(false)),
+      );
+      if (!claimed) {
+        const [pending] = yield* sql<{ readonly move_id: string }>`
+          SELECT move_id FROM capsule_moves
+          WHERE (thread_id = ${input.threadId} OR root = ${world.root}) AND role = 'source'
+            AND state NOT IN ('done', 'aborted', 'discarding')
+          LIMIT 1
+        `.pipe(Effect.orDie);
+        if (pending === undefined) return yield* Effect.die("Could not record the move.");
+        return yield* fail(
+          world.kind === "task"
+            ? "This Task World is already moving."
+            : "The thread is already moving.",
+        );
+      }
+      return row;
+    });
+    // Serialize Task World source claims with `shelve` on the same canonical root lease.
+    return world.kind === "task"
+      ? yield* withWorkspaceLease(world.root, claimRow)
+      : yield* claimRow;
   });
 
   /**
@@ -801,31 +1066,48 @@ const make = Effect.gen(function* () {
   ) {
     running.add(row.move_id);
     yield* setRowState(row.move_id, "source", "offered");
-    // `moving` is what holds new messages here, so a move that can't record it doesn't start.
-    yield* recordMove(row.thread_id as ThreadId, {
+    const reason = decodeDetail(row.detail_json).reason;
+    const at = yield* now;
+    const movingPayload: ThreadMove = {
       state: "moving",
       moveId: row.move_id,
       environmentId: row.peer_environment_id as EnvironmentId,
       label: row.peer_label,
       step: "stop",
-      ...(decodeDetail(row.detail_json).reason === undefined
-        ? {}
-        : { reason: decodeDetail(row.detail_json).reason }),
-      at: yield* now,
-    }).pipe(
+      ...(reason === undefined ? {} : { reason }),
+      at,
+    };
+    // `moving` is what holds new messages here, so a move that can't record it on every thread
+    // doesn't start and clears any partial locks it just recorded.
+    const lockedThreads: Array<ThreadId> = [];
+    yield* Effect.forEach(rowThreadIds(row), (tid) =>
+      recordMove(tid, movingPayload).pipe(
+        Effect.tap(() => Effect.sync(() => lockedThreads.push(tid))),
+      ),
+    ).pipe(
       Effect.tapError((error) =>
-        setRowState(
-          row.move_id,
-          "source",
-          onRefusal,
-          onRefusal === "aborted" ? error.message : undefined,
-        ).pipe(Effect.andThen(Effect.sync(() => running.delete(row.move_id)))),
+        Effect.forEach(lockedThreads, (tid) =>
+          recordMove(tid, null).pipe(Effect.andThen(resumeQueue(tid)), Effect.ignore),
+        ).pipe(
+          Effect.andThen(
+            setRowState(
+              row.move_id,
+              "source",
+              onRefusal,
+              onRefusal === "aborted" ? error.message : undefined,
+            ),
+          ),
+          Effect.andThen(Effect.sync(() => running.delete(row.move_id))),
+        ),
       ),
     );
     const settleFailure = (error: string) =>
       readRow(row.move_id, "source").pipe(
         Effect.flatMap((latest) =>
-          latest === undefined || latest.state === "flipped" || latest.state === "activated"
+          latest === undefined ||
+          latest.state === "flipping" ||
+          latest.state === "flipped" ||
+          latest.state === "activated"
             ? Effect.logWarning("A moved thread waits for its new host", {
                 moveId: row.move_id,
                 reason: error,
@@ -862,7 +1144,10 @@ const make = Effect.gen(function* () {
     function* (threadId) {
       const current = yield* records(threadId);
       const world = yield* worldOf(current.thread.worktreePath).pipe(Effect.result);
-      const gate = moveBlocker(current);
+      const gate =
+        world._tag === "Success" && world.success.kind === "task"
+          ? yield* groupBlocker((yield* attachedTaskWorldThreads(world.success.root, threadId)).ids)
+          : moveBlocker(current);
       const blocked =
         world._tag === "Failure"
           ? world.failure.message
@@ -898,11 +1183,15 @@ const make = Effect.gen(function* () {
         const note =
           value.capsules !== true
             ? "runs a T3 that can't take moved threads"
-            : world._tag === "Success" && !value.worlds.includes(world.success.id)
-              ? `doesn't serve the ${world.success.id} world`
-              : value.updating === true
-                ? "is updating"
-                : null;
+            : world._tag === "Success" &&
+                world.success.kind === "worldfs" &&
+                value.platform !== "linux"
+              ? "can't run legacy worldfs threads"
+              : world._tag === "Success" && !value.worlds.includes(world.success.id)
+                ? `doesn't serve the ${world.success.id} world`
+                : value.updating === true
+                  ? "is updating"
+                  : null;
         candidates.push({
           environmentId: link.environmentId,
           label: value.label,
@@ -920,44 +1209,111 @@ const make = Effect.gen(function* () {
     if (Option.isNone(settings)) return refuse("this host's settings can't be read");
     const world = settings.value.worlds[input.world as WorldId];
     if (world === undefined) return refuse(`${environmentLabel} doesn't serve that world`);
-    if (world.path !== input.worldPath) {
-      return refuse(
-        `${environmentLabel} shows that world at ${world.path}, not ${input.worldPath}`,
-      );
-    }
-    const here = threadWorldOf(config.baseDir, settings.value.worlds, input.root);
-    if (here === undefined || here.root !== input.root) {
-      return refuse(`${environmentLabel} keeps its thread worlds at another path`);
-    }
-    if (NodeFS.existsSync(input.root) && NodeFS.readdirSync(input.root).length > 0) {
-      return refuse(`${environmentLabel} already has a thread world at that path`);
+    const isTask = input.kind === "task";
+    let targetRoot = input.root;
+    if (isTask) {
+      if (input.slug === undefined || !isValidTaskWorldSlug(input.slug)) {
+        return refuse("invalid Task World slug");
+      }
+      targetRoot = canonicalTaskWorldPath(NodePath.join(configuredWorldsDir(world), input.slug));
+      if (NodeFS.existsSync(targetRoot)) {
+        return refuse(`${environmentLabel} already has a Task World named ${input.slug}`);
+      }
+      const existingShelf = taskWorldShelfDirFor(config.baseDir, input.slug, targetRoot);
+      if (NodeFS.existsSync(NodePath.join(existingShelf, "capsule.json"))) {
+        return refuse(`${environmentLabel} already holds a shelved Task World named ${input.slug}`);
+      }
+      const [conflicting] = yield* sql<{ readonly move_id: string }>`
+        SELECT move_id FROM capsule_moves
+        WHERE root = ${targetRoot} AND role = 'target' AND move_id != ${input.moveId}
+          AND state NOT IN ('active', 'discarded', 'failed')
+        LIMIT 1
+      `.pipe(Effect.orDie);
+      if (conflicting !== undefined) {
+        return refuse(`${environmentLabel} is already receiving a Task World named ${input.slug}`);
+      }
+    } else {
+      if (world.path !== input.worldPath) {
+        return refuse(
+          `${environmentLabel} shows that world at ${world.path}, not ${input.worldPath}`,
+        );
+      }
+      const here = threadWorldOf(config.baseDir, settings.value.worlds, input.root);
+      if (here === undefined || here.root !== input.root) {
+        return refuse(`${environmentLabel} keeps its thread worlds at another path`);
+      }
+      if (NodeFS.existsSync(input.root) && NodeFS.readdirSync(input.root).length > 0) {
+        return refuse(`${environmentLabel} already has a thread world at that path`);
+      }
     }
     const report = yield* local.report();
     if (report.updating === true) return refuse(`${environmentLabel} is updating`);
-    // Before the source stops anything: a daemon that can't import fails only after the copy.
-    const cannot = yield* worldfsCannotMove(environmentLabel);
-    if (cannot !== undefined) return refuse(cannot);
+    if (!isTask) {
+      // Before the source stops anything: a daemon that can't import fails only after the copy.
+      const cannot = yield* worldfsCannotMove(environmentLabel);
+      if (cannot !== undefined) return refuse(cannot);
+    }
     const project = yield* projects
       .getByWorkspaceRoot(worldProjectRoot(config.baseDir, input.world as WorldId))
-      .pipe(Effect.orElseSucceed(() => Option.none()));
+      .pipe(
+        Effect.flatMap((found) =>
+          Option.isSome(found)
+            ? Effect.succeedSome(found.value.id)
+            : projects.listShells().pipe(
+                Effect.map((all) => {
+                  const match = all.find((p) => p.world === input.world);
+                  return match === undefined ? Option.none<ProjectId>() : Option.some(match.id);
+                }),
+              ),
+        ),
+        Effect.orElseSucceed(() => Option.none<ProjectId>()),
+      );
     if (Option.isNone(project))
       return refuse(`${environmentLabel} has no project for that world yet`);
     const existing = yield* readRow(input.moveId, "target");
     if (existing === undefined) {
-      yield* insertRow({
+      const offeredThreads =
+        input.threadIds !== undefined && input.threadIds.length > 0
+          ? [...new Set([input.threadId, ...input.threadIds])]
+          : [input.threadId];
+      const claimed = yield* insertRow({
         move_id: input.moveId,
         role: "target",
         thread_id: input.threadId,
         peer_environment_id: input.source.environmentId,
         peer_label: input.source.label,
-        root: input.root,
+        root: targetRoot,
         world: input.world,
         state: "offered",
         detail_json: encodeDetail({
-          projectId: project.value.id,
+          projectId: project.value,
+          kind: isTask ? "task" : "worldfs",
+          ...(isTask
+            ? {
+                slug: input.slug,
+                sourceRoot: input.root,
+                ...(input.sourceAltRoot === undefined
+                  ? {}
+                  : { sourceAltRoot: input.sourceAltRoot }),
+                threadIds: offeredThreads,
+              }
+            : {}),
           ...(input.reason === undefined ? {} : { reason: input.reason }),
         }),
-      });
+      }).pipe(
+        Effect.as(true),
+        Effect.catchDefect(() => Effect.succeed(false)),
+      );
+      if (!claimed) {
+        const replayed = yield* readRow(input.moveId, "target");
+        if (replayed === undefined) {
+          return refuse(
+            isTask
+              ? `${environmentLabel} is already receiving a Task World named ${input.slug}`
+              : `${environmentLabel} is already receiving a thread world at that path`,
+          );
+        }
+      }
     }
     return { accepted: true };
   });
@@ -1019,14 +1375,24 @@ const make = Effect.gen(function* () {
         yield* removeDir(dir);
         yield* makeDir(dir);
         yield* run("ThreadMoves.unpack", "tar", ["-C", dir, "-xf", file]);
-        yield* importThreadCapsule(
-          row.root,
-          dir,
-          decodeDetail(row.detail_json).projectId ?? "",
-        ).pipe(
-          Effect.provide(processContext),
-          Effect.mapError((error) => fail(error.message)),
-        );
+        if (isTaskRow(row)) {
+          yield* unpackTaskWorld({
+            fromDir: dir,
+            toDir: row.root,
+          }).pipe(
+            Effect.provide(processContext),
+            Effect.mapError((error) => fail(error.message)),
+          );
+        } else {
+          yield* importThreadCapsule(
+            row.root,
+            dir,
+            decodeDetail(row.detail_json).projectId ?? "",
+          ).pipe(
+            Effect.provide(processContext),
+            Effect.mapError((error) => fail(error.message)),
+          );
+        }
         yield* setRowState(input.moveId, "target", "ready");
       }).pipe(
         Effect.catch((error) =>
@@ -1045,19 +1411,35 @@ const make = Effect.gen(function* () {
     function* (input) {
       const row = yield* readRow(input.moveId, "target");
       if (row === undefined) return { state: "failed", error: "No such move here." };
+      const expectedThreadIds = rowThreadIds(row);
       if (row.state === "active") {
         // A restart may have cut off the end of the activation that got here.
-        yield* resumeQueue(row.thread_id as ThreadId);
+        for (const tid of expectedThreadIds) {
+          yield* resumeQueue(tid);
+        }
         yield* removeIncoming(row.move_id);
         return { state: "done" };
       }
       if (row.state !== "ready")
         return { state: "failed", error: `The move is ${row.state} here.` };
-      if (input.record.threadId !== row.thread_id) {
-        return { state: "failed", error: "The record names another thread." };
+      const incomingRecords =
+        input.records !== undefined && input.records.length > 0 ? input.records : [input.record];
+      const expectedSet = new Set<string>(expectedThreadIds);
+      const seenSet = new Set<string>();
+      for (const rec of incomingRecords) {
+        if (!expectedSet.has(rec.threadId) || seenSet.has(rec.threadId)) {
+          return { state: "failed", error: "The activation records do not match this move." };
+        }
+        seenSet.add(rec.threadId);
+      }
+      if (seenSet.size !== expectedSet.size) {
+        return {
+          state: "failed",
+          error: "The activation is missing collaborating thread records.",
+        };
       }
       const detail = decodeDetail(row.detail_json);
-      const residue = yield* readResidue(incomingDir(row.move_id));
+      const residue = isTaskRow(row) ? [] : yield* readResidue(incomingDir(row.move_id));
       const at = yield* DateTime.now;
       const arrived: ThreadMove = {
         state: "arrived",
@@ -1075,35 +1457,92 @@ const make = Effect.gen(function* () {
         }),
         at: DateTime.formatIso(at),
       };
-      const [existing] = yield* sql<{ readonly move_state: string | null }>`
-        SELECT json_extract(payload_json, '$.move.state') AS move_state
-        FROM orchestration_v2_projection_threads WHERE thread_id = ${row.thread_id}
-      `.pipe(Effect.orDie);
-      // Only a redirect a move away left may stand here before the import, so a thread that runs
-      // here came from an activation a restart cut off. A turn may have added to its rows since.
-      if (existing === undefined || existing.move_state === "moved") {
-        const imported = yield* importThreadRecord({
-          record: input.record,
+      const entriesToImport: Array<{
+        readonly record: CapsuleRecord;
+        readonly rewritePayload: (payload: Record<string, unknown>) => Record<string, unknown>;
+      }> = [];
+      let sameMoveReplayCount = 0;
+      const altRoots = detail.sourceAltRoot === undefined ? [] : [detail.sourceAltRoot];
+      for (const rec of incomingRecords) {
+        const [existing] = yield* sql<{
+          readonly move_state: string | null;
+          readonly move_id: string | null;
+        }>`
+          SELECT json_extract(payload_json, '$.move.state') AS move_state,
+                 json_extract(payload_json, '$.move.moveId') AS move_id
+          FROM orchestration_v2_projection_threads WHERE thread_id = ${rec.threadId}
+        `.pipe(Effect.orDie);
+        if (existing === undefined || existing.move_state === "moved") {
+          entriesToImport.push({
+            record: rec,
+            rewritePayload: (payload) => {
+              const translatedWorktreePath =
+                detail.kind === "task" &&
+                detail.sourceRoot !== undefined &&
+                typeof payload["worktreePath"] === "string"
+                  ? rewriteTaskWorldPath(
+                      payload["worktreePath"],
+                      detail.sourceRoot,
+                      row.root,
+                      altRoots,
+                    )
+                  : payload["worktreePath"];
+              return {
+                ...payload,
+                ...(translatedWorktreePath === undefined
+                  ? {}
+                  : { worktreePath: translatedWorktreePath }),
+                move: arrived,
+              };
+            },
+          });
+        } else if (existing.move_state === "arrived" && existing.move_id === row.move_id) {
+          sameMoveReplayCount += 1;
+        } else {
+          return {
+            state: "failed",
+            error: `This host already runs collaborating thread ${rec.threadId}.`,
+          };
+        }
+      }
+      if (
+        entriesToImport.length > 0 &&
+        entriesToImport.length !== incomingRecords.length &&
+        sameMoveReplayCount !== incomingRecords.length
+      ) {
+        return {
+          state: "failed",
+          error:
+            "Activation conflict: only part of the collaborating thread group can be imported.",
+        };
+      }
+      if (entriesToImport.length > 0) {
+        const imported = yield* importThreadRecords({
+          entries: entriesToImport,
           projectId: detail.projectId as ProjectId,
-          rewritePayload: (payload) => ({ ...payload, move: arrived }),
         }).pipe(Effect.provide(sqlContext), Effect.result);
         if (imported._tag === "Failure") {
           return { state: "failed", error: imported.failure.message };
         }
       }
-      yield* copyAttachments(
-        row.thread_id,
-        NodePath.join(incomingDir(row.move_id), "attachments"),
-        config.attachmentsDir,
-      );
-      yield* writeAttachments(row.thread_id, input.attachments ?? []);
+      for (const tid of expectedThreadIds) {
+        yield* copyAttachments(
+          tid,
+          NodePath.join(incomingDir(row.move_id), "attachments"),
+          config.attachmentsDir,
+        );
+      }
+      yield* writeAttachments(expectedThreadIds, input.attachments ?? []);
       yield* setRowState(row.move_id, "target", "active");
-      // The event that tells clients the thread is here; the rows above already hold it.
-      yield* setMove(row.thread_id as ThreadId, arrived);
-      yield* resumeQueue(row.thread_id as ThreadId);
+      // The event that tells clients the threads are here; the rows above already hold them.
+      for (const tid of expectedThreadIds) {
+        yield* setMove(tid, arrived);
+        yield* resumeQueue(tid);
+      }
       yield* removeIncoming(row.move_id);
       yield* Effect.logInfo("A thread moved here", {
         threadId: row.thread_id,
+        threadCount: expectedThreadIds.length,
         from: row.peer_label,
       });
       return { state: "done" };
@@ -1118,15 +1557,26 @@ const make = Effect.gen(function* () {
         return { state: "failed", error: "The thread already runs here." };
       if (row.state === "unpacking") return { state: "pending" };
       if (row.state === "ready") {
-        yield* retireMovedThreadWorld(row.root).pipe(
-          Effect.provide(processContext),
-          Effect.catch((error) =>
-            Effect.logWarning("Could not remove a discarded capsule's world", {
-              root: row.root,
-              reason: error.message,
-            }),
-          ),
-        );
+        if (isTaskRow(row)) {
+          yield* removeTaskWorldRoot(row.root).pipe(
+            Effect.catch((error) =>
+              Effect.logWarning("Could not remove a discarded Task World", {
+                root: row.root,
+                reason: error.message,
+              }),
+            ),
+          );
+        } else {
+          yield* retireMovedThreadWorld(row.root).pipe(
+            Effect.provide(processContext),
+            Effect.catch((error) =>
+              Effect.logWarning("Could not remove a discarded capsule's world", {
+                root: row.root,
+                reason: error.message,
+              }),
+            ),
+          );
+        }
       }
       yield* removeIncoming(moveId);
       yield* setRowState(moveId, "target", "discarded");
@@ -1153,21 +1603,32 @@ const make = Effect.gen(function* () {
         ) {
           // The offer found the root empty, so whatever a cut-off import left there is this move's.
           // Unregistered files stay in the way of the next offer, so they go too.
-          yield* retireMovedThreadWorld(row.root).pipe(
-            Effect.provide(processContext),
-            // Only when agent-exec has nothing registered there: no mounts, nothing it tracks.
-            Effect.catch((error) =>
-              error.detail === UNREGISTERED_ROOT
-                ? run("ThreadMoves.clearRoot", "rm", ["-rf", "--one-file-system", row.root])
-                : Effect.fail(fail(error.message)),
-            ),
-            Effect.catch((error) =>
-              Effect.logWarning("A cut-off unpack left files behind", {
-                root: row.root,
-                reason: error.message,
-              }),
-            ),
-          );
+          if (isTaskRow(row)) {
+            yield* removeTaskWorldRoot(row.root).pipe(
+              Effect.catch((error) =>
+                Effect.logWarning("A cut-off Task World unpack left files behind", {
+                  root: row.root,
+                  reason: error.message,
+                }),
+              ),
+            );
+          } else {
+            yield* retireMovedThreadWorld(row.root).pipe(
+              Effect.provide(processContext),
+              // Only when agent-exec has nothing registered there: no mounts, nothing it tracks.
+              Effect.catch((error) =>
+                error.detail === UNREGISTERED_ROOT
+                  ? run("ThreadMoves.clearRoot", "rm", ["-rf", "--one-file-system", row.root])
+                  : Effect.fail(fail(error.message)),
+              ),
+              Effect.catch((error) =>
+                Effect.logWarning("A cut-off unpack left files behind", {
+                  root: row.root,
+                  reason: error.message,
+                }),
+              ),
+            );
+          }
           yield* removeIncoming(row.move_id);
           yield* setRowState(
             row.move_id,
@@ -1180,7 +1641,7 @@ const make = Effect.gen(function* () {
       }
       if (running.has(row.move_id)) continue;
       if (row.state === "scheduled") {
-        const blocked = yield* blocker(row.thread_id as ThreadId);
+        const blocked = yield* groupBlocker(rowThreadIds(row));
         if (blocked === undefined) {
           yield* startSource(row, "scheduled").pipe(
             Effect.catch((error) =>
@@ -1190,20 +1651,32 @@ const make = Effect.gen(function* () {
               }),
             ),
           );
-        } else if (blocked !== "a turn is running") {
+        } else if (blocked !== "a turn is running" && !blocked.endsWith(": a turn is running")) {
           yield* setRowState(row.move_id, "source", "aborted", blocked);
-          yield* setMove(row.thread_id as ThreadId, {
-            state: "failed",
-            moveId: row.move_id,
-            environmentId: row.peer_environment_id as EnvironmentId,
-            label: row.peer_label,
-            error: `The thread couldn't move: ${blocked}.`,
-            at: yield* now,
-          });
+          const at = yield* now;
+          for (const tid of rowThreadIds(row)) {
+            yield* setMove(tid, {
+              state: "failed",
+              moveId: row.move_id,
+              environmentId: row.peer_environment_id as EnvironmentId,
+              label: row.peer_label,
+              error: `The thread couldn't move: ${blocked}.`,
+              at,
+            });
+          }
         }
         continue;
       }
-      if (row.state === "flipped") {
+      if (row.state === "flipping") {
+        yield* flip(row).pipe(
+          Effect.catch((error) =>
+            Effect.logDebug("A flipping move still waits to finish", {
+              moveId: row.move_id,
+              reason: error.message,
+            }),
+          ),
+        );
+      } else if (row.state === "flipped") {
         yield* activateOnTarget(row).pipe(
           Effect.catch((error) =>
             Effect.logDebug("A moved thread still waits for its new host", {
@@ -1223,12 +1696,32 @@ const make = Effect.gen(function* () {
       }
     }
     // A turn that unpacked a shelved world took its shelf; the thread is no longer shelved.
-    const shelved = yield* sql<{ readonly thread_id: string }>`
-      SELECT thread_id FROM orchestration_v2_projection_threads
+    const shelved = yield* sql<{
+      readonly thread_id: string;
+      readonly worktree_path: string | null;
+    }>`
+      SELECT thread_id, json_extract(payload_json, '$.worktreePath') AS worktree_path
+      FROM orchestration_v2_projection_threads
       WHERE json_extract(payload_json, '$.move.state') = 'shelved'
     `.pipe(Effect.orDie);
-    for (const { thread_id } of shelved) {
-      if (!NodeFS.existsSync(shelvedDir(worldThreadKey(thread_id as ThreadId)))) {
+    const worldsRoots = yield* configuredTaskWorldsRoots;
+    for (const { thread_id, worktree_path } of shelved) {
+      const legacyShelf = shelvedDir(worldThreadKey(thread_id as ThreadId));
+      const taskMatch =
+        worktree_path !== null && !isInWorlds(config.baseDir, worktree_path)
+          ? shelvedTaskWorldMatch(worktree_path, worldsRoots)
+          : undefined;
+      const taskShelf =
+        taskMatch === undefined
+          ? undefined
+          : NodePath.join(
+              taskWorldShelfDirFor(config.baseDir, taskMatch.slug, taskMatch.worldRoot),
+              "capsule.json",
+            );
+      if (
+        !NodeFS.existsSync(legacyShelf) &&
+        (taskShelf === undefined || !NodeFS.existsSync(taskShelf))
+      ) {
         yield* setMove(thread_id as ThreadId, null);
       }
     }
@@ -1261,6 +1754,88 @@ const make = Effect.gen(function* () {
     function* (threadId) {
       const { thread } = yield* records(threadId);
       const world = yield* worldOf(thread.worktreePath);
+      if (world.kind === "task") {
+        const canonicalRoot = canonicalTaskWorldPath(world.root);
+        const dir = taskWorldShelfDirFor(config.baseDir, world.slug, canonicalRoot);
+        const undoPack = removeDir(dir).pipe(Effect.exit, Effect.asVoid);
+        // Overlapping removal reservation blocks turn startup in both root and `.worktrees/<worker>`.
+        yield* withWorkspaceRemovalReservation(
+          fs,
+          pathService,
+          canonicalRoot,
+          withWorkspaceLease(
+            canonicalRoot,
+            Effect.gen(function* () {
+              shelvingRoots.add(canonicalRoot);
+              const [moving] = yield* sql<{ readonly move_id: string }>`
+                SELECT move_id FROM capsule_moves
+                WHERE root = ${canonicalRoot} AND role = 'source'
+                  AND state NOT IN ('done', 'aborted', 'discarding')
+                LIMIT 1
+              `.pipe(Effect.orDie);
+              if (moving !== undefined) {
+                return yield* fail("This Task World is already moving.");
+              }
+              const { ids: threadIds } = yield* attachedTaskWorldThreads(canonicalRoot, threadId);
+              const blocked = yield* groupBlocker(threadIds);
+              if (blocked !== undefined) {
+                return yield* fail(`The Task World can't be shelved now: ${blocked}.`);
+              }
+              const bytes = yield* Effect.uninterruptibleMask((restore) =>
+                Effect.gen(function* () {
+                  const packed = yield* restore(
+                    Effect.gen(function* () {
+                      for (const tid of threadIds) {
+                        yield* stopThread(tid);
+                      }
+                      yield* removeDir(dir);
+                      yield* makeDir(dir);
+                      return yield* packTaskWorld({ worldDir: canonicalRoot, outDir: dir }).pipe(
+                        Effect.provide(processContext),
+                        Effect.mapError((error) => fail(error.message)),
+                      );
+                    }),
+                  ).pipe(Effect.onError(() => undoPack));
+                  const shelvedMoveId = yield* randomUuidV4;
+                  const at = yield* now;
+                  const recordedThreads: Array<ThreadId> = [];
+                  yield* Effect.forEach(threadIds, (tid) =>
+                    recordMove(tid, {
+                      state: "shelved",
+                      moveId: shelvedMoveId,
+                      bytes: packed.archiveBytes,
+                      at,
+                    }).pipe(Effect.tap(() => Effect.sync(() => recordedThreads.push(tid)))),
+                  ).pipe(
+                    Effect.onError(() =>
+                      Effect.forEach(recordedThreads, (tid) =>
+                        recordMove(tid, null).pipe(Effect.ignore),
+                      ).pipe(Effect.andThen(undoPack)),
+                    ),
+                  );
+                  return packed.archiveBytes;
+                }),
+              );
+              // From here the shelf is the Task World's newest copy, whatever a failed remove leaves.
+              yield* removeTaskWorldRoot(canonicalRoot).pipe(
+                Effect.catch((error) =>
+                  Effect.logWarning("A shelved Task World goes at its next turn", {
+                    root: canonicalRoot,
+                    reason: error.message,
+                  }),
+                ),
+              );
+              yield* Effect.logInfo("Shelved a Task World", {
+                slug: world.slug,
+                threadCount: threadIds.length,
+                root: canonicalRoot,
+                bytes,
+              });
+            }).pipe(Effect.ensuring(Effect.sync(() => shelvingRoots.delete(canonicalRoot)))),
+          ),
+        );
+        return;
+      }
       const dir = shelvedDir(worldThreadKey(threadId));
       // Any end before the shelf is recorded, a defect or an interrupt included, releases the hold.
       const undoPack = releaseThreadCapsule(world.root).pipe(
@@ -1332,21 +1907,69 @@ const make = Effect.gen(function* () {
   const shelveSweep = Effect.gen(function* () {
     const snapshot = yield* threads.getShellSnapshot();
     const nowMs = yield* Clock.currentTimeMillis;
-    for (const shell of [...snapshot.threads, ...snapshot.archivedThreads]) {
+    const allShells = [...snapshot.threads, ...snapshot.archivedThreads];
+    const visitedTaskWorlds = new Set<string>();
+    const lastTouchedMs = (shell: (typeof allShells)[number]) =>
+      Math.max(
+        ...[shell.updatedAt, shell.settledAt, shell.archivedAt, shell.latestRunCompletedAt]
+          .filter((value) => value != null)
+          .map((value) => DateTime.toEpochMillis(value)),
+      );
+    for (const shell of allShells) {
       if (
         shell.worktreePath === null ||
         (shell.move !== undefined && shell.move.state !== "arrived")
       ) {
         continue;
       }
+      if (!isInWorlds(config.baseDir, shell.worktreePath)) {
+        const foundTask = findTaskWorld(shell.worktreePath);
+        if (foundTask !== undefined) {
+          const canonicalRoot = canonicalTaskWorldPath(foundTask.root);
+          if (visitedTaskWorlds.has(canonicalRoot)) continue;
+          visitedTaskWorlds.add(canonicalRoot);
+          // Never automatically shelve or delete human CLI-created Task Worlds.
+          if (!isT3ManagedTaskWorld(canonicalRoot)) continue;
+          const group = allShells.filter(
+            (candidate) =>
+              candidate.move?.state !== "moved" &&
+              pathInsideRoot(candidate.worktreePath, canonicalRoot),
+          );
+          let eligible = group.length > 0;
+          for (const member of group) {
+            const memberSettled = member.archivedAt !== null || member.settledAt != null;
+            if (
+              !memberSettled ||
+              (member.move !== undefined && member.move.state !== "arrived") ||
+              nowMs - lastTouchedMs(member) < SETTLED_STATE_KEPT_MS
+            ) {
+              eligible = false;
+              break;
+            }
+            const memberBusy = yield* terminals
+              .hasActiveSubprocess({ threadId: member.id })
+              .pipe(Effect.orElseSucceed(() => true));
+            if (memberBusy) {
+              eligible = false;
+              break;
+            }
+          }
+          if (!eligible) continue;
+          yield* shelve(shell.id).pipe(
+            Effect.catch((error) =>
+              Effect.logDebug("A Task World stays unshelved", {
+                threadId: shell.id,
+                root: foundTask.root,
+                reason: error.message,
+              }),
+            ),
+          );
+          continue;
+        }
+      }
       const settled = shell.archivedAt !== null || shell.settledAt != null;
       if (!settled || !NodeFS.existsSync(shell.worktreePath)) continue;
-      const lastMs = Math.max(
-        ...[shell.updatedAt, shell.settledAt, shell.archivedAt, shell.latestRunCompletedAt]
-          .filter((value) => value != null)
-          .map((value) => DateTime.toEpochMillis(value)),
-      );
-      if (nowMs - lastMs < SETTLED_STATE_KEPT_MS) continue;
+      if (nowMs - lastTouchedMs(shell) < SETTLED_STATE_KEPT_MS) continue;
       // A process the user left running in the thread's terminal keeps the world.
       const terminalBusy = yield* terminals
         .hasActiveSubprocess({ threadId: shell.id })
@@ -1490,10 +2113,13 @@ export const layerRebalance = Layer.effectDiscard(
         return;
       }
       const nowMs = yield* Clock.currentTimeMillis;
-      const snapshot = yield* threads.getShellSnapshot({ unsettledOnly: true });
-      const all = rebalanceCandidates(snapshot.threads, nowMs, (worktreePath) =>
-        isInWorlds(config.baseDir, worktreePath),
-      );
+      const fullSnapshot = yield* threads.getShellSnapshot();
+      const allLiveShells = [...fullSnapshot.threads, ...fullSnapshot.archivedThreads];
+      const all = rebalanceCandidates(fullSnapshot.threads, nowMs, (worktreePath) => {
+        if (isInWorlds(config.baseDir, worktreePath)) return true;
+        const foundTask = findTaskWorld(worktreePath);
+        return foundTask !== undefined && isT3ManagedTaskWorld(foundTask.root);
+      });
       const before = yield* Ref.get(asked);
       const unasked = all.filter((shell) => !before.has(shell.id));
       // Every thread had its turn: start over.
@@ -1512,12 +2138,41 @@ export const layerRebalance = Layer.effectDiscard(
         threads
           .getThreadRecords(threadId, ["runs"])
           .pipe(Effect.map(({ runs }) => runs.some((run) => run.status === "queued")));
-      // The move stops what runs in the world: another thread's turns, such as a side chat's parent's,
-      // or a program the user left running in the thread's terminal.
+      // Legacy worlds skip shared roots (`sharesWorld`); multi-thread Task Worlds move atomically
+      // once every attached thread is idle, quiet, unqueued, and has no active terminal.
+      const groupForCandidate = (shell: (typeof candidates)[number]) => {
+        if (shell.worktreePath === null || isInWorlds(config.baseDir, shell.worktreePath)) {
+          return undefined;
+        }
+        const foundTask = findTaskWorld(shell.worktreePath);
+        if (foundTask === undefined || !isT3ManagedTaskWorld(foundTask.root)) return undefined;
+        const canonicalRoot = canonicalTaskWorldPath(foundTask.root);
+        const group = allLiveShells.filter(
+          (candidate) =>
+            candidate.move?.state !== "moved" &&
+            pathInsideRoot(candidate.worktreePath, canonicalRoot),
+        );
+        return { root: canonicalRoot, group };
+      };
       const inUse = Effect.fn("ThreadMoves.rebalanceInUse")(
         function* (shell: (typeof candidates)[number]) {
           const root = shell.worktreePath;
-          if (root === null || (yield* terminals.hasActiveSubprocess({ threadId: shell.id }))) {
+          if (root === null) return true;
+          const taskGroup = groupForCandidate(shell);
+          if (taskGroup !== undefined) {
+            if (!isTaskWorldGroupIdle(taskGroup.group, nowMs)) return true;
+            for (const member of taskGroup.group) {
+              if (
+                (yield* terminals.hasActiveSubprocess({ threadId: member.id })) ||
+                (yield* queued(member.id)) ||
+                (yield* movedRecently(member.id))
+              ) {
+                return true;
+              }
+            }
+            return false;
+          }
+          if (yield* terminals.hasActiveSubprocess({ threadId: shell.id })) {
             return true;
           }
           const sharing = yield* threads.getShellSnapshot({ worktreePath: root });
@@ -1525,13 +2180,23 @@ export const layerRebalance = Layer.effectDiscard(
         },
         Effect.orElseSucceed(() => true),
       );
+      const probedTaskRoots = new Set<string>();
       let probed = 0;
       for (const shell of candidates) {
         if (probed >= CANDIDATES_PER_CHECK) return;
+        const taskGroup = groupForCandidate(shell);
+        if (taskGroup !== undefined && probedTaskRoots.has(taskGroup.root)) continue;
         if ((yield* queued(shell.id)) || (yield* movedRecently(shell.id))) continue;
         if (yield* inUse(shell)) continue;
+        if (taskGroup !== undefined) probedTaskRoots.add(taskGroup.root);
         probed++;
-        yield* Ref.update(asked, (ids) => new Set(ids).add(shell.id));
+        const groupIds =
+          taskGroup === undefined ? [shell.id] : taskGroup.group.map((member) => member.id);
+        yield* Ref.update(asked, (ids) => {
+          const next = new Set(ids);
+          for (const id of groupIds) next.add(id);
+          return next;
+        });
         // Hosts that take moved threads of its world over a full-access link.
         const targets = yield* moves.targets(shell.id);
         if (targets.blocked !== null || !targets.targets.some((target) => target.admissible)) {
@@ -1558,14 +2223,22 @@ export const layerRebalance = Layer.effectDiscard(
         if (!targets.targets.some((target) => target.environmentId === preview.environmentId)) {
           continue;
         }
-        // The user may have queued and held a message while the hosts were asked.
-        if (yield* queued(shell.id)) continue;
+        // The user may have queued and held a message on any thread in the group while hosts were asked.
+        let anyQueued = false;
+        for (const id of groupIds) {
+          if (yield* queued(id)) {
+            anyQueued = true;
+            break;
+          }
+        }
+        if (anyQueued) continue;
         const moved = yield* moves
           .move({ threadId: shell.id, environmentId: preview.environmentId, reason: full })
           .pipe(Effect.option);
         if (Option.isSome(moved)) {
           yield* Effect.logInfo("Moving an idle thread off a full host", {
             threadId: shell.id,
+            threadCount: groupIds.length,
             to: preview.label,
           });
           yield* Ref.set(asked, new Set());

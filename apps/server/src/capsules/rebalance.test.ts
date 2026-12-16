@@ -2,7 +2,12 @@ import { describe, expect, it } from "@effect/vitest";
 import { ThreadId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
-import { type RebalanceShell, rebalanceCandidates, sharesWorld } from "./rebalance.ts";
+import {
+  type RebalanceShell,
+  isTaskWorldGroupIdle,
+  rebalanceCandidates,
+  sharesWorld,
+} from "./rebalance.ts";
 
 const now = Date.parse("2026-12-07T12:00:00.000Z");
 const ago = (minutes: number) => DateTime.makeUnsafe(now - minutes * 60_000);
@@ -97,5 +102,55 @@ describe("sharesWorld", () => {
     expect(sharesWorld(parent, [parent, sideChat])).toBe(true);
     expect(sharesWorld(parent, [parent, source])).toBe(false);
     expect(sharesWorld(parent, [parent])).toBe(false);
+  });
+});
+
+describe("isTaskWorldGroupIdle", () => {
+  it("waits until every collaborating thread in a Task World is quiet and idle", () => {
+    const lead = shell("lead", {
+      worktreePath: "/home/u/worlds/billing-v2",
+      latestRunCompletedAt: ago(120),
+    });
+    const worker = shell("worker", {
+      worktreePath: "/home/u/worlds/billing-v2/.worktrees/w-1",
+      latestRunCompletedAt: ago(90),
+      lineage: {
+        parentThreadId: ThreadId.make("lead"),
+        relationshipToParent: "subagent",
+        rootThreadId: ThreadId.make("lead"),
+      },
+    });
+    expect(isTaskWorldGroupIdle([lead, worker], now)).toBe(true);
+
+    // A worker that ran recently blocks the whole group until it has been quiet for an hour.
+    expect(isTaskWorldGroupIdle([lead, { ...worker, latestRunCompletedAt: ago(15) }], now)).toBe(
+      false,
+    );
+
+    // An active run on any collaborating thread blocks the whole group.
+    expect(
+      isTaskWorldGroupIdle(
+        [lead, { ...worker, activeRunId: "run-2" as RebalanceShell["activeRunId"] }],
+        now,
+      ),
+    ).toBe(false);
+
+    // A delegated child whose parent is outside this Task World blocks the group.
+    const orphanChild = shell("orphan", {
+      worktreePath: "/home/u/worlds/billing-v2/.worktrees/w-2",
+      lineage: {
+        parentThreadId: ThreadId.make("outside-parent"),
+        relationshipToParent: "subagent",
+        rootThreadId: ThreadId.make("outside-parent"),
+      },
+    });
+    expect(isTaskWorldGroupIdle([lead, orphanChild], now)).toBe(false);
+
+    // A never-run collaborator blocks auto-rebalance because dispatch cannot hold its first message.
+    const neverRan = shell("never-ran", {
+      worktreePath: "/home/u/worlds/billing-v2/.worktrees/w-3",
+      latestRunCompletedAt: null,
+    });
+    expect(isTaskWorldGroupIdle([lead, neverRan], now)).toBe(false);
   });
 });
