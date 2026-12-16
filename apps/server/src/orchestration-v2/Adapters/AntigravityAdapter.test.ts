@@ -364,6 +364,7 @@ interface OpenAgyOptions {
   readonly instanceId?: ProviderInstanceId;
   readonly threadId?: ThreadId;
   readonly cwd?: string;
+  readonly permissionCwd?: string;
   readonly profileDirectory?: string;
   readonly agentVersion?: string;
   readonly runtimeMode?: RuntimeMode;
@@ -432,7 +433,10 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
         });
         controllers.push(fake.controller);
         yield* Effect.addFinalizer(() => fake.controller.close());
-        return fake.attach(runtimeInput);
+        return {
+          ...fake.attach(runtimeInput),
+          ...(options.permissionCwd ? { permissionCwd: options.permissionCwd } : {}),
+        };
       }),
   };
 
@@ -779,6 +783,23 @@ describe("AntigravityAdapter profile MCP wait", () => {
         if (!address || typeof address === "string") throw new Error("Expected an HTTP listener");
 
         const calls: Array<string> = [];
+        const projectId = "0123456789abcdef0123";
+        let resolvedListener = false;
+        const separateProject =
+          outcome === "ready"
+            ? {
+                id: projectId,
+                launcher: "agent-exec",
+                hostCwd: profileDirectory,
+                cwd: profileDirectory,
+                scratch: profileDirectory,
+                endpoint: (url: string) => url,
+                listenerAddress: async () => {
+                  resolvedListener = true;
+                  return address.address;
+                },
+              }
+            : undefined;
         const inner = {
           prompt: () => Effect.sync(() => calls.push("prompt")).pipe(Effect.as(END_TURN)),
           cancel: Effect.sync(() => void calls.push("cancel")),
@@ -793,14 +814,24 @@ describe("AntigravityAdapter profile MCP wait", () => {
           makeRuntime: ({ profileMcpLogFile }) =>
             Effect.gen(function* () {
               assert.isDefined(profileMcpLogFile);
-              yield* fileSystem.makeDirectory(path.dirname(profileMcpLogFile!), {
-                recursive: true,
-              });
+              const log = separateProject
+                ? path.join(
+                    profileDirectory,
+                    "antigravity-acp",
+                    "projects",
+                    projectId,
+                    "antigravity-acp",
+                    "log",
+                    "t3",
+                    path.basename(profileMcpLogFile!),
+                  )
+                : profileMcpLogFile!;
+              yield* fileSystem.makeDirectory(path.dirname(log), { recursive: true });
               yield* fileSystem.writeFileString(
-                profileMcpLogFile!,
+                log,
                 `I1207 12:00:00.000000      50 server.go:1427] Language server listening on random port at ${address.port} for HTTP\n`,
               );
-              return inner;
+              return separateProject ? { ...inner, separateProject } : inner;
             }).pipe(Effect.orDie),
           withProcess: (_stop, task) => task,
           defaultModel: Effect.undefined,
@@ -816,6 +847,7 @@ describe("AntigravityAdapter profile MCP wait", () => {
         });
 
         yield* Effect.promise(() => checked.promise);
+        assert.equal(resolvedListener, separateProject !== undefined);
         assert.deepEqual(calls, []);
         assert.deepEqual(requests, [
           "/exa.language_server_pb.LanguageServerService/GetMcpServerStates",
@@ -947,6 +979,43 @@ describe("AntigravityAdapter client file system", () => {
 });
 
 describe("AntigravityAdapter workspace changes", () => {
+  it.effect("checks edits in the project directory visible to the agent", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const host = yield* fs.makeTempDirectoryScoped();
+      const visible = yield* fs.makeTempDirectoryScoped();
+      const agy = yield* openAgyHarness({
+        cwd: host,
+        permissionCwd: visible,
+        runtimeMode: "auto-accept-edits",
+        runtimePolicy: { sandboxPolicy: { type: "workspaceWrite" } },
+        runtime: { onPrompt: () => Effect.never },
+      });
+      const turn = yield* agy.thread.startTurn("edit the project");
+      yield* turn.awaitStarted();
+      for (const [directory, optionId] of [
+        [visible, "allow"],
+        [host, "deny"],
+      ] as const) {
+        const response = yield* agy.controller().requestPermission({
+          sessionId: SESSION_ID,
+          toolCall: {
+            toolCallId: `edit-${optionId}`,
+            title: "Edit",
+            kind: "edit",
+            locations: [{ path: path.join(directory, "file.ts") }],
+          },
+          options: [
+            { optionId: "allow", name: "Allow", kind: "allow_once" },
+            { optionId: "deny", name: "Deny", kind: "reject_once" },
+          ],
+        });
+        assert.deepEqual(response, { outcome: { outcome: "selected", optionId } });
+      }
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   it.effect("confines file requests to the workspace of the turn in progress", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;

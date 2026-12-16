@@ -362,6 +362,9 @@ describe("CodexAdapter thread launch", () => {
         launcher: "/bin/agent-exec",
         hostCwd: "/srv/projects/app",
         cwd: "/home/agent/app",
+        id: "0123456789abcdef0123",
+        listenerAddress: async () => "127.64.1.2",
+        scratch: "/state/tmp",
         endpoint: (endpoint: string) => endpoint.replace("127.0.0.1", "10.0.2.2"),
       };
       const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
@@ -430,7 +433,7 @@ describe("CodexAdapter thread launch", () => {
       assert.deepEqual(spawned, [
         {
           command: "/bin/agent-exec",
-          args: ["auto", "--cwd", "/srv/projects/app", "--", "codex", ...appServerArgs],
+          args: ["exec", "--cwd", "/srv/projects/app", "--", "codex", ...appServerArgs],
         },
         { command: "codex", args: appServerArgs },
       ]);

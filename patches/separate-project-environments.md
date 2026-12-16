@@ -13,9 +13,10 @@ execution backend.
 - Read registrations at `$AGENT_EXEC_STATE/projects/<sha256(canonical-root)[:20]>.json`, defaulting
   to `~/.local/state/agent-exec`. Records carry `version: 1`, `root`, `projectId`, and optionally
   `home` and `workspace.visibleRoot`. A cwd is registered when one of its canonical ancestors is.
-- Run registered commands as `<launcher> auto --cwd <cwd> -- <executable> <args...>`, with
-  arguments kept separate. Unregistered commands never touch the launcher. A registered cwd without
-  `T3CODE_EXECUTION_LAUNCHER` fails; it never falls back to host execution.
+- Run registered commands as `<launcher> exec --cwd <cwd> -- <executable> <args...>`, with
+  arguments kept separate. `exec` fails if the registration is gone by then. Unregistered
+  commands never touch the launcher. A registered cwd without `T3CODE_EXECUTION_LAUNCHER` fails; it
+  never falls back to host execution.
 - Route every process entry point: provider subprocesses such as probes and text generation through
   `ProviderProcessSpawner`, `ProcessRunner`, and `TerminalManager`.
 - Codex and Claude v2 sessions build the launcher command themselves, before upstream's agent scope
@@ -24,12 +25,42 @@ execution backend.
   not reach the user manager. Codex spawns that command without a cwd, so `ProviderProcessSpawner`
   does not route it again (`CodexAdapter.ts`). Claude points the SDK's executable at the
   launcher and starts it in upstream's process group from the host cwd
-  (`withSeparateProjectLaunch` in `ClaudeAdapter.ts`).
-- Codex and Claude show the agent its visible cwd in thread and turn parameters. Local MCP URLs use
-  the environment's host gateway, because v2 reaches its orchestration and preview tools over MCP.
+  (`withSeparateProjectLaunch` in `ClaudeAdapter.ts`). Antigravity does the same for every agy
+  runtime, text generation included, through `separateProjectAcpSpawn` in `AntigravityDriver.ts`;
+  `AcpSpawnInput.slice` puts a thread world's agy scope in the world's slice.
+- Codex, Claude and Antigravity show the agent its visible cwd in thread, turn and `session/new`
+  parameters. Local MCP URLs use the environment's host gateway, because v2 reaches its
+  orchestration and preview tools over MCP; for Antigravity that covers HTTP entries and the stdio
+  bridge's `T3_ACP_MCP_ENDPOINT`.
   `device_open` binds the same gateway into the thread's agent-device launcher, which moves a
   loopback daemon URL there on every run, since the port T3 forwards to a device host changes on
   reconnect.
+- Antigravity's profile holds its sessions, which T3 reads on the host, and the configuration
+  agy runs on the host with. T3 launches agy with `--antigravity-profile`, which agent-exec accepts
+  only for T3's profile layout. agent-exec mounts a tmpfs at the profile path for that launch: the
+  host's entries read-only and the sign-in copied in. The writable `conversations`, `brain`,
+  `annotations` and `log/t3` belong to one registration under `antigravity-acp/projects/<id>`.
+  The server records each native session's project so transcript and outcome reads use the same
+  files after a restart. A pre-partition resume imports the session, detached children with a
+  matching parent record and a launch or later instruction, and transcripts for roster-only swarm
+  workers. Stop the original runtime before resuming. The launcher checks for changes during
+  staging and installation. Until T3 records ownership, a retry refreshes an outdated copy from
+  the original. If both copies changed, the launcher stops and preserves both for reconciliation.
+  Older releases cannot read later writes or new project sessions. Preserve both `projects/` and
+  `session-projects/` and return to a compatible release to resume current history. A capsule
+  cannot transfer that state, so a thread with an Antigravity session can shelve locally but
+  cannot move hosts until capsules carry its session. In a thread environment only agy gets its variables
+  (`GEMINI_*`, `AGY_*`, `SSH_CONNECTION`, `BROWSER`, `GOOGLE_API_KEY`). Text generation starts agy
+  in the project's environment from a disposable folder in its /tmp (`projectScratchDirectory`).
+  The helper keeps that registration through launch. Its native files go away with its tmpfs.
+  T3 reaches the workspace's profile MCP listener through its assigned loopback address.
+  The launcher copies only the active sign-in, using the same account selection as the usage probe.
+  In a plain project only agy gets the selected executable from the user's home and the
+  `~/.gemini` instructions, rules, skills and MCP configuration that T3 links into its profile.
+  Those mounts are read-only. Edit checks use the project path agy sees for that session.
+  agy's `fs/read_text_file` paths resolve
+  through `projectHostPath`, and T3 reads the file it opened only if it is still the one at the
+  checked path.
 - Codex metadata probes (`withCodexAppServerClient` in `provider/CodexProvider.ts`) set
   `AGENT_EXEC_ENVIRONMENT=baseline`. Listing a project's skills needs its files and the provider
   credentials, not a devenv or flake setup that can take minutes.
@@ -37,7 +68,8 @@ execution backend.
   each thread gets its own app-server. Upstream shares one per provider instance, and the launcher
   decides where a process runs only when it starts, so a shared process would run every thread
   wherever the first one opened it.
-- `ProviderSessionManager` rejects other drivers in registered directories.
+- `ProviderSessionManager` rejects drivers other than Codex, Claude and Antigravity in registered
+  directories.
 - Agent-reported environment paths resolve through `projectHostPath` in `WorkspaceFileSystem` and
   `AssetAccess`. Identical `/tmp` or project paths in different environments must never fall back to
   an arbitrary host file.

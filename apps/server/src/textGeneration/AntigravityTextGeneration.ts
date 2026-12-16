@@ -5,6 +5,7 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import type * as PlatformError from "effect/PlatformError";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -56,11 +57,20 @@ type AntigravityTextRuntime = Pick<
   | "handleUnknownExtRequest"
 >;
 
+interface HelperWorkspace {
+  readonly cwd: string;
+  readonly project: import("../project/ProjectExecution.ts").SeparateProjectProvider | null;
+}
+
 export interface AntigravityTextGenerationOptions {
   readonly profileDirectory: string;
   readonly defaultModel?: Effect.Effect<string | undefined>;
+  /** A disposable working directory for a run for `project`, where its agent sees it too. */
+  readonly makeWorkingDirectory: (
+    project: string,
+  ) => Effect.Effect<HelperWorkspace, PlatformError.PlatformError, Scope.Scope>;
   readonly makeRuntime: (
-    cwd: string,
+    input: HelperWorkspace,
   ) => Effect.Effect<AntigravityTextRuntime, AcpError | ProviderSetupError, Scope.Scope>;
   readonly withProcess: <A, E, R>(
     stop: Effect.Effect<void>,
@@ -156,7 +166,8 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
           });
         }
 
-        const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-antigravity-text-" });
+        const workspace = yield* options.makeWorkingDirectory(input.cwd);
+        const { cwd } = workspace;
         let sessionId: string | undefined;
         yield* Effect.addFinalizer(() =>
           removeAntigravitySessionFiles({
@@ -170,7 +181,7 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
         );
 
         const rawResult = yield* Effect.gen(function* () {
-          const runtime = yield* options.makeRuntime(cwd);
+          const runtime = yield* options.makeRuntime(workspace);
           yield* runtime.getEvents().pipe(
             Stream.runForEach((event) =>
               event._tag === "EventStreamBarrier"

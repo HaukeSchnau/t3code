@@ -21,6 +21,7 @@ import shlex
 import shutil
 import socket
 import socketserver
+import stat
 import subprocess
 import sys
 import tempfile
@@ -157,6 +158,249 @@ def ensure_bridge(record):
             ]
         )
         version.write_text(LAUNCHER)
+
+
+# What T3 sets for agy besides GEMINI_* and AGY_*: SSH_CONNECTION keeps its sign-in in a file.
+ANTIGRAVITY_ENVIRONMENT = {"SSH_CONNECTION", "BROWSER", "GOOGLE_API_KEY", "PYTHONUNBUFFERED", "ELECTRON_RUN_AS_NODE"}
+# What agy writes below antigravity-acp that T3 reads on the host: sessions, and the logs T3 names.
+ANTIGRAVITY_SHARED = ["conversations", "brain", "annotations", "log/t3"]
+
+
+def antigravity_profile(path):
+    """T3's profile for one Antigravity instance, <T3 state>/providers/antigravity/<SHA-256 of the
+    instance id> (resolveAntigravityInstanceDirectories). Anything else, such as a home directory,
+    is refused."""
+    profile = Path(path)
+    if not (
+        profile.is_absolute()
+        and re.search(r"/providers/antigravity/[0-9a-f]{64}\Z", path)
+        and profile.is_dir()
+        and profile.resolve(strict=True) == profile
+        and profile.stat().st_uid == os.getuid()
+    ):
+        raise ValueError(f"Not a T3 Antigravity profile: {path}")
+    return profile
+
+
+def native_record(path):
+    if not path.is_file() or path.resolve() != path or path.stat().st_size > 1024 * 1024:
+        return None
+    try:
+        record = json.loads(path.read_bytes())
+    except (ValueError, RecursionError):
+        return None
+    return record if isinstance(record, dict) else None
+
+
+def has_parent_message(child, parent):
+    inbox = child / ".system_generated/messages"
+    if not inbox.is_dir() or inbox.resolve() != inbox:
+        return False
+    for message in inbox.glob("*.json"):
+        if message.name == "read.json":
+            continue
+        match native_record(message):
+            case {"sender": sender, "sourceMetadata": {"tool": {
+                "toolCall": {"name": "invoke_subagent" | "swarm", "id": str()}
+            } as tool}} if sender == parent and tool.get("conversationId", parent) == parent:
+                return True
+            case {"sender": sender, "timestamp": str()} if sender == parent:
+                # A bound task can be working again after a later instruction.
+                return True
+    return False
+
+
+def detached_evidence(acp, parent, seen, depth=0):
+    """Match the native records used by AntigravityChildWork, before the project can write them."""
+    if depth >= 4:
+        return
+    brain = acp / "brain"
+    generated = brain / parent / ".system_generated"
+
+    def eligible(child):
+        return (
+            isinstance(child, str) and re.fullmatch(r"[a-zA-Z0-9-]{1,64}", child)
+            and child not in seen and not os.path.lexists(acp / "session-projects" / child)
+        )
+
+    records = generated / "subagents"
+    paths = records.glob("*.json") if records.resolve() == records else ()
+    for path in paths:
+        child = path.stem
+        if not eligible(child):
+            continue
+        record = native_record(path)
+        if record is None or record.get("conversationId", child) != child:
+            continue
+        if has_parent_message(brain / child, parent):
+            seen.add(child)
+            yield brain / child
+            yield from detached_evidence(acp, child, seen, depth + 1)
+
+    # A worker may appear only on the swarm roster. The watchdog needs just its transcript.
+    if depth:
+        return
+    roster = native_record(generated / "swarm/members.json")
+    if roster and isinstance(roster.get("members"), dict):
+        for member in roster["members"].values():
+            if not isinstance(member, dict) or member.get("role") == "coordinator":
+                continue
+            child = member.get("conversation_id")
+            if eligible(child):
+                transcript = brain / child / ".system_generated/logs/transcript.jsonl"
+                if transcript.is_file() and transcript.resolve() == transcript:
+                    yield transcript
+
+
+def import_stamp(path, *, moved=False):
+    info = path.lstat()
+    children = {}
+    if stat.S_ISDIR(info.st_mode):
+        children = {entry.name: import_stamp(entry) for entry in path.iterdir()}
+    # A rename changes only the top entry's ctime. Keep checking descendants on recovery.
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns,
+            None if moved else info.st_ctime_ns, children)
+
+
+def import_digest(stamp):
+    return hashlib.sha256(json.dumps(stamp, sort_keys=True).encode()).hexdigest()
+
+
+def antigravity_session_entries(acp, session):
+    for name in ("brain", "annotations", "conversations"):
+        source = acp / name
+        if not source.is_dir() or source.is_symlink():
+            continue
+        for entry in source.iterdir():
+            if entry.name == session or entry.name.startswith(session + "."):
+                yield entry
+
+
+def antigravity_session_snapshot(acp, session):
+    """Fingerprint the selected trees without following links, including SQLite sidecars."""
+    entries = {
+        entry.relative_to(acp): import_stamp(entry)
+        for entry in antigravity_session_entries(acp, session)
+        if not entry.is_symlink() and (entry.is_dir() or entry.is_file())
+    }
+    for child in detached_evidence(acp, session, {session}):
+        entries[child.relative_to(acp)] = import_stamp(child)
+    return entries
+
+
+def recover_antigravity_import(project, session, pending, source):
+    """Until the server claims a session, a failed launch can leave even a complete copy stale."""
+    manifest = json.loads((pending / "manifest").read_text())
+    entries = manifest["entries"]
+    installed = [name for name in entries if not os.path.lexists(pending / name)]
+    if len(installed) == len(entries) and manifest["source"] == source:
+        return True
+    # A new SQLite WAL can contain project writes without changing the database file.
+    for entry in antigravity_session_entries(project, session):
+        if str(entry.relative_to(project)) not in installed:
+            raise ValueError("Antigravity project data changed during import")
+    # Undo only our own unchanged moves. Check every target before withdrawing any of them.
+    for name in installed:
+        if import_digest(import_stamp(project / name, moved=True)) != entries[name]:
+            raise ValueError("Antigravity project data changed during import")
+    for name in installed:
+        (project / name).rename(pending / name)
+    with tempfile.TemporaryDirectory(dir=project) as tmp:
+        pending.rename(Path(tmp) / "aborted")
+    return False
+
+
+def import_antigravity_session(acp, project, session):
+    """Resume a pre-partition session without exposing the rest of the instance to agy."""
+    if not re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", session):
+        raise ValueError("Invalid Antigravity session id")
+    owner = acp / "session-projects" / session
+    database = Path("conversations") / (session + ".db")
+    pending = project / (".import-" + session)
+    with (project / ".import.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if owner.exists():
+            if owner.read_text() != project.parent.name:
+                raise ValueError("Antigravity session belongs to another project")
+            if pending.exists():
+                shutil.rmtree(pending)
+            return
+        if not pending.exists():
+            if os.path.lexists(project / database) or not (acp / database).is_file():
+                return
+            if any(antigravity_session_entries(project, session)):
+                raise ValueError("Antigravity import would replace existing project data")
+        before = antigravity_session_snapshot(acp, session)
+        if database not in before:
+            if pending.exists():
+                raise ValueError("Antigravity source disappeared during import")
+            return
+        source_digest = import_digest({str(path): stamp for path, stamp in before.items()})
+        if pending.exists() and recover_antigravity_import(project, session, pending, source_digest):
+            return
+        with tempfile.TemporaryDirectory(dir=project) as tmp:
+            staged = Path(tmp) / "session"
+            for relative in before:
+                source, target = acp / relative, staged / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                if source.is_dir():
+                    shutil.copytree(source, target, symlinks=True)
+                else:
+                    shutil.copy2(source, target, follow_symlinks=False)
+            manifest = {
+                str(entry.relative_to(staged)): import_digest(import_stamp(entry, moved=True))
+                for entry in sorted(staged.glob("*/*"))
+            }
+            if before != antigravity_session_snapshot(acp, session):
+                raise ValueError("Antigravity session changed during import. Retry after it stops.")
+            (staged / "manifest").write_text(json.dumps({"source": source_digest, "entries": manifest}))
+            staged.rename(pending)
+            for relative in manifest:
+                if os.path.lexists(project / relative):
+                    raise ValueError("Antigravity import would replace existing project data")
+                (pending / relative).rename(project / relative)
+            if before != antigravity_session_snapshot(acp, session):
+                raise ValueError("Antigravity session changed during import. Retry after it stops.")
+
+
+def bind_antigravity(args, profile, fds, project_id, *, helper=False, resume=None):
+    """agy's own state lives on a tmpfs for this launch. The host's configuration is read-only, its
+    sign-in a copy, and only the files T3 reads are shared, so nothing the environment writes is
+    run or followed by T3 or a host-side agy."""
+    acp = profile / "antigravity-acp"
+    args += ["--perms", "0700", "--tmpfs", str(profile)]
+    for entry in sorted(profile.iterdir()):
+        if entry.is_symlink():
+            # T3 links the user's own Gemini files, which the environment's home shows.
+            args += ["--symlink", os.readlink(entry), str(entry)]
+        elif entry.name != acp.name:
+            bind(args, entry, entry)
+    args += ["--perms", "0700", "--dir", str(acp)]
+    bind(args, acp / "settings.json")
+    if not helper:
+        project = acp / "projects" / project_id / "antigravity-acp"
+        for name in ANTIGRAVITY_SHARED:
+            source = project / name
+            source.mkdir(mode=0o700, parents=True, exist_ok=True)
+            if source.resolve(strict=True) != source:
+                raise ValueError("Invalid Antigravity project directory")
+            bind(args, source, acp / name, writable=True)
+        if resume:
+            import_antigravity_session(acp, project, resume)
+    # agy can keep two accounts. Match its session selection in antigravityUsageLimits.ts.
+    legacy = acp / "antigravity-oauth-token"
+    unified = acp / "antigravity-oauth-token-unified"
+    marker = acp / "antigravity-oauth-token-unified-session"
+    enabled = os.environ.get("AGY_UNIFIED_LOGIN", "").strip().lower() in ("", "1", "true", "on")
+    sign_in = (unified, marker) if enabled and marker.exists() else (legacy,)
+    for path in sign_in:
+        try:
+            # agy replaces these files by renaming over them, which a bind mount would refuse.
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        except FileNotFoundError:
+            return
+        fds.append(fd)
+        args += ["--perms", "0600", "--file", str(fd), str(path)]
 
 
 def bind(args, source, target=None, writable=False):
@@ -302,7 +546,7 @@ def hosts_file(host_hosts=Path("/etc/hosts")):
     return "\n".join(kept) + "\n"
 
 
-def launch(record, cwd, command, *, project=None):
+def launch(record, cwd, command, *, project=None, antigravity=None, agy_helper=False, agy_resume=None):
     runtime = sys.modules[__name__]
     project_files.ensure(runtime, record)
     project_files.isolate_devenv_cwd(runtime, record, cwd)
@@ -363,6 +607,8 @@ def launch(record, cwd, command, *, project=None):
                 "AGENT_EXEC_ENVIRONMENT",
                 "AGENT_EXEC_SETUP_TIMEOUT",
             } or key.startswith(("T3CODE_", "T3_", "CODEX_", "OPENAI_", "ANTHROPIC_", "CLAUDE_CODE_")):
+                environment += ["--setenv", key, value]
+            elif antigravity and (key in ANTIGRAVITY_ENVIRONMENT or key.startswith(("GEMINI_", "AGY_"))):
                 environment += ["--setenv", key, value]
             elif project and (key.startswith("PROJECT_") or key == "NOTIFY_SOCKET"):
                 environment += ["--setenv", key, value]
@@ -593,6 +839,24 @@ def launch(record, cwd, command, *, project=None):
         # Home Manager installs this as a Nix-store symlink. Mount over its
         # resolved destination inside the namespace, not over the host symlink.
         bind(args, private_claude / "CLAUDE.md", (claude_home / "CLAUDE.md").resolve())
+    passed_fds = []
+    if antigravity:
+        if not workspace:
+            executable = Path(command[0])
+            if executable.is_relative_to(host_home) and executable.is_file():
+                bind(args, executable)
+            for name in [
+                "AGENTS.md",
+                "GEMINI.md",
+                "config/mcp_config.json",
+                "config/skills.json",
+                "config/rules",
+                "config/skills",
+                "antigravity-cli/skills",
+            ]:
+                bind(args, host_home / ".gemini" / name)
+        bind_antigravity(args, antigravity, passed_fds, identity(record["root"]),
+                         helper=agy_helper, resume=agy_resume)
     if not workspace:
         # Non-credential account preferences and settings can remain private.
         for source, destination in [
@@ -815,10 +1079,10 @@ def launch(record, cwd, command, *, project=None):
     if project and os.environ.get("PROJECT_EXECUTION_ACTION") == "manager":
         # Project's service already belongs to the workspace slice. Its native
         # readiness notification must come from that service's own cgroup.
-        return workspaces.run_scope(args, None, [*namespace_fds, environment_fd])
+        return workspaces.run_scope(args, None, [*namespace_fds, environment_fd, *passed_fds])
     if workspace and in_slice(thread_slice(record)):
         # T3 started this launch in a scope of the thread's slice already, such as its provider's.
-        for fd in [*namespace_fds, environment_fd]:
+        for fd in [*namespace_fds, environment_fd, *passed_fds]:
             os.set_inheritable(fd, True)
         os.execvp(args[0], args)
     if workspace:
@@ -839,8 +1103,9 @@ def launch(record, cwd, command, *, project=None):
             ),
             *args,
         ]
-        return workspaces.run_scope(args, scope, [*namespace_fds, environment_fd])
-    os.set_inheritable(environment_fd, True)
+        return workspaces.run_scope(args, scope, [*namespace_fds, environment_fd, *passed_fds])
+    for fd in [environment_fd, *passed_fds]:
+        os.set_inheritable(fd, True)
     os.execvp(args[0], args)
 
 
@@ -1195,6 +1460,11 @@ def main():
         command.add_argument("--setup-timeout", type=int,
                              help="Seconds over which a devenv setup step must average 1%% of a CPU, "
                                   "and a lock wait may last (default: 900)")
+        command.add_argument("--antigravity-profile",
+                             help="T3's Antigravity profile for this launch of agy, set up in the environment")
+        command.add_argument("--antigravity-project", help="Require the project selected before launch")
+        command.add_argument("--antigravity-helper", action="store_true", help="Discard helper sessions on exit")
+        command.add_argument("--antigravity-resume", help="Native session T3 is resuming")
         command.add_argument("command", nargs=argparse.REMAINDER)
     server = sub.add_parser("bridge")
     server.add_argument("--root", required=True)
@@ -1313,7 +1583,11 @@ def main():
             raise ValueError("Missing command")
         record = lookup(args.cwd)
         if record and not os.environ.get("AGENT_EXEC_INSIDE"):
-            return launch(record, args.cwd, command)
+            antigravity = args.antigravity_profile and antigravity_profile(args.antigravity_profile)
+            if args.antigravity_project and args.antigravity_project != identity(record["root"]):
+                raise ValueError("Antigravity project changed before launch")
+            return launch(record, args.cwd, command, antigravity=antigravity,
+                          agy_helper=args.antigravity_helper, agy_resume=args.antigravity_resume)
         elif args.operation == "exec" and not record:
             raise ValueError("No separate environment registered here")
         else:

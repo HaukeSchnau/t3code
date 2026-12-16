@@ -66,6 +66,31 @@ export interface AntigravityAcpRuntimeInput extends Omit<
   readonly authMethod?: AntigravityAuthMethod;
   /** Servers the profile's own config already loads; agy keeps a session copy as `<name>_<hash>`. */
   readonly profileMcpNames?: ReadonlyArray<string>;
+  /** How the agent reaches T3's MCP endpoints, when it runs where loopback is its own. */
+  readonly mcpEndpoint?: (endpoint: string) => string;
+}
+
+type StdioMcpServer = Extract<EffectAcpSchema.McpServer, { readonly command: string }>;
+
+function reachableMcpServer(
+  server: EffectAcpSchema.McpServer,
+  endpoint: (endpoint: string) => string,
+): EffectAcpSchema.McpServer {
+  if ("url" in server && typeof server.url === "string") {
+    return { ...server, url: endpoint(server.url) };
+  }
+  const isStdio = (candidate: EffectAcpSchema.McpServer): candidate is StdioMcpServer =>
+    "command" in candidate && typeof candidate.command === "string";
+  if (!isStdio(server) || server.env == null) return server;
+  return {
+    ...server,
+    // The stdio bridge to T3's server runs beside the agent.
+    env: server.env.map((variable) =>
+      variable.name === "T3_ACP_MCP_ENDPOINT" && variable.value !== ""
+        ? { ...variable, value: endpoint(variable.value) }
+        : variable,
+    ),
+  };
 }
 
 function parseAntigravityVersion(version: string | null | undefined) {
@@ -147,11 +172,16 @@ export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(
   SecureRandom.SecureRandom | Scope.Scope
 > {
   const profileMcpNames = new Set(input.profileMcpNames);
-  const withoutProfileMcp = <Options extends AcpSessionRuntime.AcpSessionActivationOptions>(
+  const { mcpEndpoint } = input;
+  const forAgent = <Options extends AcpSessionRuntime.AcpSessionActivationOptions>(
     options: Options,
   ): Options => {
     const filter = (servers: ReadonlyArray<EffectAcpSchema.McpServer> | undefined) =>
-      servers?.filter((server) => !("name" in server && profileMcpNames.has(String(server.name))));
+      servers
+        ?.filter((server) => !("name" in server && profileMcpNames.has(String(server.name))))
+        .map((server) =>
+          mcpEndpoint === undefined ? server : reachableMcpServer(server, mcpEndpoint),
+        );
     return {
       ...options,
       ...(options.mcpServers === undefined ? {} : { mcpServers: filter(options.mcpServers) }),
@@ -165,7 +195,7 @@ export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(
   };
   const context = yield* Layer.build(
     AcpSessionRuntime.layer({
-      ...withoutProfileMcp(input),
+      ...forAgent(input),
       authMethodId: input.authMethod ?? "oauth-personal",
       authenticateEagerly: true,
       resumeMethod: "resume",
@@ -204,16 +234,16 @@ export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(
   const runtime = yield* Effect.service(AcpSessionRuntime.AcpSessionRuntime).pipe(
     Effect.provide(context),
   );
-  if (profileMcpNames.size === 0) return runtime;
+  if (profileMcpNames.size === 0 && mcpEndpoint === undefined) return runtime;
   return {
     ...runtime,
-    newSession: (options) => runtime.newSession(options && withoutProfileMcp(options)),
+    newSession: (options) => runtime.newSession(options && forAgent(options)),
     loadSession: (sessionId, options) =>
-      runtime.loadSession(sessionId, options && withoutProfileMcp(options)),
+      runtime.loadSession(sessionId, options && forAgent(options)),
     resumeSession: (sessionId, options) =>
-      runtime.resumeSession(sessionId, options && withoutProfileMcp(options)),
+      runtime.resumeSession(sessionId, options && forAgent(options)),
     forkSession: (sessionId, options, meta) =>
-      runtime.forkSession(sessionId, options && withoutProfileMcp(options), meta),
+      runtime.forkSession(sessionId, options && forAgent(options), meta),
   };
 });
 
@@ -738,22 +768,36 @@ const terminalProfileMcpStatuses = new Set([
 // agy registers profile MCP tools asynchronously. The language server in this process knows
 // which servers have settled; the shared schema cache belongs to the whole profile.
 export const waitForAntigravityProfileMcpServers = Effect.fn("waitForAntigravityProfileMcpServers")(
-  function* (profileDirectory: string, logFile: string) {
+  function* (
+    profileDirectory: string,
+    logFile: string,
+    listenerAddress?: () => Promise<string | undefined>,
+  ) {
     const fs = yield* FileSystem.FileSystem;
     const names = yield* readAntigravityProfileMcpNames(profileDirectory);
     if (names.length === 0) return;
 
+    const address =
+      listenerAddress === undefined
+        ? "127.0.0.1"
+        : yield* Effect.promise(() => listenerAddress().catch(() => undefined));
+    if (!address)
+      return yield* Effect.logWarning(
+        "Antigravity MCP readiness could not resolve the project listener.",
+      );
     const log = yield* fs.readFileString(logFile).pipe(Effect.option);
-    if (Option.isNone(log)) return;
+    if (Option.isNone(log))
+      return yield* Effect.logWarning("Antigravity MCP readiness log is unavailable.");
     const port = Number(
       /^I.* server\.go:\d+\] Language server listening on random port at (\d+) for HTTP\r?$/m.exec(
         log.value,
       )?.[1],
     );
-    if (!Number.isInteger(port) || port < 1 || port > 65_535) return;
+    if (!Number.isInteger(port) || port < 1 || port > 65_535)
+      return yield* Effect.logWarning("Antigravity MCP readiness listener is unavailable.");
 
     const settled = HttpClient.post(
-      `http://127.0.0.1:${port}/exa.language_server_pb.LanguageServerService/GetMcpServerStates`,
+      `http://${address}:${port}/exa.language_server_pb.LanguageServerService/GetMcpServerStates`,
       {
         headers: { "Connect-Protocol-Version": "1" },
         body: HttpBody.text("{}", "application/json"),
@@ -769,14 +813,18 @@ export const waitForAntigravityProfileMcpServers = Effect.fn("waitForAntigravity
         );
         return names.every((name) => complete.has(name));
       }),
-      Effect.orElseSucceed(() => true),
+      Effect.orElseSucceed(() => false),
     );
-    yield* settled.pipe(
+    const result = yield* settled.pipe(
       Effect.repeat({ schedule: Schedule.spaced("250 millis"), while: (ready) => !ready }),
       Effect.timeoutOption("10 seconds"),
       Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
       Effect.provideService(HttpClient.TracerPropagationEnabled, false),
       Effect.provide(FetchHttpClient.layer),
     );
+    if (Option.isNone(result))
+      yield* Effect.logWarning(
+        "Antigravity MCP servers did not confirm readiness before the first prompt.",
+      );
   },
 );

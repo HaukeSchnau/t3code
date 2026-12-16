@@ -8,6 +8,7 @@ import * as Path from "effect/Path";
 import type * as EffectAcpSchema from "effect-acp/compat";
 import type { OrchestrationV2ProviderFailure } from "@t3tools/contracts";
 
+import { antigravityProjectProfile, recordAntigravityProject } from "./AntigravityProfilePaths.ts";
 import { watchAntigravityPromptOutcome } from "./AntigravityTurnOutcome.ts";
 
 const USER_INPUT = 14;
@@ -546,7 +547,15 @@ describe("watchAntigravityPromptOutcome", () => {
         const path = yield* Path.Path;
         const profileDirectory = yield* fs.makeTempDirectoryScoped();
         const sessionId = "b8c4a0d2-3d17-42b0-9a14-0e7d6c5b4a32";
-        const conversations = path.join(profileDirectory, "antigravity-acp", "conversations");
+        const projectId = "0123456789abcdef0123";
+        yield* Effect.promise(() =>
+          recordAntigravityProject(profileDirectory, projectId, sessionId),
+        );
+        const conversations = path.join(
+          antigravityProjectProfile(profileDirectory, projectId),
+          "antigravity-acp",
+          "conversations",
+        );
         yield* fs.makeDirectory(conversations, { recursive: true });
         const varint = (value: number) => {
           const bytes: number[] = [];

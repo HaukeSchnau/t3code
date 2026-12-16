@@ -10003,7 +10003,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               const dispositionFor = (
                 policy: ProviderAdapter.ProviderAdapterRuntimePolicy,
                 request: EffectAcpSchema.RequestPermissionRequest,
-              ) => (flavor.permissionDisposition ?? acpPermissionDisposition)(policy, request);
+              ) => {
+                const cwd = targetRuntime.permissionCwd;
+                return (flavor.permissionDisposition ?? acpPermissionDisposition)(
+                  cwd !== undefined && policy.cwd === input.runtimePolicy.cwd
+                    ? { ...policy, cwd }
+                    : policy,
+                  request,
+                );
+              };
               // Kiro leaves the kind off the permission request for a `tool_call` it already
               // sent, so policy takes it and the call's changed paths from that tool. Tool ids
               // are only unique within a session and these are the root session's tools, so

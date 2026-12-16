@@ -266,8 +266,8 @@ const plannerCallIdsAt = (database: NodeSqlite.DatabaseSync, plannerIdx: number)
 
 /**
  * Auto-approved calls carry `<sessionId>:<plannerStep>`; the record with that planner call's id
- * is the proof. Permission prompts carry a random id, so the launch text must match one record
- * no auto-approved sibling claims, and no sibling may share the text.
+ * is the proof. Only saved history has the complete sibling list needed to match a permission
+ * prompt by text. A live repeat may still be missing from SQLite when the follower first reads.
  */
 function findInvokeRecord(
   database: NodeSqlite.DatabaseSync,
@@ -277,7 +277,8 @@ function findInvokeRecord(
     readonly launch: BatchLaunch;
     readonly siblings: ReadonlyArray<BatchLaunch & { readonly nativeTaskId: string }>;
   },
-): InvokeRecord | undefined {
+  allowPromptMatch: boolean,
+): RecordedInvoke | undefined {
   const plannerIdxOf = (nativeTaskId: string) => {
     const stepId = /^(.+):(\d+)$/.exec(nativeTaskId);
     return stepId === null ? undefined : stepId[1] === input.rootSessionId ? Number(stepId[2]) : -1;
@@ -294,7 +295,7 @@ function findInvokeRecord(
     for (const row of database
       .prepare(
         // SQLite returns only in-bound payloads, so an oversized row never reaches this process.
-        "SELECT length(step_payload) AS size, CASE WHEN length(step_payload) <= ? THEN step_payload END AS step_payload FROM steps WHERE step_type = ? AND step_format = 0 AND idx > ? ORDER BY idx",
+        "SELECT idx, length(step_payload) AS size, CASE WHEN length(step_payload) <= ? THEN step_payload END AS step_payload FROM steps WHERE step_type = ? AND step_format = 0 AND idx > ? ORDER BY idx",
       )
       .iterate(MAX_STEP_BYTES, INVOKE_SUBAGENT_STEP_TYPE, plannerIdx)) {
       const size = row !== null && typeof row === "object" && "size" in row ? Number(row.size) : 0;
@@ -304,7 +305,8 @@ function findInvokeRecord(
         return undefined;
       const payload = payloadOf(row);
       const record = payload === undefined ? undefined : decodeInvokeRecord(payload);
-      if (record !== undefined && record.toolCallId === callId) return complete(record);
+      if (record !== undefined && record.toolCallId === callId && payload !== undefined)
+        return complete({ record, idx: Number(row.idx), payload });
     }
     return undefined;
   }
@@ -318,7 +320,6 @@ function findInvokeRecord(
   const sameText = (launch: BatchLaunch) =>
     launch.title === input.launch.title && launch.prompt === input.launch.prompt;
   if (
-    input.siblings.some(sameText) ||
     total("rows") > MAX_INVOKE_ROWS ||
     total("bytes") > MAX_SCAN_BYTES ||
     total("largest") > MAX_STEP_BYTES ||
@@ -333,6 +334,7 @@ function findInvokeRecord(
     // is unreadable, cannot be ruled out.
     if (idx === undefined) {
       if (
+        sameText(sibling) ||
         sibling.title === ANTIGRAVITY_SUBAGENT_BATCH_TITLE ||
         (sibling.title !== null && isCutAntigravityToolText(sibling.title)) ||
         (isCutAntigravityToolText(sibling.prompt) &&
@@ -341,19 +343,22 @@ function findInvokeRecord(
         return undefined;
       continue;
     }
-    if (idx < 0) continue;
+    if (idx < 0) {
+      if (sameText(sibling)) return undefined;
+      continue;
+    }
     const callIds = plannerCallIdsAt(database, idx);
     if (callIds === undefined || callIds.length === 0) return undefined;
     for (const callId of callIds) claimed.add(callId);
   }
-  const matches: Array<InvokeRecord> = [];
+  const matches: Array<RecordedInvoke> = [];
   for (const row of database
-    .prepare("SELECT step_payload FROM steps WHERE step_type = ? ORDER BY idx")
+    .prepare("SELECT idx, step_payload FROM steps WHERE step_type = ? ORDER BY idx")
     .iterate(INVOKE_SUBAGENT_STEP_TYPE)) {
     const payload = payloadOf(row);
     const record = payload === undefined ? undefined : decodeInvokeRecord(payload);
     // An unreadable record could be an identical launch, so uniqueness is unproven.
-    if (record === undefined) return undefined;
+    if (record === undefined || payload === undefined) return undefined;
     if (record.toolCallId !== undefined && claimed.has(record.toolCallId)) continue;
     // T3 stored the launch from the bounded tool payload, so bound the record the same way.
     const described = describeAntigravitySubagentLaunches(
@@ -362,17 +367,24 @@ function findInvokeRecord(
         prompt: boundAntigravityToolText(launch.prompt),
       })),
     );
-    if (sameText(described)) {
-      matches.push(record);
+    if (sameText(described) && (allowPromptMatch || record.toolCallId === input.nativeTaskId)) {
+      matches.push({ record, idx: Number(row.idx), payload });
     }
   }
   const [match] = matches;
   return matches.length === 1 && match !== undefined ? complete(match) : undefined;
 }
 
-const complete = (record: InvokeRecord) =>
-  record.launches.length === record.children.length && record.children.length <= MAX_CHILDREN
-    ? record
+interface RecordedInvoke {
+  readonly record: InvokeRecord;
+  readonly idx: number;
+  readonly payload: Uint8Array;
+}
+
+const complete = (step: RecordedInvoke) =>
+  step.record.launches.length === step.record.children.length &&
+  step.record.children.length <= MAX_CHILDREN
+    ? step
     : undefined;
 
 const TranscriptLine = Schema.Struct({
@@ -982,6 +994,7 @@ function transcriptSteps(
 /** Reads the tail of the transcript at the named child's own unlinked profile path. */
 async function readChildTranscriptRaw(
   profileRoot: string,
+  visibleProfile: string,
   child: InvokeRecord["children"][number],
   byteCap: number,
 ) {
@@ -1007,7 +1020,10 @@ async function readChildTranscriptRaw(
     } catch {
       return undefined;
     }
-    if ((await NodeFSP.realpath(named).catch(() => undefined)) !== expected) return undefined;
+    // agy records the URI inside its mount. Open only the validated host file above.
+    const visible = NodePath.join(visibleProfile, NodePath.relative(profileRoot, expected));
+    if (named !== visible && (await NodeFSP.realpath(named).catch(() => undefined)) !== expected)
+      return undefined;
   }
   const handle = await NodeFSP.open(
     expected,
@@ -1037,11 +1053,12 @@ async function readChildTranscriptRaw(
 
 async function readChildTranscript(
   profileRoot: string,
+  visibleProfile: string,
   child: InvokeRecord["children"][number],
   prompt: string,
   byteCap: number,
 ) {
-  const raw = await readChildTranscriptRaw(profileRoot, child, byteCap);
+  const raw = await readChildTranscriptRaw(profileRoot, visibleProfile, child, byteCap);
   if (raw === undefined) return undefined;
   return {
     steps: raw.contents.length === 0 ? [] : transcriptSteps(raw.contents, prompt),
@@ -1058,43 +1075,76 @@ class AntigravityChildWorkReadError extends Schema.TaggedError<AntigravityChildW
   }
 }
 
-async function resolveAntigravityInvokeRecord(
-  profileRoot: string,
-  input: {
-    readonly rootSessionId: string;
-    readonly nativeTaskId: string;
-    readonly childSessionId?: string | null | undefined;
-    readonly launch: BatchLaunch;
-    readonly siblings: ReadonlyArray<BatchLaunch & { readonly nativeTaskId: string }>;
-  },
-): Promise<InvokeRecord | undefined> {
-  const detached = await findDetachedInvokeRecord(
+async function parentDatabase(profileRoot: string, sessionId: string) {
+  const file = await antigravityManagedPath(
     profileRoot,
-    input.rootSessionId,
-    input.nativeTaskId,
+    ["antigravity-acp", "conversations", `${sessionId}.db`],
+    "file",
   );
-  if (detached !== undefined) return detached;
-  if (input.childSessionId != null && NATIVE_ID.test(input.childSessionId)) {
-    return {
-      toolCallId: input.nativeTaskId,
-      launches: [{ role: input.launch.title ?? "", prompt: input.launch.prompt }],
-      children: [{ conversationId: input.childSessionId }],
-    };
+  return file && new NodeSqlite.DatabaseSync(file.path, { readOnly: true });
+}
+
+async function resolveChildWork(
+  input: Parameters<typeof findInvokeRecord>[1] & {
+    readonly profileDirectory: string;
+    readonly childSessionId?: string | null | undefined;
+  },
+  source: "live" | "history",
+) {
+  const profileRoot = await antigravityProfileRoot(input.profileDirectory, input.rootSessionId);
+  if (!profileRoot) return undefined;
+  const host = await antigravityProfileRoot(input.profileDirectory);
+  if (!host) return undefined;
+  const migrated = host !== profileRoot;
+  for (const root of migrated ? [profileRoot, host] : [profileRoot]) {
+    const detached = await findDetachedInvokeRecord(root, input.rootSessionId, input.nativeTaskId);
+    if (detached) return { profileRoot: root, record: detached };
   }
-  const databasePath = (
-    await antigravityManagedPath(
-      profileRoot,
-      ["antigravity-acp", "conversations", `${input.rootSessionId}.db`],
-      "file",
-    )
-  )?.path;
-  if (databasePath === undefined) return undefined;
-  const database = new NodeSqlite.DatabaseSync(databasePath, { readOnly: true });
+  const child = input.childSessionId;
+  const direct =
+    child != null && NATIVE_ID.test(child)
+      ? {
+          profileRoot,
+          record: {
+            toolCallId: input.nativeTaskId,
+            launches: [{ role: input.launch.title ?? "", prompt: input.launch.prompt }],
+            children: [{ conversationId: child }],
+          },
+        }
+      : undefined;
+  if (direct && !migrated) return direct;
+
+  // Only the current parent knows about repeated launches after migration. The old database
+  // can prove where a matched step came from, but cannot establish that its prompt is unique.
+  const database = await parentDatabase(profileRoot, input.rootSessionId);
+  if (!database) return direct;
+  let step;
   try {
-    return findInvokeRecord(database, input);
+    // A direct child id is checked against the selected record below.
+    step = findInvokeRecord(database, input, source === "history" || direct !== undefined);
   } finally {
     database.close();
   }
+  if (!step) return direct;
+  const { record, idx, payload } = step;
+  if (direct && (record.children.length !== 1 || record.children[0]?.conversationId !== child))
+    return direct;
+  if (migrated) {
+    const original = await parentDatabase(host, input.rootSessionId);
+    if (original) {
+      try {
+        const match = original
+          .prepare(
+            "SELECT 1 FROM steps WHERE idx = ? AND step_type = ? AND step_format = 0 AND step_payload = ?",
+          )
+          .get(idx, INVOKE_SUBAGENT_STEP_TYPE, payload);
+        if (match) return { profileRoot: host, record };
+      } finally {
+        original.close();
+      }
+    }
+  }
+  return direct ?? { profileRoot, record };
 }
 
 interface SubagentTranscript {
@@ -1129,10 +1179,9 @@ export const readAntigravitySubagentTranscript = Effect.fn("readAntigravitySubag
   }): Effect.fn.Return<SubagentTranscript> {
     if (!NATIVE_ID.test(input.rootSessionId)) return { entries: [] };
     const read = async (): Promise<SubagentTranscript> => {
-      const profileRoot = await antigravityProfileRoot(input.profileDirectory);
-      if (profileRoot === undefined) return { entries: [] };
-      const record = await resolveAntigravityInvokeRecord(profileRoot, input);
-      if (record === undefined) return { entries: [] };
+      const resolved = await resolveChildWork(input, "live");
+      if (!resolved) return { entries: [] };
+      const { profileRoot, record } = resolved;
       const { launches, children } = record;
       const byteCap = Math.min(
         TRANSCRIPT_BYTE_CAP,
@@ -1141,9 +1190,12 @@ export const readAntigravitySubagentTranscript = Effect.fn("readAntigravitySubag
       const multiChild = children.length > 1;
       const perChild = await Promise.all(
         children.map(async (child, index) => {
-          const raw = await readChildTranscriptRaw(profileRoot, child, byteCap).catch(
-            () => undefined,
-          );
+          const raw = await readChildTranscriptRaw(
+            profileRoot,
+            input.profileDirectory,
+            child,
+            byteCap,
+          ).catch(() => undefined);
           if (raw === undefined || raw.contents.length === 0)
             return { entries: [], model: undefined };
           const launch = launches[index];
@@ -1195,12 +1247,7 @@ export const readAntigravityChildWork = Effect.fn("readAntigravityChildWork")(fu
 }) {
   if (!NATIVE_ID.test(input.rootSessionId)) return [];
   const resolved = yield* Effect.tryPromise({
-    try: async () => {
-      const profileRoot = await antigravityProfileRoot(input.profileDirectory);
-      if (profileRoot === undefined) return undefined;
-      const record = await resolveAntigravityInvokeRecord(profileRoot, input);
-      return record === undefined ? undefined : { profileRoot, record };
-    },
+    try: () => resolveChildWork(input, "history"),
     catch: (cause) => new AntigravityChildWorkReadError({ cause }),
   });
   if (resolved === undefined) return [];
@@ -1218,6 +1265,7 @@ export const readAntigravityChildWork = Effect.fn("readAntigravityChildWork")(fu
         try: async (): Promise<OrchestrationV2NativeChildWork> => {
           const transcript = await readChildTranscript(
             profileRoot,
+            input.profileDirectory,
             child,
             launches[index]?.prompt ?? "",
             byteCap,
@@ -1867,7 +1915,7 @@ export const readAntigravityExecutedModel = Effect.fn("readAntigravityExecutedMo
   function* (input: { readonly profileDirectory: string; readonly sessionId: string }) {
     if (!NATIVE_ID.test(input.sessionId)) return undefined;
     const read = async (): Promise<string | undefined> => {
-      const profileRoot = await antigravityProfileRoot(input.profileDirectory);
+      const profileRoot = await antigravityProfileRoot(input.profileDirectory, input.sessionId);
       if (profileRoot === undefined) return undefined;
       const transcript = await antigravityManagedPath(
         profileRoot,
@@ -1921,7 +1969,7 @@ export const readAntigravityPendingReply = Effect.fn("readAntigravityPendingRepl
   function* (input: { readonly profileDirectory: string; readonly sessionId: string }) {
     if (!NATIVE_ID.test(input.sessionId)) return false;
     const read = async (): Promise<boolean> => {
-      const profileRoot = await antigravityProfileRoot(input.profileDirectory);
+      const profileRoot = await antigravityProfileRoot(input.profileDirectory, input.sessionId);
       if (profileRoot === undefined) return false;
       if (await hasUnreadWakingInboxMessage(profileRoot, input.sessionId)) return true;
       const lastStep = await readLastTranscriptLine(profileRoot, input.sessionId);
@@ -1964,7 +2012,7 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
     const nothing: AntigravityChildrenAtWork = { atWork: [], parked: [], ended: [] };
     if (!NATIVE_ID.test(input.rootSessionId) || input.toolCallIds.length === 0) return nothing;
     const read = async (): Promise<AntigravityChildrenAtWork> => {
-      const profileRoot = await antigravityProfileRoot(input.profileDirectory);
+      const profileRoot = await antigravityProfileRoot(input.profileDirectory, input.rootSessionId);
       if (profileRoot === undefined) return nothing;
       const detachedChildIds =
         input.parkedChildrenOnly === true
@@ -2153,7 +2201,7 @@ export const readAntigravityDetachedChildrenAtWork = Effect.fn(
       readonly prompt: string;
       parked: boolean;
     }> = [];
-    const profileRoot = await antigravityProfileRoot(input.profileDirectory);
+    const profileRoot = await antigravityProfileRoot(input.profileDirectory, input.rootSessionId);
     if (profileRoot === undefined) return children;
     const childIds = await listDetachedChildIds(profileRoot, input.rootSessionId);
     if (childIds === undefined || childIds.length === 0) return children;
@@ -2339,7 +2387,7 @@ export const readAntigravityPromptBackgroundActivity = Effect.fn(
 }): Effect.fn.Return<AcpPromptBackgroundActivity | undefined> {
   if (!NATIVE_ID.test(input.rootSessionId)) return undefined;
   const read = async (): Promise<AcpPromptBackgroundActivity | undefined> => {
-    const profileRoot = await antigravityProfileRoot(input.profileDirectory);
+    const profileRoot = await antigravityProfileRoot(input.profileDirectory, input.rootSessionId);
     if (profileRoot === undefined) return undefined;
     const swarmMembers = await readDiskSwarmMembersByConversationId(
       profileRoot,

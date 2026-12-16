@@ -228,6 +228,343 @@ class ProjectEnvironmentTests(unittest.TestCase):
         # bwrap applies --clearenv before the descriptor's --setenv arguments.
         self.assertLess(launched["args"].index("--clearenv"), launched["args"].index("--args"))
 
+    def antigravity_profile(self):
+        profile = self.base / "home/.t3/userdata/providers/antigravity" / ("a" * 64)
+        acp = profile / "antigravity-acp"
+        (acp / "conversations").mkdir(parents=True)
+        (acp / "bin").mkdir()
+        (acp / "settings.json").write_text("{}")
+        (acp / "antigravity-oauth-token").write_text("token")
+        (profile / "config").mkdir()
+        (profile / "AGENTS.md").symlink_to(self.base / "home/.gemini/AGENTS.md")
+        (self.base / "home/.gemini").mkdir()
+        (self.base / "home/.gemini/AGENTS.md").write_text("rules")
+        return profile
+
+    def test_only_an_antigravity_launch_gets_its_profile(self):
+        record = self.register(self.base / "project")
+        record["home"] = str(self.base / "home")
+        profile = self.antigravity_profile()
+        with (
+            patch.dict(runtime.os.environ, {"GEMINI_HOME": str(profile)}),
+            patch.object(runtime.os, "execvp") as execute,
+        ):
+            runtime.launch(record, record["root"], ["true"])
+        self.assertNotIn(str(profile), execute.call_args.args[1])
+        self.assertNotIn(str(self.base / "home/.gemini/AGENTS.md"), execute.call_args.args[1])
+
+    def test_antigravity_shares_only_what_t3_reads_and_keeps_host_configuration_read_only(self):
+        record = self.register(self.base / "project")
+        home = self.base / "home"
+        record["home"] = str(home)
+        profile = runtime.antigravity_profile(str(self.antigravity_profile()))
+        acp = profile / "antigravity-acp"
+        executable = home / ".local/bin/agy"
+        executable.parent.mkdir(parents=True)
+        executable.touch(mode=0o755)
+        gemini = home / ".gemini"
+        rules = gemini / "config/rules"
+        skills = gemini / "config/skills"
+        cli_skills = gemini / "antigravity-cli/skills"
+        for directory in (rules, skills, cli_skills):
+            directory.mkdir(parents=True)
+        (gemini / "GEMINI.md").touch()
+        (gemini / "config/mcp_config.json").write_text("{}")
+        with (
+            patch.object(runtime.os, "execvp") as execute,
+            patch.object(runtime.os, "set_inheritable") as inherit,
+        ):
+            runtime.launch(record, record["root"], [str(executable)], antigravity=profile)
+        args = execute.call_args.args[1]
+        args = args[:args.index("--chdir")]
+
+        def mount(target):
+            index = len(args) - 1 - args[::-1].index(str(target))
+            return args[index - 2 : index + 1]
+
+        for target in (executable, rules, skills, cli_skills, gemini / "GEMINI.md", gemini / "config/mcp_config.json"):
+            self.assertEqual(mount(target), ["--ro-bind", str(target), str(target)])
+        tmpfs = args.index("--tmpfs", args.index(str(home)))
+        # Over the private home, which hides the rest of the host's.
+        self.assertEqual(args[tmpfs - 2 : tmpfs + 2], ["--perms", "0700", "--tmpfs", str(profile)])
+        self.assertEqual(mount(profile / "config"), ["--ro-bind", str(profile / "config"), str(profile / "config")])
+        self.assertEqual(mount(profile / "AGENTS.md"), ["--symlink", str(home / ".gemini/AGENTS.md"), str(profile / "AGENTS.md")])
+        self.assertEqual(mount(acp / "settings.json"), ["--ro-bind", str(acp / "settings.json"), str(acp / "settings.json")])
+        project = acp / "projects" / runtime.identity(record["root"]) / "antigravity-acp"
+        for name in runtime.ANTIGRAVITY_SHARED:
+            self.assertEqual(mount(acp / name), ["--bind", str(project / name), str(acp / name)])
+        self.assertTrue((project / "log/t3").is_dir())
+        # agy's own runtime state, such as the helper it runs from bin, stays on the tmpfs.
+        self.assertNotIn(str(acp / "bin"), args)
+        token = args.index(str(acp / "antigravity-oauth-token"))
+        self.assertEqual(args[token - 4 : token - 1], ["--perms", "0600", "--file"])
+        fd = int(args[token - 1])
+        self.assertEqual(os.read(fd, 100), b"token")
+        self.assertIn((fd, True), [call.args for call in inherit.call_args_list])
+
+    def test_antigravity_projects_persist_separately_and_helpers_share_no_sessions(self):
+        profile = self.antigravity_profile()
+        acp = profile / "antigravity-acp"
+        (acp / "conversations").mkdir(exist_ok=True)
+        (acp / "conversations/old.db").write_text("resume")
+        (acp / "conversations/other.db").write_text("unrelated")
+        for key in ["a" * 20, "b" * 20, None]:
+            args, fds = [], []
+            runtime.bind_antigravity(args, profile, fds, key, helper=key is None,
+                                     resume="old" if key == "a" * 20 else None)
+            for fd in fds:
+                os.close(fd)
+            if key is None:
+                self.assertNotIn("--bind", args)
+                continue
+            folder = acp / "projects" / key / "antigravity-acp/conversations"
+            self.assertIn(str(folder), args)
+            self.assertEqual((folder / "old.db").exists(), key == "a" * 20)
+            self.assertFalse((folder / "other.db").exists())
+
+    def test_antigravity_retries_incomplete_imports_without_replacing_project_data(self):
+        acp = self.antigravity_profile() / "antigravity-acp"
+        project = acp / "projects" / ("a" * 20) / "antigravity-acp"
+        for name in runtime.ANTIGRAVITY_SHARED:
+            (project / name).mkdir(parents=True)
+        (acp / "brain/old").mkdir(parents=True)
+        (acp / "brain/old/history").write_text("complete")
+        (acp / "conversations/old.db").write_text("database")
+
+        def interrupt(source, target, **kwargs):
+            if source.is_dir():
+                target.mkdir()
+                target /= "history"
+            target.write_text("partial")
+            raise OSError("disk full")
+
+        for operation, name in [("copytree", "brain/old"), ("copy2", "conversations/old.db")]:
+            with patch.object(shutil, operation, interrupt), self.assertRaisesRegex(OSError, "disk full"):
+                runtime.import_antigravity_session(acp, project, "old")
+            self.assertFalse((project / name).exists())
+        self.assertFalse((project / "brain/old").exists())
+        (acp / "brain/old/history").write_text("new history")
+        (acp / "conversations/old.db").write_text("new database")
+        runtime.import_antigravity_session(acp, project, "old")
+        self.assertEqual((project / "brain/old/history").read_text(), "new history")
+        (project / "brain/old/history").write_text("newer")
+        runtime.import_antigravity_session(acp, project, "old")
+        self.assertEqual((project / "brain/old/history").read_text(), "newer")
+        self.assertEqual((acp / "brain/old/history").read_text(), "new history")
+        self.assertEqual((project / "conversations/old.db").read_text(), "new database")
+
+    def test_antigravity_retries_an_interrupted_import_from_the_current_source(self):
+        acp = self.antigravity_profile() / "antigravity-acp"
+        project = acp / "projects" / ("a" * 20) / "antigravity-acp"
+        for name in runtime.ANTIGRAVITY_SHARED:
+            (project / name).mkdir(parents=True)
+        (acp / "brain/old").mkdir(parents=True)
+        history = acp / "brain/old/history"
+        database = acp / "conversations/old.db"
+        history.write_text("first history")
+        database.write_text("first database")
+        copy = shutil.copy2
+
+        def change_source(*args, **kwargs):
+            result = copy(*args, **kwargs)
+            history.write_text("second history")
+            database.write_text("second database")
+            return result
+
+        with patch.object(shutil, "copy2", change_source), self.assertRaisesRegex(ValueError, "changed"):
+            runtime.import_antigravity_session(acp, project, "old")
+        self.assertFalse((project / "brain/old").exists())
+        self.assertFalse((project / "conversations/old.db").exists())
+
+        rename = Path.rename
+
+        def interrupt(source, target):
+            if target == project / "conversations/old.db":
+                raise OSError("interrupted")
+            return rename(source, target)
+
+        with patch.object(Path, "rename", interrupt), self.assertRaisesRegex(OSError, "interrupted"):
+            runtime.import_antigravity_session(acp, project, "old")
+        self.assertEqual((project / "brain/old/history").read_text(), "second history")
+        history.write_text("third history")
+        database.write_text("third database")
+        (acp / "conversations/old.db-wal").write_text("new reply")
+        runtime.import_antigravity_session(acp, project, "old")
+        self.assertEqual((project / "brain/old/history").read_text(), "third history")
+        self.assertEqual((project / "conversations/old.db").read_text(), "third database")
+        self.assertEqual((project / "conversations/old.db-wal").read_text(), "new reply")
+
+    def test_antigravity_rechecks_an_installed_session_until_the_server_claims_it(self):
+        acp = self.antigravity_profile() / "antigravity-acp"
+        project = acp / "projects" / ("a" * 20) / "antigravity-acp"
+        for name in runtime.ANTIGRAVITY_SHARED:
+            (project / name).mkdir(parents=True)
+        source = acp / "conversations/old.db"
+        installed = project / "conversations/old.db"
+        source.write_text("first")
+        runtime.import_antigravity_session(acp, project, "old")
+        source.write_text("later")
+        runtime.import_antigravity_session(acp, project, "old")
+        self.assertEqual(installed.read_text(), "later")
+        wal = project / "conversations/old.db-wal"
+        wal.write_text("project write")
+        source.write_text("concurrent work")
+        with self.assertRaises(ValueError):
+            runtime.import_antigravity_session(acp, project, "old")
+        self.assertEqual(installed.read_text(), "later")
+        self.assertEqual(wal.read_text(), "project write")
+        wal.unlink()
+        installed.write_text("project work")
+        with self.assertRaises(ValueError):
+            runtime.import_antigravity_session(acp, project, "old")
+        self.assertEqual(installed.read_text(), "project work")
+        (acp / "session-projects").mkdir()
+        (acp / "session-projects/old").write_text(project.parent.name)
+        runtime.import_antigravity_session(acp, project, "old")
+        self.assertEqual(installed.read_text(), "project work")
+
+    def test_antigravity_keeps_roster_progress_and_later_instructions_without_a_launch(self):
+        acp = self.antigravity_profile() / "antigravity-acp"
+        (acp / "conversations/old.db").touch()
+        brain = acp / "brain"
+        parent = brain / "old/.system_generated"
+        (parent / "swarm").mkdir(parents=True)
+        (parent / "subagents").mkdir()
+        (parent / "swarm/members.json").write_text(json.dumps({"members": {
+            "active": {"conversation_id": "rostered", "wake_mode": "working"},
+            "other": {"conversation_id": "assigned"},
+            "leader": {"conversation_id": "leader", "role": "coordinator"},
+            "bad": {"conversation_id": "../unrelated"},
+        }}))
+        transcript = Path(".system_generated/logs/transcript.jsonl")
+        for worker in ("rostered", "leader", "assigned", "unrelated"):
+            (brain / worker / transcript).parent.mkdir(parents=True)
+            (brain / worker / transcript).write_text('{"step_index":7}')
+            (brain / worker / "private").write_text("unrelated")
+        (acp / "session-projects").mkdir()
+        (acp / "session-projects/assigned").write_text("b" * 20)
+        (parent / "subagents/bound.json").write_text('{"conversationId":"bound"}')
+        instruction = Path("bound/.system_generated/messages/next.json")
+        (brain / instruction).parent.mkdir(parents=True)
+        (brain / instruction).write_text('{"sender":"old","timestamp":"2026-12-01T10:01:00Z"}')
+        key = "a" * 20
+        fds = []
+        runtime.bind_antigravity([], acp.parent, fds, key, resume="old")
+        for fd in fds:
+            self.addCleanup(os.close, fd)
+        saved = acp / "projects" / key / "antigravity-acp/brain"
+        self.assertEqual(sorted(entry.name for entry in saved.iterdir()), ["bound", "old", "rostered"])
+        self.assertEqual((saved / "rostered" / transcript).read_text(), '{"step_index":7}')
+        self.assertFalse((saved / "rostered/private").exists())
+        self.assertEqual((saved / instruction).read_text(), (brain / instruction).read_text())
+
+    def test_antigravity_imports_only_detached_inboxes_with_a_matching_launch(self):
+        acp = self.antigravity_profile() / "antigravity-acp"
+        (acp / "conversations/old.db").touch()
+        records = acp / "brain/old/.system_generated/subagents"
+        records.mkdir(parents=True)
+        for child in ("worker", "unrelated", "assigned", "linked"):
+            (records / (child + ".json")).write_text(json.dumps({"conversationId": child}))
+            inbox = acp / "brain" / child / ".system_generated/messages"
+            inbox.mkdir(parents=True)
+            (inbox / "launch.json").write_text(json.dumps({
+                "sender": "other" if child == "unrelated" else "old",
+                "sourceMetadata": {"tool": {"toolCall": {"id": "call", "name": "invoke_subagent"}}},
+            }))
+        (acp / "session-projects").mkdir()
+        (acp / "session-projects/assigned").write_text("b" * 20)
+        (records / "linked.json").unlink()
+        (records / "linked.json").symlink_to(records / "worker.json")
+        key = "a" * 20
+        fds = []
+        runtime.bind_antigravity([], acp.parent, fds, key, resume="old")
+        for fd in fds:
+            self.addCleanup(os.close, fd)
+        brain = acp / "projects" / key / "antigravity-acp/brain"
+        self.assertEqual(sorted(entry.name for entry in brain.iterdir()), ["old", "worker"])
+        self.assertTrue((brain / "worker/.system_generated/messages/launch.json").is_file())
+
+    def test_antigravity_uses_only_the_account_selected_by_the_session_marker(self):
+        profile = self.antigravity_profile()
+        acp = profile / "antigravity-acp"
+        legacy = acp / "antigravity-oauth-token"
+        unified = acp / "antigravity-oauth-token-unified"
+        marker = acp / "antigravity-oauth-token-unified-session"
+        unified.write_text("active")
+        marker.touch()
+
+        def sign_in_files():
+            args, fds = [], []
+            runtime.bind_antigravity(args, profile, fds, "a" * 20)
+            for fd in fds:
+                self.addCleanup(os.close, fd)
+            return {Path(args[i + 2]) for i, arg in enumerate(args) if arg == "--file"}
+
+        with patch.dict(os.environ, {"AGY_UNIFIED_LOGIN": "off"}):
+            self.assertEqual(sign_in_files(), {legacy})
+        with patch.dict(os.environ, {"AGY_UNIFIED_LOGIN": ""}):
+            self.assertEqual(sign_in_files(), {unified, marker})
+            unified.unlink()
+            self.assertEqual(sign_in_files(), set())
+
+    def test_the_launcher_refuses_a_profile_t3_does_not_make(self):
+        profile = self.antigravity_profile()
+        self.assertEqual(runtime.antigravity_profile(str(profile)), profile)
+        link = self.base / "home/.t3/userdata/providers/antigravity" / ("b" * 64)
+        link.symlink_to(self.base / "home")
+        for path in [str(self.base / "home"), str(link), str(profile) + "/", "providers/antigravity/" + "a" * 64]:
+            with self.assertRaises(ValueError):
+                runtime.antigravity_profile(path)
+
+    def test_exec_refuses_a_directory_without_a_registration(self):
+        with (
+            patch.object(sys, "argv", ["agent-exec", "exec", "--cwd", str(self.base), "--", "true"]),
+            patch.object(runtime.os, "execvpe") as execute,
+        ):
+            with self.assertRaises(ValueError):
+                runtime.main()
+        execute.assert_not_called()
+
+    def test_a_workspace_passes_antigravitys_variables_only_to_antigravity(self):
+        record = self.register(self.base / "project")
+        record["home"] = str(self.base / "home")
+        record["workspace"] = {
+            "profile": "familiar",
+            "baseProfile": str(self.base / "baseline"),
+            "sourceRoot": str(self.base / "source"),
+            "visibleRoot": str(self.base / "home/project"),
+        }
+        launched = []
+
+        def run_scope(args, unit, fds):
+            environment_fd = int(args[args.index("--args") + 1])
+            launched.append(os.read(environment_fd, 1 << 20).decode().split("\0"))
+            return 0
+
+        agy = {
+            "GEMINI_HOME": str(self.base / "home/.t3/userdata/providers/antigravity" / ("a" * 64)),
+            "SSH_CONNECTION": "127.0.0.1 0 127.0.0.1 0",
+            "AGY_ACP_FORCE_FILE_STORAGE": "1",
+        }
+        with (
+            patch.dict(runtime.os.environ, {"AGENT_EXEC_DEVENV": "/bin/true"}),
+            patch.object(runtime.workspaces, "ensure_network", return_value=[]),
+            patch.object(runtime.workspaces, "ensure_process_namespace",
+                         return_value={"pid": os.getpid(), "runtime": "/tmp/runtime"}),
+            patch.object(runtime.workspaces, "provider_config"),
+            patch.object(runtime.workspaces, "run_scope", side_effect=run_scope),
+            patch.object(runtime.home_layer, "ensure", return_value=self.base / "home-view"),
+        ):
+            with patch.dict(runtime.os.environ, agy):
+                runtime.launch(record, record["root"], ["agy"], antigravity=self.antigravity_profile())
+            with patch.dict(runtime.os.environ, agy):
+                runtime.launch(record, record["root"], ["bash"])
+        for key, value in agy.items():
+            index = launched[0].index(key)
+            self.assertEqual(launched[0][index - 1 : index + 2], ["--setenv", key, value])
+        for key in agy:
+            self.assertNotIn(key, launched[1])
+
     def test_a_retained_workspace_runs_the_launchers_nix_over_its_pinned_baseline(self):
         record = self.register(self.base / "project")
         record["home"] = str(self.base / "home")

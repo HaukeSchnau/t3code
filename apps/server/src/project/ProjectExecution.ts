@@ -1,11 +1,21 @@
+import type { AcpSpawnInput } from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as PlatformError from "effect/PlatformError";
 import { isSeparateProject, projectProviderView } from "./SeparateProjectRegistry.ts";
 import * as ChildProcess from "effect/process/ChildProcess";
 
-/** The host launcher resolves persistent project registrations by cwd. Unregistered paths pass through. */
-export function projectExecutionArguments(cwd: string, command: string, args: readonly string[]) {
-  return ["auto", "--cwd", cwd, "--", command, ...args];
+/**
+ * The launch of a command in the project environment registered for `cwd`. Callers have resolved
+ * the registration already, so `exec` fails rather than running on the host if it is gone.
+ */
+export function projectExecutionArguments(
+  cwd: string,
+  command: string,
+  args: readonly string[],
+  launcherOptions: readonly string[] = [],
+) {
+  return ["exec", ...launcherOptions, "--cwd", cwd, "--", command, ...args];
 }
 
 export function withProjectExecution(
@@ -22,7 +32,7 @@ export function withProjectExecution(
   }
   const cwd = command.options.cwd;
   if (!cwd) return command;
-  return ChildProcess.prefix(command, launcher, ["auto", "--cwd", cwd, "--"]);
+  return ChildProcess.prefix(command, launcher, ["exec", "--cwd", cwd, "--"]);
 }
 
 const inspectRegistry = <A>(lookup: () => Promise<A>) =>
@@ -76,7 +86,11 @@ export const resolveProjectExecution = Effect.fn("ProjectExecution.resolve")(fun
   return withProjectExecution(command, launcher);
 });
 
-const SEPARATE_PROJECT_DRIVERS: ReadonlySet<string> = new Set(["codex", "claudeAgent"]);
+const SEPARATE_PROJECT_DRIVERS: ReadonlySet<string> = new Set([
+  "codex",
+  "claudeAgent",
+  "antigravity",
+]);
 
 /** Other providers' launch paths are unverified, so they must not start on the host instead. */
 export const assertSeparateProjectDriver = Effect.fn("ProjectExecution.assertDriver")(function* (
@@ -90,7 +104,7 @@ export const assertSeparateProjectDriver = Effect.fn("ProjectExecution.assertDri
     module: "ProjectExecution",
     method: "provider",
     description:
-      "This project runs in a separate environment, which only supports Codex and Claude. Switch the thread to one of them.",
+      "This project runs in a separate environment, which only supports Codex, Claude and Antigravity. Switch the thread to one of them.",
   });
 });
 
@@ -109,6 +123,25 @@ export const resolveSeparateProjectProvider = Effect.fn("ProjectExecution.resolv
     return { ...view, hostCwd: cwd, launcher: yield* requireLauncher(environment) };
   },
 );
+
+/**
+ * A disposable working directory for a helper run of `project`'s agent. For a separate project it
+ * is in the environment's /tmp, which the environment also shows at this host path.
+ */
+export const projectScratchDirectory = Effect.fn("ProjectExecution.scratchDirectory")(function* (
+  project: string,
+  environment: NodeJS.ProcessEnv,
+  prefix: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const separate = yield* resolveSeparateProjectProvider(project, environment);
+  if (separate) yield* fs.makeDirectory(separate.scratch, { recursive: true });
+  const cwd = yield* fs.makeTempDirectoryScoped({
+    prefix,
+    ...(separate ? { directory: separate.scratch } : {}),
+  });
+  return { cwd, project: separate ?? null };
+});
 
 export type SeparateProjectProvider = NonNullable<
   Effect.Success<ReturnType<typeof resolveSeparateProjectProvider>>
@@ -142,4 +175,27 @@ export function separateProjectPolicy<Policy extends { readonly cwd: string | nu
   return project !== undefined && policy.cwd === project.hostCwd
     ? { ...policy, cwd: project.cwd }
     : policy;
+}
+
+/**
+ * An ACP agent's launch for a registered project. The launcher starts from the host cwd inside
+ * the agent scope; the spawn keeps no cwd, so ProviderProcessSpawner does not route it again.
+ */
+export function separateProjectAcpSpawn(
+  spawn: AcpSpawnInput,
+  project: SeparateProjectProvider | undefined,
+  launcherOptions: readonly string[] = [],
+): AcpSpawnInput {
+  if (project === undefined) return spawn;
+  const { cwd: _hostCwd, ...launch } = spawn;
+  const mcpEndpoint = spawn.env?.T3_ACP_MCP_ENDPOINT;
+  return {
+    ...launch,
+    command: project.launcher,
+    args: projectExecutionArguments(project.hostCwd, spawn.command, spawn.args, launcherOptions),
+    ...(mcpEndpoint
+      ? { env: { ...spawn.env, T3_ACP_MCP_ENDPOINT: project.endpoint(mcpEndpoint) } }
+      : {}),
+    ...(project.slice === undefined ? {} : { slice: project.slice }),
+  };
 }

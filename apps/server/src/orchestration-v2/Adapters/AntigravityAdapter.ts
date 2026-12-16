@@ -5,6 +5,7 @@ import {
   type OrchestrationV2ProviderCapabilities,
   type ProviderSetupError,
 } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import type { SelfInvocation } from "@t3tools/shared/nodeRuntime";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
@@ -63,6 +64,9 @@ import {
   normalizeAntigravityToolCall,
 } from "../../provider/acp/AntigravityProtocol.ts";
 import { isAntigravitySignInRequiredError } from "../../provider/antigravityAuthSupport.ts";
+import { antigravityProjectProfile } from "../../provider/acp/AntigravityProfilePaths.ts";
+import type { SeparateProjectProvider } from "../../project/ProjectExecution.ts";
+import { projectHostPath } from "../../project/SeparateProjectRegistry.ts";
 import {
   AcpProviderCapabilities,
   makeAcpAdapter,
@@ -97,6 +101,12 @@ export type AntigravityAdapterRuntimeInput = Omit<
 > & {
   readonly processEnvironment?: NodeJS.ProcessEnv;
   readonly profileMcpLogFile?: string;
+  /** The project a helper run works for, from its own disposable `cwd`. */
+  readonly project?: SeparateProjectProvider | null;
+};
+
+export type AntigravityRuntime = AcpSessionRuntime.AcpSessionRuntime["Service"] & {
+  readonly separateProject?: SeparateProjectProvider;
 };
 
 export interface AntigravityAdapterOptions {
@@ -105,7 +115,7 @@ export interface AntigravityAdapterOptions {
   readonly makeRuntime: (
     input: AntigravityAdapterRuntimeInput,
   ) => Effect.Effect<
-    AcpSessionRuntime.AcpSessionRuntime["Service"],
+    AntigravityRuntime,
     EffectAcpErrors.AcpError | ProviderSetupError,
     Scope.Scope
   >;
@@ -155,6 +165,7 @@ const extractAntigravitySubagentUpdate: NonNullable<AcpAdapterFlavor["extractSub
 };
 
 interface AntigravityFlavorServices {
+  readonly agentExecState?: string | undefined;
   readonly random: SecureRandom.SecureRandom["Service"];
   readonly fileSystem: FileSystem.FileSystem;
   readonly path: Path.Path;
@@ -165,6 +176,25 @@ export function makeAntigravityAcpAdapterFlavor(
   options: AntigravityAdapterOptions & AntigravityFlavorServices,
 ): AcpAdapterFlavor {
   const { profileDirectory } = options;
+  // In a separate project the agent names files as its environment shows them.
+  const hostClientFilePath = (cwd: string | null, filePath: string) =>
+    cwd === null
+      ? Effect.succeed(filePath)
+      : Effect.tryPromise({
+          try: () =>
+            projectHostPath(
+              cwd,
+              filePath,
+              options.agentExecState,
+              options.host.paths.attachmentsDir,
+            ),
+          catch: (cause) =>
+            new EffectAcpErrors.AcpRequestError({
+              code: -32602,
+              errorMessage: "The requested file is not visible to this Antigravity session.",
+              cause,
+            }),
+        });
   const antigravityClientFileRoots = (cwd: string | null, extraRoots: ReadonlyArray<string>) => [
     ...(cwd === null ? [] : [cwd]),
     ...extraRoots,
@@ -180,6 +210,8 @@ export function makeAntigravityAcpAdapterFlavor(
               profileDirectory,
               "antigravity-acp",
               "log",
+              // agent-exec shares this folder with a project environment's agy.
+              "t3",
               `acp-server-t3-${yield* options.random.uuidV4()}.log`,
             );
       let profileMcpChecked = false;
@@ -236,9 +268,17 @@ export function makeAntigravityAcpAdapterFlavor(
           ) {
             const stopped = yield* Deferred.make<void>();
             stopProfileMcpWait = stopped;
+            const project = runtime.separateProject;
+            const log = project
+              ? options.path.join(
+                  antigravityProjectProfile(profileDirectory, project.id),
+                  options.path.relative(profileDirectory, profileMcpLogFile),
+                )
+              : profileMcpLogFile;
             const ready = yield* waitForAntigravityProfileMcpServers(
               profileDirectory,
-              profileMcpLogFile,
+              log,
+              project?.listenerAddress,
             ).pipe(
               Effect.provideService(FileSystem.FileSystem, options.fileSystem),
               Effect.provideService(Path.Path, options.path),
@@ -359,13 +399,17 @@ export function makeAntigravityAcpAdapterFlavor(
     runtimeModeForSessionMode: antigravityRuntimeModeForSessionMode,
     clientFileSystem: {
       readTextFile: (request, cwd, extraRoots) =>
-        readAntigravityClientTextFile({
-          fileSystem: options.fileSystem,
-          path: options.path,
-          cwd,
-          allowedRoots: antigravityClientFileRoots(cwd, extraRoots),
-          request,
-        }),
+        hostClientFilePath(cwd, request.path).pipe(
+          Effect.flatMap((path) =>
+            readAntigravityClientTextFile({
+              fileSystem: options.fileSystem,
+              path: options.path,
+              cwd,
+              allowedRoots: antigravityClientFileRoots(cwd, extraRoots),
+              request: { ...request, path },
+            }),
+          ),
+        ),
     },
     permissionDisposition: antigravityPermissionDisposition,
     approvalOptions: antigravityApprovalOptions,
@@ -452,6 +496,7 @@ export const makeAntigravityAdapter = Effect.fn("makeAntigravityAdapter")(functi
   options: AntigravityAdapterOptions,
 ) {
   const services: AntigravityFlavorServices = {
+    agentExecState: (yield* HostProcess.Environment).AGENT_EXEC_STATE,
     random: yield* SecureRandom.SecureRandom,
     fileSystem: yield* FileSystem.FileSystem,
     path: yield* Path.Path,

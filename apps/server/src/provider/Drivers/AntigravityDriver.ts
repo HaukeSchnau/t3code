@@ -87,9 +87,16 @@ import * as ProviderContinuationRequests from "@t3tools/provider-core/server/Pro
 import {
   makeAntigravityAdapter,
   type AntigravityAdapterRuntimeInput,
+  type AntigravityRuntime,
 } from "../../orchestration-v2/Adapters/AntigravityAdapter.ts";
 import { makeAcpNativeLoggerFactory } from "@t3tools/provider-acp/server/nativeLogging";
+import { recordAntigravityProject } from "../acp/AntigravityProfilePaths.ts";
 import { ProviderDriverError } from "../Errors.ts";
+import {
+  projectScratchDirectory,
+  resolveSeparateProjectProvider,
+  separateProjectAcpSpawn,
+} from "../../project/ProjectExecution.ts";
 import {
   AntigravityProbeIncompatibility,
   makeAntigravityProvider,
@@ -425,13 +432,16 @@ export const AntigravityDriver: ProviderDriver<
       yield* mergeProviderInstanceEnvironment(environment),
     );
     const hostPlatform = yield* HostProcess.Platform;
+    const hostEnvironment = yield* HostProcess.Environment;
     const userHome = resolveAntigravityUserHome(
       hostPlatform,
       processEnvironment,
       yield* HostProcess.HomeDirectory,
     );
     const directories = yield* resolveAntigravityInstanceDirectories(
-      host.paths.stateDir,
+      yield* fileSystem
+        .realPath(host.paths.stateDir)
+        .pipe(Effect.orElseSucceed(() => host.paths.stateDir)),
       instanceId,
     ).pipe(
       Effect.provideService(Digest.Digest, digest),
@@ -738,14 +748,29 @@ export const AntigravityDriver: ProviderDriver<
 
     const makeRuntime = Effect.fn("AntigravityDriver.makeRuntime")(function* (
       input: AntigravityAdapterRuntimeInput,
-    ): Effect.fn.Return<
-      AcpSessionRuntime.AcpSessionRuntime["Service"],
-      AcpErrors.AcpError | ProviderSetupError,
-      Scope.Scope
-    > {
+    ): Effect.fn.Return<AntigravityRuntime, AcpErrors.AcpError | ProviderSetupError, Scope.Scope> {
       // `buildAntigravityAcpSpawnInput` sets `extendEnv: false`, so thread variables only reach the
       // agent's shell through `baseEnv`.
-      const { processEnvironment: threadEnvironment, profileMcpLogFile, ...runtimeInput } = input;
+      const {
+        processEnvironment: threadEnvironment,
+        profileMcpLogFile,
+        project,
+        ...runtimeInput
+      } = input;
+      const separateProject =
+        project !== undefined
+          ? (project ?? undefined)
+          : yield* resolveSeparateProjectProvider(runtimeInput.cwd, hostEnvironment).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new ProviderSetupError({
+                    instanceId,
+                    operation: "start",
+                    detail: "Could not resolve the Antigravity project environment.",
+                    cause,
+                  }),
+              ),
+            );
       const { executable, spawn, profileMcpNames } = yield* prepareSpawn(
         runtimeInput.cwd,
         threadEnvironment === undefined
@@ -755,9 +780,24 @@ export const AntigravityDriver: ProviderDriver<
       );
       const runtime = yield* makeAntigravityAcpRuntime({
         ...runtimeInput,
+        ...(separateProject === undefined
+          ? {}
+          : {
+              // A helper's working directory is at the same path inside (projectScratchDirectory).
+              cwd: project === undefined ? separateProject.cwd : runtimeInput.cwd,
+              mcpEndpoint: separateProject.endpoint,
+            }),
         authMethod: auth.authMethod,
         childProcessSpawner: spawner,
-        spawn,
+        spawn: separateProjectAcpSpawn(spawn, separateProject, [
+          "--antigravity-profile",
+          profileDirectory,
+          ...(separateProject ? ["--antigravity-project", separateProject.id] : []),
+          ...(project ? ["--antigravity-helper"] : []),
+          ...(runtimeInput.resumeSessionId
+            ? ["--antigravity-resume", runtimeInput.resumeSessionId]
+            : []),
+        ]),
         profileMcpNames,
       }).pipe(Effect.provideService(SecureRandom.SecureRandom, random));
       const startCompatible = Effect.fn("AntigravityDriver.startCompatible")(function* () {
@@ -779,8 +819,28 @@ export const AntigravityDriver: ProviderDriver<
         }
         return yield* runtime.start();
       });
+      const rememberSession = (started: AcpSessionRuntime.AcpSessionRuntimeStartResult) =>
+        separateProject && project === undefined
+          ? Effect.tryPromise({
+              try: () =>
+                recordAntigravityProject(profileDirectory, separateProject.id, started.sessionId),
+              catch: (cause) =>
+                new AcpErrors.AcpTransportError({
+                  detail: "Could not record the Antigravity session's project.",
+                  cause,
+                }),
+            })
+          : Effect.void;
       return {
         ...runtime,
+        newSession: (...args) => runtime.newSession(...args).pipe(Effect.tap(rememberSession)),
+        forkSession: (...args) => runtime.forkSession(...args).pipe(Effect.tap(rememberSession)),
+        resumeSession: (...args) =>
+          runtime.resumeSession(...args).pipe(Effect.tap(rememberSession)),
+        loadSession: (...args) => runtime.loadSession(...args).pipe(Effect.tap(rememberSession)),
+        ...(separateProject !== undefined && project === undefined
+          ? { permissionCwd: separateProject.cwd, separateProject }
+          : {}),
         setMode: (modeId: string) =>
           runtime.getModeState.pipe(
             Effect.flatMap((modeState) =>
@@ -789,6 +849,7 @@ export const AntigravityDriver: ProviderDriver<
           ),
         start: () =>
           startCompatible().pipe(
+            Effect.tap(rememberSession),
             Effect.tapError((cause): Effect.Effect<void> =>
               runtimeInput.onAuthorizationUrl === undefined &&
               isAntigravitySignInRequiredError(cause)
@@ -1209,9 +1270,14 @@ export const AntigravityDriver: ProviderDriver<
       profileDirectory,
       defaultModel,
       withProcess: authFlow.withProcess,
-      makeRuntime: (cwd) =>
+      makeWorkingDirectory: (project) =>
+        projectScratchDirectory(project, hostEnvironment, "t3-antigravity-text-").pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+        ),
+      makeRuntime: ({ cwd, project }) =>
         makeRuntime({
           cwd,
+          project,
           mcpServers: [],
         }),
     });

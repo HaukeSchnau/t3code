@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 
-import { moveBlocker, threadRunsWork } from "./moveGate.ts";
+import { moveBlocker, threadRunsWork, transferBlocker } from "./moveGate.ts";
 
 type Records = Parameters<typeof moveBlocker>[0];
 
@@ -20,6 +20,17 @@ const records = (overrides: Record<string, unknown> = {}) =>
   }) as unknown as Records;
 
 describe("moveBlocker", () => {
+  it("keeps a native Antigravity session on its host without blocking a local shelf", () => {
+    const current = records({
+      providerThreads: [{ driver: "antigravity", nativeThreadRef: { nativeId: "s" } }],
+    });
+    expect(transferBlocker(current)).toMatch(/Antigravity/);
+    expect(moveBlocker(current)).toBeUndefined();
+    expect(
+      transferBlocker(records({ providerThreads: [{ driver: "antigravity" }] })),
+    ).toBeUndefined();
+  });
+
   it("lets a thread between turns move", () => {
     expect(moveBlocker(records())).toBeUndefined();
   });

@@ -85,7 +85,7 @@ export async function readSeparateProject(cwd: string, stateDirectory?: string) 
     if (contents !== undefined) {
       const record = decodeRegistration(contents);
       if (record.root !== candidate) throw new Error("Invalid project environment root");
-      return { ...record, canonicalCwd, state: NodePath.join(state, "environments", id) };
+      return { ...record, id, canonicalCwd, state: NodePath.join(state, "environments", id) };
     }
     const parent = NodePath.dirname(candidate);
     if (candidate === parent) return undefined;
@@ -105,9 +105,23 @@ export async function projectProviderView(cwd: string, stateDirectory?: string) 
   if (!record) return undefined;
   const workspace = record.workspace;
   return {
+    id: record.id,
+    // agent-exec can allocate the address during launch, after this view was made.
+    listenerAddress: async () => {
+      if (!workspace) return "127.0.0.1";
+      const current = await readSeparateProject(cwd, stateDirectory);
+      const address = current?.network?.address;
+      return current?.id === record.id &&
+        address &&
+        /^127\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}$/.test(address)
+        ? address
+        : undefined;
+    },
     cwd: workspace?.visibleRoot
       ? NodePath.join(workspace.visibleRoot, NodePath.relative(record.root, record.canonicalCwd))
       : cwd,
+    /** The environment's /tmp, which agent-exec also mounts at this host path inside it. */
+    scratch: NodePath.join(record.state, "tmp"),
     endpoint: (endpoint: string) => {
       if (!workspace) return endpoint;
       const url = new URL(endpoint);
@@ -142,7 +156,12 @@ const lexists = (path: string) =>
   );
 
 /** Resolve namespace files for media and editor reads without falling back to unrelated host files. */
-export async function projectHostPath(cwd: string, filePath: string, stateDirectory?: string) {
+export async function projectHostPath(
+  cwd: string,
+  filePath: string,
+  stateDirectory?: string,
+  attachmentsDir?: string,
+) {
   const record = await readSeparateProject(cwd, stateDirectory);
   if (!record) return filePath;
   const home = record.home ?? NodeOS.homedir();
@@ -169,13 +188,11 @@ export async function projectHostPath(cwd: string, filePath: string, stateDirect
       ((await lexists(NodePath.join(homeLayer, inHome))) || (await deletedInLayer(inHome))))
       ? homeLayer
       : home;
+  const attachments = attachmentsDir ?? NodePath.join(home, ".t3/userdata/attachments");
   const mappings = [
     [record.root, record.root],
     [record.state, record.state],
-    [
-      NodePath.join(home, ".t3/userdata/attachments"),
-      NodePath.join(home, ".t3/userdata/attachments"),
-    ],
+    [attachments, attachments],
     [visibleRoot, record.root],
     ["/tmp", NodePath.join(record.state, "tmp")],
     ["/srv/agent-share", "/srv/agent-share"],

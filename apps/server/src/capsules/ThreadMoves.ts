@@ -73,7 +73,7 @@ import {
   worldThreadKey,
 } from "../world/threadWorldPaths.ts";
 import { type CapsuleRecord, exportThreadRecord, importThreadRecord } from "./CapsuleRecord.ts";
-import { moveBlocker, threadRunsWork } from "./moveGate.ts";
+import { moveBlocker, threadRunsWork, transferBlocker } from "./moveGate.ts";
 import {
   AFTER_MOVE_MS,
   CANDIDATES_PER_CHECK,
@@ -323,7 +323,7 @@ const make = Effect.gen(function* () {
 
   const blocker = (threadId: ThreadId, ownMoveId?: string) =>
     records(threadId).pipe(
-      Effect.map((current) => moveBlocker(current, ownMoveId)),
+      Effect.map((current) => transferBlocker(current) ?? moveBlocker(current, ownMoveId)),
       Effect.orElseSucceed(() => "the thread could not be read"),
     );
 
@@ -747,10 +747,9 @@ const make = Effect.gen(function* () {
     const cannot = yield* worldfsCannotMove(environmentLabel);
     if (cannot !== undefined) return yield* fail(cannot);
     const current = yield* records(input.threadId);
-    if (state === "offered") {
-      const blocked = moveBlocker(current);
-      if (blocked !== undefined) return yield* fail(`The thread can't move now: ${blocked}.`);
-    }
+    const blocked =
+      transferBlocker(current) ?? (state === "offered" ? moveBlocker(current) : undefined);
+    if (blocked !== undefined) return yield* fail(`The thread can't move now: ${blocked}.`);
     const world = yield* worldOf(current.thread.worktreePath);
     const link = Option.getOrUndefined(
       yield* links.get(input.environmentId).pipe(Effect.mapError((error) => fail(error.message))),
@@ -862,7 +861,7 @@ const make = Effect.gen(function* () {
     function* (threadId) {
       const current = yield* records(threadId);
       const world = yield* worldOf(current.thread.worktreePath).pipe(Effect.result);
-      const gate = moveBlocker(current);
+      const gate = transferBlocker(current) ?? moveBlocker(current);
       const blocked =
         world._tag === "Failure"
           ? world.failure.message

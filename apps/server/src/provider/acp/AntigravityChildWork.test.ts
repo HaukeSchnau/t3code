@@ -1,3 +1,4 @@
+import * as NodeSqlite from "node:sqlite";
 import * as NodeURL from "node:url";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -17,6 +18,7 @@ import {
   readAntigravitySubagentTranscript,
   transcriptToSubagentEntries,
 } from "./AntigravityChildWork.ts";
+import { antigravityProjectProfile, recordAntigravityProject } from "./AntigravityProfilePaths.ts";
 import { sanitizeAntigravityToolPayload } from "./AntigravityProtocol.ts";
 import {
   autoApproved,
@@ -321,6 +323,95 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
       );
       expect(yield* read(profile, opaque, { title: null, prompt: "Readme check" })).toEqual([]);
     }),
+  );
+
+  it.effect(
+    "reads both migrated child transcripts and new ones named from inside the project",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const id = "0123456789abcdef0123";
+        const { profile } = yield* makeProfile({ steps: autoApproved });
+        const project = antigravityProjectProfile(profile, id);
+        yield* fs.makeDirectory(path.join(project, "antigravity-acp"), { recursive: true });
+        yield* fs.copy(
+          path.join(profile, "antigravity-acp", "conversations"),
+          path.join(project, "antigravity-acp", "conversations"),
+        );
+        yield* Effect.promise(() => recordAntigravityProject(profile, id, ROOT));
+        expect((yield* read(profile, `${ROOT}:1`))[0]?.steps?.length).toBe(3);
+
+        // A permission-approved child predates migration. Only the project knows its newer sibling.
+        const oldLaunch = (logUri: string) =>
+          [
+            1,
+            127,
+            invokeStep({
+              callId: "old",
+              launches: [LAUNCH],
+              children: [{ id: "older", logUri }],
+            }),
+          ] as const;
+        const old = yield* makeProfile({
+          steps: (uri) => [oldLaunch(uri.replace(CHILD, "older"))],
+        });
+        const brain = path.join(old.profile, "antigravity-acp", "brain");
+        yield* fs.rename(path.join(brain, CHILD), path.join(brain, "older"));
+        const migrated = antigravityProjectProfile(old.profile, id);
+        yield* makeProfile({
+          profile: migrated,
+          steps: (uri) => [
+            oldLaunch(old.logUri.replace(CHILD, "older")),
+            ...autoApproved(uri.replace(`/antigravity-acp/projects/${id}`, "")).map(
+              ([idx, kind, payload]) => [idx + 1, kind, payload] as const,
+            ),
+          ],
+        });
+        yield* Effect.promise(() => recordAntigravityProject(old.profile, id, ROOT));
+        const launch = describeAntigravitySubagentLaunches([LAUNCH]);
+        const sibling = { nativeTaskId: `${ROOT}:2`, ...launch };
+        const [earlier] = yield* read(old.profile, "permission", launch, [sibling]);
+        expect(earlier?.conversationId).toBe("older");
+        expect(earlier?.steps?.at(-1)?.text).toBe("marker 4242 found");
+        expect((yield* read(old.profile, sibling.nativeTaskId))[0]?.steps?.length).toBe(3);
+        // A live follower sees no completed siblings. Until the repeat is written, only the
+        // older permission launch matches in either copy of the parent.
+        const parent = (root: string) =>
+          path.join(root, "antigravity-acp", "conversations", `${ROOT}.db`);
+        yield* fs.copyFile(parent(migrated), parent(old.profile));
+        const live = (nativeTaskId: string, childSessionId?: string) =>
+          readAntigravitySubagentTranscript({
+            profileDirectory: old.profile,
+            rootSessionId: ROOT,
+            nativeTaskId,
+            childSessionId,
+            launch,
+            siblings: [sibling],
+          });
+        expect((yield* live("new-permission")).entries).toEqual([]);
+        expect((yield* live("old")).entries.at(-1)?.childKey).toBe("older");
+        expect((yield* live("permission", "older")).entries.at(-1)?.childKey).toBe("older");
+        expect((yield* read(old.profile, "permission", launch, [sibling]))[0]?.steps?.length).toBe(
+          3,
+        );
+        const database = new NodeSqlite.DatabaseSync(parent(migrated));
+        try {
+          database
+            .prepare("INSERT INTO steps (idx, step_type, step_payload) VALUES (4, 127, ?)")
+            .run(
+              invokeStep({
+                callId: "repeat",
+                launches: [LAUNCH],
+                children: [{ id: "repeated", logUri: old.logUri.replace(CHILD, "repeated") }],
+              }),
+            );
+        } finally {
+          database.close();
+        }
+        expect((yield* live("new-permission")).entries).toEqual([]);
+        expect(yield* read(old.profile, "permission", launch, [sibling])).toEqual([]);
+      }),
   );
 
   it.effect("reads no transcript outside the child's own profile path", () =>
