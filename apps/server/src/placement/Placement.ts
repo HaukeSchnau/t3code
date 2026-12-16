@@ -33,6 +33,7 @@ import { remapComposerContextAttachments } from "@t3tools/shared/composerContext
 import {
   decidePlacement,
   type PlacementOption,
+  referencedContextEnvironments,
   refersToThisMachine,
 } from "@t3tools/shared/placement";
 import { runtimeModeRank } from "../mcp/delegatedTaskModes.ts";
@@ -120,6 +121,8 @@ export interface PlacementRequest {
   readonly instanceId: ProviderInstanceId | undefined;
   readonly workspaceStrategy: ThreadLaunch.ThreadLaunchWorkspaceStrategy;
   readonly hasContext: boolean;
+  /** Environments named by portable thread/environment context records that the host must reach. */
+  readonly referencedEnvironments?: ReadonlyArray<EnvironmentId> | undefined;
   /**
    * Whether the launch may make a peer clone a repository, which adds a project there: only a
    * caller at full access and default interaction may, as for `t3_project_clone`.
@@ -799,6 +802,7 @@ const make = Effect.gen(function* () {
     cloneSource: { readonly title: string; readonly root: string } | undefined,
     runtimeMode: RuntimeMode | undefined,
     refused: string | undefined,
+    referencedEnvironments: ReadonlyArray<EnvironmentId>,
   ) {
     let report = state.report;
     let receivedAt = state.receivedAt;
@@ -852,6 +856,12 @@ const make = Effect.gen(function* () {
       state.fullAccess &&
       report?.canClone === true &&
       !cloneFailedRecently(environmentId, match.repository, now);
+    const missingReferencedEnvironment =
+      report !== null &&
+      referencedEnvironments.some(
+        (refId) =>
+          refId !== environmentId && !(report.linkedEnvironments?.includes(refId) ?? false),
+      );
     const warmth = linkRefuses
       ? unavailable(
           state.access === "read-only"
@@ -866,15 +876,17 @@ const make = Effect.gen(function* () {
             ? unavailable(`does not run ${instanceId}`)
             : match.kind === "world" && !report.worlds.includes(match.world)
               ? unavailable(`does not serve the ${match.world} world`)
-              : match.kind === "repo" && projectId === null && clonable
-                ? COLD_WARMTH
-                : match.kind !== "scratch" && projectId === null
-                  ? unavailable(
-                      match.kind === "world"
-                        ? `has no project for the ${match.world} world`
-                        : "has no clone of the repository",
-                    )
-                  : 1;
+              : missingReferencedEnvironment
+                ? unavailable("cannot reach a referenced environment")
+                : match.kind === "repo" && projectId === null && clonable
+                  ? COLD_WARMTH
+                  : match.kind !== "scratch" && projectId === null
+                    ? unavailable(
+                        match.kind === "world"
+                          ? `has no project for the ${match.world} world`
+                          : "has no clone of the repository",
+                      )
+                    : 1;
     const option: PlacementOption = {
       environmentId,
       label: report?.label ?? state.label,
@@ -961,6 +973,7 @@ const make = Effect.gen(function* () {
           request.mayClone ? cloneSource : undefined,
           request.runtimeMode,
           request.refused?.get(environmentId),
+          request.referencedEnvironments ?? [],
         ).pipe(
           Effect.map((found) => {
             const excluded = request.excluded?.get(environmentId);
@@ -1687,6 +1700,9 @@ const make = Effect.gen(function* () {
           workspaceStrategy: input.workspaceStrategy,
           hasContext:
             input.initialMessage !== undefined && messageNeedsThisMachine(input.initialMessage),
+          referencedEnvironments: referencedContextEnvironments(
+            input.initialMessage?.context?.records ?? [],
+          ),
           mayClone,
           runtimeMode: input.runtimeMode,
           // The user's own launch, or a task they scheduled.

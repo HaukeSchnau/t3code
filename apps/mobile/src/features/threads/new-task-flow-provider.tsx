@@ -26,7 +26,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { threadContextsOutsideEnvironment } from "@t3tools/shared/composerContextReferences";
-import { refersToThisMachine } from "@t3tools/shared/placement";
+import { referencedContextEnvironments, refersToThisMachine } from "@t3tools/shared/placement";
 import { isTriagePrompt, replaceTriagePlaybookLink } from "@t3tools/shared/triagePrompt";
 import * as Arr from "effect/Array";
 import { pipe } from "effect/Function";
@@ -600,6 +600,9 @@ export function NewTaskFlowProvider(
   };
 
   const providerGroups = groupByProvider(modelOptions);
+  const referencedEnvironments = referencedContextEnvironments(
+    selectedProjectDraft.context?.records ?? [],
+  );
   // The draft's machine asks its placement where Auto would start the task; no answer means no
   // machine it reaches takes placed work (patches/fleet-placement.md).
   const placementPreview = useEnvironmentQuery(
@@ -610,6 +613,7 @@ export function NewTaskFlowProvider(
             projectId: selectedProject.id,
             // The provider the send will use, so machines without it are left out.
             ...(selectedModel === null ? {} : { instanceId: selectedModel.instanceId }),
+            ...(referencedEnvironments.length === 0 ? {} : { referencedEnvironments }),
           },
         })
       : null,

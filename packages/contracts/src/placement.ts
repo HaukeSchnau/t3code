@@ -79,6 +79,8 @@ export const PlacementReport = Schema.Struct({
   projectPeakBytes: Schema.optional(NonNegativeInt),
   /** Takes threads that move here from another host (patches/capsules.md). Older servers omit it. */
   capsules: Schema.optional(Schema.Boolean),
+  /** Linked environments this host can reach. Older servers omit it. */
+  linkedEnvironments: Schema.optional(Schema.Array(EnvironmentId)),
 });
 export type PlacementReport = typeof PlacementReport.Type;
 
@@ -130,6 +132,8 @@ export const PlacementPreviewInput = Schema.Struct({
   projectId: ProjectId,
   /** The provider instance the draft will use; machines without it are left out. */
   instanceId: Schema.optional(ProviderInstanceId),
+  /** Environments named by portable thread/environment context in the draft. */
+  referencedEnvironments: Schema.optional(Schema.Array(EnvironmentId)),
 });
 export type PlacementPreviewInput = typeof PlacementPreviewInput.Type;
 

@@ -10,6 +10,7 @@ import {
   type HostResourcesSnapshot,
   type OrchestrationV2ServerCommand,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -25,6 +26,7 @@ import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -59,6 +61,11 @@ interface Setup {
   readonly endWaitFails?: boolean;
   /** What the agents slice's thread slices hold. */
   readonly slices?: ReadonlyArray<ThreadSliceMemory>;
+  /** Stored peer links reported when testing `linkedEnvironments`. */
+  readonly peerLinks?: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly expiresAt: DateTime.Utc;
+  }>;
 }
 
 // Each test asks a daemon of its own, or none, never the one this machine may run.
@@ -82,6 +89,14 @@ const layerFor = (
     Layer.provide(
       Layer.mergeAll(
         ServerSettings.layerTest({ placementAgentLimit: 1 }),
+        ...(setup.peerLinks === undefined
+          ? []
+          : [
+              Layer.mock(PeerLinks.PeerLinks)({
+                disabled: undefined,
+                stored: Effect.succeed(setup.peerLinks as never),
+              }),
+            ]),
         Layer.mock(ServerEnvironment.ServerEnvironment)({
           getDescriptor: Effect.succeed({
             environmentId: EnvironmentId.make("env-here"),
@@ -961,9 +976,41 @@ it.effect("refuses a placed launch without room when its decider can try another
       const waits = yield* placement.admit(placed);
       assert.equal(waits.placement.reason, "here at its limit of 1 agents");
       assert.isNotNull(waits.placement.waitingSince);
+      // A forced-local launch that must wait keeps why peers were skipped beside why it waits.
+      const localWait = yield* placement.admit({
+        ...placed,
+        reason: "stays here: it branches from a local commit",
+      });
+      assert.equal(
+        localWait.placement.reason,
+        "stays here: it branches from a local commit; here at its limit of 1 agents",
+      );
+      assert.isNotNull(localWait.placement.waitingSince);
       // A launch that waits because no machine had room is never refused.
       const waiting = { ...placed, waitingSince: "2026-12-04T12:00:00.000Z" };
       assert.deepEqual((yield* placement.admit(waiting, { bounce: true })).placement, waiting);
     }),
+  ),
+);
+
+it.effect("reports active linked environments and omits expired ones", () =>
+  withPlacement(
+    {
+      peerLinks: [
+        {
+          environmentId: EnvironmentId.make("env-live"),
+          expiresAt: DateTime.makeUnsafe("2100-01-01T00:00:00.000Z"),
+        },
+        {
+          environmentId: EnvironmentId.make("env-expired"),
+          expiresAt: DateTime.makeUnsafe(0),
+        },
+      ],
+    },
+    (placement) =>
+      Effect.gen(function* () {
+        const report = yield* placement.report();
+        assert.deepEqual(report.linkedEnvironments, [EnvironmentId.make("env-live")]);
+      }),
   ),
 );

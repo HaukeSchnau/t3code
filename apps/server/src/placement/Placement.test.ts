@@ -186,6 +186,7 @@ const withPeer = <A, E>(
     access = "full-access",
     label = "peer",
     linked = () => true,
+    peerReport,
     respond,
   }: {
     readonly here?: PlacementReport;
@@ -196,6 +197,8 @@ const withPeer = <A, E>(
     readonly label?: string;
     /** Whether the link is still stored when placement reads its links. */
     readonly linked?: () => boolean;
+    /** The peer's load report while `answers` is true. */
+    readonly peerReport?: PlacementReport;
     /** The peer answers only while this holds, as a sleeping machine does not. */
     readonly awake?: () => boolean;
     /** The peer's answer to anything but a load report. */
@@ -241,7 +244,7 @@ const withPeer = <A, E>(
             return HttpClientResponse.fromWeb(
               request,
               (yield* Ref.get(answers))
-                ? new Response(JSON.stringify(loadReport(label, 100)))
+                ? new Response(JSON.stringify(peerReport ?? loadReport(label, 100)))
                 : new Response(null, { status: refusal }),
             );
           }),
@@ -822,6 +825,82 @@ it.effect("uploads a launch's attachments to the machine it starts on", () => {
     },
   );
 });
+
+it.effect(
+  "places a thread with referenced environments only on peers that can reach every one",
+  () =>
+    Effect.gen(function* () {
+      const hereId = EnvironmentId.make("here");
+      const peerId = EnvironmentId.make("peer");
+      const here = loadReport("here", 10);
+
+      // Peer without a reverse link to `here` cannot read a thread referenced on `here`.
+      const noReverseLink = yield* withPeer(
+        (placement) =>
+          Effect.gen(function* () {
+            const preview = yield* placement.preview({
+              ...scratchLaunch,
+              referencedEnvironments: [hereId],
+            });
+            const decision = yield* placement.decide({
+              ...scratchLaunch,
+              referencedEnvironments: [hereId],
+            });
+            return { preview, decision };
+          }),
+        { here, peerReport: { ...loadReport("peer", 100), linkedEnvironments: [] } },
+      );
+      assert.equal(noReverseLink.preview?.environmentId, hereId);
+      assert.equal(noReverseLink.decision._tag, "Here");
+      assert.equal(
+        noReverseLink.decision.placement?.candidates.find((c) => c.environmentId === peerId)?.note,
+        "cannot reach a referenced environment",
+      );
+
+      // Older peers omitting `linkedEnvironments` are also not assumed to have a reverse link.
+      const olderPeer = yield* withPeer(
+        (placement) =>
+          placement.decide({
+            ...scratchLaunch,
+            referencedEnvironments: [hereId],
+          }),
+        { here, peerReport: loadReport("peer", 100) },
+      );
+      assert.equal(olderPeer._tag, "Here");
+      assert.equal(
+        olderPeer.placement?.candidates.find((c) => c.environmentId === peerId)?.note,
+        "cannot reach a referenced environment",
+      );
+
+      // Peer reporting a live link back to `here` can take the launch.
+      const withReverseLink = yield* withPeer(
+        (placement) =>
+          placement.decide({
+            ...scratchLaunch,
+            referencedEnvironments: [hereId],
+          }),
+        { here, peerReport: { ...loadReport("peer", 100), linkedEnvironments: [hereId] } },
+      );
+      assert.equal(withReverseLink._tag, "Peer");
+      if (withReverseLink._tag === "Peer") {
+        assert.equal(withReverseLink.environmentId, peerId);
+      }
+
+      // Peer can always reach a thread or environment reference pointing to itself.
+      const referencesPeerItself = yield* withPeer(
+        (placement) =>
+          placement.decide({
+            ...scratchLaunch,
+            referencedEnvironments: [peerId],
+          }),
+        { here, peerReport: { ...loadReport("peer", 100), linkedEnvironments: [] } },
+      );
+      assert.equal(referencesPeerItself._tag, "Peer");
+      if (referencesPeerItself._tag === "Peer") {
+        assert.equal(referencesPeerItself.environmentId, peerId);
+      }
+    }),
+);
 
 it("lets the host that began draining first drain alone, the lower id on a tie", () => {
   const peer = (id: string, since: number) => ({

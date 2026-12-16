@@ -4483,6 +4483,9 @@ const layerWsRpc = (
                 instanceId: input.instanceId,
                 workspaceStrategy: { type: "root" },
                 hasContext: false,
+                ...(input.referencedEnvironments === undefined
+                  ? {}
+                  : { referencedEnvironments: input.referencedEnvironments }),
                 mayClone: sessionMayClone,
               })
               .pipe(Effect.map((preview) => ({ preview }))),
