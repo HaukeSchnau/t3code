@@ -1,12 +1,21 @@
 import type { AcpSpawnInput } from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as PlatformError from "effect/PlatformError";
 import { isSeparateProject, projectProviderView } from "./SeparateProjectRegistry.ts";
 import * as ChildProcess from "effect/process/ChildProcess";
 
-/** The host launcher resolves persistent project registrations by cwd. Unregistered paths pass through. */
-export function projectExecutionArguments(cwd: string, command: string, args: readonly string[]) {
-  return ["auto", "--cwd", cwd, "--", command, ...args];
+/**
+ * The launch of a command in the project environment registered for `cwd`. Callers have resolved
+ * the registration already, so `exec` fails rather than running on the host if it is gone.
+ */
+export function projectExecutionArguments(
+  cwd: string,
+  command: string,
+  args: readonly string[],
+  launcherOptions: readonly string[] = [],
+) {
+  return ["exec", ...launcherOptions, "--cwd", cwd, "--", command, ...args];
 }
 
 export function withProjectExecution(
@@ -23,7 +32,7 @@ export function withProjectExecution(
   }
   const cwd = command.options.cwd;
   if (!cwd) return command;
-  return ChildProcess.prefix(command, launcher, ["auto", "--cwd", cwd, "--"]);
+  return ChildProcess.prefix(command, launcher, ["exec", "--cwd", cwd, "--"]);
 }
 
 const inspectRegistry = <A>(lookup: () => Promise<A>) =>
@@ -115,6 +124,22 @@ export const resolveSeparateProjectProvider = Effect.fn("ProjectExecution.resolv
   },
 );
 
+/**
+ * A disposable working directory for a helper run of `project`'s agent. For a separate project it
+ * is in the environment's /tmp, which the environment also shows at this host path.
+ */
+export const projectScratchDirectory = Effect.fn("ProjectExecution.scratchDirectory")(function* (
+  project: string,
+  environment: NodeJS.ProcessEnv,
+  prefix: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const separate = yield* resolveSeparateProjectProvider(project, environment);
+  if (separate === undefined) return yield* fs.makeTempDirectoryScoped({ prefix });
+  yield* fs.makeDirectory(separate.scratch, { recursive: true });
+  return yield* fs.makeTempDirectoryScoped({ directory: separate.scratch, prefix });
+});
+
 export type SeparateProjectProvider = NonNullable<
   Effect.Success<ReturnType<typeof resolveSeparateProjectProvider>>
 >;
@@ -156,6 +181,7 @@ export function separateProjectPolicy<Policy extends { readonly cwd: string | nu
 export function separateProjectAcpSpawn(
   spawn: AcpSpawnInput,
   project: SeparateProjectProvider | undefined,
+  launcherOptions: readonly string[] = [],
 ): AcpSpawnInput {
   if (project === undefined) return spawn;
   const { cwd: _hostCwd, ...launch } = spawn;
@@ -163,7 +189,7 @@ export function separateProjectAcpSpawn(
   return {
     ...launch,
     command: project.launcher,
-    args: projectExecutionArguments(project.hostCwd, spawn.command, spawn.args),
+    args: projectExecutionArguments(project.hostCwd, spawn.command, spawn.args, launcherOptions),
     ...(mcpEndpoint
       ? { env: { ...spawn.env, T3_ACP_MCP_ENDPOINT: project.endpoint(mcpEndpoint) } }
       : {}),

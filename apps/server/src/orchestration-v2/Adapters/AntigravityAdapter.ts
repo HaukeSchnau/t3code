@@ -99,6 +99,8 @@ export type AntigravityAdapterRuntimeInput = Omit<
 > & {
   readonly processEnvironment?: NodeJS.ProcessEnv;
   readonly profileMcpLogFile?: string;
+  /** The project a helper run works for, from its own disposable `cwd`. */
+  readonly project?: string;
 };
 
 export interface AntigravityAdapterOptions {
@@ -194,6 +196,8 @@ export function makeAntigravityAcpAdapterFlavor(
               profileDirectory,
               "antigravity-acp",
               "log",
+              // agent-exec shares this folder with a project environment's agy.
+              "t3",
               `acp-server-t3-${yield* options.random.uuidV4()}.log`,
             );
       let profileMcpChecked = false;

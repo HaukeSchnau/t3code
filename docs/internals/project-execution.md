@@ -10,7 +10,9 @@ directories through the launcher (`project/ProjectExecution.ts`).
 
 Registrations are keyed by canonical root, so T3 walks a cwd's ancestors to find one. An
 unregistered cwd never touches the launcher. A registered cwd whose launcher is missing fails
-instead of falling back to host execution.
+instead of falling back to host execution. T3 starts registered commands with `agent-exec exec`,
+which fails when the registration has gone since T3 resolved it, where `auto` would run them on
+the host.
 
 Every process entry point resolves execution before spawning: `ProviderProcessSpawner` for
 provider subprocesses and text generation, `ProcessRunner`, and `TerminalManager`. Codex, Claude
@@ -27,8 +29,12 @@ by an environment path resolve through `projectHostPath` in `WorkspaceFileSystem
 `AssetAccess` before T3 reads them, and Antigravity's `fs/read_text_file` requests through the same
 function.
 
-T3 reads Antigravity's sign-in, sessions and logs from its profile directory on the host, so
-agent-exec binds the `GEMINI_HOME` T3 starts agy with writable at the same path inside.
+T3 reads Antigravity's sessions and the logs it names from its profile directory on the host, and
+runs agy there itself, for sign-in and model lists, with the profile's configuration. So the
+environment must not change anything else in the profile. T3 asks for the profile with
+`--antigravity-profile` only when it launches agy, and agent-exec refuses a path outside T3's
+profile layout. Inside, the profile is a tmpfs for that launch: the host's entries are read-only,
+the sign-in is a copy, and only the session folders and `log/t3` are the host's, writable.
 
 Isolated workspaces that earlier versions created are registrations too. Deleting one runs
 `agent-exec retire --remove-checkout` from `/` (`workspace/IsolatedWorkspaces.ts`), because

@@ -21,7 +21,7 @@ it("wraps both sides of a pipeline while preserving cwd, env and pipe options", 
     assert.equal(part.options.cwd, "/project");
   }
   if (wrapped.left._tag === "StandardCommand") {
-    assert.deepEqual(wrapped.left.args, ["auto", "--cwd", "/project", "--", "printf", "a b"]);
+    assert.deepEqual(wrapped.left.args, ["exec", "--cwd", "/project", "--", "printf", "a b"]);
     assert.deepEqual(wrapped.left.options.env, { TOKEN: "value" });
   }
 });
@@ -35,7 +35,7 @@ it("leaves host probes and unconfigured environments unchanged", () => {
 it("keeps shell metacharacters literal when constructing terminal arguments", () => {
   assert.deepEqual(
     projectExecutionArguments("/project with spaces", "/bin/bash", ["-c", "echo $HOME"]),
-    ["auto", "--cwd", "/project with spaces", "--", "/bin/bash", "-c", "echo $HOME"],
+    ["exec", "--cwd", "/project with spaces", "--", "/bin/bash", "-c", "echo $HOME"],
   );
 });
 
@@ -61,16 +61,30 @@ it("starts an ACP agent through the launcher, with its MCP endpoint and slice in
   };
   assert.strictEqual(separateProjectAcpSpawn(spawn, undefined), spawn);
   assert.deepEqual(
-    separateProjectAcpSpawn(spawn, {
-      launcher: "/bin/agent-exec",
-      hostCwd: "/host/project",
-      cwd: "/home/agent/project",
-      endpoint: (url) => url.replace("127.0.0.1", "10.0.2.2"),
-      slice: "app-t3code-agents-world.slice",
-    }),
+    separateProjectAcpSpawn(
+      spawn,
+      {
+        launcher: "/bin/agent-exec",
+        hostCwd: "/host/project",
+        cwd: "/home/agent/project",
+        scratch: "/state/tmp",
+        endpoint: (url) => url.replace("127.0.0.1", "10.0.2.2"),
+        slice: "app-t3code-agents-world.slice",
+      },
+      ["--antigravity-profile", "/profile"],
+    ),
     {
       command: "/bin/agent-exec",
-      args: ["auto", "--cwd", "/host/project", "--", "/bin/agy", "acp"],
+      args: [
+        "exec",
+        "--antigravity-profile",
+        "/profile",
+        "--cwd",
+        "/host/project",
+        "--",
+        "/bin/agy",
+        "acp",
+      ],
       env: { T3_ACP_MCP_ENDPOINT: "http://10.0.2.2:4000/mcp", GEMINI_HOME: "/profile" },
       extendEnv: false,
       slice: "app-t3code-agents-world.slice",

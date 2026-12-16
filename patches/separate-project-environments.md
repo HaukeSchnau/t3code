@@ -13,9 +13,10 @@ execution backend.
 - Read registrations at `$AGENT_EXEC_STATE/projects/<sha256(canonical-root)[:20]>.json`, defaulting
   to `~/.local/state/agent-exec`. Records carry `version: 1`, `root`, `projectId`, and optionally
   `home` and `workspace.visibleRoot`. A cwd is registered when one of its canonical ancestors is.
-- Run registered commands as `<launcher> auto --cwd <cwd> -- <executable> <args...>`, with
-  arguments kept separate. Unregistered commands never touch the launcher. A registered cwd without
-  `T3CODE_EXECUTION_LAUNCHER` fails; it never falls back to host execution.
+- Run registered commands as `<launcher> exec --cwd <cwd> -- <executable> <args...>`, with
+  arguments kept separate. `exec` fails if the registration is gone by then. Unregistered
+  commands never touch the launcher. A registered cwd without `T3CODE_EXECUTION_LAUNCHER` fails; it
+  never falls back to host execution.
 - Route every process entry point: provider subprocesses such as probes and text generation through
   `ProviderProcessSpawner`, `ProcessRunner`, and `TerminalManager`.
 - Codex and Claude v2 sessions build the launcher command themselves, before upstream's agent scope
@@ -31,16 +32,20 @@ execution backend.
   parameters. Local MCP URLs use the environment's host gateway, because v2 reaches its
   orchestration and preview tools over MCP; for Antigravity that covers HTTP entries and the stdio
   bridge's `T3_ACP_MCP_ENDPOINT`.
-- Antigravity's profile (`GEMINI_HOME`) holds its file-stored Google sign-in, sessions and logs, which
-  T3 reads on the host. agent-exec binds it writable at the same path and, in a thread environment,
-  passes agy's variables (`GEMINI_*`, `AGY_*`, `SSH_CONNECTION`, `BROWSER`, `GOOGLE_API_KEY`) only to
-  a launch that carries `GEMINI_HOME`. The bind shares every Antigravity session of that profile
-  with the environment, as Claude's credentials directory is shared. A separate project's private
-  home gets the user's `~/.gemini` AGENTS.md, `mcp_config.json` and `skills.json` read-only, which
-  the profile links to. agy's `fs/read_text_file` paths resolve through `projectHostPath`.
   `device_open` binds the same gateway into the thread's agent-device launcher, which moves a
   loopback daemon URL there on every run, since the port T3 forwards to a device host changes on
   reconnect.
+- Antigravity's profile holds its sessions, which T3 reads on the host, and the configuration
+  agy runs on the host with. T3 launches agy with `--antigravity-profile`, which agent-exec accepts
+  only for T3's profile layout. agent-exec mounts a tmpfs at the profile path for that launch: the
+  host's entries read-only, the sign-in copied in, and `conversations`, `brain`, `annotations` and
+  `log/t3` shared writable. In a thread environment only that launch gets agy's variables
+  (`GEMINI_*`, `AGY_*`, `SSH_CONNECTION`, `BROWSER`, `GOOGLE_API_KEY`). Text generation starts agy
+  in the project's environment from a disposable folder in its /tmp (`projectScratchDirectory`).
+  A separate project's private home gets the user's `~/.gemini` AGENTS.md, `mcp_config.json` and
+  `skills.json` read-only, which the profile links to. agy's `fs/read_text_file` paths resolve
+  through `projectHostPath`, and T3 reads the file it opened only if it is still the one at the
+  checked path.
 - Codex metadata probes (`withCodexAppServerClient` in `provider/CodexProvider.ts`) set
   `AGENT_EXEC_ENVIRONMENT=baseline`. Listing a project's skills needs its files and the provider
   credentials, not a devenv or flake setup that can take minutes.

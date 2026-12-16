@@ -91,6 +91,7 @@ import {
 import { makeAcpNativeLoggerFactory } from "@t3tools/provider-acp/server/nativeLogging";
 import { ProviderDriverError } from "../Errors.ts";
 import {
+  projectScratchDirectory,
   resolveSeparateProjectProvider,
   separateProjectAcpSpawn,
 } from "../../project/ProjectExecution.ts";
@@ -750,9 +751,14 @@ export const AntigravityDriver: ProviderDriver<
     > {
       // `buildAntigravityAcpSpawnInput` sets `extendEnv: false`, so thread variables only reach the
       // agent's shell through `baseEnv`.
-      const { processEnvironment: threadEnvironment, profileMcpLogFile, ...runtimeInput } = input;
+      const {
+        processEnvironment: threadEnvironment,
+        profileMcpLogFile,
+        project,
+        ...runtimeInput
+      } = input;
       const separateProject = yield* resolveSeparateProjectProvider(
-        runtimeInput.cwd,
+        project ?? runtimeInput.cwd,
         hostEnvironment,
       ).pipe(
         Effect.mapError(
@@ -776,10 +782,17 @@ export const AntigravityDriver: ProviderDriver<
         ...runtimeInput,
         ...(separateProject === undefined
           ? {}
-          : { cwd: separateProject.cwd, mcpEndpoint: separateProject.endpoint }),
+          : {
+              // A helper's working directory is at the same path inside (projectScratchDirectory).
+              cwd: project === undefined ? separateProject.cwd : runtimeInput.cwd,
+              mcpEndpoint: separateProject.endpoint,
+            }),
         authMethod: auth.authMethod,
         childProcessSpawner: spawner,
-        spawn: separateProjectAcpSpawn(spawn, separateProject),
+        spawn: separateProjectAcpSpawn(spawn, separateProject, [
+          "--antigravity-profile",
+          profileDirectory,
+        ]),
         profileMcpNames,
       }).pipe(Effect.provideService(SecureRandom.SecureRandom, random));
       const startCompatible = Effect.fn("AntigravityDriver.startCompatible")(function* () {
@@ -1231,9 +1244,14 @@ export const AntigravityDriver: ProviderDriver<
       profileDirectory,
       defaultModel,
       withProcess: authFlow.withProcess,
-      makeRuntime: (cwd) =>
+      makeWorkingDirectory: (project) =>
+        projectScratchDirectory(project, hostEnvironment, "t3-antigravity-text-").pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+        ),
+      makeRuntime: ({ cwd, project }) =>
         makeRuntime({
           cwd,
+          project,
           mcpServers: [],
         }),
     });

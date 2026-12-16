@@ -656,6 +656,7 @@ describe("Antigravity in a separate project", () => {
           launcher,
           hostCwd,
           cwd: "/home/agent/project",
+          scratch: path.join(hostCwd, "tmp"),
           endpoint: (url: string) => url.replace("127.0.0.1", "10.0.2.2"),
         };
         const endpoint = "http://127.0.0.1:4000/mcp";
@@ -691,7 +692,7 @@ describe("Antigravity in a separate project", () => {
         yield* runtime.start();
 
         const launch = (yield* fs.readFileString(launches)).split("|");
-        expect(launch.slice(1, 6)).toEqual(["auto", "--cwd", hostCwd, "--", process.execPath]);
+        expect(launch.slice(1, 6)).toEqual(["exec", "--cwd", hostCwd, "--", process.execPath]);
         expect(launch[0]).not.toBe(hostCwd);
         const sessionNew = (yield* fs.readFileString(requestLog))
           .trim()
