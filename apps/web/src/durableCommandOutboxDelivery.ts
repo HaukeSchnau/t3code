@@ -1,4 +1,4 @@
-import { msg } from "gt-react";
+import { getMessages, msg } from "gt-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { StartThreadTurnInput } from "@t3tools/client-runtime/operations";
 import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
@@ -41,7 +41,6 @@ import {
   redirectPromotedDraftThread,
 } from "./composerDraftStore";
 import { toastManager } from "./components/ui/toast";
-import { m } from "./i18n/messages";
 import { readEnvironment } from "./state/environments";
 import { appAtomRegistry } from "./rpc/atomRegistry";
 import { attachmentEnvironment } from "./state/attachments";
@@ -228,6 +227,7 @@ export async function deliverDurableComposerCommand(
       ? undefined
       : entry.command.attachments.find(({ blob }) => blob === null)?.attachment.name;
   if (stranded !== undefined) {
+    const m = await getMessages();
     throw new CommandOutboxDeliveryError({
       classification: "permanent",
       message: m(
@@ -338,6 +338,7 @@ export async function deliverDurableComposerCommand(
     const placed = readEnvironment(placedRef.environmentId);
     if (placedRef !== sentRef && placed?.connection.phase !== "connected") {
       finalizePromotedDraftThreadByRef(placedRef);
+      const m = await getMessages();
       toastManager.add({
         type: "info",
         title: placed

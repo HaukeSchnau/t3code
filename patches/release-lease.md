@@ -92,7 +92,7 @@ threads (patches/thread-waits.md). Below 6 hours the updater still waits for an 
   `drain` for an older running server.
 - `EffectOutbox.ts`: `excludeTurnStarts` on `claimNext` and `nextClaimableAt`; `EffectWorker.ts`
   sets it while a lease lives. `placement/LocalPlacement.ts`: `updating` while a lease lives.
-- `Adapters/ClaudeAdapterV2.ts`: `releaseLeasePreToolUse` in `makeClaudeQueryOptions`.
+- `Adapters/ClaudeAdapter.ts`: `releaseLeasePreToolUse` in `makeClaudeQueryOptions`.
 - `Orchestrator.ts`: `dispatchMessage` queues a steer or restart send while a lease lives,
   `dispatchQueuedMessagePromoteToSteer` refuses (a deferred steer then stays queued), and
   `dispatchWithReceiptEffect` runs every command under `ReleaseLease.admitDispatch`.

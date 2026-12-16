@@ -620,7 +620,7 @@ export function useThreadListActions(): {
   };
   /** No reply needed: ends every open ask of the thread without sending the agent anything. */
   const dismissThreadAsks = async (thread: EnvironmentThreadShell) => {
-    if (!checkThreadOperationPermission(thread, "Could not end the ask")) return false;
+    if (!checkThreadOperationPermission(m, thread, m(msg("Could not end the ask")))) return false;
     selectionHaptic();
     const result = await withThreadDismissal(
       scopedThreadKey(thread.environmentId, thread.id),

@@ -6,7 +6,7 @@ import { act, render } from "../../test/render";
 import { ComposerStashMenu } from "../components/chat/ComposerStashMenu";
 import { OwnerWindowContext } from "../lib/ownerWindow";
 import { useDictationSubmissionShortcut } from "./useDictationSubmissionShortcut";
-import { useDictationShortcut } from "./useDictationShortcut";
+import { readDictationShortcutOwner, useDictationShortcut } from "./useDictationShortcut";
 
 const settings = vi.hoisted(() => ({ mode: "hold" as "hold" | "auto" | "toggle" }));
 vi.mock("../hooks/useSettings", () => ({ useClientSettings: () => settings.mode }));
@@ -289,4 +289,19 @@ it("routes pop-out Escape to dictation and leaves Enter to the focused editor", 
   const cancel = new Key("keydown", { key: "Escape", bubbles: true, cancelable: true });
   expect(field.dispatchEvent(cancel)).toBe(false);
   expect(speech.cancel).toHaveBeenCalledOnce();
+});
+
+it("gives the desktop key a popped-out thread's composer when the main window has none", async () => {
+  const frame = document.createElement("iframe");
+  document.body.append(frame);
+  const popout = frame.contentWindow!;
+  const speech = actions(true);
+  await using _screen = await render(
+    <OwnerWindowContext.Provider value={popout}>
+      <Probe speech={speech} />
+    </OwnerWindowContext.Provider>,
+  );
+  popout.focus();
+  expect(readDictationShortcutOwner()?.speech).toBe(speech);
+  frame.remove();
 });

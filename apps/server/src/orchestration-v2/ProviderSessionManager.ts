@@ -2868,10 +2868,9 @@ export const layerWithOptions = (
         const providerSessionId = entry.runtime.providerSessionId;
         // The reads below can take seconds; the idle release must not take the runtime meanwhile.
         yield* observeActivity(providerSessionId, touchActivity(providerSessionId));
-        // Any activity during these reads bumps the generation and keeps the runtime.
-        const generation =
-          (yield* Ref.get(sessions)).get(sessionKey(providerSessionId))?.idleGeneration ??
-          entry.idleGeneration;
+        // Any activity during these reads replaces the idle fiber and keeps the runtime.
+        const idleFiber = (yield* Ref.get(sessions)).get(sessionKey(providerSessionId))?.idleFiber;
+        if (idleFiber == null) return;
         const oversized = yield* outgrewMemoryBudget(entry, threadId);
         if (oversized === undefined) return;
         const hasPendingWork =
@@ -2909,7 +2908,7 @@ export const layerWithOptions = (
           reason: "idle_timeout",
           detail:
             "The agent's process grew past the size where a session starts over; reopening the provider session.",
-          onlyIfIdleGeneration: generation,
+          onlyIfIdleFiber: idleFiber,
           keepIf: hasUnfinishedRecords,
         }).pipe(logReleaseFailure(providerSessionId));
         const released =
@@ -3218,6 +3217,7 @@ export const layerWithOptions = (
             ? {}
             : {
                 mcpSignIn: {
+                  ...mcpSignIn,
                   // Held from the start: a slow agent launch can outlast the idle timeout.
                   start: (input) =>
                     holdForMcpSignIn(providerSessionId, mcpSignInKey(input)).pipe(

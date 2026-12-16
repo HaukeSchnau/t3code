@@ -2,9 +2,9 @@ import {
   retryRemainingMs,
   type EnvironmentConnectionFreshnessProjection,
 } from "@t3tools/client-runtime/state/connection-freshness";
-import { msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 export const NETWORK_DEGRADATION_HOLD_MS = 250;
 export const NETWORK_RECOVERY_HOLD_MS = 500;
@@ -41,7 +41,7 @@ function savedContentDetail(
 export function deriveTrainNetworkExperience(
   projection: EnvironmentConnectionFreshnessProjection,
   nowMs: number,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): TrainNetworkExperienceView | null {
   const { connection, snapshot } = projection;
 
@@ -153,7 +153,7 @@ export function deriveTrainNetworkExperience(
 }
 
 export function recoveredNetworkExperience(
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): TrainNetworkExperienceView {
   return {
     kind: "recovered",
@@ -168,7 +168,7 @@ export function recoveredNetworkExperience(
 
 export function retryCountdownText(
   remainingMs: number | null,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string | null {
   if (remainingMs === null) return null;
   return resolve(msg`Retrying in ${{ seconds: Math.max(1, Math.ceil(remainingMs / 1_000)) }}s`);

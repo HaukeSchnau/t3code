@@ -32,7 +32,7 @@ import {
 } from "@t3tools/shared/htmlRender";
 import * as Clipboard from "expo-clipboard";
 import * as Predicate from "effect/Predicate";
-import { getMessages, msg, T, useGT, type Msg } from "gt-react-native";
+import { getMessages, msg, T, useGT } from "gt-react-native";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Platform, Pressable, View, type ColorValue } from "react-native";
 import { useKeyboardState } from "react-native-keyboard-controller";
@@ -92,11 +92,11 @@ window.__t3HtmlRenderReceive=function(m){live&&frame.contentWindow&&frame.conten
 frame.src=${JSON.stringify(src).replace(/</g, "\\u003c")};})();</script></body></html>`;
 }
 
-const confirm = async (title: Msg, message: string, canRemember: boolean) => {
+const confirm = async (title: string, message: string, canRemember: boolean) => {
   const m = await getMessages();
   return new Promise<"allow" | "remember" | "decline">((resolve) => {
     Dialog.alert(
-      m(title),
+      title,
       message,
       [
         { text: m(msg("Cancel")), style: "cancel", onPress: () => resolve("decline") },
@@ -295,9 +295,9 @@ function HtmlRenderPage(
               if (result._tag !== "Success") throw commandFailure(result);
               return result.value;
             },
-            confirm: ({ page, tool, arguments: args, canRemember }) =>
+            confirm: async ({ page, tool, arguments: args, canRemember }) =>
               confirm(
-                msg`Allow ${{ page }} to run ${{ tool }}?`,
+                (await getMessages())(msg`Allow ${{ page }} to run ${{ tool }}?`),
                 JSON.stringify(args, null, 2),
                 canRemember,
               ),

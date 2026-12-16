@@ -56,7 +56,7 @@ type ShortcutInput = {
 
 // Several editors can bind the chord; the busy one, then the focused one, then the untargeted one wins.
 type ShortcutTargets = Map<symbol, () => ShortcutInput>;
-const targetsByWindow = new WeakMap<Window, ShortcutTargets>();
+const targetsByWindow = new Map<Window, ShortcutTargets>();
 
 function ownsShortcut(targets: ShortcutTargets, id: symbol, view: Window) {
   const entries = [...targets];
@@ -72,19 +72,31 @@ function ownsShortcut(targets: ShortcutTargets, id: symbol, view: Window) {
   return entries.find(([, read]) => !read().targetRef && !read().ownsFocus)?.[0] === id;
 }
 
-/** The editor the desktop dictation key drives, chosen as the chord chooses one. */
+const isBusy = (read: () => ShortcutInput) => {
+  const phase = read().speech.state.phase;
+  return phase !== "idle" && phase !== "error";
+};
+
+/**
+ * The editor the desktop dictation key drives, chosen as the chord chooses one: in the window
+ * dictating, else the focused one (a popped-out thread's), else the main window.
+ */
 export function readDictationShortcutOwner(): Pick<ShortcutInput, "speech" | "disabled"> | null {
-  for (const [id, read] of shortcutTargets) {
-    if (ownsShortcut(id)) return read();
+  const views = [...targetsByWindow.keys()];
+  const view =
+    views.find((candidate) => [...targetsByWindow.get(candidate)!.values()].some(isBusy)) ??
+    views.find((candidate) => candidate.document.hasFocus()) ??
+    window;
+  const targets = targetsByWindow.get(view);
+  if (!targets) return null;
+  for (const [id, read] of targets) {
+    if (ownsShortcut(targets, id, view)) return read();
   }
   return null;
 }
 
 export function isDictationShortcutBusy() {
-  return [...shortcutTargets.values()].some((read) => {
-    const phase = read().speech.state.phase;
-    return phase !== "idle" && phase !== "error";
-  });
+  return [...targetsByWindow.values()].some((targets) => [...targets.values()].some(isBusy));
 }
 
 const targetScope = (field: HTMLElement | null | undefined) =>
@@ -287,6 +299,7 @@ export function useDictationShortcut(input: ShortcutInput) {
     view.addEventListener("keydown", onKeyDown, true);
     return () => {
       targets.delete(id.current);
+      if (targets.size === 0) targetsByWindow.delete(view);
       unsubscribe?.();
       view.removeEventListener("keydown", onKeyDown, true);
     };

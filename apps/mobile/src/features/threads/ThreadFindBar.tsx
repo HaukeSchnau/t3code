@@ -37,7 +37,10 @@ function FindIconButton(props: {
   );
 }
 
-function counterLabel(session: ThreadFindSession, resolve: MessageResolver = mSource): string | null {
+function counterLabel(
+  session: ThreadFindSession,
+  resolve: MessageResolver = mSource,
+): string | null {
   if (session.query.trim().length === 0) return null;
   if (session.status === "error") return resolve(msg("Search failed"));
   if (session.status === "searching") return resolve(msg("Searching…"));

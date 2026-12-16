@@ -33,7 +33,7 @@ import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
 import { WorldThreadHooks } from "../world/WorldThreadHooks.ts";
-import { ClaudeProviderCapabilitiesV2 } from "./Adapters/ClaudeAdapterV2.ts";
+import { ClaudeProviderCapabilities } from "./Adapters/ClaudeAdapter.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as PendingSettleScripts from "./PendingSettleScripts.ts";
@@ -59,15 +59,15 @@ const delegatedFrom = {
 const taskThreadIds = [1, 2, 3].map((n) => ThreadId.make(`thread:delegated-task-${n}`));
 
 /** A provider whose turns run until the server stops them. */
-const makeAdapter = (cwd: string): ProviderAdapter.ProviderAdapterV2["Service"] => ({
+const makeAdapter = (cwd: string): ProviderAdapter.ProviderAdapter["Service"] => ({
   instanceId,
   driver,
-  getCapabilities: () => Effect.succeed(ClaudeProviderCapabilitiesV2),
+  getCapabilities: () => Effect.succeed(ClaudeProviderCapabilities),
   planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
   openSession: (session) =>
     Effect.gen(function* () {
       const now = yield* DateTime.now;
-      const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+      const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
       return {
         instanceId,
         driver,
@@ -79,7 +79,7 @@ const makeAdapter = (cwd: string): ProviderAdapter.ProviderAdapterV2["Service"] 
           status: "ready",
           cwd,
           model: modelSelection.model,
-          capabilities: ClaudeProviderCapabilitiesV2,
+          capabilities: ClaudeProviderCapabilities,
           createdAt: now,
           updatedAt: now,
           lastError: null,

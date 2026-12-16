@@ -42,6 +42,7 @@ import type * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 
+import * as NeedsYouNotifications from "../src/agentAwareness/NeedsYouNotifications.ts";
 import * as EnvironmentAuth from "../src/auth/EnvironmentAuth.ts";
 import * as PairingGrantStore from "../src/auth/PairingGrantStore.ts";
 import * as ServerSecretStore from "../src/auth/ServerSecretStore.ts";
@@ -345,6 +346,7 @@ export function makeWireBenchmarkServicesLayer(input: WireBenchmarkServicesInput
         }),
         pressure: Stream.never,
         readPressure: Effect.succeed(CALM_HOST_PRESSURE),
+        threadSlices: Effect.succeed([]),
       }),
     ),
     Layer.succeed(
@@ -355,6 +357,17 @@ export function makeWireBenchmarkServicesLayer(input: WireBenchmarkServicesInput
         enqueueCommand: Effect.fn("wireBench.ServerRuntimeStartup.enqueueCommand")(
           (effect) => effect,
         ),
+      }),
+    ),
+    // The server config stream reports whether needs-you alerts are stuck (patches/needs-you.md).
+    Layer.succeed(
+      NeedsYouNotifications.NeedsYouNotifications,
+      NeedsYouNotifications.NeedsYouNotifications.of({
+        subjects: Stream.never,
+        recorded: Effect.fn("wireBench.NeedsYouNotifications.recorded")(() => Effect.void),
+        settle: Effect.fn("wireBench.NeedsYouNotifications.settle")(() => Effect.void),
+        stalled: Stream.make(null),
+        start: Effect.void,
       }),
     ),
     Layer.succeed(
@@ -783,7 +796,9 @@ export function makeWireBenchmarkServicesLayer(input: WireBenchmarkServicesInput
     Effect.map(JjStatusReader.JjStatusReader, (base) =>
       JjStatusReader.JjStatusReader.of({
         ...base,
-        localStatus: (_cwd, gitStatus) => gitStatus,
+        localStatus: Effect.fn("wireBench.JjStatusReader.localStatus")(
+          (_cwd, gitStatus) => gitStatus,
+        ),
       }),
     ),
   ).pipe(Layer.provide(JjStatusReader.layer), Layer.provide(JjCli.layer));

@@ -1014,7 +1014,7 @@ function backgroundWorkSingleTitle(kind: BackgroundWorkKind, waiting: boolean, r
 }
 
 /** "check-in in 25m": when T3 next wakes a waiting thread that nothing else woke. */
-export function waitCheckInLabel(checkInAt: string, nowMs: number, resolve: M = mFallback): string {
+export function waitCheckInLabel(checkInAt: string, nowMs: number, resolve: M = mSource): string {
   const remainingMs = Date.parse(checkInAt) - nowMs;
   if (!(remainingMs > 0)) return resolve(msg("check-in due"));
   const minutes = Math.ceil(remainingMs / 60_000);

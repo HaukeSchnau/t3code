@@ -4,6 +4,7 @@ import {
   type PendingAskReply,
 } from "@t3tools/client-runtime/state/needs-you-triage";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { useMessages } from "gt-react";
 import { useEffect, useSyncExternalStore } from "react";
 
 import { useQuietThreadProjection, useThreadStatus } from "~/state/entities";
@@ -22,6 +23,7 @@ export function AskReplyNotices() {
 
 function AskReplyNotice(props: { readonly reply: PendingAskReply }) {
   const { reply } = props;
+  const m = useMessages();
   const threadRef = scopeThreadRef(
     EnvironmentId.make(reply.environmentId),
     ThreadId.make(reply.threadId),
@@ -38,7 +40,7 @@ function AskReplyNotice(props: { readonly reply: PendingAskReply }) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Tells the user once, when the server's stamp arrives with the accepted message.
   useEffect(() => {
     if (endedAsk === undefined || !pendingAskReplies.claim(reply.messageId)) return;
-    if (endedAsk !== "") noticeOlderAskReply(endedAsk);
-  }, [endedAsk, reply.messageId]);
+    if (endedAsk !== "") noticeOlderAskReply(endedAsk, m);
+  }, [endedAsk, m, reply.messageId]);
   return null;
 }

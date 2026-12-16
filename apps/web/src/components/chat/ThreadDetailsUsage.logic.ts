@@ -135,13 +135,9 @@ export function otherDriverPools(
       },
     ],
   ]);
-  return collectLimitPools(collectLimitAccounts(presentations), now).flatMap((pool) => {
-    if (pool.driver === activeDriver) return [];
-    const windows = pool.windows.flatMap((window) =>
-      window.currentMembers.length ? [{ ...window, members: window.currentMembers }] : [],
-    );
-    return windows.length > 0 ? [{ ...pool, windows }] : [];
-  });
+  return collectLimitPools(collectLimitAccounts(presentations), now).filter(
+    (pool) => pool.driver !== activeDriver && pool.windows.length > 0,
+  );
 }
 
 export function poolSources(window: Pick<LimitPoolWindow, "members">) {

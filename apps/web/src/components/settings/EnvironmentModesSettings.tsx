@@ -5,7 +5,6 @@ import { msg, T, useGT, useMessages, Var } from "gt-react";
 
 import { environmentCatalog } from "~/connection/catalog";
 import { shortcutLabelForCommand } from "~/keybindings";
-import { m } from "~/i18n/messages";
 import { randomUUID } from "~/lib/utils";
 import type { EnvironmentPresentation } from "~/state/environments";
 import { primaryServerKeybindingsAtom } from "~/state/server";
@@ -44,7 +43,10 @@ export function EnvironmentModesSettings({
   ) =>
     void setModes(transform).then((result) => {
       if (result._tag === "Failure")
-        toastManager.add({ type: "error", title: m(msg("Could not save environment modes")) });
+        toastManager.add({
+          type: "error",
+          title: messages(msg("Could not save environment modes")),
+        });
     });
   const update = (id: string, change: (mode: EnvironmentMode) => EnvironmentMode) =>
     save((current) => current.map((mode) => (mode.id === id ? change(mode) : mode)));

@@ -247,18 +247,21 @@ export class VoiceInputSession {
         fork?.onCommandFailure(message);
         return Promise.resolve("");
       };
+      const failCommandWith = (message: string) =>
+        getMessages().then((m) => failCommand(m(message)));
       const cleanup = preferences?.cleanup;
       if (
         !preferences ||
         !cleanup ||
         !hasAudioConsent() ||
         preferences.cleanupGrant !== readCleanupGrant()
-      )
-        return intent === "command"
-          ? failCommand(
-              fork?.commandBlocker() ?? m(msg("Transcript cleanup is off for this recording.")),
-            )
-          : null;
+      ) {
+        if (intent !== "command") return null;
+        const blocker = fork?.commandBlocker() ?? null;
+        return blocker === null
+          ? failCommandWith(msg("Transcript cleanup is off for this recording."))
+          : failCommand(blocker);
+      }
       const blocked = intent === "command" ? (fork?.commandBlocker() ?? null) : null;
       if (blocked) return failCommand(blocked);
       const cleanupPrepared = preferences.cleanupPrepared;
@@ -285,7 +288,9 @@ export class VoiceInputSession {
         )
         .then((cleaned) => cleaned.text);
       return intent === "command"
-        ? result.catch(() => failCommand(m(msg("The spoken command failed. Nothing was changed."))))
+        ? result.catch(() =>
+            failCommandWith(msg("The spoken command failed. Nothing was changed.")),
+          )
         : result;
     };
     this.controller = new VoiceInputController({

@@ -15,7 +15,6 @@ import { runVcsDriverContractSuite } from "./testing/VcsDriverContractHarness.ts
 import * as VcsDriver from "./VcsDriver.ts";
 import * as VcsDriverRegistry from "./VcsDriverRegistry.ts";
 import * as VcsProcess from "./VcsProcess.ts";
-import * as VcsProjectConfig from "./VcsProjectConfig.ts";
 
 const PlatformLayer = Layer.mergeAll(
   NodeServices.layer,
@@ -155,10 +154,7 @@ it.layer(DriverLayer)("jj checkpoints", (it) => {
 });
 
 describe("VcsDriverRegistry with jj", () => {
-  const RegistryLayer = Layer.effect(
-    VcsDriverRegistry.VcsDriverRegistry,
-    VcsDriverRegistry.make,
-  ).pipe(Layer.provide(VcsProjectConfig.layer), Layer.provideMerge(JjCliLayer));
+  const RegistryLayer = VcsDriverRegistry.layer.pipe(Layer.provideMerge(JjCliLayer));
 
   it.layer(RegistryLayer)((it) => {
     it.effect("detects jj first and marks colocated repositories as Git-compatible", () =>

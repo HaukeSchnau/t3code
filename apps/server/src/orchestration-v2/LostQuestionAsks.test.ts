@@ -34,7 +34,7 @@ import * as Ref from "effect/Ref";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapter.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
@@ -52,16 +52,16 @@ const instanceId = ProviderInstanceId.make("codex");
 const adapter = {
   instanceId,
   driver: ProviderDriverKind.make("codex"),
-  getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+  getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
   planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
   openSession: () => Effect.die("No provider process needed for lost questions"),
-} as ProviderAdapter.ProviderAdapterV2["Service"];
+} as ProviderAdapter.ProviderAdapter["Service"];
 const layerDatabase = SqlitePersistence.layerMemory;
 const layerProjections = ProjectionStore.layer.pipe(
   Layer.provide(layerDatabase),
   Layer.provide(NodeCrypto.layerDigest),
 );
-const layerWith = (provider: ProviderAdapter.ProviderAdapterV2["Service"]) =>
+const layerWith = (provider: ProviderAdapter.ProviderAdapter["Service"]) =>
   Layer.provideMerge(
     LostQuestionAsks.layer,
     Layer.mergeAll(
@@ -825,7 +825,7 @@ it.effect(
           Effect.andThen(Deferred.await(loaded)),
           Effect.andThen(load),
         );
-      const slowThreads: ProviderAdapter.ProviderAdapterV2["Service"] = {
+      const slowThreads: ProviderAdapter.ProviderAdapter["Service"] = {
         ...capturing,
         openSession: (input) =>
           Effect.map(capturing.openSession(input), (session) => ({
@@ -891,7 +891,7 @@ it.effect(
         modelSelection: { instanceId, model: "gpt-5.1-codex" },
       });
       let refuse = true;
-      const failsOnce: ProviderAdapter.ProviderAdapterV2["Service"] = {
+      const failsOnce: ProviderAdapter.ProviderAdapter["Service"] = {
         ...capturing,
         openSession: (input) =>
           Effect.map(capturing.openSession(input), (session) => ({

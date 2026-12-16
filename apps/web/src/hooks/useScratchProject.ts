@@ -91,15 +91,16 @@ export function createScratchProjectActions(input: {
 
   /** Saves `prompt` as a new no-project draft without opening it. */
   const saveScratchDraft = async (environmentId: EnvironmentId, prompt: string) => {
-    const project = await openScratchProject(environmentId, m(msg("Could not save the draft")));
+    const failureTitle = (await getMessages())(msg("Could not save the draft"));
+    const project = await openScratchProject(environmentId, failureTitle);
     if (!project) return null;
     return input
       .handleNewThread(scopeProjectRef(project.environmentId, project.id), {
         prompt,
         background: true,
       })
-      .catch((error: unknown) => {
-        reportScratchFailure(m(msg("Could not save the draft")), error);
+      .catch(async (error: unknown) => {
+        await reportScratchFailure(error, failureTitle);
         return null;
       });
   };

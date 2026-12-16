@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/global-timers -- Shelf placement timers run in web and native clients, outside an Effect runtime.
 import type { ThreadAsk, ThreadAskId, ThreadOpenAsk } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
-import { mFallback, msg, type M, type Msg } from "gt-i18n";
+import { mSource, msg, type M, type Msg } from "gt-i18n";
 
 import { threadRuntimeIsActive, type EnvironmentThreadShell } from "./models.ts";
 import {
@@ -143,7 +143,7 @@ const NEED_LABELS: Record<ThreadNeedKind, string | Msg> = {
 };
 
 /** One line for a list row: the ask's text, or what kind of request waits. */
-export function threadNeedLabel(need: ThreadNeed, resolve: M = mFallback): string {
+export function threadNeedLabel(need: ThreadNeed, resolve: M = mSource): string {
   return need.text ?? resolve(NEED_LABELS[need.kind]);
 }
 

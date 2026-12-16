@@ -506,6 +506,7 @@ it("treats a silent model test as a quiet note, not an error to retry", async ()
             bindRecording: () => ({ stop: async () => {}, cancel: () => {} }),
             cancel: () => setState(idle),
             skipPostProcessing: () => {},
+            retarget: () => {},
           };
         },
         async () => {

@@ -185,12 +185,14 @@ it.effect("stop kills a hub that ignores SIGTERM instead of leaving it running",
     if ((yield* HostProcess.Platform) === "win32") return;
     yield* Effect.promise(async () => {
       const home = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-ssh-hub-stop-"));
+      // stop finds the hub with `ps`, which NixOS keeps outside /usr/bin and /bin.
+      const ps = NodeChildProcess.execFileSync("sh", ["-c", "command -v ps"], { encoding: "utf8" });
       const run = (mode: "start" | "stop") =>
         NodeChildProcess.spawnSync(process.execPath, [], {
           input: remoteDeviceScript("owner", mode),
           env: {
             HOME: home,
-            PATH: `${NodePath.join(home, "bin")}:/usr/bin:/bin`,
+            PATH: `${NodePath.join(home, "bin")}:/usr/bin:/bin:${NodePath.dirname(ps.trim())}`,
             ANDROID_HOME: NodePath.join(home, "sdk"),
           },
           encoding: "utf8",

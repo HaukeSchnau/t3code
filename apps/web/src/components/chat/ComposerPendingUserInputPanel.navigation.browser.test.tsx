@@ -205,6 +205,7 @@ function PanelProbe(props: ProbeProps) {
         questionIndex={state.activePendingQuestionIndex}
         onToggleOption={state.onSelectActivePendingUserInputOption}
         onAdvance={state.onAdvanceActivePendingUserInput}
+        onSkip={() => {}}
         onDismiss={() => {}}
       />
     </>

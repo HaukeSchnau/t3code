@@ -4,10 +4,9 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { formatJjTurns } from "@t3tools/client-runtime/state/vcs";
 import type { EnvironmentId, JjThreadWorkRepository, ThreadId } from "@t3tools/contracts";
-import { msg, T, useGT, Var } from "gt-react";
+import { type M, getMessages, msg, T, useGT, Var } from "gt-react";
 import { useEffect, useState } from "react";
 
-import { m } from "~/i18n/messages";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { vcsEnvironment } from "~/state/vcs";
 import { Badge } from "./ui/badge";
@@ -20,7 +19,7 @@ import {
 } from "./ui/dialog";
 import { Spinner } from "./ui/spinner";
 
-const describeFailure = (cause: unknown) =>
+const describeFailure = (cause: unknown, m: M) =>
   cause instanceof Error ? cause.message : m(msg("Could not search the repositories."));
 
 type WorkState =
@@ -41,13 +40,16 @@ export function JjThreadWorkDialogPopup(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The dialog loads the thread's jj work once it opens.
   useEffect(() => {
     let cancelled = false;
-    void findWork({ environmentId, input: { threadId } }).then((result) => {
+    void findWork({ environmentId, input: { threadId } }).then(async (result) => {
       if (cancelled || (result._tag === "Failure" && isAtomCommandInterrupted(result))) return;
-      setState(
+      const next: WorkState =
         result._tag === "Failure"
-          ? { kind: "failed", message: describeFailure(squashAtomCommandFailure(result)) }
-          : { kind: "loaded", repositories: result.value.repositories },
-      );
+          ? {
+              kind: "failed",
+              message: describeFailure(squashAtomCommandFailure(result), await getMessages()),
+            }
+          : { kind: "loaded", repositories: result.value.repositories };
+      if (!cancelled) setState(next);
     });
     return () => {
       cancelled = true;

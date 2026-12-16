@@ -1577,7 +1577,7 @@ it.effect(
         });
         const open = manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
         const runTurn = Effect.fn(function* (
-          runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime,
+          runtime: ProviderAdapter.ProviderAdapterSessionRuntime,
           runOrdinal: number,
         ) {
           const subscriber = yield* runtime.subscribeEvents!();
@@ -2485,7 +2485,7 @@ function makePendingRuntimeRequestEvents(input: {
         driver: CODEX_DRIVER,
         turnItem,
       },
-    ] satisfies ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>;
+    ] satisfies ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>;
     return { events, providerEvents, requestId, nodeId };
   });
 }

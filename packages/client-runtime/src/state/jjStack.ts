@@ -1,5 +1,5 @@
 import type { JjChangeFlag, JjStackEntry, JjStatus } from "@t3tools/contracts";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 export interface JjStackRow {
@@ -67,7 +67,7 @@ function toRow(entry: JjStackEntry, threadId: string | null, resolve: M): JjStac
 export function buildJjStackView(
   status: JjStatus,
   threadId: string | null,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): JjStackView {
   const rows = status.stack.map((entry) => toRow(entry, threadId, resolve));
   const workingCopy = rows.find((row) => row.workingCopy) ?? null;

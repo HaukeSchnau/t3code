@@ -61,7 +61,10 @@ function followUpWhenLabel(followUp: FollowUp): string | null {
   return followUp.condition;
 }
 
-export function followUpActorLabel(actor: FollowUpActor, resolve: MessageResolver = mSource): string {
+export function followUpActorLabel(
+  actor: FollowUpActor,
+  resolve: MessageResolver = mSource,
+): string {
   return actor.kind === "user"
     ? resolve(msg({ context: "who changed a follow-up" })`You`)
     : actor.kind === "expiry"
@@ -72,7 +75,10 @@ export function followUpActorLabel(actor: FollowUpActor, resolve: MessageResolve
 }
 
 /** The row's second line: type, tags, date or condition, and where it came from. */
-export function followUpRowDescription(followUp: FollowUp, resolve: MessageResolver = mSource): string {
+export function followUpRowDescription(
+  followUp: FollowUp,
+  resolve: MessageResolver = mSource,
+): string {
   const origin =
     followUp.origin !== null
       ? followUp.origin.threadTitle !== null

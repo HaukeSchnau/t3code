@@ -18,11 +18,11 @@ sign-in's OAuth state in its own process, so the finish must reach the process t
 - `apps/server/src/orchestration-v2/ProviderSessionManager.ts`: a started sign-in holds its session
   open past the idle timeout for 15 minutes, keyed by thread and server. A newer attempt replaces
   the hold, and a superseded attempt's failure leaves its successor held.
-- `apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts`: a thread without a live Claude
+- `apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts`: a thread without a live Claude
   process gets one that only serves sign-ins and never takes a prompt. One lock per session
   orders its sign-ins' starts and finishes, and a finish fails as stopped when a turn has replaced the process holding the
   sign-in.
-- Tests: `McpSignIn.test.ts`, `ProviderSessionManager.test.ts` and `ClaudeAdapterV2.test.ts`.
+- Tests: `McpSignIn.test.ts`, `ProviderSessionManager.test.ts` and `ClaudeAdapter.test.ts`.
 
 Upstream reopens an idle agent only after T3's MCP gateway (Labs) signed a server in itself. The
 agent's own sign-in still needs a live session (`liveQuery` in Claude's adapter), with no idle
@@ -37,12 +37,12 @@ and the user's ask rules. Upstream shows each as an approval under Full access, 
 anyway. Claude's own waiver, `CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS`, works on macOS
 but not on Linux.
 
-- `requiresClaudeApproval` in `ClaudeAdapterV2.ts` answers a forwarded request itself once the
+- `requiresClaudeApproval` in `ClaudeAdapter.ts` answers a forwarded request itself once the
   CLI's init confirmed `bypassPermissions`. It still asks before init, after the adapter processed
   a fallback from bypass (that ask may come from a policy), and whenever the callback is installed
   for approvals: Supervised, Auto-accept edits, Plan, or a policy downgrade.
 - `docs/user/permission-modes.md` says Full access approves what Claude asks in bypass mode.
-- Test: "Full access answers the safety checks bypass still forwards" in `ClaudeAdapterV2.test.ts`.
+- Test: "Full access answers the safety checks bypass still forwards" in `ClaudeAdapter.test.ts`.
 
 Remove this once upstream answers bypass-forwarded requests itself, or Claude's waiver works on
 Linux and the fork passes it.

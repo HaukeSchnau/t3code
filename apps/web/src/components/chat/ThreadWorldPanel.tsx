@@ -31,7 +31,6 @@ import {
 import { type ReactNode, useState } from "react";
 import { useGT, useMessages } from "gt-react";
 
-import { m } from "~/i18n/messages";
 import { formatBytes } from "../../lib/formatBytes";
 import { cn } from "../../lib/utils";
 import { useEnvironmentQuery } from "../../state/query";
@@ -92,7 +91,7 @@ export function ThreadWorldPanel(props: {
         stackedThreadToast({
           type: "error",
           title: gt`Could not keep ${{ path: worldHomePath(path) }} on the host`,
-          description: thrownErrorMessage(error, m) ?? String(error),
+          description: thrownErrorMessage(error, messages) ?? String(error),
         }),
       );
     }

@@ -1623,39 +1623,42 @@ const layerMakeServer = Layer.unwrap(
       HeapSnapshot.layer,
     );
 
-    return layerServerApplication.pipe(
-      Layer.provide(CloudLink.layer.pipe(Layer.provideMerge(ConnectReachability.layer))),
-      // One directory: `/mcp` records its tools into it and page tool calls read them.
-      Layer.provideMerge(HtmlRenderBridge.layer.pipe(Layer.provide(HtmlRenderSources.layer))),
-      // One index: `/mcp` publishes into it and the page lists and their change stream read it.
-      Layer.provideMerge(HtmlRenderIndex.layerWithThreadChanges),
-      Layer.provideMerge(McpToolDirectory.layer),
-      Layer.provideMerge(layerRuntimeServices),
-      // Serve and session recovery can shut down together while the HTTP listener still owns its port.
-      Layer.merge(layerTailscaleServe),
-      // One gateway for the sessions that route through it and the /mcp/up route that serves them.
-      Layer.provideMerge(
-        McpGateway.layer.pipe(
-          Layer.provideMerge(McpClientOAuth.layer.pipe(Layer.provide(ServerSecretStore.layer))),
+    return layerServerApplication
+      .pipe(
+        Layer.provide(CloudLink.layer.pipe(Layer.provideMerge(ConnectReachability.layer))),
+        // One directory: `/mcp` records its tools into it and page tool calls read them.
+        Layer.provideMerge(HtmlRenderBridge.layer.pipe(Layer.provide(HtmlRenderSources.layer))),
+        // One index: `/mcp` publishes into it and the page lists and their change stream read it.
+        Layer.provideMerge(HtmlRenderIndex.layerWithThreadChanges),
+        Layer.provideMerge(McpToolDirectory.layer),
+        Layer.provideMerge(layerRuntimeServices),
+        // Serve and session recovery can shut down together while the HTTP listener still owns its port.
+        Layer.merge(layerTailscaleServe),
+        // One gateway for the sessions that route through it and the /mcp/up route that serves them.
+        Layer.provideMerge(
+          McpGateway.layer.pipe(
+            Layer.provideMerge(McpClientOAuth.layer.pipe(Layer.provide(ServerSecretStore.layer))),
+          ),
         ),
-      ),
-      Layer.provideMerge(AgentMcpServers.layer),
-      Layer.provideMerge(McpServerIcons.layer),
-      Layer.provideMerge(McpSessionRegistry.layer.pipe(Layer.provide(layerServerEnvironment))),
-      Layer.provide(layerActivation),
-      Layer.provideMerge(
-        RelayTracing.layerServerRelayBroker.pipe(Layer.provide(ManagedPolicy.layer)),
-      ),
-      Layer.provideMerge(layerHttpServer),
-      Layer.provide(DatabaseMigrationProgress.layer),
-      Layer.provide(layerApplicationObservability),
-      Layer.provideMerge(FetchHttpClient.layer),
-      Layer.provide(VcsProcess.layer),
-      Layer.provideMerge(AgentScopeLive.layer),
-      Layer.provideMerge(layerPlatformServices),
-      Layer.provideMerge(FeatureFlags.layer),
-      Layer.provide(Layer.succeed(HostProcess.InvokedAs, invokedAs)),
-    );
+        Layer.provideMerge(AgentMcpServers.layer),
+        Layer.provideMerge(McpServerIcons.layer),
+        Layer.provideMerge(McpSessionRegistry.layer.pipe(Layer.provide(layerServerEnvironment))),
+      )
+      .pipe(
+        Layer.provide(layerActivation),
+        Layer.provideMerge(
+          RelayTracing.layerServerRelayBroker.pipe(Layer.provide(ManagedPolicy.layer)),
+        ),
+        Layer.provideMerge(layerHttpServer),
+        Layer.provide(DatabaseMigrationProgress.layer),
+        Layer.provide(layerApplicationObservability),
+        Layer.provideMerge(FetchHttpClient.layer),
+        Layer.provide(VcsProcess.layer),
+        Layer.provideMerge(AgentScopeLive.layer),
+        Layer.provideMerge(layerPlatformServices),
+        Layer.provideMerge(FeatureFlags.layer),
+        Layer.provide(Layer.succeed(HostProcess.InvokedAs, invokedAs)),
+      );
   }),
 ).pipe(Layer.provide(ProcessRunner.layer));
 

@@ -36,6 +36,9 @@ that is a set of separate programs, dash as `/bin/sh`, x86-64 or Apple silicon, 
   Calder (`CALDER=1`). The peer MCP client resolves that name with the system resolver, and NixOS reaches
   glibc's `myhostname` and `resolve` modules only through nscd, which Calder's job sandbox lacks, so
   the lookup goes to DNS and hangs. Production hosts run nscd and resolve their peers' names.
+- `apps/server/src/device/sshDeviceScript.test.ts`: the SIGTERM stop test adds the directory of `ps` to
+  the script's `PATH`, because `stop` finds the hub with `ps`. Device hosts run the script with
+  their login `PATH`, which has `ps` on NixOS too.
 - `apps/server/src/provider/ClaudeAuth.test.ts`: the fake `claude` runs with the host's `PATH`, not
   `/usr/bin:/bin`, because it calls `touch` and `rm`.
 - `apps/server/src/provider/VendorCliInstallation.test.ts`: the fixture links `cat`, `chmod` and the
@@ -75,7 +78,7 @@ that is a set of separate programs, dash as `/bin/sh`, x86-64 or Apple silicon, 
 - `scripts/aur-release.test.ts`: the fake `gh` starts with `#!/usr/bin/env bash` instead of `#!/bin/bash`.
 - `apps/server/src/process/NonBlockingSpawner.test.ts`: the absolute-path command is `/bin/sh` instead of
   `/bin/true`, which NixOS does not have.
-- `apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts`: the watcher that stops a Claude CLI's
+- `apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts`: the watcher that stops a Claude CLI's
   process group looks for `sleep` in `/usr/bin:/bin:/run/current-system/sw/bin` before the inherited
   PATH. Upstream lists only `/usr/bin:/bin`, so on NixOS the lookup fell through to the inherited PATH,
   where a hung mount could stall it before the KILL, the case upstream's order guards against. This also

@@ -7,10 +7,9 @@ import {
   type ThreadOpenAsk,
 } from "@t3tools/contracts";
 import { askReplyMessage } from "@t3tools/shared/composerContextReferences";
-import { msg } from "gt-react";
+import { getMessages, type M, msg } from "gt-react";
 
 import { enqueueComposerSend } from "~/durableCommandOutbox";
-import { m } from "~/i18n/messages";
 import { newMessageId } from "~/lib/utils";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentSummaries } from "~/state/presentation";
@@ -86,27 +85,28 @@ export async function replyToAsk(
     .get(environmentSummaries.connectedEnvironmentIdsAtom)
     .includes(threadRef.environmentId);
   if (!connected && !askStillOpen(thread, ask.id)) {
+    const m = await getMessages();
     toastManager.add({
       type: "info",
       title: m(msg("Queued as the answer to an older ask")),
-      description: olderAskNotice(ask.text),
+      description: olderAskNotice(ask.text, m),
     });
   }
   return true;
 }
 
 /** What the agent is told about a reply to an ask that had ended. */
-function olderAskNotice(askText: string): string {
+function olderAskNotice(askText: string, m: M): string {
   return m(
     msg`"${{ ask: askText }}" had already ended. The agent is told your reply answers that ask.`,
   );
 }
 
 /** Says a reply went out as the answer to an ask that had ended, from the server's stamp. */
-export function noticeOlderAskReply(askText: string) {
+export function noticeOlderAskReply(askText: string, m: M) {
   toastManager.add({
     type: "info",
     title: m(msg("Sent as the answer to an older ask")),
-    description: olderAskNotice(askText),
+    description: olderAskNotice(askText, m),
   });
 }

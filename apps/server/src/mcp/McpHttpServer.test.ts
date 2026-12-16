@@ -73,6 +73,7 @@ import * as PreviewAutomationBroker from "./PreviewAutomationBroker.ts";
 import * as FeedbackHandlers from "./toolkits/feedback/handlers.ts";
 import { FeedbackToolkit } from "./toolkits/feedback/tools.ts";
 import * as Librarian from "../librarian/Librarian.ts";
+import * as ProcessRunner from "../processRunner.ts";
 import * as LibrarianHandlers from "./toolkits/librarian/handlers.ts";
 import { LibrarianToolkit } from "./toolkits/librarian/tools.ts";
 import { OrchestratorToolkit } from "./toolkits/orchestrator/tools.ts";
@@ -1469,31 +1470,27 @@ it.effect("offers agent feedback tools only while the setting is on, to every cl
 it.effect("lists the Librarian tools once a world in settings names its index", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const agentScope: McpInvocationContext.McpThreadInvocationScope = {
-        environmentId,
-        requestNamespace: "agentToken",
-        thread: {
-          threadId: ThreadId.make("thread-librarian"),
-          providerSessionId: "agentToken",
-          providerInstanceId: ProviderInstanceId.make("codex"),
-        },
-        client: undefined,
+      const registryContext = yield* Layer.build(layerSessionRegistry);
+      const registry = Context.get(registryContext, McpSessionRegistry.McpSessionRegistry);
+      const issued = yield* registry.issue({
+        threadId: ThreadId.make("thread-librarian"),
+        providerInstanceId: ProviderInstanceId.make("codex"),
         capabilities: new Set(["orchestration"]),
-        issuedAt: 1,
-      };
+      });
       const settingsContext = yield* Layer.build(ServerSettings.layerTest());
       const settings = Context.get(settingsContext, ServerSettings.ServerSettingsService);
       const serverLayer = McpHttpServer.layerMcpTransport(
         McpHttpServer.toolkitRegistration(LibrarianToolkit, LibrarianHandlers.layer),
       ).pipe(
+        Layer.provide(
+          Librarian.layer.pipe(
+            Layer.provide(ProcessRunner.layer),
+            Layer.provide(NodeServices.layer),
+          ),
+        ),
         Layer.provide(Layer.succeedContext(settingsContext)),
         Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
-        Layer.provide(Layer.mock(Librarian.Librarian)({})),
-        Layer.provide(
-          Layer.mock(McpSessionRegistry.McpSessionRegistry)({
-            resolve: (token) => Effect.succeed(token === "agentToken" ? agentScope : undefined),
-          }),
-        ),
+        Layer.provide(Layer.succeedContext(registryContext)),
       );
       yield* HttpRouter.serve(serverLayer, { disableListenLog: true, disableLogger: true }).pipe(
         Layer.build,
@@ -1502,7 +1499,7 @@ it.effect("lists the Librarian tools once a world in settings names its index", 
       const listed = Effect.gen(function* () {
         const headers = {
           accept: "application/json, text/event-stream",
-          authorization: "Bearer agentToken",
+          authorization: issued.config.authorizationHeader,
         };
         const initialize = yield* httpClient.post("/mcp", {
           headers,

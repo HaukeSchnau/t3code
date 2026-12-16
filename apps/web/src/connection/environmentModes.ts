@@ -5,10 +5,9 @@ import {
   type EnvironmentModeSelection,
 } from "@t3tools/client-runtime/connection";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { msg, useMessages } from "gt-react";
+import { getMessages, msg, useMessages } from "gt-react";
 
 import { toastManager } from "~/components/ui/toast";
-import { m } from "~/i18n/messages";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentCatalog } from "./catalog";
 
@@ -24,6 +23,7 @@ export function useEnvironmentModes() {
 export async function applyEnvironmentMode(
   selection: EnvironmentModeSelection | "next",
 ): Promise<void> {
+  const m = await getMessages();
   const modes = appAtomRegistry.get(environmentCatalog.modesValueAtom);
   if (modes.length === 0) {
     toastManager.add({

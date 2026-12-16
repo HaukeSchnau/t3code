@@ -30,6 +30,7 @@ import {
 } from "../pullRequest/pullRequestPresentation";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { InlineButton } from "../ui/button";
+import { BackgroundTaskTimes } from "./BackgroundTaskTimes";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import {
   BACKGROUND_WORK_TOOLTIP,
@@ -72,6 +73,7 @@ function watchDetails(link: ThreadPullRequestLink, summary: PullRequestSummary |
 
 function WatchedPullRequest({
   threadRef,
+  task,
   link,
   reference,
   pr,
@@ -79,6 +81,7 @@ function WatchedPullRequest({
   onOpen,
 }: {
   threadRef: ScopedThreadRef;
+  task: OrchestrationV2PendingBackgroundTask;
   link: ThreadPullRequestLink;
   reference: PullRequestRef | null;
   pr: ReturnType<typeof watchDetails>;
@@ -115,6 +118,7 @@ function WatchedPullRequest({
               </span>
             ) : null}
             {pr.author ? <span className="text-muted-foreground">@{pr.author}</span> : null}
+            <BackgroundTaskTimes task={task} />
           </div>
         }
         render={
@@ -240,12 +244,14 @@ export function WatchedPullRequests({
           return (
             <div className="px-2 py-1.5 text-sm" key={task.taskId}>
               {task.description}
+              <BackgroundTaskTimes task={task} />
             </div>
           );
         return (
           <WatchedPullRequest
             key={task.taskId}
             threadRef={threadRef}
+            task={task}
             link={link}
             reference={reference}
             pr={pr}

@@ -135,7 +135,9 @@ const withInlineCodeWebLinks = (fileLink: RegExp) =>
   new RegExp(`${fileLink.source}|${INLINE_CODE_WEB_LINK_PATTERN.source}`, fileLink.flags);
 
 /** Inline-code spans that link: file paths, and web URLs (patches/inline-code-links.md). */
-export const ENRICHED_INLINE_CODE_LINK_REGEX = withInlineCodeWebLinks(ENRICHED_INLINE_FILE_LINK_REGEX);
+export const ENRICHED_INLINE_CODE_LINK_REGEX = withInlineCodeWebLinks(
+  ENRICHED_INLINE_FILE_LINK_REGEX,
+);
 const ENRICHED_INLINE_CODE_LINK_WITHOUT_DRIVES_REGEX = withInlineCodeWebLinks(
   inlineCodeFileLinkRegexFor(false),
 );

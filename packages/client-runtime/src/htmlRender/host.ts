@@ -24,7 +24,7 @@ import {
 } from "@t3tools/shared/htmlRender";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 const MAX_PENDING_REQUESTS = 4;
@@ -268,7 +268,7 @@ export function makeHtmlRenderHost(options: HtmlRenderHostOptions): HtmlRenderHo
         messages = [...messages, sentAt];
         answer(id, () =>
           bridge
-            .send(htmlRenderMessage(bridge, text, options.resolve ?? mFallback))
+            .send(htmlRenderMessage(bridge, text, options.resolve ?? mSource))
             .catch((error: unknown) => {
               // A refused send never went out: the page keeps its click and its place under the
               // cap, so it can try again.

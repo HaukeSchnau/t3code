@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { projectWorkspaceGroups, workspaceLabel } from "@t3tools/client-runtime/state/workspaces";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
@@ -12,7 +13,7 @@ import { T, useGT, plural, part } from "gt-react";
 import { memo, type ReactNode, useState } from "react";
 
 import { useArchivedThreadSnapshots } from "../lib/archivedThreadsState";
-import { useThreadShellsForProjectRefs } from "../state/entities";
+import { environmentThreadShells } from "../state/threads";
 import type { EnvMode } from "./BranchToolbar.logic";
 import { ComposerContextLabel } from "./ComposerContextLabel";
 import { ComposerControl } from "./chat/ComposerControl";
@@ -76,7 +77,7 @@ export const ManagedWorkspaceSelector = memo(function ManagedWorkspaceSelector(
   const [query, setQuery] = useState("");
   const [showSettled, setShowSettled] = useState(false);
   const projectRefs = open ? [scopeProjectRef(props.environmentId, props.projectId)] : [];
-  const threads = useThreadShellsForProjectRefs(projectRefs);
+  const threads = useAtomValue(environmentThreadShells.threadShellsForProjectRefsAtom(projectRefs));
   const archiveEnvironmentIds =
     open && (showSettled || query.trim().length > 0)
       ? [props.environmentId]

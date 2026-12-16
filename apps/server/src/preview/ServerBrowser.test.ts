@@ -3008,17 +3008,16 @@ it.effect("a page's file picker goes to the controller and takes its uploaded fi
 
 // Playwright's downloaded browsers do not run on NixOS, so CI points this at a Nix build of its headless shell.
 const testChromium = process.env.T3CODE_BROWSER_TEST_CHROMIUM?.trim();
+const testChromiumLaunch = {
+  ...(testChromium ? { executablePath: testChromium } : {}),
+  headless: true,
+};
 
 /** A controlling viewer on a real Chromium page; `click` presses and releases at a point. */
 const realSelectPage = (html: string) =>
   Effect.gen(function* () {
     const chromiumBrowser = yield* Effect.acquireRelease(
-      Effect.promise(() =>
-        chromium.launch({
-          ...(testChromium ? { executablePath: testChromium } : {}),
-          headless: true,
-        }),
-      ),
+      Effect.promise(() => chromium.launch(testChromiumLaunch)),
       (launched) => Effect.promise(() => launched.close()),
     );
     const context = yield* Effect.promise(() => chromiumBrowser.newContext());
@@ -4086,7 +4085,7 @@ it.live(
     Effect.scoped(
       Effect.gen(function* () {
         const chromiumBrowser = yield* Effect.acquireRelease(
-          Effect.promise(() => chromium.launch({ headless: true })),
+          Effect.promise(() => chromium.launch(testChromiumLaunch)),
           (launched) => Effect.promise(() => launched.close()),
         );
         realContextOverride = yield* Effect.promise(() => chromiumBrowser.newContext());

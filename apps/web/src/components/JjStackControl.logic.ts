@@ -1,8 +1,8 @@
 import type { JjStackRow, JjStackView } from "@t3tools/client-runtime/state/vcs";
 import type { JjAction, JjChangeFlag, JjRunActionResult } from "@t3tools/contracts";
-import { msg, plural, part } from "gt-react";
+import { mSource, msg, plural, part } from "gt-react";
 
-import { m, type MessageResolver } from "../i18n/messages";
+import type { MessageResolver } from "../i18n/messages";
 
 export const JJ_FLAG_DESCRIPTIONS = {
   mixed: msg("Two turns edited a file before it was sealed, so this change holds both."),
@@ -27,7 +27,7 @@ export interface JjStackAction {
 export function jjStackActions(
   view: JjStackView,
   hasTrunk: boolean,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ReadonlyArray<JjStackAction> {
   const target = view.pushTarget === null ? {} : { changeId: view.pushTarget.changeId };
   const workingCopyEmpty = view.workingCopy?.empty ?? true;
@@ -60,7 +60,7 @@ export function jjStackActions(
 
 export function jjActionToast(
   result: Pick<JjRunActionResult, "summary" | "conflictedChanges">,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ) {
   const conflicts = result.conflictedChanges.length;
   if (conflicts === 0) return { type: "success" as const, title: result.summary };

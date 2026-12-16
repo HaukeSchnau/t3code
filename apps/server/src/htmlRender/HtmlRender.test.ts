@@ -7,7 +7,6 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Stream from "effect/Stream";
 import * as Base64 from "effect/encoding/Base64";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -23,6 +22,7 @@ import * as ServerConfig from "../config.ts";
 import * as HtmlRender from "./HtmlRender.ts";
 import * as HtmlRenderIndex from "./HtmlRenderIndex.ts";
 import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as PreviewBrowser from "../preview/PreviewBrowser.ts";
 
 const TEST_BROWSER_ENV = "T3CODE_TEST_HEADLESS_SHELL";
@@ -49,17 +49,8 @@ const layerHtmlRender = (
     ),
     Layer.provideMerge(McpProviderSessions.layer),
     Layer.provide(
-      Layer.succeed(
-        HtmlRenderIndex.HtmlRenderIndex,
-        HtmlRenderIndex.HtmlRenderIndex.of({
-          recordPublished: () => Effect.void,
-          isPage: () => Effect.die("This test indexes no pages."),
-          markSeen: () => Effect.die("This test indexes no pages."),
-          list: () => Effect.die("This test indexes no pages."),
-          changes: () => Stream.die("This test indexes no pages."),
-          threadChanged: () => Effect.void,
-          withPage: (_renderId, effect) => effect,
-        }),
+      HtmlRenderIndex.layer.pipe(
+        Layer.provide(SqlitePersistence.layerMemory.pipe(Layer.provide(NodeServices.layer))),
       ),
     ),
     Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-html-render-" })),

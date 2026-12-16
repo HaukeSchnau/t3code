@@ -6,9 +6,9 @@ import type {
   FollowUpThreadRef,
 } from "@t3tools/contracts";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
-import { msg, type Msg } from "gt-react";
+import { mSource, msg, type Msg } from "gt-react";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { formatRelativeTimeLabel, formatUpcomingTimestamp } from "../../timestampFormat";
 
 interface FollowUpSection {
@@ -21,7 +21,7 @@ interface FollowUpSection {
 export function followUpSections(
   followUps: ReadonlyArray<FollowUp>,
   showClosed: boolean,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ReadonlyArray<FollowUpSection> {
   const groups = groupFollowUps(followUps);
   const sections: ReadonlyArray<FollowUpSection> = [
@@ -56,7 +56,10 @@ const CLOSED_AT_LABELS: Partial<Record<FollowUpStatus, (time: string) => string 
   merged: (time) => msg`Merged ${{ time }}`,
 };
 
-export function followUpStatusLabel(status: FollowUpStatus, resolve: MessageResolver = m): string {
+export function followUpStatusLabel(
+  status: FollowUpStatus,
+  resolve: MessageResolver = mSource,
+): string {
   return resolve(STATUS_LABELS[status]);
 }
 
@@ -65,7 +68,7 @@ export function followUpWhenLabel(
   followUp: FollowUp,
   timestampFormat: TimestampFormat,
   nowMs: number,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string | null {
   if (isFollowUpClosed(followUp)) {
     const closedAt = CLOSED_AT_LABELS[followUp.status];

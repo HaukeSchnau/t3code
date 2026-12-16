@@ -815,7 +815,7 @@ Upstream-owned hooks:
 - Lost questions: `lostQuestion` on `ThreadAsk` and on `thread.ask.raise` (`threadAsks.ts`,
   `orchestrationV2.ts`) and `closedByFailure` on the runtime request. The marks:
   `ProviderSessionManager`'s release for a runtime error and `ProviderEventIngestor`'s dismissal of
-  a failed turn's questions. Claude's question callback (`ClaudeAdapterV2.ts`) skips its
+  a failed turn's questions. Claude's question callback (`ClaudeAdapter.ts`) skips its
   withdrawal when the query has closed, read through the SDK's untyped `Query.isClosed()`; the
   query runner logs `orchestration-v2.claude-query-is-closed-missing` once when the SDK lacks it.
   `ThreadAskDecider.ts` has the raise rule, keeps lost questions apart from the detector's
@@ -985,7 +985,7 @@ dismiss paths.
   and a reply's opening code fence under it. The marks:
   `ProviderSessionManager.test.ts` (a runtime-error release marks, a shutdown does not, and an
   answer that lands while a failed release writes stays), `ProviderEventIngestor.test.ts` (a failed
-  turn marks the questions it dismisses), `ClaudeAdapterV2.test.ts` (a question stays open when the
+  turn marks the questions it dismisses), `ClaudeAdapter.test.ts` (a question stays open when the
   query closes under it) and `ClaudeAgentSdkQueryRunner.test.ts` (with the real SDK and a fake CLI,
   a withdrawn question's callback sees the query open and one whose CLI exits sees it closed; one
   warning for an SDK without `isClosed`). Alerts:

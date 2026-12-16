@@ -324,9 +324,12 @@ function makeScheduledTaskDepsLayer(options: ScheduledTaskDepsOptions = {}) {
         layerGitWorkflow,
         layerTextGeneration,
         layerConfig,
-        layerServerSettings,
         ProjectionStore.layer,
-      ).pipe(Layer.provideMerge(layerDatabase), Layer.provideMerge(layerNode)),
+      ).pipe(
+        Layer.provideMerge(layerServerSettings),
+        Layer.provideMerge(layerDatabase),
+        Layer.provideMerge(layerNode),
+      ),
     ),
   );
 

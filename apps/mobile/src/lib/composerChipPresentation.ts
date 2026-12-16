@@ -115,7 +115,7 @@ export function contextChipLabel(
 
 export function askReplyChipLabel(
   record: Pick<AskReplyContextRecord, "text" | "status">,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   const standing = askReplyStanding(record);
   return standing === "replaced" || standing === "ended"

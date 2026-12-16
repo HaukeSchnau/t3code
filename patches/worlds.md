@@ -214,7 +214,7 @@ around them:
   `pullRequest/PullRequestService.ts` (`worldRoute`, and an `extra` list for
   `readWorkspaceProjects`), `orchestration-v2/CheckpointRollbackService.ts` (`prepareRewind`, and a world thread's
   repositories restored), `ProviderSessionManager.ts`
-  (one `ensure` before the workspace check), `Adapters/ClaudeAdapterV2.ts` (the PreToolUse
+  (one `ensure` before the workspace check), `Adapters/ClaudeAdapter.ts` (the PreToolUse
   matcher), `vcs/VcsStatusBroadcaster.ts`, `ProjectStore.ts`, `ProjectCommands.ts`,
   `ProjectService.ts`, `workspace/WorkspaceFolders.ts` and `workspace/TaskFolders.ts` (the
   project's `world` reaches discovery), `mcp/WorktreeMcpService.ts`, `server.ts`, and a `deleted` option on

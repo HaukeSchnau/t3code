@@ -149,6 +149,8 @@ describe("assertCheckoutIdle", () => {
               },
             },
             driver,
+            // The fork runs Git commands only in Git-compatible checkouts (patches/jujutsu.md).
+            gitCompatible: true,
           });
         };
         return VcsDriverRegistry.VcsDriverRegistry.of({

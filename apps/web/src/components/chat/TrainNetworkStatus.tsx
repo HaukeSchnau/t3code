@@ -104,10 +104,10 @@ export function TrainNetworkStatus({
 
     previouslyDegradedRef.current = false;
     // Resolved here, outside render, with the active language; the view shows for half a second.
-    setDisplayedView(recoveredNetworkExperience());
+    setDisplayedView(recoveredNetworkExperience(m));
     const timeout = window.setTimeout(() => setDisplayedView(null), NETWORK_RECOVERY_HOLD_MS);
     return () => window.clearTimeout(timeout);
-  }, [fullyRecovered, immediate, nextView]);
+  }, [fullyRecovered, immediate, m, nextView]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The retry countdown ticks with the wall clock.
   useEffect(() => {

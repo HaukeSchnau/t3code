@@ -299,6 +299,8 @@ export function makePullRequestServiceHarness(
               ...(project.trackedFolders === undefined
                 ? {}
                 : { trackedFolders: project.trackedFolders }),
+              // Fork (patches/worlds.md): world projects route reads through the world's mirrors.
+              ...(project.world == null ? {} : { world: project.world }),
               createdAt: project.createdAt,
               updatedAt: project.updatedAt,
             },
