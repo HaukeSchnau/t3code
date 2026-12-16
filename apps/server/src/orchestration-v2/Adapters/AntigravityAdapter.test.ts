@@ -783,6 +783,23 @@ describe("AntigravityAdapter profile MCP wait", () => {
         if (!address || typeof address === "string") throw new Error("Expected an HTTP listener");
 
         const calls: Array<string> = [];
+        const projectId = "0123456789abcdef0123";
+        let resolvedListener = false;
+        const separateProject =
+          outcome === "ready"
+            ? {
+                id: projectId,
+                launcher: "agent-exec",
+                hostCwd: profileDirectory,
+                cwd: profileDirectory,
+                scratch: profileDirectory,
+                endpoint: (url: string) => url,
+                listenerAddress: async () => {
+                  resolvedListener = true;
+                  return address.address;
+                },
+              }
+            : undefined;
         const inner = {
           prompt: () => Effect.sync(() => calls.push("prompt")).pipe(Effect.as(END_TURN)),
           cancel: Effect.sync(() => void calls.push("cancel")),
@@ -797,14 +814,24 @@ describe("AntigravityAdapter profile MCP wait", () => {
           makeRuntime: ({ profileMcpLogFile }) =>
             Effect.gen(function* () {
               assert.isDefined(profileMcpLogFile);
-              yield* fileSystem.makeDirectory(path.dirname(profileMcpLogFile!), {
-                recursive: true,
-              });
+              const log = separateProject
+                ? path.join(
+                    profileDirectory,
+                    "antigravity-acp",
+                    "projects",
+                    projectId,
+                    "antigravity-acp",
+                    "log",
+                    "t3",
+                    path.basename(profileMcpLogFile!),
+                  )
+                : profileMcpLogFile!;
+              yield* fileSystem.makeDirectory(path.dirname(log), { recursive: true });
               yield* fileSystem.writeFileString(
-                profileMcpLogFile!,
+                log,
                 `I1207 12:00:00.000000      50 server.go:1427] Language server listening on random port at ${address.port} for HTTP\n`,
               );
-              return inner;
+              return separateProject ? { ...inner, separateProject } : inner;
             }).pipe(Effect.orDie),
           withProcess: (_stop, task) => task,
           defaultModel: Effect.undefined,
@@ -820,6 +847,7 @@ describe("AntigravityAdapter profile MCP wait", () => {
         });
 
         yield* Effect.promise(() => checked.promise);
+        assert.equal(resolvedListener, separateProject !== undefined);
         assert.deepEqual(calls, []);
         assert.deepEqual(requests, [
           "/exa.language_server_pb.LanguageServerService/GetMcpServerStates",

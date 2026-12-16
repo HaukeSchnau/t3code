@@ -290,9 +290,10 @@ class ProjectEnvironmentTests(unittest.TestCase):
         self.assertEqual(mount(profile / "config"), ["--ro-bind", str(profile / "config"), str(profile / "config")])
         self.assertEqual(mount(profile / "AGENTS.md"), ["--symlink", str(home / ".gemini/AGENTS.md"), str(profile / "AGENTS.md")])
         self.assertEqual(mount(acp / "settings.json"), ["--ro-bind", str(acp / "settings.json"), str(acp / "settings.json")])
+        project = acp / "projects" / runtime.identity(record["root"]) / "antigravity-acp"
         for name in runtime.ANTIGRAVITY_SHARED:
-            self.assertEqual(mount(acp / name), ["--bind", str(acp / name), str(acp / name)])
-        self.assertTrue((acp / "log/t3").is_dir())
+            self.assertEqual(mount(acp / name), ["--bind", str(project / name), str(acp / name)])
+        self.assertTrue((project / "log/t3").is_dir())
         # agy's own runtime state, such as the helper it runs from bin, stays on the tmpfs.
         self.assertNotIn(str(acp / "bin"), args)
         token = args.index(str(acp / "antigravity-oauth-token"))
@@ -300,6 +301,26 @@ class ProjectEnvironmentTests(unittest.TestCase):
         fd = int(args[token - 1])
         self.assertEqual(os.read(fd, 100), b"token")
         self.assertIn((fd, True), [call.args for call in inherit.call_args_list])
+
+    def test_antigravity_projects_persist_separately_and_helpers_share_no_sessions(self):
+        profile = self.antigravity_profile()
+        acp = profile / "antigravity-acp"
+        (acp / "conversations").mkdir(exist_ok=True)
+        (acp / "conversations/old.db").write_text("resume")
+        (acp / "conversations/other.db").write_text("unrelated")
+        for key in ["a" * 20, "b" * 20, None]:
+            args, fds = [], []
+            runtime.bind_antigravity(args, profile, fds, key, helper=key is None,
+                                     resume="old" if key == "a" * 20 else None)
+            for fd in fds:
+                os.close(fd)
+            if key is None:
+                self.assertNotIn("--bind", args)
+                continue
+            folder = acp / "projects" / key / "antigravity-acp/conversations"
+            self.assertIn(str(folder), args)
+            self.assertEqual((folder / "old.db").exists(), key == "a" * 20)
+            self.assertFalse((folder / "other.db").exists())
 
     def test_antigravity_uses_only_the_account_selected_by_the_session_marker(self):
         profile = self.antigravity_profile()
@@ -312,7 +333,7 @@ class ProjectEnvironmentTests(unittest.TestCase):
 
         def sign_in_files():
             args, fds = [], []
-            runtime.bind_antigravity(args, profile, fds)
+            runtime.bind_antigravity(args, profile, fds, "a" * 20)
             for fd in fds:
                 self.addCleanup(os.close, fd)
             return {Path(args[i + 2]) for i, arg in enumerate(args) if arg == "--file"}

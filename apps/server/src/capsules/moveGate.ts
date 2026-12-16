@@ -41,6 +41,17 @@ export function threadRunsWork(records: GateRecords): boolean {
   );
 }
 
+/** Native agy sessions live on this host, outside the files a world capsule carries. */
+export function transferBlocker(records: GateRecords): string | undefined {
+  return records.providerThreads.some(
+    (thread) =>
+      thread.nativeThreadRef != null &&
+      (thread.nativeThreadRef.driver ?? thread.driver) === "antigravity",
+  )
+    ? "its Antigravity session is stored on this host"
+    : undefined;
+}
+
 /**
  * Why the thread can't stop for a move or a shelve now, or undefined when it can: only between
  * turns, with nothing running inside its provider that would die with the process

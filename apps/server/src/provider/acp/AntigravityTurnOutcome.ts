@@ -371,7 +371,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
   const segments = [...conversationSegments, `${sessionId}.db`];
   const before = yield* Effect.tryPromise({
     try: async () => {
-      const root = await antigravityProfileRoot(profileDirectory);
+      const root = await antigravityProfileRoot(profileDirectory, sessionId);
       if (root === undefined) return undefined;
       if ((await antigravityManagedPath(root, conversationSegments, "directory")) === undefined) {
         return undefined;

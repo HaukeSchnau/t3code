@@ -236,6 +236,16 @@ const make = Effect.gen(function* () {
       const profileDir = path.join(profilesDir, profile);
       if (!unreadProfiles.has(profileDir)) roots.push(path.join(profileDir, "antigravity-acp"));
     }
+    for (const root of new Set(roots)) {
+      const projects = path.join(root, "projects");
+      const ids = yield* fileSystem.readDirectoryEntries(projects).pipe(
+        Effect.map(directoryCandidateNames),
+        Effect.orElseSucceed((): ReadonlyArray<string> => []),
+      );
+      for (const id of ids) {
+        if (/^[0-9a-f]{20}$/.test(id)) roots.push(path.join(projects, id, "antigravity-acp"));
+      }
+    }
     const conversationDirs = new Set<string>();
     for (const root of roots) {
       const resolvedRoot = yield* fileSystem.realPath(root).pipe(Effect.orElseSucceed(() => root));

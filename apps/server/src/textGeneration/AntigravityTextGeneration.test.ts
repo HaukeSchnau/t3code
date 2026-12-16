@@ -94,14 +94,29 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
   // Stands in for the project environment's /tmp, which the driver chooses for a separate project.
   const scratch = path.join(root, "scratch");
   yield* fs.makeDirectory(scratch);
-  const makeWorkingDirectory: AntigravityTextGenerationOptions["makeWorkingDirectory"] = () =>
-    fs.makeTempDirectoryScoped({ directory: scratch, prefix: "t3-antigravity-text-" });
+  const makeWorkingDirectory: AntigravityTextGenerationOptions["makeWorkingDirectory"] = (
+    project,
+  ) =>
+    fs.makeTempDirectoryScoped({ directory: scratch, prefix: "t3-antigravity-text-" }).pipe(
+      Effect.map((cwd) => ({
+        cwd,
+        project: {
+          id: "0123456789abcdef0123",
+          listenerAddress: async () => "127.0.0.1",
+          hostCwd: project,
+          cwd: project,
+          scratch,
+          launcher: "/bin/agent-exec",
+          endpoint: (url: string) => url,
+        },
+      })),
+    );
 
   const makeRuntime: AntigravityTextGenerationOptions["makeRuntime"] = ({ cwd, project }) =>
     Effect.gen(function* () {
       const events = yield* Queue.unbounded<AcpSessionRuntime.AcpSessionRuntimeEvent>();
       state.workspaces.push(cwd);
-      state.projects.push(project);
+      state.projects.push(project?.hostCwd ?? "");
       expect(yield* fs.readDirectory(cwd).pipe(Effect.orDie)).toEqual([]);
       yield* Effect.addFinalizer(() =>
         Effect.gen(function* () {

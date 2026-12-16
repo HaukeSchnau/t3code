@@ -33,5 +33,40 @@ export async function antigravityManagedPath(
     : undefined;
 }
 
-export const antigravityProfileRoot = (profileDirectory: string) =>
-  NodeFSP.realpath(profileDirectory).catch(() => undefined);
+export function antigravityProjectProfile(profile: string, projectId: string) {
+  return NodePath.join(profile, "antigravity-acp", "projects", projectId);
+}
+
+// Only the server writes the index. Each agy sees just its project's native directories.
+export async function recordAntigravityProject(
+  profile: string,
+  projectId: string,
+  sessionId: string,
+) {
+  if (!/^[\w-]{1,128}$/.test(sessionId)) throw new Error("Invalid Antigravity session id");
+  const directory = NodePath.join(profile, "antigravity-acp", "session-projects");
+  await NodeFSP.mkdir(directory, { recursive: true, mode: 0o700 });
+  const file = NodePath.join(directory, sessionId);
+  try {
+    await NodeFSP.writeFile(file, projectId, { flag: "wx", mode: 0o600 });
+  } catch (error) {
+    if (
+      (error as NodeJS.ErrnoException).code !== "EEXIST" ||
+      (await NodeFSP.readFile(file, "utf8")) !== projectId
+    )
+      throw error;
+  }
+}
+
+export async function antigravityProfileRoot(profileDirectory: string, sessionId?: string) {
+  const root = await NodeFSP.realpath(profileDirectory).catch(() => undefined);
+  if (!root || !sessionId || !/^[\w-]{1,128}$/.test(sessionId)) return root;
+  const owner = await NodeFSP.readFile(
+    NodePath.join(root, "antigravity-acp", "session-projects", sessionId),
+    "utf8",
+  ).catch((error: NodeJS.ErrnoException) => (error.code === "ENOENT" ? null : undefined));
+  if (owner === null) return root;
+  if (!owner || !/^[0-9a-f]{20}$/.test(owner)) return undefined;
+  return (await antigravityManagedPath(root, ["antigravity-acp", "projects", owner], "directory"))
+    ?.path;
+}
