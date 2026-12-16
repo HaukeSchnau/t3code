@@ -401,6 +401,7 @@
         };
 
       mkWorldfs = pkgs: pkgs.callPackage ./nix/worldfs.nix { };
+      mkWorlds = pkgs: pkgs.callPackage ./nix/worlds.nix { };
 
       mkProjectRelease =
         system:
@@ -410,6 +411,7 @@
           inherit (pkgs.stdenv.hostPlatform) isLinux;
           agentExec = mkAgentExec pkgs;
           worldfs = mkWorldfs pkgs;
+          worlds = mkWorlds pkgs;
           runtimeIdentity = ''
             export HOME CODEX_HOME T3CODE_HOME
             HOME="$(project-context parameter homeDirectory)"
@@ -465,6 +467,7 @@
           descriptor = projectDescriptor;
           payloads = [
             package
+            worlds
           ]
           ++ lib.optionals isLinux [
             agentExec
@@ -492,6 +495,7 @@
         rec {
           t3code = mkT3CodePackage pkgs;
           default = t3code;
+          worlds = mkWorlds pkgs;
           projectRelease = projectReleases.${system}.package;
         }
         // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
