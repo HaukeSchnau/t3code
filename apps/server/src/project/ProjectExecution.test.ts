@@ -3,6 +3,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapter.ts";
 import {
   projectExecutionArguments,
+  separateProjectAcpSpawn,
   separateProjectSessionCapabilities,
   withProjectExecution,
 } from "./ProjectExecution.ts";
@@ -47,5 +48,32 @@ it("gives each Codex thread its own process on a launcher host", () => {
   assert.strictEqual(
     separateProjectSessionCapabilities(CodexProviderCapabilities, {}),
     CodexProviderCapabilities,
+  );
+});
+
+it("starts an ACP agent through the launcher, with its MCP endpoint and slice in the environment", () => {
+  const spawn = {
+    command: "/bin/agy",
+    args: ["acp"],
+    cwd: "/host/project",
+    env: { T3_ACP_MCP_ENDPOINT: "http://127.0.0.1:4000/mcp", GEMINI_HOME: "/profile" },
+    extendEnv: false,
+  };
+  assert.strictEqual(separateProjectAcpSpawn(spawn, undefined), spawn);
+  assert.deepEqual(
+    separateProjectAcpSpawn(spawn, {
+      launcher: "/bin/agent-exec",
+      hostCwd: "/host/project",
+      cwd: "/home/agent/project",
+      endpoint: (url) => url.replace("127.0.0.1", "10.0.2.2"),
+      slice: "app-t3code-agents-world.slice",
+    }),
+    {
+      command: "/bin/agent-exec",
+      args: ["auto", "--cwd", "/host/project", "--", "/bin/agy", "acp"],
+      env: { T3_ACP_MCP_ENDPOINT: "http://10.0.2.2:4000/mcp", GEMINI_HOME: "/profile" },
+      extendEnv: false,
+      slice: "app-t3code-agents-world.slice",
+    },
   );
 });

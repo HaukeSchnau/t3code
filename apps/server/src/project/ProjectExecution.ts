@@ -1,3 +1,4 @@
+import type { AcpSpawnInput } from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import * as Effect from "effect/Effect";
 import * as PlatformError from "effect/PlatformError";
 import { isSeparateProject, projectProviderView } from "./SeparateProjectRegistry.ts";
@@ -76,7 +77,11 @@ export const resolveProjectExecution = Effect.fn("ProjectExecution.resolve")(fun
   return withProjectExecution(command, launcher);
 });
 
-const SEPARATE_PROJECT_DRIVERS: ReadonlySet<string> = new Set(["codex", "claudeAgent"]);
+const SEPARATE_PROJECT_DRIVERS: ReadonlySet<string> = new Set([
+  "codex",
+  "claudeAgent",
+  "antigravity",
+]);
 
 /** Other providers' launch paths are unverified, so they must not start on the host instead. */
 export const assertSeparateProjectDriver = Effect.fn("ProjectExecution.assertDriver")(function* (
@@ -90,7 +95,7 @@ export const assertSeparateProjectDriver = Effect.fn("ProjectExecution.assertDri
     module: "ProjectExecution",
     method: "provider",
     description:
-      "This project runs in a separate environment, which only supports Codex and Claude. Switch the thread to one of them.",
+      "This project runs in a separate environment, which only supports Codex, Claude and Antigravity. Switch the thread to one of them.",
   });
 });
 
@@ -142,4 +147,26 @@ export function separateProjectPolicy<Policy extends { readonly cwd: string | nu
   return project !== undefined && policy.cwd === project.hostCwd
     ? { ...policy, cwd: project.cwd }
     : policy;
+}
+
+/**
+ * An ACP agent's launch for a registered project. The launcher starts from the host cwd inside
+ * the agent scope; the spawn keeps no cwd, so ProviderProcessSpawner does not route it again.
+ */
+export function separateProjectAcpSpawn(
+  spawn: AcpSpawnInput,
+  project: SeparateProjectProvider | undefined,
+): AcpSpawnInput {
+  if (project === undefined) return spawn;
+  const { cwd: _hostCwd, ...launch } = spawn;
+  const mcpEndpoint = spawn.env?.T3_ACP_MCP_ENDPOINT;
+  return {
+    ...launch,
+    command: project.launcher,
+    args: projectExecutionArguments(project.hostCwd, spawn.command, spawn.args),
+    ...(mcpEndpoint
+      ? { env: { ...spawn.env, T3_ACP_MCP_ENDPOINT: project.endpoint(mcpEndpoint) } }
+      : {}),
+    ...(project.slice === undefined ? {} : { slice: project.slice }),
+  };
 }

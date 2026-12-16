@@ -106,6 +106,8 @@ export interface AcpSpawnInput {
   readonly env?: NodeJS.ProcessEnv;
   readonly extendEnv?: boolean;
   readonly shell?: false;
+  /** A thread world's slice, which holds its agent, commands and dev servers. */
+  readonly slice?: string;
 }
 
 // A provided env is the complete child environment, as in OpenCodeRuntime. Extending it would
@@ -1547,6 +1549,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
           name: "acp",
           threadId: yield* AgentScopeThreadId,
           env: commandLookupEnv,
+          slice: options.spawn.slice,
         });
   // A shell launch (a Windows .cmd) keeps its command line; its scope can only hold it once it runs.
   const scopedSpawnCommand =

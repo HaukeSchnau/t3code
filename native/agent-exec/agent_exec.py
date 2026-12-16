@@ -159,6 +159,10 @@ def ensure_bridge(record):
         version.write_text(LAUNCHER)
 
 
+# What T3 sets for agy besides GEMINI_* and AGY_*: SSH_CONNECTION keeps its sign-in in a file.
+ANTIGRAVITY_ENVIRONMENT = {"SSH_CONNECTION", "BROWSER", "GOOGLE_API_KEY", "PYTHONUNBUFFERED", "ELECTRON_RUN_AS_NODE"}
+
+
 def bind(args, source, target=None, writable=False):
     source = Path(source)
     if source.exists():
@@ -344,6 +348,8 @@ def launch(record, cwd, command, *, project=None):
         "--dir",
         "/tmp/runtime",
     ]
+    # T3 starts Antigravity with its profile as GEMINI_HOME.
+    antigravity = os.environ.get("GEMINI_HOME")
     if workspace:
         for key, value in os.environ.items():
             if key in {
@@ -363,6 +369,8 @@ def launch(record, cwd, command, *, project=None):
                 "AGENT_EXEC_ENVIRONMENT",
                 "AGENT_EXEC_SETUP_TIMEOUT",
             } or key.startswith(("T3CODE_", "T3_", "CODEX_", "OPENAI_", "ANTHROPIC_", "CLAUDE_CODE_")):
+                environment += ["--setenv", key, value]
+            elif antigravity and (key in ANTIGRAVITY_ENVIRONMENT or key.startswith(("GEMINI_", "AGY_"))):
                 environment += ["--setenv", key, value]
             elif project and (key.startswith("PROJECT_") or key == "NOTIFY_SOCKET"):
                 environment += ["--setenv", key, value]
@@ -475,6 +483,10 @@ def launch(record, cwd, command, *, project=None):
             ".codex/AGENTS.md",
             ".claude/skills",
             ".claude/plugins",
+            # T3's Antigravity profile links these from the user's own Gemini directory.
+            ".gemini/AGENTS.md",
+            ".gemini/config/mcp_config.json",
+            ".gemini/config/skills.json",
             ".config/git",
             ".ssh",
             ".gitconfig",
@@ -593,6 +605,10 @@ def launch(record, cwd, command, *, project=None):
         # Home Manager installs this as a Nix-store symlink. Mount over its
         # resolved destination inside the namespace, not over the host symlink.
         bind(args, private_claude / "CLAUDE.md", (claude_home / "CLAUDE.md").resolve())
+    if antigravity:
+        # T3 reads agy's sign-in, sessions and logs from this profile on the host, so they must
+        # land there rather than in a private home or the thread's layer.
+        bind(args, antigravity, writable=True)
     if not workspace:
         # Non-credential account preferences and settings can remain private.
         for source, destination in [

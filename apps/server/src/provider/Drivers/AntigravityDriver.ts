@@ -91,6 +91,10 @@ import {
 import { makeAcpNativeLoggerFactory } from "@t3tools/provider-acp/server/nativeLogging";
 import { ProviderDriverError } from "../Errors.ts";
 import {
+  resolveSeparateProjectProvider,
+  separateProjectAcpSpawn,
+} from "../../project/ProjectExecution.ts";
+import {
   AntigravityProbeIncompatibility,
   makeAntigravityProvider,
 } from "../AntigravityProvider.ts";
@@ -425,6 +429,7 @@ export const AntigravityDriver: ProviderDriver<
       yield* mergeProviderInstanceEnvironment(environment),
     );
     const hostPlatform = yield* HostProcess.Platform;
+    const hostEnvironment = yield* HostProcess.Environment;
     const userHome = resolveAntigravityUserHome(
       hostPlatform,
       processEnvironment,
@@ -746,6 +751,20 @@ export const AntigravityDriver: ProviderDriver<
       // `buildAntigravityAcpSpawnInput` sets `extendEnv: false`, so thread variables only reach the
       // agent's shell through `baseEnv`.
       const { processEnvironment: threadEnvironment, profileMcpLogFile, ...runtimeInput } = input;
+      const separateProject = yield* resolveSeparateProjectProvider(
+        runtimeInput.cwd,
+        hostEnvironment,
+      ).pipe(
+        Effect.mapError(
+          (cause) =>
+            new ProviderSetupError({
+              instanceId,
+              operation: "start",
+              detail: cause.message,
+              cause,
+            }),
+        ),
+      );
       const { executable, spawn, profileMcpNames } = yield* prepareSpawn(
         runtimeInput.cwd,
         threadEnvironment === undefined
@@ -755,9 +774,12 @@ export const AntigravityDriver: ProviderDriver<
       );
       const runtime = yield* makeAntigravityAcpRuntime({
         ...runtimeInput,
+        ...(separateProject === undefined
+          ? {}
+          : { cwd: separateProject.cwd, mcpEndpoint: separateProject.endpoint }),
         authMethod: auth.authMethod,
         childProcessSpawner: spawner,
-        spawn,
+        spawn: separateProjectAcpSpawn(spawn, separateProject),
         profileMcpNames,
       }).pipe(Effect.provideService(SecureRandom.SecureRandom, random));
       const startCompatible = Effect.fn("AntigravityDriver.startCompatible")(function* () {

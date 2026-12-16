@@ -13,23 +13,28 @@ unregistered cwd never touches the launcher. A registered cwd whose launcher is 
 instead of falling back to host execution.
 
 Every process entry point resolves execution before spawning: `ProviderProcessSpawner` for
-provider subprocesses and text generation, `ProcessRunner`, and `TerminalManager`. Codex and Claude
-sessions build their launcher command before the agent scope (`process/agentScope.ts`) wraps it,
-because `systemd-run` inside the project environment cannot reach the user manager. The Codex
-command then has no cwd, so `ProviderProcessSpawner` leaves it alone.
+provider subprocesses and text generation, `ProcessRunner`, and `TerminalManager`. Codex, Claude
+and Antigravity sessions build their launcher command before the agent scope
+(`process/agentScope.ts`) wraps it, because `systemd-run` inside the project environment cannot
+reach the user manager. The Codex and Antigravity commands then have no cwd, so
+`ProviderProcessSpawner` leaves them alone.
 
 The server stays on the host. Provider traffic continues over stdio, so the v2 adapters keep the
 host cwd for the subprocess but show the agent its visible cwd (`workspace.visibleRoot`) in thread
 and turn parameters. Local MCP URLs are rewritten to the environment's host gateway, because v2
 reaches every orchestration and preview tool over the `t3-code` MCP endpoint. Files the agent names
 by an environment path resolve through `projectHostPath` in `WorkspaceFileSystem` and
-`AssetAccess` before T3 reads them.
+`AssetAccess` before T3 reads them, and Antigravity's `fs/read_text_file` requests through the same
+function.
+
+T3 reads Antigravity's sign-in, sessions and logs from its profile directory on the host, so
+agent-exec binds the `GEMINI_HOME` T3 starts agy with writable at the same path inside.
 
 Isolated workspaces that earlier versions created are registrations too. Deleting one runs
 `agent-exec retire --remove-checkout` from `/` (`workspace/IsolatedWorkspaces.ts`), because
 removal is a host operation even when the workspace's source project is itself registered; see
 [workspaces](../../patches/workspaces.md).
 
-`ProviderSessionManager` admits only the Codex and Claude drivers in registered directories, since
-their execution paths are the only verified ones. `ProjectService.update` refuses to move a
+`ProviderSessionManager` admits only the Codex, Claude and Antigravity drivers in registered
+directories, since their execution paths are the only verified ones. `ProjectService.update` refuses to move a
 registered project's root, because the registration is keyed by that root.

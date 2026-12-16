@@ -24,9 +24,20 @@ execution backend.
   not reach the user manager. Codex spawns that command without a cwd, so `ProviderProcessSpawner`
   does not route it again (`CodexAdapter.ts`). Claude points the SDK's executable at the
   launcher and starts it in upstream's process group from the host cwd
-  (`withSeparateProjectLaunch` in `ClaudeAdapter.ts`).
-- Codex and Claude show the agent its visible cwd in thread and turn parameters. Local MCP URLs use
-  the environment's host gateway, because v2 reaches its orchestration and preview tools over MCP.
+  (`withSeparateProjectLaunch` in `ClaudeAdapter.ts`). Antigravity does the same for every agy
+  runtime, text generation included, through `separateProjectAcpSpawn` in `AntigravityDriver.ts`;
+  `AcpSpawnInput.slice` puts a thread world's agy scope in the world's slice.
+- Codex, Claude and Antigravity show the agent its visible cwd in thread, turn and `session/new`
+  parameters. Local MCP URLs use the environment's host gateway, because v2 reaches its
+  orchestration and preview tools over MCP; for Antigravity that covers HTTP entries and the stdio
+  bridge's `T3_ACP_MCP_ENDPOINT`.
+- Antigravity's profile (`GEMINI_HOME`) holds its file-stored Google sign-in, sessions and logs, which
+  T3 reads on the host. agent-exec binds it writable at the same path and, in a thread environment,
+  passes agy's variables (`GEMINI_*`, `AGY_*`, `SSH_CONNECTION`, `BROWSER`, `GOOGLE_API_KEY`) only to
+  a launch that carries `GEMINI_HOME`. The bind shares every Antigravity session of that profile
+  with the environment, as Claude's credentials directory is shared. A separate project's private
+  home gets the user's `~/.gemini` AGENTS.md, `mcp_config.json` and `skills.json` read-only, which
+  the profile links to. agy's `fs/read_text_file` paths resolve through `projectHostPath`.
   `device_open` binds the same gateway into the thread's agent-device launcher, which moves a
   loopback daemon URL there on every run, since the port T3 forwards to a device host changes on
   reconnect.
@@ -37,7 +48,8 @@ execution backend.
   each thread gets its own app-server. Upstream shares one per provider instance, and the launcher
   decides where a process runs only when it starts, so a shared process would run every thread
   wherever the first one opened it.
-- `ProviderSessionManager` rejects other drivers in registered directories.
+- `ProviderSessionManager` rejects drivers other than Codex, Claude and Antigravity in registered
+  directories.
 - Agent-reported environment paths resolve through `projectHostPath` in `WorkspaceFileSystem` and
   `AssetAccess`. Identical `/tmp` or project paths in different environments must never fall back to
   an arbitrary host file.

@@ -228,6 +228,62 @@ class ProjectEnvironmentTests(unittest.TestCase):
         # bwrap applies --clearenv before the descriptor's --setenv arguments.
         self.assertLess(launched["args"].index("--clearenv"), launched["args"].index("--args"))
 
+    def test_antigravity_writes_its_profile_on_the_host(self):
+        record = self.register(self.base / "project")
+        home = self.base / "home"
+        record["home"] = str(home)
+        profile = home / ".t3/userdata/providers/antigravity/instance"
+        profile.mkdir(parents=True)
+        with (
+            patch.dict(runtime.os.environ, {"GEMINI_HOME": str(profile)}),
+            patch.object(runtime.os, "execvp") as execute,
+        ):
+            runtime.launch(record, record["root"], ["true"])
+        args = execute.call_args.args[1]
+        index = args.index(str(profile))
+        self.assertEqual(args[index - 1 : index + 2], ["--bind", str(profile), str(profile)])
+        # Over the private home, which hides the rest of the host's.
+        self.assertGreater(index, args.index(str(home)))
+
+    def test_a_workspace_passes_antigravitys_variables_only_to_antigravity(self):
+        record = self.register(self.base / "project")
+        record["home"] = str(self.base / "home")
+        record["workspace"] = {
+            "profile": "familiar",
+            "baseProfile": str(self.base / "baseline"),
+            "sourceRoot": str(self.base / "source"),
+            "visibleRoot": str(self.base / "home/project"),
+        }
+        launched = []
+
+        def run_scope(args, unit, fds):
+            environment_fd = int(args[args.index("--args") + 1])
+            launched.append(os.read(environment_fd, 1 << 20).decode().split("\0"))
+            return 0
+
+        agy = {
+            "GEMINI_HOME": str(self.base / "profile"),
+            "SSH_CONNECTION": "127.0.0.1 0 127.0.0.1 0",
+            "AGY_ACP_FORCE_FILE_STORAGE": "1",
+        }
+        with (
+            patch.dict(runtime.os.environ, {"AGENT_EXEC_DEVENV": "/bin/true"}),
+            patch.object(runtime.workspaces, "ensure_network", return_value=[]),
+            patch.object(runtime.workspaces, "ensure_process_namespace",
+                         return_value={"pid": os.getpid(), "runtime": "/tmp/runtime"}),
+            patch.object(runtime.workspaces, "provider_config"),
+            patch.object(runtime.workspaces, "run_scope", side_effect=run_scope),
+            patch.object(runtime.home_layer, "ensure", return_value=self.base / "home-view"),
+        ):
+            with patch.dict(runtime.os.environ, agy):
+                runtime.launch(record, record["root"], ["agy"])
+            with patch.dict(runtime.os.environ, {"SSH_CONNECTION": agy["SSH_CONNECTION"]}):
+                runtime.launch(record, record["root"], ["bash"])
+        for key, value in agy.items():
+            index = launched[0].index(key)
+            self.assertEqual(launched[0][index - 1 : index + 2], ["--setenv", key, value])
+        self.assertNotIn("SSH_CONNECTION", launched[1])
+
     def test_a_retained_workspace_runs_the_launchers_nix_over_its_pinned_baseline(self):
         record = self.register(self.base / "project")
         record["home"] = str(self.base / "home")

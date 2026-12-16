@@ -129,9 +129,10 @@ it.effect("launches registered providers on the host while they address the agen
 
     yield* assertSeparateProjectDriver("codex", cwd, environment);
     yield* assertSeparateProjectDriver("claudeAgent", cwd, environment);
+    yield* assertSeparateProjectDriver("antigravity", cwd, environment);
     yield* assertSeparateProjectDriver("opencode", base, environment);
     const rejected = yield* Effect.flip(assertSeparateProjectDriver("opencode", cwd, environment));
-    expect(rejected.reason.description).toContain("only supports Codex and Claude");
+    expect(rejected.reason.description).toContain("only supports Codex, Claude and Antigravity");
   }),
 );
 
