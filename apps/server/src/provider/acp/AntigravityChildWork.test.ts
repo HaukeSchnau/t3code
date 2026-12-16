@@ -17,6 +17,7 @@ import {
   readAntigravitySubagentTranscript,
   transcriptToSubagentEntries,
 } from "./AntigravityChildWork.ts";
+import { antigravityProjectProfile, recordAntigravityProject } from "./AntigravityProfilePaths.ts";
 import { sanitizeAntigravityToolPayload } from "./AntigravityProtocol.ts";
 import {
   autoApproved,
@@ -321,6 +322,33 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
       );
       expect(yield* read(profile, opaque, { title: null, prompt: "Readme check" })).toEqual([]);
     }),
+  );
+
+  it.effect(
+    "reads both migrated child transcripts and new ones named from inside the project",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const id = "0123456789abcdef0123";
+        const { profile } = yield* makeProfile({ steps: autoApproved });
+        const project = antigravityProjectProfile(profile, id);
+        yield* fs.makeDirectory(path.join(project, "antigravity-acp"), { recursive: true });
+        yield* fs.copy(
+          path.join(profile, "antigravity-acp", "conversations"),
+          path.join(project, "antigravity-acp", "conversations"),
+        );
+        yield* Effect.promise(() => recordAntigravityProject(profile, id, ROOT));
+        expect((yield* read(profile, `${ROOT}:1`))[0]?.steps?.length).toBe(3);
+
+        const fresh = yield* fs.makeTempDirectoryScoped();
+        yield* makeProfile({
+          profile: antigravityProjectProfile(fresh, id),
+          steps: (uri) => autoApproved(uri.replace(`/antigravity-acp/projects/${id}`, "")),
+        });
+        yield* Effect.promise(() => recordAntigravityProject(fresh, id, ROOT));
+        expect((yield* read(fresh, `${ROOT}:1`))[0]?.steps?.length).toBe(3);
+      }),
   );
 
   it.effect("reads no transcript outside the child's own profile path", () =>
