@@ -24,6 +24,15 @@ export const WorldSettings = Schema.Struct({
   librarianUrl: Schema.optional(
     TrimmedNonEmptyString.check(Schema.isPattern(/^https?:\/\/[^/?#@\s]+(?:\/[^?#\s]*)?$/)),
   ),
+  /**
+   * Workspace runtime mode (Path C, fu-684d1cb6): `"legacy"` uses per-thread worldfs/agent-exec;
+   * `"task"` creates collaborative host directories (`~/worlds/<slug>`) via the `world` CLI.
+   */
+  mode: Schema.optional(Schema.Literals(["legacy", "task"])),
+  /** Read-only catalog mount path for task worlds (defaults to `/catalog` on Linux, `~/catalog` on macOS). */
+  catalogPath: Schema.optional(TrimmedNonEmptyString.check(Schema.isPattern(/^\//))),
+  /** Host directory holding Task Worlds (defaults to `~/worlds`). */
+  worldsDir: Schema.optional(TrimmedNonEmptyString.check(Schema.isPattern(/^\//))),
 });
 export type WorldSettings = typeof WorldSettings.Type;
 
@@ -54,6 +63,8 @@ export const WorldThreadRepo = Schema.Struct({
   commits: NonNegativeInt,
   /** Local branches in the shared mirror with commits no remote has; they survive teardown. */
   branches: Schema.Array(WorldRepoBranch),
+  /** Active worker jj worktree names inside this Task World (`.worktrees/<worker>/<dir>`). */
+  worktrees: Schema.optional(Schema.Array(Schema.String)),
   /** Removing the thread world now would lose work. */
   lostOnTeardown: Schema.Boolean,
   error: Schema.optional(Schema.String),

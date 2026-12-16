@@ -95,6 +95,7 @@ import {
   resolveSeparateProjectProvider,
   separateProjectAcpSpawn,
 } from "../../project/ProjectExecution.ts";
+import { WorldThreadHooks } from "../../world/WorldThreadHooks.ts";
 import {
   AntigravityProbeIncompatibility,
   makeAntigravityProvider,
@@ -771,11 +772,17 @@ export const AntigravityDriver: ProviderDriver<
             }),
         ),
       );
+      const taskWorldEnv =
+        separateProject === undefined
+          ? yield* (yield* WorldThreadHooks).environment(runtimeInput.cwd)
+          : {};
+      const mergedEnv =
+        threadEnvironment === undefined && Object.keys(taskWorldEnv).length === 0
+          ? processEnvironment
+          : { ...processEnvironment, ...taskWorldEnv, ...threadEnvironment };
       const { executable, spawn, profileMcpNames } = yield* prepareSpawn(
         runtimeInput.cwd,
-        threadEnvironment === undefined
-          ? processEnvironment
-          : { ...processEnvironment, ...threadEnvironment },
+        mergedEnv,
         profileMcpLogFile,
       );
       const runtime = yield* makeAntigravityAcpRuntime({
