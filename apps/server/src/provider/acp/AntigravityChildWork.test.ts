@@ -410,6 +410,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           database.close();
         }
         expect((yield* live("new-permission")).entries).toEqual([]);
+        expect(yield* read(old.profile, "permission", launch, [sibling])).toEqual([]);
       }),
   );
 

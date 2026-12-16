@@ -342,12 +342,55 @@ class ProjectEnvironmentTests(unittest.TestCase):
             with patch.object(shutil, operation, interrupt), self.assertRaisesRegex(OSError, "disk full"):
                 runtime.import_antigravity_session(acp, project, "old")
             self.assertFalse((project / name).exists())
-        self.assertEqual((project / "brain/old/history").read_text(), "complete")
+        self.assertFalse((project / "brain/old").exists())
+        (acp / "brain/old/history").write_text("new history")
+        (acp / "conversations/old.db").write_text("new database")
+        runtime.import_antigravity_session(acp, project, "old")
+        self.assertEqual((project / "brain/old/history").read_text(), "new history")
         (project / "brain/old/history").write_text("newer")
         runtime.import_antigravity_session(acp, project, "old")
         self.assertEqual((project / "brain/old/history").read_text(), "newer")
-        self.assertEqual((acp / "brain/old/history").read_text(), "complete")
-        self.assertEqual((project / "conversations/old.db").read_text(), "database")
+        self.assertEqual((acp / "brain/old/history").read_text(), "new history")
+        self.assertEqual((project / "conversations/old.db").read_text(), "new database")
+
+    def test_antigravity_rejects_a_moving_source_and_finishes_a_verified_import_after_interruption(self):
+        acp = self.antigravity_profile() / "antigravity-acp"
+        project = acp / "projects" / ("a" * 20) / "antigravity-acp"
+        for name in runtime.ANTIGRAVITY_SHARED:
+            (project / name).mkdir(parents=True)
+        (acp / "brain/old").mkdir(parents=True)
+        history = acp / "brain/old/history"
+        database = acp / "conversations/old.db"
+        history.write_text("first history")
+        database.write_text("first database")
+        copy = shutil.copy2
+
+        def change_source(*args, **kwargs):
+            result = copy(*args, **kwargs)
+            history.write_text("second history")
+            database.write_text("second database")
+            return result
+
+        with patch.object(shutil, "copy2", change_source), self.assertRaisesRegex(ValueError, "changed"):
+            runtime.import_antigravity_session(acp, project, "old")
+        self.assertFalse((project / "brain/old").exists())
+        self.assertFalse((project / "conversations/old.db").exists())
+
+        rename = Path.rename
+
+        def interrupt(source, target):
+            if target == project / "conversations/old.db":
+                raise OSError("interrupted")
+            return rename(source, target)
+
+        with patch.object(Path, "rename", interrupt), self.assertRaisesRegex(OSError, "interrupted"):
+            runtime.import_antigravity_session(acp, project, "old")
+        self.assertEqual((project / "brain/old/history").read_text(), "second history")
+        history.write_text("third history")
+        database.write_text("third database")
+        runtime.import_antigravity_session(acp, project, "old")
+        self.assertEqual((project / "brain/old/history").read_text(), "second history")
+        self.assertEqual((project / "conversations/old.db").read_text(), "second database")
 
     def test_antigravity_imports_only_detached_inboxes_with_a_matching_launch(self):
         acp = self.antigravity_profile() / "antigravity-acp"
