@@ -235,7 +235,7 @@ describe("runProcess", () => {
         }),
       );
       expect(spawned).toEqual([
-        ["/bin/agent-exec", "auto", "--cwd", root, "--", "agent-device", "open"],
+        ["/bin/agent-exec", "exec", "--cwd", root, "--", "agent-device", "open"],
         ["agent-device", "open"],
       ]);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),

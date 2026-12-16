@@ -159,6 +159,61 @@ def ensure_bridge(record):
         version.write_text(LAUNCHER)
 
 
+# What T3 sets for agy besides GEMINI_* and AGY_*: SSH_CONNECTION keeps its sign-in in a file.
+ANTIGRAVITY_ENVIRONMENT = {"SSH_CONNECTION", "BROWSER", "GOOGLE_API_KEY", "PYTHONUNBUFFERED", "ELECTRON_RUN_AS_NODE"}
+# What agy writes below antigravity-acp that T3 reads on the host: sessions, and the logs T3 names.
+ANTIGRAVITY_SHARED = ["conversations", "brain", "annotations", "log/t3"]
+
+
+def antigravity_profile(path):
+    """T3's profile for one Antigravity instance, <T3 state>/providers/antigravity/<SHA-256 of the
+    instance id> (resolveAntigravityInstanceDirectories). Anything else, such as a home directory,
+    is refused."""
+    profile = Path(path)
+    if not (
+        profile.is_absolute()
+        and re.search(r"/providers/antigravity/[0-9a-f]{64}\Z", path)
+        and profile.is_dir()
+        and profile.resolve(strict=True) == profile
+        and profile.stat().st_uid == os.getuid()
+    ):
+        raise ValueError(f"Not a T3 Antigravity profile: {path}")
+    return profile
+
+
+def bind_antigravity(args, profile, fds):
+    """agy's own state lives on a tmpfs for this launch. The host's configuration is read-only, its
+    sign-in a copy, and only the files T3 reads are shared, so nothing the environment writes is
+    run or followed by T3 or a host-side agy."""
+    acp = profile / "antigravity-acp"
+    args += ["--perms", "0700", "--tmpfs", str(profile)]
+    for entry in sorted(profile.iterdir()):
+        if entry.is_symlink():
+            # T3 links the user's own Gemini files, which the environment's home shows.
+            args += ["--symlink", os.readlink(entry), str(entry)]
+        elif entry.name != acp.name:
+            bind(args, entry, entry)
+    args += ["--perms", "0700", "--dir", str(acp)]
+    bind(args, acp / "settings.json")
+    for name in ANTIGRAVITY_SHARED:
+        (acp / name).mkdir(mode=0o700, parents=True, exist_ok=True)
+        bind(args, acp / name, writable=True)
+    # agy can keep two accounts. Match its session selection in antigravityUsageLimits.ts.
+    legacy = acp / "antigravity-oauth-token"
+    unified = acp / "antigravity-oauth-token-unified"
+    marker = acp / "antigravity-oauth-token-unified-session"
+    enabled = os.environ.get("AGY_UNIFIED_LOGIN", "").strip().lower() in ("", "1", "true", "on")
+    sign_in = (unified, marker) if enabled and marker.exists() else (legacy,)
+    for path in sign_in:
+        try:
+            # agy replaces these files by renaming over them, which a bind mount would refuse.
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        except FileNotFoundError:
+            return
+        fds.append(fd)
+        args += ["--perms", "0600", "--file", str(fd), str(path)]
+
+
 def bind(args, source, target=None, writable=False):
     source = Path(source)
     if source.exists():
@@ -302,7 +357,7 @@ def hosts_file(host_hosts=Path("/etc/hosts")):
     return "\n".join(kept) + "\n"
 
 
-def launch(record, cwd, command, *, project=None):
+def launch(record, cwd, command, *, project=None, antigravity=None):
     runtime = sys.modules[__name__]
     project_files.ensure(runtime, record)
     project_files.isolate_devenv_cwd(runtime, record, cwd)
@@ -363,6 +418,8 @@ def launch(record, cwd, command, *, project=None):
                 "AGENT_EXEC_ENVIRONMENT",
                 "AGENT_EXEC_SETUP_TIMEOUT",
             } or key.startswith(("T3CODE_", "T3_", "CODEX_", "OPENAI_", "ANTHROPIC_", "CLAUDE_CODE_")):
+                environment += ["--setenv", key, value]
+            elif antigravity and (key in ANTIGRAVITY_ENVIRONMENT or key.startswith(("GEMINI_", "AGY_"))):
                 environment += ["--setenv", key, value]
             elif project and (key.startswith("PROJECT_") or key == "NOTIFY_SOCKET"):
                 environment += ["--setenv", key, value]
@@ -593,6 +650,23 @@ def launch(record, cwd, command, *, project=None):
         # Home Manager installs this as a Nix-store symlink. Mount over its
         # resolved destination inside the namespace, not over the host symlink.
         bind(args, private_claude / "CLAUDE.md", (claude_home / "CLAUDE.md").resolve())
+    passed_fds = []
+    if antigravity:
+        if not workspace:
+            executable = Path(command[0])
+            if executable.is_relative_to(host_home) and executable.is_file():
+                bind(args, executable)
+            for name in [
+                "AGENTS.md",
+                "GEMINI.md",
+                "config/mcp_config.json",
+                "config/skills.json",
+                "config/rules",
+                "config/skills",
+                "antigravity-cli/skills",
+            ]:
+                bind(args, host_home / ".gemini" / name)
+        bind_antigravity(args, antigravity, passed_fds)
     if not workspace:
         # Non-credential account preferences and settings can remain private.
         for source, destination in [
@@ -815,10 +889,10 @@ def launch(record, cwd, command, *, project=None):
     if project and os.environ.get("PROJECT_EXECUTION_ACTION") == "manager":
         # Project's service already belongs to the workspace slice. Its native
         # readiness notification must come from that service's own cgroup.
-        return workspaces.run_scope(args, None, [*namespace_fds, environment_fd])
+        return workspaces.run_scope(args, None, [*namespace_fds, environment_fd, *passed_fds])
     if workspace and in_slice(thread_slice(record)):
         # T3 started this launch in a scope of the thread's slice already, such as its provider's.
-        for fd in [*namespace_fds, environment_fd]:
+        for fd in [*namespace_fds, environment_fd, *passed_fds]:
             os.set_inheritable(fd, True)
         os.execvp(args[0], args)
     if workspace:
@@ -839,8 +913,9 @@ def launch(record, cwd, command, *, project=None):
             ),
             *args,
         ]
-        return workspaces.run_scope(args, scope, [*namespace_fds, environment_fd])
-    os.set_inheritable(environment_fd, True)
+        return workspaces.run_scope(args, scope, [*namespace_fds, environment_fd, *passed_fds])
+    for fd in [environment_fd, *passed_fds]:
+        os.set_inheritable(fd, True)
     os.execvp(args[0], args)
 
 
@@ -1195,6 +1270,8 @@ def main():
         command.add_argument("--setup-timeout", type=int,
                              help="Seconds over which a devenv setup step must average 1%% of a CPU, "
                                   "and a lock wait may last (default: 900)")
+        command.add_argument("--antigravity-profile",
+                             help="T3's Antigravity profile for this launch of agy, set up in the environment")
         command.add_argument("command", nargs=argparse.REMAINDER)
     server = sub.add_parser("bridge")
     server.add_argument("--root", required=True)
@@ -1313,7 +1390,8 @@ def main():
             raise ValueError("Missing command")
         record = lookup(args.cwd)
         if record and not os.environ.get("AGENT_EXEC_INSIDE"):
-            return launch(record, args.cwd, command)
+            antigravity = args.antigravity_profile and antigravity_profile(args.antigravity_profile)
+            return launch(record, args.cwd, command, antigravity=antigravity)
         elif args.operation == "exec" and not record:
             raise ValueError("No separate environment registered here")
         else:
