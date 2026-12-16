@@ -127,6 +127,11 @@ A refresh keeps the redesign's file for these, so the next one need not port the
 - The image gallery cancels unfinished downloads when it advances or closes (#54228): the
   redesign's thumbnail strip shows full previews of every image, so each one downloads anyway.
   Hauke chose to keep the previews; the gallery test checks thumbnail navigation instead.
+- A silent dictation is a quiet "No speech heard" note (#56593): the redesign's one
+  `ComposerSpeechButton` serves Settings, the composer and text fields and already shows silence
+  quietly, so upstream's `ComposerSpeechControls` and `ComposerSpeechNotice` stay out.
+- Compact model rows with a leading provider icon (#35777): the redesign's `ModelListRow` has no
+  leading icon; only the picker trigger takes `size="compact"`.
 - The worktree check shows the project in its details (upstream's `check-project` stage): the
   redesign's setup row has no details pane, so it shows only "Checking project and base branch"
   and hides Cancel and Work locally until setup starts.

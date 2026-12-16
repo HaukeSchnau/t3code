@@ -282,7 +282,9 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
               <>
                 <T>Only agents working in this project get these.</T>
                 {projects.length > 1 ? (
-                  <span className="block truncate font-mono text-xs">{project.workspaceRoot}</span>
+                  <span className="block truncate font-mono text-caption">
+                    {project.workspaceRoot}
+                  </span>
                 ) : null}
               </>
             }
@@ -335,18 +337,23 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
             const provider =
               settings?.providerInstances[approval.instanceId]?.displayName ??
               (approval.instanceId === "codex" ? "Codex" : approval.instanceId);
-            const detail = [checkout, provider].join(" · ");
             return (
               <SettingsRow
                 key={codexMcpToolApprovalKey(approval)}
                 title={approval.tool}
-                description={detail}
+                description={
+                  <span className="flex min-w-0 gap-3">
+                    <span className="truncate">{checkout}</span>
+                    <span className="shrink-0">{provider}</span>
+                  </span>
+                }
                 control={
                   <Button
                     size="sm"
-                    variant="outline"
+                    variant="secondary"
                     disabled={!canWriteSettings}
-                    aria-label={`${gt`Revoke approval for ${{ tool: approval.tool }}`} · ${detail}`}
+                    aria-label={gt`Revoke approval for ${{ tool: approval.tool }}`}
+                    aria-description={`${checkout}, ${provider}`}
                     onClick={() =>
                       void updateSettings({
                         environmentId,

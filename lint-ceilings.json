@@ -489,6 +489,7 @@
     "apps/web/src/components/ui/toggle.tsx": 2,
     "apps/web/src/components/ui/wizard.tsx": 6,
     "apps/web/src/components/usage/UsageLimits.tsx": 1,
+    "apps/web/src/components/usage/UsageLimitsPooled.tsx": 12,
     "apps/web/src/components/usage/UsagePage.tsx": 4,
     "apps/web/src/components/usage/UsagePriceOverrides.tsx": 1,
     "apps/web/src/components/usage/UsageProviderChart.tsx": 2,
@@ -558,7 +559,7 @@
     "apps/web/src/components/chat/TimelineMinimap.tsx": 2,
     "apps/web/src/components/chat/TimelineUserMessageRow.tsx": 1,
     "apps/web/src/components/chat/TimelineWorkEntryRow.tsx": 4,
-    "apps/web/src/components/chat/UserMessageContextChips.tsx": 9,
+    "apps/web/src/components/chat/UserMessageContextChips.tsx": 8,
     "apps/web/src/components/chat/V2ItemInspector.tsx": 2,
     "apps/web/src/components/chat/V2LifecycleRow.tsx": 1,
     "apps/web/src/components/chat/useAutoBalanceUpdateBanner.tsx": 2,
@@ -643,6 +644,7 @@
     "apps/web/src/components/sidebar/SidebarProviderUpdatePill.tsx": 1,
     "apps/web/src/components/sidebar/SidebarThreadRow.tsx": 10,
     "apps/web/src/components/sidebar/SidebarUpdateReleaseNotes.tsx": 3,
+    "apps/web/src/components/usage/UsageLimitsPooled.tsx": 23,
     "apps/web/src/components/usage/UsagePage.tsx": 28,
     "apps/web/src/components/usage/UsagePriceOverrides.tsx": 7,
     "apps/web/src/components/usage/UsageProviderChart.tsx": 3,
@@ -704,6 +706,7 @@
     "apps/web/src/components/settings/ThemeSettings.tsx": 5,
     "apps/web/src/components/sidebar/SidebarProviderUpdatePill.tsx": 2,
     "apps/web/src/components/sidebar/SidebarThreadRow.tsx": 9,
-    "apps/web/src/components/sidebar/SidebarUpdateReleaseNotes.tsx": 1
+    "apps/web/src/components/sidebar/SidebarUpdateReleaseNotes.tsx": 1,
+    "apps/web/src/components/usage/UsageLimitsPooled.tsx": 1
   }
 }

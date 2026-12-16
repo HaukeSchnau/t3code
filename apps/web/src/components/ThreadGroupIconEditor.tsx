@@ -66,7 +66,7 @@ export default function ThreadGroupIconEditor(props: {
             </div>
             <div
               aria-hidden
-              className="flex h-9 items-center gap-2 rounded-lg border border-border/60 px-2 text-sm font-medium"
+              className="flex h-9 items-center gap-2 rounded-card surface-card px-2 text-label"
             >
               {props.icon ? (
                 <ThreadGroupIcon icon={props.icon} className="size-4 shrink-0" />
@@ -74,9 +74,7 @@ export default function ThreadGroupIconEditor(props: {
               <span className="min-w-0 flex-1 truncate" dir={textDirection(previewName)}>
                 {previewName}
               </span>
-              <span className="text-xs font-normal text-secondary-label tabular-nums">
-                {props.count}
-              </span>
+              <span className="text-caption text-secondary-label tabular-nums">{props.count}</span>
             </div>
           </div>
         }

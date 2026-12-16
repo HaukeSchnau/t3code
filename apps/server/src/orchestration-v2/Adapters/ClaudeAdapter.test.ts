@@ -1860,7 +1860,7 @@ describe("ClaudeAdapter MCP sign-in", () => {
                     { name: "projector", status: "needs-auth" } as ClaudeSdk.McpServerStatus,
                   ]),
                   getContextUsage: Effect.fail(
-                    new ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError({
+                    new ClaudeAdapter.ClaudeAgentSdkQueryRunnerError({
                       method: "getContextUsage",
                       cause: new Error("Unsupported control request subtype"),
                     }),

@@ -118,7 +118,7 @@ const MAX_RETENTION_DAYS = 3650;
 // Opening a custom draft must not enable cleanup before its first save.
 const DEFAULT_RETENTION_DAYS = 8;
 
-function formatRetentionDays(days: number, resolve: MessageResolver = m): string {
+function formatRetentionDays(days: number, resolve: MessageResolver = mSource): string {
   return resolve(
     msg`${plural(
       { days },

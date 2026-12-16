@@ -104,13 +104,15 @@ function WatchedPullRequest({
     <div className={THREAD_DETAILS_PANEL_SPLIT_GROUP_CLASS}>
       <SharedTooltipTrigger
         {...BACKGROUND_WORK_TOOLTIP}
-        variant="glass"
+        variant="popover"
         label={
-          <div className="grid max-w-80 gap-1 text-left text-xs wrap-anywhere whitespace-normal">
-            <span className="font-medium">{title}</span>
-            <span className="text-muted-foreground">
-              {link.repository} #{link.number}
-              {pr.title ? ` · ${state.label}` : null}
+          <div className="grid max-w-80 gap-1 text-left text-caption wrap-anywhere whitespace-normal">
+            <span>{title}</span>
+            <span className="flex flex-wrap gap-x-2 text-muted-foreground">
+              <span>
+                {link.repository} #{link.number}
+              </span>
+              {pr.title ? <span>{state.label}</span> : null}
             </span>
             {pr.baseBranch && pr.headBranch ? (
               <span>
@@ -142,12 +144,12 @@ function WatchedPullRequest({
               {title}
             </span>
             {showRepository && pr.title ? (
-              <span className="max-w-1/3 shrink-0 truncate text-xs font-normal text-muted-foreground">
+              <span className="max-w-1/3 shrink-0 truncate text-caption text-muted-foreground">
                 {link.repository}
               </span>
             ) : null}
           </span>
-          <span className="flex max-w-full items-center gap-3 text-xs font-normal text-muted-foreground empty:hidden sm:max-w-1/2">
+          <span className="flex max-w-full items-center gap-3 text-caption text-muted-foreground empty:hidden sm:max-w-1/2">
             {pr.additions !== undefined && pr.deletions !== undefined ? (
               <PullRequestDiffStat
                 className="shrink-0 sm:order-last"
@@ -218,7 +220,7 @@ export function WatchedPullRequests({
   return (
     <section>
       <div className="flex min-h-7 items-center justify-between gap-2 px-2">
-        <h3 className="text-sm font-bold">
+        <h3 className="text-label">
           {gt`${plural(
             { count },
             {
@@ -228,7 +230,7 @@ export function WatchedPullRequests({
           )}`}
         </h3>
         {remaining > 0 ? (
-          <span className="shrink-0 text-xs">
+          <span className="shrink-0 text-caption">
             <InlineButton
               tone="muted"
               aria-expanded={expanded}
@@ -242,7 +244,7 @@ export function WatchedPullRequests({
       {visible.map(({ task, link, reference, pr }) => {
         if (!link || !pr)
           return (
-            <div className="px-2 py-1.5 text-sm" key={task.taskId}>
+            <div className="px-2 py-1.5 text-body" key={task.taskId}>
               {task.description}
               <BackgroundTaskTimes task={task} />
             </div>

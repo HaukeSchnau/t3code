@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { Platform, ScrollView } from "react-native";
 import type { MenuProps } from "../../components/ui/Menu.types";
 import { ListFilterMenu } from "../layout/workspace/ListFilterMenu";
-import { THREAD_LIST_V2_SIDEBAR_ROW_STYLE } from "../threads/thread-list-v2-row-appearance";
+import { THREAD_LIST_SIDEBAR_ROW_STYLE } from "../threads/thread-list-row-appearance";
 import { useProjectsInSidebarOrder } from "../home/projects-in-sidebar-order";
 import {
   DEFAULT_PR_LIST_CONTROLS,
@@ -395,7 +395,7 @@ export function PullRequestListFilters(props: {
           ? {
               ...ROW_STYLE,
               paddingHorizontal:
-                Platform.OS === "android" ? 20 : THREAD_LIST_V2_SIDEBAR_ROW_STYLE.paddingHorizontal,
+                Platform.OS === "android" ? 20 : THREAD_LIST_SIDEBAR_ROW_STYLE.paddingHorizontal,
             }
           : ROW_STYLE
       }

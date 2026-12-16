@@ -57,8 +57,8 @@ const relayClientRpcError = (message: string) => (cause: unknown) =>
     cause,
   });
 
-const waitForRelayClientInstallCancel = Effect.callback<never, CloudEnvironmentLinkError>(
-  (resume) => {
+const waitForRelayClientInstallCancel = (m: M) =>
+  Effect.callback<never, CloudEnvironmentLinkError>((resume) => {
     const unsubscribe = onRelayClientInstallCancel(() => {
       resume(
         Effect.fail(
@@ -69,8 +69,7 @@ const waitForRelayClientInstallCancel = Effect.callback<never, CloudEnvironmentL
       );
     });
     return Effect.sync(unsubscribe);
-  },
-);
+  });
 
 const ensureRelayClientAvailable = Effect.fn("linkEnvironment.ensureRelayClientAvailable")(
   function* (
@@ -113,7 +112,7 @@ const ensureRelayClientAvailable = Effect.fn("linkEnvironment.ensureRelayClientA
         Stream.runLast,
         Effect.mapError(relayClientRpcError(m(msg("Could not install the relay client.")))),
         // Cancel in the dialog interrupts the stream, and with it the server install.
-        Effect.raceFirst(waitForRelayClientInstallCancel),
+        Effect.raceFirst(waitForRelayClientInstallCancel(m)),
         Effect.ensuring(Effect.sync(finishRelayClientInstall)),
       );
     if (Option.isNone(installed) || installed.value.type !== "complete") {

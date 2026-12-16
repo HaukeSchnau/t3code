@@ -178,7 +178,12 @@ export const ChatHeader = memo(function ChatHeader({
   const layoutMenuItems = () =>
     layoutTabId === null
       ? []
-      : buildLayoutTabMenuItems(useLayoutStore.getState().layout, layoutTabId, keybindings);
+      : buildLayoutTabMenuItems(
+          useLayoutStore.getState().layout,
+          layoutTabId,
+          keybindings,
+          messages,
+        );
   const runLayoutMenuAction = (id: string) => {
     if (layoutTabId !== null && isLayoutTabMenuId(id)) runLayoutTabMenuAction(id, layoutTabId);
   };

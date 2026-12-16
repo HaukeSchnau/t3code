@@ -112,7 +112,7 @@ export function TimelineWakeRow({
           <span className="flex size-3.5 items-center justify-center text-icon-muted">
             <ToolActivityIconView
               icon={undefined}
-              fallbackName={workEntryIconName(workEntry)}
+              fallbackName={workEntryIconName(workEntry, m)}
               className="block size-3.5 shrink-0 stroke-2"
               muted
             />

@@ -58,7 +58,9 @@ it("drops a prompt the desktop ended, whether it is on screen or still waiting",
   bridge.settle("ssh-3");
   await expect.element(screen.getByText("SSH verification required")).not.toBeInTheDocument();
 
-  // In German, the <T> sentence keeps its markup around the value.
+  // In German, the <T> sentence keeps its markup around the value. The locale is global, so
+  // the English dialog would show the next prompt in German too.
+  await screen.unmount();
   await using _german = await render(<SshPasswordPromptDialog />, { locale: "de" });
   bridge.prompt("ssh-4", "fourth-host");
   const sentence = page.getByText(

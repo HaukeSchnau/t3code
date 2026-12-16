@@ -185,7 +185,7 @@ function composerCommandItemGroup(
 export function groupComposerCommandItems(
   items: ReadonlyArray<ComposerCommandItem>,
   triggerKind: ComposerTriggerKind | null,
-  resolve: MessageResolver = resolveMessage,
+  resolve: MessageResolver = mSource,
 ): ComposerCommandGroup[] {
   const groups = new Map<string, { key: string; label: string; items: ComposerCommandItem[] }>();
   for (const item of items) {

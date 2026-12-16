@@ -386,7 +386,7 @@ function RecentThreadRow(props: {
       role="option"
       aria-selected={selected}
       aria-label={spoken}
-      className="flex cursor-default select-none items-center gap-2.5 rounded-sm px-2 py-1.5 text-sm aria-selected:bg-accent aria-selected:text-accent-foreground"
+      className="flex cursor-default select-none items-center gap-2.5 rounded-item px-2 py-1.5 text-label aria-selected:surface-selected aria-selected:text-strong-foreground"
       onClick={() => dispatch({ type: "choose", index })}
       // On macOS a primary click with Ctrl held, as the list is, is a context menu.
       onContextMenu={(event) => {
@@ -404,10 +404,10 @@ function RecentThreadRow(props: {
       ) : null}
       <span aria-hidden="true" className="flex min-w-0 flex-1 flex-col">
         <span className="flex h-5 min-w-0 items-center gap-1.5">
-          <span className="min-w-0 flex-1 truncate font-medium" dir={textDirection(thread.title)}>
+          <span className="min-w-0 flex-1 truncate" dir={textDirection(thread.title)}>
             {thread.title}
           </span>
-          <span className="flex shrink-0 items-center text-muted-foreground text-xs tabular-nums">
+          <span className="flex shrink-0 items-center text-muted-foreground text-caption tabular-nums">
             {topStatus ? (
               <ThreadTopStatusLabel topStatus={topStatus} status={status} thread={thread} />
             ) : current ? (
@@ -417,7 +417,7 @@ function RecentThreadRow(props: {
             )}
           </span>
         </span>
-        <span className="flex h-4 min-w-0 items-center gap-1.5 text-secondary-label text-xs">
+        <span className="flex h-4 min-w-0 items-center gap-1.5 text-secondary-label text-caption">
           {project ? (
             <span className="max-w-[40%] shrink-0 truncate" dir={textDirection(project.title)}>
               {project.title}
@@ -425,7 +425,6 @@ function RecentThreadRow(props: {
           ) : null}
           {environmentLabel !== null ? (
             <>
-              {project ? <span className="shrink-0 text-muted-foreground/70">·</span> : null}
               <EnvironmentMachineIcon
                 aria-hidden
                 kind={props.environmentMachineById.get(thread.environmentId) ?? "server"}

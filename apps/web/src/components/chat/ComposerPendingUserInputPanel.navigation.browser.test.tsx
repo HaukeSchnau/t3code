@@ -28,7 +28,6 @@ import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
 import { pendingDraftWork } from "./pendingDraftWork";
 import { usePendingThreadRequests, usePendingUserInputDraft } from "./usePendingThreadRequests";
 import { BackgroundThreadContext } from "./backgroundThread";
-import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
 
 const threadRef = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
 
@@ -336,7 +335,7 @@ it("keeps keyboard focus on the options when an answer moves to the next questio
     />,
   );
   using _timers = fakeTimers();
-  const option = screen.getByRole("button", { name: /Incremental/ });
+  const option = screen.getByRole("radio", { name: /Incremental/ });
   option.element().focus();
   await userEvent.keyboard("{Enter}");
   await act(() => vi.advanceTimersByTime(200));
