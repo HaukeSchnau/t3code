@@ -3,6 +3,11 @@ import type * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
+import * as Schema from "effect/Schema";
+
+const isSessionId = Schema.is(Schema.String.check(Schema.isPattern(/^[\w-]{1,128}$/)));
+const isProjectId = Schema.is(Schema.String.check(Schema.isPattern(/^[0-9a-f]{20}$/)));
+
 /**
  * Proves a native runtime entry is at its literal path below the canonical profile: every
  * component exists with the expected type and none is a link. A link could point at another
@@ -43,8 +48,8 @@ export async function recordAntigravityProject(
   projectId: string,
   sessionId: string,
 ) {
-  if (!/^[\w-]{1,128}$/.test(sessionId)) throw new Error("Invalid Antigravity session id");
-  if (!/^[0-9a-f]{20}$/.test(projectId)) throw new Error("Invalid Antigravity project id");
+  if (!isSessionId(sessionId)) throw new Error("Invalid Antigravity session id");
+  if (!isProjectId(projectId)) throw new Error("Invalid Antigravity project id");
   const directory = NodePath.join(profile, "antigravity-acp", "session-projects");
   await NodeFSP.mkdir(directory, { recursive: true, mode: 0o700 });
   const file = NodePath.join(directory, sessionId);
@@ -64,13 +69,13 @@ export async function recordAntigravityProject(
 
 export async function antigravityProfileRoot(profileDirectory: string, sessionId?: string) {
   const root = await NodeFSP.realpath(profileDirectory).catch(() => undefined);
-  if (!root || !sessionId || !/^[\w-]{1,128}$/.test(sessionId)) return root;
+  if (!root || !sessionId || !isSessionId(sessionId)) return root;
   const owner = await NodeFSP.readFile(
     NodePath.join(root, "antigravity-acp", "session-projects", sessionId),
     "utf8",
   ).catch((error: NodeJS.ErrnoException) => (error.code === "ENOENT" ? null : undefined));
   if (owner === null) return root;
-  if (!owner || !/^[0-9a-f]{20}$/.test(owner)) return undefined;
+  if (!isProjectId(owner)) return undefined;
   return (await antigravityManagedPath(root, ["antigravity-acp", "projects", owner], "directory"))
     ?.path;
 }

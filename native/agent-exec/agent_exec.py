@@ -21,6 +21,7 @@ import shlex
 import shutil
 import socket
 import socketserver
+import stat
 import subprocess
 import sys
 import tempfile
@@ -228,18 +229,28 @@ def detached_brains(acp, parent, seen, depth=0):
             yield from detached_brains(acp, child, seen, depth + 1)
 
 
-def import_antigravity_entry(entry, project, staging):
-    target = project / entry.parent.name / entry.name
-    if entry.is_symlink() or os.path.lexists(target):
-        return
-    temporary = staging / entry.name
-    if entry.is_dir():
-        shutil.copytree(entry, temporary, symlinks=True)
-    elif entry.is_file():
-        shutil.copy2(entry, temporary, follow_symlinks=False)
-    else:
-        return
-    temporary.rename(target)
+def antigravity_session_snapshot(acp, session):
+    """Fingerprint the selected trees without following links, including SQLite sidecars."""
+    def stamp(path):
+        info = path.lstat()
+        children = {}
+        if stat.S_ISDIR(info.st_mode):
+            children = {entry.name: stamp(entry) for entry in path.iterdir()}
+        return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns, children
+
+    entries = {}
+    for name in ("brain", "annotations", "conversations"):
+        source = acp / name
+        if not source.is_dir() or source.is_symlink():
+            continue
+        for entry in source.iterdir():
+            if entry.name != session and not entry.name.startswith(session + "."):
+                continue
+            if not entry.is_symlink() and (entry.is_dir() or entry.is_file()):
+                entries[entry.relative_to(acp)] = stamp(entry)
+    for child in detached_brains(acp, session, {session}):
+        entries[child.relative_to(acp)] = stamp(child)
+    return entries
 
 
 def import_antigravity_session(acp, project, session):
@@ -247,25 +258,42 @@ def import_antigravity_session(acp, project, session):
     if not re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", session):
         raise ValueError("Invalid Antigravity session id")
     owner = acp / "session-projects" / session
-    if owner.exists():
-        if owner.read_text() != project.parent.name:
-            raise ValueError("Antigravity session belongs to another project")
-        return
-    database = acp / "conversations" / (session + ".db")
-    if not database.is_file() or database.is_symlink():
-        return
-    # Stage outside the mounted folders. A retry skips only entries published in full.
-    with (project / ".import.lock").open("a") as lock, tempfile.TemporaryDirectory(dir=project) as tmp:
+    database = Path("conversations") / (session + ".db")
+    pending = project / (".import-" + session)
+    with (project / ".import.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        for name in ("brain", "annotations", "conversations"):
-            source = acp / name
-            if not source.is_dir() or source.is_symlink():
-                continue
-            for entry in source.glob(session + "*"):
-                if entry.name == session or entry.name.startswith(session + "."):
-                    import_antigravity_entry(entry, project, Path(tmp))
-        for child in detached_brains(acp, session, {session}):
-            import_antigravity_entry(child, project, Path(tmp))
+        if owner.exists():
+            if owner.read_text() != project.parent.name:
+                raise ValueError("Antigravity session belongs to another project")
+            return
+        if not pending.exists():
+            if os.path.lexists(project / database) or not (acp / database).is_file():
+                return
+            before = antigravity_session_snapshot(acp, session)
+            if database not in before:
+                return
+            with tempfile.TemporaryDirectory(dir=project) as tmp:
+                staged = Path(tmp) / "session"
+                for relative in before:
+                    source, target = acp / relative, staged / relative
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    if source.is_dir():
+                        shutil.copytree(source, target, symlinks=True)
+                    else:
+                        shutil.copy2(source, target, follow_symlinks=False)
+                if before != antigravity_session_snapshot(acp, session):
+                    raise ValueError("Antigravity session changed during import. Retry after it stops.")
+                staged.rename(pending)
+
+        # A retry after any rename finishes this verified copy, even if the original has moved on.
+        for folder in sorted(pending.iterdir()):
+            for entry in folder.iterdir():
+                target = project / folder.name / entry.name
+                if os.path.lexists(target):
+                    raise ValueError("Antigravity import would replace existing project data")
+                entry.rename(target)
+            folder.rmdir()
+        pending.rmdir()
 
 
 def bind_antigravity(args, profile, fds, project_id, *, helper=False, resume=None):
