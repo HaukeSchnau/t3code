@@ -41,9 +41,11 @@ execution backend.
   host's entries read-only and the sign-in copied in. The writable `conversations`, `brain`,
   `annotations` and `log/t3` belong to one registration under `antigravity-acp/projects/<id>`.
   The server records each native session's project so transcript and outcome reads use the same
-  files after a restart. A pre-partition resume imports the requested session and the brains of
-  detached children whose inboxes confirm the launch. The launcher checks the source tree before
-  and after staging, then finishes any interrupted publication from that same verified copy.
+  files after a restart. A pre-partition resume imports the session, detached children with a
+  matching parent record and a launch or later instruction, and transcripts for roster-only swarm
+  workers. Stop the original runtime before resuming. The launcher checks for changes during
+  staging and installation. Until T3 records ownership, a retry refreshes an outdated copy from
+  the original. If both copies changed, the launcher stops and preserves both for reconciliation.
   Older releases cannot read later writes or new project sessions. Preserve both `projects/` and
   `session-projects/` and return to a compatible release to resume current history. A capsule
   cannot transfer that state, so a thread with an Antigravity session can shelve locally but
