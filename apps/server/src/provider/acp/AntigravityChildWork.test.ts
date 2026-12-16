@@ -375,10 +375,27 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         expect(earlier?.conversationId).toBe("older");
         expect(earlier?.steps?.at(-1)?.text).toBe("marker 4242 found");
         expect((yield* read(old.profile, sibling.nativeTaskId))[0]?.steps?.length).toBe(3);
-        // The completed child is no longer a live sibling when another permission prompt repeats it.
-        const database = new NodeSqlite.DatabaseSync(
-          path.join(migrated, "antigravity-acp", "conversations", `${ROOT}.db`),
+        // A live follower sees no completed siblings. Until the repeat is written, only the
+        // older permission launch matches in either copy of the parent.
+        const parent = (root: string) =>
+          path.join(root, "antigravity-acp", "conversations", `${ROOT}.db`);
+        yield* fs.copyFile(parent(migrated), parent(old.profile));
+        const live = (nativeTaskId: string, childSessionId?: string) =>
+          readAntigravitySubagentTranscript({
+            profileDirectory: old.profile,
+            rootSessionId: ROOT,
+            nativeTaskId,
+            childSessionId,
+            launch,
+            siblings: [sibling],
+          });
+        expect((yield* live("new-permission")).entries).toEqual([]);
+        expect((yield* live("old")).entries.at(-1)?.childKey).toBe("older");
+        expect((yield* live("permission", "older")).entries.at(-1)?.childKey).toBe("older");
+        expect((yield* read(old.profile, "permission", launch, [sibling]))[0]?.steps?.length).toBe(
+          3,
         );
+        const database = new NodeSqlite.DatabaseSync(parent(migrated));
         try {
           database
             .prepare("INSERT INTO steps (idx, step_type, step_payload) VALUES (4, 127, ?)")
@@ -392,14 +409,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         } finally {
           database.close();
         }
-        const repeated = yield* readAntigravitySubagentTranscript({
-          profileDirectory: old.profile,
-          rootSessionId: ROOT,
-          nativeTaskId: "new-permission",
-          launch,
-          siblings: [sibling],
-        });
-        expect(repeated.entries).toEqual([]);
+        expect((yield* live("new-permission")).entries).toEqual([]);
       }),
   );
 

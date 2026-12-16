@@ -266,8 +266,8 @@ const plannerCallIdsAt = (database: NodeSqlite.DatabaseSync, plannerIdx: number)
 
 /**
  * Auto-approved calls carry `<sessionId>:<plannerStep>`; the record with that planner call's id
- * is the proof. Permission prompts carry a random id, so the launch text must match one record
- * no auto-approved sibling claims, and no other permission prompt may share the text.
+ * is the proof. Only saved history has the complete sibling list needed to match a permission
+ * prompt by text. A live repeat may still be missing from SQLite when the follower first reads.
  */
 function findInvokeRecord(
   database: NodeSqlite.DatabaseSync,
@@ -277,6 +277,7 @@ function findInvokeRecord(
     readonly launch: BatchLaunch;
     readonly siblings: ReadonlyArray<BatchLaunch & { readonly nativeTaskId: string }>;
   },
+  allowPromptMatch: boolean,
 ): RecordedInvoke | undefined {
   const plannerIdxOf = (nativeTaskId: string) => {
     const stepId = /^(.+):(\d+)$/.exec(nativeTaskId);
@@ -366,7 +367,7 @@ function findInvokeRecord(
         prompt: boundAntigravityToolText(launch.prompt),
       })),
     );
-    if (sameText(described)) {
+    if (sameText(described) && (allowPromptMatch || record.toolCallId === input.nativeTaskId)) {
       matches.push({ record, idx: Number(row.idx), payload });
     }
   }
@@ -1088,6 +1089,7 @@ async function resolveChildWork(
     readonly profileDirectory: string;
     readonly childSessionId?: string | null | undefined;
   },
+  source: "live" | "history",
 ) {
   const profileRoot = await antigravityProfileRoot(input.profileDirectory, input.rootSessionId);
   if (!profileRoot) return undefined;
@@ -1118,7 +1120,8 @@ async function resolveChildWork(
   if (!database) return direct;
   let step;
   try {
-    step = findInvokeRecord(database, input);
+    // A direct child id is checked against the selected record below.
+    step = findInvokeRecord(database, input, source === "history" || direct !== undefined);
   } finally {
     database.close();
   }
@@ -1176,7 +1179,7 @@ export const readAntigravitySubagentTranscript = Effect.fn("readAntigravitySubag
   }): Effect.fn.Return<SubagentTranscript> {
     if (!NATIVE_ID.test(input.rootSessionId)) return { entries: [] };
     const read = async (): Promise<SubagentTranscript> => {
-      const resolved = await resolveChildWork(input);
+      const resolved = await resolveChildWork(input, "live");
       if (!resolved) return { entries: [] };
       const { profileRoot, record } = resolved;
       const { launches, children } = record;
@@ -1244,7 +1247,7 @@ export const readAntigravityChildWork = Effect.fn("readAntigravityChildWork")(fu
 }) {
   if (!NATIVE_ID.test(input.rootSessionId)) return [];
   const resolved = yield* Effect.tryPromise({
-    try: () => resolveChildWork(input),
+    try: () => resolveChildWork(input, "history"),
     catch: (cause) => new AntigravityChildWorkReadError({ cause }),
   });
   if (resolved === undefined) return [];
