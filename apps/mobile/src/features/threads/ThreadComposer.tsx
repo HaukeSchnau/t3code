@@ -141,6 +141,7 @@ import {
 } from "../voice-input/ComposerDictationControl";
 import { InspectorSheetContext } from "../layout/workspace-inspector-sheet";
 import { rawAudioChoiceAtom } from "../voice-input/VoiceInputProvider";
+import { useVoiceThreadIntentComposer } from "../voice-input/voiceThreadIntent";
 import { useVoiceInputController } from "../voice-input/useVoiceInputController";
 import { attachVoiceRecording } from "../voice-input/rawAudio";
 import { hasEnvironmentVoiceCapture } from "../voice-input/voiceDestination";
@@ -540,6 +541,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     onChangeSelection: composerMenu.onSelectionChange,
   });
   const startVoiceInput = () => {
+    cancelVoiceAutoRecord();
     if (showingAudioHint.current) return;
     if (!acceptsAudio || rawAudioEnabled !== undefined) return voiceInput.start();
     showingAudioHint.current = true;
@@ -658,9 +660,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     sendBlockedReason === null &&
     !modelUnavailable;
   const canSend = canSendAfterDictation && hasContent && !isSubmissionLocked;
-  const canTapSend = isRecordingDictation
-    ? canSendAfterDictation && pendingNativeImageCount === 0 && !voiceInput.sendPending
-    : canSend;
+  const canQueueDictation =
+    canSendAfterDictation && pendingNativeImageCount === 0 && !voiceInput.sendPending;
+  const canTapSend = isRecordingDictation ? canQueueDictation : canSend;
 
   // A pending sheet presentation or focus restore has no composer left to act on.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- disposes the pending settings sheet presentation and focus restore on unmount
@@ -766,9 +768,22 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
 
   const handleDictationSend = (followUp?: ActiveTurnComposerAction) => {
     // Native paste events can precede the render that disables Send.
-    if (!canTapSend || nativePasteSubmit.isPending()) return;
-    voiceInput.queueSend(nativePasteSubmit.afterDictation(followUp));
+    if (!canQueueDictation || nativePasteSubmit.isPending()) return false;
+    return voiceInput.queueSend(nativePasteSubmit.afterDictation(followUp));
   };
+  const cancelVoiceAutoRecord = useVoiceThreadIntentComposer({
+    ownerKey: composerDraftKey,
+    ownerFocused: voiceInput.ownerFocused,
+    disabled: composerLocked || props.hidden === true,
+    hasText: draftMessage.length > 0,
+    hasRecordingHandler: acceptsAudio && rawAudioEnabled === true,
+    isTranscriberAvailable: voiceInput.isTranscriberAvailable,
+    canSendAfterDictation: canSendAfterDictation && pendingNativeImageCount === 0,
+    sendPending: voiceInput.sendPending,
+    startRecording: voiceInput.start,
+    queueSend: () => handleDictationSend(),
+    stopRecording: voiceInput.stop,
+  });
   const submitDraft = isRecordingDictation ? handleDictationSend : handleSend;
 
   const lockedProviderInstanceId = props.canSwitchProvider
@@ -1120,6 +1135,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   selection={composerMenu.selection}
                   dictationEdit={voiceInput.dictationEdit}
                   onChangeText={(text) => {
+                    cancelVoiceAutoRecord();
                     perfProbe?.key();
                     // Native readOnly blocks new input. Events already accepted before a queued send still belong to this draft.
                     if (composerLocked || !ownsActiveDraft()) return;
