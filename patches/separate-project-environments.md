@@ -41,7 +41,10 @@ execution backend.
   host's entries read-only and the sign-in copied in. The writable `conversations`, `brain`,
   `annotations` and `log/t3` belong to one registration under `antigravity-acp/projects/<id>`.
   The server records each native session's project so transcript and outcome reads use the same
-  files after a restart. A pre-partition resume copies only the requested session. A capsule
+  files after a restart. A pre-partition resume imports the requested session and the brains of
+  detached children whose inboxes confirm the launch. The original is a snapshot. Older releases
+  cannot read later writes or new project sessions. Preserve both `projects/` and
+  `session-projects/` and return to a compatible release to resume current history. A capsule
   cannot transfer that state, so a thread with an Antigravity session can shelve locally but
   cannot move hosts until capsules carry its session. In a thread environment only agy gets its variables
   (`GEMINI_*`, `AGY_*`, `SSH_CONNECTION`, `BROWSER`, `GOOGLE_API_KEY`). Text generation starts agy

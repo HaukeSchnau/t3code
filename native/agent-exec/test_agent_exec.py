@@ -322,6 +322,59 @@ class ProjectEnvironmentTests(unittest.TestCase):
             self.assertEqual((folder / "old.db").exists(), key == "a" * 20)
             self.assertFalse((folder / "other.db").exists())
 
+    def test_antigravity_retries_incomplete_imports_without_replacing_project_data(self):
+        acp = self.antigravity_profile() / "antigravity-acp"
+        project = acp / "projects" / ("a" * 20) / "antigravity-acp"
+        for name in runtime.ANTIGRAVITY_SHARED:
+            (project / name).mkdir(parents=True)
+        (acp / "brain/old").mkdir(parents=True)
+        (acp / "brain/old/history").write_text("complete")
+        (acp / "conversations/old.db").write_text("database")
+
+        def interrupt(source, target, **kwargs):
+            if source.is_dir():
+                target.mkdir()
+                target /= "history"
+            target.write_text("partial")
+            raise OSError("disk full")
+
+        for operation, name in [("copytree", "brain/old"), ("copy2", "conversations/old.db")]:
+            with patch.object(shutil, operation, interrupt), self.assertRaisesRegex(OSError, "disk full"):
+                runtime.import_antigravity_session(acp, project, "old")
+            self.assertFalse((project / name).exists())
+        self.assertEqual((project / "brain/old/history").read_text(), "complete")
+        (project / "brain/old/history").write_text("newer")
+        runtime.import_antigravity_session(acp, project, "old")
+        self.assertEqual((project / "brain/old/history").read_text(), "newer")
+        self.assertEqual((acp / "brain/old/history").read_text(), "complete")
+        self.assertEqual((project / "conversations/old.db").read_text(), "database")
+
+    def test_antigravity_imports_only_detached_inboxes_with_a_matching_launch(self):
+        acp = self.antigravity_profile() / "antigravity-acp"
+        (acp / "conversations/old.db").touch()
+        records = acp / "brain/old/.system_generated/subagents"
+        records.mkdir(parents=True)
+        for child in ("worker", "unrelated", "assigned", "linked"):
+            (records / (child + ".json")).write_text(json.dumps({"conversationId": child}))
+            inbox = acp / "brain" / child / ".system_generated/messages"
+            inbox.mkdir(parents=True)
+            (inbox / "launch.json").write_text(json.dumps({
+                "sender": "other" if child == "unrelated" else "old",
+                "sourceMetadata": {"tool": {"toolCall": {"id": "call", "name": "invoke_subagent"}}},
+            }))
+        (acp / "session-projects").mkdir()
+        (acp / "session-projects/assigned").write_text("b" * 20)
+        (records / "linked.json").unlink()
+        (records / "linked.json").symlink_to(records / "worker.json")
+        key = "a" * 20
+        fds = []
+        runtime.bind_antigravity([], acp.parent, fds, key, resume="old")
+        for fd in fds:
+            self.addCleanup(os.close, fd)
+        brain = acp / "projects" / key / "antigravity-acp/brain"
+        self.assertEqual(sorted(entry.name for entry in brain.iterdir()), ["old", "worker"])
+        self.assertTrue((brain / "worker/.system_generated/messages/launch.json").is_file())
+
     def test_antigravity_uses_only_the_account_selected_by_the_session_marker(self):
         profile = self.antigravity_profile()
         acp = profile / "antigravity-acp"
