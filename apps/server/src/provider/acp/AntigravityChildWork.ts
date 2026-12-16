@@ -267,7 +267,7 @@ const plannerCallIdsAt = (database: NodeSqlite.DatabaseSync, plannerIdx: number)
 /**
  * Auto-approved calls carry `<sessionId>:<plannerStep>`; the record with that planner call's id
  * is the proof. Permission prompts carry a random id, so the launch text must match one record
- * no auto-approved sibling claims, and no sibling may share the text.
+ * no auto-approved sibling claims, and no other permission prompt may share the text.
  */
 function findInvokeRecord(
   database: NodeSqlite.DatabaseSync,
@@ -277,8 +277,7 @@ function findInvokeRecord(
     readonly launch: BatchLaunch;
     readonly siblings: ReadonlyArray<BatchLaunch & { readonly nativeTaskId: string }>;
   },
-  snapshot: boolean,
-): InvokeRecord | undefined {
+): RecordedInvoke | undefined {
   const plannerIdxOf = (nativeTaskId: string) => {
     const stepId = /^(.+):(\d+)$/.exec(nativeTaskId);
     return stepId === null ? undefined : stepId[1] === input.rootSessionId ? Number(stepId[2]) : -1;
@@ -295,7 +294,7 @@ function findInvokeRecord(
     for (const row of database
       .prepare(
         // SQLite returns only in-bound payloads, so an oversized row never reaches this process.
-        "SELECT length(step_payload) AS size, CASE WHEN length(step_payload) <= ? THEN step_payload END AS step_payload FROM steps WHERE step_type = ? AND step_format = 0 AND idx > ? ORDER BY idx",
+        "SELECT idx, length(step_payload) AS size, CASE WHEN length(step_payload) <= ? THEN step_payload END AS step_payload FROM steps WHERE step_type = ? AND step_format = 0 AND idx > ? ORDER BY idx",
       )
       .iterate(MAX_STEP_BYTES, INVOKE_SUBAGENT_STEP_TYPE, plannerIdx)) {
       const size = row !== null && typeof row === "object" && "size" in row ? Number(row.size) : 0;
@@ -305,7 +304,8 @@ function findInvokeRecord(
         return undefined;
       const payload = payloadOf(row);
       const record = payload === undefined ? undefined : decodeInvokeRecord(payload);
-      if (record !== undefined && record.toolCallId === callId) return complete(record);
+      if (record !== undefined && record.toolCallId === callId && payload !== undefined)
+        return complete({ record, idx: Number(row.idx), payload });
     }
     return undefined;
   }
@@ -318,16 +318,7 @@ function findInvokeRecord(
     totals !== undefined && key in totals ? Number(totals[key as keyof typeof totals] ?? 0) : 0;
   const sameText = (launch: BatchLaunch) =>
     launch.title === input.launch.title && launch.prompt === input.launch.prompt;
-  // A planner step appended after migration cannot claim an earlier invocation in the snapshot.
-  const last = snapshot ? database.prepare("SELECT max(idx) AS idx FROM steps").get() : undefined;
-  const siblings = last
-    ? input.siblings.filter((sibling) => {
-        const idx = plannerIdxOf(sibling.nativeTaskId);
-        return idx === undefined || idx <= Number(last.idx);
-      })
-    : input.siblings;
   if (
-    siblings.some(sameText) ||
     total("rows") > MAX_INVOKE_ROWS ||
     total("bytes") > MAX_SCAN_BYTES ||
     total("largest") > MAX_STEP_BYTES ||
@@ -336,12 +327,13 @@ function findInvokeRecord(
     return undefined;
   }
   const claimed = new Set<string>();
-  for (const sibling of siblings) {
+  for (const sibling of input.siblings) {
     const idx = plannerIdxOf(sibling.nativeTaskId);
     // A sibling whose launch text is missing, or cut under the same roles, or whose planner step
     // is unreadable, cannot be ruled out.
     if (idx === undefined) {
       if (
+        sameText(sibling) ||
         sibling.title === ANTIGRAVITY_SUBAGENT_BATCH_TITLE ||
         (sibling.title !== null && isCutAntigravityToolText(sibling.title)) ||
         (isCutAntigravityToolText(sibling.prompt) &&
@@ -350,19 +342,22 @@ function findInvokeRecord(
         return undefined;
       continue;
     }
-    if (idx < 0) continue;
+    if (idx < 0) {
+      if (sameText(sibling)) return undefined;
+      continue;
+    }
     const callIds = plannerCallIdsAt(database, idx);
     if (callIds === undefined || callIds.length === 0) return undefined;
     for (const callId of callIds) claimed.add(callId);
   }
-  const matches: Array<InvokeRecord> = [];
+  const matches: Array<RecordedInvoke> = [];
   for (const row of database
-    .prepare("SELECT step_payload FROM steps WHERE step_type = ? ORDER BY idx")
+    .prepare("SELECT idx, step_payload FROM steps WHERE step_type = ? ORDER BY idx")
     .iterate(INVOKE_SUBAGENT_STEP_TYPE)) {
     const payload = payloadOf(row);
     const record = payload === undefined ? undefined : decodeInvokeRecord(payload);
     // An unreadable record could be an identical launch, so uniqueness is unproven.
-    if (record === undefined) return undefined;
+    if (record === undefined || payload === undefined) return undefined;
     if (record.toolCallId !== undefined && claimed.has(record.toolCallId)) continue;
     // T3 stored the launch from the bounded tool payload, so bound the record the same way.
     const described = describeAntigravitySubagentLaunches(
@@ -372,16 +367,23 @@ function findInvokeRecord(
       })),
     );
     if (sameText(described)) {
-      matches.push(record);
+      matches.push({ record, idx: Number(row.idx), payload });
     }
   }
   const [match] = matches;
   return matches.length === 1 && match !== undefined ? complete(match) : undefined;
 }
 
-const complete = (record: InvokeRecord) =>
-  record.launches.length === record.children.length && record.children.length <= MAX_CHILDREN
-    ? record
+interface RecordedInvoke {
+  readonly record: InvokeRecord;
+  readonly idx: number;
+  readonly payload: Uint8Array;
+}
+
+const complete = (step: RecordedInvoke) =>
+  step.record.launches.length === step.record.children.length &&
+  step.record.children.length <= MAX_CHILDREN
+    ? step
     : undefined;
 
 const TranscriptLine = Schema.Struct({
@@ -1072,71 +1074,74 @@ class AntigravityChildWorkReadError extends Schema.TaggedError<AntigravityChildW
   }
 }
 
-async function resolveAntigravityInvokeRecord(
-  profileRoot: string,
-  input: {
-    readonly rootSessionId: string;
-    readonly nativeTaskId: string;
-    readonly childSessionId?: string | null | undefined;
-    readonly launch: BatchLaunch;
-    readonly siblings: ReadonlyArray<BatchLaunch & { readonly nativeTaskId: string }>;
-  },
-  snapshot = false,
-): Promise<InvokeRecord | undefined> {
-  const detached = await findDetachedInvokeRecord(
+async function parentDatabase(profileRoot: string, sessionId: string) {
+  const file = await antigravityManagedPath(
     profileRoot,
-    input.rootSessionId,
-    input.nativeTaskId,
+    ["antigravity-acp", "conversations", `${sessionId}.db`],
+    "file",
   );
-  if (detached !== undefined) return detached;
-  if (input.childSessionId != null && NATIVE_ID.test(input.childSessionId)) {
-    return {
-      toolCallId: input.nativeTaskId,
-      launches: [{ role: input.launch.title ?? "", prompt: input.launch.prompt }],
-      children: [{ conversationId: input.childSessionId }],
-    };
-  }
-  const databasePath = (
-    await antigravityManagedPath(
-      profileRoot,
-      ["antigravity-acp", "conversations", `${input.rootSessionId}.db`],
-      "file",
-    )
-  )?.path;
-  if (databasePath === undefined) return undefined;
-  const database = new NodeSqlite.DatabaseSync(databasePath, { readOnly: true });
-  try {
-    return findInvokeRecord(database, input, snapshot);
-  } finally {
-    database.close();
-  }
+  return file && new NodeSqlite.DatabaseSync(file.path, { readOnly: true });
 }
 
 async function resolveChildWork(
-  input: Parameters<typeof resolveAntigravityInvokeRecord>[1] & {
+  input: Parameters<typeof findInvokeRecord>[1] & {
     readonly profileDirectory: string;
+    readonly childSessionId?: string | null | undefined;
   },
 ) {
   const profileRoot = await antigravityProfileRoot(input.profileDirectory, input.rootSessionId);
   if (!profileRoot) return undefined;
   const host = await antigravityProfileRoot(input.profileDirectory);
   if (!host) return undefined;
-  if (host !== profileRoot) {
-    // A migrated parent's old children still live on the host. Require the original parent
-    // record to prove the launch, never just a child id supplied by the new runtime.
-    const original = await resolveAntigravityInvokeRecord(
-      host,
-      {
-        ...input,
-        childSessionId: undefined,
-      },
-      true,
-    );
-    if (original) return { profileRoot: host, record: original };
+  const migrated = host !== profileRoot;
+  for (const root of migrated ? [profileRoot, host] : [profileRoot]) {
+    const detached = await findDetachedInvokeRecord(root, input.rootSessionId, input.nativeTaskId);
+    if (detached) return { profileRoot: root, record: detached };
   }
-  const record = await resolveAntigravityInvokeRecord(profileRoot, input);
-  if (!record) return undefined;
-  return { profileRoot, record };
+  const child = input.childSessionId;
+  const direct =
+    child != null && NATIVE_ID.test(child)
+      ? {
+          profileRoot,
+          record: {
+            toolCallId: input.nativeTaskId,
+            launches: [{ role: input.launch.title ?? "", prompt: input.launch.prompt }],
+            children: [{ conversationId: child }],
+          },
+        }
+      : undefined;
+  if (direct && !migrated) return direct;
+
+  // Only the current parent knows about repeated launches after migration. The old database
+  // can prove where a matched step came from, but cannot establish that its prompt is unique.
+  const database = await parentDatabase(profileRoot, input.rootSessionId);
+  if (!database) return direct;
+  let step;
+  try {
+    step = findInvokeRecord(database, input);
+  } finally {
+    database.close();
+  }
+  if (!step) return direct;
+  const { record, idx, payload } = step;
+  if (direct && (record.children.length !== 1 || record.children[0]?.conversationId !== child))
+    return direct;
+  if (migrated) {
+    const original = await parentDatabase(host, input.rootSessionId);
+    if (original) {
+      try {
+        const match = original
+          .prepare(
+            "SELECT 1 FROM steps WHERE idx = ? AND step_type = ? AND step_format = 0 AND step_payload = ?",
+          )
+          .get(idx, INVOKE_SUBAGENT_STEP_TYPE, payload);
+        if (match) return { profileRoot: host, record };
+      } finally {
+        original.close();
+      }
+    }
+  }
+  return direct ?? { profileRoot, record };
 }
 
 interface SubagentTranscript {
