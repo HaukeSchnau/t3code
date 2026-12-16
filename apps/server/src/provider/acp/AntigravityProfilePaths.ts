@@ -44,17 +44,21 @@ export async function recordAntigravityProject(
   sessionId: string,
 ) {
   if (!/^[\w-]{1,128}$/.test(sessionId)) throw new Error("Invalid Antigravity session id");
+  if (!/^[0-9a-f]{20}$/.test(projectId)) throw new Error("Invalid Antigravity project id");
   const directory = NodePath.join(profile, "antigravity-acp", "session-projects");
   await NodeFSP.mkdir(directory, { recursive: true, mode: 0o700 });
   const file = NodePath.join(directory, sessionId);
+  // Publish a complete record without replacing a concurrent claim from another project.
+  const staging = await NodeFSP.mkdtemp(NodePath.join(directory, ".owner-"));
+  const owner = NodePath.join(staging, "owner");
   try {
-    await NodeFSP.writeFile(file, projectId, { flag: "wx", mode: 0o600 });
-  } catch (error) {
-    if (
-      (error as NodeJS.ErrnoException).code !== "EEXIST" ||
-      (await NodeFSP.readFile(file, "utf8")) !== projectId
-    )
-      throw error;
+    await NodeFSP.writeFile(owner, projectId, { mode: 0o600 });
+    await NodeFSP.link(owner, file).catch(async (error: NodeJS.ErrnoException) => {
+      if (error.code !== "EEXIST" || (await NodeFSP.readFile(file, "utf8")) !== projectId)
+        throw error;
+    });
+  } finally {
+    await NodeFSP.rm(staging, { recursive: true, force: true });
   }
 }
 

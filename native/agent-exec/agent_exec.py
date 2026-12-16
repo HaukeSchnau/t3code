@@ -181,6 +181,67 @@ def antigravity_profile(path):
     return profile
 
 
+def native_record(path):
+    if not path.is_file() or path.resolve() != path or path.stat().st_size > 1024 * 1024:
+        return None
+    try:
+        record = json.loads(path.read_bytes())
+    except (ValueError, RecursionError):
+        return None
+    return record if isinstance(record, dict) else None
+
+
+def has_detached_launch(child, parent):
+    inbox = child / ".system_generated/messages"
+    if not inbox.is_dir() or inbox.resolve() != inbox:
+        return False
+    for message in inbox.glob("*.json"):
+        if message.name == "read.json":
+            continue
+        match native_record(message):
+            case {"sender": sender, "sourceMetadata": {"tool": {
+                "toolCall": {"name": "invoke_subagent" | "swarm", "id": str()}
+            } as tool}} if sender == parent and tool.get("conversationId", parent) == parent:
+                return True
+    return False
+
+
+def detached_brains(acp, parent, seen, depth=0):
+    """Use only the original parent's records and a reciprocal launch in the child's inbox."""
+    brain = acp / "brain"
+    records = brain / parent / ".system_generated/subagents"
+    # Same depth as hasDescendantAtWork in AntigravityChildWork.
+    if depth >= 4 or not records.is_dir() or records.resolve() != records:
+        return
+    for path in records.glob("*.json"):
+        child = path.stem
+        if child in seen or not re.fullmatch(r"[a-zA-Z0-9-]{1,64}", child):
+            continue
+        record = native_record(path)
+        if record is None or record.get("conversationId", child) != child:
+            continue
+        if os.path.lexists(acp / "session-projects" / child):
+            continue
+        if has_detached_launch(brain / child, parent):
+            seen.add(child)
+            yield brain / child
+            yield from detached_brains(acp, child, seen, depth + 1)
+
+
+def import_antigravity_entry(entry, project, staging):
+    target = project / entry.parent.name / entry.name
+    if entry.is_symlink() or os.path.lexists(target):
+        return
+    temporary = staging / entry.name
+    if entry.is_dir():
+        shutil.copytree(entry, temporary, symlinks=True)
+    elif entry.is_file():
+        shutil.copy2(entry, temporary, follow_symlinks=False)
+    else:
+        return
+    temporary.rename(target)
+
+
 def import_antigravity_session(acp, project, session):
     """Resume a pre-partition session without exposing the rest of the instance to agy."""
     if not re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", session):
@@ -193,21 +254,18 @@ def import_antigravity_session(acp, project, session):
     database = acp / "conversations" / (session + ".db")
     if not database.is_file() or database.is_symlink():
         return
-    # Only the session T3 asked to resume is migrated. Keep the original for rollback.
-    for name in ("brain", "annotations", "conversations"):
-        source = acp / name
-        if not source.is_dir() or source.is_symlink():
-            continue
-        for entry in source.glob(session + "*"):
-            if not (entry.name == session or entry.name.startswith(session + ".")):
+    # Stage outside the mounted folders. A retry skips only entries published in full.
+    with (project / ".import.lock").open("a") as lock, tempfile.TemporaryDirectory(dir=project) as tmp:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        for name in ("brain", "annotations", "conversations"):
+            source = acp / name
+            if not source.is_dir() or source.is_symlink():
                 continue
-            target = project / name / entry.name
-            if entry.is_symlink() or os.path.lexists(target):
-                continue
-            if entry.is_dir():
-                shutil.copytree(entry, target, symlinks=True)
-            elif entry.is_file():
-                shutil.copy2(entry, target, follow_symlinks=False)
+            for entry in source.glob(session + "*"):
+                if entry.name == session or entry.name.startswith(session + "."):
+                    import_antigravity_entry(entry, project, Path(tmp))
+        for child in detached_brains(acp, session, {session}):
+            import_antigravity_entry(child, project, Path(tmp))
 
 
 def bind_antigravity(args, profile, fds, project_id, *, helper=False, resume=None):
