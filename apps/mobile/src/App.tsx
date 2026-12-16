@@ -45,6 +45,7 @@ import {
   installAgentNotificationNavigation,
   setAgentNotificationPathname,
 } from "./features/agent-awareness/notificationNavigation";
+import { installVoiceThreadIntent } from "./features/voice-input/voiceThreadIntent";
 import {
   installAppShortcuts,
   republishAppShortcuts,
@@ -261,6 +262,7 @@ const appServiceDisposers = [
   installAgentNotificationNavigation(linkToAppPath),
   installAppIconBadge(appAtomRegistry),
   installAppShortcuts(linkToAppPath),
+  installVoiceThreadIntent(),
   installAppUpdateChecks(),
   installShowcaseCapture(rootPathnameFromState),
 ];
