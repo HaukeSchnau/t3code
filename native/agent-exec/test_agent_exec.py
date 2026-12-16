@@ -251,6 +251,7 @@ class ProjectEnvironmentTests(unittest.TestCase):
         ):
             runtime.launch(record, record["root"], ["true"])
         self.assertNotIn(str(profile), execute.call_args.args[1])
+        self.assertNotIn(str(self.base / "home/.gemini/AGENTS.md"), execute.call_args.args[1])
 
     def test_antigravity_shares_only_what_t3_reads_and_keeps_host_configuration_read_only(self):
         record = self.register(self.base / "project")
@@ -258,17 +259,31 @@ class ProjectEnvironmentTests(unittest.TestCase):
         record["home"] = str(home)
         profile = runtime.antigravity_profile(str(self.antigravity_profile()))
         acp = profile / "antigravity-acp"
+        executable = home / ".local/bin/agy"
+        executable.parent.mkdir(parents=True)
+        executable.touch(mode=0o755)
+        gemini = home / ".gemini"
+        rules = gemini / "config/rules"
+        skills = gemini / "config/skills"
+        cli_skills = gemini / "antigravity-cli/skills"
+        for directory in (rules, skills, cli_skills):
+            directory.mkdir(parents=True)
+        (gemini / "GEMINI.md").touch()
+        (gemini / "config/mcp_config.json").write_text("{}")
         with (
             patch.object(runtime.os, "execvp") as execute,
             patch.object(runtime.os, "set_inheritable") as inherit,
         ):
-            runtime.launch(record, record["root"], ["agy"], antigravity=profile)
+            runtime.launch(record, record["root"], [str(executable)], antigravity=profile)
         args = execute.call_args.args[1]
+        args = args[:args.index("--chdir")]
 
         def mount(target):
             index = len(args) - 1 - args[::-1].index(str(target))
             return args[index - 2 : index + 1]
 
+        for target in (executable, rules, skills, cli_skills, gemini / "GEMINI.md", gemini / "config/mcp_config.json"):
+            self.assertEqual(mount(target), ["--ro-bind", str(target), str(target)])
         tmpfs = args.index("--tmpfs", args.index(str(home)))
         # Over the private home, which hides the rest of the host's.
         self.assertEqual(args[tmpfs - 2 : tmpfs + 2], ["--perms", "0700", "--tmpfs", str(profile)])
@@ -285,6 +300,29 @@ class ProjectEnvironmentTests(unittest.TestCase):
         fd = int(args[token - 1])
         self.assertEqual(os.read(fd, 100), b"token")
         self.assertIn((fd, True), [call.args for call in inherit.call_args_list])
+
+    def test_antigravity_uses_only_the_account_selected_by_the_session_marker(self):
+        profile = self.antigravity_profile()
+        acp = profile / "antigravity-acp"
+        legacy = acp / "antigravity-oauth-token"
+        unified = acp / "antigravity-oauth-token-unified"
+        marker = acp / "antigravity-oauth-token-unified-session"
+        unified.write_text("active")
+        marker.touch()
+
+        def sign_in_files():
+            args, fds = [], []
+            runtime.bind_antigravity(args, profile, fds)
+            for fd in fds:
+                self.addCleanup(os.close, fd)
+            return {Path(args[i + 2]) for i, arg in enumerate(args) if arg == "--file"}
+
+        with patch.dict(os.environ, {"AGY_UNIFIED_LOGIN": "off"}):
+            self.assertEqual(sign_in_files(), {legacy})
+        with patch.dict(os.environ, {"AGY_UNIFIED_LOGIN": ""}):
+            self.assertEqual(sign_in_files(), {unified, marker})
+            unified.unlink()
+            self.assertEqual(sign_in_files(), set())
 
     def test_the_launcher_refuses_a_profile_t3_does_not_make(self):
         profile = self.antigravity_profile()

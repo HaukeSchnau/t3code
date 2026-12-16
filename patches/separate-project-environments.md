@@ -42,8 +42,11 @@ execution backend.
   `log/t3` shared writable. In a thread environment only that launch gets agy's variables
   (`GEMINI_*`, `AGY_*`, `SSH_CONNECTION`, `BROWSER`, `GOOGLE_API_KEY`). Text generation starts agy
   in the project's environment from a disposable folder in its /tmp (`projectScratchDirectory`).
-  A separate project's private home gets the user's `~/.gemini` AGENTS.md, `mcp_config.json` and
-  `skills.json` read-only, which the profile links to. agy's `fs/read_text_file` paths resolve
+  The launcher copies only the active sign-in, using the same account selection as the usage probe.
+  In a plain project only agy gets the selected executable from the user's home and the
+  `~/.gemini` instructions, rules, skills and MCP configuration that T3 links into its profile.
+  Those mounts are read-only. Edit checks use the project path agy sees for that session.
+  agy's `fs/read_text_file` paths resolve
   through `projectHostPath`, and T3 reads the file it opened only if it is still the one at the
   checked path.
 - Codex metadata probes (`withCodexAppServerClient` in `provider/CodexProvider.ts`) set

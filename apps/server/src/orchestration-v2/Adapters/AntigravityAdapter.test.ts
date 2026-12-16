@@ -364,6 +364,7 @@ interface OpenAgyOptions {
   readonly instanceId?: ProviderInstanceId;
   readonly threadId?: ThreadId;
   readonly cwd?: string;
+  readonly permissionCwd?: string;
   readonly profileDirectory?: string;
   readonly agentVersion?: string;
   readonly runtimeMode?: RuntimeMode;
@@ -432,7 +433,10 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
         });
         controllers.push(fake.controller);
         yield* Effect.addFinalizer(() => fake.controller.close());
-        return fake.attach(runtimeInput);
+        return {
+          ...fake.attach(runtimeInput),
+          ...(options.permissionCwd ? { permissionCwd: options.permissionCwd } : {}),
+        };
       }),
   };
 
@@ -947,6 +951,43 @@ describe("AntigravityAdapter client file system", () => {
 });
 
 describe("AntigravityAdapter workspace changes", () => {
+  it.effect("checks edits in the project directory visible to the agent", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const host = yield* fs.makeTempDirectoryScoped();
+      const visible = yield* fs.makeTempDirectoryScoped();
+      const agy = yield* openAgyHarness({
+        cwd: host,
+        permissionCwd: visible,
+        runtimeMode: "auto-accept-edits",
+        runtimePolicy: { sandboxPolicy: { type: "workspaceWrite" } },
+        runtime: { onPrompt: () => Effect.never },
+      });
+      const turn = yield* agy.thread.startTurn("edit the project");
+      yield* turn.awaitStarted();
+      for (const [directory, optionId] of [
+        [visible, "allow"],
+        [host, "deny"],
+      ] as const) {
+        const response = yield* agy.controller().requestPermission({
+          sessionId: SESSION_ID,
+          toolCall: {
+            toolCallId: `edit-${optionId}`,
+            title: "Edit",
+            kind: "edit",
+            locations: [{ path: path.join(directory, "file.ts") }],
+          },
+          options: [
+            { optionId: "allow", name: "Allow", kind: "allow_once" },
+            { optionId: "deny", name: "Deny", kind: "reject_once" },
+          ],
+        });
+        assert.deepEqual(response, { outcome: { outcome: "selected", optionId } });
+      }
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   it.effect("confines file requests to the workspace of the turn in progress", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;

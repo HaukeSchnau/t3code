@@ -177,9 +177,11 @@ export function makeAntigravityAcpAdapterFlavor(
       : Effect.tryPromise({
           try: () => projectHostPath(cwd, filePath, options.agentExecState),
           catch: (cause) =>
-            EffectAcpErrors.AcpRequestError.invalidParams(
-              `Path '${filePath}' is not visible to this session: ${cause instanceof Error ? cause.message : String(cause)}`,
-            ),
+            new EffectAcpErrors.AcpRequestError({
+              code: -32602,
+              errorMessage: "The requested file is not visible to this Antigravity session.",
+              cause,
+            }),
         });
   const antigravityClientFileRoots = (cwd: string | null, extraRoots: ReadonlyArray<string>) => [
     ...(cwd === null ? [] : [cwd]),

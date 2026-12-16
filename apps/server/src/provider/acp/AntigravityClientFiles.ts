@@ -122,7 +122,9 @@ export const readAntigravityClientTextFile = Effect.fn("AntigravityClientFiles.r
       Effect.catchTags({
         PlatformError: () =>
           Effect.fail(
-            EffectAcpErrors.AcpRequestError.internalError(`Could not read '${input.request.path}'.`),
+            EffectAcpErrors.AcpRequestError.internalError(
+              `Could not read '${input.request.path}'.`,
+            ),
           ),
       }),
     );

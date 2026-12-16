@@ -198,13 +198,20 @@ def bind_antigravity(args, profile, fds):
     for name in ANTIGRAVITY_SHARED:
         (acp / name).mkdir(mode=0o700, parents=True, exist_ok=True)
         bind(args, acp / name, writable=True)
-    try:
-        # agy replaces the file by renaming over it, which a bind mount of it would refuse.
-        token = os.open(acp / "antigravity-oauth-token", os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
-    except FileNotFoundError:
-        return
-    fds.append(token)
-    args += ["--perms", "0600", "--file", str(token), str(acp / "antigravity-oauth-token")]
+    # agy can keep two accounts. Match its session selection in antigravityUsageLimits.ts.
+    legacy = acp / "antigravity-oauth-token"
+    unified = acp / "antigravity-oauth-token-unified"
+    marker = acp / "antigravity-oauth-token-unified-session"
+    enabled = os.environ.get("AGY_UNIFIED_LOGIN", "").strip().lower() in ("", "1", "true", "on")
+    sign_in = (unified, marker) if enabled and marker.exists() else (legacy,)
+    for path in sign_in:
+        try:
+            # agy replaces these files by renaming over them, which a bind mount would refuse.
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        except FileNotFoundError:
+            return
+        fds.append(fd)
+        args += ["--perms", "0600", "--file", str(fd), str(path)]
 
 
 def bind(args, source, target=None, writable=False):
@@ -525,10 +532,6 @@ def launch(record, cwd, command, *, project=None, antigravity=None):
             ".codex/AGENTS.md",
             ".claude/skills",
             ".claude/plugins",
-            # T3's Antigravity profile links these from the user's own Gemini directory.
-            ".gemini/AGENTS.md",
-            ".gemini/config/mcp_config.json",
-            ".gemini/config/skills.json",
             ".config/git",
             ".ssh",
             ".gitconfig",
@@ -649,6 +652,20 @@ def launch(record, cwd, command, *, project=None, antigravity=None):
         bind(args, private_claude / "CLAUDE.md", (claude_home / "CLAUDE.md").resolve())
     passed_fds = []
     if antigravity:
+        if not workspace:
+            executable = Path(command[0])
+            if executable.is_relative_to(host_home) and executable.is_file():
+                bind(args, executable)
+            for name in [
+                "AGENTS.md",
+                "GEMINI.md",
+                "config/mcp_config.json",
+                "config/skills.json",
+                "config/rules",
+                "config/skills",
+                "antigravity-cli/skills",
+            ]:
+                bind(args, host_home / ".gemini" / name)
         bind_antigravity(args, antigravity, passed_fds)
     if not workspace:
         # Non-credential account preferences and settings can remain private.

@@ -766,7 +766,7 @@ export const AntigravityDriver: ProviderDriver<
             new ProviderSetupError({
               instanceId,
               operation: "start",
-              detail: cause.message,
+              detail: "Could not resolve the Antigravity project environment.",
               cause,
             }),
         ),
@@ -816,6 +816,9 @@ export const AntigravityDriver: ProviderDriver<
       });
       return {
         ...runtime,
+        ...(separateProject !== undefined && project === undefined
+          ? { permissionCwd: separateProject.cwd }
+          : {}),
         setMode: (modeId: string) =>
           runtime.getModeState.pipe(
             Effect.flatMap((modeState) =>

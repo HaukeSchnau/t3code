@@ -645,7 +645,6 @@ describe("Antigravity in a separate project", () => {
         const hostCwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-ag-separate-" });
         const requestLog = path.join(hostCwd, "requests.ndjson");
         const launches = path.join(hostCwd, "launches");
-        // Records how it was called, then runs the command where `auto --cwd` names, as agent-exec does.
         const launcher = path.join(hostCwd, "agent-exec");
         yield* fs.writeFileString(
           launcher,
