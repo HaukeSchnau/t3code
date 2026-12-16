@@ -982,6 +982,7 @@ function transcriptSteps(
 /** Reads the tail of the transcript at the named child's own unlinked profile path. */
 async function readChildTranscriptRaw(
   profileRoot: string,
+  visibleProfile: string,
   child: InvokeRecord["children"][number],
   byteCap: number,
 ) {
@@ -1007,7 +1008,10 @@ async function readChildTranscriptRaw(
     } catch {
       return undefined;
     }
-    if ((await NodeFSP.realpath(named).catch(() => undefined)) !== expected) return undefined;
+    // agy records the URI inside its mount. Open only the validated host file above.
+    const visible = NodePath.join(visibleProfile, NodePath.relative(profileRoot, expected));
+    if (named !== visible && (await NodeFSP.realpath(named).catch(() => undefined)) !== expected)
+      return undefined;
   }
   const handle = await NodeFSP.open(
     expected,
@@ -1037,11 +1041,12 @@ async function readChildTranscriptRaw(
 
 async function readChildTranscript(
   profileRoot: string,
+  visibleProfile: string,
   child: InvokeRecord["children"][number],
   prompt: string,
   byteCap: number,
 ) {
-  const raw = await readChildTranscriptRaw(profileRoot, child, byteCap);
+  const raw = await readChildTranscriptRaw(profileRoot, visibleProfile, child, byteCap);
   if (raw === undefined) return undefined;
   return {
     steps: raw.contents.length === 0 ? [] : transcriptSteps(raw.contents, prompt),
@@ -1097,6 +1102,29 @@ async function resolveAntigravityInvokeRecord(
   }
 }
 
+async function resolveChildWork(
+  input: Parameters<typeof resolveAntigravityInvokeRecord>[1] & {
+    readonly profileDirectory: string;
+  },
+) {
+  const profileRoot = await antigravityProfileRoot(input.profileDirectory, input.rootSessionId);
+  if (!profileRoot) return undefined;
+  const host = await antigravityProfileRoot(input.profileDirectory);
+  if (!host) return undefined;
+  if (host !== profileRoot) {
+    // A migrated parent's old children still live on the host. Require the original parent
+    // record to prove the launch, never just a child id supplied by the new runtime.
+    const original = await resolveAntigravityInvokeRecord(host, {
+      ...input,
+      childSessionId: undefined,
+    });
+    if (original) return { profileRoot: host, record: original };
+  }
+  const record = await resolveAntigravityInvokeRecord(profileRoot, input);
+  if (!record) return undefined;
+  return { profileRoot, record };
+}
+
 interface SubagentTranscript {
   readonly entries: ReadonlyArray<AcpSubagentTranscriptEntry>;
   readonly model?: string | undefined;
@@ -1129,10 +1157,9 @@ export const readAntigravitySubagentTranscript = Effect.fn("readAntigravitySubag
   }): Effect.fn.Return<SubagentTranscript> {
     if (!NATIVE_ID.test(input.rootSessionId)) return { entries: [] };
     const read = async (): Promise<SubagentTranscript> => {
-      const profileRoot = await antigravityProfileRoot(input.profileDirectory, input.rootSessionId);
-      if (profileRoot === undefined) return { entries: [] };
-      const record = await resolveAntigravityInvokeRecord(profileRoot, input);
-      if (record === undefined) return { entries: [] };
+      const resolved = await resolveChildWork(input);
+      if (!resolved) return { entries: [] };
+      const { profileRoot, record } = resolved;
       const { launches, children } = record;
       const byteCap = Math.min(
         TRANSCRIPT_BYTE_CAP,
@@ -1141,9 +1168,12 @@ export const readAntigravitySubagentTranscript = Effect.fn("readAntigravitySubag
       const multiChild = children.length > 1;
       const perChild = await Promise.all(
         children.map(async (child, index) => {
-          const raw = await readChildTranscriptRaw(profileRoot, child, byteCap).catch(
-            () => undefined,
-          );
+          const raw = await readChildTranscriptRaw(
+            profileRoot,
+            input.profileDirectory,
+            child,
+            byteCap,
+          ).catch(() => undefined);
           if (raw === undefined || raw.contents.length === 0)
             return { entries: [], model: undefined };
           const launch = launches[index];
@@ -1195,12 +1225,7 @@ export const readAntigravityChildWork = Effect.fn("readAntigravityChildWork")(fu
 }) {
   if (!NATIVE_ID.test(input.rootSessionId)) return [];
   const resolved = yield* Effect.tryPromise({
-    try: async () => {
-      const profileRoot = await antigravityProfileRoot(input.profileDirectory, input.rootSessionId);
-      if (profileRoot === undefined) return undefined;
-      const record = await resolveAntigravityInvokeRecord(profileRoot, input);
-      return record === undefined ? undefined : { profileRoot, record };
-    },
+    try: () => resolveChildWork(input),
     catch: (cause) => new AntigravityChildWorkReadError({ cause }),
   });
   if (resolved === undefined) return [];
@@ -1218,6 +1243,7 @@ export const readAntigravityChildWork = Effect.fn("readAntigravityChildWork")(fu
         try: async (): Promise<OrchestrationV2NativeChildWork> => {
           const transcript = await readChildTranscript(
             profileRoot,
+            input.profileDirectory,
             child,
             launches[index]?.prompt ?? "",
             byteCap,
