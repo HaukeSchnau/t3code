@@ -1,3 +1,4 @@
+import { getMessages } from "gt-react-native";
 import * as QuickActions from "expo-quick-actions";
 import { Platform } from "react-native";
 import type { NavigationState } from "@react-navigation/native";
@@ -179,9 +180,11 @@ export function installAppShortcuts(navigate: (href: string) => void): () => voi
   });
   if (Platform.OS !== "android") {
     // iOS lists only the fixed actions, so it never subscribes to thread shells.
-    void QuickActions.setItems(buildShortcutActions([], "ios")).catch((error: unknown) => {
-      console.warn("[app-shortcuts] failed to update home screen quick actions", error);
-    });
+    void getMessages()
+      .then((m) => QuickActions.setItems(buildShortcutActions([], "ios", m)))
+      .catch((error: unknown) => {
+        console.warn("[app-shortcuts] failed to update home screen quick actions", error);
+      });
     return () => {
       disposed = true;
       subscription.remove();
@@ -191,7 +194,8 @@ export function installAppShortcuts(navigate: (href: string) => void): () => voi
   const recents = createRecentThreadShortcuts({
     load: loadRecentThreadShortcuts,
     save: saveRecentThreadShortcuts,
-    publish: (list) => QuickActions.setItems(buildShortcutActions(list, "android")),
+    publish: async (list) =>
+      QuickActions.setItems(buildShortcutActions(list, "android", await getMessages())),
   });
   installedRecents = recents;
   const unsubscribe = appAtomRegistry.subscribe(

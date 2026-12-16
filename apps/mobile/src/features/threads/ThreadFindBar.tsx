@@ -1,10 +1,10 @@
-import { msg, useGT, useMessages } from "gt-react-native";
+import { mSource, msg, useGT, useMessages } from "gt-react-native";
 import { useEffect, useRef } from "react";
 import { Platform, Pressable, TextInput, type TextInputInstance, View } from "react-native";
 
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { cn } from "../../lib/cn";
 import { themeColorWithAlpha } from "../../lib/mobileTheme";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
@@ -37,7 +37,10 @@ function FindIconButton(props: {
   );
 }
 
-function counterLabel(session: ThreadFindSession, resolve: MessageResolver = m): string | null {
+function counterLabel(
+  session: ThreadFindSession,
+  resolve: MessageResolver = mSource,
+): string | null {
   if (session.query.trim().length === 0) return null;
   if (session.status === "error") return resolve(msg("Search failed"));
   if (session.status === "searching") return resolve(msg("Searching…"));

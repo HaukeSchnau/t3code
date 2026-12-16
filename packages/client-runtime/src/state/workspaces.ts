@@ -3,7 +3,7 @@
 // archived shells merged in on demand. Browsing settled workspaces changes no lifecycle state.
 import type { ManagedWorkspacesCapability, ServerConfig, VcsDriverKind } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import type { ArchivedSnapshotEntry } from "./archivedThreads.ts";
@@ -69,7 +69,7 @@ export function managedWorkspacesForProject(input: {
   return config.environment.capabilities.managedWorkspaces ?? null;
 }
 
-export function workspaceLabel(path: string, resolve: M = mFallback): string {
+export function workspaceLabel(path: string, resolve: M = mSource): string {
   return (
     path
       .replace(/[\\/]+$/, "")

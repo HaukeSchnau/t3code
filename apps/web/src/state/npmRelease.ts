@@ -3,8 +3,6 @@ import * as Effect from "effect/Effect";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-react";
 
-import { m } from "../i18n/messages";
-
 import { environmentSummaries } from "./presentation";
 import { primaryEnvironmentIdAtom } from "./primaryEnvironment";
 import { serverEnvironment } from "./server";
@@ -12,14 +10,14 @@ import { serverEnvironment } from "./server";
 function unsupportedLookup(config: ServerConfig | null): ServerNpmReleaseError | null {
   if (config === null) {
     return new ServerNpmReleaseError({
-      reason: m(msg("Connect to this server to check releases.")),
+      reason: msg("Connect to this server to check releases."),
     });
   }
   return config.environment.capabilities.npmReleaseLookup === true
     ? null
     : new ServerNpmReleaseError({
-        reason: m(
-          msg("This server does not support registry lookups. Update it before switching tracks."),
+        reason: msg(
+          "This server does not support registry lookups. Update it before switching tracks.",
         ),
       });
 }
@@ -36,7 +34,7 @@ export const npmReleaseAtom = Atom.family((spec: string) =>
       ) ?? candidates[0];
     if (environmentId === undefined) {
       return Effect.fail(
-        new ServerNpmReleaseError({ reason: m(msg("Connect to a server to check releases.")) }),
+        new ServerNpmReleaseError({ reason: msg("Connect to a server to check releases.") }),
       );
     }
     const unsupported = unsupportedLookup(get(serverEnvironment.configValueAtom(environmentId)));

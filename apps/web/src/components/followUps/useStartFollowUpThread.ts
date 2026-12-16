@@ -9,9 +9,8 @@ import { DEFAULT_SERVER_SETTINGS, type EnvironmentId, type FollowUp } from "@t3t
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { useNavigate } from "@tanstack/react-router";
-import { msg } from "gt-react";
+import { msg, useMessages } from "gt-react";
 
-import { m } from "~/i18n/messages";
 import { newMessageId, newThreadId } from "~/lib/utils";
 import { resolveProjectDefaultProviderModelSelection } from "~/providerInstances";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
@@ -34,6 +33,7 @@ function failureMessage(failure: unknown, fallback: string): string {
  */
 export function useStartFollowUpThread() {
   const navigate = useNavigate();
+  const m = useMessages();
   const startTurn = useOrchestrationCommand(threadEnvironment.startTurn, { reportFailure: false });
   const save = useAtomCommand(followUpEnvironment.save, { reportFailure: false });
   return async (input: {

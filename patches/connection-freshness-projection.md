@@ -55,6 +55,6 @@ and stops trusting a stale offline signal for every desired connection, not only
 
 ## Verification
 
-`connectionFreshness.test.ts`, the stale-offline tests in `supervisor.test.ts` (on a relay
-target, since upstream already covers the primary one),
+`connectionFreshness.test.ts`, the stale-offline cases in client-runtime
+`stories/ConnectionLifecycle.story.ts` (on a relay target, since upstream already covers the primary one),
 `TrainNetworkStatus.browser.test.tsx` and `trainNetworkExperience.test.ts`.

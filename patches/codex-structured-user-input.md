@@ -9,7 +9,7 @@ feature off.
 
 ## Implementation
 
-- `apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts` starts every `codex app-server` process with
+- `apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts` starts every `codex app-server` process with
   `-c features.default_mode_request_user_input=true` (`CODEX_STRUCTURED_USER_INPUT_ARGS`). A
   process-level flag reaches new and resumed threads. Per-thread config would change the recorded
   `thread/start` frames that upstream's replay fixtures match exactly.
@@ -31,6 +31,6 @@ the Skip controls when upstream renders optional questions itself.
 
 ## Verification
 
-`CodexAdapterV2.test.ts` covers the launch arguments and a non-blocking request.
+`CodexAdapter.test.ts` covers the launch arguments and a non-blocking request.
 `pendingUserInput.test.ts` covers optional detection. After a
 Codex or composer sync, exercise a live Default-mode question on desktop and on a narrow viewport.

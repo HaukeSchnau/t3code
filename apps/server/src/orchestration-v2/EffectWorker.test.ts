@@ -28,6 +28,8 @@ import * as Ref from "effect/Ref";
 import * as SqlError from "effect/sql/SqlError";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import * as CheckpointService from "./CheckpointService.ts";
@@ -59,10 +61,12 @@ function makeExecutorLayer(input: {
     threads: ThreadManagementService.ThreadManagementService["Service"],
   ) => ThreadManagementService.ThreadManagementService["Service"];
 }) {
+  const layerDatabase = SqlitePersistence.layerMemory;
   const baseRuntime = ProviderReplayHarness.layerWithRegistry(
     { name: "effect-worker-executor" },
     ProviderAdapterRegistry.layerFromAdapters([]),
     {
+      databaseLayer: layerDatabase,
       runEffectWorker: false,
       settings:
         input.continueAfterRestart === true ? { continueThreadsAfterServerUpdate: true } : {},
@@ -90,15 +94,18 @@ function makeExecutorLayer(input: {
     ServerSettings.layerTest(
       input.continueAfterRestart === true ? { continueThreadsAfterServerUpdate: true } : {},
     ),
-    Layer.succeed(
+    Layer.effect(
       ProviderTurnControlService.ProviderTurnControlServiceV2,
-      ProviderTurnControlService.ProviderTurnControlServiceV2.of({
-        interrupt: () => Effect.void,
-        steer: input.steer ?? (() => Effect.void),
-        applyModelSelection: () => Effect.void,
-        applyThreadTitle: () => Effect.void,
-        interruptAndAwaitTerminal: () => Effect.void,
-      }),
+      Effect.map(ProviderTurnControlService.ProviderTurnControlServiceV2, (control) =>
+        ProviderTurnControlService.ProviderTurnControlServiceV2.of({
+          ...control,
+          ...(input.steer === undefined ? {} : { steer: input.steer }),
+        }),
+      ),
+    ).pipe(
+      Layer.provide(ProviderTurnControlService.layer),
+      Layer.provide(McpAppModelContext.layer.pipe(Layer.provide(layerDatabase))),
+      Layer.provide(baseRuntime),
     ),
     Layer.succeed(
       ProviderTurnStartService.ProviderTurnStartServiceV2,

@@ -20,12 +20,14 @@ import {
 import {
   INLINE_CODE_FILE_LINK_REGEX,
   INLINE_CODE_WEB_LINK_PATTERN,
+  inlineCodeFileLinkRegexFor,
   resolveInlineCodeWebLink,
 } from "@t3tools/shared/markdownLinks";
 import { hasThreadLinks, parseThreadLinkHref } from "@t3tools/shared/threadLinks";
 import type { LinkedFollowUp } from "@t3tools/client-runtime/state/follow-ups";
 import { FOLLOW_UP_STATUS_LABELS } from "../features/follow-ups/followUpPresentation";
-import { m, type MessageResolver } from "../i18n/messages";
+import { mSource } from "gt-react-native";
+import type { MessageResolver } from "../i18n/messages";
 
 export function enrichedContextLinkPresentation(
   href: string,
@@ -69,7 +71,7 @@ export function enrichedThreadLinkPresentation(
  */
 export function enrichedFollowUpLinkPresentation(
   linked: LinkedFollowUp | undefined,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): { accent?: string; icon: ContextChipIconRef; label?: string } | undefined {
   if (linked === undefined || linked.state === "missing") return undefined;
   const presentation = contextChipPresentation("follow-up");
@@ -129,11 +131,23 @@ export function enrichedLinkVariantPattern(url: string) {
 
 export const ENRICHED_INLINE_FILE_LINK_REGEX = INLINE_CODE_FILE_LINK_REGEX;
 
+const withInlineCodeWebLinks = (fileLink: RegExp) =>
+  new RegExp(`${fileLink.source}|${INLINE_CODE_WEB_LINK_PATTERN.source}`, fileLink.flags);
+
 /** Inline-code spans that link: file paths, and web URLs (patches/inline-code-links.md). */
-export const ENRICHED_INLINE_CODE_LINK_REGEX = new RegExp(
-  `${ENRICHED_INLINE_FILE_LINK_REGEX.source}|${INLINE_CODE_WEB_LINK_PATTERN.source}`,
-  ENRICHED_INLINE_FILE_LINK_REGEX.flags,
+export const ENRICHED_INLINE_CODE_LINK_REGEX = withInlineCodeWebLinks(
+  ENRICHED_INLINE_FILE_LINK_REGEX,
 );
+const ENRICHED_INLINE_CODE_LINK_WITHOUT_DRIVES_REGEX = withInlineCodeWebLinks(
+  inlineCodeFileLinkRegexFor(false),
+);
+
+/** `inlineCodeFileLinkRegexFor` widened with web URLs. */
+export function enrichedInlineCodeLinkRegexFor(windowsDrivePaths: boolean | undefined): RegExp {
+  return windowsDrivePaths === false
+    ? ENRICHED_INLINE_CODE_LINK_WITHOUT_DRIVES_REGEX
+    : ENRICHED_INLINE_CODE_LINK_REGEX;
+}
 
 /** The matched span is the link's URL, so a bare web host gets the HTTPS scheme it opens with. */
 export function enrichedLinkUrl(url: string): string {

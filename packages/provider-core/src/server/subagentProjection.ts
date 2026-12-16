@@ -65,11 +65,12 @@ export function makeSubagentChildThread(input: {
   readonly creationSource: OrchestrationV2CreationSource;
 }): OrchestrationV2AppThread {
   // The remote parent delegated the parent thread, not its subagents. Placement placed the parent
-  // and a move or handoff moved it; the child starts beside it with none of them.
+  // and a move or handoff moved it; the child starts beside it with none of them, nor joins its group.
   // Fork (patches/needs-you.md): what the parent's agents asked waits on the parent.
   const {
     delegatedFrom: _delegatedFrom,
     handoff: _handoff,
+    group: _group,
     placement: _placement,
     move: _move,
     asks: _asks,
@@ -85,6 +86,7 @@ export function makeSubagentChildThread(input: {
     titleRenamed: false,
     linkedPullRequest: null,
     pullRequests: [],
+    issues: [],
     historyOrigin: undefined,
     providerInstanceId: input.providerInstanceId,
     modelSelection: input.modelSelection,

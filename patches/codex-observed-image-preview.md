@@ -40,7 +40,7 @@ Upstream-owned files with hooks:
 
 - `packages/contracts/src/orchestrationV2.ts` adds the optional `observedImage` field to both
   `dynamic_tool` schemas, the domain one and the persisted JSON one.
-- `apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts` passes upstream's `imageView` item
+- `apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts` passes upstream's `imageView` item
   through `withObservedImage` in its `item/completed` handler.
 - `apps/server/src/orchestration-v2/ProjectionStore.ts` adds `observedImage` ids to
   `getThreadAttachmentIds`. Thread deletion's

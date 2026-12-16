@@ -1,8 +1,8 @@
 import { canDiscardCommandOutboxEntry } from "@t3tools/client-runtime/state/command-outbox";
-import { msg, plural, part } from "gt-react";
+import { mSource, msg, plural, part } from "gt-react";
 
 import type { DurableComposerEntry } from "../../durableCommandOutbox";
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 export interface DurableOutboxEntryView {
   readonly entry: DurableComposerEntry;
@@ -28,7 +28,7 @@ function preview(entry: DurableComposerEntry, resolve: MessageResolver): string 
 export function presentDurableOutboxEntries(
   entries: ReadonlyArray<DurableComposerEntry>,
   connected: boolean,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ReadonlyArray<DurableOutboxEntryView> {
   return entries.map((entry, index) => {
     const base = {
@@ -81,7 +81,7 @@ export function presentDurableOutboxEntries(
 export function retryCountdownText(
   retryAt: number | null,
   nowMs: number,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string | null {
   if (retryAt === null) return null;
   const seconds = Math.ceil((retryAt - nowMs) / 1_000);

@@ -22,9 +22,7 @@ drops accounts it cannot draw without a notice.
 - An account the hub has never read successfully adds a notice to the hub's row with a count of
   such accounts. The notice does not name them, because the pooled views never print an email.
   Upstream names each failed hub account in its own notice (`collectLimitNotices` in
-  `packages/shared/src/usageLimitsCopy.ts`), with its email when the caller passes
-  `revealEmails`; the fork keeps the count, so it ignores `revealEmails` there, and takes
-  upstream's rule that an account another report shows as a row needs no notice
+  `packages/shared/src/usageLimitsCopy.ts`); the fork keeps the count and takes upstream's rule that an account another report shows as a row needs no notice
   (`unshownFailedHubAccounts`).
   A throttled account is counted in the rate-limit notice instead (see
   [Usage limits refresh](usage-limits-refresh.md)).

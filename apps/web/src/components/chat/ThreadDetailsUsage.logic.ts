@@ -20,7 +20,6 @@ import { limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 
 export type ThreadDetailsLimits =
   | { readonly kind: "instance"; readonly limits: ServerProviderUsageLimits }
-  | { readonly kind: "stale" }
   | { readonly kind: "pool"; readonly windows: readonly LimitPoolWindow[] };
 
 // collectLimitAccounts keys its input by environment; the card reads one, so any id serves.
@@ -117,12 +116,7 @@ function hubPool(
     ],
   ]);
   const pools = collectLimitPools(collectLimitAccounts(presentations), now);
-  const windows = pools
-    .flatMap(displayLimitWindows)
-    .flatMap((window) =>
-      window.currentMembers.length ? [{ ...window, members: window.currentMembers }] : [],
-    );
-  return windows.length > 0 ? { kind: "pool", windows } : { kind: "stale" };
+  return pools.length > 0 ? { kind: "pool", windows: pools.flatMap(displayLimitWindows) } : null;
 }
 
 /** Every other driver's limits on the environment, pooled like Usage → Limits. */
@@ -141,13 +135,9 @@ export function otherDriverPools(
       },
     ],
   ]);
-  return collectLimitPools(collectLimitAccounts(presentations), now).flatMap((pool) => {
-    if (pool.driver === activeDriver) return [];
-    const windows = pool.windows.flatMap((window) =>
-      window.currentMembers.length ? [{ ...window, members: window.currentMembers }] : [],
-    );
-    return windows.length > 0 ? [{ ...pool, windows }] : [];
-  });
+  return collectLimitPools(collectLimitAccounts(presentations), now).filter(
+    (pool) => pool.driver !== activeDriver && pool.windows.length > 0,
+  );
 }
 
 export function poolSources(window: Pick<LimitPoolWindow, "members">) {

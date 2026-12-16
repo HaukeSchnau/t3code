@@ -34,7 +34,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
-import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapter.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -67,10 +67,10 @@ function testInstance(instanceId: string, driver: string): ProviderInstance {
     orchestrationAdapter: {
       instanceId: ProviderInstanceId.make(instanceId),
       driver: driverKind,
-      getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+      getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
       planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
       openSession: () => Effect.die("provider sessions are not used by continuation tests"),
-    } as ProviderAdapter.ProviderAdapterV2["Service"],
+    } as ProviderAdapter.ProviderAdapter["Service"],
     textGeneration: {} as ProviderInstance["textGeneration"],
   };
 }

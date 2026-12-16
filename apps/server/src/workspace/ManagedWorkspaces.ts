@@ -115,6 +115,7 @@ export class ManagedWorkspaces extends Context.Service<
       readonly projectId: ProjectId;
       readonly projectRoot: string;
       readonly repositories?: ReadonlyArray<{ readonly path: string }> | undefined;
+      readonly uncapped?: boolean | undefined;
     }) => Effect.Effect<LaunchBackend, TaskFolderError>;
     /** Whether threads in the project at `projectRoot` each get their own thread world. */
     readonly isWorldProject: (projectRoot: string) => Effect.Effect<boolean>;
@@ -129,6 +130,7 @@ export class ManagedWorkspaces extends Context.Service<
       readonly projectId: ProjectId;
       readonly projectRoot: string;
       readonly strategy: S;
+      readonly uncapped?: boolean | undefined;
     }) => Effect.Effect<
       {
         readonly strategy:
@@ -230,6 +232,7 @@ const make = Effect.gen(function* () {
     const taskPlan = yield* taskFolders.plan({
       projectId: input.projectId,
       repositories: input.repositories,
+      uncapped: input.uncapped,
     });
     return { backend, taskPlan };
   });
@@ -238,11 +241,13 @@ const make = Effect.gen(function* () {
     readonly projectId: ProjectId;
     readonly projectRoot: string;
     readonly strategy: LaunchWorkspaceStrategy & { readonly type: "worktree" | "workspace" };
+    readonly uncapped?: boolean | undefined;
   }) =>
     launchBackendFor({
       projectId: input.projectId,
       projectRoot: input.projectRoot,
       repositories: input.strategy.type === "worktree" ? input.strategy.repositories : undefined,
+      uncapped: input.uncapped,
     });
 
   const resolveLaunchStrategy: ManagedWorkspaces["Service"]["resolveLaunchStrategy"] = Effect.fn(

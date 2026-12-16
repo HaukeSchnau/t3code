@@ -1,6 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import * as ChildProcess from "effect/process/ChildProcess";
-import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapter.ts";
 import {
   projectExecutionArguments,
   separateProjectSessionCapabilities,
@@ -39,13 +39,13 @@ it("keeps shell metacharacters literal when constructing terminal arguments", ()
 });
 
 it("gives each Codex thread its own process on a launcher host", () => {
-  const launcherHost = separateProjectSessionCapabilities(CodexProviderCapabilitiesV2, {
+  const launcherHost = separateProjectSessionCapabilities(CodexProviderCapabilities, {
     T3CODE_EXECUTION_LAUNCHER: "/bin/agent-exec",
   });
   assert.isFalse(launcherHost.sessions.supportsMultipleProviderThreadsPerSession);
   assert.isTrue(launcherHost.sessions.supportsModelSwitchInSession);
   assert.strictEqual(
-    separateProjectSessionCapabilities(CodexProviderCapabilitiesV2, {}),
-    CodexProviderCapabilitiesV2,
+    separateProjectSessionCapabilities(CodexProviderCapabilities, {}),
+    CodexProviderCapabilities,
   );
 });

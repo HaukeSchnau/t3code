@@ -61,6 +61,7 @@ interface FollowUpStore {
  * when the linked one is not among the open ones.
  */
 function useFollowUpStores(selectedId: string | undefined, showClosed: boolean) {
+  const m = useMessages();
   const homes = useAtomValue(followUpHomesAtom);
   const { environments } = useEnvironments();
   const connectedIds = homes.flatMap((home) => (home.connected ? [home.environmentId] : []));
@@ -97,7 +98,7 @@ function useFollowUpStores(selectedId: string | undefined, showClosed: boolean) 
       label,
       connected: true,
       loading: snapshot === null && result._tag !== "Failure",
-      error: result._tag === "Failure" ? formatEnvironmentQueryError(result.cause) : null,
+      error: result._tag === "Failure" ? formatEnvironmentQueryError(result.cause, m) : null,
       followUps: snapshot?.followUps ?? [],
       types: snapshot?.types ?? [],
     };

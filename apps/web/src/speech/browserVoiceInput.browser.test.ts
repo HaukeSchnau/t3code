@@ -171,7 +171,11 @@ it("retains all PCM until stop, retries batch audio, and captures preferences be
   expect(platform.recorder.uri).not.toBeNull();
   await controller.start();
   expect(controller.currentState.phase).toBe("idle");
-  expect(commitDraft).toHaveBeenCalledWith("bonjour", { start: 7, end: 7 });
+  expect(commitDraft).toHaveBeenCalledExactlyOnceWith(
+    "bonjour",
+    { start: 7, end: 7 },
+    expect.any(Function),
+  );
   expect(requests).toHaveLength(2);
   for (const request of requests) {
     expect([...new Float32Array(request.pcm.slice().buffer)]).toEqual([
@@ -234,7 +238,7 @@ it("keeps recording when the voice connection drops, then transcribes and retrie
     getMicrophoneId: () => "",
     onLevel() {},
     onText() {},
-    onError: (message, code) => interrupt(message, null, code),
+    onError: (failure) => void interrupt(failure),
   });
   const commitDraft = vi.fn();
   const controller = new VoiceInputController({
@@ -265,7 +269,11 @@ it("keeps recording when the voice connection drops, then transcribes and retrie
   expect(controller.currentState.phase).toBe("error");
   await controller.start();
   expect(controller.currentState.phase).toBe("idle");
-  expect(commitDraft).toHaveBeenCalledWith("everything I said", { start: 17, end: 17 });
+  expect(commitDraft).toHaveBeenCalledWith(
+    "everything I said",
+    { start: 17, end: 17 },
+    expect.any(Function),
+  );
   expect(requests).toHaveLength(2);
   for (const pcm of requests)
     expect([...new Float32Array(pcm.slice().buffer)]).toEqual([Math.fround(0.1), Math.fround(0.2)]);

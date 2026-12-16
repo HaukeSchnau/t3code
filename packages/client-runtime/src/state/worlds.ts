@@ -10,11 +10,11 @@ import {
   worldRepositoryNamespace,
 } from "@t3tools/contracts";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
-import { mFallback, msg, plural, part } from "gt-i18n";
+import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 /** What a repo holds that no remote has, or null when every remote has it. */
-export function worldRepoWork(repo: WorldThreadRepo, resolve: M = mFallback): string | null {
+export function worldRepoWork(repo: WorldThreadRepo, resolve: M = mSource): string | null {
   const parts = [
     repo.dirty > 0
       ? resolve(
@@ -49,14 +49,14 @@ export function worldRepoName(
   return lastSegment(repo.dir) ?? lastSegment(repo.repo) ?? repo.repo;
 }
 
-export function worldRefusalLabel(refusal: WorldRefusal, resolve: M = mFallback): string {
+export function worldRefusalLabel(refusal: WorldRefusal, resolve: M = mSource): string {
   return resolve(
     msg`${{ tool: refusal.tool }} in ${{ repo: refusal.repo.split("/").at(-1) ?? refusal.repo }}: ${{ reason: refusal.reason }}`,
   );
 }
 
 /** One line for the world: checkouts and how many of them hold work no remote has. */
-export function worldSummary(status: WorldThreadStatus, resolve: M = mFallback): string {
+export function worldSummary(status: WorldThreadStatus, resolve: M = mSource): string {
   if (!status.available) {
     return status.message ?? resolve(msg("The worldfs daemon is not answering"));
   }
@@ -81,7 +81,7 @@ export function worldSummary(status: WorldThreadStatus, resolve: M = mFallback):
 export function worldUsageLabels(
   usage: WorldThreadUsage,
   formatBytes: (bytes: number) => string,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): { readonly memory: string; readonly detail: string | null } {
   const memory = formatBytes(usage.memoryCurrentBytes);
   const detail = [
@@ -102,7 +102,7 @@ export function worldUsageLabels(
 }
 
 /** Where the host reaches the thread's dev servers. */
-export function worldServersLabel(address: string, resolve: M = mFallback): string {
+export function worldServersLabel(address: string, resolve: M = mSource): string {
   return resolve(
     msg({
       context: "where the host reaches a thread's dev servers; port stands for each server's port",
@@ -112,7 +112,7 @@ export function worldServersLabel(address: string, resolve: M = mFallback): stri
 
 export function worldHomeChangeKindLabel(
   kind: WorldHomeChange["kind"],
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   switch (kind) {
     case "added":

@@ -5,12 +5,13 @@ import {
   worldOfScopeKey,
   worldScopeKey,
 } from "@t3tools/client-runtime/state/worlds";
-import type { EnvironmentId, SidebarProjectGroupingMode } from "@t3tools/contracts";
-import { msg } from "gt-react-native";
+import type { SidebarProjectGroupingMode } from "@t3tools/contracts";
+import { mSource, msg } from "gt-react-native";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 export {
+  buildHomeProjectScopes,
   findHomeProjectScope,
   homeProjectIconFallbacksByKey,
   sortHomeProjectScopes,
@@ -19,17 +20,6 @@ export {
 } from "@t3tools/client-runtime/state/home-project-scopes";
 
 type HomeProjectScope = HomeProjectScopes.HomeProjectScope;
-
-export function buildHomeProjectScopes(
-  input: {
-    readonly projects: ReadonlyArray<EnvironmentProject>;
-    readonly environmentId: EnvironmentId | null;
-    readonly projectGroupingMode: SidebarProjectGroupingMode;
-  },
-  resolve: MessageResolver = m,
-): ReadonlyArray<HomeProjectScope> {
-  return HomeProjectScopes.buildHomeProjectScopes(input, resolve);
-}
 
 /** The scope the thread list's project filter shows; an archived or unknown key shows all projects. */
 export function resolveHomeProjectFilterScope(
@@ -40,7 +30,7 @@ export function resolveHomeProjectFilterScope(
     readonly projectGroupingMode: SidebarProjectGroupingMode;
   },
   filing?: WorldFiling,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): HomeProjectScope | null {
   if (filing !== undefined && options.selectedProjectKey !== null) {
     if (worldOfScopeKey(options.selectedProjectKey) !== undefined) {
@@ -61,7 +51,7 @@ export function resolveHomeProjectFilterScope(
 export function buildHomeWorldScopes(
   scopes: ReadonlyArray<HomeProjectScope>,
   filing: WorldFiling,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ReadonlyArray<HomeProjectScope> {
   if (filing.worlds.length === 0) return [];
   // Each ref by its own filing: a repository's clones can sit in different worlds.

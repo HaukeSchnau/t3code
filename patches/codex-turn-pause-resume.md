@@ -9,7 +9,7 @@ web and desktop.
 
 Codex can also end a turn with `codexErrorInfo: "serverOverloaded"` and `willRetry: false` when the
 model is at capacity. The fork retries it up to five times, about 5, 10, 20, 40 and 80 seconds
-apart, across server restarts. Upstream (#25611) now retries root turns inside `CodexAdapterV2` up
+apart, across server restarts. Upstream (#25611) now retries root turns inside `CodexAdapter` up
 to five times, 2 to 30 seconds apart, within the same run and server process. Its retry row ends
 `interrupted`, not `failed`, so the fork's worker and retry notices no longer see those runs. The
 fork's retry now only covers overloads upstream does not retry, such as a `/compact` turn.
@@ -23,7 +23,7 @@ fork's retry now only covers overloads upstream does not retry, such as a `/comp
   empty continuation. The run keeps an empty conversation message because every v2 run points at
   one. Upstream's native resume (#36526) now empties every manual continuation's text and resumes
   through each adapter's `resumeTurn`, so the server no longer limits empty continuations to Codex.
-- `CodexAdapterV2.ts` sends `turn/start` with `input: []` for an empty message, the same request
+- `CodexAdapter.ts` sends `turn/start` with `input: []` for an empty message, the same request
   upstream uses for restart continuations.
 - `CodexOverloadRetryWorker.ts` runs on upstream's shared scheduler. Nothing about the sequence is
   stored. Each retry's message id is `codex-overload-retry:<failed run id>`, which links it to the
@@ -49,7 +49,7 @@ fork's retry now only covers overloads upstream does not retry, such as a `/comp
 
 - `Orchestrator.ts`: the overload clause in manual-continuation validation; the skipped user turn
   item in the immediate-start path.
-- `CodexAdapterV2.ts`: the empty-input condition in `startTurn`.
+- `CodexAdapter.ts`: the empty-input condition in `startTurn`.
 - `runtimeLayer.ts`: the worker beside `UsageLimitRecoveryWorker`.
 - `packages/shared/package.json`: the subpath export.
 - Web: `ChatView.tsx`, `ChatComposer.tsx`, `ComposerFooterControls.tsx`,
@@ -77,7 +77,7 @@ accepting an empty `turn/start` input.
   starts a run without a user turn item.
 - `CodexOverloadRetryWorker.test.ts`: the retry fires on schedule and after a restart, and other
   provider errors are left alone.
-- `CodexAdapterV2.test.ts`: `turn/start` with `input: []` for a message-free turn. Upstream's
+- `CodexAdapter.test.ts`: `turn/start` with `input: []` for a message-free turn. Upstream's
   capacity test covers its own overload retries.
 - After a sync, pause and resume a live Codex turn on web and on a phone, and check that no message
   appears.

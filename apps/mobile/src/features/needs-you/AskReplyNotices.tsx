@@ -3,11 +3,10 @@ import {
   type PendingAskReply,
 } from "@t3tools/client-runtime/state/needs-you-triage";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { msg, useGT } from "gt-react-native";
+import { getMessages, msg, useGT } from "gt-react-native";
 import { useEffect, useEffectEvent, useSyncExternalStore } from "react";
 
 import * as Dialog from "../../components/ui/Dialog";
-import { m } from "../../i18n/messages";
 import { pendingAskReplies } from "../../state/ask-replies";
 import { useEnvironmentThread } from "../../state/threads";
 import { makeNoticeQueue } from "./noticeQueue";
@@ -20,12 +19,14 @@ export function olderAskNoticeBody(gt: ReturnType<typeof useGT>, ask: string) {
 const noticeOlderAsk = makeNoticeQueue<{ readonly title: string; readonly body: string }>({
   whenIdle: Dialog.whenIdle,
   present: (notice, closed) =>
-    Dialog.alert(
-      notice.title,
-      notice.body,
-      [{ text: m(msg("OK")), onPress: () => closed(true) }],
-      // On Android, only another dialog replacing this one dismisses it.
-      { onDismiss: () => closed(false) },
+    void getMessages().then((m) =>
+      Dialog.alert(
+        notice.title,
+        notice.body,
+        [{ text: m(msg("OK")), onPress: () => closed(true) }],
+        // On Android, only another dialog replacing this one dismisses it.
+        { onDismiss: () => closed(false) },
+      ),
     ),
 });
 

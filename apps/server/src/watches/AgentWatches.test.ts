@@ -28,7 +28,7 @@ import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapter.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
@@ -52,17 +52,17 @@ const targetId = ThreadId.make("thread:target");
 /** Completes every turn, except that a gated thread's turns wait for their gate. */
 function makeAdapter(
   gates: Map<ThreadId, Deferred.Deferred<void>>,
-): ProviderAdapter.ProviderAdapterV2["Service"] {
+): ProviderAdapter.ProviderAdapter["Service"] {
   return {
     instanceId,
     driver,
-    getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+    getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     openSession: (session) =>
       Effect.gen(function* () {
-        const events = yield* PubSub.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+        const events = yield* PubSub.unbounded<ProviderAdapter.ProviderAdapterEvent>();
         const now = yield* DateTime.now;
-        const publish = (batch: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>) =>
+        const publish = (batch: ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>) =>
           PubSub.publishAll(events, batch);
         const unused = () => Effect.die("unused in watch tests");
         return {
@@ -76,7 +76,7 @@ function makeAdapter(
             status: "ready",
             cwd: session.runtimePolicy.cwd ?? process.cwd(),
             model: session.modelSelection.model,
-            capabilities: CodexProviderCapabilitiesV2,
+            capabilities: CodexProviderCapabilities,
             createdAt: now,
             updatedAt: now,
             lastError: null,

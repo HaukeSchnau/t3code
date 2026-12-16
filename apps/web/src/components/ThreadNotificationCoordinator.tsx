@@ -1,5 +1,5 @@
-import { msg } from "gt-react";
-import { m } from "../i18n/messages";
+import { getMessages, msg, mSource } from "gt-react";
+import type { MessageResolver } from "../i18n/messages";
 import { presentThreadShell } from "@t3tools/client-runtime/state/models";
 import { threadsNeedingYou } from "@t3tools/client-runtime/state/thread-inbox";
 import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
@@ -68,10 +68,10 @@ export const needsYouCountAtom = Atom.make(0).pipe(
 const EMPTY_INPUT = {};
 
 /** Runs `claim` while this tab alone holds the claims, so two tabs never claim the same subject. */
-function withClaimsLock(claim: () => void): void {
+function withClaimsLock(claim: () => Promise<void>): void {
   const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
   if (locks === undefined) {
-    claim();
+    void claim();
     return;
   }
   void locks.request(NEEDS_YOU_CLAIMS_LOCK, () => claim()).catch(() => undefined);
@@ -246,6 +246,7 @@ export function startThreadNotifications(
     target: Exclude<ReturnType<typeof presentableThread>, null | "waiting">,
     channel: PresentationChannel,
     quiet: boolean,
+    m: MessageResolver,
   ): boolean => {
     const { thread, status } = target;
     const completion = subject.source === "run" && subject.kind === "completed";
@@ -372,7 +373,10 @@ export function startThreadNotifications(
     done: () => void,
   ) => {
     const { deferred, newest } = watch;
-    withClaimsLock(() => {
+    // The lock stays held while the catalog loads, so a waiting tab sees these claims.
+    withClaimsLock(async () => {
+      // A catalog that fails to load presents in English rather than holding the claims.
+      const m = await getMessages().catch(() => mSource);
       const storage = needsYouStorage();
       const nowMs = Date.now();
       const active = activeThread();
@@ -426,8 +430,8 @@ export function startThreadNotifications(
             : null;
         // Claimed only once presented, so another tab, or this one later, can present it instead.
         if (
-          !present(environmentId, subject, target, channel, quiet) &&
-          (fallback === null || !present(environmentId, subject, target, fallback, quiet))
+          !present(environmentId, subject, target, channel, quiet, m) &&
+          (fallback === null || !present(environmentId, subject, target, fallback, quiet, m))
         ) {
           deferred.set(subject.id, subject);
           continue;
@@ -660,13 +664,16 @@ export function startThreadNotifications(
 
   const syncProjectScope = () => {
     const settings = selectProjectGroupingSettings(getClientSettings());
-    const groups = buildSidebarProjectSnapshots({
-      projects: registry.get(environmentProjects.projectsAtom),
-      settings,
-      groupScratchProjects: true,
-      primaryEnvironmentId: registry.get(primaryEnvironmentIdAtom),
-      resolveEnvironmentLabel: () => null,
-    });
+    const groups = buildSidebarProjectSnapshots(
+      {
+        projects: registry.get(environmentProjects.projectsAtom),
+        settings,
+        groupScratchProjects: true,
+        primaryEnvironmentId: registry.get(primaryEnvironmentIdAtom),
+        resolveEnvironmentLabel: () => null,
+      },
+      mSource,
+    );
     const scope = resolveSidebarProjectScope({
       groups,
       keys: useUiStateStore.getState().sidebarProjectScopeKeys,

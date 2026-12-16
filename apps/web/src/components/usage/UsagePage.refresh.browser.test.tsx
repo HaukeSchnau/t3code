@@ -125,10 +125,7 @@ function mockNow(iso: string) {
   return { [Symbol.dispose]: () => vi.useRealTimers() };
 }
 const resetsIn = (countdown: string) =>
-  page
-    .getByRole("cell")
-    .filter({ hasText: "60% left" })
-    .filter({ hasText: `resets in ${countdown}` });
+  page.getByRole("button", { name: `codex: 60% left, resets in ${countdown}`, exact: false });
 const refreshButton = () => page.getByRole("button", { name: "Refresh limits" });
 const selectMetric = (label: string) => userEvent.click(page.getByRole("button", { name: label }));
 

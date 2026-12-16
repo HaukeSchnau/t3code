@@ -19,7 +19,6 @@ import {
   type DurableComposerEntry,
   type RestoredComposerContent,
 } from "../../durableCommandOutbox";
-import { m } from "../../i18n/messages";
 import { readThreadShell } from "../../state/entities";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { cn, randomUUID } from "~/lib/utils";
@@ -30,6 +29,7 @@ import { presentDurableOutboxEntries, retryCountdownText } from "./durableOutbox
 /** Delivers saved messages for the whole session and reports rejections wherever the user is. */
 export function DurableOutboxDelivery() {
   const navigate = useNavigate();
+  const m = useMessages();
   const onRejected = (entry: DurableComposerEntry) => {
     const threadRef = scopeThreadRef(entry.command.environmentId, entry.command.threadId);
     const open = () => {

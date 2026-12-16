@@ -9,7 +9,7 @@ import {
   WS_METHODS,
 } from "@t3tools/contracts";
 import type { Atom } from "effect/reactivity";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
@@ -75,7 +75,7 @@ function moveStepLabel(
 export function threadMoveLine(
   move: ThreadMove | null | undefined,
   formatBytes: (bytes: number) => string,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ThreadMoveLine | null {
   if (move == null) return null;
   // The server names the other host on every state but shelved.

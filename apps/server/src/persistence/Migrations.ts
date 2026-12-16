@@ -207,6 +207,11 @@ import Migration0183 from "./Migrations/141_PendingHandoffIndex.ts";
 import Migration0184 from "./Migrations/142_ThreadWorktreeLookupIndex.ts";
 import Migration0185 from "./Migrations/143_IssueThreadIndex.ts";
 import Migration0186 from "./Migrations/144_ScheduledTaskSendMode.ts";
+import Migration0187 from "./Migrations/145_SubagentResultTransferIndex.ts";
+import Migration0188 from "./Migrations/146_EffectOutboxPruneIndex.ts";
+import Migration0189 from "./Migrations/147_WorkflowStepThreadIndex.ts";
+import Migration0190 from "./Migrations/148_HomeWidgets.ts";
+import Migration0191 from "./Migrations/149_HomeWidgetInlineWorkOutput.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -405,6 +410,11 @@ const migrationEntries = [
   [184, "ThreadWorktreeLookupIndex", Migration0184],
   [185, "IssueThreadIndex", Migration0185],
   [186, "ScheduledTaskSendMode", Migration0186],
+  [187, "SubagentResultTransferIndex", Migration0187],
+  [188, "EffectOutboxPruneIndex", Migration0188],
+  [189, "WorkflowStepThreadIndex", Migration0189],
+  [190, "HomeWidgets", Migration0190],
+  [191, "HomeWidgetInlineWorkOutput", Migration0191],
 ] as const;
 
 export const ORCHESTRATION_V2_MIGRATION_ID = 78;
@@ -415,6 +425,7 @@ export const migrationManifest = migrationEntries.map(([id, name]) => [id, name]
 // database while the rest took milliseconds. Startup screens warn before these, so tag new ones.
 const LONG_MIGRATION_IDS: ReadonlySet<number> = new Set([
   85, 87, 89, 91, 93, 94, 98, 100, 108, 117, 120, 121, 123, 127, 129, 130, 134, 170, 173, 176, 181,
+  191,
 ]);
 
 const makeMigrationLoader = (throughId?: number) =>
@@ -503,10 +514,20 @@ export const isDatabaseBusy = (cause: unknown) =>
 // Closing a writer can checkpoint a WAL left by a crashed server, even without a single write.
 export const checkDatabaseFile = Effect.fn("checkDatabaseFile")(function* (
   filename: string,
-  options?: { readonly writerWorker: boolean },
+  options?: {
+    readonly writerWorker?: boolean;
+    readonly sqliteClientLayer?: typeof NodeSqliteClient.layer;
+  },
 ) {
+  const clientLayer = options?.sqliteClientLayer ?? NodeSqliteClient.layer;
   yield* checkMigrations().pipe(
-    Effect.provide(NodeSqliteClient.layer({ ...options, filename, readonly: true })),
+    Effect.provide(
+      clientLayer({
+        ...(options?.writerWorker === undefined ? {} : { writerWorker: options.writerWorker }),
+        filename,
+        readonly: true,
+      }),
+    ),
   );
 });
 

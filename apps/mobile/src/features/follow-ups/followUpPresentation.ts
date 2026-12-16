@@ -6,10 +6,10 @@ import type {
   FollowUpPriority,
   FollowUpStatus,
 } from "@t3tools/contracts";
-import { msg, type Msg } from "gt-react-native";
+import { mSource, msg, type Msg } from "gt-react-native";
 
 import type { AppSymbolName } from "../../components/ui/AppSymbol";
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 export const FOLLOW_UP_ICON = "tray.and.arrow.down" satisfies AppSymbolName;
 
@@ -61,7 +61,10 @@ function followUpWhenLabel(followUp: FollowUp): string | null {
   return followUp.condition;
 }
 
-export function followUpActorLabel(actor: FollowUpActor, resolve: MessageResolver = m): string {
+export function followUpActorLabel(
+  actor: FollowUpActor,
+  resolve: MessageResolver = mSource,
+): string {
   return actor.kind === "user"
     ? resolve(msg({ context: "who changed a follow-up" })`You`)
     : actor.kind === "expiry"
@@ -72,7 +75,10 @@ export function followUpActorLabel(actor: FollowUpActor, resolve: MessageResolve
 }
 
 /** The row's second line: type, tags, date or condition, and where it came from. */
-export function followUpRowDescription(followUp: FollowUp, resolve: MessageResolver = m): string {
+export function followUpRowDescription(
+  followUp: FollowUp,
+  resolve: MessageResolver = mSource,
+): string {
   const origin =
     followUp.origin !== null
       ? followUp.origin.threadTitle !== null

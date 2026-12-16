@@ -14,7 +14,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { Atom, AsyncResult } from "effect/reactivity";
 import * as SecureStore from "expo-secure-store";
-import { msg } from "gt-react-native";
+import { getMessages, msg } from "gt-react-native";
 import * as WebBrowser from "expo-web-browser";
 
 import {
@@ -23,7 +23,6 @@ import {
   runPeerFanOut,
   runSignInRecovery,
 } from "../../connection/onboarding";
-import { m } from "../../i18n/messages";
 import { whenProtectedDataAvailable } from "../../lib/protectedData";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { connectedEnvironmentIdsAtom, environmentSummariesAtom } from "../../state/presentation";
@@ -94,6 +93,7 @@ export async function addLinkedEnvironment(link: PeerLinkSummary): Promise<Pairi
     reportFailure: false,
   });
   if (!AsyncResult.isSuccess(resolved) || Option.isNone(resolved.value)) {
+    const m = await getMessages();
     return {
       ok: false,
       error: m(

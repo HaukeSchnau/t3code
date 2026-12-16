@@ -214,7 +214,7 @@ around them:
   `pullRequest/PullRequestService.ts` (`worldRoute`, and an `extra` list for
   `readWorkspaceProjects`), `orchestration-v2/CheckpointRollbackService.ts` (`prepareRewind`, and a world thread's
   repositories restored), `ProviderSessionManager.ts`
-  (one `ensure` before the workspace check), `Adapters/ClaudeAdapterV2.ts` (the PreToolUse
+  (one `ensure` before the workspace check), `Adapters/ClaudeAdapter.ts` (the PreToolUse
   matcher), `vcs/VcsStatusBroadcaster.ts`, `ProjectStore.ts`, `ProjectCommands.ts`,
   `ProjectService.ts`, `workspace/WorkspaceFolders.ts` and `workspace/TaskFolders.ts` (the
   project's `world` reaches discovery), `mcp/WorktreeMcpService.ts`, `server.ts`, and a `deleted` option on
@@ -228,7 +228,7 @@ around them:
   row, a row's world props), `shortcuts/chatRouteCommands.ts` (the lens's New thread),
   `sidebar/SidebarThreadRow.tsx` (first line, stripe, machine); mobile `ThreadGitControls.tsx`,
   `new-task-flow-provider.tsx`, `HomeScreen.tsx`, `HomeRouteScreen.tsx`,
-  `ThreadNavigationSidebar.tsx`, `thread-list-v2-items.tsx`, `AdaptiveWorkspaceLayout.tsx` and
+  `ThreadNavigationSidebar.tsx`, `thread-list-items.tsx`, `AdaptiveWorkspaceLayout.tsx` and
   `new-task-project-selection.ts` (the lens's New), `homeThreadList.ts` and every caller of
   `resolveHomeProjectFilterScope`; client-runtime `state/workspaces.ts`, `state/models.ts`,
   `state/projectGrouping.ts` (one key), `state/vcs.ts` (the keep command), and the keep tool's

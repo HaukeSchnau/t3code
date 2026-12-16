@@ -6,10 +6,9 @@ import type {
 } from "@t3tools/contracts";
 import { HTML_RENDER_MIN_HEIGHT, htmlRenderFileName } from "@t3tools/shared/htmlRender";
 import { useEffect } from "react";
-import { msg } from "gt-react";
+import { msg, useMessages } from "gt-react";
 
 import { useLongLivedAssetUrl } from "~/assets/longLivedAssetUrls";
-import { m } from "~/i18n/messages";
 import { markHtmlRenderSeen } from "~/state/htmlRender";
 
 import { toastManager } from "../ui/toast";
@@ -35,6 +34,7 @@ export function HtmlRenderPageDialog(props: {
   readonly onClose: () => void;
 }) {
   const { page } = props;
+  const m = useMessages();
   const { bridge, readState, stateReady } = useHtmlRenderPageBridge({
     environmentId: props.environmentId,
     threadRef: props.threadRef,
@@ -69,7 +69,7 @@ export function HtmlRenderPageDialog(props: {
       description: m(msg("Reconnect to the environment and try again.")),
     });
     onClose();
-  }, [failed, onClose]);
+  }, [failed, m, onClose]);
   if (!shown || asset._tag !== "Success") return null;
   return (
     <HtmlRenderDialog

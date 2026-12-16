@@ -8,7 +8,7 @@ import type { EnvironmentId } from "@t3tools/contracts";
 
 import type { ResolvedHomeListOptions } from "../home/home-list-options";
 import { buildHomeProjectScopes, resolveHomeProjectFilterScope } from "../home/homeThreadList";
-import { buildThreadListV2Items } from "../threads/threadListV2";
+import { buildThreadListItems } from "../threads/threadList";
 
 /**
  * The thread list's Needs you section under the list's environment and project filters, taken
@@ -39,7 +39,7 @@ export function triageDeckThreads(input: {
     options,
     input.worldFiling,
   );
-  const layout = buildThreadListV2Items({
+  const layout = buildThreadListItems({
     threads,
     environmentId: options.selectedEnvironmentId,
     projectRefs: projectScope?.projectRefs ?? null,

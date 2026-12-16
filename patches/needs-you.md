@@ -276,7 +276,7 @@ prose asks waited over two hours or never got a reply.
   sidebar's project filter (`resolveSidebarProjectScope`, shared with `Sidebar.tsx`; a chosen
   project that has not loaded yet scopes to no thread, not to all) and a snooze
   only once the environment's config has loaded; on mobile the list's environment and project
-  filters, read from the list's own layout (`buildThreadListV2Items`) under the scope the lists
+  filters, read from the list's own layout (`buildThreadListItems`) under the scope the lists
   resolve (upstream's `resolveHomeProjectFilterScope`, which reads a legacy per-environment scratch
   key as "No project"). A search hides the section on both, so no search applies. A card shows the project, the thread's title, how long it waited,
   the need's text with the ask's why and its options (each sends itself as the reply to the ask;
@@ -815,7 +815,7 @@ Upstream-owned hooks:
 - Lost questions: `lostQuestion` on `ThreadAsk` and on `thread.ask.raise` (`threadAsks.ts`,
   `orchestrationV2.ts`) and `closedByFailure` on the runtime request. The marks:
   `ProviderSessionManager`'s release for a runtime error and `ProviderEventIngestor`'s dismissal of
-  a failed turn's questions. Claude's question callback (`ClaudeAdapterV2.ts`) skips its
+  a failed turn's questions. Claude's question callback (`ClaudeAdapter.ts`) skips its
   withdrawal when the query has closed, read through the SDK's untyped `Query.isClosed()`; the
   query runner logs `orchestration-v2.claude-query-is-closed-missing` once when the SDK lacks it.
   `ThreadAskDecider.ts` has the raise rule, keeps lost questions apart from the detector's
@@ -859,8 +859,8 @@ Upstream-owned hooks:
   (the attention line after a subagent's request), `chat/useTimelineFollow.ts` (`revealHtmlRender`),
   `chat/HtmlRenderFrame.tsx` (registers to open full screen), `ChatView.tsx` (passes the timeline
   in).
-- Mobile: `features/threads/threadListV2.ts` (section, ordering, status, swipe action, move
-  sections), `features/threads/thread-list-v2-items.tsx` (header, need line, swipe and menu),
+- Mobile: `features/threads/threadList.ts` (section, ordering, status, swipe action, move
+  sections), `features/threads/thread-list-items.tsx` (header, need line, swipe and menu),
   `features/home/useThreadListActions.ts`, `HomeScreen.tsx`, `HomeRouteScreen.tsx`,
   `features/threads/ThreadNavigationSidebar.tsx`, and the `ask` status in
   `features/threads/ThreadDetailScreen.tsx`, `floating-working-status.ts` and
@@ -881,7 +881,7 @@ Upstream-owned hooks:
   that `Sidebar.tsx` fills with the Triage button; `oldestOpenAsk` in client-runtime
   `threadInbox.ts`. Mobile: the `Triage` route in `Stack.tsx`, the palette entry in
   `features/keyboard/CommandPalette.tsx`, the header action in
-  `features/threads/thread-list-v2-items.tsx`, and a `triage` flag on `ThreadHtmlRender`
+  `features/threads/thread-list-items.tsx`, and a `triage` flag on `ThreadHtmlRender`
   (`features/threads/HtmlRenderWebView.tsx`) that sends a card's page through triage and carries
   over to its full-screen route (`triage` on `AttachmentFileScreen.tsx`'s params, read by
   `htmlRenderRouteBridge` in `features/pages/threadPages.ts`). Web replies queue through
@@ -985,7 +985,7 @@ dismiss paths.
   and a reply's opening code fence under it. The marks:
   `ProviderSessionManager.test.ts` (a runtime-error release marks, a shutdown does not, and an
   answer that lands while a failed release writes stays), `ProviderEventIngestor.test.ts` (a failed
-  turn marks the questions it dismisses), `ClaudeAdapterV2.test.ts` (a question stays open when the
+  turn marks the questions it dismisses), `ClaudeAdapter.test.ts` (a question stays open when the
   query closes under it) and `ClaudeAgentSdkQueryRunner.test.ts` (with the real SDK and a fake CLI,
   a withdrawn question's callback sees the query open and one whose CLI exits sees it closed; one
   warning for an SDK without `isClosed`). Alerts:
@@ -1000,7 +1000,7 @@ dismiss paths.
 - client-runtime `threadInbox.test.ts` covers the Needs you order. Web `Sidebar.logic.test.ts`
   covers drop targets and plans with the section (no drops in, none out, no row in the pinned or
   inbox order) and asks reading as Input; `Sidebar.drag.test.ts` covers the section staying in
-  place during a drag. Mobile `threadListV2.test.ts` covers the section's members, order and
+  place during a drag. Mobile `threadList.test.ts` covers the section's members, order and
   exclusion from Pinned, Working, Settled and Snoozed.
 - `mcp/toolkits/core.test.ts` covers `ask` raising, updating, truncating and withdrawing page asks,
   refusing an update of a later version's id, and the index writes for each version.
@@ -1009,7 +1009,7 @@ dismiss paths.
   threads, indexing a page shown before the index, and which thread changes reach which change
   stream. Web `PagesPage.browser.test.tsx` covers Load more after a new page and a removed one.
   client-runtime `htmlRender.test.ts` covers the in-view rule. `RpcAuthorization.test.ts` and
-  client-runtime `commandPermissions.test.ts` cover the RPC scopes. `evals/mcp-tool-use` cases
+  client-runtime `stories/CommandPermissions.story.ts` cover the RPC scopes. `evals/mcp-tool-use` cases
   `page-collecting-choice-sets-ask` and `control-chart-page-no-ask` check that agents set `ask`
   for a page that collects a choice and not for a chart.
 - client-runtime `needsYouTriage.test.ts` covers the deck's members and order under the list's

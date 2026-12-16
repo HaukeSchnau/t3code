@@ -7,11 +7,10 @@ import type {
   OrchestrationMessageContext,
   ThreadId,
 } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { getMessages, msg } from "gt-react";
 import { type RefObject, useEffect, useEffectEvent } from "react";
 
 import { requestConfirmAnswer } from "~/confirmDialog";
-import { m } from "~/i18n/messages";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { htmlRenderEnvironment } from "~/state/htmlRender";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -86,6 +85,7 @@ export function useHtmlRenderHost(
               return result.value;
             },
             confirm: async ({ page, tool, arguments: args, canRemember }) => {
+              const m = await getMessages();
               const answer = await requestConfirmAnswer(
                 `${m(msg`Allow ${{ page }} to run ${{ tool }}?`)}\n${JSON.stringify(args, null, 2)}`,
                 canRemember ? { rememberLabel: m(msg("Always allow this page")) } : undefined,

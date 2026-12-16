@@ -22,9 +22,9 @@ execution backend.
   wraps it, so the launcher runs inside the `systemd-run` scope. Inside the project environment,
   agent-exec replaces `XDG_RUNTIME_DIR` and drops the session bus, so a scope started there could
   not reach the user manager. Codex spawns that command without a cwd, so `ProviderProcessSpawner`
-  does not route it again (`CodexAdapterV2.ts`). Claude points the SDK's executable at the
+  does not route it again (`CodexAdapter.ts`). Claude points the SDK's executable at the
   launcher and starts it in upstream's process group from the host cwd
-  (`withSeparateProjectLaunch` in `ClaudeAdapterV2.ts`).
+  (`withSeparateProjectLaunch` in `ClaudeAdapter.ts`).
 - Codex and Claude show the agent its visible cwd in thread and turn parameters. Local MCP URLs use
   the environment's host gateway, because v2 reaches its orchestration and preview tools over MCP.
   `device_open` binds the same gateway into the thread's agent-device launcher, which moves a
