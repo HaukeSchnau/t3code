@@ -5,19 +5,29 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import {
+  worldEnterCommand,
   worldHomeChangeKeepable,
   worldHomeChangeKindLabel,
   worldHomePath,
   worldRefusalLabel,
   worldRepoName,
   worldRepoWork,
+  worldRepoWorktreesLabel,
   worldServersLabel,
   worldSummary,
   worldUsageLabels,
 } from "@t3tools/client-runtime/state/worlds";
-import type { EnvironmentId, ThreadId, WorldHomeChange } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  ThreadId,
+  WorldHomeChange,
+  WorldThreadStatus,
+} from "@t3tools/contracts";
+import { useNavigate } from "@tanstack/react-router";
 import {
   BanIcon,
+  CheckIcon,
+  CopyIcon,
   EarthIcon,
   FilePenIcon,
   FilePlusIcon,
@@ -27,8 +37,10 @@ import {
   HouseIcon,
   MemoryStickIcon,
   NetworkIcon,
+  TerminalIcon,
+  UsersIcon,
 } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useGT, useMessages } from "gt-react";
 
 import { formatBytes } from "../../lib/formatBytes";
@@ -36,6 +48,7 @@ import { cn } from "../../lib/utils";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { vcsEnvironment } from "../../state/vcs";
+import { buildThreadRouteParams } from "../../threadRoutes";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
@@ -51,8 +64,8 @@ const HOME_CHANGE_ICONS = {
 } satisfies Record<WorldHomeChange["kind"], unknown>;
 
 /**
- * A thread world's repos, the work in them no remote has, refused checkouts, its usage, and the
- * home files only it sees until they are kept on the host (patches/worlds.md).
+ * A thread world's repos, collaborating threads, `world enter` command, unpushed work, refused
+ * checkouts, usage, and (for legacy thread worlds) home files until kept on the host.
  */
 export function ThreadWorldPanel(props: {
   environmentId: EnvironmentId;
@@ -62,6 +75,7 @@ export function ThreadWorldPanel(props: {
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const navigate = useNavigate();
   const status = useEnvironmentQuery(
     vcsEnvironment.status({ environmentId: props.environmentId, input: { cwd: props.cwd } }),
   );
@@ -72,9 +86,6 @@ export function ThreadWorldPanel(props: {
   const [keepingPath, setKeepingPath] = useState<string | null>(null);
   const world = status.data?.world;
   if (world === undefined) return null;
-  const usage =
-    world.usage === undefined ? null : worldUsageLabels(world.usage, formatBytes, messages);
-  const home = world.home;
   const threadId = props.threadId;
 
   const keep = async (path: string) => {
@@ -98,16 +109,122 @@ export function ThreadWorldPanel(props: {
   };
 
   return (
+    <ThreadWorldPanelContent
+      world={world}
+      threadId={threadId}
+      canKeep={canKeep}
+      keepingPath={keepingPath}
+      onKeep={keep}
+      onOpenThread={(targetThreadId) =>
+        void navigate({
+          to: "/$environmentId/$threadId",
+          params: buildThreadRouteParams({
+            environmentId: props.environmentId,
+            threadId: targetThreadId,
+          }),
+        })
+      }
+    />
+  );
+}
+
+export function ThreadWorldPanelContent(props: {
+  world: WorldThreadStatus;
+  threadId: ThreadId | null;
+  canKeep: boolean;
+  keepingPath: string | null;
+  onKeep: (path: string) => Promise<void>;
+  onOpenThread: (threadId: ThreadId) => void;
+}) {
+  const gt = useGT();
+  const messages = useMessages();
+  const [copiedEnter, setCopiedEnter] = useState(false);
+  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the copied-confirmation timer on unmount
+  useEffect(
+    () => () => {
+      if (copiedTimerRef.current !== null) clearTimeout(copiedTimerRef.current);
+    },
+    [],
+  );
+  const { world, threadId, canKeep, keepingPath, onKeep, onOpenThread } = props;
+  const usage =
+    world.usage === undefined ? null : worldUsageLabels(world.usage, formatBytes, messages);
+  const home = world.home;
+  const enterCommand = world.slug === undefined ? null : worldEnterCommand(world.slug);
+  const members = world.threads ?? [];
+
+  const copyEnterCommand = async () => {
+    if (enterCommand === null) return;
+    try {
+      await navigator.clipboard.writeText(enterCommand);
+      if (copiedTimerRef.current !== null) clearTimeout(copiedTimerRef.current);
+      setCopiedEnter(true);
+      copiedTimerRef.current = setTimeout(() => {
+        copiedTimerRef.current = null;
+        setCopiedEnter(false);
+      }, 1_500);
+    } catch {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt`Could not copy command`,
+          description: enterCommand,
+        }),
+      );
+    }
+  };
+
+  const headerTitle = world.slug ?? world.path;
+  const headerBadge = world.worker;
+
+  return (
     <ThreadDetailsSection
-      title={gt({ context: "a thread's isolated set of repository checkouts" })`World`}
+      title={
+        world.slug !== undefined
+          ? gt({ context: "a collaborative Task World directory" })`Task World`
+          : gt({ context: "a thread's isolated set of repository checkouts" })`World`
+      }
     >
       <ul className="m-0 flex list-none flex-col p-0">
         <Row
           icon={<EarthIcon aria-hidden className={THREAD_DETAILS_PANEL_ICON_CLASS} />}
-          title={world.path}
+          title={headerTitle}
+          {...(headerBadge === undefined ? {} : { badge: headerBadge })}
           detail={worldSummary(world, messages)}
           warn={!world.available}
         />
+        {enterCommand !== null ? (
+          <Row
+            icon={<TerminalIcon aria-hidden className={THREAD_DETAILS_PANEL_ICON_CLASS} />}
+            title={enterCommand}
+            detail={world.path}
+            monoTitle
+            action={
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <ThreadDetailsControl
+                      part="meta"
+                      tone="primary"
+                      aria-label={gt`Copy ${{ command: enterCommand }}`}
+                      onClick={() => void copyEnterCommand()}
+                    />
+                  }
+                >
+                  {copiedEnter ? (
+                    <CheckIcon aria-hidden className="size-3.5" />
+                  ) : (
+                    <CopyIcon aria-hidden className="size-3.5" />
+                  )}
+                </TooltipTrigger>
+                <TooltipPopup side="left">
+                  {copiedEnter ? gt`Copied` : gt`Copy shell command`}
+                </TooltipPopup>
+              </Tooltip>
+            }
+          />
+        ) : null}
         {usage ? (
           <Row
             icon={<MemoryStickIcon aria-hidden className={THREAD_DETAILS_PANEL_ICON_CLASS} />}
@@ -124,6 +241,7 @@ export function ThreadWorldPanel(props: {
         )}
         {world.repos.map((repo) => {
           const work = worldRepoWork(repo, messages);
+          const worktrees = worldRepoWorktreesLabel(repo.worktrees, messages);
           const Icon = repo.checkedOut ? FolderGit2Icon : FolderIcon;
           return (
             <Row
@@ -133,10 +251,44 @@ export function ThreadWorldPanel(props: {
               detail={
                 work ?? (repo.checkedOut ? gt`Checked out, every remote has it` : gt`Read only`)
               }
+              {...(worktrees === null ? {} : { subdetail: worktrees })}
               warn={work !== null}
             />
           );
         })}
+        {members.length > 1 ? (
+          <>
+            <Row
+              icon={<UsersIcon aria-hidden className={THREAD_DETAILS_PANEL_ICON_CLASS} />}
+              title={gt`Collaborating threads`}
+              detail={gt`${{ count: members.length }} threads share this Task World`}
+            />
+            {members.map((member) => {
+              const isCurrent = threadId !== null && member.threadId === threadId;
+              const roleLabel = member.worker !== undefined ? member.worker : gt`Lead`;
+              return (
+                <Row
+                  key={member.threadId}
+                  icon={<span aria-hidden className="size-3.5 shrink-0" />}
+                  title={member.title}
+                  {...(isCurrent ? { badge: gt`This thread` } : {})}
+                  detail={roleLabel}
+                  action={
+                    !isCurrent ? (
+                      <ThreadDetailsControl
+                        part="meta"
+                        tone="primary"
+                        onClick={() => onOpenThread(member.threadId)}
+                      >
+                        {gt`Open`}
+                      </ThreadDetailsControl>
+                    ) : null
+                  }
+                />
+              );
+            })}
+          </>
+        ) : null}
         {world.refusals.slice(0, REFUSALS_SHOWN).map((refusal) => (
           <Row
             key={`${refusal.at}:${refusal.repo}`}
@@ -172,7 +324,7 @@ export function ThreadWorldPanel(props: {
                               tone="primary"
                               aria-label={gt`Keep ${{ path }} on the host`}
                               disabled={keepingPath !== null}
-                              onClick={() => void keep(change.path)}
+                              onClick={() => void onKeep(change.path)}
                             />
                           }
                         >
@@ -202,15 +354,32 @@ export function ThreadWorldPanel(props: {
 function Row(props: {
   icon: ReactNode;
   title: string;
+  badge?: string;
   detail: string | null;
+  subdetail?: string;
   warn?: boolean;
+  monoTitle?: boolean;
   action?: ReactNode;
 }) {
   return (
     <li className="flex min-h-9 min-w-0 items-center gap-2.5 ps-2.5 pe-1 py-1.5">
       {props.icon}
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="truncate text-label leading-4 text-foreground">{props.title}</span>
+        <span className="flex min-w-0 items-center gap-1.5">
+          <span
+            className={cn(
+              "truncate text-label leading-4 text-foreground",
+              props.monoTitle && "font-mono text-caption",
+            )}
+          >
+            {props.title}
+          </span>
+          {props.badge === undefined ? null : (
+            <span className="shrink-0 rounded-badge surface-card-fill px-1 py-0.5 text-micro leading-none text-muted-foreground">
+              {props.badge}
+            </span>
+          )}
+        </span>
         {props.detail === null ? null : (
           <span
             className={cn(
@@ -219,6 +388,11 @@ function Row(props: {
             )}
           >
             {props.detail}
+          </span>
+        )}
+        {props.subdetail === undefined ? null : (
+          <span className="text-caption leading-4 text-muted-foreground [overflow-wrap:anywhere]">
+            {props.subdetail}
           </span>
         )}
       </span>

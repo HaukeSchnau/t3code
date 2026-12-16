@@ -892,15 +892,20 @@ export function useComposerSend(input: ComposerSendInput) {
     const replyTo =
       useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.replyTo ?? null;
     const promptForSend = withReplyReference(draftPrompt, replyTo);
-    const placeThread = sendPlacesThread({
-      autoPlacement,
-      worktreeRepositories,
-      prompt: promptForSend,
-      checksOutPullRequest:
-        draftId !== null &&
-        checkoutPullRequestUrlToLink(useComposerDraftStore.getState().getDraftSession(draftId)) !==
-          null,
-    });
+    const joinsExistingTaskWorld =
+      activeProject?.world != null && activeThread.worktreePath !== null;
+    const placeThread =
+      !joinsExistingTaskWorld &&
+      sendPlacesThread({
+        autoPlacement,
+        worktreeRepositories,
+        prompt: promptForSend,
+        checksOutPullRequest:
+          draftId !== null &&
+          checkoutPullRequestUrlToLink(
+            useComposerDraftStore.getState().getDraftSession(draftId),
+          ) !== null,
+      });
     if (warnStrandedThreadContext(promptForSend, composerThreadContexts)) return;
     if (queuedRunEdit.isEditing) {
       // A queued message stays in its thread, so saving `/side` would send it to main.

@@ -10,7 +10,9 @@ import { AppBar } from "../../components/ui/AppBar";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { useThreadShells } from "../../state/entities";
+import { useEnvironmentQuery } from "../../state/query";
 import { updateComposerDraftSettings } from "../../state/use-composer-drafts";
+import { vcsEnvironment } from "../../state/vcs";
 import { useArchivedThreadSnapshots } from "../archive/useArchivedThreadSnapshots";
 import { SelectionRow } from "../../components/ui/SelectionRow";
 import { PickerSurface, ToggleRow } from "./NewTaskContextPickerScreens";
@@ -29,20 +31,39 @@ export function NewTaskWorkspacePickerRouteScreen() {
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const project = flow.selectedProject;
+  const projectWorld = flow.isTaskWorldProject ? (project?.world ?? null) : null;
   const [query, setQuery] = useState("");
   const [showSettled, setShowSettled] = useState(false);
   const threads = useThreadShells();
+  const taskWorldsQuery = useEnvironmentQuery(
+    project !== null && projectWorld !== null
+      ? vcsEnvironment.listTaskWorlds({
+          environmentId: project.environmentId,
+          input: { area: projectWorld },
+        })
+      : null,
+  );
+  const filteredTaskWorlds = useMemo(() => {
+    const worlds = taskWorldsQuery.data?.worlds ?? [];
+    const normalized = query.trim().toLowerCase();
+    if (normalized.length === 0) return worlds;
+    return worlds.filter(
+      (world) =>
+        world.slug.toLowerCase().includes(normalized) ||
+        world.path.toLowerCase().includes(normalized),
+    );
+  }, [taskWorldsQuery.data?.worlds, query]);
   const archiveEnvironmentIds = useMemo(
     () =>
-      project && (showSettled || query.trim().length > 0)
+      project && projectWorld === null && (showSettled || query.trim().length > 0)
         ? [project.environmentId]
         : EMPTY_ENVIRONMENT_IDS,
-    [project, showSettled, query],
+    [project, projectWorld, showSettled, query],
   );
   const archive = useArchivedThreadSnapshots(archiveEnvironmentIds);
   const workspaces = useMemo(
     () =>
-      project === null
+      project === null || projectWorld !== null
         ? []
         : projectWorkspaceGroups({
             projectId: project.id,
@@ -51,10 +72,10 @@ export function NewTaskWorkspacePickerRouteScreen() {
             query,
             showSettled,
           }),
-    [project, threads, archive.snapshots, query, showSettled],
+    [project, projectWorld, threads, archive.snapshots, query, showSettled],
   );
 
-  const selectWorkspace = (path: string, branch: string | null) => {
+  const selectWorkspace = (path: string | null, branch: string | null) => {
     if (flow.draftKey !== null) {
       updateComposerDraftSettings(flow.draftKey, {
         workspaceSelection: {
@@ -68,6 +89,73 @@ export function NewTaskWorkspacePickerRouteScreen() {
     navigation.goBack();
   };
   const isNew = flow.workspaceMode === "worktree";
+
+  if (projectWorld !== null) {
+    return (
+      <View className="flex-1 bg-sheet" collapsable={false}>
+        <AppBar title={gt`Task World`} hideBottomBorder onBack={() => navigation.goBack()} />
+        <ScreenContent>
+          <ScrollView
+            contentInsetAdjustmentBehavior="automatic"
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={{
+              padding: 16,
+              paddingBottom: Math.max(insets.bottom, 16) + 16,
+              gap: 16,
+            }}
+          >
+            <PickerSurface>
+              <SelectionRow
+                title={gt`New Task World`}
+                subtitle={gt`Fresh directory for this thread`}
+                selected={flow.selectedWorktreePath === null}
+                onPress={() => selectWorkspace(null, null)}
+                isLast
+              />
+            </PickerSurface>
+            <TextInput
+              accessibilityLabel={gt`Find task world`}
+              placeholder={gt`Find task world…`}
+              value={query}
+              onChangeText={setQuery}
+              autoCorrect={false}
+              autoCapitalize="none"
+              className="rounded-xl bg-grouped-card px-4 py-3 text-base text-foreground"
+            />
+            <PickerSurface>
+              {filteredTaskWorlds.map((world, index) => {
+                const detailParts = [
+                  world.repos.length > 0
+                    ? gt`${plural({ count: world.repos.length }, { one: part`${{ count: world.repos.length }} repo`, other: part`${{ count: world.repos.length }} repos` })}`
+                    : gt`Empty`,
+                  world.threadCount > 0
+                    ? gt`${plural({ count: world.threadCount }, { one: part`${{ count: world.threadCount }} thread`, other: part`${{ count: world.threadCount }} threads` })}`
+                    : null,
+                ].filter((item): item is string => item !== null);
+                return (
+                  <SelectionRow
+                    key={world.path}
+                    title={world.slug}
+                    subtitle={detailParts.join(" · ")}
+                    selected={flow.selectedWorktreePath === world.path}
+                    onPress={() => selectWorkspace(world.path, null)}
+                    isLast={index === filteredTaskWorlds.length - 1}
+                  />
+                );
+              })}
+              {filteredTaskWorlds.length === 0 ? (
+                <Text className="p-4 text-sm text-foreground-muted">
+                  {taskWorldsQuery.isPending
+                    ? gt`Loading task worlds…`
+                    : (taskWorldsQuery.error ?? gt`No existing task worlds.`)}
+                </Text>
+              ) : null}
+            </PickerSurface>
+          </ScrollView>
+        </ScreenContent>
+      </View>
+    );
+  }
 
   return (
     <View className="flex-1 bg-sheet" collapsable={false}>

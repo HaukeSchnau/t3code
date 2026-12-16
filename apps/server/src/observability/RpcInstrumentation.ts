@@ -275,6 +275,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.vcsJjAssignPaths]: "git",
   [WS_METHODS.vcsJjThreadWork]: "git",
   [WS_METHODS.worldKeepHomeFile]: "workspace",
+  [WS_METHODS.worldList]: "workspace",
   [WS_METHODS.threadMove]: "orchestration",
   [WS_METHODS.threadMoveTargets]: "orchestration",
   [WS_METHODS.gitRunStackedAction]: "vcs",

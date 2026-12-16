@@ -11,7 +11,11 @@ import type {
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 
-import type { ComposerThreadTarget, DraftId } from "../../composerDraftStore";
+import {
+  useComposerDraftStore,
+  type ComposerThreadTarget,
+  type DraftId,
+} from "../../composerDraftStore";
 import { useT3ProjectFileState } from "../../hooks/useT3ProjectFileScripts";
 import { type EnvMode, type EnvironmentOption } from "../BranchToolbar.logic";
 import { BranchToolbar, type BranchToolbarHandle } from "../BranchToolbar";
@@ -41,6 +45,7 @@ import { ThreadAutomationsPanel } from "./ThreadAutomationsPanel";
 import { ThreadRelationshipsPanel } from "./ThreadRelationshipsControl";
 import { ThreadRepositorySections } from "./ThreadRepositorySections";
 import { ThreadServersPanel } from "./ThreadServersPanel";
+import { TaskWorldPicker } from "./TaskWorldPicker";
 import { ThreadWorldPanel } from "./ThreadWorldPanel";
 import {
   ThreadDetailsContext,
@@ -499,6 +504,28 @@ export function ThreadDetailsPanel({ ref, ...props }: ThreadDetailsPanelProps) {
     >
       <div className="group/details-items thread-details-stack flex flex-col gap-1.5">
         <ThreadDetailsBlocks order={order} blocks={blocks} />
+
+        {!props.isServerThread &&
+        project?.world != null &&
+        serverConfig?.settings.worlds[project.world]?.mode === "task" ? (
+          <TaskWorldPicker
+            environmentId={props.environmentId}
+            area={project.world}
+            selectedWorktreePath={props.worktreePath}
+            disabled={props.envLocked}
+            onSelectWorktreePath={(worktreePath) => {
+              const store = useComposerDraftStore.getState();
+              const priorSelection = store.getDraftThread(
+                props.composerDraftTarget,
+              )?.environmentSelection;
+              store.setDraftThreadContext(props.composerDraftTarget, {
+                worktreePath,
+                envMode: "local",
+                environmentSelection: priorSelection ?? "auto",
+              });
+            }}
+          />
+        ) : null}
 
         {props.gitCwd !== null ? (
           <ThreadWorldPanel

@@ -1264,6 +1264,7 @@ const ServerUpstreamWsRpcGroup = ServerWsRpcGroup.omit(
   WS_METHODS.vcsJjAssignPaths,
   WS_METHODS.vcsJjThreadWork,
   WS_METHODS.worldKeepHomeFile,
+  WS_METHODS.worldList,
   WS_METHODS.threadMove,
   WS_METHODS.threadMoveTargets,
   WS_METHODS.htmlRenderMarkSeen,
@@ -1306,6 +1307,7 @@ const layerForkWsRpc = (currentSessionId: AuthSessionId) =>
         [WS_METHODS.vcsJjAssignPaths]: (input) =>
           jjTurns.assignPaths(input).pipe(Effect.map((assigned) => ({ assigned }))),
         [WS_METHODS.worldKeepHomeFile]: (input) => worldHomeFiles.keep(input),
+        [WS_METHODS.worldList]: (input) => worldHomeFiles.list(input),
         [WS_METHODS.threadMove]: (input) =>
           threadMoves.move({
             threadId: input.threadId,

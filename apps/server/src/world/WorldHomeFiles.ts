@@ -1,4 +1,9 @@
-import { WorldHomeFileError, type WorldKeepHomeFileInput } from "@t3tools/contracts";
+import {
+  WorldHomeFileError,
+  type WorldKeepHomeFileInput,
+  type WorldListInput,
+  type WorldListResult,
+} from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -7,12 +12,14 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
 import { WorldThreadHooks } from "./WorldThreadHooks.ts";
 
-/** Moves files a thread world wrote over the host's home into the host's own home. */
+/** Moves files a thread world wrote over the host's home into the host's own home, and lists Task Worlds. */
 export class WorldHomeFiles extends Context.Service<
   WorldHomeFiles,
   {
     /** Copies the thread's version of `~/<path>` into the host's home. */
     readonly keep: (input: WorldKeepHomeFileInput) => Effect.Effect<void, WorldHomeFileError>;
+    /** Lists existing Collaborative Task Worlds on this host for an area. */
+    readonly list: (input: WorldListInput) => Effect.Effect<WorldListResult, WorldHomeFileError>;
   }
 >()("t3/world/WorldHomeFiles") {}
 
@@ -52,7 +59,12 @@ const make = Effect.gen(function* () {
     );
   });
 
-  return WorldHomeFiles.of({ keep });
+  const list = Effect.fn("WorldHomeFiles.list")(function* (input: WorldListInput) {
+    const listed = yield* worlds.listTaskWorlds(input.area);
+    return { worlds: listed };
+  });
+
+  return WorldHomeFiles.of({ keep, list });
 });
 
 export const layer = Layer.effect(WorldHomeFiles, make);
