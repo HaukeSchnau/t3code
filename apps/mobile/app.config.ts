@@ -483,6 +483,7 @@ const config: ExpoConfig = {
     // Compile out the unused pedometer to avoid an iOS motion purpose string.
     ["expo-sensors", { motionPermission: false }],
     // Mods run in reverse order; expo-widgets must create and wipe the target before assets are added.
+    "./plugins/withIosVoiceThreadIntent.cjs",
     ...(!isIosPersonalTeamBuild ? ["./plugins/withWidgetLogoAsset.cjs", widgetsPlugin] : []),
     // Generates the Apple Watch app from targets/watch. Personal teams can't sign extra targets.
     ...(!isIosPersonalTeamBuild ? ["@bacons/apple-targets"] : []),

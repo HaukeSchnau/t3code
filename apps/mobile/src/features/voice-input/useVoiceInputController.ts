@@ -199,6 +199,8 @@ export function useVoiceInputController(input: {
   );
   return {
     dictationEdit: session.dictationEditFor(input.ownerKey),
+    ownerFocused: input.ownerKey !== null && global.focusedOwners.has(input.ownerKey),
+    isTranscriberAvailable,
     isAvailable,
     state,
     audioLevels: global.audioLevels,

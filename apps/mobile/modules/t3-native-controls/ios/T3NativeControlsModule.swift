@@ -17,7 +17,22 @@ public final class T3NativeControlsModule: Module {
   private var finishedFilePreview: String?
 
   public func definition() -> ModuleDefinition {
-    Events("videoPlaybackChange")
+    Events("videoPlaybackChange", "voiceThreadIntent")
+    OnStartObserving("voiceThreadIntent") {
+      T3VoiceThreadIntentBridge.setListener { [weak self] request in
+        self?.sendEvent("voiceThreadIntent", request)
+      }
+    }
+    OnStopObserving("voiceThreadIntent") {
+      T3VoiceThreadIntentBridge.setListener(nil)
+    }
+    Function("takePendingVoiceThreadIntent") {
+      T3VoiceThreadIntentBridge.takePending()
+    }
+    Function("setVoiceIntentProjects") { (json: String) in
+      T3VoiceThreadIntentBridge.saveProjectsCatalog(json)
+    }
+
     Constants {
       if #available(iOS 26.0, *) {
         return [
@@ -120,6 +135,7 @@ public final class T3NativeControlsModule: Module {
     }.runOnQueue(.main)
 
     OnDestroy {
+      T3VoiceThreadIntentBridge.setListener(nil)
       let presentation = self.videoPresentation
       let file = self.filePresentation
       let images = self.imageViewer
