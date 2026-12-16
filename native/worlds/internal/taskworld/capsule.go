@@ -1,0 +1,576 @@
+package taskworld
+
+import (
+	"archive/tar"
+	"bytes"
+	"cmp"
+	"compress/gzip"
+	"encoding/json"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
+
+	"worlds/internal/catalog"
+)
+
+// ExcludedDirs are disposable build/dependency caches omitted from Slim Capsule archives.
+var ExcludedDirs = map[string]bool{
+	"node_modules": true,
+	".turbo":       true,
+	".direnv":      true,
+	".devenv":      true,
+	".gradle":      true,
+	"target":       true,
+	"__pycache__":  true,
+	".venv":        true,
+	".cache":       true,
+}
+
+// PackResult describes a produced Slim Capsule directory.
+type PackResult struct {
+	Slug         string `json:"slug"`
+	Area         string `json:"area"`
+	ArchiveBytes int64  `json:"archiveBytes"`
+	RepoCount    int    `json:"repoCount"`
+}
+
+type capsuleMeta struct {
+	Version   int    `json:"version"`
+	SourceDir string `json:"sourceDir"`
+	Slug      string `json:"slug"`
+	Area      string `json:"area"`
+}
+
+// Pack archives a Task World into outDir (Slim Capsule format):
+// world.toml, agent-notes/, each repo's private .git delta + .jj + working files (minus caches),
+// .worktrees/, and .env/{claude,codex,tmp} (excluding host auth symlinks and .env/cache).
+func Pack(worldDir, outDir string) (*PackResult, error) {
+	m, err := LoadManifest(worldDir)
+	if err != nil {
+		return nil, err
+	}
+	absWorld, err := resolveRealPath(worldDir)
+	if err != nil {
+		return nil, err
+	}
+	absOut, err := resolveRealPath(outDir)
+	if err != nil {
+		return nil, err
+	}
+	if absOut == absWorld || strings.HasPrefix(absOut, absWorld+string(os.PathSeparator)) {
+		return nil, fmt.Errorf("capsule output dir %s must not be inside world dir %s", absOut, absWorld)
+	}
+	if err := os.MkdirAll(absOut, 0o755); err != nil {
+		return nil, err
+	}
+	meta := capsuleMeta{
+		Version:   1,
+		SourceDir: absWorld,
+		Slug:      m.Slug,
+		Area:      m.Area,
+	}
+	metaBytes, _ := json.MarshalIndent(meta, "", "  ")
+
+	protectedDirs, err := collectProtectedDirs(absWorld, m)
+	if err != nil {
+		return nil, fmt.Errorf("inspect tracked files before pack: %w", err)
+	}
+
+	tmpTar, err := os.CreateTemp(absOut, "world.tar.gz.*.tmp")
+	if err != nil {
+		return nil, err
+	}
+	tmpTarPath := tmpTar.Name()
+	cleanupTar := true
+	defer func() {
+		if cleanupTar {
+			_ = os.Remove(tmpTarPath)
+		}
+	}()
+	gz := gzip.NewWriter(tmpTar)
+	tw := tar.NewWriter(gz)
+
+	walkErr := filepath.WalkDir(absWorld, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if p == absWorld {
+			return nil
+		}
+		rel, err := filepath.Rel(absWorld, p)
+		if err != nil {
+			return err
+		}
+		slashRel := filepath.ToSlash(rel)
+
+		// Skip flock file, .env/cache, and untracked disposable build directories.
+		if slashRel == lockFileName {
+			return nil
+		}
+		if slashRel == ".env/cache" || strings.HasPrefix(slashRel, ".env/cache/") {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.IsDir() && ExcludedDirs[d.Name()] && !isVCSPath(slashRel) && !protectedDirs[slashRel] {
+			return filepath.SkipDir
+		}
+
+		// Skip host-auth symlinks inside .env/{claude,codex}; Unpack recreates them on the target host.
+		if (strings.HasPrefix(slashRel, ".env/claude/") || strings.HasPrefix(slashRel, ".env/codex/")) &&
+			d.Type()&os.ModeSymlink != 0 {
+			return nil
+		}
+
+		info, err := os.Lstat(p)
+		if err != nil {
+			return err
+		}
+		// Skip Unix sockets or FIFOs (e.g. stray runtime sockets in .env/tmp).
+		if info.Mode()&(os.ModeSocket|os.ModeNamedPipe|os.ModeDevice) != 0 {
+			return nil
+		}
+		var link string
+		if info.Mode()&os.ModeSymlink != 0 {
+			link, err = os.Readlink(p)
+			if err != nil {
+				return err
+			}
+		}
+		hdr, err := tar.FileInfoHeader(info, link)
+		if err != nil {
+			return err
+		}
+		hdr.Name = slashRel
+		if err := tw.WriteHeader(hdr); err != nil {
+			return err
+		}
+		if info.Mode().IsRegular() {
+			src, err := os.Open(p)
+			if err != nil {
+				return err
+			}
+			_, copyErr := io.Copy(tw, src)
+			_ = src.Close()
+			if copyErr != nil {
+				return copyErr
+			}
+		}
+		return nil
+	})
+
+	if err := cmp.Or(walkErr, tw.Close(), gz.Close(), tmpTar.Close()); err != nil {
+		return nil, err
+	}
+	tarPath := filepath.Join(absOut, "world.tar.gz")
+	if err := os.Rename(tmpTarPath, tarPath); err != nil {
+		return nil, err
+	}
+	cleanupTar = false
+	metaTmp, err := os.CreateTemp(absOut, "capsule.json.*.tmp")
+	if err != nil {
+		return nil, err
+	}
+	metaTmpPath := metaTmp.Name()
+	if _, err := metaTmp.Write(append(metaBytes, '\n')); err != nil {
+		_ = metaTmp.Close()
+		_ = os.Remove(metaTmpPath)
+		return nil, err
+	}
+	if err := cmp.Or(metaTmp.Chmod(0o644), metaTmp.Close(), os.Rename(metaTmpPath, filepath.Join(absOut, "capsule.json"))); err != nil {
+		_ = os.Remove(metaTmpPath)
+		return nil, err
+	}
+	st, err := os.Stat(tarPath)
+	if err != nil {
+		return nil, err
+	}
+	return &PackResult{
+		Slug:         m.Slug,
+		Area:         m.Area,
+		ArchiveBytes: st.Size(),
+		RepoCount:    len(m.Repos),
+	}, nil
+}
+
+func resolveRealPath(p string) (string, error) {
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return "", err
+	}
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+		return resolved, nil
+	}
+	// If the leaf does not exist yet (e.g. outDir), resolve the deepest existing ancestor.
+	var tail []string
+	cur := abs
+	for {
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return abs, nil
+		}
+		tail = append([]string{filepath.Base(cur)}, tail...)
+		cur = parent
+		if resolved, err := filepath.EvalSymlinks(cur); err == nil {
+			return filepath.Join(append([]string{resolved}, tail...)...), nil
+		}
+	}
+}
+
+func isVCSPath(slashRel string) bool {
+	for _, seg := range strings.Split(slashRel, "/") {
+		if seg == ".git" || seg == ".jj" {
+			return true
+		}
+	}
+	return false
+}
+
+// collectProtectedDirs returns slash-normalized relative paths under absWorld that must not be
+// excluded as disposable caches: every repo/worktree/notes root, their ancestors, and every
+// directory containing tracked files in git or jj.
+func collectProtectedDirs(absWorld string, m *Manifest) (map[string]bool, error) {
+	protected := map[string]bool{}
+	markAncestors := func(rel string) {
+		for cur := strings.Trim(rel, "/"); cur != "" && cur != "."; cur = path.Dir(cur) {
+			protected[cur] = true
+		}
+	}
+	markTrackedFiles := func(relRoot, absDir string) error {
+		markAncestors(relRoot)
+		sawVCS := false
+		if _, err := os.Stat(filepath.Join(absDir, ".git")); err == nil {
+			sawVCS = true
+			out, err := runCmd(absDir, append(gitNoPromptEnv(), "GIT_OPTIONAL_LOCKS=0"), "git", "ls-files", "-z")
+			if err != nil {
+				return fmt.Errorf("git ls-files in %s: %w", relRoot, err)
+			}
+			for _, rec := range bytes.Split([]byte(out), []byte{0}) {
+				if len(rec) == 0 {
+					continue
+				}
+				markAncestors(path.Dir(path.Join(relRoot, string(rec))))
+			}
+		} else if !os.IsNotExist(err) {
+			return err
+		}
+		if _, err := os.Stat(filepath.Join(absDir, ".jj")); err == nil {
+			sawVCS = true
+			out, err := runCmd(absDir, gitNoPromptEnv(), "jj", "--ignore-working-copy", "file", "list", "--color=never")
+			if err != nil {
+				return fmt.Errorf("jj file list in %s: %w", relRoot, err)
+			}
+			for _, line := range strings.Split(out, "\n") {
+				if line = strings.TrimSpace(line); line != "" {
+					markAncestors(path.Dir(path.Join(relRoot, line)))
+				}
+			}
+		} else if !os.IsNotExist(err) {
+			return err
+		}
+		if !sawVCS {
+			return fmt.Errorf("no .git or .jj metadata found in %s", relRoot)
+		}
+		return nil
+	}
+	for _, re := range m.Repos {
+		if err := markTrackedFiles(re.Dir, filepath.Join(absWorld, filepath.FromSlash(re.Dir))); err != nil {
+			return nil, err
+		}
+		wtBase := filepath.Join(absWorld, ".worktrees")
+		ents, err := os.ReadDir(wtBase)
+		if err != nil && !os.IsNotExist(err) {
+			return nil, err
+		}
+		for _, e := range ents {
+			if !e.IsDir() {
+				continue
+			}
+			wtRel := path.Join(".worktrees", e.Name(), re.Dir)
+			wtAbs := filepath.Join(absWorld, filepath.FromSlash(wtRel))
+			if _, statErr := os.Stat(wtAbs); statErr == nil {
+				if err := markTrackedFiles(wtRel, wtAbs); err != nil {
+					return nil, err
+				}
+			} else if !os.IsNotExist(statErr) {
+				return nil, statErr
+			}
+		}
+	}
+	notesAbs := filepath.Join(absWorld, "agent-notes")
+	if _, err := os.Stat(notesAbs); err == nil {
+		if err := markTrackedFiles("agent-notes", notesAbs); err != nil {
+			return nil, err
+		}
+	} else if !os.IsNotExist(err) {
+		return nil, err
+	}
+	return protected, nil
+}
+
+// Unpack restores a Slim Capsule into targetDir, rebinding each repo's objects/info/alternates
+// to cacheRoot's read-only mirrors, translating cross-host absolute paths (e.g. Linux -> macOS),
+// and refreshing target-host auth symlinks.
+func Unpack(archiveDir, targetDir, cacheRoot string) (*Manifest, error) {
+	metaBytes, err := os.ReadFile(filepath.Join(archiveDir, "capsule.json"))
+	if err != nil {
+		return nil, fmt.Errorf("read capsule.json: %w", err)
+	}
+	var meta capsuleMeta
+	if err := json.Unmarshal(metaBytes, &meta); err != nil {
+		return nil, fmt.Errorf("parse capsule.json: %w", err)
+	}
+	absTarget, err := filepath.Abs(targetDir)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(filepath.Dir(absTarget), 0o755); err != nil {
+		return nil, err
+	}
+	if err := os.Mkdir(absTarget, 0o755); err != nil {
+		if os.IsExist(err) {
+			return nil, fmt.Errorf("target world directory %s already exists", targetDir)
+		}
+		return nil, err
+	}
+	if err := extractTarGz(filepath.Join(archiveDir, "world.tar.gz"), absTarget); err != nil {
+		_ = os.RemoveAll(absTarget)
+		return nil, err
+	}
+	targetRoot, err := os.OpenRoot(absTarget)
+	if err != nil {
+		_ = os.RemoveAll(absTarget)
+		return nil, err
+	}
+	defer targetRoot.Close()
+
+	if fi, err := targetRoot.Lstat(ManifestFile); err != nil || !fi.Mode().IsRegular() {
+		_ = os.RemoveAll(absTarget)
+		return nil, fmt.Errorf("capsule %s must be a regular file", ManifestFile)
+	}
+	m, err := LoadManifest(absTarget)
+	if err != nil {
+		_ = os.RemoveAll(absTarget)
+		return nil, err
+	}
+	if cacheRoot == "" {
+		cacheRoot = catalog.DefaultCacheRoot
+	}
+	store := catalog.NewStore(cacheRoot)
+	_ = store.Refresh()
+	defer store.Close()
+
+	// Rebind alternates for every repo to the target host's read-only mirror via targetRoot
+	// so crafted symlinks in the archive can never redirect writes outside absTarget.
+	for _, re := range m.Repos {
+		mirror := filepath.Join(cacheRoot, m.Area, "mirrors", filepath.FromSlash(re.Name)+".git")
+		if r := store.Repo(m.Area, re.Name); r != nil {
+			mirror = r.Mirror
+		}
+		mirrorObjects := filepath.Join(mirror, "objects")
+		if _, err := os.Stat(mirrorObjects); err != nil {
+			_ = os.RemoveAll(absTarget)
+			return nil, fmt.Errorf("target host lacks mirror objects at %s: %w", mirrorObjects, err)
+		}
+		altRel := filepath.Join(filepath.FromSlash(re.Dir), ".git", "objects", "info", "alternates")
+		if err := targetRoot.MkdirAll(filepath.Dir(altRel), 0o755); err != nil {
+			_ = os.RemoveAll(absTarget)
+			return nil, err
+		}
+		_ = targetRoot.Remove(altRel)
+		af, err := targetRoot.OpenFile(altRel, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+		if err != nil {
+			_ = os.RemoveAll(absTarget)
+			return nil, err
+		}
+		_, werr := af.Write([]byte(mirrorObjects + "\n"))
+		if err := cmp.Or(werr, af.Close()); err != nil {
+			_ = os.RemoveAll(absTarget)
+			return nil, err
+		}
+		// Translate worktree gitdir/jj paths when moving across different home prefixes (e.g. Linux <-> m1).
+		if meta.SourceDir != "" && meta.SourceDir != absTarget {
+			if err := rewritePathFiles(absTarget, filepath.Join(absTarget, filepath.FromSlash(re.Dir)), meta.SourceDir, absTarget); err != nil {
+				_ = os.RemoveAll(absTarget)
+				return nil, err
+			}
+		}
+	}
+	if meta.SourceDir != "" && meta.SourceDir != absTarget {
+		if err := rewritePathFiles(absTarget, filepath.Join(absTarget, ".worktrees"), meta.SourceDir, absTarget); err != nil {
+			_ = os.RemoveAll(absTarget)
+			return nil, err
+		}
+	}
+
+	if err := SetupEnvDirs(absTarget); err != nil {
+		_ = os.RemoveAll(absTarget)
+		return nil, err
+	}
+	m.OriginDir = absTarget
+	if err := SaveManifest(absTarget, m); err != nil {
+		_ = os.RemoveAll(absTarget)
+		return nil, err
+	}
+	return m, nil
+}
+
+// rewritePathFiles updates stored absolute paths in regular VCS pointer files (.git pointers,
+// .git/worktrees/*/gitdir files, and .jj/repo pointers) when unpacking at a new host path.
+func rewritePathFiles(worldRoot, subRoot, oldPrefix, newPrefix string) error {
+	if _, err := os.Stat(subRoot); os.IsNotExist(err) {
+		return nil
+	}
+	return filepath.WalkDir(subRoot, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		rel, err := filepath.Rel(worldRoot, p)
+		if err != nil {
+			return nil
+		}
+		slashRel := filepath.ToSlash(rel)
+		base := d.Name()
+		parent := filepath.Base(filepath.Dir(p))
+		isGitWorktreeDir := base == "gitdir" && strings.Contains(slashRel, "/.git/worktrees/")
+		isPointer := base == ".git" || isGitWorktreeDir || (base == "repo" && parent == ".jj")
+		if !isPointer {
+			return nil
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		updated, changed := replacePathPrefix(string(b), oldPrefix, newPrefix)
+		if !changed {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(p, []byte(updated), info.Mode().Perm())
+	})
+}
+
+func replacePathPrefix(text, oldPrefix, newPrefix string) (string, bool) {
+	if oldPrefix == "" || !strings.Contains(text, oldPrefix) {
+		return text, false
+	}
+	var b strings.Builder
+	changed := false
+	for len(text) > 0 {
+		idx := strings.Index(text, oldPrefix)
+		if idx < 0 {
+			b.WriteString(text)
+			break
+		}
+		b.WriteString(text[:idx])
+		end := idx + len(oldPrefix)
+		atBoundary := end == len(text) || text[end] == '/' || text[end] == '\\' || text[end] == '\n' || text[end] == '\r'
+		if atBoundary {
+			b.WriteString(newPrefix)
+			changed = true
+		} else {
+			b.WriteString(oldPrefix)
+		}
+		text = text[end:]
+	}
+	return b.String(), changed
+}
+
+func extractTarGz(tarPath, targetDir string) error {
+	f, err := os.Open(tarPath)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	gz, err := gzip.NewReader(f)
+	if err != nil {
+		return err
+	}
+	defer gz.Close()
+
+	// os.OpenRoot confines all path traversal to targetDir at the OS level, blocking symlink tar-slip.
+	root, err := os.OpenRoot(targetDir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+
+	tr := tar.NewReader(gz)
+	type dirMode struct {
+		rel  string
+		mode os.FileMode
+	}
+	var deferredDirModes []dirMode
+
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		rel := filepath.Clean(filepath.FromSlash(hdr.Name))
+		if rel == "." || strings.HasPrefix(rel, "..") || filepath.IsAbs(rel) {
+			return fmt.Errorf("invalid archive path %q", hdr.Name)
+		}
+		mode := os.FileMode(hdr.Mode) & 0o777
+		switch hdr.Typeflag {
+		case tar.TypeDir:
+			if err := root.MkdirAll(rel, mode|0o700); err != nil {
+				return err
+			}
+			if mode&0o700 != 0o700 {
+				deferredDirModes = append(deferredDirModes, dirMode{rel: rel, mode: mode})
+			}
+		case tar.TypeReg:
+			if dir := filepath.Dir(rel); dir != "." {
+				if err := root.MkdirAll(dir, 0o755); err != nil {
+					return err
+				}
+			}
+			_ = root.Remove(rel)
+			out, err := root.OpenFile(rel, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
+			if err != nil {
+				return err
+			}
+			_, copyErr := io.Copy(out, tr)
+			closeErr := out.Close()
+			if err := cmp.Or(copyErr, closeErr); err != nil {
+				return err
+			}
+		case tar.TypeSymlink:
+			if dir := filepath.Dir(rel); dir != "." {
+				if err := root.MkdirAll(dir, 0o755); err != nil {
+					return err
+				}
+			}
+			_ = root.Remove(rel)
+			if err := root.Symlink(hdr.Linkname, rel); err != nil {
+				return err
+			}
+		case tar.TypeXHeader, tar.TypeXGlobalHeader:
+			continue
+		default:
+			return fmt.Errorf("unsupported tar entry type %q for %q", hdr.Typeflag, hdr.Name)
+		}
+	}
+	for i := len(deferredDirModes) - 1; i >= 0; i-- {
+		dm := deferredDirModes[i]
+		if err := root.Chmod(dm.rel, dm.mode); err != nil {
+			return err
+		}
+	}
+	return nil
+}
