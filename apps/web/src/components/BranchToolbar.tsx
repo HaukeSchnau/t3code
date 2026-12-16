@@ -163,7 +163,11 @@ export interface BranchToolbarHandle {
 interface BranchToolbarProps {
   layout?: "composer" | "panel";
   onOpenWorkspaceDetails?: (() => void) | undefined;
-  panelSection?: "all" | "workspace" | "branch";
+  panelSection?: "all" | "machine" | "workspace" | "branch";
+  /** Marks the machine row's icon with local checkout or worktree, for when no workspace row shows. */
+  badgeWorkspaceMode?: boolean;
+  /** The machine row is hidden, so the workspace row shows even for a folder with no worktrees. */
+  machineRowHidden?: boolean;
   forceNewWorktree?: boolean;
   ref?: Ref<BranchToolbarHandle>;
   environmentId: EnvironmentId;
@@ -741,11 +745,13 @@ interface RunContextSelectorProps {
   noProject?: boolean;
   /** Panel only: the machine row lists Run on, the workspace row lists the workspace modes. */
   section?: "machine" | "workspace";
+  badgeWorkspaceMode?: boolean;
 }
 
 export const RunContextSelector = memo(function RunContextSelector({
   displayMode = "toolbar",
   section,
+  badgeWorkspaceMode = false,
   panelEnvironmentActions,
   workspaceRoot,
   forceNewWorktree: requestedForceNewWorktree,
@@ -874,13 +880,24 @@ export const RunContextSelector = memo(function RunContextSelector({
       {isPanel ? (
         section === "workspace" ? (
           <WorkspaceIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} />
-        ) : autoEnvironmentLabel ? (
-          <ScaleIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} aria-hidden />
         ) : (
-          <EnvironmentMachineIcon
-            kind={activeEnvironment?.machine ?? "server"}
-            className={THREAD_DETAILS_PANEL_ICON_CLASS}
-          />
+          <span className="relative inline-flex shrink-0">
+            {autoEnvironmentLabel ? (
+              <ScaleIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} aria-hidden />
+            ) : (
+              <EnvironmentMachineIcon
+                kind={activeEnvironment?.machine ?? "server"}
+                className={THREAD_DETAILS_PANEL_ICON_CLASS}
+              />
+            )}
+            {badgeWorkspaceMode ? (
+              <WorkspaceIcon
+                className="absolute -end-1 -bottom-1 size-2.5 rounded-badge surface-card-fill text-muted-foreground"
+                strokeWidth={2.5}
+                aria-hidden="true"
+              />
+            ) : null}
+          </span>
         )
       ) : (
         icon
@@ -1323,6 +1340,8 @@ export const BranchToolbar = memo(function BranchToolbar({
   layout = "composer",
   onOpenWorkspaceDetails,
   panelSection = "all",
+  badgeWorkspaceMode = false,
+  machineRowHidden = false,
   forceNewWorktree = false,
   ref,
   environmentId,
@@ -1451,47 +1470,49 @@ export const BranchToolbar = memo(function BranchToolbar({
     (activeWorktreePath !== null && !isScratchProject(activeProject, scratchWorkspaceRoot));
 
   if (layout === "panel") {
+    const panelRows = [
+      ...(panelSection === "all" || panelSection === "machine" ? (["machine"] as const) : []),
+      // Without Git there is no worktree to make, so only the machine row is left.
+      ...((panelSection === "all" || panelSection === "workspace") &&
+      (namesWorkspace || machineRowHidden)
+        ? (["workspace"] as const)
+        : []),
+    ];
     return (
       <div className="flex w-full flex-col" data-thread-panel-run-context>
-        {panelSection !== "branch"
-          ? // Without Git there is no worktree to make, so only the machine row is left.
-            (namesWorkspace ? (["machine", "workspace"] as const) : (["machine"] as const)).map(
-              (section) => (
-                <RunContextSelector
-                  key={section}
-                  section={section}
-                  displayMode="panel"
-                  panelEnvironmentActions={panelEnvironmentActions}
-                  workspaceRoot={activeProject.workspaceRoot}
-                  forceNewWorktree={forceNewWorktree}
-                  offersWorkspaceModes={showGitControls}
-                  autoEnvironmentLabel={autoEnvironmentLabel}
-                  onAutoEnvironment={onAutoEnvironment}
-                  envLocked={envLocked}
-                  envModeLocked={envModeLocked || !showGitControls}
-                  environmentId={environmentId}
-                  availableEnvironments={availableEnvironments}
-                  showEnvironmentPicker={showEnvironmentPicker}
-                  showEnvironmentIndicator={activeEnvironmentOption !== null}
-                  onEnvironmentChange={onEnvironmentChange}
-                  effectiveEnvMode={showGitControls ? effectiveEnvMode : "local"}
-                  activeWorktreePath={activeWorktreePath}
-                  onEnvModeChange={onEnvModeChange}
-                  noProject={isScratchProject(activeProject, scratchWorkspaceRoot)}
-                  previousWorktreeLabel={
-                    previousWorktreeSeed
-                      ? resolvePreviousWorktreeLabel(previousWorktreeSeed, m)
-                      : null
-                  }
-                  previousWorktreeBranch={previousWorktreeSeed?.branch ?? null}
-                  onUsePreviousWorktree={onUsePreviousWorktree}
-                  addTargets={addTargets}
-                  onAddToMachine={onAddToMachine}
-                />
-              ),
-            )
-          : null}
-        {panelSection !== "workspace" ? (
+        {panelRows.map((section) => (
+          <RunContextSelector
+            key={section}
+            section={section}
+            badgeWorkspaceMode={badgeWorkspaceMode && namesWorkspace}
+            displayMode="panel"
+            panelEnvironmentActions={panelEnvironmentActions}
+            workspaceRoot={activeProject.workspaceRoot}
+            forceNewWorktree={forceNewWorktree}
+            offersWorkspaceModes={showGitControls}
+            autoEnvironmentLabel={autoEnvironmentLabel}
+            onAutoEnvironment={onAutoEnvironment}
+            envLocked={envLocked}
+            envModeLocked={envModeLocked || !showGitControls}
+            environmentId={environmentId}
+            availableEnvironments={availableEnvironments}
+            showEnvironmentPicker={showEnvironmentPicker}
+            showEnvironmentIndicator={activeEnvironmentOption !== null}
+            onEnvironmentChange={onEnvironmentChange}
+            effectiveEnvMode={showGitControls ? effectiveEnvMode : "local"}
+            activeWorktreePath={activeWorktreePath}
+            onEnvModeChange={onEnvModeChange}
+            noProject={isScratchProject(activeProject, scratchWorkspaceRoot)}
+            previousWorktreeLabel={
+              previousWorktreeSeed ? resolvePreviousWorktreeLabel(previousWorktreeSeed, m) : null
+            }
+            previousWorktreeBranch={previousWorktreeSeed?.branch ?? null}
+            onUsePreviousWorktree={onUsePreviousWorktree}
+            addTargets={addTargets}
+            onAddToMachine={onAddToMachine}
+          />
+        ))}
+        {panelSection === "all" || panelSection === "branch" ? (
           <BranchToolbarBranchSelector
             displayMode="panel"
             ref={branchSelectorRef}

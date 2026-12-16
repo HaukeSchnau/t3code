@@ -742,7 +742,7 @@ export function resolveChangesTotals(
 export function gitStackedActionTitle(
   action: GitStackedAction,
   terminology: ChangeRequestTerminology = sourceControlClients.get(undefined).changeRequest,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   switch (action) {
     case "commit":
@@ -801,7 +801,7 @@ export function buildSyncMenuItems(
   gitStatus: VcsStatusResult | null,
   isBusy: boolean,
   hasPrimaryRemote = true,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): {
   readonly commitPush: GitSyncMenuItem | null;
   readonly pull: GitSyncMenuItem | null;

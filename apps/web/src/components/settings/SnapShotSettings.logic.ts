@@ -153,7 +153,7 @@ export interface SnapShotCaptureHelperStatus {
 /** The Advanced > Capture helper row: what this desktop captures with, and whether it is ready. */
 export function snapShotCaptureHelperStatus(
   state: DesktopSnapShotState | null,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): SnapShotCaptureHelperStatus | null {
   if (!state || state.mode === "unavailable") return null;
   if (state.linuxBackend === "kde" || state.linuxBackend === "hyprland") {

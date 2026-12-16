@@ -1,4 +1,4 @@
-import { msg, useGT, useMessages } from "gt-react";
+import { msg, useGT, useMessages, mSource } from "gt-react";
 import {
   legacyThreadPullRequestKey,
   threadPullRequestKeyOf,
@@ -46,7 +46,7 @@ import {
 } from "~/state/pullRequests";
 import { useEnvironmentQuery } from "~/state/query";
 import { useComposerPathSearch, useDebouncedValue, useThreadSearch } from "~/state/queries";
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import {
   matchesPullRequestQuery,
   rankPullRequestMatches,
@@ -75,7 +75,7 @@ const EMPTY_PULL_REQUEST_LIST_TARGETS: ReadonlyArray<EnvironmentQueryTarget<Pull
 /** Describes thread matches during render without retaining the composer's render scope. */
 function makeComposerThreadDescription(
   projects: ReturnType<typeof useProjects>,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ) {
   return (shell: ReturnType<typeof useVisibleThreadShells>[number]) => {
     const project = projects.find(

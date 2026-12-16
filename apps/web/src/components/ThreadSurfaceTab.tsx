@@ -9,7 +9,7 @@ import {
   scopeProjectRef,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { getMessages, msg, mSource, T, useGT, useMessages } from "gt-react";
 import {
   AuthOrchestrationOperateScope,
   AuthPreviewOperateScope,
@@ -150,7 +150,7 @@ import {
 import { Button } from "./ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "./ui/empty";
 import { stackedThreadToast, toastManager } from "./ui/toast";
-import { m } from "../i18n/messages";
+import type { MessageResolver } from "../i18n/messages";
 import { confirmTerminalClose } from "../lib/terminalCloseConfirm";
 
 const SideThreadPane = lazy(() => import("./chat/SideThreadPane"));
@@ -1153,6 +1153,7 @@ async function addTerminalContextFromChat(
     bridge.addTerminalContext(selection);
     return true;
   }
+  const m = await getMessages();
   toastManager.add({
     type: "error",
     title: m(msg("Could not add terminal output to chat")),
@@ -1185,6 +1186,7 @@ async function sendAnnotationFromChat(
     bridge.sendAnnotation(annotation, image);
     return;
   }
+  const m = await getMessages();
   toastManager.add(
     stackedThreadToast({
       type: "info",
@@ -1265,6 +1267,7 @@ let surfaceServices: {
 function readTerminalTabTitles(
   threadRef: ScopedThreadRef,
   terminalIds: readonly string[],
+  m: MessageResolver,
 ): string[] {
   const sessions = readEnvironmentScope(threadRef.environmentId, AuthTerminalReadScope)
     ? appAtomRegistry.get(knownTerminalSessionsAtom(threadRef.environmentId, threadRef.threadId))
@@ -1286,6 +1289,7 @@ function readTerminalTabTitles(
 export function terminalTitlesForThreadSurface(
   threadRef: ScopedThreadRef,
   surfaceId: string,
+  m: MessageResolver = mSource,
 ): string[] {
   if (!readEnvironmentScope(threadRef.environmentId, AuthTerminalOperateScope)) return [];
   if (surfaceId === THREAD_TERMINAL_SURFACE_ID) {
@@ -1293,14 +1297,14 @@ export function terminalTitlesForThreadSurface(
       useTerminalUiStateStore.getState().terminalUiStateByThreadKey,
       threadRef,
     );
-    return readTerminalTabTitles(threadRef, terminalIds);
+    return readTerminalTabTitles(threadRef, terminalIds, m);
   }
   const surface = selectThreadRightPanelState(
     useRightPanelStore.getState().byThreadKey,
     threadRef,
   ).surfaces.find((candidate) => candidate.id === surfaceId);
   if (surface?.kind !== "terminal") return [];
-  const titles = readTerminalTabTitles(threadRef, surface.terminalIds);
+  const titles = readTerminalTabTitles(threadRef, surface.terminalIds, m);
   return titles.length > 0 ? titles : [m(msg("Terminal"))];
 }
 
@@ -1308,8 +1312,9 @@ export function terminalTitlesForThreadSurface(
 export function readThreadSurfaceTerminalTitles(
   threadRef: ScopedThreadRef,
   surfaceIds: readonly string[],
+  m: MessageResolver = mSource,
 ): string[] {
-  return surfaceIds.flatMap((surfaceId) => terminalTitlesForThreadSurface(threadRef, surfaceId));
+  return surfaceIds.flatMap((surfaceId) => terminalTitlesForThreadSurface(threadRef, surfaceId, m));
 }
 
 /** Combined agent-controlled browser confirmation across one or more threads' surface tabs. */
@@ -1378,7 +1383,11 @@ export async function closeThreadSurfaces(
     }
   }
   if (!options.bulk && !options.skipConfirm) {
-    const [first, ...rest] = readThreadSurfaceTerminalTitles(threadRef, surfaceIds);
+    const [first, ...rest] = readThreadSurfaceTerminalTitles(
+      threadRef,
+      surfaceIds,
+      await getMessages(),
+    );
     if (
       first !== undefined &&
       !(await confirmTerminalClose([first, ...rest], threadPopoutWindow(threadRef)))
@@ -1418,7 +1427,7 @@ export async function closeThreadSurface(
         useTerminalUiStateStore.getState().terminalUiStateByThreadKey,
         threadRef,
       );
-      const [first, ...rest] = readTerminalTabTitles(threadRef, terminalIds);
+      const [first, ...rest] = readTerminalTabTitles(threadRef, terminalIds, await getMessages());
       if (first !== undefined) {
         if (
           !options.bulk &&
@@ -1462,9 +1471,11 @@ export async function closeThreadSurface(
     !options.skipConfirm &&
     readEnvironmentScope(threadRef.environmentId, AuthTerminalOperateScope)
   ) {
+    const m = await getMessages();
     const [first = m(msg("Terminal")), ...rest] = readTerminalTabTitles(
       threadRef,
       surface.terminalIds,
+      m,
     );
     if (!(await confirmTerminalClose([first, ...rest], threadPopoutWindow(threadRef)))) return;
   }

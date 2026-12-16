@@ -3746,6 +3746,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 },
                 messages,
               ),
+              messages,
             ),
             position,
             source,

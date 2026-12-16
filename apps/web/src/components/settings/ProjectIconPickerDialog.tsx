@@ -255,7 +255,7 @@ function EmojiPane({
                       aria-pressed={draft.emoji === option.emoji}
                       className={cn(
                         OPTION_CLASS_NAME,
-                                    "rounded-item text-xl",
+                        "rounded-item text-xl",
                         draft.emoji === option.emoji && "border-border surface-selected-soft",
                       )}
                       onClick={() => {

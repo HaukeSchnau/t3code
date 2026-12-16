@@ -25,7 +25,7 @@ import {
   TerminalIcon,
   type LucideIcon,
 } from "lucide-react";
-import { msg, useGT, useMessages } from "gt-react";
+import { msg, mSource, useGT, useMessages } from "gt-react";
 import {
   Children,
   memo,
@@ -42,7 +42,7 @@ import { useNowMinute } from "../../hooks/useNowMinute";
 import { formatRelativeTimeLabel } from "../../timestampFormat";
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
-import { m as resolveMessage, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { Badge } from "../ui/badge";
 import { Command, CommandGroup, CommandGroupLabel, CommandItem, CommandList } from "../ui/command";
 import { Kbd } from "../ui/kbd";
@@ -181,7 +181,7 @@ function composerCommandItemGroup(
 export function groupComposerCommandItems(
   items: ReadonlyArray<ComposerCommandItem>,
   triggerKind: ComposerTriggerKind | null,
-  resolve: MessageResolver = resolveMessage,
+  resolve: MessageResolver = mSource,
 ): ComposerCommandGroup[] {
   const groups = new Map<string, { key: string; label: string; items: ComposerCommandItem[] }>();
   for (const item of items) {

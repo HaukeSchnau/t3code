@@ -1121,7 +1121,10 @@ export const ServerConfig = Schema.Struct({
   cwd: TrimmedNonEmptyString,
   /** The machine's own name, which file URIs from its shells may carry. Older servers omit it. */
   hostname: Schema.optionalKey(Schema.String),
-  /** The server user's home folder, which `~/` file links name. Older servers omit it. */
+  /**
+   * The server user's home folder, which `~/` file links name and where surfaces opened
+   * without a project (a terminal, the file browser) work. Older servers omit it.
+   */
   homeDirectory: Schema.optionalKey(Schema.String),
   keybindingsConfigPath: TrimmedNonEmptyString,
   keybindings: ResolvedKeybindingsConfig,
@@ -1187,11 +1190,6 @@ export const ServerConfig = Schema.Struct({
    * subscription's first snapshot is fresh; later snapshots may repeat it.
    */
   serverTime: Schema.optionalKey(IsoDateTime),
-  /**
-   * The server user's home folder, where surfaces opened without a project
-   * (a terminal, the file browser) work. Absent on servers that predate it.
-   */
-  homeDirectory: Schema.optionalKey(TrimmedNonEmptyString),
   /**
    * Never sent in a config snapshot: the theme stream emits the current set
    * before any change, so a snapshot carrying it too would hand every

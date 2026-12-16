@@ -37,6 +37,8 @@ that is a set of separate programs, dash as `/bin/sh`, x86-64 or Apple silicon, 
   Calder (`CALDER=1`). The peer MCP client resolves that name with the system resolver, and NixOS reaches
   glibc's `myhostname` and `resolve` modules only through nscd, which Calder's job sandbox lacks, so
   the lookup goes to DNS and hangs. Production hosts run nscd and resolve their peers' names.
+- `apps/desktop/src/app/DesktopExitChildren.test.ts`: the zygote test titles a Node child, not
+  `sleep`, because Nix's multi-call coreutils reads the program from argv0 and exits on a title.
 - `apps/server/src/device/sshDeviceScript.test.ts`: the SIGTERM stop test adds the directory of `ps` to
   the script's `PATH`, because `stop` finds the hub with `ps`. Device hosts run the script with
   their login `PATH`, which has `ps` on NixOS too.

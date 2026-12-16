@@ -859,7 +859,7 @@ function makeReplayQueryRunner(
         listPermissionRules: Effect.die("unexpected permission rules read in replay"),
         // Recorded CLIs answer no context-usage request, so replays keep plain usage.
         getContextUsage: Effect.fail(
-          new ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError({
+          new ClaudeAdapter.ClaudeAgentSdkQueryRunnerError({
             method: "getContextUsage",
             cause: new Error("Unsupported control request subtype"),
           }),

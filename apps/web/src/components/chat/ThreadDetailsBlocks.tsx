@@ -32,6 +32,7 @@ type Block = (typeof THREAD_DETAILS_BLOCKS)[number];
 // Rows share the tray's composer surface, meters sit under them in the tray, and cards stand alone.
 const BLOCK_SURFACES: Record<ThreadDetailsBlockId, "row" | "meter" | "card"> = {
   environment: "row",
+  workspace: "row",
   openIn: "row",
   branch: "row",
   git: "row",

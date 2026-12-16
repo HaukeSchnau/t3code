@@ -898,7 +898,8 @@ describe("rendered Markdown select all", () => {
         {markdownPreview(false, "---\ntitle: Internal draft\n---\n\nHello\n", "draft.md")}
       </div>,
     );
-    await userEvent.dblClick(screen.getByText("Hello"));
+    // The paragraph spans the preview's width, so its center is blank space past the word.
+    await userEvent.dblClick(screen.getByText("Hello"), { position: { x: 4, y: 8 } });
     let copied: string | undefined;
     const read = (event: ClipboardEvent) => {
       copied = event.defaultPrevented

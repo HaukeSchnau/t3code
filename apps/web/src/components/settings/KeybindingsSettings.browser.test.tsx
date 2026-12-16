@@ -53,7 +53,7 @@ vi.mock(import("./SettingsScopeContext"), async (original) => ({
 const shownCommands = new Set([
   "sidebar.toggle",
   "composer.sendBackground",
-  "chat.citeSelection",
+  "git.commitPush",
   "terminal.toggle",
 ]);
 vi.mock(import("./KeybindingsSettings.logic"), async (original) => {
@@ -126,15 +126,15 @@ it("finds a command with no shortcut in search and assigns one", async () => {
     async () => {
       await using screen = await render(<KeybindingsSettingsPanel />);
 
-      await userEvent.type(screen.getByRole("searchbox", { name: "Search keybindings" }), "cite");
+      await userEvent.type(screen.getByRole("searchbox", { name: "Search keybindings" }), "commit");
       await screen
-        .getByRole("button", { name: "Edit shortcut for Chat: Cite Selection: Unassigned" })
+        .getByRole("button", { name: "Edit shortcut for Commit and push: Unassigned" })
         .click();
       await userEvent.keyboard("{Control>}{Alt>}j{/Alt}{/Control}");
       await screen.getByRole("button", { name: "Save" }).click();
       expect(mutate).toHaveBeenLastCalledWith({
         environmentId: "env",
-        input: { command: "chat.citeSelection", key: expect.any(String) },
+        input: { command: "git.commitPush", key: expect.any(String) },
       });
     },
   );

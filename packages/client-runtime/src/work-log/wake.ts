@@ -1,5 +1,5 @@
 import type { OrchestrationV2Notification, ThreadPullRequestKey } from "@t3tools/contracts";
-import { mFallback, msg, part, plural, type M, type Msg } from "gt-i18n";
+import { mSource, msg, part, plural, type M, type Msg } from "gt-i18n";
 
 /**
  * A turn something other than the user started, read back from the notification the server
@@ -256,7 +256,7 @@ function pullRequestSections(
 
 export function describeWake(
   notification: OrchestrationV2Notification,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): Wake {
   const { source, outcome, summary, detail } = notification;
   const base = { source: source.kind, exitCode: null, pullRequests: [] };
@@ -285,7 +285,7 @@ export function describeWake(
 }
 
 /** One pull request's facts in words, or that it merged or closed. */
-export function wakePullRequestText(pullRequest: WakePullRequest, resolve: M = mFallback): string {
+export function wakePullRequestText(pullRequest: WakePullRequest, resolve: M = mSource): string {
   const { number, facts } = pullRequest;
   const ended = facts.find((fact) => fact.kind === "merged" || fact.kind === "closed");
   if (ended?.kind === "merged") return resolve(msg`#${{ number }} merged`);
@@ -294,7 +294,7 @@ export function wakePullRequestText(pullRequest: WakePullRequest, resolve: M = m
 }
 
 /** The wake as one line of plain text, outcome first. Every client draws this same line. */
-export function wakeText(wake: Wake, resolve: M = mFallback): string {
+export function wakeText(wake: Wake, resolve: M = mSource): string {
   const { pullRequests } = wake;
   if (pullRequests.length === 1) return wakePullRequestText(pullRequests[0]!, resolve);
   if (pullRequests.length > 1) {

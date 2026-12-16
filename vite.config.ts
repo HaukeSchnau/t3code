@@ -102,7 +102,6 @@ const REACT_COMPILER_RULES = {
   "react/incompatible-library": "warn",
   "react/memo-dependencies": "error",
   "react/no-deriving-state-in-effects": "warn",
-  "react/preserve-manual-memoization": "warn",
   "react/purity": "error",
   "react/refs": "error",
   "react/set-state-in-effect": "error",

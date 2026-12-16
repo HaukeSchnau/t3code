@@ -518,7 +518,9 @@ it("treats a silent model test as a quiet note, not an error to retry", async ()
           await userEvent.click(screen.getByRole("button", { name: "Advanced", exact: true }));
           await userEvent.click(screen.getByRole("button", { name: "Test model", exact: true }));
           await expect.element(screen.getByText("No speech heard", { exact: true })).toBeVisible();
-          expect(screen.getByRole("button", { name: "Record again" }).query()).toBeNull();
+          // The redesign's one mic control stays; silence only mutes its alert glyph.
+          const glyph = screen.getByRole("button", { name: "Record again" }).element();
+          expect(glyph.querySelector("svg")?.classList).toContain("text-muted-foreground");
           expect(
             screen.getByRole("button", { name: "Dismiss voice input error" }).query(),
           ).toBeNull();

@@ -11,13 +11,14 @@ import {
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { evaluateWhenNode } from "@t3tools/shared/keybindingMatching";
+import { useMessages } from "gt-react";
 import { useEffect } from "react";
 
 import { isCommandPaletteOpen } from "../commandPaletteBus";
 import { configuredHostedAppUrl } from "../hostedPairing";
-import { m } from "../i18n/messages";
 import { resolveShortcutCommand, threadJumpIndexFromCommand } from "../keybindings";
 import { copyThreadReference } from "../lib/copyThreadReference";
+import { useStableCallback } from "../hooks/useStableCallback";
 import { isEditableFocused } from "../lib/editableFocus";
 import { isKeybindingCaptureTarget } from "../lib/keybindingCapture";
 import { isModalDialogOpen } from "../lib/modalDialog";
@@ -289,6 +290,7 @@ const CHAT_FREE_COMMANDS: ReadonlySet<string> = new Set([
  */
 export function useLayoutKeyboardCommands(): void {
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const m = useStableCallback(useMessages());
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Register the layout command scope for the mounted host and remove it on unmount.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -502,7 +504,7 @@ export function useLayoutKeyboardCommands(): void {
         },
       },
     );
-  }, []);
+  }, [m]);
 
   useDesktopLayoutShortcutForwarding(keybindings);
 }

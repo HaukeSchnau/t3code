@@ -141,6 +141,7 @@ export type MediaByteAction = "save" | "copy-image";
 
 /** Saves or copies media with the same progress and failure toasts as the media menu. */
 export function useMediaByteAction(source: MediaActionSource) {
+  const m = useMessages();
   const { save, copyImage } = useMediaActions(source);
   return async (action: MediaByteAction) => {
     const isImage = source.kind === "image";

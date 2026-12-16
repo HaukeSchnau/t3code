@@ -71,7 +71,7 @@ export function resolveThreadReferenceCopyTarget(
 export function pullRequestCopyTarget(
   url: string,
   shortLabel = "PR",
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ThreadReferenceCopyTarget {
   return {
     kind: "pull-request",

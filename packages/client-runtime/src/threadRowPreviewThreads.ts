@@ -411,7 +411,7 @@ export function previewThreads(
 export function stageThread(input: PreviewInput): PreviewThread {
   return previewThread(STAGE, EXAMPLES.length, {
     ...input,
-    resolve: input.resolve ?? mFallback,
+    resolve: input.resolve ?? mSource,
     projects: previewProjects(input.environmentId),
   });
 }

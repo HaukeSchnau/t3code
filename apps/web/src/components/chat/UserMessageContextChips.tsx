@@ -339,10 +339,7 @@ function UserMessageElementDetails({
   return (
     <div className="max-w-full overflow-hidden rounded-card border border-transparent surface-card">
       <div className="border-b border-border px-3 py-2.5">
-        <div
-          className="truncate text-meta text-message-foreground"
-          dir={textDirection(pageLabel)}
-        >
+        <div className="truncate text-meta text-message-foreground" dir={textDirection(pageLabel)}>
           {pageLabel}
         </div>
         <div className="mt-0.5 truncate text-muted-foreground text-3xs">{record.pageUrl}</div>
