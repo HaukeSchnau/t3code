@@ -186,21 +186,64 @@ func (w *work) inspectHead(dir string, env []string, reflog bool) error {
 // unpushedBranches lists the mirror's branches with commits no remote has.
 // refs/heads is shared by every thread on the machine.
 func unpushedBranches(mirror string) ([]branchWork, error) {
-	out, err := runGit(mirror, nil, "for-each-ref", "--format=%(refname)", "refs/heads")
+	graph, err := runGit(mirror, nil, "rev-list", "--parents", "--branches", "--not", "--remotes")
 	if err != nil {
 		return nil, err
 	}
+	if graph == "" {
+		return nil, nil
+	}
+	parents := map[string][]string{}
+	for _, line := range strings.Split(graph, "\n") {
+		f := strings.Fields(line)
+		if len(f) == 0 {
+			continue
+		}
+		parents[f[0]] = f[1:]
+	}
+	out, err := runGit(mirror, nil, "for-each-ref",
+		"--format=%(refname)%09%(if)%(*objectname)%(then)%(*objectname)%(else)%(objectname)%(end)",
+		"refs/heads")
+	if err != nil {
+		return nil, err
+	}
+	counts := map[string]int{}
 	var bw []branchWork
-	for _, ref := range strings.Fields(out) {
-		n, err := runGit(mirror, nil, "rev-list", "--count", ref, "--not", "--remotes")
-		if err != nil {
-			return nil, err
+	for _, line := range strings.Split(out, "\n") {
+		ref, tip, ok := strings.Cut(line, "\t")
+		if !ok {
+			continue
 		}
-		if c, _ := strconv.Atoi(n); c > 0 {
-			bw = append(bw, branchWork{Name: strings.TrimPrefix(ref, "refs/heads/"), Commits: c})
+		if _, unpushed := parents[tip]; !unpushed {
+			continue
 		}
+		c, cached := counts[tip]
+		if !cached {
+			c = countReachable(tip, parents)
+			counts[tip] = c
+		}
+		bw = append(bw, branchWork{Name: strings.TrimPrefix(ref, "refs/heads/"), Commits: c})
 	}
 	return bw, nil
+}
+
+func countReachable(tip string, parents map[string][]string) int {
+	seen := map[string]struct{}{tip: {}}
+	stack := []string{tip}
+	for len(stack) > 0 {
+		cur := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		for _, p := range parents[cur] {
+			if _, inGraph := parents[p]; !inGraph {
+				continue
+			}
+			if _, ok := seen[p]; !ok {
+				seen[p] = struct{}{}
+				stack = append(stack, p)
+			}
+		}
+	}
+	return len(seen)
 }
 
 // follows reports whether a repo's admin dir is still where the daemon put
