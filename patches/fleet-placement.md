@@ -75,9 +75,10 @@ the project, and never waits for room.
   project of the same `repositoryIdentity.canonicalKey` or one that may clone it (cold hosts,
   below), and scratch goes anywhere. Peers are asked
   for their matching project with the report request (`match`), cached for a minute. A thread with
-  composer context that refers to this machine (a terminal, the preview; not the image and file
-  records that name its attachments), an existing worktree or a local base commit stays here, and
-  its placement says why. Attachments go along: the decider streams each pending upload to the
+  composer context that refers to this machine (a terminal, the preview; not image/file records
+  that name attachments or thread/environment records that name an environment by id, though a peer
+  takes those only when it is that environment or reports a live link to it), an existing
+  worktree or a local base commit stays here, and its placement says why. Attachments go along: the decider streams each pending upload to the
   chosen machine (`POST /mcp/placement/attachment`, from a linked machine only, stored there as a
   new pending upload; the URL names only type, name, MIME type and size), and the launch carries
   them, with their screenshot provenance and the context records that name them, beside the

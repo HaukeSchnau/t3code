@@ -5076,6 +5076,93 @@ function claudeForkedSkillToolUseId(
     : undefined;
 }
 
+const CLAUDE_TASK_NOTIFICATION_OPEN = /^<task-notification>/i;
+const CLAUDE_TASK_NOTIFICATION_CLOSE = /<\/task-notification>$/i;
+const CLAUDE_TASK_NOTIFICATION_LEADING_TAG = /^\s*<([a-z][a-z0-9-]*)>/i;
+const CLAUDE_TASK_NOTIFICATION_EVENT_BODY = /^\s*<event>([\s\S]*)<\/event>\s*$/i;
+const CLAUDE_TASK_NOTIFICATION_TERMINAL_STATUS = /^(?:completed|failed|stopped|killed)$/i;
+const CLAUDE_MONITOR_EXPIRED_EVENT = /^\s*\[Monitor expired\b[^\n\]]*\]\s*$/i;
+
+function claudeEndedTaskIdFromNotificationBlock(rawBlock: string): string | null {
+  const trimmed = rawBlock.trim();
+  const openMatch = CLAUDE_TASK_NOTIFICATION_OPEN.exec(trimmed);
+  const closeMatch = CLAUDE_TASK_NOTIFICATION_CLOSE.exec(trimmed);
+  if (openMatch === null || closeMatch === null) {
+    return null;
+  }
+  let rest = trimmed.slice(openMatch[0].length, closeMatch.index);
+  let taskId: string | undefined;
+  let terminalStatus = false;
+  let eventBody: string | undefined;
+  while (rest.length > 0) {
+    const lead = CLAUDE_TASK_NOTIFICATION_LEADING_TAG.exec(rest);
+    if (lead === null) break;
+    const tag = lead[1]!.toLowerCase();
+    if (tag === "event") {
+      const eventMatch = CLAUDE_TASK_NOTIFICATION_EVENT_BODY.exec(rest);
+      if (eventMatch !== null) {
+        eventBody = eventMatch[1];
+      }
+      break;
+    }
+    const tail = rest.slice(lead[0].length);
+    const closeMatchInner = new RegExp(`</${tag}>`, "i").exec(tail);
+    if (closeMatchInner === null) break;
+    const value = tail.slice(0, closeMatchInner.index).trim();
+    if (tag === "task-id" && taskId === undefined && value.length > 0 && !/\s/.test(value)) {
+      taskId = value;
+    } else if (tag === "status" && CLAUDE_TASK_NOTIFICATION_TERMINAL_STATUS.test(value)) {
+      terminalStatus = true;
+    }
+    rest = tail.slice(closeMatchInner.index + closeMatchInner[0].length);
+  }
+  if (taskId === undefined) {
+    return null;
+  }
+  if (terminalStatus || (eventBody !== undefined && CLAUDE_MONITOR_EXPIRED_EVENT.test(eventBody))) {
+    return taskId;
+  }
+  return null;
+}
+
+// Claude Code reports Monitor stream completion and 30m expiry as user <task-notification> frames
+// without always emitting a system/task_notification frame.
+function claudeEndedTaskNotificationIdsFromUserMessage(message: SDKMessage): ReadonlyArray<string> {
+  if (message.type !== "user" || message.parent_tool_use_id != null) {
+    return [];
+  }
+  const rawOrigin: unknown = Reflect.get(message, "origin");
+  const originKind =
+    typeof rawOrigin === "object" && rawOrigin !== null
+      ? Reflect.get(rawOrigin, "kind")
+      : undefined;
+  if (rawOrigin !== undefined && originKind !== "task-notification") {
+    return [];
+  }
+  const rawContent = message.message.content;
+  const blocks: ReadonlyArray<string> =
+    typeof rawContent === "string"
+      ? [rawContent]
+      : Array.isArray(rawContent)
+        ? rawContent.flatMap((block) =>
+            typeof block === "object" &&
+            block !== null &&
+            Reflect.get(block, "type") === "text" &&
+            typeof Reflect.get(block, "text") === "string"
+              ? [Reflect.get(block, "text") as string]
+              : [],
+          )
+        : [];
+  const endedIds: Array<string> = [];
+  for (const block of blocks) {
+    const taskId = claudeEndedTaskIdFromNotificationBlock(block);
+    if (taskId !== null) {
+      endedIds.push(taskId);
+    }
+  }
+  return endedIds;
+}
+
 function isClaudeBackgroundTasksChangedMessage(message: SDKMessage): boolean {
   return message.type === "system" && (message.subtype as string) === "background_tasks_changed";
 }
@@ -12684,7 +12771,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             retired.flatMap((entry) =>
               entry.type === "system" && entry.subtype === "task_notification"
                 ? [entry.task_id]
-                : [],
+                : claudeEndedTaskNotificationIdsFromUserMessage(entry),
             ),
           );
           const settledToolUseIds = claudeSettledSubagentToolUseIds(retired);
@@ -13011,6 +13098,31 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               }
             }
             rosterChanged = removed;
+          } else {
+            const endedTaskIds = claudeEndedTaskNotificationIdsFromUserMessage(message);
+            for (const taskId of endedTaskIds) {
+              yield* endClaudeMonitorTasks((id) => id === taskId);
+              yield* Ref.update(toolUseIdsByTaskId, (current) => {
+                if (!current.has(taskId)) return current;
+                const updated = new Map(current);
+                updated.delete(taskId);
+                return updated;
+              });
+              const held = heldTurnNotificationsByNativeThread.get(input.nativeThreadId);
+              const releasedHeld = held?.tasks.delete(taskId) ?? false;
+              if (held !== undefined && held.tasks.size === 0) {
+                heldTurnNotificationsByNativeThread.delete(input.nativeThreadId);
+              }
+              const removed = yield* clearPendingBackgroundTask(input.nativeThreadId, taskId);
+              yield* clearTaskIdFromNativeThreadSet(
+                wakeEligibleBackgroundTasksByNativeThread,
+                input.nativeThreadId,
+                taskId,
+              );
+              if (removed || releasedHeld) {
+                rosterChanged = true;
+              }
+            }
           }
 
           if (!rosterChanged) {
@@ -14292,6 +14404,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 message.task_id,
               );
             }
+          }
+
+          if (claudeEndedTaskNotificationIdsFromUserMessage(message).length > 0) {
+            yield* applyBackgroundTaskRosterMessage({
+              nativeThreadId: liveQuery.nativeThreadId,
+              message,
+              activeContext: context,
+            });
           }
 
           const toolPresentations = claudeToolPresentationsFromAssistantMessage(message);

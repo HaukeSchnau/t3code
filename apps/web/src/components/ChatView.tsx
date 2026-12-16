@@ -935,7 +935,7 @@ export default function ChatView(props: ChatViewProps) {
     const draft = store.getComposerDraft(composerDraftTarget);
     return draft ? composerDraftHasUserContent({ ...draft, prompt: "" }) : false;
   });
-  // Attachments travel with a placed launch; context the message refers to keeps it here.
+  // Attachments and linked-machine references travel with a placed launch; host-local context keeps it here.
   const composerHasContext = useComposerDraftStore((store) => {
     const draft = store.getComposerDraft(composerDraftTarget);
     return draft
@@ -945,9 +945,23 @@ export default function ChatView(props: ChatViewProps) {
           images: [],
           files: [],
           persistedAttachments: [],
+          threadContexts: [],
+          environmentContexts: [],
         })
       : false;
   });
+  const composerReferencedEnvironmentsKey = useComposerDraftStore((store) => {
+    const draft = store.getComposerDraft(composerDraftTarget);
+    if (!draft) return "";
+    const ids = new Set<EnvironmentId>();
+    for (const entry of draft.threadContexts) ids.add(entry.environmentId);
+    for (const entry of draft.environmentContexts) ids.add(entry.environmentId);
+    return [...ids].sort().join("\0");
+  });
+  const composerReferencedEnvironments =
+    composerReferencedEnvironmentsKey === ""
+      ? []
+      : (composerReferencedEnvironmentsKey.split("\0") as EnvironmentId[]);
   const setComposerDraftPrompt = useComposerDraftStore((store) => store.setPrompt);
   const setDraftThreadContext = useComposerDraftStore((store) => store.setDraftThreadContext);
   const composerImagesRef = useRef<ComposerImageAttachment[]>([]);
@@ -1790,6 +1804,7 @@ export default function ChatView(props: ChatViewProps) {
           projectId: draftThread.projectId,
           // The provider the send will use, after falling back from an unavailable one.
           instanceId: activeProviderInstanceId,
+          referencedEnvironments: composerReferencedEnvironments,
         }
       : null,
   );
