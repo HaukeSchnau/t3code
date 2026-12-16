@@ -277,6 +277,7 @@ function findInvokeRecord(
     readonly launch: BatchLaunch;
     readonly siblings: ReadonlyArray<BatchLaunch & { readonly nativeTaskId: string }>;
   },
+  snapshot: boolean,
 ): InvokeRecord | undefined {
   const plannerIdxOf = (nativeTaskId: string) => {
     const stepId = /^(.+):(\d+)$/.exec(nativeTaskId);
@@ -317,8 +318,16 @@ function findInvokeRecord(
     totals !== undefined && key in totals ? Number(totals[key as keyof typeof totals] ?? 0) : 0;
   const sameText = (launch: BatchLaunch) =>
     launch.title === input.launch.title && launch.prompt === input.launch.prompt;
+  // A planner step appended after migration cannot claim an earlier invocation in the snapshot.
+  const last = snapshot ? database.prepare("SELECT max(idx) AS idx FROM steps").get() : undefined;
+  const siblings = last
+    ? input.siblings.filter((sibling) => {
+        const idx = plannerIdxOf(sibling.nativeTaskId);
+        return idx === undefined || idx <= Number(last.idx);
+      })
+    : input.siblings;
   if (
-    input.siblings.some(sameText) ||
+    siblings.some(sameText) ||
     total("rows") > MAX_INVOKE_ROWS ||
     total("bytes") > MAX_SCAN_BYTES ||
     total("largest") > MAX_STEP_BYTES ||
@@ -327,7 +336,7 @@ function findInvokeRecord(
     return undefined;
   }
   const claimed = new Set<string>();
-  for (const sibling of input.siblings) {
+  for (const sibling of siblings) {
     const idx = plannerIdxOf(sibling.nativeTaskId);
     // A sibling whose launch text is missing, or cut under the same roles, or whose planner step
     // is unreadable, cannot be ruled out.
@@ -1072,6 +1081,7 @@ async function resolveAntigravityInvokeRecord(
     readonly launch: BatchLaunch;
     readonly siblings: ReadonlyArray<BatchLaunch & { readonly nativeTaskId: string }>;
   },
+  snapshot = false,
 ): Promise<InvokeRecord | undefined> {
   const detached = await findDetachedInvokeRecord(
     profileRoot,
@@ -1096,7 +1106,7 @@ async function resolveAntigravityInvokeRecord(
   if (databasePath === undefined) return undefined;
   const database = new NodeSqlite.DatabaseSync(databasePath, { readOnly: true });
   try {
-    return findInvokeRecord(database, input);
+    return findInvokeRecord(database, input, snapshot);
   } finally {
     database.close();
   }
@@ -1114,10 +1124,14 @@ async function resolveChildWork(
   if (host !== profileRoot) {
     // A migrated parent's old children still live on the host. Require the original parent
     // record to prove the launch, never just a child id supplied by the new runtime.
-    const original = await resolveAntigravityInvokeRecord(host, {
-      ...input,
-      childSessionId: undefined,
-    });
+    const original = await resolveAntigravityInvokeRecord(
+      host,
+      {
+        ...input,
+        childSessionId: undefined,
+      },
+      true,
+    );
     if (original) return { profileRoot: host, record: original };
   }
   const record = await resolveAntigravityInvokeRecord(profileRoot, input);

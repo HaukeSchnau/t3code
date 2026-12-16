@@ -341,13 +341,39 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         yield* Effect.promise(() => recordAntigravityProject(profile, id, ROOT));
         expect((yield* read(profile, `${ROOT}:1`))[0]?.steps?.length).toBe(3);
 
-        const fresh = yield* fs.makeTempDirectoryScoped();
-        yield* makeProfile({
-          profile: antigravityProjectProfile(fresh, id),
-          steps: (uri) => autoApproved(uri.replace(`/antigravity-acp/projects/${id}`, "")),
+        // A permission-approved child predates migration. Only the project knows its newer sibling.
+        const oldLaunch = (logUri: string) =>
+          [
+            1,
+            127,
+            invokeStep({
+              callId: "old",
+              launches: [LAUNCH],
+              children: [{ id: "older", logUri }],
+            }),
+          ] as const;
+        const old = yield* makeProfile({
+          steps: (uri) => [oldLaunch(uri.replace(CHILD, "older"))],
         });
-        yield* Effect.promise(() => recordAntigravityProject(fresh, id, ROOT));
-        expect((yield* read(fresh, `${ROOT}:1`))[0]?.steps?.length).toBe(3);
+        const brain = path.join(old.profile, "antigravity-acp", "brain");
+        yield* fs.rename(path.join(brain, CHILD), path.join(brain, "older"));
+        const migrated = antigravityProjectProfile(old.profile, id);
+        yield* makeProfile({
+          profile: migrated,
+          steps: (uri) => [
+            oldLaunch(old.logUri.replace(CHILD, "older")),
+            ...autoApproved(uri.replace(`/antigravity-acp/projects/${id}`, "")).map(
+              ([idx, kind, payload]) => [idx + 1, kind, payload] as const,
+            ),
+          ],
+        });
+        yield* Effect.promise(() => recordAntigravityProject(old.profile, id, ROOT));
+        const launch = describeAntigravitySubagentLaunches([LAUNCH]);
+        const sibling = { nativeTaskId: `${ROOT}:2`, ...launch };
+        const [earlier] = yield* read(old.profile, "permission", launch, [sibling]);
+        expect(earlier?.conversationId).toBe("older");
+        expect(earlier?.steps?.at(-1)?.text).toBe("marker 4242 found");
+        expect((yield* read(old.profile, sibling.nativeTaskId))[0]?.steps?.length).toBe(3);
       }),
   );
 
