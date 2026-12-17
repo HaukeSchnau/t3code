@@ -86,17 +86,18 @@ describe("moveBlocker", () => {
     ).toBe("a workflow is running");
   });
 
-  it("holds both sides of an unfinished delegation", () => {
+  it("holds both sides of an unfinished delegation, but allows finished children co-moving with their parent", () => {
     expect(moveBlocker(records({ subagents: [{ origin: "app_owned", status: "running" }] }))).toBe(
       "a task it delegated is still running",
     );
-    expect(
-      moveBlocker(
-        records({
-          thread: { ...thread, lineage: { parentThreadId: "p", relationshipToParent: "subagent" } },
-        }),
-      ),
-    ).toMatch(/delegated task/);
+    const finishedChild = records({
+      thread: { ...thread, lineage: { parentThreadId: "p", relationshipToParent: "subagent" } },
+    });
+    expect(moveBlocker(finishedChild)).toMatch(/delegated task/);
+    expect(moveBlocker(finishedChild, undefined, new Set(["p", "c"]))).toBeUndefined();
+    expect(moveBlocker(finishedChild, undefined, new Set(["other", "c"]))).toMatch(
+      /delegated task/,
+    );
   });
 
   it("never moves a thread that is moving, moved or shelved", () => {
