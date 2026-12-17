@@ -38,10 +38,27 @@ execution backend.
 - Antigravity's profile holds its sessions, which T3 reads on the host, and the configuration
   agy runs on the host with. T3 launches agy with `--antigravity-profile`, which agent-exec accepts
   only for T3's profile layout. agent-exec mounts a tmpfs at the profile path for that launch: the
-  host's entries read-only, the sign-in copied in, and `conversations`, `brain`, `annotations` and
-  `log/t3` shared writable. In a thread environment only that launch gets agy's variables
+  host's entries read-only and the sign-in copied in. The writable `conversations`, `brain`,
+  `annotations` and `log/t3` belong to one registration under `antigravity-acp/projects/<id>`.
+  The server records each native session's project so transcript and outcome reads use the same
+  files after a restart. When a thread leaves its registered project, T3 hands the conversation
+  to a fresh session in the destination. The original native files stay with their owner.
+  If T3 cannot verify ownership during recovery, it keeps the existing session ID so a retry can resume
+  the same conversation after repair.
+  A pre-partition resume imports the session, detached children with a
+  matching parent record and a launch or later instruction, and transcripts for roster-only swarm
+  workers. Stop the original runtime before resuming. The launcher checks for changes during
+  staging and installation. Until T3 records ownership, a retry refreshes an outdated copy from
+  the original. If both copies changed, the launcher stops and preserves both for reconciliation.
+  Older releases cannot read later writes or new project sessions. Preserve both `projects/` and
+  `session-projects/` and return to a compatible release to resume current history. A capsule
+  cannot transfer that state, so a thread with an Antigravity session can shelve locally but
+  cannot move hosts until capsules carry its session. Switching providers keeps the old session
+  available for a switch back. In a thread environment only agy gets its variables
   (`GEMINI_*`, `AGY_*`, `SSH_CONNECTION`, `BROWSER`, `GOOGLE_API_KEY`). Text generation starts agy
   in the project's environment from a disposable folder in its /tmp (`projectScratchDirectory`).
+  The helper keeps that registration through launch. Its native files go away with its tmpfs.
+  T3 reaches the workspace's profile MCP listener through its assigned loopback address.
   The launcher copies only the active sign-in, using the same account selection as the usage probe.
   In a plain project only agy gets the selected executable from the user's home and the
   `~/.gemini` instructions, rules, skills and MCP configuration that T3 links into its profile.

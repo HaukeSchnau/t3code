@@ -24,6 +24,15 @@ export const WorldSettings = Schema.Struct({
   librarianUrl: Schema.optional(
     TrimmedNonEmptyString.check(Schema.isPattern(/^https?:\/\/[^/?#@\s]+(?:\/[^?#\s]*)?$/)),
   ),
+  /**
+   * Workspace runtime mode (Path C, fu-684d1cb6): `"legacy"` uses per-thread worldfs/agent-exec;
+   * `"task"` creates collaborative host directories (`~/worlds/<slug>`) via the `world` CLI.
+   */
+  mode: Schema.optional(Schema.Literals(["legacy", "task"])),
+  /** Read-only catalog mount path for task worlds (defaults to `/catalog` on Linux, `~/catalog` on macOS). */
+  catalogPath: Schema.optional(TrimmedNonEmptyString.check(Schema.isPattern(/^\//))),
+  /** Host directory holding Task Worlds (defaults to `~/worlds`). */
+  worldsDir: Schema.optional(TrimmedNonEmptyString.check(Schema.isPattern(/^\//))),
 });
 export type WorldSettings = typeof WorldSettings.Type;
 
@@ -54,6 +63,8 @@ export const WorldThreadRepo = Schema.Struct({
   commits: NonNegativeInt,
   /** Local branches in the shared mirror with commits no remote has; they survive teardown. */
   branches: Schema.Array(WorldRepoBranch),
+  /** Active worker jj worktree names inside this Task World (`.worktrees/<worker>/<dir>`). */
+  worktrees: Schema.optional(Schema.Array(Schema.String)),
   /** Removing the thread world now would lose work. */
   lostOnTeardown: Schema.Boolean,
   error: Schema.optional(Schema.String),
@@ -100,10 +111,25 @@ export const WorldThreadUsage = Schema.Struct({
 });
 export type WorldThreadUsage = typeof WorldThreadUsage.Type;
 
+/** One thread currently attached to a Collaborative Task World. */
+export const WorldThreadMember = Schema.Struct({
+  threadId: ThreadId,
+  title: Schema.String,
+  /** Worker worktree name when this thread runs in `.worktrees/<worker>`. */
+  worker: Schema.optional(Schema.String),
+});
+export type WorldThreadMember = typeof WorldThreadMember.Type;
+
 export const WorldThreadStatus = Schema.Struct({
   world: Schema.String,
   /** The world's path inside the thread. */
   path: Schema.String,
+  /** Task World slug (e.g. `billing-v2`); present for Path C Task Worlds, absent for legacy worlds. */
+  slug: Schema.optional(Schema.String),
+  /** Active worker jj worktree name if this thread runs in `.worktrees/<worker>`. */
+  worker: Schema.optional(Schema.String),
+  /** Collaborating threads currently attached to this Task World. */
+  threads: Schema.optional(Schema.Array(WorldThreadMember)),
   repos: Schema.Array(WorldThreadRepo),
   refusals: Schema.Array(WorldRefusal),
   /** False when the daemon could not be asked; `message` then says why. */
@@ -119,6 +145,25 @@ export const WorldThreadStatus = Schema.Struct({
   address: Schema.optional(Schema.String),
 });
 export type WorldThreadStatus = typeof WorldThreadStatus.Type;
+
+export const WorldListInput = Schema.Struct({
+  area: WorldId,
+});
+export type WorldListInput = typeof WorldListInput.Type;
+
+export const WorldListItem = Schema.Struct({
+  slug: Schema.String,
+  area: WorldId,
+  path: Schema.String,
+  repos: Schema.Array(Schema.Struct({ name: Schema.String, dir: Schema.String })),
+  threadCount: NonNegativeInt,
+});
+export type WorldListItem = typeof WorldListItem.Type;
+
+export const WorldListResult = Schema.Struct({
+  worlds: Schema.Array(WorldListItem),
+});
+export type WorldListResult = typeof WorldListResult.Type;
 
 export const WorldKeepHomeFileInput = Schema.Struct({
   threadId: ThreadId,

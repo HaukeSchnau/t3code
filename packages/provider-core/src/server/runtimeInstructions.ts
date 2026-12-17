@@ -24,8 +24,10 @@ export function buildRuntimeInstructions(runtime: {
   readonly reasoningEffort?: string | undefined;
   /** False when the session's system prompt already carries the linking instructions. */
   readonly pullRequestLinking?: boolean;
-  /** Adds the folder list of a multi-folder thread. */
-  readonly runtimePolicy?: Pick<ProviderAdapterRuntimePolicy, "cwd" | "workspace"> | undefined;
+  /** Adds the folder list of a multi-folder thread and any Task World instructions. */
+  readonly runtimePolicy?:
+    | Pick<ProviderAdapterRuntimePolicy, "cwd" | "workspace" | "worldInstructions">
+    | undefined;
 }): string {
   const harness = toSingleLine(runtime.harness);
   const model = toSingleLine(runtime.model ?? "");
@@ -74,34 +76,43 @@ function folderLabel(name: string): string {
 const folderPath = (value: string) =>
   value.replaceAll(LINE_BREAKING, "?").replaceAll("<", "‹").replaceAll(">", "›");
 
-/** Lists a multi-folder thread's folders. Empty for single-folder threads, so their text is unchanged. */
+/** Lists a multi-folder thread's folders and any Task World guidance. Empty otherwise. */
 export function buildWorkspaceInstructions(
-  runtimePolicy: Pick<ProviderAdapterRuntimePolicy, "cwd" | "workspace">,
+  runtimePolicy: Pick<ProviderAdapterRuntimePolicy, "cwd" | "workspace" | "worldInstructions">,
 ): string {
+  const sections: Array<string> = [];
   const workspace = runtimePolicy.workspace;
-  if (workspace === undefined || workspace.folders.length === 0) return "";
-  const head = [
-    "<workspace_folders>",
-    "This project spans several folders. Each Git repository has its own history and branches: run Git commands inside the repository you change, and commit each one separately.",
-    ...(runtimePolicy.cwd === null
-      ? []
-      : [`- Your working directory: ${folderPath(runtimePolicy.cwd)}`]),
-  ];
-  const tail = ["</workspace_folders>"];
-  const entries = workspace.folders.map(
-    (folder) =>
-      `- ${folderLabel(folder.name)} (${folder.isGitRepository ? "Git repository" : "folder"}): ${folderPath(folder.path)}`,
-  );
-  // Reserve room for the line that counts folders left out.
-  let budget = WORKSPACE_INSTRUCTIONS_MAX_BYTES - byteLength([...head, ...tail].join("\n")) - 32;
-  const shown: Array<string> = [];
-  for (const entry of entries) {
-    budget -= byteLength(entry) + 1;
-    if (budget < 0) break;
-    shown.push(entry);
+  if (workspace !== undefined && workspace.folders.length > 0) {
+    const head = [
+      "<workspace_folders>",
+      "This project spans several folders. Each Git repository has its own history and branches: run Git commands inside the repository you change, and commit each one separately.",
+      ...(runtimePolicy.cwd === null
+        ? []
+        : [`- Your working directory: ${folderPath(runtimePolicy.cwd)}`]),
+    ];
+    const tail = ["</workspace_folders>"];
+    const entries = workspace.folders.map(
+      (folder) =>
+        `- ${folderLabel(folder.name)} (${folder.isGitRepository ? "Git repository" : "folder"}): ${folderPath(folder.path)}`,
+    );
+    // Reserve room for the line that counts folders left out.
+    let budget = WORKSPACE_INSTRUCTIONS_MAX_BYTES - byteLength([...head, ...tail].join("\n")) - 32;
+    const shown: Array<string> = [];
+    for (const entry of entries) {
+      budget -= byteLength(entry) + 1;
+      if (budget < 0) break;
+      shown.push(entry);
+    }
+    const hidden = entries.length - shown.length;
+    sections.push(
+      [...head, ...shown, ...(hidden > 0 ? [`- Not listed: ${hidden} more`] : []), ...tail].join(
+        "\n",
+      ),
+    );
   }
-  const hidden = entries.length - shown.length;
-  return [...head, ...shown, ...(hidden > 0 ? [`- Not listed: ${hidden} more`] : []), ...tail].join(
-    "\n",
-  );
+  const worldInstructions = runtimePolicy.worldInstructions?.trim();
+  if (worldInstructions) {
+    sections.push(`<task_world>\n${worldInstructions}\n</task_world>`);
+  }
+  return sections.join("\n\n");
 }

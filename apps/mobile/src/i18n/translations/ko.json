@@ -12093,6 +12093,7 @@
     }
   ],
   "bfa67bf6b0dd1bdf": "브랜치 전환 중...",
+  "10c35497bfdac30d": "New Task World",
   "2bc2042ad0d9099f": "첨부된 스레드를 사용할 수 없음",
   "e0739762afd0b0ff": [
     "\"",
@@ -12112,6 +12113,8 @@
   "b36dbdd5a03a16ad": "공유된 콘텐츠 가져오기가 끝날 때까지 기다리세요.",
   "e6c73e602ae27cbf": "프로젝트 선택기를 엽니다",
   "55c1f1fbda09abfe": ["프로젝트: ", ["project"]],
+  "ef5d6061f5e184f6": "Opens the Task World picker",
+  "d7e975c2d26cde1c": ["Task World: ", ["label"]],
   "38b8880647a409b9": "새 워크트리로 전환합니다",
   "7c5f3c52380bc996": "현재 체크아웃으로 전환합니다",
   "53d01f19a9e8e793": "새 워크트리에 포함할 저장소를 선택합니다",
@@ -12161,6 +12164,33 @@
   "f2114d3e53c54952": "프로젝트 없이 작업 시작",
   "7299e21472c048ce": "일치하는 프로젝트 없음",
   "d99c1065f27bc4be": "다른 프로젝트 이름이나 작업 영역 경로를 사용해 보세요.",
+  "3d09cc859fe172e3": "Task World",
+  "4dc128375309590b": "Fresh directory for this thread",
+  "11c8b670cb49ad9a": "Find task world",
+  "cc60ecd3ceab52fd": "Find task world…",
+  "b1152e77e67cb38d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " repo"],
+        "other": [["count"], " repos"]
+      }
+    ]
+  ],
+  "414e3f6e0e5b0df9": "Empty",
+  "d95855c349d15cb6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread"],
+        "other": [["count"], " threads"]
+      }
+    ]
+  ],
+  "38fde500601ce03c": "Loading task worlds…",
+  "ff2d4a9627a0133f": "No existing task worlds.",
   "3554fbab5a8480ce": "승인 필요",
   "a5060e6a344b5097": "이 요청의 제공자 프로세스를 더 이상 사용할 수 없습니다. 계속하려면 실행을 중단하거나 다시 시작하세요.",
   "72eea7fa7943b0d7": "이 연결로는 승인에 응답할 수 없습니다.",
@@ -13922,6 +13952,17 @@
   ],
   "96f721ff12f697e9": ["unreadable: ", ["error"]],
   "82e385cab2e3c4bb": [["tool"], " in ", ["repo"], ": ", ["reason"]],
+  "4a97be57b2f15e38": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " worktree"],
+        "other": [["count"], " worktrees"]
+      }
+    ]
+  ],
+  "e78cb1b442873266": "Task World status is unavailable",
   "fdecdb61e00993c0": "The worldfs daemon is not answering",
   "a9b930c1eccb91e0": "Nothing checked out",
   "6fa7a5f3a014c86f": [
@@ -13934,6 +13975,7 @@
       }
     ]
   ],
+  "b1fbd3b63e44a0b0": [["count"], " threads"],
   "5c46721d7fcf669b": [["count"], " with unpushed work"],
   "b8045540e512f73a": ["peak ", ["memory"]],
   "514a6246460a0774": [["duration"], " CPU time"],
@@ -14390,9 +14432,14 @@
   "bb0170fb76d94d1a": "Keep on host",
   "a2483d0e976c9588": [["kind"], ". Copy this thread's version into the host's home"],
   "9bfb06fb47f757bb": ["and ", ["count"], " more"],
+  "731f00f82ca14202": "Task World",
   "f23b280dea4f4130": "World",
+  "182b92478c6e0819": "Copy shell command",
   "03f87597b7c94633": "옮기기…",
   "4d34f483f0ff8309": "Checked out, every remote has it",
+  "e151b6d2886c9575": "Collaborating threads",
+  "120eb06b162f0b8e": "This thread",
+  "eef559e1fd1b2b7a": "Lead",
   "adc4d1864766abf7": "Checkout refused",
   "b1109deb067f8afe": "Commit, push, pull request",
   "934244daef3085bf": "다른 호스트로 옮기기",

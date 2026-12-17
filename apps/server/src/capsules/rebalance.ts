@@ -85,3 +85,41 @@ type WorldShell = Pick<RebalanceShell, "id" | "worktreePath">;
  */
 export const sharesWorld = (shell: WorldShell, sharing: ReadonlyArray<WorldShell>) =>
   sharing.some((other) => other.id !== shell.id && other.worktreePath === shell.worktreePath);
+
+/**
+ * Whether every thread attached to a multi-thread Task World is quiet and eligible so the entire
+ * Task World and all of its threads can move atomically in one flip.
+ */
+export function isTaskWorldGroupIdle(group: ReadonlyArray<RebalanceShell>, nowMs: number): boolean {
+  if (group.length === 0) return false;
+  const ids = new Set(group.map((shell) => shell.id));
+  let latestCompleted: number | undefined;
+  let hasUnsettled = false;
+  for (const shell of group) {
+    if (shell.activeRunId !== null || shell.workflowRun !== undefined) return false;
+    if (shell.archivedAt === null && shell.settledAt === null) hasUnsettled = true;
+    const delegatedParent = shell.delegatedFrom?.threadId;
+    if (delegatedParent !== undefined && !ids.has(delegatedParent)) return false;
+    if (
+      shell.lineage.relationshipToParent === "subagent" &&
+      (shell.lineage.parentThreadId == null || !ids.has(shell.lineage.parentThreadId))
+    ) {
+      return false;
+    }
+    const move = shell.move;
+    if (move !== undefined) {
+      if (move.state !== "arrived" && move.state !== "failed") return false;
+      if (nowMs - Date.parse(move.at) < AFTER_MOVE_MS) return false;
+    }
+    const completed = completedMs(shell);
+    // Every member must have completed a run so dispatch can hold incoming messages behind it.
+    if (completed === undefined) return false;
+    if (nowMs - completed < QUIET_MS) return false;
+    if (latestCompleted === undefined || completed > latestCompleted) {
+      latestCompleted = completed;
+    }
+  }
+  if (!hasUnsettled || latestCompleted === undefined) return false;
+  const quiet = nowMs - latestCompleted;
+  return quiet >= QUIET_MS && quiet <= RECENT_MS;
+}

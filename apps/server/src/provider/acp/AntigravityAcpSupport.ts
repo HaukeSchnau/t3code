@@ -768,22 +768,36 @@ const terminalProfileMcpStatuses = new Set([
 // agy registers profile MCP tools asynchronously. The language server in this process knows
 // which servers have settled; the shared schema cache belongs to the whole profile.
 export const waitForAntigravityProfileMcpServers = Effect.fn("waitForAntigravityProfileMcpServers")(
-  function* (profileDirectory: string, logFile: string) {
+  function* (
+    profileDirectory: string,
+    logFile: string,
+    listenerAddress?: () => Promise<string | undefined>,
+  ) {
     const fs = yield* FileSystem.FileSystem;
     const names = yield* readAntigravityProfileMcpNames(profileDirectory);
     if (names.length === 0) return;
 
+    const address =
+      listenerAddress === undefined
+        ? "127.0.0.1"
+        : yield* Effect.promise(() => listenerAddress().catch(() => undefined));
+    if (!address)
+      return yield* Effect.logWarning(
+        "Antigravity MCP readiness could not resolve the project listener.",
+      );
     const log = yield* fs.readFileString(logFile).pipe(Effect.option);
-    if (Option.isNone(log)) return;
+    if (Option.isNone(log))
+      return yield* Effect.logWarning("Antigravity MCP readiness log is unavailable.");
     const port = Number(
       /^I.* server\.go:\d+\] Language server listening on random port at (\d+) for HTTP\r?$/m.exec(
         log.value,
       )?.[1],
     );
-    if (!Number.isInteger(port) || port < 1 || port > 65_535) return;
+    if (!Number.isInteger(port) || port < 1 || port > 65_535)
+      return yield* Effect.logWarning("Antigravity MCP readiness listener is unavailable.");
 
     const settled = HttpClient.post(
-      `http://127.0.0.1:${port}/exa.language_server_pb.LanguageServerService/GetMcpServerStates`,
+      `http://${address}:${port}/exa.language_server_pb.LanguageServerService/GetMcpServerStates`,
       {
         headers: { "Connect-Protocol-Version": "1" },
         body: HttpBody.text("{}", "application/json"),
@@ -799,14 +813,18 @@ export const waitForAntigravityProfileMcpServers = Effect.fn("waitForAntigravity
         );
         return names.every((name) => complete.has(name));
       }),
-      Effect.orElseSucceed(() => true),
+      Effect.orElseSucceed(() => false),
     );
-    yield* settled.pipe(
+    const result = yield* settled.pipe(
       Effect.repeat({ schedule: Schedule.spaced("250 millis"), while: (ready) => !ready }),
       Effect.timeoutOption("10 seconds"),
       Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
       Effect.provideService(HttpClient.TracerPropagationEnabled, false),
       Effect.provide(FetchHttpClient.layer),
     );
+    if (Option.isNone(result))
+      yield* Effect.logWarning(
+        "Antigravity MCP servers did not confirm readiness before the first prompt.",
+      );
   },
 );

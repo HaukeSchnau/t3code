@@ -160,8 +160,12 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
   const requestLog = path.join(root, "requests.jsonl");
   const directories = yield* resolveAntigravityInstanceDirectories(config.stateDir, instanceId);
   const profileDirectory = directories.profile;
+  const instanceHome =
+    options.environment?.findLast(({ name }) => name === "HOME")?.value ??
+    baseEnv.HOME?.trim() ??
+    (yield* HostProcess.HomeDirectory);
   // Ends with the vendor CLI folder, so the driver appends nothing whatever the host PATH holds.
-  const instancePath = `${path.join(root, "instance-bin")}:${baseEnv.PATH ?? ""}:${baseEnv.HOME?.trim() || (yield* HostProcess.HomeDirectory)}/.local/bin`;
+  const instancePath = `${path.join(root, "instance-bin")}:${baseEnv.PATH ?? ""}:${instanceHome}/.local/bin`;
 
   const agentExecutables = new Set<string>();
   const makeExecutable = Effect.fn("AntigravityDriverTest.makeExecutable")(function* (
@@ -426,10 +430,64 @@ const layerTest = ProviderHostLive.layer.pipe(
 
 it.layer(layerTest)("AntigravityDriver", (it) => {
   it.effect.skipIf(windowsHost)(
+    "opens a fresh session for handoff when a project session moves to the host",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness({
+          environment: [{ name: "T3_ACP_SESSION_LIFECYCLE", value: "1" }],
+        });
+        const owner = h.path.join(h.profileDirectory, "antigravity-acp", "session-projects", "old");
+        yield* h.fs.makeDirectory(h.path.dirname(owner), { recursive: true });
+        yield* h.fs.writeFileString(owner, "0123456789abcdef0123");
+        const threadId = ThreadId.make("moved-thread");
+        const modelSelection = { instanceId: h.instance.instanceId, model: "gemini-test-low" };
+        const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          cwd: yield* h.fs.makeTempDirectoryScoped(),
+        });
+        const session = yield* h.instance.orchestrationAdapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("moved-session"),
+          initialNativeThreadId: "old",
+          modelSelection,
+          runtimePolicy,
+        });
+        const fresh = yield* session.ensureThread({ threadId, modelSelection, runtimePolicy });
+        if (!fresh.nativeThreadRef) return yield* Effect.die("Missing fresh session");
+        const old = {
+          ...fresh,
+          nativeThreadRef: { ...fresh.nativeThreadRef, nativeId: "old" },
+        };
+        const resumeOld = session.resumeThread({ threadId, providerThread: old });
+        for (const attempt of ["initial resume", "live retry"]) {
+          expect((yield* Effect.flip(resumeOld))._tag, attempt).toBe(
+            "ProviderAdapterResumeThreadError",
+          );
+        }
+        const readOld = session.readThreadSnapshot({ providerThread: old });
+        expect((yield* Effect.flip(readOld))._tag).toBe("ProviderAdapterReadThreadSnapshotError");
+        const forkOld = session.forkThread({
+          sourceProviderThread: old,
+          targetThreadId: ThreadId.make("fork"),
+        });
+        expect((yield* Effect.flip(forkOld))._tag).toBe("ProviderAdapterForkThreadError");
+        const methods = (yield* h.readRequests).map((request) => request.method);
+        expect(methods).toContain("session/new");
+        expect(methods).not.toContain("session/load");
+        expect(methods).not.toContain("session/resume");
+        expect(methods).not.toContain("session/fork");
+        expect(yield* h.fs.readFileString(owner)).toBe("0123456789abcdef0123");
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
     "refreshes the selected executable and limits form capabilities to chat",
     () =>
       Effect.gen(function* () {
-        const h = yield* makeHarness();
+        // User MCP settings would disable text generation for this fixture.
+        const home = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+        const h = yield* makeHarness({ environment: [{ name: "HOME", value: home }] });
         yield* h.refresh();
         const snapshot = yield* h.instance.snapshot.getSnapshot;
         expect(snapshot.status).toBe("ready");

@@ -177,6 +177,8 @@ type NewTaskFlowContextValue = {
   readonly worktreeRepositorySelection: WorktreeRepositorySelection;
   readonly setWorktreeRepositories: (repositoryPaths: ReadonlyArray<string>) => void;
   readonly canChooseWorkspace: boolean;
+  /** True when the selected project is an Area configured in Task World mode (`mode === "task"`). */
+  readonly isTaskWorldProject: boolean;
   readonly selectedBranchName: string | null;
   readonly selectedWorktreePath: string | null;
   /** Where the draft's agent will run: the selected worktree, else the project root. */
@@ -439,8 +441,12 @@ export function NewTaskFlowProvider(
         world: selectedProject?.world,
       });
   const projectSettings = projectDefaults.projectSettings;
-  // Every thread in a world gets its own thread world (patches/worlds.md).
-  const canChooseWorkspace = !isScratchDraft && selectedProject?.world == null;
+  const isTaskWorldProject =
+    selectedProject?.world != null &&
+    projectDefaults.serverConfig?.settings.worlds[selectedProject.world]?.mode === "task";
+  // Legacy worldfs worlds give every thread its own thread world; Task Worlds allow joining an existing one.
+  const canChooseWorkspace =
+    !isScratchDraft && (selectedProject?.world == null || isTaskWorldProject);
   const defaultWorkspaceMode: WorkspaceMode = projectDefaults.defaultWorkspaceMode;
   const branchState = usePaginatedBranches({
     environmentId: selectedProject?.environmentId ?? null,
@@ -461,6 +467,9 @@ export function NewTaskFlowProvider(
       defaultModeSettled: projectDefaults.defaultWorkspaceModeSettled,
       isGitRepo,
       tracksGitRepositories,
+      isWorld:
+        selectedProject?.world != null &&
+        (projectDefaults.serverConfig === undefined || isTaskWorldProject),
       branches: allBranchRefs,
       projectCwd: selectedProject?.workspaceRoot ?? null,
     });
@@ -1108,6 +1117,7 @@ export function NewTaskFlowProvider(
     worktreeRepositorySelection,
     setWorktreeRepositories,
     canChooseWorkspace,
+    isTaskWorldProject,
     selectedBranchName,
     selectedWorktreePath,
     workspaceCwd,

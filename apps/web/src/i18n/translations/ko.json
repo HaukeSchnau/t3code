@@ -10471,6 +10471,20 @@
   "bfec903268f98568": "실패",
   "f89100d54ae622a7": "취소됨",
   "80c1884a08d542b2": "중단됨",
+  "c42798d5abe9b5ac": "Task World",
+  "10c35497bfdac30d": "New Task World",
+  "4dc128375309590b": "Fresh directory for this thread",
+  "68caf3ac51881d9a": "Use",
+  "b1152e77e67cb38d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " repo"],
+        "other": [["count"], " repos"]
+      }
+    ]
+  ],
   "a004925201ea5f96": ["터미널 발췌, ", ["label"]],
   "f983c86e40757526": [["lineStart"], "행"],
   "5ab46cb99970414f": "캡처한 터미널 출력",
@@ -19761,6 +19775,7 @@
     ]
   ],
   "414e3f6e0e5b0df9": "비어 있음",
+  "7ed257a17b4f0f13": "Join",
   "de3f2fa2c1500ee8": [
     [
       "count",
@@ -24107,6 +24122,17 @@
   ],
   "96f721ff12f697e9": ["unreadable: ", ["error"]],
   "82e385cab2e3c4bb": [["tool"], " in ", ["repo"], ": ", ["reason"]],
+  "4a97be57b2f15e38": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " worktree"],
+        "other": [["count"], " worktrees"]
+      }
+    ]
+  ],
+  "e78cb1b442873266": "Task World status is unavailable",
   "fdecdb61e00993c0": "The worldfs daemon is not answering",
   "a9b930c1eccb91e0": "Nothing checked out",
   "6fa7a5f3a014c86f": [
@@ -24119,6 +24145,7 @@
       }
     ]
   ],
+  "b1fbd3b63e44a0b0": [["count"], " threads"],
   "5c46721d7fcf669b": [["count"], " with unpushed work"],
   "b8045540e512f73a": ["peak ", ["memory"]],
   "514a6246460a0774": [["duration"], " CPU time"],
@@ -24463,8 +24490,17 @@
   "4603ab1e2312e00c": [["count"], " free"],
   "43534fa5ba28bfc4": "no room",
   "681d7a1da1f4c918": ["Could not keep ", ["path"], " on the host"],
+  "94c88a18786b6a00": "Could not copy command",
+  "731f00f82ca14202": "Task World",
   "4e61c277bd1d0b41": "World",
+  "3e4009e52983e6cb": ["Copy ", ["command"]],
+  "182b92478c6e0819": "Copy shell command",
   "4d34f483f0ff8309": "Checked out, every remote has it",
+  "e151b6d2886c9575": "Collaborating threads",
+  "5dcd4baa56cfb640": [["count"], " threads share this Task World"],
+  "eef559e1fd1b2b7a": "Lead",
+  "120eb06b162f0b8e": "This thread",
+  "7b0aa21dde485b57": "Open",
   "adc4d1864766abf7": "Checkout refused",
   "aecb1f68a9d538c3": "Home changes",
   "a20e42e7ad6db87b": "Only this thread sees them until you keep them on the host",

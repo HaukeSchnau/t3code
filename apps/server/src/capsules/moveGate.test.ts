@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 
-import { moveBlocker, threadRunsWork } from "./moveGate.ts";
+import { moveBlocker, threadRunsWork, transferBlocker } from "./moveGate.ts";
 
 type Records = Parameters<typeof moveBlocker>[0];
 
@@ -20,6 +20,17 @@ const records = (overrides: Record<string, unknown> = {}) =>
   }) as unknown as Records;
 
 describe("moveBlocker", () => {
+  it("keeps a native Antigravity session on its host without blocking a local shelf", () => {
+    const current = records({
+      providerThreads: [{ driver: "antigravity", nativeThreadRef: { nativeId: "s" } }],
+    });
+    expect(transferBlocker(current)).toMatch(/Antigravity/);
+    expect(moveBlocker(current)).toBeUndefined();
+    expect(
+      transferBlocker(records({ providerThreads: [{ driver: "antigravity" }] })),
+    ).toBeUndefined();
+  });
+
   it("lets a thread between turns move", () => {
     expect(moveBlocker(records())).toBeUndefined();
   });
@@ -75,17 +86,18 @@ describe("moveBlocker", () => {
     ).toBe("a workflow is running");
   });
 
-  it("holds both sides of an unfinished delegation", () => {
+  it("holds both sides of an unfinished delegation, but allows finished children co-moving with their parent", () => {
     expect(moveBlocker(records({ subagents: [{ origin: "app_owned", status: "running" }] }))).toBe(
       "a task it delegated is still running",
     );
-    expect(
-      moveBlocker(
-        records({
-          thread: { ...thread, lineage: { parentThreadId: "p", relationshipToParent: "subagent" } },
-        }),
-      ),
-    ).toMatch(/delegated task/);
+    const finishedChild = records({
+      thread: { ...thread, lineage: { parentThreadId: "p", relationshipToParent: "subagent" } },
+    });
+    expect(moveBlocker(finishedChild)).toMatch(/delegated task/);
+    expect(moveBlocker(finishedChild, undefined, new Set(["p", "c"]))).toBeUndefined();
+    expect(moveBlocker(finishedChild, undefined, new Set(["other", "c"]))).toMatch(
+      /delegated task/,
+    );
   });
 
   it("never moves a thread that is moving, moved or shelved", () => {

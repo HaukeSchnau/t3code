@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -467,5 +468,59 @@ func TestResetAwayCommitInJJCheckoutIsWork(t *testing.T) {
 	wk, err := inspectCheckout(dir)
 	if err != nil || wk.Commits != 1 {
 		t.Fatalf("work %+v, %v", wk, err)
+	}
+}
+
+func TestUnpushedBranchesBatched(t *testing.T) {
+	w := newTestWorld(t, "example.com/x/a")
+	mirror := w.mirror("example.com/x/a")
+
+	if bw, err := unpushedBranches(mirror); err != nil || len(bw) != 0 {
+		t.Fatalf("no branches: %+v, %v", bw, err)
+	}
+
+	remoteTip := run(t, mirror, "git", "rev-parse", "refs/remotes/origin/main")
+	tree := run(t, mirror, "git", "rev-parse", remoteTip+"^{tree}")
+	commit := func(msg string, parents ...string) string {
+		args := []string{"commit-tree", tree, "-m", msg}
+		for _, p := range parents {
+			args = append(args, "-p", p)
+		}
+		return run(t, mirror, "git", args...)
+	}
+
+	run(t, mirror, "git", "update-ref", "refs/heads/pushed", remoteTip)
+	if bw, err := unpushedBranches(mirror); err != nil || len(bw) != 0 {
+		t.Fatalf("all pushed: %+v, %v", bw, err)
+	}
+
+	baseTip := commit("b1", remoteTip)
+	sideTip := commit("s2", commit("s1", baseTip))
+	mergedTip := commit("merge side", commit("m1", baseTip), sideTip)
+	orphanTip := commit("o2", commit("o1"))
+
+	for ref, tip := range map[string]string{
+		"refs/heads/base":       baseTip,
+		"refs/heads/base-alias": baseTip,
+		"refs/heads/side":       sideTip,
+		"refs/heads/merged":     mergedTip,
+		"refs/heads/orphan":     orphanTip,
+	} {
+		run(t, mirror, "git", "update-ref", ref, tip)
+	}
+
+	got, err := unpushedBranches(mirror)
+	if err != nil {
+		t.Fatalf("unpushedBranches: %v", err)
+	}
+	want := []branchWork{
+		{Name: "base", Commits: 1},
+		{Name: "base-alias", Commits: 1},
+		{Name: "merged", Commits: 5},
+		{Name: "orphan", Commits: 2},
+		{Name: "side", Commits: 3},
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("got %+v, want %+v", got, want)
 	}
 }

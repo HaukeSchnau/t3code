@@ -16,7 +16,9 @@ import {
   ProjectId,
   type ThreadId,
   type WorldId,
+  type WorldListItem,
   type WorldSettings,
+  type WorldThreadMember,
   type WorldThreadStatus,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -33,7 +35,11 @@ import * as Schedule from "effect/Schedule";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
-import { shelvedDirFor } from "../capsules/shelvedDir.ts";
+import {
+  readShelvedTaskWorldSourceDir,
+  shelvedDirFor,
+  taskWorldShelfDirFor,
+} from "../capsules/shelvedDir.ts";
 import type * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -52,10 +58,36 @@ import {
   runWorkspaceCommand,
   runWorkspaceCommandOrFail,
 } from "../workspace/WorkspaceCommand.ts";
+import { removeWorkspaceDirectory } from "../workspace/WorkspaceCommand.ts";
 import {
   withWorkspaceLease,
   withWorkspaceRemovalReservation,
 } from "../workspace/workspaceLease.ts";
+import {
+  canonicalTaskWorldPath,
+  configuredCatalogPath,
+  configuredWorldsDir,
+  ensureTaskWorldEnvDirs,
+  findTaskWorld,
+  hasTaskModeWorld,
+  isConfinedTaskWorldRoot,
+  isT3ManagedTaskWorld,
+  isTaskWorld,
+  listTaskWorlds as listTaskWorldsCli,
+  prepareTaskWorldWorker,
+  pushTaskWorldNotes,
+  readTaskWorldStatus,
+  removeTaskWorld,
+  removeTaskWorldWorker,
+  shelvedTaskWorldMatch,
+  taskWorldCheckouts,
+  taskWorldEnv,
+  taskWorldInstructions,
+  taskWorldLooseFiles,
+  taskWorldWorkerAt,
+  taskWorldWorkerAtCanonical,
+  unpackTaskWorld,
+} from "./TaskWorlds.ts";
 import { looseFiles, removeEmptyTree } from "./looseFiles.ts";
 import {
   type CapsuleResidue,
@@ -111,7 +143,8 @@ const make = Effect.gen(function* () {
   const settingsService = yield* ServerSettings.ServerSettingsService;
   const threads = yield* ProjectionStore.ProjectionStoreV2;
   const environment = yield* HostProcess.Environment;
-  const available = isolatedWorkspacesAvailable(yield* HostProcess.Platform, environment);
+  const platform = yield* HostProcess.Platform;
+  const available = isolatedWorkspacesAvailable(platform, environment);
   const context = yield* Effect.context<
     | ProcessRunner.ProcessRunner
     | CheckpointStore.CheckpointStore
@@ -140,6 +173,8 @@ const make = Effect.gen(function* () {
   // The last failed notes push per thread world, shown on its notes until a push succeeds.
   const notesErrors = new Map<string, string>();
   const notesLocks = new Map<string, Semaphore.Semaphore>();
+  // Serializes concurrent lead + worker unshelve calls per canonical Task World root.
+  const unshelveLocks = new Map<string, Semaphore.Semaphore>();
 
   /** The world repo at the thread world's root, as one more repo with work no remote has. */
   const notesRepo = Effect.fn("ThreadWorlds.notesRepo")(function* (
@@ -254,13 +289,139 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const status = (cwd: string) =>
-    threadWorld(cwd).pipe(
+  const taskWorldAt = (cwd: string | null | undefined) =>
+    cwd == null || isInWorlds(config.baseDir, cwd) ? undefined : findTaskWorld(cwd);
+
+  const readTaskStatus = Effect.fn("ThreadWorlds.readTaskStatus")(function* (
+    taskWorld: NonNullable<ReturnType<typeof findTaskWorld>>,
+    cwd: string,
+  ): Effect.fn.Return<WorldThreadStatus> {
+    const root = taskWorld.root;
+    const area = taskWorld.manifest.area;
+    const slug = taskWorld.manifest.slug;
+    const canonicalRoot = canonicalTaskWorldPath(root);
+    const worker = taskWorldWorkerAtCanonical(
+      canonicalRoot,
+      canonicalTaskWorldPath(cwd),
+      root,
+    )?.worker;
+    const statusResult = yield* readTaskWorldStatus(root).pipe(
+      Effect.provide(context),
+      Effect.catch((error) =>
+        Effect.succeed<WorldThreadStatus>({
+          world: area,
+          path: root,
+          slug,
+          available: false,
+          message: error.message,
+          repos: [],
+          refusals: [],
+        }),
+      ),
+    );
+    const attachedThreads = yield* threads.getShellSnapshot().pipe(
+      Effect.map((snapshot): ReadonlyArray<WorldThreadMember> => {
+        const members: Array<WorldThreadMember> = [];
+        for (const shell of [...snapshot.threads, ...snapshot.archivedThreads]) {
+          if (shell.move?.state === "moved" || shell.worktreePath === null) continue;
+          const canonicalCwd = canonicalTaskWorldPath(shell.worktreePath);
+          if (
+            canonicalCwd !== canonicalRoot &&
+            !canonicalCwd.startsWith(`${canonicalRoot}${NodePath.sep}`)
+          ) {
+            continue;
+          }
+          const memberWorker = taskWorldWorkerAtCanonical(
+            canonicalRoot,
+            canonicalCwd,
+            root,
+          )?.worker;
+          members.push({
+            threadId: shell.id,
+            title: shell.title,
+            ...(memberWorker === undefined ? {} : { worker: memberWorker }),
+          });
+        }
+        return members.toSorted((left, right) => {
+          const leftLead = left.worker === undefined ? 0 : 1;
+          const rightLead = right.worker === undefined ? 0 : 1;
+          if (leftLead !== rightLead) return leftLead - rightLead;
+          return left.title.localeCompare(right.title);
+        });
+      }),
+      Effect.orElseSucceed((): ReadonlyArray<WorldThreadMember> => []),
+    );
+    const notesError = notesErrors.get(root);
+    return {
+      ...statusResult,
+      slug,
+      ...(worker === undefined ? {} : { worker }),
+      threads: attachedThreads,
+      repos:
+        notesError === undefined
+          ? statusResult.repos
+          : statusResult.repos.map((repo) =>
+              repo.dir === "agent-notes" && repo.error === undefined
+                ? { ...repo, error: notesError, lostOnTeardown: true }
+                : repo,
+            ),
+    };
+  });
+
+  const listTaskWorlds = Effect.fn("ThreadWorlds.listTaskWorlds")(function* (
+    area: WorldId,
+  ): Effect.fn.Return<ReadonlyArray<WorldListItem>> {
+    const current = yield* settings;
+    const worldSettings = current?.worlds[area];
+    if (worldSettings === undefined || worldSettings.mode !== "task") return [];
+    const worldsDir = configuredWorldsDir(worldSettings);
+    const listed = yield* listTaskWorldsCli(worldsDir).pipe(
+      Effect.provide(context),
+      Effect.orElseSucceed(() => []),
+    );
+    const areaWorlds = listed.filter((item) => item.area === area);
+    if (areaWorlds.length === 0) return [];
+    const snapshot = yield* threads
+      .getShellSnapshot()
+      .pipe(Effect.orElseSucceed(() => ({ threads: [], archivedThreads: [] })));
+    const canonicalActivePaths = [...snapshot.threads, ...snapshot.archivedThreads]
+      .filter((shell) => shell.move?.state !== "moved" && shell.worktreePath !== null)
+      .map((shell) => canonicalTaskWorldPath(shell.worktreePath!));
+    return areaWorlds
+      .map((item): WorldListItem => {
+        const canonicalRoot = canonicalTaskWorldPath(item.path);
+        const prefix = `${canonicalRoot}${NodePath.sep}`;
+        const threadCount = canonicalActivePaths.filter(
+          (canonicalCwd) => canonicalCwd === canonicalRoot || canonicalCwd.startsWith(prefix),
+        ).length;
+        return {
+          slug: item.slug,
+          area,
+          path: item.path,
+          repos: item.repos,
+          threadCount,
+        };
+      })
+      .toSorted((left, right) => {
+        if (left.threadCount !== right.threadCount) return right.threadCount - left.threadCount;
+        return left.slug.localeCompare(right.slug);
+      });
+  });
+
+  const status = (cwd: string) => {
+    const taskWorld = taskWorldAt(cwd);
+    if (taskWorld !== undefined) {
+      return readTaskStatus(taskWorld, cwd);
+    }
+    return threadWorld(cwd).pipe(
       Effect.flatMap((world) => (world === undefined ? Effect.undefined : readStatus(world))),
       Effect.orElseSucceed(() => undefined),
     );
+  };
 
   const checkouts = Effect.fn("ThreadWorlds.checkouts")(function* (cwd: string) {
+    const taskWorld = taskWorldAt(cwd);
+    if (taskWorld !== undefined) return taskWorldCheckouts(taskWorld, cwd);
     const world = yield* threadWorld(cwd);
     if (world?.thread === undefined) return [];
     return worldCheckouts(yield* daemonRepos(world.socket, world.thread), world.root);
@@ -346,6 +507,20 @@ const make = Effect.gen(function* () {
       // The mirror even while the checkout is open: an idle close between two reads of one
       // diff would otherwise lose the second.
       if (scope.repositoryPath == null) return scope.cwd;
+      const taskWorld = taskWorldAt(scope.cwd);
+      if (taskWorld !== undefined) {
+        const candidate = NodePath.resolve(scope.repositoryPath);
+        const rel = NodePath.relative(taskWorld.root, candidate);
+        if (
+          rel !== "" &&
+          !rel.startsWith("..") &&
+          !NodePath.isAbsolute(rel) &&
+          NodeFS.existsSync(candidate)
+        ) {
+          return candidate;
+        }
+        return scope.cwd;
+      }
       const world = yield* threadWorld(scope.cwd);
       if (world?.thread === undefined) return scope.cwd;
       const repo = (yield* daemonRepos(world.socket, world.thread)).repos?.find(
@@ -524,6 +699,144 @@ const make = Effect.gen(function* () {
         "This thread has no world of its own, so it would run on the host. Start a new thread in this world.",
       );
     }
+    if (!isInWorlds(config.baseDir, input.cwd)) {
+      const currentSettings = yield* settings;
+      const worldsRoots = new Set<string>([configuredWorldsDir(undefined)]);
+      for (const worldSettings of Object.values(currentSettings?.worlds ?? {})) {
+        worldsRoots.add(configuredWorldsDir(worldSettings));
+      }
+      const worldsRootList = [...worldsRoots];
+      const shelvedMatch = shelvedTaskWorldMatch(input.cwd, worldsRootList);
+      if (shelvedMatch !== undefined) {
+        const shelved = taskWorldShelfDirFor(
+          config.baseDir,
+          shelvedMatch.slug,
+          shelvedMatch.worldRoot,
+        );
+        const capsuleMetaPath = NodePath.join(shelved, "capsule.json");
+        if (NodeFS.existsSync(capsuleMetaPath)) {
+          // Only unshelve when the shelf belongs to this exact worldRoot or the thread is shelved.
+          const shell = yield* threads
+            .getThreadShell(input.threadId)
+            .pipe(Effect.orElseSucceed(() => null));
+          const shelfSourceDir = readShelvedTaskWorldSourceDir(capsuleMetaPath);
+          const shelfMatchesRoot =
+            shell?.move?.state === "shelved" ||
+            (shelfSourceDir !== undefined &&
+              canonicalTaskWorldPath(shelfSourceDir) === shelvedMatch.worldRoot);
+          if (shelfMatchesRoot) {
+            const unshelveTaskWorld = Effect.gen(function* () {
+              if (!NodeFS.existsSync(capsuleMetaPath)) {
+                if (findTaskWorld(shelvedMatch.worldRoot) !== undefined) {
+                  yield* Effect.try({
+                    try: () => ensureTaskWorldEnvDirs(shelvedMatch.worldRoot),
+                    catch: (cause) =>
+                      `Could not prepare the Task World's .env directories: ${cause instanceof Error ? cause.message : String(cause)}`,
+                  });
+                }
+                return;
+              }
+              if (!isConfinedTaskWorldRoot(shelvedMatch.worldRoot, worldsRootList)) {
+                return yield* Effect.fail(
+                  `Refusing to unshelve Task World outside configured worlds roots: ${shelvedMatch.worldRoot}`,
+                );
+              }
+              let backupDir: string | undefined;
+              if (NodeFS.existsSync(shelvedMatch.worldRoot)) {
+                const candidateBackup = `${shelvedMatch.worldRoot}.unshelve-old-${NodeCrypto.randomUUID().slice(0, 8)}`;
+                yield* Effect.try({
+                  try: () => NodeFS.renameSync(shelvedMatch.worldRoot, candidateBackup),
+                  catch: (cause) =>
+                    `The existing Task World could not be backed up before unshelving: ${cause instanceof Error ? cause.message : String(cause)}`,
+                });
+                backupDir = candidateBackup;
+              }
+              yield* Effect.logInfo("Unshelving a Task World", {
+                slug: shelvedMatch.slug,
+                root: shelvedMatch.worldRoot,
+              });
+              const unpacked = yield* unpackTaskWorld({
+                fromDir: shelved,
+                toDir: shelvedMatch.worldRoot,
+              }).pipe(Effect.provide(context), Effect.result);
+              if (unpacked._tag === "Failure") {
+                if (isConfinedTaskWorldRoot(shelvedMatch.worldRoot, worldsRootList)) {
+                  yield* removeWorkspaceDirectory(shelvedMatch.worldRoot).pipe(
+                    Effect.catchCause((cause) =>
+                      Effect.logWarning(
+                        "Could not remove partial Task World after failed unshelve",
+                        {
+                          root: shelvedMatch.worldRoot,
+                          cause,
+                        },
+                      ),
+                    ),
+                  );
+                }
+                let backupNote = "";
+                if (backupDir !== undefined && NodeFS.existsSync(backupDir)) {
+                  const restored = yield* Effect.try({
+                    try: () => NodeFS.renameSync(backupDir!, shelvedMatch.worldRoot),
+                    catch: (cause) => (cause instanceof Error ? cause.message : String(cause)),
+                  }).pipe(Effect.result);
+                  if (restored._tag === "Failure") {
+                    yield* Effect.logWarning(
+                      "Could not restore pre-unshelve backup directory after failed unpack",
+                      {
+                        root: shelvedMatch.worldRoot,
+                        backupDir,
+                        cause: restored.failure,
+                      },
+                    );
+                    backupNote = ` (previous directory preserved at ${backupDir})`;
+                  }
+                }
+                return yield* Effect.fail(
+                  `The shelved Task World could not be unpacked: ${unpacked.failure.message}${backupNote}`,
+                );
+              }
+              if (backupDir !== undefined) {
+                yield* removeWorkspaceDirectory(backupDir).pipe(
+                  Effect.catchCause((cause) =>
+                    Effect.logWarning("Could not remove unshelve backup directory", {
+                      backupDir,
+                      cause,
+                    }),
+                  ),
+                );
+              }
+              yield* Effect.sync(() => NodeFS.rmSync(shelved, { recursive: true, force: true }));
+              yield* Effect.try({
+                try: () => ensureTaskWorldEnvDirs(shelvedMatch.worldRoot),
+                catch: (cause) =>
+                  `Could not prepare the Task World's .env directories: ${cause instanceof Error ? cause.message : String(cause)}`,
+              });
+            });
+            let unshelveLock = unshelveLocks.get(shelvedMatch.worldRoot);
+            if (unshelveLock === undefined) {
+              unshelveLock = yield* Semaphore.make(1);
+              unshelveLocks.set(shelvedMatch.worldRoot, unshelveLock);
+            }
+            const serializedUnshelve = unshelveLock.withPermits(1)(unshelveTaskWorld);
+            if (NodePath.resolve(input.cwd) === shelvedMatch.worldRoot) {
+              yield* serializedUnshelve;
+            } else {
+              yield* withWorkspaceLease(shelvedMatch.worldRoot, serializedUnshelve);
+            }
+            return;
+          }
+        }
+      }
+    }
+    const taskWorld = taskWorldAt(input.cwd);
+    if (taskWorld !== undefined) {
+      yield* Effect.try({
+        try: () => ensureTaskWorldEnvDirs(taskWorld.root),
+        catch: (cause) =>
+          `Could not prepare the Task World's .env directories: ${cause instanceof Error ? cause.message : String(cause)}`,
+      });
+      return;
+    }
     const world = yield* threadWorld(input.cwd);
     if (world === undefined) return;
     // A shelved world comes back from its capsule, with its work and home (patches/capsules.md).
@@ -569,8 +882,9 @@ const make = Effect.gen(function* () {
 
   const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
 
-  const claudePreToolUse = (cwd: string | null): Effect.Effect<HookCallback | undefined> =>
-    (cwd === null ? Effect.undefined : threadWorld(cwd)).pipe(
+  const claudePreToolUse = (cwd: string | null): Effect.Effect<HookCallback | undefined> => {
+    if (cwd === null || taskWorldAt(cwd) !== undefined) return Effect.undefined;
+    return threadWorld(cwd).pipe(
       Effect.map((world) => {
         if (world?.thread === undefined) return undefined;
         const thread = world.thread;
@@ -610,17 +924,95 @@ const make = Effect.gen(function* () {
       }),
       Effect.orElseSucceed(() => undefined),
     );
+  };
 
-  const inWorld = (cwd: string) => Effect.succeed(isInWorlds(config.baseDir, cwd));
+  const inWorld = (cwd: string) =>
+    Effect.succeed(isInWorlds(config.baseDir, cwd) || isTaskWorld(cwd));
 
-  const pushNotes = Effect.fn("ThreadWorlds.pushNotes")(function* (root: string) {
+  const instructions = Effect.fn("ThreadWorlds.instructions")(function* (cwd: string | null) {
+    const taskWorld = taskWorldAt(cwd);
+    if (taskWorld === undefined) return undefined;
+    const current = yield* settings;
+    const catalogPath = configuredCatalogPath(current?.worlds[taskWorld.manifest.area], platform);
+    return taskWorldInstructions({ found: taskWorld, catalogPath, cwd });
+  });
+
+  const taskWorldArea = (cwd: string | null): Effect.Effect<WorldId | undefined> =>
+    Effect.sync(() => {
+      if (cwd === null || isInWorlds(config.baseDir, cwd)) return undefined;
+      try {
+        const real = NodeFS.realpathSync(cwd);
+        if (isInWorlds(config.baseDir, real) || !NodeFS.statSync(real).isDirectory()) {
+          return undefined;
+        }
+        return findTaskWorld(real)?.manifest.area;
+      } catch {
+        return undefined;
+      }
+    });
+
+  const taskWorldEnvironment = (
+    cwd: string | null,
+  ): Effect.Effect<Readonly<Record<string, string>>> =>
+    Effect.sync(() => {
+      const taskWorld = taskWorldAt(cwd);
+      if (taskWorld === undefined) return {};
+      try {
+        return taskWorldEnv(taskWorld);
+      } catch {
+        return {};
+      }
+    });
+
+  const prepareWorkerWorkspace = Effect.fn("ThreadWorlds.prepareWorkerWorkspace")(
+    function* (input: {
+      readonly cwd: string | null;
+      readonly worker: string;
+      readonly rev?: string | undefined;
+    }) {
+      const taskWorld = taskWorldAt(input.cwd);
+      if (taskWorld === undefined) return undefined;
+      const parentWorker = taskWorldWorkerAt(taskWorld, input.cwd);
+      const prepared = yield* prepareTaskWorldWorker({
+        worldDir: taskWorld.root,
+        worker: input.worker,
+        ...(input.rev === undefined ? {} : { rev: input.rev }),
+        ...(parentWorker === undefined ? {} : { parentWorker: parentWorker.worker }),
+      }).pipe(
+        Effect.provide(context),
+        Effect.mapError((error) => error.message),
+      );
+      return prepared.path;
+    },
+  );
+
+  const discardWorkerWorkspace = Effect.fn("ThreadWorlds.discardWorkerWorkspace")(function* (
+    workerPath: string,
+  ) {
+    const taskWorld = taskWorldAt(workerPath);
+    if (taskWorld === undefined) return;
+    const worker = taskWorldWorkerAt(taskWorld, workerPath);
+    if (worker === undefined) return;
+    yield* removeTaskWorldWorker({
+      worldDir: taskWorld.root,
+      worker: worker.worker,
+    }).pipe(
+      Effect.provide(context),
+      Effect.mapError((error) => error.message),
+    );
+  });
+
+  const pushNotesWith = Effect.fn("ThreadWorlds.pushNotesWith")(function* (
+    root: string,
+    push: (dir: string) => Effect.Effect<void, ManagedWorkspaceError, ProcessRunner.ProcessRunner>,
+  ) {
     let lock = notesLocks.get(root);
     if (lock === undefined) {
       lock = yield* Semaphore.make(1);
       notesLocks.set(root, lock);
     }
     yield* lock.withPermits(1)(
-      pushThreadWorldNotes(root).pipe(
+      push(root).pipe(
         Effect.provide(context),
         Effect.tap(() => Effect.sync(() => notesErrors.delete(root))),
         Effect.catch((error) =>
@@ -637,6 +1029,8 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const pushNotes = (root: string) => pushNotesWith(root, pushThreadWorldNotes);
+
   const turnEnded = Effect.fn("ThreadWorlds.turnEnded")(
     function* (input: {
       readonly threadId: OrchestrationV2ThreadShell["id"];
@@ -644,6 +1038,19 @@ const make = Effect.gen(function* () {
       readonly ordinal: number;
       readonly requestedAt: DateTime.Utc;
     }) {
+      const taskWorld = taskWorldAt(input.cwd);
+      if (taskWorld !== undefined) {
+        if (NodeFS.existsSync(NodePath.join(taskWorld.root, "agent-notes", ".git"))) {
+          yield* pushNotesWith(taskWorld.root, pushTaskWorldNotes).pipe(Effect.forkDetach);
+        }
+        yield* writeCheckoutBaselines({
+          threadId: input.threadId,
+          checkouts: taskWorldCheckouts(taskWorld, input.cwd),
+          ordinal: input.ordinal,
+          requestedAt: input.requestedAt,
+        }).pipe(Effect.provide(context));
+        return;
+      }
       const world = yield* threadWorld(input.cwd);
       if (world?.thread === undefined) return;
       // Pushing waits on the network, so the turn's checkpoint doesn't wait for it.
@@ -699,6 +1106,12 @@ const make = Effect.gen(function* () {
     ensure,
     inWorld,
     claudePreToolUse,
+    instructions,
+    taskWorldArea,
+    environment: taskWorldEnvironment,
+    prepareWorkerWorkspace,
+    listTaskWorlds,
+    discardWorkerWorkspace,
     readStatus,
     keepHomeFile,
     threadWorld,
@@ -723,6 +1136,12 @@ export const layer = Layer.effect(
       checkoutBranches: worlds.checkoutBranches,
       repositoryFolder: worlds.repositoryFolder,
       claudePreToolUse: worlds.claudePreToolUse,
+      instructions: worlds.instructions,
+      taskWorldArea: worlds.taskWorldArea,
+      environment: worlds.environment,
+      prepareWorkerWorkspace: worlds.prepareWorkerWorkspace,
+      listTaskWorlds: worlds.listTaskWorlds,
+      discardWorkerWorkspace: worlds.discardWorkerWorkspace,
       turnEnded: worlds.turnEnded,
       prepareRewind: worlds.prepareRewind,
       rewound: worlds.rewound,
@@ -743,7 +1162,6 @@ const WORLD_SWEEP_INTERVAL = "10 minutes";
 export const layerBackground = Layer.effectDiscard(
   Effect.gen(function* () {
     const worlds = yield* make;
-    if (!worlds.available) return;
     const config = yield* ServerConfig.ServerConfig;
     const settingsService = yield* ServerSettings.ServerSettingsService;
     const projects = yield* ProjectService.ProjectService;
@@ -755,7 +1173,9 @@ export const layerBackground = Layer.effectDiscard(
 
     const reconcileProjects = Effect.gen(function* () {
       const current = yield* settingsService.getSettings;
+      if (!worlds.available && !hasTaskModeWorld(current.worlds)) return;
       for (const [id, world] of Object.entries(current.worlds)) {
+        if (!worlds.available && world.mode !== "task") continue;
         yield* reconcileWorld(id, world).pipe(
           Effect.catchCause((cause) =>
             Effect.logWarning("Could not reconcile a world's project", { world: id, cause }),
@@ -893,7 +1313,104 @@ export const layerBackground = Layer.effectDiscard(
       }
     });
 
+    const sweepTaskWorlds = Effect.gen(function* () {
+      const current = yield* settingsService.getSettings;
+      const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+      const readActiveUsers = Effect.gen(function* () {
+        const snapshot = yield* threads.getShellSnapshot();
+        const projectRoots = new Map<ProjectId, string | null>();
+        const byRoot = new Map<string, Array<OrchestrationV2ThreadShell>>();
+        for (const shell of [...snapshot.threads, ...snapshot.archivedThreads]) {
+          let cwd = shell.worktreePath;
+          if (cwd === null) {
+            if (!projectRoots.has(shell.projectId)) {
+              const project = yield* projects.getById(shell.projectId);
+              projectRoots.set(
+                shell.projectId,
+                Option.isSome(project) ? project.value.workspaceRoot : null,
+              );
+            }
+            cwd = projectRoots.get(shell.projectId) ?? null;
+          }
+          if (cwd === null || isInWorlds(config.baseDir, cwd)) {
+            continue;
+          }
+          const found = findTaskWorld(cwd);
+          if (found === undefined) continue;
+          const list = byRoot.get(found.root);
+          if (list === undefined) byRoot.set(found.root, [shell]);
+          else list.push(shell);
+        }
+        return byRoot;
+      });
+      const usersByRoot = yield* readActiveUsers;
+      const deletedRoots = (yield* threads.getThreadWorktreePaths({ deleted: true })).flatMap(
+        ({ worktreePath }) => {
+          if (worktreePath === null || isInWorlds(config.baseDir, worktreePath)) return [];
+          const found = findTaskWorld(worktreePath);
+          return found === undefined ? [] : [found.root];
+        },
+      );
+      const candidateRoots = new Set(deletedRoots);
+      for (const root of candidateRoots) {
+        // Keep Task Worlds referenced by any live or archived thread so resumes never lose cwd,
+        // and never touch human CLI-created worlds (which carry no .env/t3-managed.json marker).
+        if ((usersByRoot.get(root)?.length ?? 0) > 0) continue;
+        const found = findTaskWorld(root);
+        if (found === undefined || found.root !== root || !isT3ManagedTaskWorld(root)) continue;
+        const areaWorldsDir = NodePath.resolve(
+          configuredWorldsDir(current.worlds[found.manifest.area]),
+        );
+        if (NodePath.dirname(root) !== areaWorldsDir) continue;
+        const stat = yield* Effect.try({
+          try: () => NodeFS.statSync(root, { throwIfNoEntry: false }),
+          catch: () => undefined,
+        }).pipe(Effect.orElseSucceed(() => undefined));
+        if (stat === undefined) continue;
+        const createdMs = stat.ctimeMs;
+        if (busyReason({ nowMs, createdMs, threads: [] }) !== undefined) {
+          continue;
+        }
+        const decision = teardownDecision({
+          nowMs,
+          createdMs,
+          threads: [],
+          status: yield* worlds.status(root),
+          looseFiles: taskWorldLooseFiles(
+            root,
+            found.manifest.repos.map((r) => r.dir),
+          ),
+        });
+        if (!decision.teardown) {
+          yield* Effect.logDebug("Keeping a Task World", { root, reason: decision.reason });
+          continue;
+        }
+        yield* withWorkspaceLease(
+          root,
+          Effect.gen(function* () {
+            const freshUsers = (yield* readActiveUsers).get(root) ?? [];
+            if (freshUsers.length > 0 || !isT3ManagedTaskWorld(root)) return;
+            const freshFound = findTaskWorld(root);
+            if (freshFound === undefined || freshFound.root !== root) return;
+            const freshLoose = taskWorldLooseFiles(
+              root,
+              freshFound.manifest.repos.map((r) => r.dir),
+            );
+            if (freshLoose.length > 0) return;
+            yield* removeTaskWorld(root, false).pipe(Effect.provide(context));
+            yield* Effect.logInfo("Tore down a Task World", { root });
+          }),
+        ).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("A Task World stays", { root, reason: error.message }),
+          ),
+        );
+      }
+    }).pipe(Effect.catchCause((cause) => Effect.logWarning("Task World sweep failed", { cause })));
+
     const sweep = Effect.gen(function* () {
+      yield* sweepTaskWorlds;
+      if (!worlds.available) return;
       const current = yield* settingsService.getSettings;
       const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
       const usersByRoot = yield* threadsByRoot;

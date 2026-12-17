@@ -362,6 +362,8 @@ describe("CodexAdapter thread launch", () => {
         launcher: "/bin/agent-exec",
         hostCwd: "/srv/projects/app",
         cwd: "/home/agent/app",
+        id: "0123456789abcdef0123",
+        listenerAddress: async () => "127.64.1.2",
         scratch: "/state/tmp",
         endpoint: (endpoint: string) => endpoint.replace("127.0.0.1", "10.0.2.2"),
       };

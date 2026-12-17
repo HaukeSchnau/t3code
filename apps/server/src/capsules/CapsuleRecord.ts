@@ -119,17 +119,18 @@ export const exportThreadRecord = Effect.fn("CapsuleRecord.export")(function* (t
 });
 
 /**
- * Writes the thread's rows here in one transaction. The thread row gets this host's project and
- * `rewritePayload`'s changes. A thread already here is replaced only while it is a redirect left
- * by an earlier move away from this host.
+ * Writes one or more collaborating threads' rows here in a single SQLite transaction. Each thread
+ * row gets this host's project and `rewritePayload`'s changes. A thread already here is replaced
+ * only while it is a redirect left by an earlier move away from this host.
  */
-export const importThreadRecord = Effect.fn("CapsuleRecord.import")(function* (input: {
-  readonly record: CapsuleRecord;
+export const importThreadRecords = Effect.fn("CapsuleRecord.importMany")(function* (input: {
+  readonly entries: ReadonlyArray<{
+    readonly record: CapsuleRecord;
+    readonly rewritePayload: (payload: Record<string, unknown>) => Record<string, unknown>;
+  }>;
   readonly projectId: string;
-  readonly rewritePayload: (payload: Record<string, unknown>) => Record<string, unknown>;
 }) {
   const sql = yield* SqlClient.SqlClient;
-  const { record } = input;
   const run = <A extends object = Record<string, unknown>>(
     query: string,
     params: ReadonlyArray<string | number | null | Uint8Array> = [],
@@ -145,54 +146,69 @@ export const importThreadRecord = Effect.fn("CapsuleRecord.import")(function* (i
   yield* sql
     .withTransaction(
       Effect.gen(function* () {
-        const existing = yield* run<{ readonly payload_json: string }>(
-          `SELECT payload_json FROM ${THREAD_ROW_TABLE} WHERE thread_id = ?`,
-          [record.threadId],
-        );
-        if (existing.length > 0) {
-          const payload = yield* decodePayload(existing[0]!.payload_json);
-          const move = payload["move"] as { readonly state?: string } | undefined;
-          if (move?.state !== "moved") {
-            return yield* fail("This host already runs the thread.");
-          }
-          for (const [table, column] of THREAD_TABLES) {
-            yield* run(`DELETE FROM ${table} WHERE ${column} = ?`, [record.threadId]);
+        const columnsByTable = new Map<string, ReadonlySet<string>>();
+        for (const { record } of input.entries) {
+          const threadRows = record.tables[THREAD_ROW_TABLE] ?? [];
+          if (threadRows.length !== 1 || threadRows[0]?.["thread_id"] !== record.threadId) {
+            return yield* fail(
+              `Capsule record for thread ${record.threadId} must contain exactly one ${THREAD_ROW_TABLE} row matching its threadId.`,
+            );
           }
         }
-        for (const [table] of THREAD_TABLES) {
-          const rows = record.tables[table] ?? [];
-          if (rows.length === 0) continue;
-          const columns = new Set(
-            (yield* run<{ readonly name: string }>(`SELECT name FROM pragma_table_info(?)`, [
-              table,
-            ])).map((column) => column.name),
+        for (const { record, rewritePayload } of input.entries) {
+          const existing = yield* run<{ readonly payload_json: string }>(
+            `SELECT payload_json FROM ${THREAD_ROW_TABLE} WHERE thread_id = ?`,
+            [record.threadId],
           );
-          for (const source of rows) {
-            const row: Record<string, Cell> = { ...source };
-            if (table === "scheduled_tasks" && row["project_id"] !== null) {
-              row["project_id"] = input.projectId;
+          if (existing.length > 0) {
+            const payload = yield* decodePayload(existing[0]!.payload_json);
+            const move = payload["move"] as { readonly state?: string } | undefined;
+            if (move?.state !== "moved") {
+              return yield* fail("This host already runs the thread.");
             }
-            if (table === THREAD_ROW_TABLE) {
-              const payload = input.rewritePayload({
-                ...(yield* decodePayload(row["payload_json"])),
-                projectId: input.projectId,
-              });
-              row["payload_json"] = yield* encodePayload(payload);
-              row["project_id"] = input.projectId;
+            for (const [table, column] of THREAD_TABLES) {
+              yield* run(`DELETE FROM ${table} WHERE ${column} = ?`, [record.threadId]);
             }
-            const unknown = Object.entries(row).filter(
-              ([column, value]) => !columns.has(column) && value !== null,
-            );
-            if (unknown.length > 0) {
-              return yield* fail(
-                `This host's T3 is older than the source's: ${table} has no ${unknown.map(([column]) => column).join(", ")}.`,
+          }
+          for (const [table] of THREAD_TABLES) {
+            const rows = record.tables[table] ?? [];
+            if (rows.length === 0) continue;
+            let columns = columnsByTable.get(table);
+            if (columns === undefined) {
+              columns = new Set(
+                (yield* run<{ readonly name: string }>(`SELECT name FROM pragma_table_info(?)`, [
+                  table,
+                ])).map((column) => column.name),
+              );
+              columnsByTable.set(table, columns);
+            }
+            for (const source of rows) {
+              const row: Record<string, Cell> = { ...source };
+              if (table === "scheduled_tasks" && row["project_id"] !== null) {
+                row["project_id"] = input.projectId;
+              }
+              if (table === THREAD_ROW_TABLE) {
+                const payload = rewritePayload({
+                  ...(yield* decodePayload(row["payload_json"])),
+                  projectId: input.projectId,
+                });
+                row["payload_json"] = yield* encodePayload(payload);
+                row["project_id"] = input.projectId;
+              }
+              const unknown = Object.entries(row).filter(
+                ([column, value]) => !columns.has(column) && value !== null,
+              );
+              if (unknown.length > 0) {
+                return yield* fail(
+                  `This host's T3 is older than the source's: ${table} has no ${unknown.map(([column]) => column).join(", ")}.`,
+                );
+              }
+              const kept = Object.entries(row).filter(([column]) => columns.has(column));
+              yield* run(
+                `INSERT INTO ${table} (${kept.map(([column]) => `"${column}"`).join(", ")}) VALUES (${kept.map(() => "?").join(", ")})`,
+                kept.map(([, value]) => fromCell(value)),
               );
             }
-            const kept = Object.entries(row).filter(([column]) => columns.has(column));
-            yield* run(
-              `INSERT INTO ${table} (${kept.map(([column]) => `"${column}"`).join(", ")}) VALUES (${kept.map(() => "?").join(", ")})`,
-              kept.map(([, value]) => fromCell(value)),
-            );
           }
         }
       }),
@@ -205,3 +221,16 @@ export const importThreadRecord = Effect.fn("CapsuleRecord.import")(function* (i
       ),
     );
 });
+
+/**
+ * Writes a single thread's rows here in one transaction.
+ */
+export const importThreadRecord = (input: {
+  readonly record: CapsuleRecord;
+  readonly projectId: string;
+  readonly rewritePayload: (payload: Record<string, unknown>) => Record<string, unknown>;
+}) =>
+  importThreadRecords({
+    entries: [{ record: input.record, rewritePayload: input.rewritePayload }],
+    projectId: input.projectId,
+  });
