@@ -430,6 +430,48 @@ const layerTest = ProviderHostLive.layer.pipe(
 
 it.layer(layerTest)("AntigravityDriver", (it) => {
   it.effect.skipIf(windowsHost)(
+    "opens a fresh session for handoff when a project session moves to the host",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness();
+        const owner = h.path.join(h.profileDirectory, "antigravity-acp", "session-projects", "old");
+        yield* h.fs.makeDirectory(h.path.dirname(owner), { recursive: true });
+        yield* h.fs.writeFileString(owner, "0123456789abcdef0123");
+        const threadId = ThreadId.make("moved-thread");
+        const modelSelection = { instanceId: h.instance.instanceId, model: "gemini-test-low" };
+        const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          cwd: yield* h.fs.makeTempDirectoryScoped(),
+        });
+        const session = yield* h.instance.orchestrationAdapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("moved-session"),
+          initialNativeThreadId: "old",
+          modelSelection,
+          runtimePolicy,
+        });
+        const fresh = yield* session.ensureThread({ threadId, modelSelection, runtimePolicy });
+        if (!fresh.nativeThreadRef) return yield* Effect.die("Missing fresh session");
+        const failure = yield* session
+          .resumeThread({
+            threadId,
+            providerThread: {
+              ...fresh,
+              nativeThreadRef: { ...fresh.nativeThreadRef, nativeId: "old" },
+            },
+          })
+          .pipe(Effect.flip);
+        expect(failure._tag).toBe("ProviderAdapterResumeThreadError");
+        const methods = (yield* h.readRequests).map((request) => request.method);
+        expect(methods).toContain("session/new");
+        expect(methods).not.toContain("session/load");
+        expect(methods).not.toContain("session/resume");
+        expect(yield* h.fs.readFileString(owner)).toBe("0123456789abcdef0123");
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
     "refreshes the selected executable and limits form capabilities to chat",
     () =>
       Effect.gen(function* () {

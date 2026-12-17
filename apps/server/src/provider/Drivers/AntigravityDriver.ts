@@ -90,7 +90,10 @@ import {
   type AntigravityRuntime,
 } from "../../orchestration-v2/Adapters/AntigravityAdapter.ts";
 import { makeAcpNativeLoggerFactory } from "@t3tools/provider-acp/server/nativeLogging";
-import { recordAntigravityProject } from "../acp/AntigravityProfilePaths.ts";
+import {
+  antigravitySessionProject,
+  recordAntigravityProject,
+} from "../acp/AntigravityProfilePaths.ts";
 import { ProviderDriverError } from "../Errors.ts";
 import {
   projectScratchDirectory,
@@ -772,6 +775,25 @@ export const AntigravityDriver: ProviderDriver<
                   }),
               ),
             );
+      const resumeId = runtimeInput.resumeSessionId;
+      if (resumeId !== undefined) {
+        const owner = yield* Effect.tryPromise({
+          try: () => antigravitySessionProject(profileDirectory, resumeId),
+          catch: (cause) =>
+            new AcpErrors.AcpTransportError({
+              detail: "Could not read the Antigravity session's project.",
+              cause,
+            }),
+        });
+        const needsProjectHandoff = owner !== null && owner !== separateProject?.id;
+        if (needsProjectHandoff) {
+          return yield* new AcpErrors.AcpRequestError({
+            method: "session/load",
+            code: -32002,
+            errorMessage: "This Antigravity session belongs to another project.",
+          });
+        }
+      }
       const taskWorldEnv =
         separateProject === undefined
           ? yield* (yield* WorldThreadHooks).environment(runtimeInput.cwd)
