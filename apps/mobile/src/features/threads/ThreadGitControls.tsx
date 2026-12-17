@@ -52,13 +52,17 @@ import {
   linkedPullRequestMenuSubtitle,
 } from "./ThreadGitControls.logic";
 import { jjBreadcrumb, jjPushState, jjStackViewFromStatus } from "./git/jj-stack-presentation";
+import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
+import { useOpenLinkedThread } from "./useOpenLinkedThread";
 import {
+  worldEnterCommand,
   worldHomeChangeKeepable,
   worldHomeChangeKindLabel,
   worldHomePath,
   worldRefusalLabel,
   worldRepoName,
   worldRepoWork,
+  worldRepoWorktreesLabel,
   worldServersLabel,
   worldSummary,
   worldUsageLabels,
@@ -449,25 +453,49 @@ function worldHomeItems(
  */
 function worldMenu(
   world: WorldThreadStatus,
+  currentThreadId: ThreadId | null,
   resolve: MessageResolver,
   keep: ((path: string) => void) | null,
   move: { readonly allowed: boolean; readonly open: () => void } | null,
+  openThread: ((threadId: ThreadId) => void) | null,
 ): AppBarMenu {
   const usage =
     world.usage === undefined ? null : worldUsageLabels(world.usage, formatBytes, resolve);
+  const enterCommand = world.slug === undefined ? null : worldEnterCommand(world.path);
+  const members = world.threads ?? [];
+  const headerTitle =
+    world.slug !== undefined
+      ? world.worker !== undefined
+        ? `${world.slug} · ${world.worker}`
+        : world.slug
+      : world.path;
   return {
-    title: resolve(msg({ context: "a thread's isolated checkout" })`World`),
+    title:
+      world.slug !== undefined
+        ? resolve(msg({ context: "a collaborative Task World directory" })`Task World`)
+        : resolve(msg({ context: "a thread's isolated checkout" })`World`),
     icon: "globe",
     separateBackground: false,
     items: [
       {
         id: "world-status",
-        title: world.path,
+        title: headerTitle,
         icon: "globe",
         disabled: true,
         subtitle: worldSummary(world, resolve),
         onPress: () => {},
       },
+      ...(enterCommand === null
+        ? []
+        : [
+            {
+              id: "world-enter",
+              title: enterCommand,
+              icon: "terminal",
+              subtitle: resolve(msg("Copy shell command")),
+              onPress: () => copyTextWithHaptic(enterCommand, { target: "world enter command" }),
+            },
+          ]),
       // Fork (patches/capsules.md): the thread moves to another host between turns.
       ...(move === null
         ? []
@@ -503,18 +531,51 @@ function worldMenu(
               onPress: () => {},
             },
           ]),
-      ...world.repos.map((repo) => ({
-        id: `world-repo:${repo.repo}`,
-        title: worldRepoName(repo),
-        icon: repo.checkedOut ? "folder.fill" : "folder",
-        disabled: true,
-        subtitle:
-          worldRepoWork(repo, resolve) ??
-          (repo.checkedOut
-            ? resolve(msg("Checked out, every remote has it"))
-            : resolve(msg("Read only"))),
-        onPress: () => {},
-      })),
+      ...world.repos.map((repo) => {
+        const work = worldRepoWork(repo, resolve);
+        const worktrees = worldRepoWorktreesLabel(repo.worktrees, resolve);
+        const subtitleParts = [
+          work ??
+            (repo.checkedOut
+              ? resolve(msg("Checked out, every remote has it"))
+              : resolve(msg("Read only"))),
+          worktrees,
+        ].filter((part): part is string => part !== null);
+        return {
+          id: `world-repo:${repo.repo}`,
+          title: worldRepoName(repo),
+          icon: repo.checkedOut ? "folder.fill" : "folder",
+          disabled: true,
+          subtitle: subtitleParts.join(" · "),
+          onPress: () => {},
+        };
+      }),
+      ...(members.length > 1
+        ? [
+            {
+              id: "world-threads",
+              title: resolve(msg("Collaborating threads")),
+              inline: true,
+              items: members.map((member): AppBarMenuItem => {
+                const isCurrent = currentThreadId !== null && member.threadId === currentThreadId;
+                const detail = [
+                  isCurrent ? resolve(msg("This thread")) : null,
+                  member.worker !== undefined ? member.worker : resolve(msg("Lead")),
+                ]
+                  .filter((part): part is string => part !== null)
+                  .join(" · ");
+                return {
+                  id: `world-thread:${member.threadId}`,
+                  title: member.title,
+                  icon: "person.2",
+                  disabled: isCurrent || openThread === null,
+                  subtitle: detail,
+                  onPress: () => openThread?.(member.threadId),
+                };
+              }),
+            },
+          ]
+        : []),
       ...world.refusals.slice(0, 3).map((refusal) => ({
         id: `world-refusal:${refusal.at}:${refusal.repo}`,
         title: resolve(msg("Checkout refused")),
@@ -535,11 +596,17 @@ export function useThreadGitMenuDefinition(props: ThreadGitMenuProps): AppBarMen
   const messages = useMessages();
   const keepWorldHomeFile = useKeepWorldHomeFile(props.environmentId, props.threadId);
   const navigation = useNavigation();
+  const openLinkedThread = useOpenLinkedThread();
   const environmentId = EnvironmentId.make(String(props.environmentId));
   const canMove = useAtomValue(threadMoves.move.permissionAtom(environmentId));
   if (props.gitStatus?.world !== undefined) {
+    const currentThreadId =
+      props.hasThread === false || String(props.threadId).length === 0
+        ? null
+        : ThreadId.make(String(props.threadId));
     return worldMenu(
       props.gitStatus.world,
+      currentThreadId,
       messages,
       props.hasThread === false ? null : keepWorldHomeFile,
       props.hasThread === false
@@ -552,6 +619,11 @@ export function useThreadGitMenuDefinition(props: ThreadGitMenuProps): AppBarMen
                 threadId: ThreadId.make(String(props.threadId)),
               }),
           },
+      (targetThreadId) =>
+        openLinkedThread({
+          environmentId: String(environmentId),
+          threadId: String(targetThreadId),
+        }),
     );
   }
   // A plain folder that tracks repositories has no branch of its own; its turns still have diffs.

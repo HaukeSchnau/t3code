@@ -15,6 +15,33 @@ describe("resolveNewTaskWorkspaceSelection", () => {
       resolveNewTaskWorkspaceSelection({ selection: undefined, fallback, isGitRepo: false }),
     ).toEqual({ mode: "local", branch: null, worktreePath: null });
   });
+
+  it("keeps a chosen existing Task World path for a non-git world project", () => {
+    expect(
+      resolveNewTaskWorkspaceSelection({
+        selection: {
+          mode: "local",
+          branch: null,
+          worktreePath: "/home/u/worlds/schnau/fix-auth",
+        },
+        fallback,
+        isGitRepo: false,
+        isWorld: true,
+      }),
+    ).toEqual({
+      mode: "local",
+      branch: null,
+      worktreePath: "/home/u/worlds/schnau/fix-auth",
+    });
+    expect(
+      resolveNewTaskWorkspaceSelection({
+        selection: undefined,
+        fallback,
+        isGitRepo: false,
+        isWorld: true,
+      }),
+    ).toEqual({ mode: "local", branch: null, worktreePath: null });
+  });
 });
 
 describe("resolveNewTaskBranchWorktreePath", () => {

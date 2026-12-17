@@ -12632,6 +12632,7 @@
     }
   ],
   "bfa67bf6b0dd1bdf": "Changement de branche...",
+  "10c35497bfdac30d": "New Task World",
   "2bc2042ad0d9099f": "Fil joint indisponible",
   "e0739762afd0b0ff": [
     "« ",
@@ -12651,6 +12652,8 @@
   "b36dbdd5a03a16ad": "Attendez la fin de l’import du contenu partagé.",
   "e6c73e602ae27cbf": "Ouvre le sélecteur de projet",
   "55c1f1fbda09abfe": ["Projet : ", ["project"]],
+  "ef5d6061f5e184f6": "Opens the Task World picker",
+  "d7e975c2d26cde1c": ["Task World: ", ["label"]],
   "38b8880647a409b9": "Passe à un nouveau worktree",
   "7c5f3c52380bc996": "Passe au checkout actuel",
   "53d01f19a9e8e793": "Choisit les dépôts que contient le nouveau worktree",
@@ -12702,6 +12705,33 @@
   "f2114d3e53c54952": "Démarrer une tâche sans projet",
   "7299e21472c048ce": "Aucun projet correspondant",
   "d99c1065f27bc4be": "Essayez un autre nom de projet ou chemin d’espace de travail.",
+  "3d09cc859fe172e3": "Task World",
+  "4dc128375309590b": "Fresh directory for this thread",
+  "11c8b670cb49ad9a": "Find task world",
+  "cc60ecd3ceab52fd": "Find task world…",
+  "b1152e77e67cb38d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " repo"],
+        "other": [["count"], " repos"]
+      }
+    ]
+  ],
+  "414e3f6e0e5b0df9": "Empty",
+  "d95855c349d15cb6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread"],
+        "other": [["count"], " threads"]
+      }
+    ]
+  ],
+  "38fde500601ce03c": "Loading task worlds…",
+  "ff2d4a9627a0133f": "No existing task worlds.",
   "3554fbab5a8480ce": "Approbation requise",
   "a5060e6a344b5097": "Le processus du fournisseur pour cette demande n’est plus disponible. Interrompez ou redémarrez l’exécution pour continuer.",
   "72eea7fa7943b0d7": "Cette connexion ne peut pas répondre aux approbations.",
@@ -14607,6 +14637,17 @@
   ],
   "96f721ff12f697e9": ["unreadable: ", ["error"]],
   "82e385cab2e3c4bb": [["tool"], " in ", ["repo"], ": ", ["reason"]],
+  "4a97be57b2f15e38": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " worktree"],
+        "other": [["count"], " worktrees"]
+      }
+    ]
+  ],
+  "e78cb1b442873266": "Task World status is unavailable",
   "fdecdb61e00993c0": "The worldfs daemon is not answering",
   "a9b930c1eccb91e0": "Nothing checked out",
   "6fa7a5f3a014c86f": [
@@ -14619,6 +14660,7 @@
       }
     ]
   ],
+  "b1fbd3b63e44a0b0": [["count"], " threads"],
   "5c46721d7fcf669b": [["count"], " with unpushed work"],
   "b8045540e512f73a": ["peak ", ["memory"]],
   "514a6246460a0774": [["duration"], " CPU time"],
@@ -15091,9 +15133,14 @@
   "bb0170fb76d94d1a": "Keep on host",
   "a2483d0e976c9588": [["kind"], ". Copy this thread's version into the host's home"],
   "9bfb06fb47f757bb": ["and ", ["count"], " more"],
+  "731f00f82ca14202": "Task World",
   "f23b280dea4f4130": "World",
+  "182b92478c6e0819": "Copy shell command",
   "03f87597b7c94633": "Déplacer vers…",
   "4d34f483f0ff8309": "Checked out, every remote has it",
+  "e151b6d2886c9575": "Collaborating threads",
+  "120eb06b162f0b8e": "This thread",
+  "eef559e1fd1b2b7a": "Lead",
   "adc4d1864766abf7": "Checkout refused",
   "b1109deb067f8afe": "Commit, push, pull request",
   "934244daef3085bf": "Déplacer vers un autre hôte",

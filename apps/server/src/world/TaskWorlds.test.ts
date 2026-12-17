@@ -568,6 +568,15 @@ describe("TaskWorlds", () => {
         expect(
           isConfinedTaskWorldRoot(replacementLink, [NodePath.join(tmpRoot, "m1-worlds")]),
         ).toBe(false);
+        // Worker attribution must canonicalize both root and cwd across symlinks.
+        const symlinkedFound = findTaskWorld(replacementLink);
+        expect(symlinkedFound).toBeDefined();
+        const canonicalWorkerCwd = NodePath.join(
+          canonicalTaskWorldPath(unpackedDir),
+          ".worktrees",
+          "w-alpha",
+        );
+        expect(taskWorldWorkerAt(symlinkedFound!, canonicalWorkerCwd)?.worker).toBe("w-alpha");
         NodeFS.unlinkSync(replacementLink);
         // Nested configured roots must pick the longest matching root.
         const outerRoot = NodePath.join(tmpRoot, "nested-worlds");

@@ -55,19 +55,45 @@ export function worldRefusalLabel(refusal: WorldRefusal, resolve: M = mSource): 
   );
 }
 
-/** One line for the world: checkouts and how many of them hold work no remote has. */
+const SAFE_SHELL_ARG = /^[A-Za-z0-9._/@:+][A-Za-z0-9._/@:+-]*$/;
+
+/** Shell command to enter a Collaborative Task World on its host (accepts path or slug). */
+export const worldEnterCommand = (target: string): string => {
+  const quoted = SAFE_SHELL_ARG.test(target) ? target : `'${target.replaceAll("'", "'\\''")}'`;
+  return `world enter ${quoted}`;
+};
+
+/** Concise label for active worker jj worktrees inside a Task World repo. */
+export function worldRepoWorktreesLabel(
+  worktrees: ReadonlyArray<string> | undefined,
+  resolve: M = mSource,
+): string | null {
+  if (worktrees === undefined || worktrees.length === 0) return null;
+  return resolve(
+    msg`${plural({ count: worktrees.length }, { one: part`${{ count: worktrees.length }} worktree`, other: part`${{ count: worktrees.length }} worktrees` })}`,
+  );
+}
+
+/** One line for the world: checkouts, collaborating threads, and unpushed work. */
 export function worldSummary(status: WorldThreadStatus, resolve: M = mSource): string {
   if (!status.available) {
-    return status.message ?? resolve(msg("The worldfs daemon is not answering"));
+    return (
+      status.message ??
+      (status.slug !== undefined
+        ? resolve(msg("Task World status is unavailable"))
+        : resolve(msg("The worldfs daemon is not answering")))
+    );
   }
   const checkedOut = status.repos.filter((repo) => repo.checkedOut).length;
   const withWork = status.repos.filter((repo) => worldRepoWork(repo) !== null).length;
+  const threadCount = status.threads?.length ?? 0;
   return [
     checkedOut === 0
       ? resolve(msg("Nothing checked out"))
       : resolve(
           msg`${plural({ count: checkedOut }, { one: part`${{ count: checkedOut }} repo checked out`, other: part`${{ count: checkedOut }} repos checked out` })}`,
         ),
+    threadCount > 1 ? resolve(msg`${{ count: threadCount }} threads`) : null,
     withWork === 0 ? null : resolve(msg`${{ count: withWork }} with unpushed work`),
   ]
     .filter((part) => part !== null)

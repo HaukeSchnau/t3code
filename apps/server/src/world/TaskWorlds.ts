@@ -533,18 +533,29 @@ export function taskWorldEnvForCwd(
 }
 
 /** Returns the `.worktrees/<worker>` slice containing `cwd`, if any. */
+export function taskWorldWorkerAtCanonical(
+  canonicalRoot: string,
+  canonicalCwd: string,
+  rawRoot: string = canonicalRoot,
+): TaskWorldWorker | undefined {
+  const worktreesBase = NodePath.join(canonicalRoot, ".worktrees");
+  const rel = NodePath.relative(worktreesBase, canonicalCwd);
+  if (rel === "" || rel.startsWith("..") || NodePath.isAbsolute(rel)) return undefined;
+  const worker = rel.split(NodePath.sep)[0] ?? "";
+  if (!SLUG_PATTERN.test(worker)) return undefined;
+  return { worker, root: NodePath.join(rawRoot, ".worktrees", worker) };
+}
+
 export function taskWorldWorkerAt(
   found: FoundTaskWorld,
   cwd: string | null | undefined,
 ): TaskWorldWorker | undefined {
   if (!cwd) return undefined;
-  const resolved = NodePath.resolve(cwd);
-  const worktreesBase = NodePath.join(found.root, ".worktrees");
-  const rel = NodePath.relative(worktreesBase, resolved);
-  if (rel === "" || rel.startsWith("..") || NodePath.isAbsolute(rel)) return undefined;
-  const worker = rel.split(NodePath.sep)[0] ?? "";
-  if (!SLUG_PATTERN.test(worker)) return undefined;
-  return { worker, root: NodePath.join(worktreesBase, worker) };
+  return taskWorldWorkerAtCanonical(
+    canonicalTaskWorldPath(found.root),
+    canonicalTaskWorldPath(cwd),
+    found.root,
+  );
 }
 
 /** Converts a Task World's `world.toml` repos into T3 `WorldCheckout` entries (worker paths when inside `.worktrees/<worker>`). */
