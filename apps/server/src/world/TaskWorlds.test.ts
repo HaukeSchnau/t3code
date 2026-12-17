@@ -20,15 +20,18 @@ import {
   isT3ManagedTaskWorld,
   listTaskWorlds,
   markT3ManagedTaskWorld,
+  prepareTaskWorldWorker,
   pushTaskWorldNotes,
   readTaskWorldManifest,
   readTaskWorldStatus,
   removeTaskWorld,
+  removeTaskWorldWorker,
   taskWorldCheckouts,
   taskWorldEnv,
   taskWorldEnvForCwd,
   taskWorldInstructions,
   taskWorldLooseFiles,
+  taskWorldWorkerAt,
 } from "./TaskWorlds.ts";
 import {
   buildLazyPastaSpec,
@@ -214,7 +217,32 @@ describe("TaskWorlds", () => {
 
     expect(taskWorldLooseFiles(worldDir, ["repos/frontend"])).toEqual([]);
     NodeFS.writeFileSync(NodePath.join(worldDir, "repos", "draft.md"), "keep me\n");
-    expect(taskWorldLooseFiles(worldDir, ["repos/frontend"])).toEqual(["repos/draft.md"]);
+    NodeFS.mkdirSync(NodePath.join(worldDir, ".worktrees", "w1", "repos", "frontend"), {
+      recursive: true,
+    });
+    NodeFS.writeFileSync(
+      NodePath.join(worldDir, ".worktrees", "w1", "scratch.txt"),
+      "worker scratch\n",
+    );
+    // A regular file standing at a repo path inside a worker must still be reported as loose.
+    NodeFS.mkdirSync(NodePath.join(worldDir, ".worktrees", "w2", "repos"), { recursive: true });
+    NodeFS.writeFileSync(
+      NodePath.join(worldDir, ".worktrees", "w2", "repos", "frontend"),
+      "not a dir\n",
+    );
+    expect(taskWorldLooseFiles(worldDir, ["repos/frontend"])).toEqual([
+      ".worktrees/w1/scratch.txt",
+      ".worktrees/w2/repos/frontend",
+      "repos/draft.md",
+    ]);
+
+    // A symlinked `.worktrees` root must be flagged without traversing outside the Task World.
+    const symlinkWorld = NodePath.join(tmpRoot, "loose-symlink-world");
+    const outsideWorktrees = NodePath.join(tmpRoot, "outside-worktrees");
+    NodeFS.mkdirSync(symlinkWorld, { recursive: true });
+    NodeFS.mkdirSync(outsideWorktrees, { recursive: true });
+    NodeFS.symlinkSync(outsideWorktrees, NodePath.join(symlinkWorld, ".worktrees"));
+    expect(taskWorldLooseFiles(symlinkWorld, [])).toEqual([".worktrees"]);
   });
 
   it("formats Task World runtime instructions and wraps them in buildWorkspaceInstructions", () => {
@@ -368,6 +396,127 @@ describe("TaskWorlds", () => {
         expect(listed).toHaveLength(1);
         expect(listed[0]?.slug).toBe("e2e-demo");
         expect(listed[0]?.repos).toEqual([{ name: "git.schnau.dev/schnau/demo", dir: "demo" }]);
+
+        // Parallel multi-agent jj workspaces: lead makes an uncommitted edit, two workers branch from
+        // live `@` without colliding, lead merges both via jj, and workers clean up without mirror writes.
+        NodeFS.writeFileSync(NodePath.join(added.path, "lead.txt"), "from lead live @\n");
+        const alpha = yield* prepareTaskWorldWorker({
+          worldDir: created.path,
+          worker: "w-alpha",
+          rev: "@",
+        });
+        const beta = yield* prepareTaskWorldWorker({
+          worldDir: created.path,
+          worker: "w-beta",
+          rev: "@",
+        });
+        const alphaRepo = NodePath.join(alpha.path, "demo");
+        const betaRepo = NodePath.join(beta.path, "demo");
+        expect(NodeFS.readFileSync(NodePath.join(alphaRepo, "lead.txt"), "utf8")).toBe(
+          "from lead live @\n",
+        );
+        expect(NodeFS.readFileSync(NodePath.join(betaRepo, "lead.txt"), "utf8")).toBe(
+          "from lead live @\n",
+        );
+
+        NodeFS.writeFileSync(NodePath.join(alphaRepo, "alpha.txt"), "alpha work\n");
+        NodeFS.writeFileSync(NodePath.join(betaRepo, "beta.txt"), "beta work\n");
+        expect(NodeFS.existsSync(NodePath.join(alphaRepo, "beta.txt"))).toBe(false);
+        expect(NodeFS.existsSync(NodePath.join(betaRepo, "alpha.txt"))).toBe(false);
+
+        const foundCreated = findTaskWorld(alpha.path)!;
+        expect(taskWorldWorkerAt(foundCreated, alpha.path)).toEqual({
+          worker: "w-alpha",
+          root: alpha.path,
+        });
+        expect(taskWorldCheckouts(foundCreated, alpha.path)[0]?.path).toBe(alphaRepo);
+        expect(
+          taskWorldInstructions({
+            found: foundCreated,
+            catalogPath: "/catalog",
+            cwd: alpha.path,
+          }),
+        ).toContain("w-alpha");
+
+        const withWorkersStatus = yield* readTaskWorldStatus(created.path);
+        expect(withWorkersStatus.repos[0]?.worktrees).toEqual(["w-alpha", "w-beta"]);
+
+        // Duplicate prepareTaskWorldWorker for an existing worker must fail on EEXIST without
+        // rolling back or deleting the live worker's checkout or files.
+        const duplicateWorkerExit = yield* Effect.exit(
+          prepareTaskWorldWorker({
+            worldDir: created.path,
+            worker: "w-alpha",
+            rev: "@",
+          }),
+        );
+        expect(duplicateWorkerExit._tag).toBe("Failure");
+        expect(NodeFS.readFileSync(NodePath.join(alphaRepo, "alpha.txt"), "utf8")).toBe(
+          "alpha work\n",
+        );
+
+        // Nested grandchild branches directly from w-alpha's live uncommitted edits before commit.
+        const grandchild = yield* prepareTaskWorldWorker({
+          worldDir: created.path,
+          worker: "w-grandchild",
+          parentWorker: "w-alpha",
+        });
+        expect(
+          NodeFS.readFileSync(NodePath.join(grandchild.path, "demo", "alpha.txt"), "utf8"),
+        ).toBe("alpha work\n");
+        yield* removeTaskWorldWorker({ worldDir: created.path, worker: "w-grandchild" });
+
+        // Snapshot both worker edits and merge into lead via jj.
+        runSync("jj", ["--no-pager", "-R", alphaRepo, "commit", "-m", "alpha work"]);
+        runSync("jj", ["--no-pager", "-R", betaRepo, "commit", "-m", "beta work"]);
+
+        runSync("jj", [
+          "--no-pager",
+          "-R",
+          added.path,
+          "new",
+          '"w-alpha:demo"@-',
+          '"w-beta:demo"@-',
+        ]);
+        expect(NodeFS.readFileSync(NodePath.join(added.path, "alpha.txt"), "utf8")).toBe(
+          "alpha work\n",
+        );
+        expect(NodeFS.readFileSync(NodePath.join(added.path, "beta.txt"), "utf8")).toBe(
+          "beta work\n",
+        );
+
+        // Removing both clean workers removes only .worktrees/<worker>, keeping parent Task World intact.
+        yield* removeTaskWorldWorker({ worldDir: created.path, worker: "w-alpha" });
+        yield* removeTaskWorldWorker({ worldDir: created.path, worker: "w-beta" });
+        expect(NodeFS.existsSync(alpha.path)).toBe(false);
+        expect(NodeFS.existsSync(beta.path)).toBe(false);
+        expect(NodeFS.existsSync(added.path)).toBe(true);
+
+        // Symlinked worker directory pointing outside .worktrees must be rejected with zero outside deletes.
+        const outsideVictim = NodePath.join(tmpRoot, "worker-escape-victim");
+        NodeFS.mkdirSync(outsideVictim, { recursive: true });
+        NodeFS.writeFileSync(NodePath.join(outsideVictim, "keep.txt"), "safe\n");
+        NodeFS.mkdirSync(NodePath.join(created.path, ".worktrees"), { recursive: true });
+        NodeFS.symlinkSync(outsideVictim, NodePath.join(created.path, ".worktrees", "w-escape"));
+        const escapeExit = yield* Effect.exit(
+          removeTaskWorldWorker({ worldDir: created.path, worker: "w-escape" }),
+        );
+        expect(escapeExit._tag).toBe("Failure");
+        expect(NodeFS.existsSync(NodePath.join(outsideVictim, "keep.txt"))).toBe(true);
+
+        // Nested prepareTaskWorldWorker from a symlinked parentWorker must fail rather than falling back.
+        const nestedEscapeExit = yield* Effect.exit(
+          prepareTaskWorldWorker({
+            worldDir: created.path,
+            worker: "w-nested-escape",
+            parentWorker: "w-escape",
+          }),
+        );
+        expect(nestedEscapeExit._tag).toBe("Failure");
+        expect(
+          NodeFS.existsSync(NodePath.join(created.path, ".worktrees", "w-nested-escape")),
+        ).toBe(false);
+        NodeFS.unlinkSync(NodePath.join(created.path, ".worktrees", "w-escape"));
 
         // Leading-dash repo arg must be treated as positional after `--`, never as a CLI flag.
         const flagInjectExit = yield* Effect.exit(

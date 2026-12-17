@@ -45,7 +45,9 @@ import {
   isT3ManagedTaskWorld,
   markT3ManagedTaskWorld,
   removeTaskWorld,
+  removeTaskWorldWorker,
   taskWorldLooseFiles,
+  taskWorldWorkerAt,
 } from "../world/TaskWorlds.ts";
 import { removeEmptyTree } from "../world/looseFiles.ts";
 import type { WorldThreadUse } from "../world/worldTeardown.ts";
@@ -533,13 +535,17 @@ const make = Effect.gen(function* () {
     if (threadWorld !== undefined) return threadWorld.root;
     if (!isInWorlds(config.baseDir, resolved)) {
       const taskWorld = findTaskWorld(resolved);
-      if (taskWorld !== undefined && isT3ManagedTaskWorld(taskWorld.root)) {
-        const worldSettings = Object.entries(allWorlds).find(
-          ([id]) => id === taskWorld.manifest.area,
-        )?.[1];
-        const parentDir = NodePath.resolve(configuredWorldsDir(worldSettings));
-        if (NodePath.dirname(taskWorld.root) === parentDir) {
-          return taskWorld.root;
+      if (taskWorld !== undefined) {
+        const worker = taskWorldWorkerAt(taskWorld, resolved);
+        if (worker !== undefined) return worker.root;
+        if (isT3ManagedTaskWorld(taskWorld.root)) {
+          const worldSettings = Object.entries(allWorlds).find(
+            ([id]) => id === taskWorld.manifest.area,
+          )?.[1];
+          const parentDir = NodePath.resolve(configuredWorldsDir(worldSettings));
+          if (NodePath.dirname(taskWorld.root) === parentDir) {
+            return taskWorld.root;
+          }
         }
       }
     }
@@ -559,22 +565,27 @@ const make = Effect.gen(function* () {
     }
     if (!isInWorlds(config.baseDir, root)) {
       const taskWorld = findTaskWorld(root);
-      if (
-        taskWorld !== undefined &&
-        taskWorld.root === NodePath.resolve(root) &&
-        isT3ManagedTaskWorld(taskWorld.root)
-      ) {
-        const loose = taskWorldLooseFiles(
-          taskWorld.root,
-          taskWorld.manifest.repos.map((r) => r.dir),
-        );
-        if (loose.length > 0) {
-          return yield* fail(
-            "ManagedWorkspaces.delete",
-            `Task World holds loose files outside checked-out repos (${loose.slice(0, 3).join(", ")}), so it was kept.`,
-          );
+      if (taskWorld !== undefined) {
+        const worker = taskWorldWorkerAt(taskWorld, root);
+        if (worker !== undefined && worker.root === NodePath.resolve(root)) {
+          return yield* removeTaskWorldWorker({
+            worldDir: taskWorld.root,
+            worker: worker.worker,
+          });
         }
-        return yield* removeTaskWorld(taskWorld.root, false);
+        if (taskWorld.root === NodePath.resolve(root) && isT3ManagedTaskWorld(taskWorld.root)) {
+          const loose = taskWorldLooseFiles(
+            taskWorld.root,
+            taskWorld.manifest.repos.map((r) => r.dir),
+          );
+          if (loose.length > 0) {
+            return yield* fail(
+              "ManagedWorkspaces.delete",
+              `Task World holds loose files outside checked-out repos (${loose.slice(0, 3).join(", ")}), so it was kept.`,
+            );
+          }
+          return yield* removeTaskWorld(taskWorld.root, false);
+        }
       }
     }
     if (!NodeFS.existsSync(root)) return;

@@ -91,8 +91,21 @@ export const WorldThreadHooks = Context.Reference<{
   }) => Effect.Effect<void, string>;
   /** Runtime instructions for an agent working inside a Collaborative Task World, or undefined. */
   readonly instructions: (cwd: string | null) => Effect.Effect<string | undefined>;
+  /** The catalog area ID of the non-legacy Collaborative Task World containing `cwd`, or undefined. */
+  readonly taskWorldArea: (cwd: string | null) => Effect.Effect<WorldId | undefined>;
   /** Env/XDG overrides for a Collaborative Task World (empty for legacy or non-world cwds). */
   readonly environment: (cwd: string | null) => Effect.Effect<Readonly<Record<string, string>>>;
+  /**
+   * Prepares an isolated `jj` worker workspace inside a Collaborative Task World (`.worktrees/<worker>`),
+   * returning its host path, or undefined when `cwd` is not in a Task World.
+   */
+  readonly prepareWorkerWorkspace: (input: {
+    readonly cwd: string | null;
+    readonly worker: string;
+    readonly rev?: string | undefined;
+  }) => Effect.Effect<string | undefined, string>;
+  /** Rolls back or removes a worker workspace `<worldDir>/.worktrees/<worker>`. */
+  readonly discardWorkerWorkspace: (workerPath: string) => Effect.Effect<void, string>;
   /**
    * At a forced release restart, before any turn starts again: stops the thread worlds the worldfs
    * daemon's pending upgrade waits on, so it follows its release (patches/worldfs.md). Gives
@@ -117,7 +130,10 @@ export const WorldThreadHooks = Context.Reference<{
     claudePreToolUse: () => Effect.undefined,
     keepHomeFile: () => Effect.fail("This server runs no thread worlds."),
     instructions: () => Effect.undefined,
+    taskWorldArea: () => Effect.undefined,
     environment: () => Effect.succeed({}),
+    prepareWorkerWorkspace: () => Effect.undefined,
+    discardWorkerWorkspace: () => Effect.void,
     followRelease: () => Effect.void,
   }),
 });

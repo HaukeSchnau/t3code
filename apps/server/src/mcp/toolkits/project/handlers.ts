@@ -39,6 +39,7 @@ import { mutateProjectWithClone } from "../../../project/ProjectMutation.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
 import * as Repositories from "../../../sourceControl/SourceControlRepositoryService.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
+import { WorldThreadHooks } from "../../../world/WorldThreadHooks.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as DateTime from "effect/DateTime";
@@ -121,16 +122,31 @@ function worktreeCheckHint(
  * path Git registered, so the thread stays bound to that worktree.
  */
 const projectWorktreePath = Effect.fn("mcp.assertProjectWorktree")(function* (
-  workspaceRoot: string,
+  project: { readonly workspaceRoot: string; readonly world?: string | null | undefined },
   worktreePath: string,
 ) {
   const git = yield* GitVcsDriver.GitVcsDriver;
   const fileSystem = yield* FileSystem.FileSystem;
   const real = (path: string) => fileSystem.realPath(path).pipe(Effect.orElseSucceed(() => null));
-  const registered = yield* git
-    .listWorktreePaths(workspaceRoot)
-    .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
   const requested = yield* real(worktreePath);
+  if (project.world != null) {
+    if (requested !== null) {
+      const info = yield* fileSystem.stat(requested).pipe(Effect.orElseSucceed(() => null));
+      if (info?.type === "Directory") {
+        const area = yield* (yield* WorldThreadHooks).taskWorldArea(requested);
+        if (area === project.world) {
+          return requested;
+        }
+      }
+    }
+    return yield* new OrchestratorMcpFailure({
+      code: "invalid_request",
+      message: `worktreePath must be an existing Task World directory for area "${project.world}".`,
+    });
+  }
+  const registered = yield* git
+    .listWorktreePaths(project.workspaceRoot)
+    .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
   for (const candidate of registered) {
     if (requested !== null && (yield* real(candidate)) === requested) return candidate;
   }
@@ -436,10 +452,7 @@ const launchesThread = McpToolAccess.startsThreads(
       if (project !== undefined && input.workspaceStrategy?.type === "existing_worktree") {
         workspaceStrategy = {
           ...input.workspaceStrategy,
-          worktreePath: yield* projectWorktreePath(
-            project.workspaceRoot,
-            input.workspaceStrategy.worktreePath,
-          ),
+          worktreePath: yield* projectWorktreePath(project, input.workspaceStrategy.worktreePath),
         };
       } else if (input.workspaceStrategy?.type === "worktree") {
         if (input.workspaceStrategy.baseRef !== undefined) {
@@ -831,7 +844,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         const worktreePath =
           input.worktreePath === undefined
             ? undefined
-            : yield* projectWorktreePath(project.workspaceRoot, input.worktreePath);
+            : yield* projectWorktreePath(project, input.worktreePath);
         const cwd = worktreePath ?? project.workspaceRoot;
         const registry = yield* ProviderRegistry.ProviderRegistry;
         const { instanceId, options } = input.modelSelection;

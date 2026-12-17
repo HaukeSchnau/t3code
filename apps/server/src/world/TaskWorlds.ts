@@ -5,6 +5,7 @@
  * portable Env/XDG scoping (`.env/`), and zero bwrap/unionfs-fuse/systemd overhead.
  * Works identically on Linux and macOS (m1) alongside legacy `worldfs` thread worlds.
  */
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -65,6 +66,17 @@ export interface TaskWorldManifest {
 export interface FoundTaskWorld {
   readonly root: string;
   readonly manifest: TaskWorldManifest;
+}
+
+export interface TaskWorldWorker {
+  readonly worker: string;
+  readonly root: string;
+}
+
+/** Deterministic slug-safe worker name (matches Go `SLUG_PATTERN`) for delegated/forked workspaces. */
+export function taskWorldWorkerId(prefix: "w" | "fork", seed: string): string {
+  const hash = NodeCrypto.createHash("sha256").update(seed).digest("hex").slice(0, 12);
+  return `${prefix}-${hash}`;
 }
 
 const RawTomlRepo = Schema.Struct({
@@ -214,6 +226,84 @@ function resolveWorldBinary(environment: NodeJS.ProcessEnv): string {
   return "world";
 }
 
+/** Verifies an existing child directory is a real non-symlink directory confined to `parentReal`. */
+function verifyConfinedDir(parentReal: string, name: string): string | undefined {
+  if (name === "" || name === "." || name === ".." || name.includes("/") || name.includes("\\")) {
+    throw new Error(`refusing invalid directory segment '${name}'`);
+  }
+  const target = NodePath.join(parentReal, name);
+  try {
+    const st = NodeFS.lstatSync(target);
+    if (st.isSymbolicLink() || !st.isDirectory()) {
+      throw new Error(`refusing to traverse symlink or non-directory at ${target}`);
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
+  const realTarget = NodeFS.realpathSync(target);
+  if (
+    realTarget !== target ||
+    NodePath.dirname(realTarget) !== parentReal ||
+    NodePath.basename(realTarget) !== name
+  ) {
+    throw new Error(`refusing to leave Task World root via ${target}`);
+  }
+  return realTarget;
+}
+
+/** Atomically creates a new non-symlink child directory confined to `parentReal`, failing on EEXIST. */
+function createExclusiveConfinedDir(parentReal: string, name: string): string {
+  if (name === "" || name === "." || name === ".." || name.includes("/") || name.includes("\\")) {
+    throw new Error(`refusing invalid directory segment '${name}'`);
+  }
+  const target = NodePath.join(parentReal, name);
+  NodeFS.mkdirSync(target, { mode: 0o700 });
+  const verified = verifyConfinedDir(parentReal, name);
+  if (verified === undefined) {
+    throw new Error(`created directory missing at ${target}`);
+  }
+  return verified;
+}
+
+/** Verifies every path segment of a relative `repoDir` under `baseReal` is a real non-symlink dir. */
+function verifyConfinedRelativeDir(baseReal: string, relDir: string): string | undefined {
+  if (!isValidRelativeRepoPath(relDir)) {
+    throw new Error(`refusing invalid relative repository path '${relDir}'`);
+  }
+  let current = baseReal;
+  for (const segment of relDir.split("/")) {
+    const next = verifyConfinedDir(current, segment);
+    if (next === undefined) return undefined;
+    current = next;
+  }
+  return current;
+}
+
+/** Recursively removes empty directories bottom-up under `dirReal`, never following symlinks. */
+function pruneEmptyDir(dirReal: string): boolean {
+  let entries: ReadonlyArray<NodeFS.Dirent>;
+  try {
+    entries = NodeFS.readdirSync(dirReal, { withFileTypes: true });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return true;
+    throw error;
+  }
+  let allEmpty = true;
+  for (const entry of entries) {
+    const full = NodePath.join(dirReal, entry.name);
+    if (entry.isDirectory() && !entry.isSymbolicLink() && pruneEmptyDir(full)) {
+      continue;
+    }
+    allEmpty = false;
+  }
+  if (allEmpty) {
+    NodeFS.rmdirSync(dirReal);
+    return true;
+  }
+  return false;
+}
+
 function ensureConfinedDir(parentReal: string, name: string): string {
   const target = NodePath.join(parentReal, name);
   const assertRealDir = () => {
@@ -338,7 +428,7 @@ export function taskWorldLooseFiles(
     for (const entry of entries) {
       const rel = relDir === "" ? entry.name : `${relDir}/${entry.name}`;
       if (relDir === "" && RESERVED_TOP_LEVEL.has(entry.name)) continue;
-      if (exactRepos.has(rel)) continue;
+      if (exactRepos.has(rel) && entry.isDirectory() && !entry.isSymbolicLink()) continue;
       if (repoAncestors.has(rel) && entry.isDirectory() && !entry.isSymbolicLink()) {
         walk(rel);
         continue;
@@ -347,6 +437,64 @@ export function taskWorldLooseFiles(
     }
   };
   walk("");
+  // Also inspect `.worktrees/<worker>` for stray user files outside checked-out `<repo.dir>` trees.
+  const worktreesDir = NodePath.join(worldDir, ".worktrees");
+  let worktreesStat: NodeFS.Stats | undefined;
+  let worktreesUnreadable = false;
+  try {
+    worktreesStat = NodeFS.lstatSync(worktreesDir);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+      worktreesUnreadable = true;
+    }
+  }
+  if (worktreesUnreadable) {
+    loose.push(".worktrees");
+  } else if (worktreesStat !== undefined) {
+    if (worktreesStat.isSymbolicLink() || !worktreesStat.isDirectory()) {
+      loose.push(".worktrees");
+    } else {
+      let workers: ReadonlyArray<NodeFS.Dirent> | undefined;
+      try {
+        workers = NodeFS.readdirSync(worktreesDir, { withFileTypes: true });
+      } catch {
+        loose.push(".worktrees");
+      }
+      for (const workerEntry of workers ?? []) {
+        const workerPrefix = `.worktrees/${workerEntry.name}`;
+        if (!workerEntry.isDirectory() || workerEntry.isSymbolicLink()) {
+          loose.push(workerPrefix);
+          continue;
+        }
+        const walkWorker = (relSub: string) => {
+          const fullDir =
+            relSub === ""
+              ? NodePath.join(worktreesDir, workerEntry.name)
+              : NodePath.join(worktreesDir, workerEntry.name, relSub);
+          let entries: ReadonlyArray<NodeFS.Dirent>;
+          try {
+            entries = NodeFS.readdirSync(fullDir, { withFileTypes: true });
+          } catch {
+            loose.push(relSub === "" ? workerPrefix : `${workerPrefix}/${relSub}`);
+            return;
+          }
+          for (const entry of entries) {
+            const relRepo = relSub === "" ? entry.name : `${relSub}/${entry.name}`;
+            if (exactRepos.has(relRepo) && entry.isDirectory() && !entry.isSymbolicLink()) {
+              continue;
+            }
+            if (repoAncestors.has(relRepo) && entry.isDirectory() && !entry.isSymbolicLink()) {
+              walkWorker(relRepo);
+              continue;
+            }
+            loose.push(`${workerPrefix}/${relRepo}`);
+          }
+        };
+        walkWorker("");
+      }
+    }
+  }
+  loose.sort();
   return loose;
 }
 
@@ -384,18 +532,41 @@ export function taskWorldEnvForCwd(
   return found === undefined ? {} : taskWorldEnv(found, home);
 }
 
-/** Converts a Task World's `world.toml` repos into T3 `WorldCheckout` entries (direct host paths). */
-export function taskWorldCheckouts(found: FoundTaskWorld): ReadonlyArray<WorldCheckout> {
-  return found.manifest.repos.map((repo) => {
-    const repoPath = NodePath.join(found.root, repo.dir);
+/** Returns the `.worktrees/<worker>` slice containing `cwd`, if any. */
+export function taskWorldWorkerAt(
+  found: FoundTaskWorld,
+  cwd: string | null | undefined,
+): TaskWorldWorker | undefined {
+  if (!cwd) return undefined;
+  const resolved = NodePath.resolve(cwd);
+  const worktreesBase = NodePath.join(found.root, ".worktrees");
+  const rel = NodePath.relative(worktreesBase, resolved);
+  if (rel === "" || rel.startsWith("..") || NodePath.isAbsolute(rel)) return undefined;
+  const worker = rel.split(NodePath.sep)[0] ?? "";
+  if (!SLUG_PATTERN.test(worker)) return undefined;
+  return { worker, root: NodePath.join(worktreesBase, worker) };
+}
+
+/** Converts a Task World's `world.toml` repos into T3 `WorldCheckout` entries (worker paths when inside `.worktrees/<worker>`). */
+export function taskWorldCheckouts(
+  found: FoundTaskWorld,
+  cwd?: string | null,
+): ReadonlyArray<WorldCheckout> {
+  const worker = taskWorldWorkerAt(found, cwd);
+  const baseRoot = worker?.root ?? found.root;
+  return found.manifest.repos.flatMap((repo) => {
+    const repoPath = NodePath.join(baseRoot, repo.dir);
+    if (worker !== undefined && !NodeFS.existsSync(repoPath)) return [];
     const addedMs = repo.addedAt === undefined ? NaN : Date.parse(repo.addedAt);
-    return {
-      path: repoPath,
-      worldPath: repoPath,
-      dir: repo.dir,
-      version: repo.baseCommit,
-      checkedOutAt: Number.isNaN(addedMs) ? null : addedMs,
-    };
+    return [
+      {
+        path: repoPath,
+        worldPath: repoPath,
+        dir: repo.dir,
+        version: repo.baseCommit,
+        checkedOutAt: Number.isNaN(addedMs) ? null : addedMs,
+      },
+    ];
   });
 }
 
@@ -462,6 +633,17 @@ const CliStatusResponse = Schema.decodeEffect(
 );
 
 const CliListResponse = Schema.decodeEffect(Schema.fromJsonString(List(CliManifestSchema)));
+
+const CliWorktreeAddResponse = Schema.decodeEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      path: Schema.String,
+      worker: Schema.String,
+      repo: Schema.String,
+      rev: Schema.String,
+    }),
+  ),
+);
 
 const fail = (operation: string, detail: string, cause?: unknown) =>
   new ManagedWorkspaceError({ operation, detail, ...(cause === undefined ? {} : { cause }) });
@@ -634,6 +816,318 @@ export const listTaskWorlds = Effect.fn("TaskWorlds.list")(function* (worldsDir?
   }));
 });
 
+const addTaskWorldWorktree = Effect.fn("TaskWorlds.worktreeAdd")(function* (input: {
+  readonly worldDir: string;
+  readonly worker: string;
+  readonly repo: string;
+  readonly rev?: string | undefined;
+}) {
+  if (!SLUG_PATTERN.test(input.worker)) {
+    return yield* fail("TaskWorlds.worktreeAdd", `Invalid worker name: ${input.worker}`);
+  }
+  const environment = yield* HostProcess.Environment;
+  const bin = resolveWorldBinary(environment);
+  const args = [
+    "worktree",
+    "add",
+    "--world",
+    input.worldDir,
+    ...(input.rev ? ["--rev", input.rev] : []),
+    "--json",
+    "--",
+    input.worker,
+    input.repo,
+  ];
+  const output = yield* runWorkspaceCommandOrFail({
+    operation: "TaskWorlds.worktreeAdd",
+    command: bin,
+    args,
+    timeout: "2 minutes",
+  });
+  return yield* CliWorktreeAddResponse(output).pipe(
+    Effect.mapError((cause) =>
+      fail("TaskWorlds.worktreeAdd", "world worktree add returned unreadable JSON.", cause),
+    ),
+  );
+});
+
+const removeTaskWorldWorktree = Effect.fn("TaskWorlds.worktreeRm")(function* (input: {
+  readonly worldDir: string;
+  readonly worker: string;
+  readonly repo: string;
+}) {
+  if (!SLUG_PATTERN.test(input.worker)) {
+    return yield* fail("TaskWorlds.worktreeRm", `Invalid worker name: ${input.worker}`);
+  }
+  const environment = yield* HostProcess.Environment;
+  const bin = resolveWorldBinary(environment);
+  yield* runWorkspaceCommandOrFail({
+    operation: "TaskWorlds.worktreeRm",
+    command: bin,
+    args: ["worktree", "rm", "--world", input.worldDir, "--", input.worker, input.repo],
+    timeout: "2 minutes",
+  });
+});
+
+/** Ensures `repoDir` has a native `jj` workspace inside `<worldDir>/.worktrees/<worker>/<repoDir>`. */
+export const ensureTaskWorldWorkerRepo = Effect.fn("TaskWorlds.ensureWorkerRepo")(
+  function* (input: {
+    readonly worldDir: string;
+    readonly worker: string;
+    readonly repo: string;
+    readonly rev?: string | undefined;
+  }) {
+    if (!SLUG_PATTERN.test(input.worker)) {
+      return yield* fail("TaskWorlds.ensureWorkerRepo", `Invalid worker name: ${input.worker}`);
+    }
+    if (!isValidRelativeRepoPath(input.repo)) {
+      return yield* fail("TaskWorlds.ensureWorkerRepo", `Invalid repository path: ${input.repo}`);
+    }
+    const realWorld = yield* Effect.try({
+      try: () => NodeFS.realpathSync(input.worldDir),
+      catch: (cause) =>
+        fail(
+          "TaskWorlds.ensureWorkerRepo",
+          `Could not resolve Task World ${input.worldDir}.`,
+          cause,
+        ),
+    });
+    const existing = yield* Effect.try({
+      try: () => {
+        const worktreesReal = verifyConfinedDir(realWorld, ".worktrees");
+        if (worktreesReal === undefined) return undefined;
+        const workerReal = verifyConfinedDir(worktreesReal, input.worker);
+        if (workerReal === undefined) return undefined;
+        return verifyConfinedRelativeDir(workerReal, input.repo);
+      },
+      catch: (cause) =>
+        fail(
+          "TaskWorlds.ensureWorkerRepo",
+          cause instanceof Error ? cause.message : String(cause),
+          cause,
+        ),
+    });
+    if (existing !== undefined) {
+      if (NodeFS.existsSync(NodePath.join(existing, ".jj"))) return existing;
+      return yield* fail(
+        "TaskWorlds.ensureWorkerRepo",
+        `A non-jj directory already exists at ${existing}.`,
+      );
+    }
+    const added = yield* addTaskWorldWorktree({
+      worldDir: realWorld,
+      worker: input.worker,
+      repo: input.repo,
+      rev: input.rev ?? "@",
+    });
+    return added.path;
+  },
+);
+
+/**
+ * Prepares an isolated worker directory `<worldDir>/.worktrees/<worker>` with a native `jj`
+ * workspace for every checked-out repository in `world.toml`, starting from `rev` (default `@`,
+ * or snapshotted parent worker `@` when `parentWorker` holds that repository).
+ */
+export const prepareTaskWorldWorker = Effect.fn("TaskWorlds.prepareWorker")(function* (input: {
+  readonly worldDir: string;
+  readonly worker: string;
+  readonly rev?: string | undefined;
+  readonly parentWorker?: string | undefined;
+}) {
+  if (!SLUG_PATTERN.test(input.worker)) {
+    return yield* fail("TaskWorlds.prepareWorker", `Invalid worker name: ${input.worker}`);
+  }
+  if (input.parentWorker !== undefined && !SLUG_PATTERN.test(input.parentWorker)) {
+    return yield* fail(
+      "TaskWorlds.prepareWorker",
+      `Invalid parent worker name: ${input.parentWorker}`,
+    );
+  }
+  const manifest = readTaskWorldManifest(input.worldDir);
+  if (manifest === undefined) {
+    return yield* fail(
+      "TaskWorlds.prepareWorker",
+      `No valid Task World (world.toml) found at ${input.worldDir}.`,
+    );
+  }
+  const realWorld = yield* Effect.try({
+    try: () => NodeFS.realpathSync(input.worldDir),
+    catch: (cause) =>
+      fail("TaskWorlds.prepareWorker", `Could not resolve Task World ${input.worldDir}.`, cause),
+  });
+  const environment = yield* HostProcess.Environment;
+  const jjEnv: NodeJS.ProcessEnv = {
+    ...environment,
+    GIT_TERMINAL_PROMPT: "0",
+    GIT_SSH_COMMAND: environment.GIT_SSH_COMMAND ?? "ssh -o BatchMode=yes",
+  };
+  let workerRoot: string | undefined;
+  const attemptedRepos: Array<string> = [];
+  const rollback = Effect.gen(function* () {
+    const rollbackErrors: Array<string> = [];
+    for (const prior of [...attemptedRepos].reverse()) {
+      const removed = yield* Effect.result(
+        removeTaskWorldWorktree({
+          worldDir: realWorld,
+          worker: input.worker,
+          repo: prior,
+        }),
+      );
+      if (removed._tag === "Failure") {
+        rollbackErrors.push(`${prior}: ${removed.failure.message}`);
+      }
+    }
+    if (workerRoot !== undefined) {
+      const targetRoot = workerRoot;
+      yield* Effect.try({
+        try: () => pruneEmptyDir(targetRoot),
+        catch: (cause) =>
+          rollbackErrors.push(
+            `prune ${targetRoot}: ${cause instanceof Error ? cause.message : String(cause)}`,
+          ),
+      }).pipe(Effect.ignore);
+    }
+    if (rollbackErrors.length > 0) {
+      yield* Effect.logWarning("Incomplete Task World worker rollback", {
+        worldDir: realWorld,
+        worker: input.worker,
+        errors: rollbackErrors,
+      });
+    }
+  });
+
+  return yield* Effect.uninterruptibleMask((restore) =>
+    Effect.gen(function* () {
+      const createdRoot = yield* Effect.try({
+        try: () => {
+          const worktreesReal = ensureConfinedDir(realWorld, ".worktrees");
+          return createExclusiveConfinedDir(worktreesReal, input.worker);
+        },
+        catch: (cause) =>
+          fail("TaskWorlds.prepareWorker", "Could not create confined worker directory.", cause),
+      });
+      workerRoot = createdRoot;
+      for (const repo of manifest.repos) {
+        let repoRev = input.rev ?? "@";
+        if (input.rev === undefined && input.parentWorker !== undefined) {
+          const parentRepoPath = yield* Effect.try({
+            try: () => {
+              const worktreesReal = verifyConfinedDir(realWorld, ".worktrees");
+              if (worktreesReal === undefined) return undefined;
+              const parentReal = verifyConfinedDir(worktreesReal, input.parentWorker!);
+              if (parentReal === undefined) return undefined;
+              return verifyConfinedRelativeDir(parentReal, repo.dir);
+            },
+            catch: (cause) =>
+              fail(
+                "TaskWorlds.prepareWorker",
+                cause instanceof Error ? cause.message : String(cause),
+                cause,
+              ),
+          });
+          if (parentRepoPath !== undefined) {
+            // Snapshot live uncommitted edits in the parent worker workspace before branching from it.
+            yield* restore(
+              runWorkspaceCommandOrFail({
+                operation: "TaskWorlds.snapshotParentWorker",
+                command: "jj",
+                args: [
+                  "--no-pager",
+                  "--config",
+                  "signing.behavior=drop",
+                  "-R",
+                  parentRepoPath,
+                  "status",
+                ],
+                env: jjEnv,
+                timeout: "1 minute",
+              }),
+            );
+            repoRev = `"${`${input.parentWorker}:${repo.dir}`.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"@`;
+          }
+        }
+        // Record before invoking the CLI so interruption or decode failure after `jj workspace add`
+        // still runs rollback for this repository.
+        attemptedRepos.push(repo.dir);
+        yield* restore(
+          addTaskWorldWorktree({
+            worldDir: realWorld,
+            worker: input.worker,
+            repo: repo.dir,
+            rev: repoRev,
+          }),
+        );
+      }
+      return {
+        worker: input.worker,
+        path: createdRoot,
+        repos: [...attemptedRepos],
+      };
+    }).pipe(Effect.onError(() => rollback)),
+  );
+});
+
+/** Safely removes every `jj` workspace belonging to `worker` and cleans up its empty folder. */
+export const removeTaskWorldWorker = Effect.fn("TaskWorlds.removeWorker")(function* (input: {
+  readonly worldDir: string;
+  readonly worker: string;
+}) {
+  if (!SLUG_PATTERN.test(input.worker)) {
+    return yield* fail("TaskWorlds.removeWorker", `Invalid worker name: ${input.worker}`);
+  }
+  const manifest = readTaskWorldManifest(input.worldDir);
+  if (manifest === undefined) {
+    return yield* fail(
+      "TaskWorlds.removeWorker",
+      `No valid Task World (world.toml) found at ${input.worldDir}.`,
+    );
+  }
+  const realWorld = yield* Effect.try({
+    try: () => NodeFS.realpathSync(input.worldDir),
+    catch: (cause) =>
+      fail("TaskWorlds.removeWorker", `Could not resolve Task World ${input.worldDir}.`, cause),
+  });
+  const workerReal = yield* Effect.try({
+    try: () => {
+      const worktreesReal = verifyConfinedDir(realWorld, ".worktrees");
+      if (worktreesReal === undefined) return undefined;
+      return verifyConfinedDir(worktreesReal, input.worker);
+    },
+    catch: (cause) =>
+      fail(
+        "TaskWorlds.removeWorker",
+        cause instanceof Error ? cause.message : String(cause),
+        cause,
+      ),
+  });
+  if (workerReal === undefined) return;
+  for (const repo of manifest.repos) {
+    const repoReal = yield* Effect.try({
+      try: () => verifyConfinedRelativeDir(workerReal, repo.dir),
+      catch: (cause) =>
+        fail(
+          "TaskWorlds.removeWorker",
+          cause instanceof Error ? cause.message : String(cause),
+          cause,
+        ),
+    });
+    if (repoReal === undefined) continue;
+    yield* removeTaskWorldWorktree({
+      worldDir: realWorld,
+      worker: input.worker,
+      repo: repo.dir,
+    });
+  }
+  yield* Effect.try({
+    try: () => {
+      pruneEmptyDir(workerReal);
+    },
+    catch: (cause) =>
+      fail("TaskWorlds.removeWorker", "Could not prune empty worker directory.", cause),
+  });
+});
+
 /** Native git commit + rebase + push for `<worldDir>/agent-notes` (zero agent-exec dependency). */
 export const pushTaskWorldNotes = Effect.fn("TaskWorlds.pushNotes")(function* (worldDir: string) {
   const notesDir = NodePath.join(worldDir, "agent-notes");
@@ -690,16 +1184,25 @@ export const pushTaskWorldNotes = Effect.fn("TaskWorlds.pushNotes")(function* (w
 export function taskWorldInstructions(input: {
   readonly found: FoundTaskWorld;
   readonly catalogPath: string;
+  readonly cwd?: string | null;
 }): string {
   const areaCatalog = NodePath.join(input.catalogPath, input.found.manifest.area);
+  const worker = taskWorldWorkerAt(input.found, input.cwd);
   const checkedOut =
     input.found.manifest.repos.length === 0
       ? "none yet"
       : input.found.manifest.repos.map((r) => `${r.dir} (${r.name})`).join(", ");
   return [
     `This thread runs in Collaborative Task World \`${input.found.manifest.slug}\` (area \`${input.found.manifest.area}\`) at \`${input.found.root}\`.`,
+    ...(worker === undefined
+      ? []
+      : [
+          `- You are in isolated \`jj\` worker workspace \`${worker.worker}\` at \`${worker.root}\` (branched from the lead's live \`@\`). Edit repositories inside \`${worker.root}\`; the lead integrates your changes via \`jj\`.`,
+        ]),
     `- Browse any repository in the area read-only under \`${areaCatalog}/\` (writes there fail with EROFS) or search with \`librarian_search\`.`,
-    `- Before editing a repository, check it out into this Task World with \`world_add\` (or \`world add <repo>\`). Checked-out repos: ${checkedOut}.`,
+    worker === undefined
+      ? `- Before editing a repository, check it out into this Task World with \`world_add\` (or \`world add <repo>\`). Checked-out repos: ${checkedOut}.`
+      : `- Before editing a repository, check it out into your worker workspace with \`world_add\` (or \`world add <repo> && world worktree add ${worker.worker} <repo>\`). Checked-out repos: ${checkedOut}.`,
     `- Each checked-out repo is a real host directory with colocated \`jj\` and private git state; shared mirrors are read-only.`,
     `- Use \`world_status\` to check dirty/unpushed work and active worker worktrees. Teardown refuses to delete unpushed work.`,
   ].join("\n");
