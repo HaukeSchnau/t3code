@@ -1,5 +1,5 @@
 import type { HookCallback } from "@anthropic-ai/claude-agent-sdk";
-import type { ThreadId, WorldId, WorldThreadStatus } from "@t3tools/contracts";
+import type { ThreadId, WorldId, WorldListItem, WorldThreadStatus } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import type * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -104,6 +104,8 @@ export const WorldThreadHooks = Context.Reference<{
     readonly worker: string;
     readonly rev?: string | undefined;
   }) => Effect.Effect<string | undefined, string>;
+  /** Lists existing Collaborative Task Worlds on this host for `area`. */
+  readonly listTaskWorlds: (area: WorldId) => Effect.Effect<ReadonlyArray<WorldListItem>>;
   /** Rolls back or removes a worker workspace `<worldDir>/.worktrees/<worker>`. */
   readonly discardWorkerWorkspace: (workerPath: string) => Effect.Effect<void, string>;
   /**
@@ -133,6 +135,7 @@ export const WorldThreadHooks = Context.Reference<{
     taskWorldArea: () => Effect.undefined,
     environment: () => Effect.succeed({}),
     prepareWorkerWorkspace: () => Effect.undefined,
+    listTaskWorlds: () => Effect.succeed([]),
     discardWorkerWorkspace: () => Effect.void,
     followRelease: () => Effect.void,
   }),

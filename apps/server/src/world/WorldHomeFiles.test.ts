@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { ThreadId } from "@t3tools/contracts";
+import { ThreadId, WorldId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
@@ -68,5 +68,33 @@ it.effect("refuses a thread it does not know", () =>
       assert.include(result.failure.message, "was not found");
     }
     assert.deepStrictEqual(kept, []);
+  }),
+);
+
+it.effect("lists Task Worlds for an area through WorldThreadHooks", () =>
+  Effect.gen(function* () {
+    const expected = [
+      {
+        slug: "fix-login",
+        area: WorldId.make("schnau"),
+        path: "/home/user/worlds/schnau/fix-login",
+        repos: [{ name: "git.schnau.dev/schnau/t3code", dir: "t3code" }],
+        threadCount: 2,
+      },
+    ] as const;
+    const layer = WorldHomeFiles.layer.pipe(
+      Layer.provide(Layer.mock(ProjectionStore.ProjectionStoreV2)({})),
+      Layer.provide(Layer.mock(VcsStatusBroadcaster.VcsStatusBroadcaster)({})),
+      Layer.provide(
+        Layer.mock(WorldThreadHooks)({
+          listTaskWorlds: (area) => Effect.succeed(area === WorldId.make("schnau") ? expected : []),
+        }),
+      ),
+    );
+    const result = yield* WorldHomeFiles.WorldHomeFiles.pipe(
+      Effect.flatMap((files) => files.list({ area: WorldId.make("schnau") })),
+      Effect.provide(layer),
+    );
+    assert.deepStrictEqual(result, { worlds: expected });
   }),
 );

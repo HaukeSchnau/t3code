@@ -4,9 +4,12 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   declaredWorldsFromConfigs,
   fileProjectsIntoWorlds,
+  worldEnterCommand,
   worldOfScopeKey,
   worldRepoName,
+  worldRepoWorktreesLabel,
   worldScopeKey,
+  worldSummary,
   worldUsageLabels,
 } from "./worlds.ts";
 
@@ -230,5 +233,61 @@ describe("worldUsageLabels", () => {
       memory: "1 MB memory",
       detail: null,
     });
+  });
+});
+
+describe("Task World helpers", () => {
+  it("quotes safe and shell-special paths or slugs in worldEnterCommand", () => {
+    expect(worldEnterCommand("/home/u/worlds/schnau/fix-login")).toBe(
+      "world enter /home/u/worlds/schnau/fix-login",
+    );
+    expect(worldEnterCommand("fix login's bug")).toBe("world enter 'fix login'\\''s bug'");
+    expect(worldEnterCommand("-bad")).toBe("world enter '-bad'");
+  });
+
+  it("formats active jj worktree labels", () => {
+    expect(worldRepoWorktreesLabel(undefined)).toBeNull();
+    expect(worldRepoWorktreesLabel([])).toBeNull();
+    expect(worldRepoWorktreesLabel(["lead"])).toBe("1 worktree");
+    expect(worldRepoWorktreesLabel(["lead", "worker-1"])).toBe("2 worktrees");
+  });
+
+  it("summarizes Task World availability, repos, and collaborating threads", () => {
+    expect(
+      worldSummary({
+        world: "schnau",
+        path: "/home/u/worlds/schnau/fix-auth",
+        available: false,
+        slug: "fix-auth",
+        repos: [],
+        refusals: [],
+      }),
+    ).toBe("Task World status is unavailable");
+
+    expect(
+      worldSummary({
+        world: "schnau",
+        path: "/home/u/worlds/schnau/fix-auth",
+        available: true,
+        slug: "fix-auth",
+        repos: [
+          {
+            repo: "git.schnau.dev/schnau/t3code",
+            dir: "t3code",
+            checkedOut: true,
+            dirty: 0,
+            commits: 0,
+            branches: [],
+            worktrees: ["lead", "w1"],
+            lostOnTeardown: false,
+          },
+        ],
+        threads: [
+          { threadId: "t1" as never, title: "Lead" },
+          { threadId: "t2" as never, title: "Worker", worker: "w1" },
+        ],
+        refusals: [],
+      }),
+    ).toBe("1 repo checked out · 2 threads");
   });
 });

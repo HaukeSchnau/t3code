@@ -18,7 +18,11 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { Atom, AtomRegistry } from "effect/reactivity";
 
-import { createEnvironmentRpcCommand, createEnvironmentSubscriptionAtomFamily } from "./runtime.ts";
+import {
+  createEnvironmentRpcCommand,
+  createEnvironmentRpcQueryAtomFamily,
+  createEnvironmentSubscriptionAtomFamily,
+} from "./runtime.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
@@ -535,6 +539,13 @@ export function createVcsEnvironmentAtoms<R, E>(
     keepWorldHomeFile: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:vcs:world-keep-home-file",
       tag: WS_METHODS.worldKeepHomeFile,
+    }),
+    // Existing Collaborative Task Worlds on an environment for joining from a draft thread.
+    listTaskWorlds: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:vcs:world-list",
+      tag: WS_METHODS.worldList,
+      staleTimeMs: 5_000,
+      idleTtlMs: 10_000,
     }),
     jjAssignPaths: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:vcs:jj-assign-paths",
