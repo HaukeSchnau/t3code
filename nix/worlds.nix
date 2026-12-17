@@ -21,9 +21,15 @@ pkgs.buildGoModule {
   inherit src;
   # Omit subPackages so checkPhase tests every package (including internal/*) while
   # buildPhase still installs only the two main binaries (catalogfs and world).
-  ldflags = [ "-X main.revision=${rev}" ];
+  ldflags = [
+    "-X main.revision=${rev}"
+    "-X worlds/internal/catalog.pinnedGit=${pkgs.git}/bin/git"
+    "-X worlds/internal/taskworld.pinnedGit=${pkgs.git}/bin/git"
+    "-X worlds/internal/taskworld.pinnedJJ=${pkgs.jujutsu}/bin/jj"
+  ];
   vendorHash = "sha256-/f6ORGHQit1hSvBLsemfpWiFSOvj+gAXRyxQXZAj61Q=";
   env.CGO_ENABLED = "0";
+  __darwinAllowLocalNetworking = true;
   nativeBuildInputs = [ pkgs.makeWrapper ];
   nativeCheckInputs = [
     pkgs.git

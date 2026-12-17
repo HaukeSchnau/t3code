@@ -10,6 +10,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"strings"
@@ -118,12 +119,18 @@ func Pack(worldDir, outDir string) (*PackResult, error) {
 			return nil
 		}
 		if d.IsDir() && ExcludedDirs[d.Name()] && !isVCSPath(slashRel) && !protectedDirs[slashRel] {
-			return filepath.SkipDir
+			if shouldExcludeCacheDir(absWorld, m, slashRel) {
+				return filepath.SkipDir
+			}
 		}
 
-		// Skip host-auth symlinks inside .env/{claude,codex}; Unpack recreates them on the target host.
-		if (strings.HasPrefix(slashRel, ".env/claude/") || strings.HasPrefix(slashRel, ".env/codex/")) &&
-			d.Type()&os.ModeSymlink != 0 {
+		// Skip host-auth symlinks and credential files inside .env/{claude,codex} regardless of
+		// file type (e.g. regular files written by token refresh or macOS Keychain fallback);
+		// Unpack recreates host links on the target host.
+		if isHostEnvAuthEntry(slashRel, d.Type()&os.ModeSymlink != 0) {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
 			return nil
 		}
 
@@ -246,7 +253,7 @@ func collectProtectedDirs(absWorld string, m *Manifest) (map[string]bool, error)
 		sawVCS := false
 		if _, err := os.Stat(filepath.Join(absDir, ".git")); err == nil {
 			sawVCS = true
-			out, err := runCmd(absDir, append(gitNoPromptEnv(), "GIT_OPTIONAL_LOCKS=0"), "git", "ls-files", "-z")
+			out, err := runCmd(absDir, append(gitNoPromptEnv(), "GIT_OPTIONAL_LOCKS=0"), gitBin(), "ls-files", "-z")
 			if err != nil {
 				return fmt.Errorf("git ls-files in %s: %w", relRoot, err)
 			}
@@ -261,7 +268,7 @@ func collectProtectedDirs(absWorld string, m *Manifest) (map[string]bool, error)
 		}
 		if _, err := os.Stat(filepath.Join(absDir, ".jj")); err == nil {
 			sawVCS = true
-			out, err := runCmd(absDir, gitNoPromptEnv(), "jj", "--ignore-working-copy", "file", "list", "--color=never")
+			out, err := runCmd(absDir, gitNoPromptEnv(), jjBin(), "--ignore-working-copy", "file", "list", "--color=never")
 			if err != nil {
 				return fmt.Errorf("jj file list in %s: %w", relRoot, err)
 			}
@@ -311,6 +318,61 @@ func collectProtectedDirs(absWorld string, m *Manifest) (map[string]bool, error)
 		return nil, err
 	}
 	return protected, nil
+}
+
+func isHostEnvAuthEntry(slashRel string, isSymlink bool) bool {
+	if isSymlink && (strings.HasPrefix(slashRel, ".env/claude/") || strings.HasPrefix(slashRel, ".env/codex/")) {
+		return true
+	}
+	return slashRel == ".env/claude/.credentials.json" || slashRel == ".env/codex/auth.json"
+}
+
+func owningRepoForPath(absWorld string, m *Manifest, slashRel string) (gitDir, workTree, relInRepo string, ok bool) {
+	for _, re := range m.Repos {
+		if strings.HasPrefix(slashRel, re.Dir+"/") {
+			primary := filepath.Join(absWorld, filepath.FromSlash(re.Dir))
+			return filepath.Join(primary, ".git"), primary, strings.TrimPrefix(slashRel, re.Dir+"/"), true
+		}
+	}
+	if strings.HasPrefix(slashRel, ".worktrees/") {
+		rest := strings.TrimPrefix(slashRel, ".worktrees/")
+		if slash := strings.IndexByte(rest, '/'); slash > 0 {
+			worker := rest[:slash]
+			afterWorker := rest[slash+1:]
+			for _, re := range m.Repos {
+				if strings.HasPrefix(afterWorker, re.Dir+"/") {
+					// Secondary jj worker workspaces have no .git of their own; evaluate ignore
+					// rules using the primary repo's .git paired with the worker's work tree.
+					primaryGit := filepath.Join(absWorld, filepath.FromSlash(re.Dir), ".git")
+					workerTree := filepath.Join(absWorld, ".worktrees", worker, filepath.FromSlash(re.Dir))
+					return primaryGit, workerTree, strings.TrimPrefix(afterWorker, re.Dir+"/"), true
+				}
+			}
+		}
+	}
+	if strings.HasPrefix(slashRel, "agent-notes/") {
+		notes := filepath.Join(absWorld, "agent-notes")
+		return filepath.Join(notes, ".git"), notes, strings.TrimPrefix(slashRel, "agent-notes/"), true
+	}
+	return "", "", "", false
+}
+
+func shouldExcludeCacheDir(absWorld string, m *Manifest, slashRel string) bool {
+	gitDir, workTree, relInRepo, inRepo := owningRepoForPath(absWorld, m, slashRel)
+	if !inRepo {
+		return true
+	}
+	return isGitIgnored(gitDir, workTree, relInRepo)
+}
+
+func isGitIgnored(gitDir, workTree, relInRepo string) bool {
+	if _, err := os.Stat(gitDir); err != nil {
+		return false
+	}
+	cmd := exec.Command(gitBin(), "--git-dir="+gitDir, "--work-tree="+workTree, "check-ignore", "-q", "--", relInRepo)
+	cmd.Dir = workTree
+	cmd.Env = append(gitNoPromptEnv(), "GIT_OPTIONAL_LOCKS=0")
+	return cmd.Run() == nil
 }
 
 // Unpack restores a Slim Capsule into targetDir, rebinding each repo's objects/info/alternates
