@@ -54,7 +54,7 @@ export class VcsTurnHooks extends Context.Reference<{
     readonly sourceThreadId: ThreadId;
     readonly targetThreadId: ThreadId;
     readonly title: string;
-  }) => Effect.Effect<string | null>;
+  }) => Effect.Effect<string | null, VcsTurnHookError>;
   /** Moves a fork's file changes into its parent's working copy. */
   readonly mergeBackFiles: (input: {
     readonly sourceThreadId: ThreadId;

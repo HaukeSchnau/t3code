@@ -64,13 +64,16 @@ import {
   hasTaskModeWorld,
   isT3ManagedTaskWorld,
   isTaskWorld,
+  prepareTaskWorldWorker,
   pushTaskWorldNotes,
   readTaskWorldStatus,
   removeTaskWorld,
+  removeTaskWorldWorker,
   taskWorldCheckouts,
   taskWorldEnv,
   taskWorldInstructions,
   taskWorldLooseFiles,
+  taskWorldWorkerAt,
 } from "./TaskWorlds.ts";
 import { looseFiles, removeEmptyTree } from "./looseFiles.ts";
 import {
@@ -318,7 +321,7 @@ const make = Effect.gen(function* () {
 
   const checkouts = Effect.fn("ThreadWorlds.checkouts")(function* (cwd: string) {
     const taskWorld = taskWorldAt(cwd);
-    if (taskWorld !== undefined) return taskWorldCheckouts(taskWorld);
+    if (taskWorld !== undefined) return taskWorldCheckouts(taskWorld, cwd);
     const world = yield* threadWorld(cwd);
     if (world?.thread === undefined) return [];
     return worldCheckouts(yield* daemonRepos(world.socket, world.thread), world.root);
@@ -702,8 +705,22 @@ const make = Effect.gen(function* () {
     if (taskWorld === undefined) return undefined;
     const current = yield* settings;
     const catalogPath = configuredCatalogPath(current?.worlds[taskWorld.manifest.area], platform);
-    return taskWorldInstructions({ found: taskWorld, catalogPath });
+    return taskWorldInstructions({ found: taskWorld, catalogPath, cwd });
   });
+
+  const taskWorldArea = (cwd: string | null): Effect.Effect<WorldId | undefined> =>
+    Effect.sync(() => {
+      if (cwd === null || isInWorlds(config.baseDir, cwd)) return undefined;
+      try {
+        const real = NodeFS.realpathSync(cwd);
+        if (isInWorlds(config.baseDir, real) || !NodeFS.statSync(real).isDirectory()) {
+          return undefined;
+        }
+        return findTaskWorld(real)?.manifest.area;
+      } catch {
+        return undefined;
+      }
+    });
 
   const taskWorldEnvironment = (
     cwd: string | null,
@@ -717,6 +734,44 @@ const make = Effect.gen(function* () {
         return {};
       }
     });
+
+  const prepareWorkerWorkspace = Effect.fn("ThreadWorlds.prepareWorkerWorkspace")(
+    function* (input: {
+      readonly cwd: string | null;
+      readonly worker: string;
+      readonly rev?: string | undefined;
+    }) {
+      const taskWorld = taskWorldAt(input.cwd);
+      if (taskWorld === undefined) return undefined;
+      const parentWorker = taskWorldWorkerAt(taskWorld, input.cwd);
+      const prepared = yield* prepareTaskWorldWorker({
+        worldDir: taskWorld.root,
+        worker: input.worker,
+        ...(input.rev === undefined ? {} : { rev: input.rev }),
+        ...(parentWorker === undefined ? {} : { parentWorker: parentWorker.worker }),
+      }).pipe(
+        Effect.provide(context),
+        Effect.mapError((error) => error.message),
+      );
+      return prepared.path;
+    },
+  );
+
+  const discardWorkerWorkspace = Effect.fn("ThreadWorlds.discardWorkerWorkspace")(function* (
+    workerPath: string,
+  ) {
+    const taskWorld = taskWorldAt(workerPath);
+    if (taskWorld === undefined) return;
+    const worker = taskWorldWorkerAt(taskWorld, workerPath);
+    if (worker === undefined) return;
+    yield* removeTaskWorldWorker({
+      worldDir: taskWorld.root,
+      worker: worker.worker,
+    }).pipe(
+      Effect.provide(context),
+      Effect.mapError((error) => error.message),
+    );
+  });
 
   const pushNotesWith = Effect.fn("ThreadWorlds.pushNotesWith")(function* (
     root: string,
@@ -761,7 +816,7 @@ const make = Effect.gen(function* () {
         }
         yield* writeCheckoutBaselines({
           threadId: input.threadId,
-          checkouts: taskWorldCheckouts(taskWorld),
+          checkouts: taskWorldCheckouts(taskWorld, input.cwd),
           ordinal: input.ordinal,
           requestedAt: input.requestedAt,
         }).pipe(Effect.provide(context));
@@ -823,7 +878,10 @@ const make = Effect.gen(function* () {
     inWorld,
     claudePreToolUse,
     instructions,
+    taskWorldArea,
     environment: taskWorldEnvironment,
+    prepareWorkerWorkspace,
+    discardWorkerWorkspace,
     readStatus,
     keepHomeFile,
     threadWorld,
@@ -849,7 +907,10 @@ export const layer = Layer.effect(
       repositoryFolder: worlds.repositoryFolder,
       claudePreToolUse: worlds.claudePreToolUse,
       instructions: worlds.instructions,
+      taskWorldArea: worlds.taskWorldArea,
       environment: worlds.environment,
+      prepareWorkerWorkspace: worlds.prepareWorkerWorkspace,
+      discardWorkerWorkspace: worlds.discardWorkerWorkspace,
       turnEnded: worlds.turnEnded,
       prepareRewind: worlds.prepareRewind,
       rewound: worlds.rewound,

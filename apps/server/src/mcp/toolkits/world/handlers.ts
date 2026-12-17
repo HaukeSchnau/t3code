@@ -14,9 +14,11 @@ import {
   addTaskWorldRepo,
   configuredWorldsDir,
   defaultWorldsDir,
+  ensureTaskWorldWorkerRepo,
   findTaskWorld,
   listTaskWorlds,
   readTaskWorldStatus,
+  taskWorldWorkerAt,
 } from "../../../world/TaskWorlds.ts";
 import { isInWorlds } from "../../../world/threadWorldPaths.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -158,12 +160,27 @@ const handlers = {
   world_add: McpToolAccess.writes(
     (input) =>
       Effect.gen(function* () {
+        const scope = yield* McpInvocationContext.McpInvocationContext;
         const found = yield* resolveTargetTaskWorld(input.worldDir, "write");
-        return yield* addTaskWorldRepo({
+        const added = yield* addTaskWorldRepo({
           worldDir: found.root,
           repo: input.repo,
           ...(input.dir === undefined ? {} : { dir: input.dir }),
         }).pipe(Effect.mapError((error) => orchestrationError(error.message)));
+        // When a worker thread calls world_add, also materialize its own jj workspace for the repo.
+        if (scope.thread !== undefined) {
+          const { cwd } = yield* callerThreadCwd(scope.thread.threadId);
+          const worker = taskWorldWorkerAt(found, cwd);
+          if (worker !== undefined) {
+            const workerRepoPath = yield* ensureTaskWorldWorkerRepo({
+              worldDir: found.root,
+              worker: worker.worker,
+              repo: added.dir,
+            }).pipe(Effect.mapError((error) => orchestrationError(error.message)));
+            return { ...added, path: workerRepoPath };
+          }
+        }
+        return added;
       }),
     { linkedCallers: { refused: "check out repositories in a Task World" } },
   ),

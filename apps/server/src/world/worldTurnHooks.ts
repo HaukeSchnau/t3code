@@ -6,10 +6,14 @@
 import { JJ_TURN_TRAILER, type ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 
 import { threadTrailerRevset } from "../jj/JjTurnService.ts";
-import { VcsTurnHooks } from "../orchestration-v2/VcsTurnHooks.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import { VcsTurnHookError, VcsTurnHooks } from "../orchestration-v2/VcsTurnHooks.ts";
 import { runWorkspaceCommandOrFail } from "../workspace/WorkspaceCommand.ts";
+import { taskWorldWorkerId } from "./TaskWorlds.ts";
 import { WorldThreadHooks } from "./WorldThreadHooks.ts";
 
 const CHECKOUT_CONCURRENCY = 4;
@@ -19,6 +23,8 @@ export const layer = Layer.effect(
   VcsTurnHooks,
   Effect.gen(function* () {
     const inner = yield* VcsTurnHooks;
+    const projections = yield* Effect.serviceOption(ProjectionStore.ProjectionStoreV2);
+    const projects = yield* Effect.serviceOption(ProjectStore.ProjectStoreV2);
     // Read when a turn starts or ends, from the runtime that provides the thread worlds.
     const eachCheckout = (cwd: string, run: (checkout: string) => Effect.Effect<void>) =>
       Effect.flatMap(WorldThreadHooks, (worlds) => worlds.checkouts(cwd)).pipe(
@@ -35,6 +41,31 @@ export const layer = Layer.effect(
           }),
         ),
       );
+    const resolveSourceCwd = Effect.fn("WorldTurnHooks.resolveSourceCwd")(function* (
+      sourceThreadId: ThreadId,
+    ) {
+      if (Option.isNone(projections)) return null;
+      const shell = yield* projections.value.getThreadShell(sourceThreadId).pipe(
+        Effect.mapError(
+          (cause) =>
+            new VcsTurnHookError({
+              detail: `Could not read source thread before forking: ${String(cause)}`,
+            }),
+        ),
+      );
+      if (shell === null) return null;
+      if (shell.worktreePath !== null) return shell.worktreePath;
+      if (Option.isNone(projects)) return null;
+      const project = yield* projects.value.get(shell.projectId).pipe(
+        Effect.mapError(
+          (cause) =>
+            new VcsTurnHookError({
+              detail: `Could not read source thread project before forking: ${String(cause)}`,
+            }),
+        ),
+      );
+      return Option.isSome(project) ? project.value.workspaceRoot : null;
+    });
     return {
       ...inner,
       turnStarted: Effect.fn("WorldTurnHooks.turnStarted")(function* (input) {
@@ -44,6 +75,35 @@ export const layer = Layer.effect(
       sealTurn: Effect.fn("WorldTurnHooks.sealTurn")(function* (input) {
         yield* inner.sealTurn(input);
         yield* eachCheckout(input.cwd, (cwd) => inner.sealTurn({ ...input, cwd }));
+      }),
+      prepareForkWorkspace: Effect.fn("WorldTurnHooks.prepareForkWorkspace")(function* (input) {
+        const sourceCwd = yield* resolveSourceCwd(input.sourceThreadId);
+        if (sourceCwd !== null) {
+          const worlds = yield* WorldThreadHooks;
+          const isTask = (yield* worlds.instructions(sourceCwd)) !== undefined;
+          if (isTask) {
+            const workerPath = yield* worlds
+              .prepareWorkerWorkspace({
+                cwd: sourceCwd,
+                worker: taskWorldWorkerId("fork", input.targetThreadId),
+              })
+              .pipe(
+                Effect.mapError(
+                  (reason) =>
+                    new VcsTurnHookError({
+                      detail: `Could not create an isolated jj workspace for the forked thread: ${reason}`,
+                    }),
+                ),
+              );
+            if (workerPath === undefined) {
+              return yield* new VcsTurnHookError({
+                detail: "Could not resolve the Task World to isolate the forked thread.",
+              });
+            }
+            return workerPath;
+          }
+        }
+        return yield* inner.prepareForkWorkspace(input);
       }),
     };
   }),

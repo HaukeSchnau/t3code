@@ -65,6 +65,7 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ManagedWorkspaces from "../workspace/ManagedWorkspaces.ts";
+import { WorldThreadHooks } from "../world/WorldThreadHooks.ts";
 import * as LocalPlacement from "../placement/LocalPlacement.ts";
 import { PlacementNoRoom } from "../placement/PlacementNoRoom.ts";
 import type { ManagedWorkspaceError } from "../workspace/WorkspaceCommand.ts";
@@ -1760,29 +1761,35 @@ const make = Effect.gen(function* () {
   ) {
     // Scratch has no Git repository. Normalize before folder allocation so
     // durable preparation and retries use the thread's own Scratch folder.
+    const projectOption = yield* projects
+      .getById(request.projectId)
+      .pipe(Effect.mapError(mapError(request, "resolve-project")));
+    const existingTaskWorldArea =
+      request.workspaceStrategy.type === "existing_worktree"
+        ? yield* (yield* WorldThreadHooks).taskWorldArea(request.workspaceStrategy.worktreePath)
+        : undefined;
+    const joinsExistingTaskWorld =
+      existingTaskWorldArea !== undefined &&
+      Option.isSome(projectOption) &&
+      (projectOption.value.world == null || projectOption.value.world === existingTaskWorldArea);
     const input: ThreadLaunchInput =
       request.workspaceStrategy.type === "worktree" &&
       (yield* managedFolders.isScratchProject(request.projectId))
         ? { ...request, workspaceStrategy: { type: "root" } }
         : request.workspaceStrategy.type !== "workspace" &&
+            !joinsExistingTaskWorld &&
             (yield* isWorldProject(request.projectId).pipe(
               Effect.mapError(mapError(request, "resolve-project")),
             ))
-          ? // Every thread in a world gets its own thread world (patches/worlds.md).
+          ? // Every thread in a legacy world gets its own thread world; Task Worlds allow joining.
             { ...request, workspaceStrategy: { type: "workspace" } }
           : request;
     yield* ProjectCloneTracker.rejectCommandsDuringClone(cloneTracker, {
       type: "thread.create",
       projectId: input.projectId,
     }).pipe(Effect.mapError(mapError(input, "resolve-project")));
-    const project = yield* projects.getById(input.projectId).pipe(
-      Effect.mapError(mapError(input, "resolve-project")),
-      Effect.flatMap(
-        Option.match({
-          onNone: () => Effect.fail(mapError(input, "resolve-project")("Project not found.")),
-          onSome: Effect.succeed,
-        }),
-      ),
+    const project = yield* Effect.fromOption(projectOption).pipe(
+      Effect.mapError(() => mapError(input, "resolve-project")("Project not found.")),
     );
     if (input.reuseExistingThread === true && input.threadId === undefined) {
       return yield* mapError(

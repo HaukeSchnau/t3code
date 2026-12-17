@@ -7326,11 +7326,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const forkWorkspace =
       command.sideChat === true
         ? null
-        : yield* vcsTurnHooks.prepareForkWorkspace({
-            sourceThreadId: command.sourceThreadId,
-            targetThreadId: command.targetThreadId,
-            title: planned.targetThread.title,
-          });
+        : yield* vcsTurnHooks
+            .prepareForkWorkspace({
+              sourceThreadId: command.sourceThreadId,
+              targetThreadId: command.targetThreadId,
+              title: planned.targetThread.title,
+            })
+            .pipe(mapDispatchError(command));
     const targetThread =
       forkWorkspace === null
         ? planned.targetThread
