@@ -985,7 +985,7 @@ const layerRuntimeCoreDependenciesWithoutProviders = Layer.mergeAll(
     Layer.mergeAll(
       // A thread world's checkouts get jj's turn hooks too (patches/worlds.md).
       WorldTurnHooks.layer.pipe(Layer.provide(JjTurnHooks.layer)),
-      ProviderThreadEnvironment.layer,
+      ProviderThreadEnvironment.layer.pipe(Layer.provide(ProjectionStoreV2.layer)),
       FollowUpHints.layer,
       layerThreadWorlds,
     ),

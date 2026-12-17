@@ -56,6 +56,22 @@ import {
   withWorkspaceLease,
   withWorkspaceRemovalReservation,
 } from "../workspace/workspaceLease.ts";
+import {
+  configuredCatalogPath,
+  configuredWorldsDir,
+  ensureTaskWorldEnvDirs,
+  findTaskWorld,
+  hasTaskModeWorld,
+  isT3ManagedTaskWorld,
+  isTaskWorld,
+  pushTaskWorldNotes,
+  readTaskWorldStatus,
+  removeTaskWorld,
+  taskWorldCheckouts,
+  taskWorldEnv,
+  taskWorldInstructions,
+  taskWorldLooseFiles,
+} from "./TaskWorlds.ts";
 import { looseFiles, removeEmptyTree } from "./looseFiles.ts";
 import {
   type CapsuleResidue,
@@ -111,7 +127,8 @@ const make = Effect.gen(function* () {
   const settingsService = yield* ServerSettings.ServerSettingsService;
   const threads = yield* ProjectionStore.ProjectionStoreV2;
   const environment = yield* HostProcess.Environment;
-  const available = isolatedWorkspacesAvailable(yield* HostProcess.Platform, environment);
+  const platform = yield* HostProcess.Platform;
+  const available = isolatedWorkspacesAvailable(platform, environment);
   const context = yield* Effect.context<
     | ProcessRunner.ProcessRunner
     | CheckpointStore.CheckpointStore
@@ -254,13 +271,54 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const status = (cwd: string) =>
-    threadWorld(cwd).pipe(
+  const taskWorldAt = (cwd: string | null | undefined) =>
+    cwd == null || isInWorlds(config.baseDir, cwd) ? undefined : findTaskWorld(cwd);
+
+  const readTaskStatus = Effect.fn("ThreadWorlds.readTaskStatus")(function* (
+    root: string,
+    area: WorldId,
+  ): Effect.fn.Return<WorldThreadStatus> {
+    const statusResult = yield* readTaskWorldStatus(root).pipe(
+      Effect.provide(context),
+      Effect.catch((error) =>
+        Effect.succeed<WorldThreadStatus>({
+          world: area,
+          path: root,
+          available: false,
+          message: error.message,
+          repos: [],
+          refusals: [],
+        }),
+      ),
+    );
+    const notesError = notesErrors.get(root);
+    return {
+      ...statusResult,
+      repos:
+        notesError === undefined
+          ? statusResult.repos
+          : statusResult.repos.map((repo) =>
+              repo.dir === "agent-notes" && repo.error === undefined
+                ? { ...repo, error: notesError, lostOnTeardown: true }
+                : repo,
+            ),
+    };
+  });
+
+  const status = (cwd: string) => {
+    const taskWorld = taskWorldAt(cwd);
+    if (taskWorld !== undefined) {
+      return readTaskStatus(taskWorld.root, taskWorld.manifest.area);
+    }
+    return threadWorld(cwd).pipe(
       Effect.flatMap((world) => (world === undefined ? Effect.undefined : readStatus(world))),
       Effect.orElseSucceed(() => undefined),
     );
+  };
 
   const checkouts = Effect.fn("ThreadWorlds.checkouts")(function* (cwd: string) {
+    const taskWorld = taskWorldAt(cwd);
+    if (taskWorld !== undefined) return taskWorldCheckouts(taskWorld);
     const world = yield* threadWorld(cwd);
     if (world?.thread === undefined) return [];
     return worldCheckouts(yield* daemonRepos(world.socket, world.thread), world.root);
@@ -346,6 +404,20 @@ const make = Effect.gen(function* () {
       // The mirror even while the checkout is open: an idle close between two reads of one
       // diff would otherwise lose the second.
       if (scope.repositoryPath == null) return scope.cwd;
+      const taskWorld = taskWorldAt(scope.cwd);
+      if (taskWorld !== undefined) {
+        const candidate = NodePath.resolve(scope.repositoryPath);
+        const rel = NodePath.relative(taskWorld.root, candidate);
+        if (
+          rel !== "" &&
+          !rel.startsWith("..") &&
+          !NodePath.isAbsolute(rel) &&
+          NodeFS.existsSync(candidate)
+        ) {
+          return candidate;
+        }
+        return scope.cwd;
+      }
       const world = yield* threadWorld(scope.cwd);
       if (world?.thread === undefined) return scope.cwd;
       const repo = (yield* daemonRepos(world.socket, world.thread)).repos?.find(
@@ -524,6 +596,15 @@ const make = Effect.gen(function* () {
         "This thread has no world of its own, so it would run on the host. Start a new thread in this world.",
       );
     }
+    const taskWorld = taskWorldAt(input.cwd);
+    if (taskWorld !== undefined) {
+      yield* Effect.try({
+        try: () => ensureTaskWorldEnvDirs(taskWorld.root),
+        catch: (cause) =>
+          `Could not prepare the Task World's .env directories: ${cause instanceof Error ? cause.message : String(cause)}`,
+      });
+      return;
+    }
     const world = yield* threadWorld(input.cwd);
     if (world === undefined) return;
     // A shelved world comes back from its capsule, with its work and home (patches/capsules.md).
@@ -569,8 +650,9 @@ const make = Effect.gen(function* () {
 
   const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
 
-  const claudePreToolUse = (cwd: string | null): Effect.Effect<HookCallback | undefined> =>
-    (cwd === null ? Effect.undefined : threadWorld(cwd)).pipe(
+  const claudePreToolUse = (cwd: string | null): Effect.Effect<HookCallback | undefined> => {
+    if (cwd === null || taskWorldAt(cwd) !== undefined) return Effect.undefined;
+    return threadWorld(cwd).pipe(
       Effect.map((world) => {
         if (world?.thread === undefined) return undefined;
         const thread = world.thread;
@@ -610,17 +692,43 @@ const make = Effect.gen(function* () {
       }),
       Effect.orElseSucceed(() => undefined),
     );
+  };
 
-  const inWorld = (cwd: string) => Effect.succeed(isInWorlds(config.baseDir, cwd));
+  const inWorld = (cwd: string) =>
+    Effect.succeed(isInWorlds(config.baseDir, cwd) || isTaskWorld(cwd));
 
-  const pushNotes = Effect.fn("ThreadWorlds.pushNotes")(function* (root: string) {
+  const instructions = Effect.fn("ThreadWorlds.instructions")(function* (cwd: string | null) {
+    const taskWorld = taskWorldAt(cwd);
+    if (taskWorld === undefined) return undefined;
+    const current = yield* settings;
+    const catalogPath = configuredCatalogPath(current?.worlds[taskWorld.manifest.area], platform);
+    return taskWorldInstructions({ found: taskWorld, catalogPath });
+  });
+
+  const taskWorldEnvironment = (
+    cwd: string | null,
+  ): Effect.Effect<Readonly<Record<string, string>>> =>
+    Effect.sync(() => {
+      const taskWorld = taskWorldAt(cwd);
+      if (taskWorld === undefined) return {};
+      try {
+        return taskWorldEnv(taskWorld);
+      } catch {
+        return {};
+      }
+    });
+
+  const pushNotesWith = Effect.fn("ThreadWorlds.pushNotesWith")(function* (
+    root: string,
+    push: (dir: string) => Effect.Effect<void, ManagedWorkspaceError, ProcessRunner.ProcessRunner>,
+  ) {
     let lock = notesLocks.get(root);
     if (lock === undefined) {
       lock = yield* Semaphore.make(1);
       notesLocks.set(root, lock);
     }
     yield* lock.withPermits(1)(
-      pushThreadWorldNotes(root).pipe(
+      push(root).pipe(
         Effect.provide(context),
         Effect.tap(() => Effect.sync(() => notesErrors.delete(root))),
         Effect.catch((error) =>
@@ -637,6 +745,8 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const pushNotes = (root: string) => pushNotesWith(root, pushThreadWorldNotes);
+
   const turnEnded = Effect.fn("ThreadWorlds.turnEnded")(
     function* (input: {
       readonly threadId: OrchestrationV2ThreadShell["id"];
@@ -644,6 +754,19 @@ const make = Effect.gen(function* () {
       readonly ordinal: number;
       readonly requestedAt: DateTime.Utc;
     }) {
+      const taskWorld = taskWorldAt(input.cwd);
+      if (taskWorld !== undefined) {
+        if (NodeFS.existsSync(NodePath.join(taskWorld.root, "agent-notes", ".git"))) {
+          yield* pushNotesWith(taskWorld.root, pushTaskWorldNotes).pipe(Effect.forkDetach);
+        }
+        yield* writeCheckoutBaselines({
+          threadId: input.threadId,
+          checkouts: taskWorldCheckouts(taskWorld),
+          ordinal: input.ordinal,
+          requestedAt: input.requestedAt,
+        }).pipe(Effect.provide(context));
+        return;
+      }
       const world = yield* threadWorld(input.cwd);
       if (world?.thread === undefined) return;
       // Pushing waits on the network, so the turn's checkpoint doesn't wait for it.
@@ -699,6 +822,8 @@ const make = Effect.gen(function* () {
     ensure,
     inWorld,
     claudePreToolUse,
+    instructions,
+    environment: taskWorldEnvironment,
     readStatus,
     keepHomeFile,
     threadWorld,
@@ -723,6 +848,8 @@ export const layer = Layer.effect(
       checkoutBranches: worlds.checkoutBranches,
       repositoryFolder: worlds.repositoryFolder,
       claudePreToolUse: worlds.claudePreToolUse,
+      instructions: worlds.instructions,
+      environment: worlds.environment,
       turnEnded: worlds.turnEnded,
       prepareRewind: worlds.prepareRewind,
       rewound: worlds.rewound,
@@ -743,7 +870,6 @@ const WORLD_SWEEP_INTERVAL = "10 minutes";
 export const layerBackground = Layer.effectDiscard(
   Effect.gen(function* () {
     const worlds = yield* make;
-    if (!worlds.available) return;
     const config = yield* ServerConfig.ServerConfig;
     const settingsService = yield* ServerSettings.ServerSettingsService;
     const projects = yield* ProjectService.ProjectService;
@@ -755,7 +881,9 @@ export const layerBackground = Layer.effectDiscard(
 
     const reconcileProjects = Effect.gen(function* () {
       const current = yield* settingsService.getSettings;
+      if (!worlds.available && !hasTaskModeWorld(current.worlds)) return;
       for (const [id, world] of Object.entries(current.worlds)) {
+        if (!worlds.available && world.mode !== "task") continue;
         yield* reconcileWorld(id, world).pipe(
           Effect.catchCause((cause) =>
             Effect.logWarning("Could not reconcile a world's project", { world: id, cause }),
@@ -893,7 +1021,104 @@ export const layerBackground = Layer.effectDiscard(
       }
     });
 
+    const sweepTaskWorlds = Effect.gen(function* () {
+      const current = yield* settingsService.getSettings;
+      const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+      const readActiveUsers = Effect.gen(function* () {
+        const snapshot = yield* threads.getShellSnapshot();
+        const projectRoots = new Map<ProjectId, string | null>();
+        const byRoot = new Map<string, Array<OrchestrationV2ThreadShell>>();
+        for (const shell of [...snapshot.threads, ...snapshot.archivedThreads]) {
+          let cwd = shell.worktreePath;
+          if (cwd === null) {
+            if (!projectRoots.has(shell.projectId)) {
+              const project = yield* projects.getById(shell.projectId);
+              projectRoots.set(
+                shell.projectId,
+                Option.isSome(project) ? project.value.workspaceRoot : null,
+              );
+            }
+            cwd = projectRoots.get(shell.projectId) ?? null;
+          }
+          if (cwd === null || isInWorlds(config.baseDir, cwd)) {
+            continue;
+          }
+          const found = findTaskWorld(cwd);
+          if (found === undefined) continue;
+          const list = byRoot.get(found.root);
+          if (list === undefined) byRoot.set(found.root, [shell]);
+          else list.push(shell);
+        }
+        return byRoot;
+      });
+      const usersByRoot = yield* readActiveUsers;
+      const deletedRoots = (yield* threads.getThreadWorktreePaths({ deleted: true })).flatMap(
+        ({ worktreePath }) => {
+          if (worktreePath === null || isInWorlds(config.baseDir, worktreePath)) return [];
+          const found = findTaskWorld(worktreePath);
+          return found === undefined ? [] : [found.root];
+        },
+      );
+      const candidateRoots = new Set(deletedRoots);
+      for (const root of candidateRoots) {
+        // Keep Task Worlds referenced by any live or archived thread so resumes never lose cwd,
+        // and never touch human CLI-created worlds (which carry no .env/t3-managed.json marker).
+        if ((usersByRoot.get(root)?.length ?? 0) > 0) continue;
+        const found = findTaskWorld(root);
+        if (found === undefined || found.root !== root || !isT3ManagedTaskWorld(root)) continue;
+        const areaWorldsDir = NodePath.resolve(
+          configuredWorldsDir(current.worlds[found.manifest.area]),
+        );
+        if (NodePath.dirname(root) !== areaWorldsDir) continue;
+        const stat = yield* Effect.try({
+          try: () => NodeFS.statSync(root, { throwIfNoEntry: false }),
+          catch: () => undefined,
+        }).pipe(Effect.orElseSucceed(() => undefined));
+        if (stat === undefined) continue;
+        const createdMs = stat.ctimeMs;
+        if (busyReason({ nowMs, createdMs, threads: [] }) !== undefined) {
+          continue;
+        }
+        const decision = teardownDecision({
+          nowMs,
+          createdMs,
+          threads: [],
+          status: yield* worlds.status(root),
+          looseFiles: taskWorldLooseFiles(
+            root,
+            found.manifest.repos.map((r) => r.dir),
+          ),
+        });
+        if (!decision.teardown) {
+          yield* Effect.logDebug("Keeping a Task World", { root, reason: decision.reason });
+          continue;
+        }
+        yield* withWorkspaceLease(
+          root,
+          Effect.gen(function* () {
+            const freshUsers = (yield* readActiveUsers).get(root) ?? [];
+            if (freshUsers.length > 0 || !isT3ManagedTaskWorld(root)) return;
+            const freshFound = findTaskWorld(root);
+            if (freshFound === undefined || freshFound.root !== root) return;
+            const freshLoose = taskWorldLooseFiles(
+              root,
+              freshFound.manifest.repos.map((r) => r.dir),
+            );
+            if (freshLoose.length > 0) return;
+            yield* removeTaskWorld(root, false).pipe(Effect.provide(context));
+            yield* Effect.logInfo("Tore down a Task World", { root });
+          }),
+        ).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("A Task World stays", { root, reason: error.message }),
+          ),
+        );
+      }
+    }).pipe(Effect.catchCause((cause) => Effect.logWarning("Task World sweep failed", { cause })));
+
     const sweep = Effect.gen(function* () {
+      yield* sweepTaskWorlds;
+      if (!worlds.available) return;
       const current = yield* settingsService.getSettings;
       const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
       const usersByRoot = yield* threadsByRoot;

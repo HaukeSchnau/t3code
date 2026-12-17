@@ -89,6 +89,10 @@ export const WorldThreadHooks = Context.Reference<{
     readonly cwd: string;
     readonly path: string;
   }) => Effect.Effect<void, string>;
+  /** Runtime instructions for an agent working inside a Collaborative Task World, or undefined. */
+  readonly instructions: (cwd: string | null) => Effect.Effect<string | undefined>;
+  /** Env/XDG overrides for a Collaborative Task World (empty for legacy or non-world cwds). */
+  readonly environment: (cwd: string | null) => Effect.Effect<Readonly<Record<string, string>>>;
   /**
    * At a forced release restart, before any turn starts again: stops the thread worlds the worldfs
    * daemon's pending upgrade waits on, so it follows its release (patches/worldfs.md). Gives
@@ -112,6 +116,8 @@ export const WorldThreadHooks = Context.Reference<{
     tearDown: (_root, retire) => retire,
     claudePreToolUse: () => Effect.undefined,
     keepHomeFile: () => Effect.fail("This server runs no thread worlds."),
+    instructions: () => Effect.undefined,
+    environment: () => Effect.succeed({}),
     followRelease: () => Effect.void,
   }),
 });
