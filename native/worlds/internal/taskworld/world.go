@@ -629,7 +629,7 @@ func List(worldsRoot string) ([]*Manifest, error) {
 	}
 	var out []*Manifest
 	for _, e := range ents {
-		if !e.IsDir() {
+		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
 			continue
 		}
 		if m, err := LoadManifest(filepath.Join(worldsRoot, e.Name())); err == nil {

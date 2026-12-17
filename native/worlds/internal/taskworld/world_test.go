@@ -528,4 +528,33 @@ func TestOversizedWorkerFileNotesStashAndSymlinkPack(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(unpackedDir, "t3code", "README.md")); err != nil {
 		t.Fatalf("unpacked repo missing README.md: %v", err)
 	}
+
+	// 4. UnpackWithFinalDir stages into a move-owned dir while rewriting OriginDir to finalDir.
+	stageBase := t.TempDir()
+	stageDir := filepath.Join(stageBase, ".t3-unpack-move-1")
+	finalDir := filepath.Join(stageBase, "moved-world")
+	stagedManifest, err := taskworld.UnpackWithFinalDir(capDir, stageDir, finalDir, cacheRoot)
+	if err != nil {
+		t.Fatalf("UnpackWithFinalDir: %v", err)
+	}
+	if stagedManifest.OriginDir != finalDir {
+		t.Fatalf("staged OriginDir = %q, want %q", stagedManifest.OriginDir, finalDir)
+	}
+	listedWhileStaged, err := taskworld.List(stageBase)
+	if err != nil {
+		t.Fatalf("List while staged: %v", err)
+	}
+	if len(listedWhileStaged) != 0 {
+		t.Fatalf("world ls should hide staging dirs, got %+v", listedWhileStaged)
+	}
+	if err := os.Rename(stageDir, finalDir); err != nil {
+		t.Fatalf("rename staged world into finalDir: %v", err)
+	}
+	listedAfterPublish, err := taskworld.List(stageBase)
+	if err != nil || len(listedAfterPublish) != 1 || listedAfterPublish[0].Slug != stagedManifest.Slug {
+		t.Fatalf("List after publish = (%+v, %v), want 1 manifest", listedAfterPublish, err)
+	}
+	if _, err := taskworld.Status(finalDir); err != nil {
+		t.Fatalf("Status after atomic staging rename: %v", err)
+	}
 }
