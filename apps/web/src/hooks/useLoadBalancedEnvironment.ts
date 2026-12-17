@@ -41,6 +41,7 @@ export function usePlacementPreview(
     readonly environmentId: EnvironmentId;
     readonly projectId: ProjectId;
     readonly instanceId: ProviderInstanceId | null;
+    readonly referencedEnvironments?: readonly EnvironmentId[];
   } | null,
 ) {
   const messages = useMessages();
@@ -52,6 +53,9 @@ export function usePlacementPreview(
           input: {
             projectId: target.projectId,
             ...(target.instanceId === null ? {} : { instanceId: target.instanceId }),
+            ...(target.referencedEnvironments && target.referencedEnvironments.length > 0
+              ? { referencedEnvironments: target.referencedEnvironments }
+              : {}),
           },
         }),
     messages,

@@ -6,7 +6,12 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { decidePlacement, type PlacementOption, refersToThisMachine } from "./placement.ts";
+import {
+  decidePlacement,
+  type PlacementOption,
+  referencedContextEnvironments,
+  refersToThisMachine,
+} from "./placement.ts";
 
 const GiB = 1024 ** 3;
 const now = 1_000_000;
@@ -328,9 +333,33 @@ describe("decidePlacement", () => {
 });
 
 describe("refersToThisMachine", () => {
-  it("keeps a launch here for context that refers to this machine, not for its attachments", () => {
-    // Composers add an image or file record beside each attachment; the attachment goes along.
-    expect(refersToThisMachine([{ kind: "image" }, { kind: "file" }])).toBe(false);
-    expect(refersToThisMachine([{ kind: "image" }, { kind: "terminal" }])).toBe(true);
+  it("keeps a launch here for host-local context, not for attachments or linked-machine references", () => {
+    // Composers add image/file records beside attachments, and thread/environment records name an
+    // environment by id; all of them travel with a placed launch.
+    expect(
+      refersToThisMachine([
+        { kind: "image" },
+        { kind: "file" },
+        { kind: "thread" },
+        { kind: "environment" },
+      ]),
+    ).toBe(false);
+    expect(refersToThisMachine([{ kind: "thread" }, { kind: "terminal" }])).toBe(true);
+  });
+});
+
+describe("referencedContextEnvironments", () => {
+  it("returns distinct environment ids from thread and environment records only", () => {
+    const a = EnvironmentId.make("env-a");
+    const b = EnvironmentId.make("env-b");
+    expect(
+      referencedContextEnvironments([
+        { kind: "image" },
+        { kind: "thread", environmentId: a },
+        { kind: "thread", environmentId: a },
+        { kind: "environment", environmentId: b },
+        { kind: "terminal", environmentId: EnvironmentId.make("env-ignored") },
+      ]),
+    ).toEqual([a, b]);
   });
 });
