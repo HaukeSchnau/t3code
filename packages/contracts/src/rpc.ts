@@ -579,7 +579,12 @@ import {
   SourceControlSignInResult,
 } from "./sourceControl.ts";
 import { VcsError } from "./vcs.ts";
-import { WorldHomeFileError, WorldKeepHomeFileInput } from "./world.ts";
+import {
+  WorldHomeFileError,
+  WorldKeepHomeFileInput,
+  WorldListInput,
+  WorldListResult,
+} from "./world.ts";
 import {
   ThreadMoveError,
   ThreadMoveInput,
@@ -675,6 +680,7 @@ export const WS_METHODS = {
   vcsJjAssignPaths: "vcs.jj.assignPaths",
   vcsJjThreadWork: "vcs.jj.threadWork",
   worldKeepHomeFile: "world.keepHomeFile",
+  worldList: "world.list",
   threadMove: "thread.move",
   threadMoveTargets: "thread.moveTargets",
 
@@ -2348,6 +2354,12 @@ const WsWorldKeepHomeFileRpc = Rpc.make(WS_METHODS.worldKeepHomeFile, {
   error: Schema.Union([WorldHomeFileError, EnvironmentAuthorizationError]),
 });
 
+const WsWorldListRpc = Rpc.make(WS_METHODS.worldList, {
+  payload: WorldListInput,
+  success: WorldListResult,
+  error: Schema.Union([WorldHomeFileError, EnvironmentAuthorizationError]),
+});
+
 const WsThreadMoveRpc = Rpc.make(WS_METHODS.threadMove, {
   payload: ThreadMoveInput,
   success: ThreadMoveResult,
@@ -2978,6 +2990,7 @@ export const ForkWsRpcGroup = RpcGroup.make(
   WsVcsJjAssignPathsRpc,
   WsVcsJjThreadWorkRpc,
   WsWorldKeepHomeFileRpc,
+  WsWorldListRpc,
   WsThreadMoveRpc,
   WsThreadMoveTargetsRpc,
   WsHtmlRenderMarkSeenRpc,

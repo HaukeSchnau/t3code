@@ -16,7 +16,9 @@ import {
   ProjectId,
   type ThreadId,
   type WorldId,
+  type WorldListItem,
   type WorldSettings,
+  type WorldThreadMember,
   type WorldThreadStatus,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -70,6 +72,7 @@ import {
   isConfinedTaskWorldRoot,
   isT3ManagedTaskWorld,
   isTaskWorld,
+  listTaskWorlds as listTaskWorldsCli,
   prepareTaskWorldWorker,
   pushTaskWorldNotes,
   readTaskWorldStatus,
@@ -81,6 +84,7 @@ import {
   taskWorldInstructions,
   taskWorldLooseFiles,
   taskWorldWorkerAt,
+  taskWorldWorkerAtCanonical,
   unpackTaskWorld,
 } from "./TaskWorlds.ts";
 import { looseFiles, removeEmptyTree } from "./looseFiles.ts";
@@ -288,15 +292,25 @@ const make = Effect.gen(function* () {
     cwd == null || isInWorlds(config.baseDir, cwd) ? undefined : findTaskWorld(cwd);
 
   const readTaskStatus = Effect.fn("ThreadWorlds.readTaskStatus")(function* (
-    root: string,
-    area: WorldId,
+    taskWorld: NonNullable<ReturnType<typeof findTaskWorld>>,
+    cwd: string,
   ): Effect.fn.Return<WorldThreadStatus> {
+    const root = taskWorld.root;
+    const area = taskWorld.manifest.area;
+    const slug = taskWorld.manifest.slug;
+    const canonicalRoot = canonicalTaskWorldPath(root);
+    const worker = taskWorldWorkerAtCanonical(
+      canonicalRoot,
+      canonicalTaskWorldPath(cwd),
+      root,
+    )?.worker;
     const statusResult = yield* readTaskWorldStatus(root).pipe(
       Effect.provide(context),
       Effect.catch((error) =>
         Effect.succeed<WorldThreadStatus>({
           world: area,
           path: root,
+          slug,
           available: false,
           message: error.message,
           repos: [],
@@ -304,9 +318,44 @@ const make = Effect.gen(function* () {
         }),
       ),
     );
+    const attachedThreads = yield* threads.getShellSnapshot().pipe(
+      Effect.map((snapshot): ReadonlyArray<WorldThreadMember> => {
+        const members: Array<WorldThreadMember> = [];
+        for (const shell of [...snapshot.threads, ...snapshot.archivedThreads]) {
+          if (shell.move?.state === "moved" || shell.worktreePath === null) continue;
+          const canonicalCwd = canonicalTaskWorldPath(shell.worktreePath);
+          if (
+            canonicalCwd !== canonicalRoot &&
+            !canonicalCwd.startsWith(`${canonicalRoot}${NodePath.sep}`)
+          ) {
+            continue;
+          }
+          const memberWorker = taskWorldWorkerAtCanonical(
+            canonicalRoot,
+            canonicalCwd,
+            root,
+          )?.worker;
+          members.push({
+            threadId: shell.id,
+            title: shell.title,
+            ...(memberWorker === undefined ? {} : { worker: memberWorker }),
+          });
+        }
+        return members.toSorted((left, right) => {
+          const leftLead = left.worker === undefined ? 0 : 1;
+          const rightLead = right.worker === undefined ? 0 : 1;
+          if (leftLead !== rightLead) return leftLead - rightLead;
+          return left.title.localeCompare(right.title);
+        });
+      }),
+      Effect.orElseSucceed((): ReadonlyArray<WorldThreadMember> => []),
+    );
     const notesError = notesErrors.get(root);
     return {
       ...statusResult,
+      slug,
+      ...(worker === undefined ? {} : { worker }),
+      threads: attachedThreads,
       repos:
         notesError === undefined
           ? statusResult.repos
@@ -318,10 +367,50 @@ const make = Effect.gen(function* () {
     };
   });
 
+  const listTaskWorlds = Effect.fn("ThreadWorlds.listTaskWorlds")(function* (
+    area: WorldId,
+  ): Effect.fn.Return<ReadonlyArray<WorldListItem>> {
+    const current = yield* settings;
+    const worldSettings = current?.worlds[area];
+    if (worldSettings === undefined || worldSettings.mode !== "task") return [];
+    const worldsDir = configuredWorldsDir(worldSettings);
+    const listed = yield* listTaskWorldsCli(worldsDir).pipe(
+      Effect.provide(context),
+      Effect.orElseSucceed(() => []),
+    );
+    const areaWorlds = listed.filter((item) => item.area === area);
+    if (areaWorlds.length === 0) return [];
+    const snapshot = yield* threads
+      .getShellSnapshot()
+      .pipe(Effect.orElseSucceed(() => ({ threads: [], archivedThreads: [] })));
+    const canonicalActivePaths = [...snapshot.threads, ...snapshot.archivedThreads]
+      .filter((shell) => shell.move?.state !== "moved" && shell.worktreePath !== null)
+      .map((shell) => canonicalTaskWorldPath(shell.worktreePath!));
+    return areaWorlds
+      .map((item): WorldListItem => {
+        const canonicalRoot = canonicalTaskWorldPath(item.path);
+        const prefix = `${canonicalRoot}${NodePath.sep}`;
+        const threadCount = canonicalActivePaths.filter(
+          (canonicalCwd) => canonicalCwd === canonicalRoot || canonicalCwd.startsWith(prefix),
+        ).length;
+        return {
+          slug: item.slug,
+          area,
+          path: item.path,
+          repos: item.repos,
+          threadCount,
+        };
+      })
+      .toSorted((left, right) => {
+        if (left.threadCount !== right.threadCount) return right.threadCount - left.threadCount;
+        return left.slug.localeCompare(right.slug);
+      });
+  });
+
   const status = (cwd: string) => {
     const taskWorld = taskWorldAt(cwd);
     if (taskWorld !== undefined) {
-      return readTaskStatus(taskWorld.root, taskWorld.manifest.area);
+      return readTaskStatus(taskWorld, cwd);
     }
     return threadWorld(cwd).pipe(
       Effect.flatMap((world) => (world === undefined ? Effect.undefined : readStatus(world))),
@@ -995,6 +1084,7 @@ const make = Effect.gen(function* () {
     taskWorldArea,
     environment: taskWorldEnvironment,
     prepareWorkerWorkspace,
+    listTaskWorlds,
     discardWorkerWorkspace,
     readStatus,
     keepHomeFile,
@@ -1024,6 +1114,7 @@ export const layer = Layer.effect(
       taskWorldArea: worlds.taskWorldArea,
       environment: worlds.environment,
       prepareWorkerWorkspace: worlds.prepareWorkerWorkspace,
+      listTaskWorlds: worlds.listTaskWorlds,
       discardWorkerWorkspace: worlds.discardWorkerWorkspace,
       turnEnded: worlds.turnEnded,
       prepareRewind: worlds.prepareRewind,

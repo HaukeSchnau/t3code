@@ -352,7 +352,10 @@ const makeHarness = (options: HarnessOptions = {}) => {
   const keepHomeFile = vi.fn((_: unknown) => Effect.void);
   const layerWorldHomeFiles = Layer.succeed(
     WorldHomeFiles.WorldHomeFiles,
-    WorldHomeFiles.WorldHomeFiles.of({ keep: keepHomeFile }),
+    WorldHomeFiles.WorldHomeFiles.of({
+      keep: keepHomeFile,
+      list: () => Effect.succeed({ worlds: [] }),
+    }),
   );
   // A jj project gets a managed workspace (patches/workspaces.md).
   const layerWrappedManagedWorkspaces = Layer.effect(

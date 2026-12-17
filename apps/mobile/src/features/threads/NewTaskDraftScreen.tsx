@@ -89,6 +89,7 @@ import {
 import { resolveProjectThreadCreationBranch } from "./projectThreadCreationValidation";
 import { resolveDraftProjectSelection } from "./new-task-project-selection";
 import { managedWorkspaceDisplayLabel } from "./managed-workspaces";
+import { workspaceLabel as formatWorkspaceLabel } from "@t3tools/client-runtime/state/workspaces";
 import {
   resolveNewTaskBranchLabel,
   resolveNewTaskWorkspaceLabel,
@@ -599,8 +600,12 @@ export function NewTaskDraftScreen(props: {
     },
     m,
   );
-  const workspaceLabel =
-    managedWorkspaces === null
+  const isWorldProject = flow.isTaskWorldProject;
+  const workspaceLabel = isWorldProject
+    ? flow.selectedWorktreePath === null
+      ? gt`New Task World`
+      : formatWorkspaceLabel(flow.selectedWorktreePath)
+    : managedWorkspaces === null
       ? resolveNewTaskWorkspaceLabel(
           {
             workspaceMode: flow.workspaceMode,
@@ -964,7 +969,20 @@ export function NewTaskDraftScreen(props: {
   const startsNewWorktree = flow.workspaceMode === "worktree";
   const offersRepositoryChoice =
     startsNewWorktree && (flow.worktreeRepositoryChoices?.length ?? 0) > 0;
-  const workspaceControls = (
+  const workspaceControls = isWorldProject ? (
+    <View className="flex-row flex-wrap items-center gap-x-1 px-2">
+      <ComposerInlineControl
+        accessibilityHint={gt`Opens the Task World picker`}
+        accessibilityLabel={gt`Task World: ${{ label: workspaceLabel }}`}
+        chevronDirection="right"
+        disabled={isComposerInteractionLocked}
+        icon="globe"
+        label={workspaceLabel}
+        maxWidth="100%"
+        onPress={() => openContextPicker("NewTaskWorkspace")}
+      />
+    </View>
+  ) : (
     <View className="flex-row flex-wrap items-center gap-x-1 px-2">
       <ComposerInlineControl
         accessibilityHint={

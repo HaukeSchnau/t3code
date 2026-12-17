@@ -15,8 +15,17 @@ export function resolveNewTaskWorkspaceSelection(input: {
   readonly isGitRepo: boolean;
   /** A project folder that is no repository can still take a worktree of one it tracks. */
   readonly tracksGitRepositories?: boolean | undefined;
+  /** A world project is not a git repo, yet a draft may join an existing Task World by path. */
+  readonly isWorld?: boolean | undefined;
 }): ComposerDraftWorkspaceSelection {
   const selection = input.selection ?? input.fallback;
+  if (input.isWorld) {
+    return {
+      mode: "local",
+      branch: null,
+      worktreePath: selection.worktreePath,
+    };
+  }
   if (input.isGitRepo) return selection;
   const mode = resolveSendEnvMode({
     requestedEnvMode: selection.mode,
@@ -199,6 +208,7 @@ export function resolveNewTaskDraftWorkspace(input: {
   readonly defaultModeSettled: boolean;
   readonly isGitRepo: boolean;
   readonly tracksGitRepositories?: boolean | undefined;
+  readonly isWorld?: boolean | undefined;
   readonly branches: Parameters<typeof fillNewTaskWorkspaceBranch>[0]["branches"];
   readonly projectCwd: string | null;
 }): ComposerDraftWorkspaceSelection {
@@ -209,6 +219,7 @@ export function resolveNewTaskDraftWorkspace(input: {
       fallback: { mode: input.defaultMode, branch: null, worktreePath: null },
       isGitRepo: input.isGitRepo,
       tracksGitRepositories: input.tracksGitRepositories,
+      isWorld: input.isWorld,
     }),
     branches: input.branches,
     projectCwd: input.projectCwd,
