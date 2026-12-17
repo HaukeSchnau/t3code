@@ -433,7 +433,9 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
     "opens a fresh session for handoff when a project session moves to the host",
     () =>
       Effect.gen(function* () {
-        const h = yield* makeHarness();
+        const h = yield* makeHarness({
+          environment: [{ name: "T3_ACP_SESSION_LIFECYCLE", value: "1" }],
+        });
         const owner = h.path.join(h.profileDirectory, "antigravity-acp", "session-projects", "old");
         yield* h.fs.makeDirectory(h.path.dirname(owner), { recursive: true });
         yield* h.fs.writeFileString(owner, "0123456789abcdef0123");
@@ -453,20 +455,28 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         });
         const fresh = yield* session.ensureThread({ threadId, modelSelection, runtimePolicy });
         if (!fresh.nativeThreadRef) return yield* Effect.die("Missing fresh session");
-        const failure = yield* session
-          .resumeThread({
-            threadId,
-            providerThread: {
-              ...fresh,
-              nativeThreadRef: { ...fresh.nativeThreadRef, nativeId: "old" },
-            },
-          })
-          .pipe(Effect.flip);
-        expect(failure._tag).toBe("ProviderAdapterResumeThreadError");
+        const old = {
+          ...fresh,
+          nativeThreadRef: { ...fresh.nativeThreadRef, nativeId: "old" },
+        };
+        const resumeOld = session.resumeThread({ threadId, providerThread: old });
+        for (const attempt of ["initial resume", "live retry"]) {
+          expect((yield* Effect.flip(resumeOld))._tag, attempt).toBe(
+            "ProviderAdapterResumeThreadError",
+          );
+        }
+        const readOld = session.readThreadSnapshot({ providerThread: old });
+        expect((yield* Effect.flip(readOld))._tag).toBe("ProviderAdapterReadThreadSnapshotError");
+        const forkOld = session.forkThread({
+          sourceProviderThread: old,
+          targetThreadId: ThreadId.make("fork"),
+        });
+        expect((yield* Effect.flip(forkOld))._tag).toBe("ProviderAdapterForkThreadError");
         const methods = (yield* h.readRequests).map((request) => request.method);
         expect(methods).toContain("session/new");
         expect(methods).not.toContain("session/load");
         expect(methods).not.toContain("session/resume");
+        expect(methods).not.toContain("session/fork");
         expect(yield* h.fs.readFileString(owner)).toBe("0123456789abcdef0123");
       }),
   );
