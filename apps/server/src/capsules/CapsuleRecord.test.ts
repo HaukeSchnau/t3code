@@ -184,5 +184,39 @@ it.effect(
         conflicted.rows.threads.map((row) => row.thread_id),
         ["worker"],
       );
+
+      // A record missing its thread projection row must fail before replacing any redirect row.
+      const missingRowRecords = [
+        exported[0]!,
+        {
+          ...exported[1]!,
+          tables: {
+            ...exported[1]!.tables,
+            orchestration_v2_projection_threads: [],
+          },
+        },
+      ];
+      const missingRowResult = yield* insertThread("lead", {
+        title: "redirect",
+        move: { state: "moved" },
+      }).pipe(
+        Effect.andThen(
+          importThreadRecords({
+            entries: missingRowRecords.map((record) => ({
+              record,
+              rewritePayload: (payload) => payload,
+            })),
+            projectId: "project-m1",
+          }),
+        ),
+        Effect.result,
+        Effect.zipWith(readBack, (result, rows) => ({ result, rows })),
+        Effect.provide(SqlitePersistence.layerMemory),
+      );
+      assert.equal(missingRowResult.result._tag, "Failure");
+      assert.deepEqual(
+        missingRowResult.rows.threads.map((row) => row.thread_id),
+        ["lead"],
+      );
     }),
 );

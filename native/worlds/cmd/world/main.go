@@ -73,7 +73,7 @@ Usage:
   world rm <slug-or-dir> [--force]
   world ls [--root <dir>] [--json]
   world pack <slug-or-dir> --out <dir> [--json]
-  world unpack --from <dir> --to <world-dir> [--cache <dir>] [--json]
+  world unpack --from <dir> --to <world-dir> [--final-dir <world-dir>] [--cache <dir>] [--json]
 `)
 }
 
@@ -439,6 +439,7 @@ func cmdUnpack(args []string) error {
 	fs := flag.NewFlagSet("unpack", flag.ContinueOnError)
 	fromDir := fs.String("from", "", "Slim Capsule directory")
 	toDir := fs.String("to", "", "destination Task World directory")
+	finalDir := fs.String("final-dir", "", "final Task World directory path for rewritten metadata")
 	cacheDir := fs.String("cache", catalog.DefaultCacheRoot, "target host catalog cache root")
 	asJSON := fs.Bool("json", false, "output JSON")
 	if err := parseInterspersed(fs, args); err != nil {
@@ -447,7 +448,7 @@ func cmdUnpack(args []string) error {
 	if *fromDir == "" || *toDir == "" {
 		return fmt.Errorf("usage: world unpack --from <dir> --to <world-dir>")
 	}
-	m, err := taskworld.Unpack(*fromDir, *toDir, *cacheDir)
+	m, err := taskworld.UnpackWithFinalDir(*fromDir, *toDir, *finalDir, *cacheDir)
 	if err != nil {
 		return err
 	}

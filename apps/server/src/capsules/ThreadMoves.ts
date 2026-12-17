@@ -57,7 +57,10 @@ import * as ProjectService from "../project/ProjectService.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
-import { runWorkspaceCommandOrFail } from "../workspace/WorkspaceCommand.ts";
+import {
+  removeWorkspaceDirectory,
+  runWorkspaceCommandOrFail,
+} from "../workspace/WorkspaceCommand.ts";
 import {
   withWorkspaceLease,
   withWorkspaceRemovalReservation,
@@ -79,13 +82,16 @@ import {
 } from "../world/threadWorldPaths.ts";
 import {
   canonicalTaskWorldPath,
+  clearTaskWorldMoveOwner,
   configuredWorldsDir,
   findTaskWorld,
   isConfinedTaskWorldRoot,
   isT3ManagedTaskWorld,
   isValidTaskWorldSlug,
+  markTaskWorldMoveOwner,
   packTaskWorld,
   readTaskWorldManifest,
+  readTaskWorldMoveOwner,
   removeTaskWorld,
   rewriteTaskWorldPath,
   shelvedTaskWorldMatch,
@@ -195,6 +201,8 @@ export class ThreadMoves extends Context.Service<
       readonly reason: string;
       /** Starts the next turn on the target with this message, as an agent's move asks. */
       readonly continuation?: string;
+      /** For automatic Task World rebalance: reject if new collaborators attached before the lease. */
+      readonly expectedThreadIds?: ReadonlyArray<ThreadId>;
     }) => Effect.Effect<{ readonly moveId: string }, ThreadMoveError>;
     /**
      * Moves the thread once its current turn has ended, as an agent's own move asks: the agent
@@ -260,6 +268,10 @@ const make = Effect.gen(function* () {
   const capsulesDir = NodePath.join(config.baseDir, "capsules");
   const outgoingDir = (moveId: string) => NodePath.join(capsulesDir, "outgoing", moveId);
   const incomingDir = (moveId: string) => NodePath.join(capsulesDir, "incoming", moveId);
+  const taskWorldUnpackStageDir = (root: string, moveId: string) => {
+    const safeMoveId = moveId.replace(/[^A-Za-z0-9._-]/g, "_");
+    return NodePath.join(NodePath.dirname(NodePath.resolve(root)), `.t3-unpack-${safeMoveId}`);
+  };
   const shelvedDir = (key: string) => shelvedDirFor(config.baseDir, key);
 
   const now = DateTime.now.pipe(Effect.map(DateTime.formatIso));
@@ -1019,6 +1031,12 @@ const make = Effect.gen(function* () {
         world.kind === "task"
           ? (yield* attachedTaskWorldThreads(world.root, input.threadId)).ids
           : [input.threadId];
+      if (input.expectedThreadIds !== undefined) {
+        const expected = new Set<string>(input.expectedThreadIds);
+        if (threadIds.some((id) => !expected.has(id))) {
+          return yield* fail("A new collaborating thread joined this Task World.");
+        }
+      }
       if (state === "offered") {
         const blocked = yield* groupBlocker(threadIds);
         if (blocked !== undefined) return yield* fail(`The thread can't move now: ${blocked}.`);
@@ -1386,49 +1404,125 @@ const make = Effect.gen(function* () {
         return { state: "failed", error: row.error ?? "Unpacking failed." };
       if (row.state !== "received")
         return { state: "failed", error: `The move is ${row.state} here.` };
-      const file = `${incomingDir(input.moveId)}.tar`;
-      const sha256 = yield* sha256File(file).pipe(Effect.orElseSucceed(() => ""));
-      if (sha256 !== input.sha256 || NodeFS.statSync(file).size !== input.bytes) {
-        yield* setRowState(input.moveId, "target", "failed", "The capsule arrived damaged.");
-        return { state: "failed", error: "The capsule arrived damaged." };
-      }
-      // Before the state reconcile reads, so it never takes this live unpack for a cut-off one.
+      // Guard synchronously before any SQL yield so concurrent unpack calls cannot race and
+      // reconcile never mistakes this live unpack for a cut-off one.
+      if (running.has(input.moveId)) return { state: "pending" };
       running.add(input.moveId);
-      yield* setRowState(input.moveId, "target", "unpacking");
-      yield* Effect.gen(function* () {
-        const dir = incomingDir(input.moveId);
-        yield* removeDir(dir);
-        yield* makeDir(dir);
-        yield* run("ThreadMoves.unpack", "tar", ["-C", dir, "-xf", file]);
-        if (isTaskRow(row)) {
-          yield* unpackTaskWorld({
-            fromDir: dir,
-            toDir: row.root,
-          }).pipe(
-            Effect.provide(processContext),
-            Effect.mapError((error) => fail(error.message)),
-          );
-        } else {
-          yield* importThreadCapsule(
-            row.root,
-            dir,
-            decodeDetail(row.detail_json).projectId ?? "",
-          ).pipe(
-            Effect.provide(processContext),
-            Effect.mapError((error) => fail(error.message)),
-          );
+      let handedOff = false;
+      return yield* Effect.gen(function* () {
+        const claimedAt = yield* now;
+        const claimed = yield* sql<{ readonly move_id: string }>`
+          UPDATE capsule_moves SET state = 'unpacking', error = NULL, updated_at = ${claimedAt}
+          WHERE move_id = ${input.moveId} AND role = 'target' AND state = 'received'
+          RETURNING move_id
+        `.pipe(Effect.orDie);
+        if (claimed.length === 0) {
+          const fresh = yield* readRow(input.moveId, "target");
+          if (fresh?.state === "ready") return { state: "ready" as const };
+          if (fresh?.state === "unpacking") return { state: "pending" as const };
+          if (fresh?.state === "failed") {
+            return { state: "failed" as const, error: fresh.error ?? "Unpacking failed." };
+          }
+          return {
+            state: "failed" as const,
+            error: `The move is ${fresh?.state ?? "missing"} here.`,
+          };
         }
-        yield* setRowState(input.moveId, "target", "ready");
-      }).pipe(
-        Effect.catch((error) =>
-          setRowState(input.moveId, "target", "failed", error.message).pipe(
-            Effect.andThen(removeDir(incomingDir(input.moveId))),
+        const file = `${incomingDir(input.moveId)}.tar`;
+        const sha256 = yield* sha256File(file).pipe(Effect.orElseSucceed(() => ""));
+        const size = yield* Effect.try({
+          try: () => NodeFS.statSync(file).size,
+          catch: () => -1,
+        }).pipe(Effect.orElseSucceed(() => -1));
+        if (sha256 !== input.sha256 || size !== input.bytes) {
+          yield* setRowState(input.moveId, "target", "failed", "The capsule arrived damaged.");
+          return { state: "failed" as const, error: "The capsule arrived damaged." };
+        }
+        let published = false;
+        yield* Effect.gen(function* () {
+          const dir = incomingDir(input.moveId);
+          yield* removeDir(dir);
+          yield* makeDir(dir);
+          yield* run("ThreadMoves.unpack", "tar", ["-C", dir, "-xf", file]);
+          if (isTaskRow(row)) {
+            const stageDir = taskWorldUnpackStageDir(row.root, input.moveId);
+            yield* removeWorkspaceDirectory(stageDir).pipe(Effect.ignore);
+            yield* unpackTaskWorld({
+              fromDir: dir,
+              toDir: stageDir,
+              finalDir: row.root,
+            }).pipe(
+              Effect.provide(processContext),
+              Effect.mapError((error) => fail(error.message)),
+            );
+            yield* Effect.try({
+              try: () => markTaskWorldMoveOwner(stageDir, input.moveId),
+              catch: (cause) =>
+                fail(
+                  `Could not mark staged Task World owner: ${cause instanceof Error ? cause.message : String(cause)}`,
+                ),
+            });
+            yield* withWorkspaceRemovalReservation(
+              fs,
+              pathService,
+              row.root,
+              withWorkspaceLease(
+                row.root,
+                Effect.try({
+                  try: () => {
+                    try {
+                      NodeFS.lstatSync(row.root);
+                      throw new Error(`Target Task World path already exists: ${row.root}`);
+                    } catch (error) {
+                      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+                        throw error;
+                      }
+                    }
+                    NodeFS.renameSync(stageDir, row.root);
+                    published = true;
+                  },
+                  catch: (cause) => fail(cause instanceof Error ? cause.message : String(cause)),
+                }),
+              ),
+            );
+          } else {
+            yield* importThreadCapsule(
+              row.root,
+              dir,
+              decodeDetail(row.detail_json).projectId ?? "",
+            ).pipe(
+              Effect.provide(processContext),
+              Effect.mapError((error) => fail(error.message)),
+            );
+          }
+          yield* setRowState(input.moveId, "target", "ready");
+        }).pipe(
+          Effect.catch((error) =>
+            Effect.gen(function* () {
+              if (isTaskRow(row)) {
+                yield* removeWorkspaceDirectory(
+                  taskWorldUnpackStageDir(row.root, input.moveId),
+                ).pipe(Effect.ignore);
+                if (published && readTaskWorldMoveOwner(row.root) === input.moveId) {
+                  yield* removeTaskWorldRoot(row.root).pipe(Effect.ignore);
+                }
+              }
+              yield* setRowState(input.moveId, "target", "failed", error.message);
+              yield* removeDir(incomingDir(input.moveId));
+            }),
           ),
+          Effect.ensuring(Effect.sync(() => running.delete(input.moveId))),
+          Effect.forkIn(layerScope),
+        );
+        handedOff = true;
+        return { state: "pending" as const };
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            if (!handedOff) running.delete(input.moveId);
+          }),
         ),
-        Effect.ensuring(Effect.sync(() => running.delete(input.moveId))),
-        Effect.forkIn(layerScope),
       );
-      return { state: "pending" };
     },
   );
 
@@ -1559,6 +1653,9 @@ const make = Effect.gen(function* () {
       }
       yield* writeAttachments(expectedThreadIds, input.attachments ?? []);
       yield* setRowState(row.move_id, "target", "active");
+      if (isTaskRow(row)) {
+        yield* Effect.sync(() => clearTaskWorldMoveOwner(row.root));
+      }
       // The event that tells clients the threads are here; the rows above already hold them.
       for (const tid of expectedThreadIds) {
         yield* setMove(tid, arrived);
@@ -1583,14 +1680,19 @@ const make = Effect.gen(function* () {
       if (row.state === "unpacking") return { state: "pending" };
       if (row.state === "ready") {
         if (isTaskRow(row)) {
-          yield* removeTaskWorldRoot(row.root).pipe(
-            Effect.catch((error) =>
-              Effect.logWarning("Could not remove a discarded Task World", {
-                root: row.root,
-                reason: error.message,
-              }),
-            ),
+          yield* removeWorkspaceDirectory(taskWorldUnpackStageDir(row.root, row.move_id)).pipe(
+            Effect.ignore,
           );
+          if (readTaskWorldMoveOwner(row.root) === row.move_id) {
+            yield* removeTaskWorldRoot(row.root).pipe(
+              Effect.catch((error) =>
+                Effect.logWarning("Could not remove a discarded Task World", {
+                  root: row.root,
+                  reason: error.message,
+                }),
+              ),
+            );
+          }
         } else {
           yield* retireMovedThreadWorld(row.root).pipe(
             Effect.provide(processContext),
@@ -1629,14 +1731,21 @@ const make = Effect.gen(function* () {
           // The offer found the root empty, so whatever a cut-off import left there is this move's.
           // Unregistered files stay in the way of the next offer, so they go too.
           if (isTaskRow(row)) {
-            yield* removeTaskWorldRoot(row.root).pipe(
-              Effect.catch((error) =>
-                Effect.logWarning("A cut-off Task World unpack left files behind", {
-                  root: row.root,
-                  reason: error.message,
-                }),
-              ),
+            yield* removeWorkspaceDirectory(taskWorldUnpackStageDir(row.root, row.move_id)).pipe(
+              Effect.ignore,
             );
+            // Only remove row.root when its move-owner marker proves this move staged it;
+            // never delete a locally created or unowned Task World during restart recovery.
+            if (readTaskWorldMoveOwner(row.root) === row.move_id) {
+              yield* removeTaskWorldRoot(row.root).pipe(
+                Effect.catch((error) =>
+                  Effect.logWarning("A cut-off Task World unpack left files behind", {
+                    root: row.root,
+                    reason: error.message,
+                  }),
+                ),
+              );
+            }
           } else {
             yield* retireMovedThreadWorld(row.root).pipe(
               Effect.provide(processContext),
@@ -2257,8 +2366,26 @@ export const layerRebalance = Layer.effectDiscard(
           }
         }
         if (anyQueued) continue;
+        // Re-check Task World membership after remote RPCs so a newly joined collaborator cannot
+        // enter an automatic move without passing idle and queued checks.
+        if (taskGroup !== undefined) {
+          const freshSnapshot = yield* threads.getShellSnapshot();
+          const checkedGroup = new Set<string>(groupIds);
+          const hasNewMember = [...freshSnapshot.threads, ...freshSnapshot.archivedThreads].some(
+            (candidate) =>
+              candidate.move?.state !== "moved" &&
+              pathInsideRoot(candidate.worktreePath, taskGroup.root) &&
+              !checkedGroup.has(candidate.id),
+          );
+          if (hasNewMember) continue;
+        }
         const moved = yield* moves
-          .move({ threadId: shell.id, environmentId: preview.environmentId, reason: full })
+          .move({
+            threadId: shell.id,
+            environmentId: preview.environmentId,
+            reason: full,
+            ...(taskGroup === undefined ? {} : { expectedThreadIds: groupIds }),
+          })
           .pipe(Effect.option);
         if (Option.isSome(moved)) {
           yield* Effect.logInfo("Moving an idle thread off a full host", {

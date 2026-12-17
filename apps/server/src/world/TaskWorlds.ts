@@ -377,6 +377,53 @@ export function ensureTaskWorldEnvDirs(worldDir: string, home: string = NodeOS.h
   }
 }
 
+/** Records which inbound capsule move staged this Task World directory so recovery never deletes unowned worlds. */
+export function markTaskWorldMoveOwner(worldDir: string, moveId: string): void {
+  const realWorld = NodeFS.realpathSync(worldDir);
+  const envReal = ensureConfinedDir(realWorld, ".env");
+  NodeFS.writeFileSync(
+    NodePath.join(envReal, "t3-move-owner.json"),
+    `${JSON.stringify({ moveId }, null, 2)}\n`,
+    { mode: 0o600 },
+  );
+}
+
+/** Reads the inbound moveId marker from an unpacked Task World directory, if present and confined. */
+export function readTaskWorldMoveOwner(worldDir: string): string | undefined {
+  try {
+    const worldStat = NodeFS.lstatSync(worldDir);
+    if (!worldStat.isDirectory() || worldStat.isSymbolicLink()) return undefined;
+    const envReal = verifyConfinedDir(NodeFS.realpathSync(worldDir), ".env");
+    if (envReal === undefined) return undefined;
+    const marker = NodePath.join(envReal, "t3-move-owner.json");
+    const st = NodeFS.lstatSync(marker);
+    if (!st.isFile() || st.isSymbolicLink()) return undefined;
+    const parsed = JSON.parse(NodeFS.readFileSync(marker, "utf8")) as { readonly moveId?: unknown };
+    return typeof parsed.moveId === "string" && parsed.moveId.length > 0
+      ? parsed.moveId
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Removes the inbound moveId marker once the move has activated. */
+export function clearTaskWorldMoveOwner(worldDir: string): void {
+  try {
+    const worldStat = NodeFS.lstatSync(worldDir);
+    if (!worldStat.isDirectory() || worldStat.isSymbolicLink()) return;
+    const envReal = verifyConfinedDir(NodeFS.realpathSync(worldDir), ".env");
+    if (envReal === undefined) return;
+    const marker = NodePath.join(envReal, "t3-move-owner.json");
+    const st = NodeFS.lstatSync(marker);
+    if (st.isFile() && !st.isSymbolicLink()) {
+      NodeFS.unlinkSync(marker);
+    }
+  } catch {
+    // Already gone or inaccessible; activation stays complete.
+  }
+}
+
 /** Records that T3 created this Task World instance, so sweeps never delete human CLI worlds. */
 export function markT3ManagedTaskWorld(worldDir: string, threadId: string): void {
   const realWorld = NodeFS.realpathSync(worldDir);
@@ -1382,6 +1429,7 @@ export const packTaskWorld = Effect.fn("TaskWorlds.pack")(function* (input: {
 export const unpackTaskWorld = Effect.fn("TaskWorlds.unpack")(function* (input: {
   readonly fromDir: string;
   readonly toDir: string;
+  readonly finalDir?: string | undefined;
   readonly cacheDir?: string | undefined;
 }) {
   const environment = yield* HostProcess.Environment;
@@ -1396,6 +1444,7 @@ export const unpackTaskWorld = Effect.fn("TaskWorlds.unpack")(function* (input: 
       input.fromDir,
       "--to",
       input.toDir,
+      ...(input.finalDir ? ["--final-dir", input.finalDir] : []),
       ...(cacheDir ? ["--cache", cacheDir] : []),
       "--json",
     ],

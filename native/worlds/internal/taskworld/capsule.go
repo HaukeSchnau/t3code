@@ -317,6 +317,13 @@ func collectProtectedDirs(absWorld string, m *Manifest) (map[string]bool, error)
 // to cacheRoot's read-only mirrors, translating cross-host absolute paths (e.g. Linux -> macOS),
 // and refreshing target-host auth symlinks.
 func Unpack(archiveDir, targetDir, cacheRoot string) (*Manifest, error) {
+	return UnpackWithFinalDir(archiveDir, targetDir, "", cacheRoot)
+}
+
+// UnpackWithFinalDir restores a Slim Capsule into targetDir while rewriting cross-host paths and
+// recording OriginDir for finalDir (defaulting to targetDir when finalDir is empty). Callers can
+// unpack into a move-owned staging directory and rename it atomically into finalDir.
+func UnpackWithFinalDir(archiveDir, targetDir, finalDir, cacheRoot string) (*Manifest, error) {
 	metaBytes, err := os.ReadFile(filepath.Join(archiveDir, "capsule.json"))
 	if err != nil {
 		return nil, fmt.Errorf("read capsule.json: %w", err)
@@ -328,6 +335,13 @@ func Unpack(archiveDir, targetDir, cacheRoot string) (*Manifest, error) {
 	absTarget, err := filepath.Abs(targetDir)
 	if err != nil {
 		return nil, err
+	}
+	absFinal := absTarget
+	if finalDir != "" {
+		absFinal, err = filepath.Abs(finalDir)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if err := os.MkdirAll(filepath.Dir(absTarget), 0o755); err != nil {
 		return nil, err
@@ -394,15 +408,15 @@ func Unpack(archiveDir, targetDir, cacheRoot string) (*Manifest, error) {
 			return nil, err
 		}
 		// Translate worktree gitdir/jj paths when moving across different home prefixes (e.g. Linux <-> m1).
-		if meta.SourceDir != "" && meta.SourceDir != absTarget {
-			if err := rewritePathFiles(absTarget, filepath.Join(absTarget, filepath.FromSlash(re.Dir)), meta.SourceDir, absTarget); err != nil {
+		if meta.SourceDir != "" && meta.SourceDir != absFinal {
+			if err := rewritePathFiles(absTarget, filepath.Join(absTarget, filepath.FromSlash(re.Dir)), meta.SourceDir, absFinal); err != nil {
 				_ = os.RemoveAll(absTarget)
 				return nil, err
 			}
 		}
 	}
-	if meta.SourceDir != "" && meta.SourceDir != absTarget {
-		if err := rewritePathFiles(absTarget, filepath.Join(absTarget, ".worktrees"), meta.SourceDir, absTarget); err != nil {
+	if meta.SourceDir != "" && meta.SourceDir != absFinal {
+		if err := rewritePathFiles(absTarget, filepath.Join(absTarget, ".worktrees"), meta.SourceDir, absFinal); err != nil {
 			_ = os.RemoveAll(absTarget)
 			return nil, err
 		}
@@ -412,7 +426,7 @@ func Unpack(archiveDir, targetDir, cacheRoot string) (*Manifest, error) {
 		_ = os.RemoveAll(absTarget)
 		return nil, err
 	}
-	m.OriginDir = absTarget
+	m.OriginDir = absFinal
 	if err := SaveManifest(absTarget, m); err != nil {
 		_ = os.RemoveAll(absTarget)
 		return nil, err
