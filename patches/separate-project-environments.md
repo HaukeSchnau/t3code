@@ -41,7 +41,9 @@ execution backend.
   host's entries read-only and the sign-in copied in. The writable `conversations`, `brain`,
   `annotations` and `log/t3` belong to one registration under `antigravity-acp/projects/<id>`.
   The server records each native session's project so transcript and outcome reads use the same
-  files after a restart. A pre-partition resume imports the session, detached children with a
+  files after a restart. When a thread leaves its registered project, T3 hands the conversation
+  to a fresh session in the destination. The original native files stay with their owner.
+  A pre-partition resume imports the session, detached children with a
   matching parent record and a launch or later instruction, and transcripts for roster-only swarm
   workers. Stop the original runtime before resuming. The launcher checks for changes during
   staging and installation. Until T3 records ownership, a retry refreshes an outdated copy from
@@ -49,7 +51,8 @@ execution backend.
   Older releases cannot read later writes or new project sessions. Preserve both `projects/` and
   `session-projects/` and return to a compatible release to resume current history. A capsule
   cannot transfer that state, so a thread with an Antigravity session can shelve locally but
-  cannot move hosts until capsules carry its session. In a thread environment only agy gets its variables
+  cannot move hosts until capsules carry its session. Switching providers keeps the old session
+  available for a switch back. In a thread environment only agy gets its variables
   (`GEMINI_*`, `AGY_*`, `SSH_CONNECTION`, `BROWSER`, `GOOGLE_API_KEY`). Text generation starts agy
   in the project's environment from a disposable folder in its /tmp (`projectScratchDirectory`).
   The helper keeps that registration through launch. Its native files go away with its tmpfs.
