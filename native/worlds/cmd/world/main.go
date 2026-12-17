@@ -369,6 +369,9 @@ func cmdStatus(args []string) error {
 	if st.NotesDirty > 0 || st.NotesAhead > 0 || st.NotesError != "" {
 		fmt.Printf("  agent-notes: dirty=%d ahead=%d error=%s\n", st.NotesDirty, st.NotesAhead, st.NotesError)
 	}
+	if len(st.LooseFiles) > 0 {
+		fmt.Printf("  loose files: %s\n", strings.Join(st.LooseFiles, ", "))
+	}
 	return nil
 }
 

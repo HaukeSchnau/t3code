@@ -16,7 +16,36 @@ import (
 	"worlds/internal/catalog"
 )
 
-const jjNoSigning = "signing.behavior=drop"
+const (
+	jjNoSigning   = "signing.behavior=drop"
+	jjNoAutoTrack = `remotes.origin.auto-track-bookmarks="~*"`
+)
+
+// Overridden via -ldflags in nix/worlds.nix so internal safety checks always invoke the pinned Nix
+// binaries while `world enter` preserves the caller's PATH.
+var (
+	pinnedGit = "git"
+	pinnedJJ  = "jj"
+)
+
+func gitBin() string {
+	if pinnedGit != "" {
+		return pinnedGit
+	}
+	return "git"
+}
+
+func jjBin() string {
+	if pinnedJJ != "" {
+		return pinnedJJ
+	}
+	return "jj"
+}
+
+var (
+	claudeHostAuthNames = []string{".credentials.json", "settings.json", "settings.local.json", "skills", "plugins"}
+	codexHostAuthNames  = []string{"auth.json", "config.toml", "skills", "plugins"}
+)
 
 // CreateOptions configures a new Collaborative Task World.
 type CreateOptions struct {
@@ -108,10 +137,10 @@ func SetupEnvDirs(worldDir string) error {
 		}
 		_ = root.Symlink(src, relDst)
 	}
-	for _, name := range []string{".credentials.json", "settings.json", "settings.local.json", "skills", "plugins"} {
+	for _, name := range claudeHostAuthNames {
 		linkIfPresent(filepath.Join(home, ".claude", name), filepath.Join(".env", "claude", name))
 	}
-	for _, name := range []string{"auth.json", "config.toml", "skills", "plugins"} {
+	for _, name := range codexHostAuthNames {
 		linkIfPresent(filepath.Join(home, ".codex", name), filepath.Join(".env", "codex", name))
 	}
 	return nil
@@ -163,8 +192,8 @@ func workspaceName(worker, repoDir string) string {
 	return worker + ":" + repoDir
 }
 
-// Add checks out a repository from the read-only catalog mirror into worldDir using
-// `git clone --shared` (objects/info/alternates) plus colocated jj. Never mutates the mirror.
+// Add materializes a repository from the read-only catalog mirror into worldDir via
+// `git init` + `objects/info/alternates` plus colocated jj. Never mutates the mirror.
 func Add(worldDir string, store *catalog.Store, repoSpec, dirOverride string) (*RepoEntry, error) {
 	var result *RepoEntry
 	err := withWorldLock(worldDir, func() error {
@@ -205,50 +234,68 @@ func Add(worldDir string, store *catalog.Store, repoSpec, dirOverride string) (*
 
 		branch, latest := r.Head()
 
-		// Clone using --shared so objects/info/alternates points at the read-only mirror (0 bytes copied).
-		if _, err := runCmd("", append(gitNoPromptEnv(), "GIT_NO_LAZY_FETCH=1"), "git", "clone", "--shared", "--no-checkout", "--quiet", "--", r.Mirror, dest); err != nil {
+		// Initialize a private git repo borrowing objects from the read-only mirror (0 bytes copied),
+		// copying only forge refs/remotes/origin/* (no mirror tags or legacy local heads).
+		if _, err := runCmd("", gitNoPromptEnv(), gitBin(), "init", "--quiet", dest); err != nil {
 			_ = os.RemoveAll(dest)
-			return fmt.Errorf("clone %s from mirror: %w", r.Name, err)
+			return fmt.Errorf("init %s: %w", r.Name, err)
+		}
+		altPath := filepath.Join(dest, ".git", "objects", "info", "alternates")
+		if err := os.MkdirAll(filepath.Dir(altPath), 0o755); err != nil {
+			_ = os.RemoveAll(dest)
+			return fmt.Errorf("mkdir alternates for %s: %w", r.Name, err)
+		}
+		if err := os.WriteFile(altPath, []byte(filepath.Join(r.Mirror, "objects")+"\n"), 0o644); err != nil {
+			_ = os.RemoveAll(dest)
+			return fmt.Errorf("write alternates for %s: %w", r.Name, err)
 		}
 
-		// Point origin at the real forge URL so pushes and lazy blob fetches never target the mirror.
+		// Point origin at the real forge URL and enable promisor lazy fetches so pushes and
+		// cross-host blob fetches never target the mirror.
 		originURL, err := r.OriginURL()
 		if err != nil || originURL == "" {
 			_ = os.RemoveAll(dest)
 			return fmt.Errorf("resolve forge origin URL for %s: %w", r.Name, err)
 		}
-		if _, err := runCmd(dest, gitNoPromptEnv(), "git", "remote", "set-url", "origin", originURL); err != nil {
+		if _, err := runCmd(dest, gitNoPromptEnv(), gitBin(), "remote", "add", "origin", originURL); err != nil {
 			_ = os.RemoveAll(dest)
 			return fmt.Errorf("set origin URL for %s: %w", r.Name, err)
 		}
+		if _, err := runCmd(dest, gitNoPromptEnv(), gitBin(), "config", "remote.origin.promisor", "true"); err != nil {
+			_ = os.RemoveAll(dest)
+			return fmt.Errorf("set promisor for %s: %w", r.Name, err)
+		}
+		if _, err := runCmd(dest, gitNoPromptEnv(), gitBin(), "config", "remote.origin.partialclonefilter", "blob:none"); err != nil {
+			_ = os.RemoveAll(dest)
+			return fmt.Errorf("set partialclonefilter for %s: %w", r.Name, err)
+		}
 
-		// Pin origin/<branch> (or catalog-base) to the exact catalog commit and detach HEAD before clearing
-		// any local refs/heads/* created by git clone (which may point at a newer mirror HEAD).
+		if err := importMirrorOriginRefs(r.Mirror, dest); err != nil {
+			_ = os.RemoveAll(dest)
+			return fmt.Errorf("import origin refs for %s: %w", r.Name, err)
+		}
+
+		// Pin origin/<branch> (or catalog-base) to the exact catalog commit.
 		remoteRef := "refs/remotes/origin/catalog-base"
 		if branch != "" {
 			remoteRef = "refs/remotes/origin/" + branch
 		}
-		if _, err := runCmd(dest, gitNoPromptEnv(), "git", "update-ref", remoteRef, latest); err != nil {
+		if _, err := runCmd(dest, gitNoPromptEnv(), gitBin(), "update-ref", remoteRef, latest); err != nil {
 			_ = os.RemoveAll(dest)
 			return fmt.Errorf("set %s for %s: %w", remoteRef, r.Name, err)
 		}
-		_, _ = runCmd(dest, gitNoPromptEnv(), "git", "symbolic-ref", "refs/remotes/origin/HEAD", remoteRef)
-		if _, err := runCmd(dest, append(gitNoPromptEnv(), "GIT_NO_LAZY_FETCH=1"), "git", "checkout", "--quiet", "--detach", latest); err != nil {
-			_ = os.RemoveAll(dest)
-			return fmt.Errorf("checkout %s@%s: %w", r.Name, latest[:min(12, len(latest))], err)
-		}
-		if heads, err := runCmd(dest, gitNoPromptEnv(), "git", "for-each-ref", "--format=%(refname)", "refs/heads"); err == nil {
-			for _, ref := range strings.Split(strings.TrimSpace(heads), "\n") {
-				if ref = strings.TrimSpace(ref); ref != "" {
-					_, _ = runCmd(dest, gitNoPromptEnv(), "git", "update-ref", "-d", ref)
-				}
-			}
-		}
+		_, _ = runCmd(dest, gitNoPromptEnv(), gitBin(), "symbolic-ref", "refs/remotes/origin/HEAD", remoteRef)
 
-		// Colocate jj inside this Task World's private git repo (zero mirror mutation).
-		if _, err := runCmd(dest, gitNoPromptEnv(), "jj", "--no-pager", "--config", jjNoSigning, "git", "init", "--colocate"); err != nil {
+		// Colocate jj inside this Task World's private git repo and materialize the working copy
+		// through jj so .gitattributes eol=crlf conversions never dirty @ on checkout, and disable
+		// auto-tracking so remote bookmarks never spawn hundreds of local refs/heads/*.
+		if _, err := runCmd(dest, gitNoPromptEnv(), jjBin(), "--no-pager", "--config", jjNoSigning, "--config", jjNoAutoTrack, "git", "init", "--colocate"); err != nil {
 			_ = os.RemoveAll(dest)
 			return fmt.Errorf("jj init %s: %w", r.Name, err)
+		}
+		if _, err := runCmd(dest, append(gitNoPromptEnv(), "GIT_NO_LAZY_FETCH=1"), jjBin(), "--no-pager", "--config", jjNoSigning, "new", latest); err != nil {
+			_ = os.RemoveAll(dest)
+			return fmt.Errorf("jj checkout %s@%s: %w", r.Name, latest[:min(12, len(latest))], err)
 		}
 
 		entry := RepoEntry{
@@ -313,7 +360,7 @@ func WorktreeAdd(worldDir, worker, repoSpec, rev string) (string, error) {
 			return err
 		}
 		wsName := workspaceName(worker, re.Dir)
-		if _, err := runCmd(repoDir, gitNoPromptEnv(), "jj", "--no-pager", "--config", jjNoSigning, "workspace", "add", "--name", wsName, "-r", rev, wtDir); err != nil {
+		if _, err := runCmd(repoDir, gitNoPromptEnv(), jjBin(), "--no-pager", "--config", jjNoSigning, "workspace", "add", "--name", wsName, "-r", rev, wtDir); err != nil {
 			_ = os.RemoveAll(wtDir)
 			return fmt.Errorf("jj workspace add %s: %w", wsName, err)
 		}
@@ -352,7 +399,7 @@ func WorktreeRemove(worldDir, worker, repoSpec string) error {
 			return fmt.Errorf("%w: worker %s has %d unsnapshotted/untracked file(s) in %s", ErrUnpushedWork, worker, max(untracked, 1), wtDir)
 		}
 		wsName := workspaceName(worker, re.Dir)
-		if _, err := runCmd(repoDir, gitNoPromptEnv(), "jj", "--no-pager", "--config", jjNoSigning, "workspace", "forget", wsName); err != nil {
+		if _, err := runCmd(repoDir, gitNoPromptEnv(), jjBin(), "--no-pager", "--config", jjNoSigning, "workspace", "forget", wsName); err != nil {
 			return fmt.Errorf("jj workspace forget %s: %w", wsName, err)
 		}
 		return os.RemoveAll(wtDir)
@@ -393,7 +440,7 @@ type RepoStatus struct {
 	LostOnTeardown bool     `json:"lostOnTeardown"`
 }
 
-// WorldStatus summarizes a Task World's state across its repos and notes.
+// WorldStatus summarizes a Task World's state across its repos, notes, and loose files.
 type WorldStatus struct {
 	Slug           string       `json:"slug"`
 	Area           string       `json:"area"`
@@ -402,10 +449,11 @@ type WorldStatus struct {
 	NotesDirty     int          `json:"notesDirty"`
 	NotesAhead     int          `json:"notesAhead"`
 	NotesError     string       `json:"notesError,omitempty"`
+	LooseFiles     []string     `json:"looseFiles,omitempty"`
 	LostOnTeardown bool         `json:"lostOnTeardown"`
 }
 
-const jjUnpushedRevset = `(::visible_heads() ~ ::remote_bookmarks()) ~ (working_copies() & empty() & description(exact:""))`
+const jjUnpushedRevset = `((::visible_heads() ~ ::remote_bookmarks()) ~ ::remote_tags()) ~ (working_copies() & empty() & description(exact:""))`
 
 // Status inspects only this Task World's private repos and agent-notes (fast, zero shared-mirror scans).
 func Status(worldDir string) (*WorldStatus, error) {
@@ -444,43 +492,20 @@ func Status(worldDir string) (*WorldStatus, error) {
 			}
 		}
 	}
+	loose, lerr := findLooseFiles(worldDir, m)
+	if lerr != nil {
+		return nil, lerr
+	}
+	if len(loose) > 0 {
+		ws.LooseFiles = loose
+		ws.LostOnTeardown = true
+	}
 	return ws, nil
 }
 
 func inspectPrivateRepo(re RepoEntry, dir, worldDir string) RepoStatus {
 	rs := RepoStatus{Name: re.Name, Dir: re.Dir}
 	var errs []string
-
-	if out, err := runCmd(dir, append(gitNoPromptEnv(), "GIT_OPTIONAL_LOCKS=0"), "git", "status", "--porcelain=v1", "-z"); err != nil {
-		errs = append(errs, err.Error())
-	} else {
-		recs := bytes.Split([]byte(out), []byte{0})
-		for i := 0; i < len(recs); i++ {
-			rec := recs[i]
-			if len(rec) < 4 {
-				continue
-			}
-			// Porcelain v1 -z emits a second NUL record with the source path for renames/copies.
-			if rec[0] == 'R' || rec[0] == 'C' || rec[1] == 'R' || rec[1] == 'C' {
-				i++
-			}
-			p := string(rec[3:])
-			if strings.HasPrefix(p, ".jj/") {
-				continue
-			}
-			rs.Dirty++
-		}
-	}
-	if out, err := runCmd(dir, gitNoPromptEnv(), "git", "rev-list", "--count", "HEAD", "--branches", "--tags", "--glob=refs/stas[h]", "--not", "--remotes"); err != nil {
-		errs = append(errs, err.Error())
-	} else {
-		n, perr := strconv.Atoi(strings.TrimSpace(out))
-		if perr != nil {
-			errs = append(errs, fmt.Sprintf("parse git rev-list count %q: %v", out, perr))
-		} else {
-			rs.UnpushedGit = n
-		}
-	}
 
 	// List active worker worktrees for this repo (os.ReadDir returns sorted entries).
 	var wtDirs []string
@@ -502,8 +527,10 @@ func inspectPrivateRepo(re RepoEntry, dir, worldDir string) RepoStatus {
 		errs = append(errs, fmt.Sprintf("read worktrees dir %s: %v", wtBase, err))
 	}
 
+	// Snapshot colocated jj workspaces first so jj and the colocated git index are synchronized
+	// before git status / rev-list and jj log run.
+	var syncedRemoteTags map[string]bool
 	if _, jjErr := os.Stat(filepath.Join(dir, ".jj", "repo")); jjErr == nil {
-		// Snapshot uncommitted edits in the primary repo and every worker workspace before evaluating revsets.
 		for _, wsDir := range append([]string{dir}, wtDirs...) {
 			untracked, refused, err := snapshotJJWorkspace(wsDir)
 			if err != nil {
@@ -518,11 +545,21 @@ func inspectPrivateRepo(re RepoEntry, dir, worldDir string) RepoStatus {
 				rs.Dirty++
 			}
 		}
-		if out, err := runCmd(dir, gitNoPromptEnv(), "jj", "--no-pager", "log", "--ignore-working-copy", "--no-graph", "--color=never", "-r", jjUnpushedRevset, "-T", `commit_id ++ "\n"`); err != nil {
+		if out, err := runCmd(dir, gitNoPromptEnv(), jjBin(), "--no-pager", "log", "--ignore-working-copy", "--no-graph", "--color=never", "-r", jjUnpushedRevset, "-T", `commit_id ++ "\n"`); err != nil {
 			errs = append(errs, err.Error())
 		} else {
 			for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
 				if strings.TrimSpace(line) != "" {
+					rs.UnpushedJJ++
+				}
+			}
+		}
+		if localJJTags, syncedTags, tagErr := inspectJJTags(dir); tagErr != nil {
+			errs = append(errs, tagErr.Error())
+		} else {
+			syncedRemoteTags = syncedTags
+			for name := range localJJTags {
+				if !syncedRemoteTags[name] {
 					rs.UnpushedJJ++
 				}
 			}
@@ -533,6 +570,67 @@ func inspectPrivateRepo(re RepoEntry, dir, worldDir string) RepoStatus {
 		errs = append(errs, "worker worktrees exist without colocated .jj/repo")
 	}
 
+	if out, err := runCmd(dir, append(gitNoPromptEnv(), "GIT_OPTIONAL_LOCKS=0"), gitBin(), "status", "--porcelain=v1", "-z"); err != nil {
+		errs = append(errs, err.Error())
+	} else {
+		recs := bytes.Split([]byte(out), []byte{0})
+		for i := 0; i < len(recs); i++ {
+			rec := recs[i]
+			if len(rec) < 4 {
+				continue
+			}
+			// Porcelain v1 -z emits a second NUL record with the source path for renames/copies.
+			if rec[0] == 'R' || rec[0] == 'C' || rec[1] == 'R' || rec[1] == 'C' {
+				i++
+			}
+			p := string(rec[3:])
+			if strings.HasPrefix(p, ".jj/") {
+				continue
+			}
+			rs.Dirty++
+		}
+	}
+	if out, err := runCmd(dir, gitNoPromptEnv(), gitBin(), "rev-list", "--count", "HEAD", "--branches", "--tags", "--glob=refs/stas[h]", "--not", "--remotes"); err != nil {
+		errs = append(errs, err.Error())
+	} else {
+		n, perr := strconv.Atoi(strings.TrimSpace(out))
+		if perr != nil {
+			errs = append(errs, fmt.Sprintf("parse git rev-list count %q: %v", out, perr))
+		} else {
+			rs.UnpushedGit = n
+		}
+	}
+	if out, err := runCmd(dir, gitNoPromptEnv(), gitBin(), "for-each-ref", "--format=%(refname:strip=2)\t%(objecttype)\t%(objectname)", "refs/tags"); err != nil {
+		errs = append(errs, err.Error())
+	} else {
+		var syncedAnnotated [][2]string
+		for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+			if line == "" {
+				continue
+			}
+			fields := strings.Split(line, "\t")
+			if len(fields) != 3 {
+				continue
+			}
+			name, objType, oid := fields[0], fields[1], fields[2]
+			if !syncedRemoteTags[name] {
+				rs.UnpushedGit++
+				continue
+			}
+			if objType == "tag" {
+				syncedAnnotated = append(syncedAnnotated, [2]string{name, oid})
+			}
+		}
+		if len(syncedAnnotated) > 0 {
+			verifiedTagOIDs := lookupLocalRemoteTagOIDs(dir)
+			for _, pair := range syncedAnnotated {
+				if !verifiedTagOIDs[pair[0]][pair[1]] {
+					rs.UnpushedGit++
+				}
+			}
+		}
+	}
+
 	if len(errs) > 0 {
 		rs.Error = strings.Join(errs, "; ")
 	}
@@ -541,7 +639,7 @@ func inspectPrivateRepo(re RepoEntry, dir, worldDir string) RepoStatus {
 }
 
 func snapshotJJWorkspace(wsDir string) (untracked int, refused bool, err error) {
-	stdout, stderr, err := runCmdBoth(wsDir, gitNoPromptEnv(), "jj", "--no-pager", "--config", jjNoSigning, "status", "--color=never")
+	stdout, stderr, err := runCmdBoth(wsDir, gitNoPromptEnv(), jjBin(), "--no-pager", "--config", jjNoSigning, "status", "--color=never")
 	if err != nil {
 		return 0, false, err
 	}
@@ -554,15 +652,137 @@ func snapshotJJWorkspace(wsDir string) (untracked int, refused bool, err error) 
 	return untracked, refused, nil
 }
 
+// inspectJJTags returns tag names present locally in jj and tag names synced with
+// at least one non-git remote so local-only or repointed tags on already-pushed
+// commits still block safe teardown.
+func inspectJJTags(dir string) (localPresent, syncedRemote map[string]bool, err error) {
+	out, err := runCmd(
+		dir,
+		gitNoPromptEnv(),
+		jjBin(),
+		"--no-pager",
+		"tag",
+		"list",
+		"--ignore-working-copy",
+		"--all-remotes",
+		"--color=never",
+		"-T",
+		`name ++ "\t" ++ coalesce(remote, "") ++ "\t" ++ present ++ "\t" ++ synced ++ "\n"`,
+	)
+	if err != nil {
+		return nil, nil, err
+	}
+	localPresent = make(map[string]bool)
+	syncedRemote = make(map[string]bool)
+	for _, line := range strings.Split(out, "\n") {
+		if line == "" {
+			continue
+		}
+		fields := strings.Split(line, "\t")
+		if len(fields) != 4 {
+			continue
+		}
+		name, remote, present, synced := fields[0], fields[1], fields[2] == "true", fields[3] == "true"
+		if remote == "" {
+			if present {
+				localPresent[name] = true
+			}
+		} else if remote != "git" && present && synced {
+			syncedRemote[name] = true
+		}
+	}
+	return localPresent, syncedRemote, nil
+}
+
+// lookupLocalRemoteTagOIDs inspects locally reachable upstream git dirs (object alternates
+// and local filesystem remote URLs) to collect known annotated tag object IDs without network I/O.
+func lookupLocalRemoteTagOIDs(dir string) map[string]map[string]bool {
+	candidates := make([]string, 0, 4)
+	seen := make(map[string]bool)
+	addCandidate := func(p string) {
+		p = filepath.Clean(p)
+		if p == "" || seen[p] {
+			return
+		}
+		fi, err := os.Stat(p)
+		if err != nil || !fi.IsDir() {
+			return
+		}
+		seen[p] = true
+		candidates = append(candidates, p)
+	}
+
+	objectsDir := filepath.Join(dir, ".git", "objects")
+	if raw, err := os.ReadFile(filepath.Join(objectsDir, "info", "alternates")); err == nil {
+		for _, line := range strings.Split(string(raw), "\n") {
+			alt := strings.TrimSpace(line)
+			if alt == "" || strings.HasPrefix(alt, "#") {
+				continue
+			}
+			if !filepath.IsAbs(alt) {
+				alt = filepath.Join(objectsDir, alt)
+			}
+			alt = filepath.Clean(alt)
+			if filepath.Base(alt) == "objects" {
+				addCandidate(filepath.Dir(alt))
+			}
+		}
+	}
+	if out, err := runCmd(dir, gitNoPromptEnv(), gitBin(), "config", "--get-regexp", `^remote\..*\.url$`); err == nil {
+		for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+			fields := strings.SplitN(strings.TrimSpace(line), " ", 2)
+			if len(fields) != 2 {
+				continue
+			}
+			u := strings.TrimSpace(fields[1])
+			if strings.HasPrefix(u, "file://") {
+				u = strings.TrimPrefix(u, "file://")
+			} else if strings.Contains(u, "://") {
+				continue
+			}
+			if !filepath.IsAbs(u) {
+				continue
+			}
+			if fi, err := os.Stat(filepath.Join(u, ".git")); err == nil && fi.IsDir() {
+				addCandidate(filepath.Join(u, ".git"))
+			} else {
+				addCandidate(u)
+			}
+		}
+	}
+
+	verified := make(map[string]map[string]bool)
+	for _, cand := range candidates {
+		out, err := runCmd("", gitNoPromptEnv(), gitBin(), "--git-dir="+cand, "for-each-ref", "--format=%(refname:strip=2)\t%(objecttype)\t%(objectname)", "refs/tags")
+		if err != nil {
+			continue
+		}
+		for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+			if line == "" {
+				continue
+			}
+			fields := strings.Split(line, "\t")
+			if len(fields) != 3 || fields[1] != "tag" {
+				continue
+			}
+			if verified[fields[0]] == nil {
+				verified[fields[0]] = make(map[string]bool)
+			}
+			verified[fields[0]][fields[2]] = true
+		}
+	}
+	return verified
+}
+
 func inspectNotes(notesDir string) (dirty, ahead int, err error) {
-	out, err := runCmd(notesDir, gitNoPromptEnv(), "git", "status", "--porcelain")
+	out, err := runCmd(notesDir, gitNoPromptEnv(), gitBin(), "status", "--porcelain")
 	if err != nil {
 		return 0, 0, err
 	}
 	if trimmed := strings.TrimSpace(out); trimmed != "" {
 		dirty = len(strings.Split(trimmed, "\n"))
 	}
-	aheadOut, err := runCmd(notesDir, gitNoPromptEnv(), "git", "rev-list", "--count", "HEAD", "--branches", "--tags", "--glob=refs/stas[h]", "--not", "--remotes=origin")
+	aheadOut, err := runCmd(notesDir, gitNoPromptEnv(), gitBin(), "rev-list", "--count", "HEAD", "--branches", "--tags", "--glob=refs/stas[h]", "--not", "--remotes=origin")
 	if err != nil {
 		return dirty, 0, err
 	}
@@ -605,6 +825,9 @@ func Remove(worldDir string, force bool) error {
 					reasons = append(reasons, fmt.Sprintf("agent-notes (dirty=%d ahead=%d)", st.NotesDirty, st.NotesAhead))
 				}
 			}
+			if len(st.LooseFiles) > 0 {
+				reasons = append(reasons, fmt.Sprintf("loose files (%s)", strings.Join(st.LooseFiles, ", ")))
+			}
 			return fmt.Errorf("%w: %s", ErrUnpushedWork, strings.Join(reasons, ", "))
 		}
 	}
@@ -640,17 +863,135 @@ func List(worldsRoot string) ([]*Manifest, error) {
 	return out, nil
 }
 
-func cloneNotesRepo(url, dest string) error {
-	if _, err := runCmd("", gitNoPromptEnv(), "git", "clone", "--quiet", url, dest); err != nil {
+func importMirrorOriginRefs(mirror, dest string) error {
+	out, err := runCmd("", gitNoPromptEnv(), gitBin(), "--git-dir="+mirror, "for-each-ref", "--format=create %(refname) %(objectname)", "refs/remotes/origin/")
+	if err != nil {
 		return err
 	}
-	_, _ = runCmd(dest, gitNoPromptEnv(), "git", "config", "commit.gpgsign", "false")
+	if strings.TrimSpace(out) == "" {
+		// Bare test mirrors without a fetch refspec store their branches under refs/heads/*.
+		out, err = runCmd("", gitNoPromptEnv(), gitBin(), "--git-dir="+mirror, "for-each-ref", "--format=create refs/remotes/origin/%(refname:lstrip=2) %(objectname)", "refs/heads/")
+		if err != nil {
+			return err
+		}
+	}
+	var lines []string
+	for _, line := range strings.Split(out, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "create refs/remotes/origin/HEAD ") {
+			continue
+		}
+		lines = append(lines, line)
+	}
+	if len(lines) == 0 {
+		return nil
+	}
+	return runCmdInput(dest, gitNoPromptEnv(), strings.Join(lines, "\n")+"\n", gitBin(), "update-ref", "--stdin")
+}
+
+func findLooseFiles(worldDir string, m *Manifest) ([]string, error) {
+	exactRepos := make(map[string]bool, len(m.Repos))
+	repoAncestors := make(map[string]bool)
+	for _, r := range m.Repos {
+		exactRepos[r.Dir] = true
+		parts := strings.Split(r.Dir, "/")
+		for i := 1; i < len(parts); i++ {
+			repoAncestors[strings.Join(parts[:i], "/")] = true
+		}
+	}
+	var loose []string
+	var scan func(baseDir, relPrefix string, isTop bool) error
+	scan = func(baseDir, relPrefix string, isTop bool) error {
+		ents, err := os.ReadDir(baseDir)
+		if err != nil {
+			return err
+		}
+		for _, e := range ents {
+			name := e.Name()
+			if name == ".DS_Store" {
+				continue
+			}
+			rel := name
+			if relPrefix != "" {
+				rel = relPrefix + "/" + name
+			}
+			if isTop && relPrefix == "" {
+				switch name {
+				case ManifestFile, lockFileName, ".env", "agent-notes", ".worktrees":
+					continue
+				}
+			}
+			if exactRepos[rel] {
+				continue
+			}
+			if repoAncestors[rel] && e.IsDir() {
+				if err := scan(filepath.Join(baseDir, name), rel, isTop); err != nil {
+					return err
+				}
+				continue
+			}
+			loose = append(loose, rel)
+		}
+		return nil
+	}
+	if err := scan(worldDir, "", true); err != nil {
+		return nil, fmt.Errorf("scan loose files: %w", err)
+	}
+	wtBase := filepath.Join(worldDir, ".worktrees")
+	if wtEnts, err := os.ReadDir(wtBase); err == nil {
+		for _, we := range wtEnts {
+			if !we.IsDir() {
+				loose = append(loose, ".worktrees/"+we.Name())
+				continue
+			}
+			workerDir := filepath.Join(wtBase, we.Name())
+			var scanWorker func(dir, relPrefix string) error
+			scanWorker = func(dir, relPrefix string) error {
+				ents, err := os.ReadDir(dir)
+				if err != nil {
+					return err
+				}
+				for _, e := range ents {
+					name := e.Name()
+					rel := name
+					if relPrefix != "" {
+						rel = relPrefix + "/" + name
+					}
+					if exactRepos[rel] {
+						continue
+					}
+					if repoAncestors[rel] && e.IsDir() {
+						if err := scanWorker(filepath.Join(dir, name), rel); err != nil {
+							return err
+						}
+						continue
+					}
+					loose = append(loose, ".worktrees/"+we.Name()+"/"+rel)
+				}
+				return nil
+			}
+			if err := scanWorker(workerDir, ""); err != nil {
+				return nil, fmt.Errorf("scan worker %s loose files: %w", we.Name(), err)
+			}
+		}
+	} else if !os.IsNotExist(err) {
+		return nil, fmt.Errorf("read .worktrees for loose files: %w", err)
+	}
+	slices.Sort(loose)
+	return loose, nil
+}
+
+func cloneNotesRepo(url, dest string) error {
+	if _, err := runCmd("", gitNoPromptEnv(), gitBin(), "clone", "--quiet", url, dest); err != nil {
+		return err
+	}
+	_, _ = runCmd(dest, gitNoPromptEnv(), gitBin(), "config", "commit.gpgsign", "false")
 	host, _ := os.Hostname()
 	if host == "" {
 		host = "localhost"
 	}
-	_, _ = runCmd(dest, gitNoPromptEnv(), "git", "config", "user.name", "T3 on "+host)
-	_, _ = runCmd(dest, gitNoPromptEnv(), "git", "config", "user.email", "t3@"+host)
+	_, _ = runCmd(dest, gitNoPromptEnv(), gitBin(), "config", "user.name", "T3 on "+host)
+	_, _ = runCmd(dest, gitNoPromptEnv(), gitBin(), "config", "user.email", "t3@"+host)
 	return nil
 }
 
@@ -661,6 +1002,19 @@ func gitNoPromptEnv() []string {
 func runCmd(dir string, env []string, name string, args ...string) (string, error) {
 	stdout, _, err := runCmdBoth(dir, env, name, args...)
 	return stdout, err
+}
+
+func runCmdInput(dir string, env []string, stdin string, name string, args ...string) error {
+	cmd := exec.Command(name, args...)
+	cmd.Dir = dir
+	cmd.Env = env
+	cmd.Stdin = strings.NewReader(stdin)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("%s %s: %w: %s", name, strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
+	}
+	return nil
 }
 
 func runCmdBoth(dir string, env []string, name string, args ...string) (string, string, error) {
