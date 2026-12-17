@@ -1,4 +1,9 @@
-import { missingWorkspaceMessage } from "@t3tools/contracts";
+import {
+  missingWorkspaceMessage,
+  ProviderSetupError,
+  type ProviderInstanceId,
+} from "@t3tools/contracts";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
 export class ProviderInstanceNotFoundError extends Schema.TaggedError<ProviderInstanceNotFoundError>()(
@@ -26,3 +31,18 @@ export class ProviderWorkspaceMissingError extends Schema.TaggedError<ProviderWo
     return missingWorkspaceMessage(this.cwd);
   }
 }
+
+const ownershipOperation = "verify-session-owner";
+const isSetupError = Schema.is(ProviderSetupError);
+
+export const sessionOwnershipError = (instanceId: ProviderInstanceId, cause: unknown) =>
+  new ProviderSetupError({
+    instanceId,
+    operation: ownershipOperation,
+    detail: "T3 could not verify the session’s project. Check its owner record and retry.",
+    cause,
+  });
+
+export const sessionOwnershipUnverified = (error: unknown): boolean =>
+  (isSetupError(error) && error.operation === ownershipOperation) ||
+  (Predicate.hasProperty(error, "cause") && sessionOwnershipUnverified(error.cause));

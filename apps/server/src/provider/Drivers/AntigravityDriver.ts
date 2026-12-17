@@ -90,8 +90,11 @@ import {
   type AntigravityRuntime,
 } from "../../orchestration-v2/Adapters/AntigravityAdapter.ts";
 import { makeAcpNativeLoggerFactory } from "@t3tools/provider-acp/server/nativeLogging";
-import { recordAntigravityProject } from "../acp/AntigravityProfilePaths.ts";
-import { ProviderDriverError } from "../Errors.ts";
+import {
+  antigravitySessionProject,
+  recordAntigravityProject,
+} from "../acp/AntigravityProfilePaths.ts";
+import { ProviderDriverError, sessionOwnershipError } from "../Errors.ts";
 import {
   projectScratchDirectory,
   resolveSeparateProjectProvider,
@@ -772,6 +775,30 @@ export const AntigravityDriver: ProviderDriver<
                   }),
               ),
             );
+      const ownershipFailure = (cause: unknown) => {
+        const error = sessionOwnershipError(instanceId, cause);
+        return new AcpErrors.AcpTransportError({ detail: error.message, cause: error });
+      };
+      const requireSessionProject = Effect.fnUntraced(function* (
+        sessionId: string,
+        method: "session/load" | "session/resume" | "session/fork",
+      ) {
+        const owner = yield* Effect.tryPromise({
+          try: () => antigravitySessionProject(profileDirectory, sessionId),
+          catch: ownershipFailure,
+        });
+        const needsProjectHandoff = owner !== null && owner !== separateProject?.id;
+        if (needsProjectHandoff) {
+          return yield* new AcpErrors.AcpRequestError({
+            method,
+            code: -32002,
+            errorMessage: "This Antigravity session belongs to another project.",
+          });
+        }
+      });
+      if (runtimeInput.resumeSessionId !== undefined) {
+        yield* requireSessionProject(runtimeInput.resumeSessionId, "session/load");
+      }
       const taskWorldEnv =
         separateProject === undefined
           ? yield* (yield* WorldThreadHooks).environment(runtimeInput.cwd)
@@ -831,20 +858,27 @@ export const AntigravityDriver: ProviderDriver<
           ? Effect.tryPromise({
               try: () =>
                 recordAntigravityProject(profileDirectory, separateProject.id, started.sessionId),
-              catch: (cause) =>
-                new AcpErrors.AcpTransportError({
-                  detail: "Could not record the Antigravity session's project.",
-                  cause,
-                }),
+              catch: ownershipFailure,
             })
           : Effect.void;
       return {
         ...runtime,
         newSession: (...args) => runtime.newSession(...args).pipe(Effect.tap(rememberSession)),
-        forkSession: (...args) => runtime.forkSession(...args).pipe(Effect.tap(rememberSession)),
-        resumeSession: (...args) =>
-          runtime.resumeSession(...args).pipe(Effect.tap(rememberSession)),
-        loadSession: (...args) => runtime.loadSession(...args).pipe(Effect.tap(rememberSession)),
+        forkSession: (sessionId, ...args) =>
+          requireSessionProject(sessionId, "session/fork").pipe(
+            Effect.andThen(runtime.forkSession(sessionId, ...args)),
+            Effect.tap(rememberSession),
+          ),
+        resumeSession: (sessionId, ...args) =>
+          requireSessionProject(sessionId, "session/resume").pipe(
+            Effect.andThen(runtime.resumeSession(sessionId, ...args)),
+            Effect.tap(rememberSession),
+          ),
+        loadSession: (sessionId, ...args) =>
+          requireSessionProject(sessionId, "session/load").pipe(
+            Effect.andThen(runtime.loadSession(sessionId, ...args)),
+            Effect.tap(rememberSession),
+          ),
         ...(separateProject !== undefined && project === undefined
           ? { permissionCwd: separateProject.cwd, separateProject }
           : {}),

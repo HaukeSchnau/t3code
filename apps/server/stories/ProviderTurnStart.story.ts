@@ -1,10 +1,12 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderInstanceId, type ThreadId } from "@t3tools/contracts";
+import { ProviderInstanceId, ProviderSessionId, type ThreadId } from "@t3tools/contracts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { AcpTransportError } from "effect-acp/errors";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import { sessionOwnershipError } from "../src/provider/Errors.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 
 describe("Spec: Provider turn startup", () => {
@@ -338,6 +340,59 @@ describe("Regressions: Provider turn startup", () => {
         assert.isEmpty(contextHandoffs);
         assert.equal(turnItems.findLast((item) => item.type === "error")?.failure?.message, detail);
       }),
+    );
+  });
+
+  it.effect("keeps the native session when its project owner cannot be verified", () => {
+    const thread = Thread.ref("session-ownership");
+    const nativeThreadId = `native:antigravity:${thread}`;
+    const unavailable = new AcpTransportError({
+      cause: sessionOwnershipError(
+        ProviderInstanceId.make("antigravity"),
+        new Error("Unreadable owner"),
+      ),
+    });
+    const resume = Story.call(Provider.resumeThread, { threadId: thread, nativeThreadId });
+    const blocked = [
+      resume,
+      Story.fail(
+        Provider.resumeThread,
+        ({ driver, providerThreadId }) =>
+          new ProviderAdapter.ProviderAdapterResumeThreadError({
+            driver,
+            providerThreadId,
+            providerSessionId: ProviderSessionId.make("session"),
+            cause: unavailable,
+          }),
+      ),
+    ];
+    return Story.make({
+      name: "session-ownership",
+      providers: { antigravity: { scriptEnsureThread: true, scriptResumeThread: true } },
+      continueThreadsAfterServerUpdate: false,
+    })(
+      Story.when(Thread.create(thread), Thread.send(thread, "First")),
+      Story.call(Provider.ensureThread, { threadId: thread }),
+      Story.succeed(Provider.ensureThread),
+      Story.turnStarts(thread, "First"),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(Thread.send(thread, "Reload")),
+      Story.call(Provider.startTurn, { threadId: thread }),
+      Story.fail(Provider.startTurn, Provider.startError(unavailable)),
+      Story.runs(thread, ["completed", "failed"]),
+      Story.when(Thread.send(thread, "Resume")),
+      blocked,
+      ...retryDelays.map((delay) => [Story.advance(delay), ...blocked]),
+      Story.runs(thread, ["completed", "failed", "failed"]),
+      Story.projection(thread, ({ contextHandoffs, providerThreads }) => {
+        assert.isEmpty(contextHandoffs);
+        assert.equal(providerThreads[0]?.nativeThreadRef?.nativeId, nativeThreadId);
+        assert.notEqual(providerThreads[0]?.status, "error");
+      }),
+      Story.when(Thread.send(thread, "After repair")),
+      resume,
+      Story.succeed(Provider.resumeThread),
+      Story.turnStarts(thread, /After repair/),
     );
   });
 
