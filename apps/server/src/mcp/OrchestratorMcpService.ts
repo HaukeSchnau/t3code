@@ -132,6 +132,7 @@ import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
 import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import { taskWorldWorkerId } from "../world/TaskWorlds.ts";
 import { WorldThreadHooks } from "../world/WorldThreadHooks.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -1778,10 +1779,13 @@ const make = Effect.gen(function* () {
         .getThreadShell(parent.thread.id)
         .pipe(Effect.orElseSucceed(() => null)))?.activeRunId ?? null;
     if (invokingRun === null) return here;
-    // A plain folder's repositories each start from their own branch, which a peer cannot match.
+    // A plain folder's repositories or a Collaborative Task World stay local so workers share its jj repos.
     if (
       input.isolation === "worktree" &&
-      (yield* threadLaunch.isNonGitProject(parent.thread.projectId))
+      ((yield* threadLaunch.isNonGitProject(parent.thread.projectId)) ||
+        (yield* (yield* WorldThreadHooks).instructions(
+          (yield* parentWorkspaceCwd(parent)) ?? null,
+        )) !== undefined)
     ) {
       return here;
     }
@@ -3605,55 +3609,82 @@ const make = Effect.gen(function* () {
           input.interactionMode,
         );
         let workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined;
-        if (
-          input.isolation === "worktree" &&
-          !isRetryOfAcceptedDelegation &&
-          (yield* threadLaunch.isNonGitProject(parent.thread.projectId))
-        ) {
-          const repositories = yield* threadLaunch
-            .childWorktreeRepositories({
-              projectId: parent.thread.projectId,
-              parentWorktreePath: parent.thread.worktreePath,
-            })
-            .pipe(
-              Effect.mapError((error) =>
-                failure(
-                  "invalid_request",
-                  `${error.detail} Use isolation "shared" to work in the parent's folder.`,
-                ),
-              ),
-            );
-          // A plain project folder has no commit of its own: each repository starts from the
-          // parent's branch where it has it, and `HEAD` leaves it on its default branch.
-          workspaceStrategy = {
-            type: "worktree",
-            baseRef: parent.thread.branch ?? "HEAD",
-            ...(repositories === undefined ? {} : { repositories }),
-          };
-        } else if (input.isolation === "worktree" && !isRetryOfAcceptedDelegation) {
-          const base = yield* parentCommit(parent.thread);
-          // Other repositories in the project can only match a branch name, so name the
-          // parent's branch when it still points at the parent's commit.
-          const branch = parent.thread.branch;
-          const branchAtBase =
-            branch !== null &&
-            (yield* gitDriver
-              .resolveCommit({ cwd: base.projectRoot, revision: `refs/heads/${branch}` })
+        const parentTaskWorldCwd =
+          input.isolation === "worktree" && !isRetryOfAcceptedDelegation
+            ? ((yield* parentWorkspaceCwd(parent)) ?? null)
+            : null;
+        const parentInTaskWorld =
+          parentTaskWorldCwd !== null &&
+          (yield* (yield* WorldThreadHooks).instructions(parentTaskWorldCwd)) !== undefined;
+        if (!parentInTaskWorld) {
+          if (
+            input.isolation === "worktree" &&
+            !isRetryOfAcceptedDelegation &&
+            (yield* threadLaunch.isNonGitProject(parent.thread.projectId))
+          ) {
+            const repositories = yield* threadLaunch
+              .childWorktreeRepositories({
+                projectId: parent.thread.projectId,
+                parentWorktreePath: parent.thread.worktreePath,
+              })
               .pipe(
-                Effect.map((resolved) => resolved.commitSha === base.commitSha),
-                Effect.orElseSucceed(() => false),
-              ));
-          workspaceStrategy = {
-            type: "worktree",
-            baseRef: branchAtBase ? branch : base.commitSha,
-            startFromOrigin: false,
-          };
+                Effect.mapError((error) =>
+                  failure(
+                    "invalid_request",
+                    `${error.detail} Use isolation "shared" to work in the parent's folder.`,
+                  ),
+                ),
+              );
+            // A plain project folder has no commit of its own: each repository starts from the
+            // parent's branch where it has it, and `HEAD` leaves it on its default branch.
+            workspaceStrategy = {
+              type: "worktree",
+              baseRef: parent.thread.branch ?? "HEAD",
+              ...(repositories === undefined ? {} : { repositories }),
+            };
+          } else if (input.isolation === "worktree" && !isRetryOfAcceptedDelegation) {
+            const base = yield* parentCommit(parent.thread);
+            // Other repositories in the project can only match a branch name, so name the
+            // parent's branch when it still points at the parent's commit.
+            const branch = parent.thread.branch;
+            const branchAtBase =
+              branch !== null &&
+              (yield* gitDriver
+                .resolveCommit({ cwd: base.projectRoot, revision: `refs/heads/${branch}` })
+                .pipe(
+                  Effect.map((resolved) => resolved.commitSha === base.commitSha),
+                  Effect.orElseSucceed(() => false),
+                ));
+            workspaceStrategy = {
+              type: "worktree",
+              baseRef: branchAtBase ? branch : base.commitSha,
+              startFromOrigin: false,
+            };
+          }
         }
         const parentNodeId = parentRun.rootNodeId;
         // The command commits the child's preparing run, which only this call
         // prepares, so a caller that goes away must not stop it in between.
         return yield* Effect.uninterruptibleMask((restore) =>
           Effect.gen(function* () {
+            const worldHooks = yield* WorldThreadHooks;
+            let preparedTaskWorkerPath: string | undefined;
+            if (parentInTaskWorld && parentTaskWorldCwd !== null) {
+              const workerId = taskWorldWorkerId("w", commandId);
+              preparedTaskWorkerPath = yield* worldHooks
+                .prepareWorkerWorkspace({ cwd: parentTaskWorldCwd, worker: workerId })
+                .pipe(Effect.mapError((reason) => failure("orchestration_error", reason)));
+              if (preparedTaskWorkerPath === undefined) {
+                return yield* failure(
+                  "orchestration_error",
+                  "Could not prepare an isolated Task World worker workspace.",
+                );
+              }
+              workspaceStrategy = {
+                type: "existing_worktree",
+                worktreePath: preparedTaskWorkerPath,
+              };
+            }
             // ThreadManagementService.dispatch is the chokepoint for this command
             // type's own enablement check, using the same command id and its
             // receipt-replay exemption, so no separate assert runs here.
@@ -3678,6 +3709,11 @@ const make = Effect.gen(function* () {
                 completionWake: input.mode === "wait" ? "settled_only" : "always",
               })
               .pipe(
+                Effect.onError(() =>
+                  preparedTaskWorkerPath === undefined
+                    ? Effect.void
+                    : worldHooks.discardWorkerWorkspace(preparedTaskWorkerPath).pipe(Effect.ignore),
+                ),
                 Effect.mapError((error) =>
                   error._tag === "ThreadManagementProviderInstanceDisabledError"
                     ? threadManagementFailure(error)
@@ -3949,11 +3985,13 @@ const make = Effect.gen(function* () {
     createThreads: Effect.fn("OrchestratorMcpService.createThreads")(
       function* (callerScope, input) {
         const { scope, parent } = yield* loadThreadCaller(callerScope, "create_threads");
-        // New threads here share the parent's checkout, which a world never shares (patches/worlds.md).
+        // New threads here share the parent's checkout: allowed in Collaborative Task Worlds,
+        // still refused in legacy worldfs thread worlds (patches/worlds.md).
         const worlds = yield* WorldThreadHooks;
         if (
           parent.thread.worktreePath !== null &&
-          (yield* worlds.inWorld(parent.thread.worktreePath))
+          (yield* worlds.inWorld(parent.thread.worktreePath)) &&
+          (yield* worlds.instructions(parent.thread.worktreePath)) === undefined
         ) {
           return yield* failure(
             "invalid_request",
