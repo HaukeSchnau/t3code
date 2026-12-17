@@ -43,6 +43,8 @@ execution backend.
   The server records each native session's project so transcript and outcome reads use the same
   files after a restart. When a thread leaves its registered project, T3 hands the conversation
   to a fresh session in the destination. The original native files stay with their owner.
+  If T3 cannot verify ownership during recovery, it keeps the existing session ID so a retry can resume
+  the same conversation after repair.
   A pre-partition resume imports the session, detached children with a
   matching parent record and a launch or later instruction, and transcripts for roster-only swarm
   workers. Stop the original runtime before resuming. The launcher checks for changes during
