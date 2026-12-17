@@ -74,9 +74,17 @@ export class ThreadMoveError extends Schema.TaggedError<ThreadMoveError>()("Thre
 export const CapsuleOfferRequest = Schema.Struct({
   moveId: TrimmedNonEmptyString,
   threadId: ThreadId,
+  /** Collaborating threads moving atomically with this Task World (includes `threadId`). */
+  threadIds: Schema.optional(Schema.Array(ThreadId)),
+  /** `"task"` for Slim Capsules (Task Worlds); omitted or `"worldfs"` for legacy worlds. */
+  kind: Schema.optional(Schema.Literals(["worldfs", "task"])),
+  /** Task World slug (used by the target to map `<targetWorldsRoot>/<slug>` across OSes). */
+  slug: Schema.optional(TrimmedNonEmptyString),
   world: WorldId,
-  /** The thread world's host directory, which must be the same path on the target. */
+  /** The thread world's host directory (exact match for legacy; canonical source root for Task Worlds). */
   root: TrimmedNonEmptyString,
+  /** Optional unresolved alias of `root` on the source host when `worldsDir` crosses a symlink. */
+  sourceAltRoot: Schema.optional(TrimmedNonEmptyString),
   /** Where the thread sees its world, such as `/home/haukeschnau/Schnau`. */
   worldPath: TrimmedNonEmptyString,
   source: Schema.Struct({ environmentId: EnvironmentId, label: TrimmedNonEmptyString }),

@@ -58,6 +58,7 @@ const decodeActivate = Schema.decodeUnknownEffect(
   Schema.Struct({
     moveId: CapsuleMoveRequest.fields.moveId,
     record: CapsuleRecord,
+    records: Schema.optional(Schema.Array(CapsuleRecord)),
     closedTerminals: Schema.optional(Schema.Number),
     attachments: Schema.optional(Schema.Array(CapsuleAttachment)),
   }),

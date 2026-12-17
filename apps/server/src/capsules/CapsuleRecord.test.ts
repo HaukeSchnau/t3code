@@ -3,7 +3,8 @@ import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import { exportThreadRecord, importThreadRecord } from "./CapsuleRecord.ts";
+import { exportThreadRecord, importThreadRecord, importThreadRecords } from "./CapsuleRecord.ts";
+import { rewriteTaskWorldPath } from "../world/TaskWorlds.ts";
 
 const at = "2026-12-02T00:00:00.000Z";
 
@@ -120,4 +121,68 @@ it.effect("replaces only a redirect a move away left, never a thread that runs h
     assert.equal(back.runs.length, 2);
     assert.isUndefined(JSON.parse(back.threads[0]!.payload_json).move);
   }),
+);
+
+it.effect(
+  "imports collaborating Task World threads atomically with cross-host path translation and rolls back on conflict",
+  () =>
+    Effect.gen(function* () {
+      const exported = yield* Effect.gen(function* () {
+        yield* insertThread("lead", { worktreePath: "/home/haukeschnau/worlds/billing-v2" });
+        yield* insertThread("worker", {
+          worktreePath: "/home/haukeschnau/worlds/billing-v2/.worktrees/w-1",
+        });
+        const leadRec = yield* exportThreadRecord("lead");
+        const workerRec = yield* exportThreadRecord("worker");
+        return [leadRec, workerRec] as const;
+      }).pipe(Effect.provide(SqlitePersistence.layerMemory));
+
+      // Atomic multi-thread import translates Linux -> macOS paths for both lead and worker.
+      const moved = yield* importThreadRecords({
+        entries: exported.map((record) => ({
+          record,
+          rewritePayload: (payload) => ({
+            ...payload,
+            worktreePath: rewriteTaskWorldPath(
+              typeof payload["worktreePath"] === "string" ? payload["worktreePath"] : null,
+              "/home/haukeschnau/worlds/billing-v2",
+              "/Users/haukeschnau/worlds/billing-v2",
+            ),
+            move: { state: "arrived" },
+          }),
+        })),
+        projectId: "project-m1",
+      }).pipe(Effect.andThen(readBack), Effect.provide(SqlitePersistence.layerMemory));
+
+      assert.equal(moved.threads.length, 2);
+      const byId = new Map(
+        moved.threads.map((row) => [row.thread_id, JSON.parse(row.payload_json)]),
+      );
+      assert.equal(byId.get("lead")?.worktreePath, "/Users/haukeschnau/worlds/billing-v2");
+      assert.equal(
+        byId.get("worker")?.worktreePath,
+        "/Users/haukeschnau/worlds/billing-v2/.worktrees/w-1",
+      );
+
+      // If the second thread conflicts with an existing live thread, the whole transaction rolls back.
+      const conflicted = yield* insertThread("worker", { title: "live conflict" }).pipe(
+        Effect.andThen(
+          importThreadRecords({
+            entries: exported.map((record) => ({
+              record,
+              rewritePayload: (payload) => payload,
+            })),
+            projectId: "project-m1",
+          }),
+        ),
+        Effect.result,
+        Effect.zipWith(readBack, (result, rows) => ({ result, rows })),
+        Effect.provide(SqlitePersistence.layerMemory),
+      );
+      assert.equal(conflicted.result._tag, "Failure");
+      assert.deepEqual(
+        conflicted.rows.threads.map((row) => row.thread_id),
+        ["worker"],
+      );
+    }),
 );
