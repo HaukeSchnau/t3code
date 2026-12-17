@@ -74,6 +74,8 @@ export const ProviderAdapterRuntimePolicy = Schema.Struct({
    */
   maxRuntimeMode: Schema.optional(RuntimeMode),
   workspace: Schema.optional(ProviderAdapterRuntimeWorkspace),
+  /** Extra workspace instructions for Collaborative Task Worlds (read-only catalog + world_add). */
+  worldInstructions: Schema.optional(Schema.String),
 });
 export type ProviderAdapterRuntimePolicy = typeof ProviderAdapterRuntimePolicy.Type;
 

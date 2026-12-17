@@ -28,6 +28,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as ServerConfig from "../config.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
@@ -37,11 +38,21 @@ import {
   isRegistered,
 } from "./IsolatedWorkspaces.ts";
 import { findRepositoryMarker } from "../vcs/RepositoryMarker.ts";
+import {
+  configuredWorldsDir,
+  createTaskWorld,
+  findTaskWorld,
+  isT3ManagedTaskWorld,
+  markT3ManagedTaskWorld,
+  removeTaskWorld,
+  taskWorldLooseFiles,
+} from "../world/TaskWorlds.ts";
 import { removeEmptyTree } from "../world/looseFiles.ts";
 import type { WorldThreadUse } from "../world/worldTeardown.ts";
 import { registerThreadWorld } from "../world/ThreadWorldLauncher.ts";
 import { WorldThreadHooks } from "../world/WorldThreadHooks.ts";
 import {
+  isInWorlds,
   isWorldProjectRoot,
   threadWorldOf,
   worldOfProjectRoot,
@@ -193,6 +204,7 @@ const make = Effect.gen(function* () {
   const git = yield* GitWorkflowService.GitWorkflowService;
   const taskFolders = yield* TaskFolders.TaskFolders;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const projects = yield* Effect.serviceOption(ProjectStore.ProjectStoreV2);
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const textGeneration = yield* TextGeneration.TextGeneration;
   const sql = yield* SqlClient.SqlClient;
@@ -389,6 +401,28 @@ const make = Effect.gen(function* () {
   const workspaceParent = (projectRoot: string) =>
     NodePath.join(workspacesRoot, slug(NodePath.basename(projectRoot)));
 
+  const taskWorldSlugCandidates = (input: {
+    readonly worldsDir: string;
+    readonly seed: string;
+    readonly fallback: string;
+    readonly unavailablePaths: ReadonlySet<string>;
+  }): ReadonlyArray<string> => {
+    const cleaned = slug(input.seed)
+      .slice(0, 56)
+      .replace(/^-+|-+$/g, "");
+    const base = /^[a-zA-Z0-9]/.test(cleaned) ? cleaned : input.fallback;
+    const candidates: Array<string> = [];
+    for (let suffix = 1; suffix <= 99; suffix += 1) {
+      const candidate = suffix === 1 ? base : `${base.slice(0, 58)}-${suffix}`;
+      const fullPath = NodePath.resolve(NodePath.join(input.worldsDir, candidate));
+      if (!NodeFS.existsSync(fullPath) && !input.unavailablePaths.has(fullPath)) {
+        candidates.push(candidate);
+      }
+    }
+    if (!candidates.includes(input.fallback)) candidates.push(input.fallback);
+    return candidates;
+  };
+
   const create: ManagedWorkspaces["Service"]["create"] = Effect.fn("ManagedWorkspaces.create")(
     function* (input) {
       const backend = yield* backendFor(input.projectRoot);
@@ -401,6 +435,43 @@ const make = Effect.gen(function* () {
           return yield* fail(
             "ManagedWorkspaces.create",
             "This world is not configured on this server. Add it to the server's worlds settings.",
+          );
+        }
+        if (world.settings.mode === "task") {
+          const worldsDir = configuredWorldsDir(world.settings);
+          const seed = yield* nameSeed(input);
+          const candidates = taskWorldSlugCandidates({
+            worldsDir,
+            seed,
+            fallback: worldThreadKey(input.threadId),
+            unavailablePaths: yield* referencedPaths,
+          });
+          let lastError: ManagedWorkspaceError | undefined;
+          for (const candidate of candidates) {
+            const attempt = yield* Effect.result(
+              createTaskWorld({
+                slug: candidate,
+                area: world.id,
+                notesRepo: world.settings.repo,
+                worldsDir,
+              }),
+            );
+            if (attempt._tag === "Success") {
+              yield* Effect.try({
+                try: () => markT3ManagedTaskWorld(attempt.success.path, input.threadId),
+                catch: (cause) =>
+                  fail("ManagedWorkspaces.create", "Could not mark Task World ownership.", cause),
+              });
+              return { worktreePath: attempt.success.path, backend };
+            }
+            lastError = attempt.failure;
+            if (!attempt.failure.message.toLowerCase().includes("already exists")) {
+              return yield* attempt.failure;
+            }
+          }
+          return yield* (
+            lastError ??
+            fail("ManagedWorkspaces.create", "Could not allocate a unique Task World slug.")
           );
         }
         // Named by the daemon's key, so a retried preparation or a resume finds the same world.
@@ -457,8 +528,21 @@ const make = Effect.gen(function* () {
         return NodePath.join(workspacesRoot, project, name);
       }
     }
-    const threadWorld = threadWorldOf(config.baseDir, yield* worlds, resolved);
+    const allWorlds = yield* worlds;
+    const threadWorld = threadWorldOf(config.baseDir, allWorlds, resolved);
     if (threadWorld !== undefined) return threadWorld.root;
+    if (!isInWorlds(config.baseDir, resolved)) {
+      const taskWorld = findTaskWorld(resolved);
+      if (taskWorld !== undefined && isT3ManagedTaskWorld(taskWorld.root)) {
+        const worldSettings = Object.entries(allWorlds).find(
+          ([id]) => id === taskWorld.manifest.area,
+        )?.[1];
+        const parentDir = NodePath.resolve(configuredWorldsDir(worldSettings));
+        if (NodePath.dirname(taskWorld.root) === parentDir) {
+          return taskWorld.root;
+        }
+      }
+    }
     return yield* findIsolatedWorkspace(resolved).pipe(Effect.provide(context));
   });
 
@@ -472,6 +556,26 @@ const make = Effect.gen(function* () {
         isolatedRoot,
         deleteIsolatedWorkspace(isolatedRoot).pipe(Effect.provide(context)),
       );
+    }
+    if (!isInWorlds(config.baseDir, root)) {
+      const taskWorld = findTaskWorld(root);
+      if (
+        taskWorld !== undefined &&
+        taskWorld.root === NodePath.resolve(root) &&
+        isT3ManagedTaskWorld(taskWorld.root)
+      ) {
+        const loose = taskWorldLooseFiles(
+          taskWorld.root,
+          taskWorld.manifest.repos.map((r) => r.dir),
+        );
+        if (loose.length > 0) {
+          return yield* fail(
+            "ManagedWorkspaces.delete",
+            `Task World holds loose files outside checked-out repos (${loose.slice(0, 3).join(", ")}), so it was kept.`,
+          );
+        }
+        return yield* removeTaskWorld(taskWorld.root, false);
+      }
     }
     if (!NodeFS.existsSync(root)) return;
     // Without a registration agent-exec can't ask the daemon, so only an empty one goes.
@@ -509,17 +613,36 @@ const make = Effect.gen(function* () {
         fail("ManagedWorkspaces.removeWorktree", "Could not check the workspace's threads.", cause),
       ),
     );
-    const inUse = threads.some(
-      (thread) =>
-        thread.worktreePath !== null &&
-        isInside(NodePath.resolve(thread.worktreePath), root) &&
-        keepsWorkspace(thread),
-    );
-    if (inUse) {
-      return yield* fail(
-        "ManagedWorkspaces.removeWorktree",
-        "An active thread still uses this workspace. Settle or archive its threads before deleting it.",
-      );
+    const projectRoots = new Map<ProjectId, string | null>();
+    for (const thread of threads) {
+      if (!keepsWorkspace(thread)) continue;
+      let effectivePath = thread.worktreePath;
+      if (effectivePath === null && Option.isSome(projects)) {
+        if (!projectRoots.has(thread.projectId)) {
+          const project = yield* projects.value
+            .get(thread.projectId)
+            .pipe(
+              Effect.mapError((cause) =>
+                fail(
+                  "ManagedWorkspaces.removeWorktree",
+                  "Could not check the project root of an active thread.",
+                  cause,
+                ),
+              ),
+            );
+          projectRoots.set(
+            thread.projectId,
+            Option.isSome(project) ? project.value.workspaceRoot : null,
+          );
+        }
+        effectivePath = projectRoots.get(thread.projectId) ?? null;
+      }
+      if (effectivePath !== null && isInside(NodePath.resolve(effectivePath), root)) {
+        return yield* fail(
+          "ManagedWorkspaces.removeWorktree",
+          "An active thread still uses this workspace. Settle or archive its threads before deleting it.",
+        );
+      }
     }
   });
 

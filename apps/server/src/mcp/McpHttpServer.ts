@@ -46,6 +46,7 @@ import * as MilestoneEvents from "../milestones/MilestoneEvents.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as PullRequestWatchService from "../pullRequest/PullRequestWatchService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -120,6 +121,11 @@ import { FollowUpsToolkit } from "./toolkits/followUps/tools.ts";
 import { WatchToolkit } from "./toolkits/watch/tools.ts";
 import * as LibrarianHandlers from "./toolkits/librarian/handlers.ts";
 import { LibrarianToolkit } from "./toolkits/librarian/tools.ts";
+import * as WorldHandlers from "./toolkits/world/handlers.ts";
+import { WorldToolkit } from "./toolkits/world/tools.ts";
+import * as ProcessRunner from "../processRunner.ts";
+import { hasTaskModeWorld } from "../world/TaskWorlds.ts";
+import { WorldThreadHooks } from "../world/WorldThreadHooks.ts";
 import * as WorktreeMcpService from "./WorktreeMcpService.ts";
 import * as PullRequestsHandlers from "./toolkits/pullRequests/handlers.ts";
 import * as ToolSearchHandlers from "./toolkits/toolSearch/handlers.ts";
@@ -352,17 +358,20 @@ export const makeRequestAuthenticator = Effect.gen(function* () {
       agentFeedback: settings.agentFeedback.mode,
       workflows: settings.workflowsEnabled,
       librarian: Librarian.librarianWorlds(settings.worlds).length > 0,
+      taskWorlds: hasTaskModeWorld(settings.worlds),
       threadGroups: settings.threadGroupsEnabled,
     })),
     Effect.orElseSucceed(() => ({
       agentFeedback: "off" as const,
       workflows: false,
       librarian: false,
+      taskWorlds: false,
       threadGroups: false,
     })),
   );
   const pullRequests = yield* Effect.serviceOption(PullRequestService.PullRequestService);
   const projections = yield* Effect.serviceOption(ProjectionStore.ProjectionStoreV2);
+  const projects = yield* Effect.serviceOption(ProjectStore.ProjectStoreV2);
   const lookupScope = yield* Effect.scope;
   // Every request reads it, and a remote added mid-thread shows the tools within a minute.
   const forgeOfThread = yield* Cache.make({
@@ -413,10 +422,41 @@ export const makeRequestAuthenticator = Effect.gen(function* () {
     );
     if (asked === undefined) return invalidModeLimit;
     const limited = McpInvocationContext.withRuntimeModeCeiling(asked, runtimeModeCeiling);
-    const { agentFeedback, workflows, librarian, threadGroups } = yield* settingsFlags;
+    const {
+      agentFeedback,
+      workflows,
+      librarian,
+      taskWorlds: taskWorldsConfigured,
+      threadGroups,
+    } = yield* settingsFlags;
     if (limited.client?.linked === true && linksDisabled !== undefined) {
       return linkedEnvironmentsOff;
     }
+    const worldHooks = yield* WorldThreadHooks;
+    const taskWorlds =
+      taskWorldsConfigured ||
+      (limited.thread !== undefined &&
+        Option.isSome(projections) &&
+        (yield* projections.value.getThreadShell(limited.thread.threadId).pipe(
+          Effect.flatMap((shell) => {
+            if (shell === null) return Effect.undefined;
+            if (shell.worktreePath !== null) {
+              return worldHooks.instructions(shell.worktreePath);
+            }
+            if (Option.isNone(projects)) return Effect.undefined;
+            return projects.value
+              .get(shell.projectId)
+              .pipe(
+                Effect.flatMap((project) =>
+                  Option.isSome(project)
+                    ? worldHooks.instructions(project.value.workspaceRoot)
+                    : Effect.undefined,
+                ),
+              );
+          }),
+          Effect.map((text) => text !== undefined),
+          Effect.orElseSucceed(() => false),
+        )));
     const origin = Option.getOrUndefined(Option.map(requestUrl(request), (url) => url.origin));
     // A hung forge CLI must not hold the request past the client's connect timeout, and an
     // abandoned wait must not interrupt the lookup, or every retry starts it over.
@@ -440,6 +480,7 @@ export const makeRequestAuthenticator = Effect.gen(function* () {
       agentFeedback,
       workflows,
       librarian,
+      taskWorlds,
       threadGroups,
       origin,
       ...(forge === undefined ? {} : { forge }),
@@ -1654,6 +1695,10 @@ const layerFollowUpsToolkit = toolkitRegistration(FollowUpsToolkit, FollowUpHand
 
 const layerLibrarianToolkit = toolkitRegistration(LibrarianToolkit, LibrarianHandlers.layer);
 
+const layerWorldToolkit = toolkitRegistration(WorldToolkit, WorldHandlers.layer).pipe(
+  Layer.provide(ProcessRunner.layer),
+);
+
 const layerPreviewControlsRegistration = servedToolkitRegistration(
   PreviewControlsToolkit,
   PreviewControlsHandlers.layer,
@@ -1774,6 +1819,7 @@ export const layerTools = Layer.mergeAll(
   layerWatchToolkit,
   layerFollowUpsToolkit,
   layerLibrarianToolkit,
+  layerWorldToolkit,
   layerMessageToolkit,
 );
 
