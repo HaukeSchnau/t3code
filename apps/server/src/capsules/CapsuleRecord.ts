@@ -147,6 +147,14 @@ export const importThreadRecords = Effect.fn("CapsuleRecord.importMany")(functio
     .withTransaction(
       Effect.gen(function* () {
         const columnsByTable = new Map<string, ReadonlySet<string>>();
+        for (const { record } of input.entries) {
+          const threadRows = record.tables[THREAD_ROW_TABLE] ?? [];
+          if (threadRows.length !== 1 || threadRows[0]?.["thread_id"] !== record.threadId) {
+            return yield* fail(
+              `Capsule record for thread ${record.threadId} must contain exactly one ${THREAD_ROW_TABLE} row matching its threadId.`,
+            );
+          }
+        }
         for (const { record, rewritePayload } of input.entries) {
           const existing = yield* run<{ readonly payload_json: string }>(
             `SELECT payload_json FROM ${THREAD_ROW_TABLE} WHERE thread_id = ?`,
