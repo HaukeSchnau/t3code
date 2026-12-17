@@ -187,6 +187,8 @@ export interface McpInvocationScope {
   readonly toolExposure?: McpToolExposureMode | undefined;
   /** False while no world in settings names a Librarian; `/mcp` reads it per request. */
   readonly librarian?: boolean;
+  /** False while no Task World is configured or active for the caller; `/mcp` reads it per request. */
+  readonly taskWorlds?: boolean;
 }
 
 /**
@@ -312,6 +314,13 @@ export const hiddenWithoutLibrarian = (): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
   return scope?.librarian !== false;
+};
+
+/** `McpSchema.EnabledWhen` for Task World tools, hidden where no Task World is configured or active. */
+export const hiddenWithoutTaskWorlds = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return scope?.taskWorlds !== false;
 };
 
 export type McpCapabilityError<C extends McpCapability> = C extends "preview"
