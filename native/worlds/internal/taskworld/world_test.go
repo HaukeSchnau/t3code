@@ -85,6 +85,7 @@ func makeReadOnlyCatalog(t *testing.T, area string, repos map[string]map[string]
 func TestTaskWorldLifecycleAgainstReadOnlyMirror(t *testing.T) {
 	cacheRoot := makeReadOnlyCatalog(t, "schnau", map[string]map[string]string{
 		"git.schnau.dev/schnau/t3code": {
+			".gitignore":         "node_modules/\n",
 			"README.md":          "# t3code\n",
 			"target/tracked.txt": "keep tracked file inside target dir\n",
 		},
@@ -556,5 +557,327 @@ func TestOversizedWorkerFileNotesStashAndSymlinkPack(t *testing.T) {
 	}
 	if _, err := taskworld.Status(finalDir); err != nil {
 		t.Fatalf("Status after atomic staging rename: %v", err)
+	}
+}
+
+func TestAddCleanWithTagsCRLFAndPackLooseGuards(t *testing.T) {
+	cacheRoot := t.TempDir()
+	work, mirror, _ := testutil.CreateDemoMirror(t, cacheRoot, "schnau", "git.schnau.dev/schnau/app", map[string]string{
+		".gitattributes": "*.bat text eol=crlf\n",
+		".gitignore":     "node_modules/\n",
+		"gradlew.bat":    "@echo off\necho hi\n",
+	})
+	// Add a tag-only commit off an orphan/detached branch so the mirror holds a tag outside any branch.
+	testutil.Git(t, work, "checkout", "--orphan", "tag-only")
+	if err := os.WriteFile(filepath.Join(work, "release.txt"), []byte("v1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	testutil.Git(t, work, "add", "release.txt")
+	testutil.Git(t, work, "commit", "-q", "-m", "tag only release")
+	testutil.Git(t, work, "tag", "v1.0.0")
+	testutil.Git(t, work, "push", "-q", mirror, "v1.0.0")
+	testutil.Git(t, work, "checkout", "-q", "main")
+	testutil.Git(t, work, "branch", "-D", "tag-only")
+	tip := strings.TrimSpace(testutil.Git(t, work, "rev-parse", "HEAD"))
+	testutil.WriteCatalog(t, cacheRoot, "schnau", []catalog.RepoEntry{{
+		Name:   "git.schnau.dev/schnau/app",
+		Branch: "main",
+		Commit: tip,
+		Mirror: mirror,
+	}})
+
+	worldsRoot := t.TempDir()
+	worldDir, _, err := taskworld.Create(taskworld.CreateOptions{
+		WorldsRoot: worldsRoot,
+		Slug:       "clean-check",
+		Area:       "schnau",
+	})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	store := catalog.NewStore(cacheRoot)
+	if err := store.Refresh(); err != nil {
+		t.Fatalf("Refresh: %v", err)
+	}
+	defer store.Close()
+
+	re, err := taskworld.Add(worldDir, store, "app", "")
+	if err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	repoDir := filepath.Join(worldDir, re.Dir)
+
+	// Promisor config must be set and zero local heads should be created by Add.
+	if got := strings.TrimSpace(testutil.Git(t, repoDir, "config", "--get", "remote.origin.promisor")); got != "true" {
+		t.Fatalf("remote.origin.promisor = %q, want true", got)
+	}
+	if got := strings.TrimSpace(testutil.Git(t, repoDir, "config", "--get", "remote.origin.partialclonefilter")); got != "blob:none" {
+		t.Fatalf("remote.origin.partialclonefilter = %q, want blob:none", got)
+	}
+	if heads := strings.TrimSpace(testutil.Git(t, repoDir, "for-each-ref", "refs/heads")); heads != "" {
+		t.Fatalf("expected 0 local heads after Add, got %q", heads)
+	}
+
+	// Untouched checkout with tag-only mirror commits and eol=crlf must be clean in both git and jj.
+	st, err := taskworld.Status(worldDir)
+	if err != nil {
+		t.Fatalf("Status: %v", err)
+	}
+	if st.LostOnTeardown || len(st.Repos) != 1 || st.Repos[0].Dirty != 0 || st.Repos[0].UnpushedGit != 0 || st.Repos[0].UnpushedJJ != 0 {
+		t.Fatalf("expected clean untouched status, got %+v", st)
+	}
+
+	// Loose files at top level must flag LostOnTeardown and block Remove(false).
+	loosePath := filepath.Join(worldDir, "analysis.md")
+	if err := os.WriteFile(loosePath, []byte("keep me\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stLoose, err := taskworld.Status(worldDir)
+	if err != nil {
+		t.Fatalf("Status loose: %v", err)
+	}
+	if !stLoose.LostOnTeardown || len(stLoose.LooseFiles) != 1 || stLoose.LooseFiles[0] != "analysis.md" {
+		t.Fatalf("expected loose analysis.md to set LostOnTeardown, got %+v", stLoose)
+	}
+	if err := taskworld.Remove(worldDir, false); !errors.Is(err, taskworld.ErrUnpushedWork) {
+		t.Fatalf("Remove(false) with loose file = %v, want ErrUnpushedWork", err)
+	}
+	_ = os.Remove(loosePath)
+
+	// Pack must respect worker-local .gitignore overrides (while primary still ignores target/),
+	// preserve world-local settings.json, skip git-ignored node_modules/, and strip regular-file
+	// credentials in .env/{claude,codex}.
+	primaryIgnoredTarget := filepath.Join(repoDir, "src", "target", "primary-ignored.ts")
+	if err := os.MkdirAll(filepath.Dir(primaryIgnoredTarget), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(primaryIgnoredTarget, []byte("export const ignored = 1;\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Primary ignores target/ and node_modules/, while worker overrides .gitignore to unignore target/.
+	if err := os.WriteFile(filepath.Join(repoDir, ".gitignore"), []byte("node_modules/\ntarget/\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	wtDir, err := taskworld.WorktreeAdd(worldDir, "w-ignore", "app", "@")
+	if err != nil {
+		t.Fatalf("WorktreeAdd: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(wtDir, ".gitignore"), []byte("node_modules/\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	wtTarget := filepath.Join(wtDir, "target", "worker.ts")
+	if err := os.MkdirAll(filepath.Dir(wtTarget), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(wtTarget, []byte("worker target\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ignoredMod := filepath.Join(repoDir, "node_modules", "pkg", "index.js")
+	if err := os.MkdirAll(filepath.Dir(ignoredMod), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ignoredMod, []byte("ignored\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	claudeCred := filepath.Join(worldDir, ".env", "claude", ".credentials.json")
+	claudeSettings := filepath.Join(worldDir, ".env", "claude", "settings.json")
+	codexAuth := filepath.Join(worldDir, ".env", "codex", "auth.json")
+	_ = os.Remove(claudeCred)
+	_ = os.Remove(claudeSettings)
+	_ = os.Remove(codexAuth)
+	if err := os.WriteFile(claudeCred, []byte(`{"token":"secret"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(claudeSettings, []byte(`{"worldLocal":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(codexAuth, []byte(`{"token":"secret"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	capDir := t.TempDir()
+	if _, err := taskworld.Pack(worldDir, capDir); err != nil {
+		t.Fatalf("Pack: %v", err)
+	}
+	unpackedDir := filepath.Join(t.TempDir(), "unpacked")
+	if _, err := taskworld.Unpack(capDir, unpackedDir, cacheRoot); err != nil {
+		t.Fatalf("Unpack: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(unpackedDir, "app", "src", "target", "primary-ignored.ts")); !os.IsNotExist(err) {
+		t.Fatalf("expected primary git-ignored src/target/primary-ignored.ts to be excluded, stat err = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(unpackedDir, ".worktrees", "w-ignore", "app", "target", "worker.ts")); err != nil {
+		t.Fatalf("expected worker-unignored target/worker.ts in unpacked capsule: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(unpackedDir, "app", "node_modules", "pkg", "index.js")); !os.IsNotExist(err) {
+		t.Fatalf("expected git-ignored node_modules to be excluded, stat err = %v", err)
+	}
+	if b, err := os.ReadFile(filepath.Join(unpackedDir, ".env", "claude", "settings.json")); err != nil || string(b) != `{"worldLocal":true}` {
+		t.Fatalf("expected world-local regular settings.json preserved, got %q, %v", string(b), err)
+	}
+	for _, secretRel := range []string{filepath.Join(".env", "claude", ".credentials.json"), filepath.Join(".env", "codex", "auth.json")} {
+		fi, err := os.Lstat(filepath.Join(unpackedDir, secretRel))
+		if err == nil && fi.Mode().IsRegular() {
+			t.Fatalf("regular credential file %s must never be packed into capsule", secretRel)
+		}
+	}
+
+	// Removing root .gitignore preserves brand-new unsnapshotted src/target/new.ts during Pack.
+	_ = os.Remove(filepath.Join(repoDir, ".gitignore"))
+	newTarget := filepath.Join(repoDir, "src", "target", "new.ts")
+	if err := os.WriteFile(newTarget, []byte("export const x = 1;\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	capNoIgnore := t.TempDir()
+	if _, err := taskworld.Pack(worldDir, capNoIgnore); err != nil {
+		t.Fatalf("Pack without root .gitignore: %v", err)
+	}
+	unpackedNoIgnore := filepath.Join(t.TempDir(), "unpacked-no-ignore")
+	if _, err := taskworld.Unpack(capNoIgnore, unpackedNoIgnore, cacheRoot); err != nil {
+		t.Fatalf("Unpack without root .gitignore: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(unpackedNoIgnore, "app", "src", "target", "new.ts")); err != nil {
+		t.Fatalf("expected src/target/new.ts preserved when root .gitignore absent: %v", err)
+	}
+	if err := taskworld.Remove(worldDir, true); err != nil {
+		t.Fatalf("Remove(true) worldDir: %v", err)
+	}
+
+	// Fresh clean world to isolate local tag teardown guards (starting from exact 0/0/0).
+	tagWorldDir, _, err := taskworld.Create(taskworld.CreateOptions{
+		WorldsRoot: worldsRoot,
+		Slug:       "tag-guard-world",
+		Area:       "schnau",
+	})
+	if err != nil {
+		t.Fatalf("Create tagWorldDir: %v", err)
+	}
+	tagRe, err := taskworld.Add(tagWorldDir, store, "app", "")
+	if err != nil {
+		t.Fatalf("Add tagWorldDir: %v", err)
+	}
+	tagRepoDir := filepath.Join(tagWorldDir, tagRe.Dir)
+	stClean, err := taskworld.Status(tagWorldDir)
+	if err != nil {
+		t.Fatalf("Status clean tagWorldDir: %v", err)
+	}
+	if stClean.LostOnTeardown || len(stClean.Repos) != 1 || stClean.Repos[0].Dirty != 0 || stClean.Repos[0].UnpushedGit != 0 || stClean.Repos[0].UnpushedJJ != 0 {
+		t.Fatalf("expected clean tagWorldDir before tagging, got %+v", stClean)
+	}
+
+	// 1) Local annotated tag on an already-pushed commit must block teardown in both git and jj.
+	testutil.Git(t, tagRepoDir, "tag", "-a", "local-release", "-m", "local release notes", tip)
+	stPushedTag, err := taskworld.Status(tagWorldDir)
+	if err != nil {
+		t.Fatalf("Status local tag on pushed commit: %v", err)
+	}
+	if !stPushedTag.LostOnTeardown || len(stPushedTag.Repos) != 1 || stPushedTag.Repos[0].UnpushedGit != 1 || stPushedTag.Repos[0].UnpushedJJ != 1 {
+		t.Fatalf("expected local annotated tag on pushed commit to report 1/1 unpushed, got %+v", stPushedTag)
+	}
+	if err := taskworld.Remove(tagWorldDir, false); !errors.Is(err, taskworld.ErrUnpushedWork) {
+		t.Fatalf("Remove(false) with local tag on pushed commit = %v, want ErrUnpushedWork", err)
+	}
+	testutil.Git(t, tagRepoDir, "tag", "-d", "local-release")
+	stAfterDel, err := taskworld.Status(tagWorldDir)
+	if err != nil {
+		t.Fatalf("Status after deleting local tag: %v", err)
+	}
+	if stAfterDel.LostOnTeardown || stAfterDel.Repos[0].UnpushedGit != 0 || stAfterDel.Repos[0].UnpushedJJ != 0 {
+		t.Fatalf("expected clean status after deleting local tag, got %+v", stAfterDel)
+	}
+
+	// 2) Local tag on a non-HEAD unpushed commit must be counted by both commit reachability and tag identity (2/2).
+	run(t, tagRepoDir, "jj", "--no-pager", "--config", "signing.behavior=drop", "new", tip)
+	if err := os.WriteFile(filepath.Join(tagRepoDir, "tagged.txt"), []byte("local tag work\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run(t, tagRepoDir, "jj", "--no-pager", "--config", "signing.behavior=drop", "commit", "-m", "tagged commit")
+	taggedCommit := run(t, tagRepoDir, "jj", "--no-pager", "log", "--no-graph", "-r", "@-", "-T", "commit_id")
+	run(t, tagRepoDir, "jj", "--no-pager", "--config", "signing.behavior=drop", "new", tip)
+	testutil.Git(t, tagRepoDir, "tag", "local-v1", taggedCommit)
+	stTagged, err := taskworld.Status(tagWorldDir)
+	if err != nil {
+		t.Fatalf("Status local tag on unpushed commit: %v", err)
+	}
+	if !stTagged.LostOnTeardown || len(stTagged.Repos) != 1 || stTagged.Repos[0].UnpushedGit != 2 || stTagged.Repos[0].UnpushedJJ != 2 {
+		t.Fatalf("expected unpushed commit + local tag to report 2/2 unpushed, got %+v", stTagged)
+	}
+	if err := taskworld.Remove(tagWorldDir, false); !errors.Is(err, taskworld.ErrUnpushedWork) {
+		t.Fatalf("Remove(false) with local tag on unpushed commit = %v, want ErrUnpushedWork", err)
+	}
+	if err := taskworld.Remove(tagWorldDir, true); err != nil {
+		t.Fatalf("Remove(true) tagWorldDir: %v", err)
+	}
+
+	// 3) Synced remote annotated tag + same-named local branch stays clean, while replacing the
+	// remote annotated tag locally on the same commit with a new message blocks teardown.
+	annMirror := filepath.Join(t.TempDir(), "annotated-mirror.git")
+	testutil.Git(t, "", "init", "--bare", "-b", "main", annMirror)
+	testutil.Git(t, annMirror, "remote", "add", "origin", annMirror)
+	annWork := filepath.Join(t.TempDir(), "annotated-work")
+	testutil.Git(t, "", "clone", annMirror, annWork)
+	testutil.Git(t, annWork, "config", "user.name", "Test")
+	testutil.Git(t, annWork, "config", "user.email", "test@example.com")
+	if err := os.WriteFile(filepath.Join(annWork, "README.md"), []byte("hello\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	testutil.Git(t, annWork, "add", "README.md")
+	testutil.Git(t, annWork, "commit", "-q", "-m", "initial")
+	testutil.Git(t, annWork, "tag", "-a", "release", "-m", "upstream release note")
+	testutil.Git(t, annWork, "push", "-q", "origin", "main", "--tags")
+	annTip := strings.TrimSpace(testutil.Git(t, annWork, "rev-parse", "HEAD"))
+
+	annCacheRoot := t.TempDir()
+	testutil.WriteCatalog(t, annCacheRoot, "schnau", []catalog.RepoEntry{{
+		Name:   "git.schnau.dev/schnau/annotated",
+		Branch: "main",
+		Commit: annTip,
+		Mirror: annMirror,
+	}})
+	annStore := catalog.NewStore(annCacheRoot)
+	if err := annStore.Refresh(); err != nil {
+		t.Fatalf("annStore.Refresh: %v", err)
+	}
+	defer annStore.Close()
+
+	annWorldDir, _, err := taskworld.Create(taskworld.CreateOptions{
+		WorldsRoot: worldsRoot,
+		Slug:       "annotated-tag-world",
+		Area:       "schnau",
+	})
+	if err != nil {
+		t.Fatalf("Create annWorldDir: %v", err)
+	}
+	annRe, err := taskworld.Add(annWorldDir, annStore, "annotated", "")
+	if err != nil {
+		t.Fatalf("Add annWorldDir: %v", err)
+	}
+	annRepoDir := filepath.Join(annWorldDir, annRe.Dir)
+
+	// Fetch remote annotated tag and create an identically named local branch on the pushed commit.
+	run(t, annRepoDir, "jj", "--no-pager", "git", "fetch")
+	testutil.Git(t, annRepoDir, "branch", "release", annTip)
+	stSyncedAnn, err := taskworld.Status(annWorldDir)
+	if err != nil {
+		t.Fatalf("Status synced annotated tag + ambiguous branch: %v", err)
+	}
+	if stSyncedAnn.LostOnTeardown || len(stSyncedAnn.Repos) != 1 || stSyncedAnn.Repos[0].UnpushedGit != 0 || stSyncedAnn.Repos[0].UnpushedJJ != 0 {
+		t.Fatalf("expected synced remote annotated tag with same-named branch to stay clean, got %+v", stSyncedAnn)
+	}
+
+	// Replace the remote annotated tag locally on the exact same commit with a different message.
+	testutil.Git(t, annRepoDir, "tag", "-f", "-a", "release", "-m", "local modified release note", annTip)
+	stReplacedAnn, err := taskworld.Status(annWorldDir)
+	if err != nil {
+		t.Fatalf("Status replaced annotated tag: %v", err)
+	}
+	if !stReplacedAnn.LostOnTeardown || len(stReplacedAnn.Repos) != 1 || stReplacedAnn.Repos[0].UnpushedGit != 1 {
+		t.Fatalf("expected locally re-annotated tag on same commit to report UnpushedGit=1, got %+v", stReplacedAnn)
+	}
+	if err := taskworld.Remove(annWorldDir, false); !errors.Is(err, taskworld.ErrUnpushedWork) {
+		t.Fatalf("Remove(false) with replaced annotated tag = %v, want ErrUnpushedWork", err)
+	}
+	if err := taskworld.Remove(annWorldDir, true); err != nil {
+		t.Fatalf("Remove(true) annWorldDir: %v", err)
 	}
 }

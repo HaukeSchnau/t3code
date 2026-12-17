@@ -4,6 +4,7 @@ package serve
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -26,11 +27,24 @@ const (
 	uncachedTTL = time.Nanosecond
 )
 
+func clearStaleMount(mountPoint string) {
+	log.Printf("catalogfs recovering stale FUSE mount at %s", mountPoint)
+	if out, err := exec.Command("fusermount3", "-u", "-z", mountPoint).CombinedOutput(); err != nil {
+		log.Printf("catalogfs stale lazy unmount %s: %v: %s", mountPoint, err, string(out))
+	}
+}
+
 // MountAndServe mounts a stateless read-only FUSE filesystem at mountPoint
 // exposing <mountPoint>/<area>/<forge-path>/... and blocks until ctx is done.
 func MountAndServe(ctx context.Context, store *catalog.Store, mountPoint string) error {
 	if err := os.MkdirAll(mountPoint, 0o755); err != nil {
-		return fmt.Errorf("mkdir %s: %w", mountPoint, err)
+		if errors.Is(err, syscall.ENOTCONN) {
+			clearStaleMount(mountPoint)
+			err = os.MkdirAll(mountPoint, 0o755)
+		}
+		if err != nil {
+			return fmt.Errorf("mkdir %s: %w", mountPoint, err)
+		}
 	}
 	neg := time.Second
 	srv, err := fs.Mount(mountPoint, &dirNode{store: store}, &fs.Options{
