@@ -238,7 +238,9 @@ export function installVoiceThreadIntent(): () => void {
     getSendHandler: (ownerKey) => sendHandlers.get(ownerKey),
     startNewThread,
     openDraft: () => session.openDraft(),
-    stop: (ownerKey) => void session.stop(ownerKey),
+    stop: (ownerKey) => {
+      if (ownerKey !== null && session.ownerKey === ownerKey) void session.controller.stop();
+    },
     cancel: (ownerKey) => session.cancel(ownerKey),
   });
   const subscription = native.addListener("voiceThreadIntent", (request) =>
