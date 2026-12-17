@@ -22,6 +22,9 @@ import (
 // DefaultCacheRoot is where fleet's worlds-sync keeps read-only blobless mirrors and catalog.json.
 const DefaultCacheRoot = "/var/lib/worlds"
 
+// Overridden via -ldflags in nix/worlds.nix so catalogfs and world always invoke the pinned Nix git.
+var pinnedGit = "git"
+
 var noLazyFetch = []string{"GIT_NO_LAZY_FETCH=1", "GIT_TERMINAL_PROMPT=0"}
 
 var (
@@ -48,25 +51,37 @@ type RepoEntry struct {
 
 // Entry is one path node in an immutable Git commit tree.
 type Entry struct {
-	Name string
-	Mode uint32 // git mode: 040000, 100644, 100755, 120000, 160000
-	OID  string
-	Size uint64
-	Ino  uint64
-	Kids map[string]*Entry
+	Name    string
+	Mode    uint32 // git mode: 040000, 100644, 100755, 120000, 160000
+	OID     string
+	Size    uint64
+	Ino     uint64 // commit-scoped inode (used by Linux FUSE)
+	PathIno uint64 // commit-independent path inode (used by stateless NFSv3 fileids/handles)
+	Kids    map[string]*Entry
 }
 
 func (e *Entry) IsDir() bool { return e.Mode == 0o40000 || e.Mode == 0o160000 }
 
 // Tree is a commit's full directory tree, loaded once and never mutated.
 type Tree struct {
-	Commit string
-	Mtime  uint64
-	Root   *Entry
+	Commit    string
+	Mtime     uint64
+	Root      *Entry
+	byPathIno map[uint64]string
+}
+
+// PathByPathIno returns the relative path within the repo for a commit-independent path hash.
+func (t *Tree) PathByPathIno(pathIno uint64) (string, bool) {
+	if t == nil {
+		return "", false
+	}
+	rel, ok := t.byPathIno[pathIno]
+	return rel, ok
 }
 
 // Repo holds the current catalog entry, cached immutable commit tree, and idle-reaped cat-file pool.
 type Repo struct {
+	ID     uint64
 	Area   string
 	Name   string
 	Mirror string
@@ -100,8 +115,10 @@ type Area struct {
 type Store struct {
 	cache string
 
-	mu    sync.RWMutex
-	areas map[string]*Area
+	mu            sync.RWMutex
+	areas         map[string]*Area
+	byRepoID      map[uint64]*Repo
+	byDirPrefixID map[uint64][]string
 }
 
 // NewStore creates a Store backed by cacheRoot (defaulting to DefaultCacheRoot).
@@ -110,9 +127,32 @@ func NewStore(cacheRoot string) *Store {
 		cacheRoot = DefaultCacheRoot
 	}
 	return &Store{
-		cache: cacheRoot,
-		areas: map[string]*Area{},
+		cache:         cacheRoot,
+		areas:         map[string]*Area{},
+		byRepoID:      map[uint64]*Repo{},
+		byDirPrefixID: map[uint64][]string{},
 	}
+}
+
+// RepoByID resolves a repository by its deterministic Repo.ID (used by stateless NFSv3 handles).
+func (s *Store) RepoByID(id uint64) *Repo {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.byRepoID[id]
+}
+
+// DirPrefixByID resolves a catalog directory prefix (area or forge/org prefix) by its
+// deterministic InoFor("longdir", joined) hash so >63-byte NFSv3 directory handles survive restarts.
+func (s *Store) DirPrefixByID(id uint64) ([]string, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	parts, ok := s.byDirPrefixID[id]
+	if !ok {
+		return nil, false
+	}
+	out := make([]string, len(parts))
+	copy(out, parts)
+	return out, true
 }
 
 // ValidRepoName checks that name is a clean relative forge path with no dot segments.
@@ -198,6 +238,7 @@ func (s *Store) Refresh() error {
 				next.Repos[e.Name] = prev
 			} else {
 				next.Repos[e.Name] = &Repo{
+					ID:     InoFor("repo", name, e.Name),
 					Area:   name,
 					Name:   e.Name,
 					Mirror: e.Mirror,
@@ -221,6 +262,23 @@ func (s *Store) Refresh() error {
 		}
 		s.areas[name] = next
 	}
+	byRepoID := make(map[uint64]*Repo)
+	byDirPrefixID := make(map[uint64][]string)
+	for _, a := range s.areas {
+		byDirPrefixID[InoFor("longdir", a.Name)] = []string{a.Name}
+		for _, rname := range a.Sorted {
+			r := a.Repos[rname]
+			byRepoID[r.ID] = r
+			segs := strings.Split(rname, "/")
+			for i := 1; i < len(segs); i++ {
+				parts := append([]string{a.Name}, segs[:i]...)
+				joined := strings.Join(parts, "/")
+				byDirPrefixID[InoFor("longdir", joined)] = parts
+			}
+		}
+	}
+	s.byRepoID = byRepoID
+	s.byDirPrefixID = byDirPrefixID
 	s.mu.Unlock()
 
 	for _, pool := range retired {
@@ -448,7 +506,11 @@ func readCatalogFileIfChanged(path string, prevStat os.FileInfo) (*File, os.File
 }
 
 func gitCmd(dir string, args ...string) *exec.Cmd {
-	cmd := exec.Command("git", args...)
+	bin := pinnedGit
+	if bin == "" {
+		bin = "git"
+	}
+	cmd := exec.Command(bin, args...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), noLazyFetch...)
 	return cmd
@@ -465,7 +527,13 @@ func loadTree(area, name, mirror, commit string) (*Tree, error) {
 	if err != nil {
 		return nil, fmt.Errorf("ls-tree %s@%s: %w", name, commit, err)
 	}
-	t.Root = &Entry{Mode: 0o40000, Kids: map[string]*Entry{}, Ino: InoFor(area, name, commit)}
+	t.Root = &Entry{
+		Mode:    0o40000,
+		Kids:    map[string]*Entry{},
+		Ino:     InoFor(area, name, commit),
+		PathIno: InoFor("repo", area, name),
+	}
+	t.byPathIno = map[uint64]string{0: ""}
 	dirs := map[string]*Entry{"": t.Root}
 	for _, rec := range bytes.Split(out, []byte{0}) {
 		if len(rec) == 0 {
@@ -480,19 +548,33 @@ func loadTree(area, name, mirror, commit string) (*Tree, error) {
 			return nil, fmt.Errorf("ls-tree %s: bad record %q", name, rec)
 		}
 		rel := string(rec[tab+1:])
-		mode, _ := strconv.ParseUint(meta[0], 8, 32)
-		size, _ := strconv.ParseUint(meta[3], 10, 64)
+		mode, err := strconv.ParseUint(meta[0], 8, 32)
+		if err != nil {
+			return nil, fmt.Errorf("ls-tree %s: bad mode %q for %q: %w", name, meta[0], rel, err)
+		}
+		var size uint64
+		if meta[3] != "-" {
+			size, err = strconv.ParseUint(meta[3], 10, 64)
+			if err != nil {
+				return nil, fmt.Errorf("ls-tree %s: bad size %q for %q: %w", name, meta[3], rel, err)
+			}
+		} else if mode != 0o40000 && mode != 0o160000 {
+			return nil, fmt.Errorf("ls-tree %s: missing blob size for %q", name, rel)
+		}
 		parent, base := "", rel
 		if i := strings.LastIndexByte(rel, '/'); i >= 0 {
 			parent, base = rel[:i], rel[i+1:]
 		}
+		pathIno := InoFor("path", area, name, rel)
 		e := &Entry{
-			Name: base,
-			Mode: uint32(mode),
-			OID:  meta[2],
-			Size: size,
-			Ino:  InoFor(area, name, commit, rel),
+			Name:    base,
+			Mode:    uint32(mode),
+			OID:     meta[2],
+			Size:    size,
+			Ino:     InoFor(area, name, commit, rel),
+			PathIno: pathIno,
 		}
+		t.byPathIno[pathIno] = rel
 		if e.IsDir() {
 			e.Kids = map[string]*Entry{}
 			if e.Mode == 0o40000 {
