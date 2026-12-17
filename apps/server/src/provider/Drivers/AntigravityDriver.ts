@@ -94,7 +94,7 @@ import {
   antigravitySessionProject,
   recordAntigravityProject,
 } from "../acp/AntigravityProfilePaths.ts";
-import { ProviderDriverError } from "../Errors.ts";
+import { ProviderDriverError, sessionOwnershipError } from "../Errors.ts";
 import {
   projectScratchDirectory,
   resolveSeparateProjectProvider,
@@ -775,17 +775,17 @@ export const AntigravityDriver: ProviderDriver<
                   }),
               ),
             );
+      const ownershipFailure = (cause: unknown) => {
+        const error = sessionOwnershipError(instanceId, cause);
+        return new AcpErrors.AcpTransportError({ detail: error.message, cause: error });
+      };
       const requireSessionProject = Effect.fnUntraced(function* (
         sessionId: string,
         method: "session/load" | "session/resume" | "session/fork",
       ) {
         const owner = yield* Effect.tryPromise({
           try: () => antigravitySessionProject(profileDirectory, sessionId),
-          catch: (cause) =>
-            new AcpErrors.AcpTransportError({
-              detail: "Could not read the Antigravity session's project.",
-              cause,
-            }),
+          catch: ownershipFailure,
         });
         const needsProjectHandoff = owner !== null && owner !== separateProject?.id;
         if (needsProjectHandoff) {
@@ -858,11 +858,7 @@ export const AntigravityDriver: ProviderDriver<
           ? Effect.tryPromise({
               try: () =>
                 recordAntigravityProject(profileDirectory, separateProject.id, started.sessionId),
-              catch: (cause) =>
-                new AcpErrors.AcpTransportError({
-                  detail: "Could not record the Antigravity session's project.",
-                  cause,
-                }),
+              catch: ownershipFailure,
             })
           : Effect.void;
       return {
