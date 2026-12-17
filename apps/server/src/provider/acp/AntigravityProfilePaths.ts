@@ -67,15 +67,26 @@ export async function recordAntigravityProject(
   }
 }
 
+/** No owner means a host session or one created before project partitioning. */
+export async function antigravitySessionProject(profile: string, sessionId: string) {
+  if (!isSessionId(sessionId)) throw new Error("Invalid Antigravity session id");
+  const owner = await NodeFSP.readFile(
+    NodePath.join(profile, "antigravity-acp", "session-projects", sessionId),
+    "utf8",
+  ).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  });
+  if (owner !== null && !isProjectId(owner)) throw new Error("Invalid Antigravity project id");
+  return owner;
+}
+
 export async function antigravityProfileRoot(profileDirectory: string, sessionId?: string) {
   const root = await NodeFSP.realpath(profileDirectory).catch(() => undefined);
   if (!root || !sessionId || !isSessionId(sessionId)) return root;
-  const owner = await NodeFSP.readFile(
-    NodePath.join(root, "antigravity-acp", "session-projects", sessionId),
-    "utf8",
-  ).catch((error: NodeJS.ErrnoException) => (error.code === "ENOENT" ? null : undefined));
+  const owner = await antigravitySessionProject(root, sessionId).catch(() => undefined);
   if (owner === null) return root;
-  if (!isProjectId(owner)) return undefined;
+  if (owner === undefined) return undefined;
   return (await antigravityManagedPath(root, ["antigravity-acp", "projects", owner], "directory"))
     ?.path;
 }
