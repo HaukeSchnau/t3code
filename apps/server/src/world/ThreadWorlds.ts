@@ -58,6 +58,7 @@ import {
   runWorkspaceCommand,
   runWorkspaceCommandOrFail,
 } from "../workspace/WorkspaceCommand.ts";
+import { removeWorkspaceDirectory } from "../workspace/WorkspaceCommand.ts";
 import {
   withWorkspaceLease,
   withWorkspaceRemovalReservation,
@@ -760,23 +761,48 @@ const make = Effect.gen(function* () {
               }).pipe(Effect.provide(context), Effect.result);
               if (unpacked._tag === "Failure") {
                 if (isConfinedTaskWorldRoot(shelvedMatch.worldRoot, worldsRootList)) {
-                  yield* Effect.sync(() =>
-                    NodeFS.rmSync(shelvedMatch.worldRoot, { recursive: true, force: true }),
+                  yield* removeWorkspaceDirectory(shelvedMatch.worldRoot).pipe(
+                    Effect.catchCause((cause) =>
+                      Effect.logWarning(
+                        "Could not remove partial Task World after failed unshelve",
+                        {
+                          root: shelvedMatch.worldRoot,
+                          cause,
+                        },
+                      ),
+                    ),
                   );
                 }
+                let backupNote = "";
                 if (backupDir !== undefined && NodeFS.existsSync(backupDir)) {
-                  yield* Effect.try({
+                  const restored = yield* Effect.try({
                     try: () => NodeFS.renameSync(backupDir!, shelvedMatch.worldRoot),
-                    catch: () => undefined,
-                  }).pipe(Effect.ignore);
+                    catch: (cause) => (cause instanceof Error ? cause.message : String(cause)),
+                  }).pipe(Effect.result);
+                  if (restored._tag === "Failure") {
+                    yield* Effect.logWarning(
+                      "Could not restore pre-unshelve backup directory after failed unpack",
+                      {
+                        root: shelvedMatch.worldRoot,
+                        backupDir,
+                        cause: restored.failure,
+                      },
+                    );
+                    backupNote = ` (previous directory preserved at ${backupDir})`;
+                  }
                 }
                 return yield* Effect.fail(
-                  `The shelved Task World could not be unpacked: ${unpacked.failure.message}`,
+                  `The shelved Task World could not be unpacked: ${unpacked.failure.message}${backupNote}`,
                 );
               }
               if (backupDir !== undefined) {
-                yield* Effect.sync(() =>
-                  NodeFS.rmSync(backupDir!, { recursive: true, force: true }),
+                yield* removeWorkspaceDirectory(backupDir).pipe(
+                  Effect.catchCause((cause) =>
+                    Effect.logWarning("Could not remove unshelve backup directory", {
+                      backupDir,
+                      cause,
+                    }),
+                  ),
                 );
               }
               yield* Effect.sync(() => NodeFS.rmSync(shelved, { recursive: true, force: true }));

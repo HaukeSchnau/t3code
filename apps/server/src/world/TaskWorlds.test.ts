@@ -16,6 +16,7 @@ import * as ProcessRunner from "../processRunner.ts";
 import {
   addTaskWorldRepo,
   canonicalTaskWorldPath,
+  clearTaskWorldMoveOwner,
   createTaskWorld,
   ensureTaskWorldEnvDirs,
   findTaskWorld,
@@ -23,10 +24,12 @@ import {
   isT3ManagedTaskWorld,
   listTaskWorlds,
   markT3ManagedTaskWorld,
+  markTaskWorldMoveOwner,
   packTaskWorld,
   prepareTaskWorldWorker,
   pushTaskWorldNotes,
   readTaskWorldManifest,
+  readTaskWorldMoveOwner,
   readTaskWorldStatus,
   removeTaskWorld,
   removeTaskWorldWorker,
@@ -604,6 +607,14 @@ describe("TaskWorlds", () => {
             NodePath.join(tmpRoot, "worlds-b", "shared-slug"),
           ),
         );
+        // Move-owner markers identify worlds staged by a specific inbound move and ignore symlinks.
+        markTaskWorldMoveOwner(unpackedDir, "move-123");
+        expect(readTaskWorldMoveOwner(unpackedDir)).toBe("move-123");
+        const symlinkWorld = NodePath.join(tmpRoot, "symlink-move-world");
+        NodeFS.symlinkSync(unpackedDir, symlinkWorld);
+        expect(readTaskWorldMoveOwner(symlinkWorld)).toBeUndefined();
+        clearTaskWorldMoveOwner(unpackedDir);
+        expect(readTaskWorldMoveOwner(unpackedDir)).toBeUndefined();
         yield* removeTaskWorld(unpackedDir, true);
 
         // Leading-dash repo arg must be treated as positional after `--`, never as a CLI flag.
