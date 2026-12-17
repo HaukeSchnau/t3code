@@ -11,27 +11,34 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
+import { taskWorldShelfDirFor } from "../capsules/shelvedDir.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import {
   addTaskWorldRepo,
+  canonicalTaskWorldPath,
   createTaskWorld,
   ensureTaskWorldEnvDirs,
   findTaskWorld,
+  isConfinedTaskWorldRoot,
   isT3ManagedTaskWorld,
   listTaskWorlds,
   markT3ManagedTaskWorld,
+  packTaskWorld,
   prepareTaskWorldWorker,
   pushTaskWorldNotes,
   readTaskWorldManifest,
   readTaskWorldStatus,
   removeTaskWorld,
   removeTaskWorldWorker,
+  rewriteTaskWorldPath,
+  shelvedTaskWorldMatch,
   taskWorldCheckouts,
   taskWorldEnv,
   taskWorldEnvForCwd,
   taskWorldInstructions,
   taskWorldLooseFiles,
   taskWorldWorkerAt,
+  unpackTaskWorld,
 } from "./TaskWorlds.ts";
 import {
   buildLazyPastaSpec,
@@ -517,6 +524,78 @@ describe("TaskWorlds", () => {
           NodeFS.existsSync(NodePath.join(created.path, ".worktrees", "w-nested-escape")),
         ).toBe(false);
         NodeFS.unlinkSync(NodePath.join(created.path, ".worktrees", "w-escape"));
+
+        // Pack into a Slim Capsule and unpack into a second target path (simulating Linux -> m1),
+        // preserving uncommitted files, jj history, and rebinding alternates to the read-only mirror.
+        const capsuleOut = NodePath.join(tmpRoot, "slim-capsule-out");
+        const packed = yield* packTaskWorld({ worldDir: created.path, outDir: capsuleOut });
+        expect(packed.slug).toBe("e2e-demo");
+        expect(packed.repoCount).toBe(1);
+        expect(packed.archiveBytes).toBeGreaterThan(0);
+
+        const unpackedDir = NodePath.join(tmpRoot, "m1-worlds", "e2e-demo");
+        const unpacked = yield* unpackTaskWorld({
+          fromDir: capsuleOut,
+          toDir: unpackedDir,
+          cacheDir: cacheRoot,
+        });
+        expect(unpacked.path).toBe(unpackedDir);
+        expect(NodeFS.readFileSync(NodePath.join(unpackedDir, "demo", "alpha.txt"), "utf8")).toBe(
+          "alpha work\n",
+        );
+        expect(
+          rewriteTaskWorldPath(
+            NodePath.join(created.path, ".worktrees", "w-alpha"),
+            created.path,
+            unpackedDir,
+          ),
+        ).toBe(NodePath.join(unpackedDir, ".worktrees", "w-alpha"));
+        expect(
+          rewriteTaskWorldPath(NodePath.join(created.path, "..foo"), created.path, unpackedDir),
+        ).toBe(NodePath.join(unpackedDir, "..foo"));
+        expect(
+          shelvedTaskWorldMatch(NodePath.join(unpackedDir, ".worktrees", "w-alpha"), [
+            NodePath.join(tmpRoot, "m1-worlds"),
+          ]),
+        ).toEqual({ slug: "e2e-demo", worldRoot: canonicalTaskWorldPath(unpackedDir) });
+        expect(isConfinedTaskWorldRoot(unpackedDir, [NodePath.join(tmpRoot, "m1-worlds")])).toBe(
+          true,
+        );
+        expect(isConfinedTaskWorldRoot(tmpRoot, [NodePath.join(tmpRoot, "m1-worlds")])).toBe(false);
+        // A replacement symlink standing at a configured world path pointing to another valid world must be rejected.
+        const replacementLink = NodePath.join(tmpRoot, "m1-worlds", "symlink-world");
+        NodeFS.symlinkSync(unpackedDir, replacementLink);
+        expect(
+          isConfinedTaskWorldRoot(replacementLink, [NodePath.join(tmpRoot, "m1-worlds")]),
+        ).toBe(false);
+        NodeFS.unlinkSync(replacementLink);
+        // Nested configured roots must pick the longest matching root.
+        const outerRoot = NodePath.join(tmpRoot, "nested-worlds");
+        const innerRoot = NodePath.join(outerRoot, "team");
+        expect(
+          shelvedTaskWorldMatch(NodePath.join(innerRoot, "demo", ".worktrees", "w1"), [
+            outerRoot,
+            innerRoot,
+          ]),
+        ).toEqual({
+          slug: "demo",
+          worldRoot: canonicalTaskWorldPath(NodePath.join(innerRoot, "demo")),
+        });
+        // Two configured worlds roots sharing the same slug must produce distinct shelf keys.
+        expect(
+          taskWorldShelfDirFor(
+            tmpRoot,
+            "shared-slug",
+            NodePath.join(tmpRoot, "worlds-a", "shared-slug"),
+          ),
+        ).not.toBe(
+          taskWorldShelfDirFor(
+            tmpRoot,
+            "shared-slug",
+            NodePath.join(tmpRoot, "worlds-b", "shared-slug"),
+          ),
+        );
+        yield* removeTaskWorld(unpackedDir, true);
 
         // Leading-dash repo arg must be treated as positional after `--`, never as a CLI flag.
         const flagInjectExit = yield* Effect.exit(

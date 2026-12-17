@@ -33,7 +33,11 @@ import * as Schedule from "effect/Schedule";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
-import { shelvedDirFor } from "../capsules/shelvedDir.ts";
+import {
+  readShelvedTaskWorldSourceDir,
+  shelvedDirFor,
+  taskWorldShelfDirFor,
+} from "../capsules/shelvedDir.ts";
 import type * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -57,11 +61,13 @@ import {
   withWorkspaceRemovalReservation,
 } from "../workspace/workspaceLease.ts";
 import {
+  canonicalTaskWorldPath,
   configuredCatalogPath,
   configuredWorldsDir,
   ensureTaskWorldEnvDirs,
   findTaskWorld,
   hasTaskModeWorld,
+  isConfinedTaskWorldRoot,
   isT3ManagedTaskWorld,
   isTaskWorld,
   prepareTaskWorldWorker,
@@ -69,11 +75,13 @@ import {
   readTaskWorldStatus,
   removeTaskWorld,
   removeTaskWorldWorker,
+  shelvedTaskWorldMatch,
   taskWorldCheckouts,
   taskWorldEnv,
   taskWorldInstructions,
   taskWorldLooseFiles,
   taskWorldWorkerAt,
+  unpackTaskWorld,
 } from "./TaskWorlds.ts";
 import { looseFiles, removeEmptyTree } from "./looseFiles.ts";
 import {
@@ -160,6 +168,8 @@ const make = Effect.gen(function* () {
   // The last failed notes push per thread world, shown on its notes until a push succeeds.
   const notesErrors = new Map<string, string>();
   const notesLocks = new Map<string, Semaphore.Semaphore>();
+  // Serializes concurrent lead + worker unshelve calls per canonical Task World root.
+  const unshelveLocks = new Map<string, Semaphore.Semaphore>();
 
   /** The world repo at the thread world's root, as one more repo with work no remote has. */
   const notesRepo = Effect.fn("ThreadWorlds.notesRepo")(function* (
@@ -598,6 +608,110 @@ const make = Effect.gen(function* () {
       return yield* Effect.fail(
         "This thread has no world of its own, so it would run on the host. Start a new thread in this world.",
       );
+    }
+    if (!isInWorlds(config.baseDir, input.cwd)) {
+      const currentSettings = yield* settings;
+      const worldsRoots = new Set<string>([configuredWorldsDir(undefined)]);
+      for (const worldSettings of Object.values(currentSettings?.worlds ?? {})) {
+        worldsRoots.add(configuredWorldsDir(worldSettings));
+      }
+      const worldsRootList = [...worldsRoots];
+      const shelvedMatch = shelvedTaskWorldMatch(input.cwd, worldsRootList);
+      if (shelvedMatch !== undefined) {
+        const shelved = taskWorldShelfDirFor(
+          config.baseDir,
+          shelvedMatch.slug,
+          shelvedMatch.worldRoot,
+        );
+        const capsuleMetaPath = NodePath.join(shelved, "capsule.json");
+        if (NodeFS.existsSync(capsuleMetaPath)) {
+          // Only unshelve when the shelf belongs to this exact worldRoot or the thread is shelved.
+          const shell = yield* threads
+            .getThreadShell(input.threadId)
+            .pipe(Effect.orElseSucceed(() => null));
+          const shelfSourceDir = readShelvedTaskWorldSourceDir(capsuleMetaPath);
+          const shelfMatchesRoot =
+            shell?.move?.state === "shelved" ||
+            (shelfSourceDir !== undefined &&
+              canonicalTaskWorldPath(shelfSourceDir) === shelvedMatch.worldRoot);
+          if (shelfMatchesRoot) {
+            const unshelveTaskWorld = Effect.gen(function* () {
+              if (!NodeFS.existsSync(capsuleMetaPath)) {
+                if (findTaskWorld(shelvedMatch.worldRoot) !== undefined) {
+                  yield* Effect.try({
+                    try: () => ensureTaskWorldEnvDirs(shelvedMatch.worldRoot),
+                    catch: (cause) =>
+                      `Could not prepare the Task World's .env directories: ${cause instanceof Error ? cause.message : String(cause)}`,
+                  });
+                }
+                return;
+              }
+              if (!isConfinedTaskWorldRoot(shelvedMatch.worldRoot, worldsRootList)) {
+                return yield* Effect.fail(
+                  `Refusing to unshelve Task World outside configured worlds roots: ${shelvedMatch.worldRoot}`,
+                );
+              }
+              let backupDir: string | undefined;
+              if (NodeFS.existsSync(shelvedMatch.worldRoot)) {
+                const candidateBackup = `${shelvedMatch.worldRoot}.unshelve-old-${NodeCrypto.randomUUID().slice(0, 8)}`;
+                yield* Effect.try({
+                  try: () => NodeFS.renameSync(shelvedMatch.worldRoot, candidateBackup),
+                  catch: (cause) =>
+                    `The existing Task World could not be backed up before unshelving: ${cause instanceof Error ? cause.message : String(cause)}`,
+                });
+                backupDir = candidateBackup;
+              }
+              yield* Effect.logInfo("Unshelving a Task World", {
+                slug: shelvedMatch.slug,
+                root: shelvedMatch.worldRoot,
+              });
+              const unpacked = yield* unpackTaskWorld({
+                fromDir: shelved,
+                toDir: shelvedMatch.worldRoot,
+              }).pipe(Effect.provide(context), Effect.result);
+              if (unpacked._tag === "Failure") {
+                if (isConfinedTaskWorldRoot(shelvedMatch.worldRoot, worldsRootList)) {
+                  yield* Effect.sync(() =>
+                    NodeFS.rmSync(shelvedMatch.worldRoot, { recursive: true, force: true }),
+                  );
+                }
+                if (backupDir !== undefined && NodeFS.existsSync(backupDir)) {
+                  yield* Effect.try({
+                    try: () => NodeFS.renameSync(backupDir!, shelvedMatch.worldRoot),
+                    catch: () => undefined,
+                  }).pipe(Effect.ignore);
+                }
+                return yield* Effect.fail(
+                  `The shelved Task World could not be unpacked: ${unpacked.failure.message}`,
+                );
+              }
+              if (backupDir !== undefined) {
+                yield* Effect.sync(() =>
+                  NodeFS.rmSync(backupDir!, { recursive: true, force: true }),
+                );
+              }
+              yield* Effect.sync(() => NodeFS.rmSync(shelved, { recursive: true, force: true }));
+              yield* Effect.try({
+                try: () => ensureTaskWorldEnvDirs(shelvedMatch.worldRoot),
+                catch: (cause) =>
+                  `Could not prepare the Task World's .env directories: ${cause instanceof Error ? cause.message : String(cause)}`,
+              });
+            });
+            let unshelveLock = unshelveLocks.get(shelvedMatch.worldRoot);
+            if (unshelveLock === undefined) {
+              unshelveLock = yield* Semaphore.make(1);
+              unshelveLocks.set(shelvedMatch.worldRoot, unshelveLock);
+            }
+            const serializedUnshelve = unshelveLock.withPermits(1)(unshelveTaskWorld);
+            if (NodePath.resolve(input.cwd) === shelvedMatch.worldRoot) {
+              yield* serializedUnshelve;
+            } else {
+              yield* withWorkspaceLease(shelvedMatch.worldRoot, serializedUnshelve);
+            }
+            return;
+          }
+        }
+      }
     }
     const taskWorld = taskWorldAt(input.cwd);
     if (taskWorld !== undefined) {

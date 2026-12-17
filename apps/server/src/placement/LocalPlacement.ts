@@ -411,6 +411,10 @@ const make = Effect.gen(function* () {
         ? undefined
         : yield* projectFor(match).pipe(Effect.orElseSucceed(() => null));
     const peak = projectId == null ? undefined : yield* projectPeakBytes(projectId);
+    const taskWorldIds = Object.entries(settings.worlds)
+      .filter(([, value]) => value.mode === "task")
+      .map(([id]) => id);
+    const exposedWorlds = servesWorlds ? Object.keys(settings.worlds) : taskWorldIds;
     const report = {
       environmentId: descriptor.environmentId,
       label: descriptor.label,
@@ -422,7 +426,7 @@ const make = Effect.gen(function* () {
       // Waiting threads hold a preparing or starting run, but start no agent until admitted.
       launchesInFlight: preparing + starting + (yield* Ref.get(admitted)),
       waiting: queued.size + startsQueued.size,
-      worlds: servesWorlds ? Object.keys(settings.worlds) : [],
+      worlds: exposedWorlds,
       // The hydrate route refuses below full access, so a host under a lower ceiling says so.
       // Cold clones and their env-file guards are built for POSIX hosts only.
       canClone:
@@ -435,8 +439,8 @@ const make = Effect.gen(function* () {
       ...(since === undefined
         ? {}
         : { drainingSince: DateTime.formatIso(DateTime.makeUnsafe(since)) }),
-      // A world thread can move here from another host (patches/capsules.md).
-      capsules: servesWorlds,
+      // A world thread can move here from another host (patches/capsules.md), including Slim Capsules on macOS.
+      capsules: servesWorlds || taskWorldIds.length > 0,
       ...(projectId === undefined ? {} : { projectId }),
       ...(peak === undefined ? {} : { projectPeakBytes: peak }),
     } satisfies PlacementReport;
