@@ -40,10 +40,12 @@ with a card the user accepts, while capsules let an agent move its own world thr
   of an undone move, `detail_json.steps` holds when the row last entered each state, `failedStep`
   the state the first error came in, and `bytes` the capsule's size. On 16 Dec a branch clash
   undid a 16-minute move, and the later states cleared the reason; only the journal, which rotates
-  within days, still had it. The source counts each move once in `t3_capsule_moves_total`
-  (`outcome` done or aborted, `failedStep`, `trigger` user, agent or rebalance), when it is done
-  or when its first error decides it won't land, so a target that never confirms the discard
-  doesn't hide a failure.
+  within days, still had it. The target's row has the `trigger` the offer carried and the bytes it
+  received. The source counts each move once in `t3_capsule_moves_total` (`outcome` done or
+  aborted, `failedStep`, `trigger` user, agent or rebalance), when it is done or when its first
+  error decides it won't land, so a target that never confirms the discard doesn't hide a failure.
+  The write that decides the outcome counts it in the same transaction, so a crash keeps both or
+  neither, and no later write, such as a stale undo, counts it again.
 - **The thread keeps its id**, so the worldfs key, ROOT, agent-exec's state, the slice and Claude's
   project slug are the same on the target. Only ROOT's base path has to match, which every fleet host
   has (`~/.t3`).
