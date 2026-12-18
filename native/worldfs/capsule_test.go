@@ -496,6 +496,8 @@ func TestImportKeepsTheTargetsBranches(t *testing.T) {
 	for name, c := range theirs {
 		run(t, mirror2, "git", "update-ref", "refs/heads/"+name, c)
 	}
+	onlyHere := localCommit(mirror2, "a branch only the target has")
+	run(t, mirror2, "git", "update-ref", "refs/heads/only/here", onlyHere)
 	m2, _ := newTestMachine(t, w2, defaultPolicy)
 	th2 := registerThread(t, m2, "t1", 21)
 	res, err := m2.importCapsule(th2, capsule)
@@ -503,6 +505,12 @@ func TestImportKeepsTheTargetsBranches(t *testing.T) {
 		t.Fatalf("import: %v", err)
 	}
 	waitSettled(m2, th2, a)
+	dir2 := th2.hostDir(a)
+	first := exec.Command("jj", "--color=never", "--ignore-working-copy", "-R", dir2, "op", "log", "-n1")
+	first.Env = append(os.Environ(), noLazyFetch...)
+	if b, err := first.CombinedOutput(); err != nil || strings.Contains(string(b), "Concurrent modification") {
+		t.Errorf("the thread's first jj command on the target: %v\n%s", err, b)
+	}
 
 	var wire []struct {
 		Kept []struct{ Name, Commit, Here, Ref string } `json:"kept"`
@@ -531,7 +539,6 @@ func TestImportKeepsTheTargetsBranches(t *testing.T) {
 		}
 	}
 
-	dir2 := th2.hostDir(a)
 	if got := jjOut(t, dir2, "log", "-r", "@", "--no-graph", "-T", "change_id"); got != wc {
 		t.Errorf("@ on the target is %s, want %s", got, wc)
 	}
@@ -545,6 +552,86 @@ func TestImportKeepsTheTargetsBranches(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(filepath.Join(dir2, "README.md")); string(b) != "uncommitted\n" {
 		t.Errorf("README.md on the target: %q", b)
+	}
+
+	// The thread's first command on the target undoes what it last did. That must not export the
+	// source's bookmarks over the branches the target's threads share, or delete theirs.
+	_, undo := jjText(dir2, "undo")
+	t.Logf("jj undo on the target: %v", undo)
+	for name, c := range theirs {
+		if got := run(t, mirror2, "git", "rev-parse", "refs/heads/"+name); got != c {
+			t.Errorf("after jj undo, %s on the target is at %s, want the target's %s", name, short(got), short(c))
+		}
+	}
+	if _, err := gitCmd(mirror2, nil, "rev-parse", "--verify", "-q", "refs/heads/only/here").Output(); err != nil {
+		t.Error("after jj undo, the target's only/here is gone")
+	}
+	if got := jjOut(t, dir2, "log", "-r", "@", "--no-graph", "-T", "change_id"); got != wc {
+		t.Errorf("after jj undo, @ on the target is %s, want %s", got, wc)
+	}
+}
+
+// A git-only thread's branch that an import kept beside the target's is the thread's work: a
+// regular teardown keeps it, and the thread's next move carries it on.
+func TestKeptBranchesMoveOn(t *testing.T) {
+	a := "example.com/x/a"
+	w := newTestWorld(t, a)
+	gitOnly := func(w *testWorld) *machine {
+		m, _ := newTestMachine(t, w, defaultPolicy)
+		m.jj = false
+		return m
+	}
+	m1 := gitOnly(w)
+	version := m1.repo("w", a).latest
+	th1 := registerThread(t, m1, "t1", 11)
+	checkedOut(t, m1, th1, a)
+	dir := th1.hostDir(a)
+	run(t, dir, "git", "switch", "-q", "-c", "feat/x")
+	write(t, filepath.Join(dir, "side.txt"), "side work\n")
+	run(t, dir, "git", "add", "side.txt")
+	run(t, dir, "git", "commit", "-q", "-m", "side work")
+	side := run(t, dir, "git", "rev-parse", "HEAD")
+	run(t, dir, "git", "switch", "-q", "--detach", version)
+
+	move := func(from *machine, th *thread, to *testWorld, pid int) (*machine, *thread) {
+		t.Helper()
+		if err := from.hold(th, true); err != nil {
+			t.Fatal(err)
+		}
+		capsule := t.TempDir()
+		if _, err := from.export(th, capsule); err != nil {
+			t.Fatalf("export: %v", err)
+		}
+		m := gitOnly(to)
+		th2 := registerThread(t, m, "t1", pid)
+		if _, err := m.importCapsule(th2, capsule); err != nil {
+			t.Fatalf("import: %v", err)
+		}
+		return m, th2
+	}
+	w2 := w.twin(t)
+	theirs := run(t, w2.mirror(a), "git", "commit-tree", version+"^{tree}", "-p", version, "-m", "feat/x on host 2")
+	run(t, w2.mirror(a), "git", "update-ref", "refs/heads/feat/x", theirs)
+	m2, th2 := move(m1, th1, w2, 21)
+	if got := run(t, w2.mirror(a), "git", "rev-parse", "refs/worldfs-capsule/t1/heads/feat/x"); got != side {
+		t.Fatalf("host 2 keeps the thread's feat/x at %s, want %s", short(got), short(side))
+	}
+
+	w3 := w.twin(t)
+	_, th3 := move(m2, th2, w3, 31)
+	if err := m2.teardown(th2, false); code(err) != "work" {
+		t.Errorf("teardown on host 2 while only capsule refs hold the thread's feat/x: %v", err)
+	} else if err := m2.teardown(th2, true); err != nil {
+		t.Fatalf("moved teardown on host 2: %v", err)
+	}
+	if _, err := gitCmd(w3.mirror(a), nil, "cat-file", "-e", side+"^{commit}").Output(); err != nil {
+		t.Fatalf("host 3 lacks the thread's side commit %s", short(side))
+	}
+	if got := run(t, w3.mirror(a), "git", "rev-parse", "refs/heads/feat/x"); got != side {
+		t.Errorf("feat/x on host 3 is %s, want the thread's %s", short(got), short(side))
+	}
+	if got := run(t, th3.hostDir(a), "git", "rev-parse", "HEAD"); got != version {
+		t.Errorf("HEAD on host 3 is %s, want %s", short(got), short(version))
 	}
 }
 
