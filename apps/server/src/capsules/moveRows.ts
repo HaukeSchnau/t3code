@@ -1,3 +1,4 @@
+import { ThreadMoveTrigger } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -19,12 +20,11 @@ export type MoveRow = {
   readonly error: string | null;
 };
 
-export const MoveTrigger = Schema.Literals(["user", "agent", "rebalance"]);
-export type MoveTrigger = typeof MoveTrigger.Type;
+export type MoveTrigger = typeof ThreadMoveTrigger.Type;
 
 export const Detail = Schema.Struct({
   reason: Schema.optional(Schema.String),
-  trigger: Schema.optional(MoveTrigger),
+  trigger: Schema.optional(ThreadMoveTrigger),
   projectId: Schema.optional(Schema.String),
   closedTerminals: Schema.optional(Schema.Number),
   residue: Schema.optional(Schema.Array(Schema.Unknown)),
@@ -69,8 +69,9 @@ export const makeMoveRows = (sql: SqlClient.SqlClient) => {
   }, Effect.orDie);
 
   /**
-   * Keeps the first error, since later states of an undone move only repeat or drop it, and counts
-   * the move once on its source: when it is done, or when its first error decides it won't land.
+   * Keeps the first error, which later states of an undone move only repeat or drop. The write that
+   * decides a move's outcome (its first error, or `done`) counts it on the source in the same
+   * transaction, so a crash keeps both or neither and no later write counts it again.
    */
   const setRowState = Effect.fn("ThreadMoves.setRowState")(function* (
     moveId: string,
@@ -78,28 +79,32 @@ export const makeMoveRows = (sql: SqlClient.SqlClient) => {
     state: string,
     error?: string,
   ) {
-    const row = yield* readRow(moveId, role);
-    if (row === undefined) return;
-    const at = yield* now;
-    const detail = decodeDetail(row.detail_json);
-    const firstError = row.error === null && error !== undefined;
-    const next: Detail = {
-      ...detail,
-      steps: { ...detail.steps, [state]: at },
-      ...(firstError ? { failedStep: row.state } : {}),
-    };
-    yield* sql`
-        UPDATE capsule_moves
-        SET state = ${state}, error = ${row.error ?? error ?? null},
-          detail_json = ${encodeDetail(next)}, updated_at = ${at}
-        WHERE move_id = ${moveId} AND role = ${role}
-      `;
-    if (role !== "source" || !(firstError || (state === "done" && row.state !== "done"))) return;
-    yield* Metrics.increment(Metrics.capsuleMovesTotal, {
-      outcome: firstError ? "aborted" : "done",
-      failedStep: firstError ? row.state : undefined,
-      trigger: detail.trigger,
-    });
+    yield* Effect.gen(function* () {
+      const row = yield* readRow(moveId, role);
+      if (row === undefined) return;
+      const at = yield* now;
+      const detail = decodeDetail(row.detail_json);
+      const decides =
+        row.error === null && row.state !== "done" && (error !== undefined || state === "done");
+      const failed = decides && error !== undefined;
+      const next: Detail = {
+        ...detail,
+        steps: { ...detail.steps, [state]: at },
+        ...(failed ? { failedStep: row.state } : {}),
+      };
+      yield* sql`
+          UPDATE capsule_moves
+          SET state = ${state}, error = ${row.error ?? error ?? null},
+            detail_json = ${encodeDetail(next)}, updated_at = ${at}
+          WHERE move_id = ${moveId} AND role = ${role}
+        `;
+      if (!decides || role !== "source") return;
+      yield* Metrics.increment(Metrics.capsuleMovesTotal, {
+        outcome: failed ? "aborted" : "done",
+        failedStep: failed ? row.state : undefined,
+        trigger: detail.trigger,
+      });
+    }).pipe(sql.withTransaction);
   }, Effect.orDie);
 
   const updateDetail = Effect.fn("ThreadMoves.updateDetail")(function* (
@@ -107,12 +112,14 @@ export const makeMoveRows = (sql: SqlClient.SqlClient) => {
     role: Role,
     patch: Partial<Detail>,
   ) {
-    const row = yield* readRow(moveId, role);
-    if (row === undefined) return;
-    yield* sql`
-      UPDATE capsule_moves SET detail_json = ${encodeDetail({ ...decodeDetail(row.detail_json), ...patch })}
-      WHERE move_id = ${moveId} AND role = ${role}
-    `;
+    yield* Effect.gen(function* () {
+      const row = yield* readRow(moveId, role);
+      if (row === undefined) return;
+      yield* sql`
+        UPDATE capsule_moves SET detail_json = ${encodeDetail({ ...decodeDetail(row.detail_json), ...patch })}
+        WHERE move_id = ${moveId} AND role = ${role}
+      `;
+    }).pipe(sql.withTransaction);
   }, Effect.orDie);
 
   return { readRow, insertRow, setRowState, updateDetail };
