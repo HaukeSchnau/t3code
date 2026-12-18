@@ -293,7 +293,7 @@ const layerManagedProjectFoldersProvided = ManagedProjectFolders.layer.pipe(
 );
 const layerLocalPlacementProvided = LocalPlacement.layer.pipe(
   Layer.provide(
-    Layer.merge(layerThreadManagementProvided, EffectOutbox.layer).pipe(
+    Layer.mergeAll(layerThreadManagementProvided, EffectOutbox.layer, PeerLinks.layer).pipe(
       Layer.provideMerge(layerProjectService),
     ),
   ),

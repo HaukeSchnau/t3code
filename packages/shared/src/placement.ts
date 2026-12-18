@@ -35,12 +35,34 @@ export interface AgentLoad {
   readonly threadMemoryBytes?: number | undefined;
 }
 
+const PORTABLE_CONTEXT_KINDS = new Set(["image", "file", "thread", "environment"]);
+
 /**
- * Whether a message's context refers to this machine, such as its terminal or its preview. An
- * image or file record only names an attachment, which goes along with a placed launch.
+ * Whether a message's context refers to this machine, such as its terminal or its preview. Image
+ * and file records name attachments that travel with a placed launch; thread and environment
+ * records name an environment by id and work from any linked machine.
  */
 export const refersToThisMachine = (records: ReadonlyArray<{ readonly kind: string }>) =>
-  records.some((record) => record.kind !== "image" && record.kind !== "file");
+  records.some((record) => !PORTABLE_CONTEXT_KINDS.has(record.kind));
+
+/** Distinct environment ids named by thread or environment context records. */
+export function referencedContextEnvironments(
+  records: ReadonlyArray<{
+    readonly kind: string;
+    readonly environmentId?: EnvironmentId | undefined;
+  }>,
+): ReadonlyArray<EnvironmentId> {
+  const ids = new Set<EnvironmentId>();
+  for (const record of records) {
+    if (
+      (record.kind === "thread" || record.kind === "environment") &&
+      record.environmentId !== undefined
+    ) {
+      ids.add(record.environmentId);
+    }
+  }
+  return [...ids].sort();
+}
 
 /** Why the host is past its memory-pressure limit, where its running agents risk being killed. */
 function memoryPressureNote(resources: HostResourcesSnapshot): string | null {

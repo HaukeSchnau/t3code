@@ -44,6 +44,7 @@ import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -209,6 +210,7 @@ const make = Effect.gen(function* () {
   // Wall time, so a night tower spent suspended ends the drain it slept through.
   const drained = yield* Ref.make({ since: 0, until: 0 });
   const releaseLease = yield* Effect.serviceOption(ReleaseLease.ReleaseLease);
+  const peerLinks = yield* Effect.serviceOption(PeerLinks.PeerLinks);
   // The release updater's lease admits nothing until the restart (patches/release-lease.md).
   const leaseHeld = Option.isSome(releaseLease) ? releaseLease.value.held : Effect.succeed(false);
   const offers = yield* makeCloneOffers;
@@ -415,6 +417,13 @@ const make = Effect.gen(function* () {
       .filter(([, value]) => value.mode === "task")
       .map(([id]) => id);
     const exposedWorlds = servesWorlds ? Object.keys(settings.worlds) : taskWorldIds;
+    const linkedEnvironments = Option.isSome(peerLinks)
+      ? peerLinks.value.disabled !== undefined
+        ? []
+        : (yield* peerLinks.value.stored.pipe(Effect.orElseSucceed(() => [])))
+            .filter((link) => DateTime.isGreaterThan(link.expiresAt, DateTime.makeUnsafe(now)))
+            .map((link) => link.environmentId)
+      : undefined;
     const report = {
       environmentId: descriptor.environmentId,
       label: descriptor.label,
@@ -441,6 +450,7 @@ const make = Effect.gen(function* () {
         : { drainingSince: DateTime.formatIso(DateTime.makeUnsafe(since)) }),
       // A world thread can move here from another host (patches/capsules.md), including Slim Capsules on macOS.
       capsules: servesWorlds || taskWorldIds.length > 0,
+      ...(linkedEnvironments === undefined ? {} : { linkedEnvironments }),
       ...(projectId === undefined ? {} : { projectId }),
       ...(peak === undefined ? {} : { projectPeakBytes: peak }),
     } satisfies PlacementReport;
@@ -813,10 +823,13 @@ const make = Effect.gen(function* () {
               note,
             });
           }
+          const waitReason = `${placement.label} ${note}`;
           return {
             placement: {
               ...placement,
-              reason: `${placement.label} ${note}`,
+              reason: placement.reason.startsWith("stays here:")
+                ? `${placement.reason}; ${waitReason}`
+                : waitReason,
               waitingSince: DateTime.formatIso(yield* DateTime.now),
             },
             release: Effect.void,

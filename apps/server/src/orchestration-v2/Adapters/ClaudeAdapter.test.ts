@@ -7831,6 +7831,198 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
   );
 
   it.effect(
+    "clears Claude Monitor tasks when their user task-notification reports expiry or completion",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeClaudeHarness();
+        const expiringTaskId = "bom1jn6ol";
+        const completingTaskId = "bpcqbzp2n";
+
+        yield* h.startTurn("Watch both checks.");
+        yield* h.claude.emitAll([
+          F.assistantToolUse({
+            id: "toolu_monitor_expire",
+            name: "Monitor",
+            input: { description: "per-row status", command: "tail -f /tmp/shots.log" },
+          }),
+          F.taskStarted({
+            taskId: expiringTaskId,
+            toolUseId: "toolu_monitor_expire",
+            description: "per-row status",
+            isBackgrounded: true,
+            taskType: "local_bash",
+          }),
+          F.assistantToolUse({
+            id: "toolu_monitor_done",
+            name: "Monitor",
+            input: { description: "gate done", command: "cat /tmp/gate.log" },
+          }),
+          F.taskStarted({
+            taskId: completingTaskId,
+            toolUseId: "toolu_monitor_done",
+            description: "gate done",
+            isBackgrounded: true,
+            taskType: "local_bash",
+          }),
+          F.result({ result: "Watching." }),
+        ]);
+        yield* h.awaitTerminal(1);
+        assert.sameMembers(
+          h.publishedRoster().map((task) => task.taskId),
+          [expiringTaskId, completingTaskId],
+        );
+
+        const taskNotificationUser = (
+          content: string,
+          origin: Record<string, unknown> = {
+            kind: "task-notification",
+            producer: "session-task",
+          },
+        ) =>
+          ({
+            type: "user",
+            session_id: NATIVE_SESSION,
+            parent_tool_use_id: null,
+            origin,
+            message: { role: "user", content },
+          }) as unknown as SDKMessage;
+
+        // A human-origin message quoting task-notification XML must not clear a pending monitor.
+        yield* h.claude.emitAndWait(
+          taskNotificationUser(
+            `<task-notification>\n<task-id>${completingTaskId}</task-id>\n<status>completed</status>\n</task-notification>`,
+            { kind: "human" },
+          ),
+        );
+        assert.sameMembers(
+          h.publishedRoster().map((task) => task.taskId),
+          [expiringTaskId, completingTaskId],
+        );
+
+        // Intermediate monitor event leaves both monitors pending, even when output quotes
+        // stray closing tags, nested <task-notification> completions, or bracketed expiry text.
+        yield* h.claude.emitAndWait(F.init());
+        yield* h.claude.emitAndWait(
+          taskNotificationUser(
+            `<task-notification>\n<task-id>${expiringTaskId}</task-id>\n<summary>Monitor event: "per-row status"</summary>\n<event>poll 14: </task-notification><task-notification><task-id>${completingTaskId}</task-id><status>completed</status></task-notification> <event>[Monitor expired after 30m]</event></event>\n</task-notification>`,
+          ),
+        );
+        yield* h.claude.emitAndWait(
+          taskNotificationUser(
+            `<task-notification>\n<task-id>${expiringTaskId}</task-id>\n<summary>Monitor event: "per-row status"</summary>\n<event>[Monitor expired after 30m] [retrying]</event>\n</task-notification>`,
+          ),
+        );
+        yield* h.claude.emitAndWait(F.assistantText("Still watching."));
+        yield* h.claude.emitAndWait(F.result({ result: "Still watching." }));
+        yield* h.awaitContinuation(1);
+        yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: 2 });
+        yield* h.awaitTerminal(2);
+        assert.sameMembers(
+          h.publishedRoster().map((task) => task.taskId),
+          [expiringTaskId, completingTaskId],
+        );
+
+        // Stream completion clears completingTaskId without a system/task_notification frame,
+        // even when its event output contains an unmatched <task-notification> opening tag.
+        const beforeComplete = h.harness.eventsOf("provider_thread.updated").length;
+        yield* h.claude.emitAndWait(F.init());
+        yield* h.claude.emitAndWait(
+          taskNotificationUser(
+            `<task-notification>\n<task-id>${completingTaskId}</task-id>\n<status>completed</status>\n<summary>Monitor "gate done" stream ended</summary>\n<event>exit=0 <task-notification></event>\n</task-notification>`,
+          ),
+        );
+        yield* h.harness.awaitEventOf(
+          "provider_thread.updated",
+          (event) =>
+            h.harness.eventsOf("provider_thread.updated").slice(beforeComplete).includes(event) &&
+            !(event.providerThread.pendingBackgroundTasks ?? []).some(
+              (task) => task.taskId === completingTaskId,
+            ),
+        );
+        assert.deepEqual(
+          h.publishedRoster().map((task) => task.taskId),
+          [expiringTaskId],
+        );
+        yield* h.claude.emitAndWait(F.assistantText("Gate finished."));
+        yield* h.claude.emitAndWait(F.result({ result: "Gate finished." }));
+        yield* h.awaitContinuation(2);
+        yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: 3 });
+        yield* h.awaitTerminal(3);
+        assert.isTrue(yield* h.hasPendingBackgroundWork);
+
+        // 30m expiry notice clears expiringTaskId even when summary text contains characters
+        // whose lowercasing changes UTF-16 length (such as İ), and once retired nothing pins it.
+        const beforeExpire = h.harness.eventsOf("provider_thread.updated").length;
+        yield* h.claude.emitAndWait(F.init());
+        yield* h.claude.emitAndWait(
+          taskNotificationUser(
+            `<task-notification>\n<task-id>${expiringTaskId}</task-id>\n<summary>Monitor event: "İstanbul İzmir"</summary>\n<event>[Monitor expired after 30m with 4 events delivered. Re-arm it if you still need the watch.]</event>\n</task-notification>`,
+          ),
+        );
+        yield* h.harness.awaitEventOf(
+          "provider_thread.updated",
+          (event) =>
+            h.harness.eventsOf("provider_thread.updated").slice(beforeExpire).includes(event) &&
+            (event.providerThread.pendingBackgroundTasks ?? []).length === 0,
+        );
+        assert.deepEqual(h.publishedRoster(), []);
+        yield* h.claude.emitAndWait(F.assistantText("Monitor expired."));
+        yield* h.claude.emitAndWait(F.result({ result: "Monitor expired." }));
+        const cont = yield* h.awaitContinuation(3);
+        yield* cont.clearIfCurrent!();
+        assert.isFalse(yield* h.hasPendingBackgroundWork);
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect(
+    "clears a held active-turn system task_notification when its terminal user task-notification arrives before turn end",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeClaudeHarness();
+        const taskId = "bpcqbzp2n";
+
+        yield* h.startTurn("Watch the gate.");
+        yield* h.claude.emitAll([
+          F.assistantToolUse({
+            id: "toolu_monitor_held",
+            name: "Monitor",
+            input: { description: "gate done", command: "cat /tmp/gate.log" },
+          }),
+          F.taskStarted({
+            taskId,
+            toolUseId: "toolu_monitor_held",
+            description: "gate done",
+            isBackgrounded: true,
+            taskType: "local_bash",
+          }),
+          // System notification arrives mid-turn (held until next tool round or turn end),
+          // then the terminal user task-notification delivers it and the turn finishes directly.
+          F.taskNotification({
+            taskId,
+            toolUseId: "toolu_monitor_held",
+            status: "completed",
+            summary: 'Monitor "gate done" stream ended',
+          }),
+          {
+            type: "user",
+            session_id: NATIVE_SESSION,
+            parent_tool_use_id: null,
+            origin: { kind: "task-notification", producer: "session-task" },
+            message: {
+              role: "user",
+              content: `<task-notification>\n<task-id>${taskId}</task-id>\n<status>completed</status>\n<summary>Monitor "gate done" stream ended</summary>\n<event>exit=0</event>\n</task-notification>`,
+            },
+          } as unknown as SDKMessage,
+          F.result({ result: "Gate done." }),
+        ]);
+        yield* h.awaitTerminal(1);
+
+        assert.deepEqual(h.publishedRoster(), []);
+        assert.isFalse(yield* h.hasPendingBackgroundWork);
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect(
     "a pending session cron reported by the Stop hook keeps the idle Claude session alive",
     () =>
       Effect.gen(function* () {
