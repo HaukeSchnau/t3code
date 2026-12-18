@@ -164,7 +164,11 @@ the project, and never waits for room.
     thread goes ahead of it. The thread shows `roomWait` (the machine, why, and the memory agents
     have left, rewritten at most once a minute), and the composer and thread list show it like a
     placed thread's wait, with Start anyway and Cancel. Start anyway on a placed thread also lets
-    its run's start skip the wait.
+    its run's start skip the wait. `t3_room_wait_duration` measures each wait once, when admission
+    or Start anyway ends it or the turn leaves the line, from its start's request (or the placed
+    thread's `waitingSince`). A turn admitted at its first check never waited and isn't measured,
+    so the histogram's percentiles are those of real waits. Only the server's memory knows a start
+    waited, so one admitted at the first check after a restart goes unmeasured.
   - Order: what the user typed first (`messageUserTyped`: not a schedule's prompt, a notification,
     a delegated completion or a send the server made, as recovery decides), then the longest
     waiting, across turn starts and placed threads waiting to prepare. Once the first in line does

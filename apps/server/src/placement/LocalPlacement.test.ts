@@ -15,6 +15,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Metric from "effect/Metric";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
@@ -279,6 +280,63 @@ it.effect("starts the turn the user typed before an agent's wake, once memory fr
       // Its agent had time to show what it holds; the next fits by what the host measures.
       yield* TestClock.adjust("1 minute");
       assert.deepEqual(yield* placement.admitStarts, [wake]);
+    }),
+  ),
+);
+
+const roomWaits = (outcome: string) =>
+  Metric.snapshot.pipe(
+    Effect.map((snapshots) => {
+      const wait = snapshots.find(
+        (snapshot) =>
+          snapshot.id === "t3_room_wait_duration" && snapshot.attributes?.["outcome"] === outcome,
+      );
+      return wait?.type === "Histogram"
+        ? { count: wait.state.count, sum: wait.state.sum }
+        : { count: 0, sum: 0 };
+    }),
+  );
+
+it.effect("measures each room wait once, when its turn starts or leaves the line", () =>
+  withPlacement({}, (placement, { host }) =>
+    Effect.gen(function* () {
+      const admittedBefore = yield* roomWaits("admitted");
+      const cancelledBefore = yield* roomWaits("cancelled");
+      // Room for one: this turn starts at once and never waited.
+      yield* Ref.set(host, memoryFor(1));
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const atOnce = yield* queueStart("thread-at-once", typedMessage);
+      assert.deepEqual(yield* placement.admitStarts, [atOnce]);
+      yield* outbox.claimNext({ workerId: "test", admittedTurnStarts: [atOnce] });
+
+      yield* Ref.set(host, memoryFor(0));
+      const waits = yield* queueStart("thread-waits", typedMessage);
+      yield* queueStart("thread-gives-up", wakeMessage);
+      assert.deepEqual(yield* placement.admitStarts, [atOnce]);
+      yield* TestClock.adjust("2 minutes");
+      // Stop on a waiting turn cancels its start.
+      yield* outbox.cancelUnsettled({
+        threadId: ThreadId.make("thread-gives-up"),
+        effectTypes: ["provider-turn.start"],
+        reason: "stopped",
+      });
+      yield* TestClock.adjust("1 minute");
+      yield* Ref.set(host, memoryFor(1));
+      assert.deepEqual(yield* placement.admitStarts, [waits]);
+      // The 3 s check and later claims find the same admission; it is not another wait.
+      assert.deepEqual(yield* placement.admitStarts, [waits]);
+      yield* TestClock.adjust("3 seconds");
+
+      const admitted = yield* roomWaits("admitted");
+      const cancelled = yield* roomWaits("cancelled");
+      assert.deepEqual(
+        {
+          admitted: admitted.count - admittedBefore.count,
+          admittedMs: admitted.sum - admittedBefore.sum,
+          cancelled: cancelled.count - cancelledBefore.count,
+        },
+        { admitted: 1, admittedMs: 3 * 60_000, cancelled: 1 },
+      );
     }),
   ),
 );

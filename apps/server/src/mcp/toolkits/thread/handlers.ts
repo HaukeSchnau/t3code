@@ -252,6 +252,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           threadId: projection.thread.id,
           environmentId: input.to,
           reason: own ? "the agent moved it" : "another agent moved it",
+          trigger: "agent" as const,
           ...(input.continuationPrompt === undefined
             ? {}
             : { continuation: input.continuationPrompt }),

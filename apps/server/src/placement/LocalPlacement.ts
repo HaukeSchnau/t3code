@@ -30,8 +30,11 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as FileSystem from "effect/FileSystem";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as Metric from "effect/Metric";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
@@ -42,6 +45,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import { metricAttributes, roomWaitDuration } from "../observability/Metrics.ts";
 import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
@@ -520,6 +524,17 @@ const make = Effect.gen(function* () {
     return room.slots >= 1 ? null : (room.note ?? "has no room");
   });
 
+  /** Each wait counts once, when admission ends it or the turn leaves the line without starting. */
+  const recordRoomWait = (sinceMillis: number, outcome: "admitted" | "cancelled") =>
+    Clock.currentTimeMillis.pipe(
+      Effect.flatMap((now) =>
+        Metric.update(
+          Metric.withAttributes(roomWaitDuration, metricAttributes({ outcome })),
+          Duration.millis(Math.max(0, now - sinceMillis)),
+        ),
+      ),
+    );
+
   const reserveStart = (runId: RunId, now: number) =>
     Ref.update(startReservations, (current) => new Map(current).set(runId, now));
 
@@ -533,13 +548,16 @@ const make = Effect.gen(function* () {
     // effect worker's claim must not wait on.
     releaseWaiters: boolean,
   ) {
-    const starts = yield* outbox.waitingTurnStarts.pipe(
+    const read = yield* outbox.waitingTurnStarts.pipe(
+      Effect.asSome,
       Effect.catch((cause) =>
         Effect.logWarning("Placement could not read the turns waiting to start", cause).pipe(
-          Effect.as<ReadonlyArray<EffectOutbox.WaitingTurnStart>>([]),
+          Effect.as(Option.none<ReadonlyArray<EffectOutbox.WaitingTurnStart>>()),
         ),
       ),
     );
+    const starts = Option.getOrElse(read, () => []);
+    const waited = yield* Ref.get(waitingStarts);
     const now = yield* Clock.currentTimeMillis;
     const pending = new Set(starts.map((start) => start.runId));
     // An admitted start's window begins once it is claimed, however long the claim took.
@@ -610,6 +628,13 @@ const make = Effect.gen(function* () {
       );
     }
     const admitted = yield* Ref.get(startReservations);
+    for (const start of waited) {
+      const since = DateTime.toEpochMillis(start.since);
+      if (admitted.has(start.runId)) yield* recordRoomWait(since, "admitted");
+      else if (Option.isSome(read) && !pending.has(start.runId)) {
+        yield* recordRoomWait(since, "cancelled");
+      }
+    }
     yield* Ref.set(
       waitingStarts,
       starts.filter((start) => !admitted.has(start.runId)),
@@ -760,7 +785,12 @@ const make = Effect.gen(function* () {
         }),
       );
       if (!waits) return;
-      yield* Deferred.await(deferred).pipe(Effect.ensuring(forget(threadId)));
+      yield* Deferred.await(deferred).pipe(
+        Effect.onExit((exit) =>
+          recordRoomWait(since, Exit.isSuccess(exit) ? "admitted" : "cancelled"),
+        ),
+        Effect.ensuring(forget(threadId)),
+      );
     },
   );
 
@@ -789,8 +819,13 @@ const make = Effect.gen(function* () {
             return false;
           }
           yield* reserveStart(start.runId, yield* Clock.currentTimeMillis);
-          yield* Ref.update(waitingStarts, (current) =>
-            current.filter((candidate) => candidate.runId !== start.runId),
+          const waiting = yield* Ref.get(waitingStarts);
+          if (waiting.some((candidate) => candidate.runId === start.runId)) {
+            yield* recordRoomWait(DateTime.toEpochMillis(start.since), "admitted");
+          }
+          yield* Ref.set(
+            waitingStarts,
+            waiting.filter((candidate) => candidate.runId !== start.runId),
           );
           return true;
         }),

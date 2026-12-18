@@ -1312,6 +1312,7 @@ const layerForkWsRpc = (currentSessionId: AuthSessionId) =>
             threadId: input.threadId,
             environmentId: input.environmentId,
             reason: "moved by you",
+            trigger: "user",
           }),
         [WS_METHODS.threadMoveTargets]: (input) => threadMoves.targets(input.threadId),
         [WS_METHODS.htmlRenderMarkSeen]: (input) => htmlRenderPages.markSeen(input),
