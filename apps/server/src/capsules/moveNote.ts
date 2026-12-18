@@ -1,4 +1,9 @@
-import type { OrchestrationV2Run, OrchestrationV2ThreadProjection } from "@t3tools/contracts";
+import {
+  isDeliveredProviderTurn,
+  type OrchestrationV2ProviderThread,
+  type OrchestrationV2Run,
+  type OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
 import type { CapsuleResidue } from "../world/ThreadWorldLauncher.ts";
@@ -65,4 +70,21 @@ export function pendingMoveNote(
       DateTime.toEpochMillis(other.startedAt) > arrivedMs,
   );
   return told ? "" : move.note;
+}
+
+/** Until a turn reaches it on the new host, a moved thread's native session is the one it left behind. */
+export function movedFromAnotherHost(
+  projection: Pick<OrchestrationV2ThreadProjection, "thread" | "providerTurns">,
+  providerThreadId: OrchestrationV2ProviderThread["id"],
+): boolean {
+  const move = projection.thread.move;
+  if (move?.state !== "arrived") return false;
+  const arrivedMs = Date.parse(move.at);
+  return !projection.providerTurns.some(
+    (turn) =>
+      turn.providerThreadId === providerThreadId &&
+      isDeliveredProviderTurn(turn) &&
+      turn.startedAt !== null &&
+      DateTime.toEpochMillis(turn.startedAt) > arrivedMs,
+  );
 }

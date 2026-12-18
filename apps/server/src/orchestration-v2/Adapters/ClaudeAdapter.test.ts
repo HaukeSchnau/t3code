@@ -1387,7 +1387,7 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
   );
 
   it.effect(
-    "resumeThread fails for empty or missing imported transcripts and accepts saved ones",
+    "resumeThread fails for empty, or missing imported or moved, transcripts and accepts saved ones",
     () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
@@ -1439,6 +1439,18 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
           }),
         );
         assert.equal(missingImport._tag, "ProviderAdapterResumeThreadError");
+        const missingAfterMove = yield* Effect.flip(
+          h.runtime.resumeThread({
+            providerThread: withNative("native-thread-missing"),
+            movedFromAnotherHost: true,
+          }),
+        );
+        assert.equal(missingAfterMove._tag, "ProviderAdapterResumeThreadError");
+        const savedAfterMove = yield* h.runtime.resumeThread({
+          providerThread: withNative("native-thread-saved"),
+          movedFromAnotherHost: true,
+        });
+        assert.equal(savedAfterMove.nativeThreadRef?.nativeId, "native-thread-saved");
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
