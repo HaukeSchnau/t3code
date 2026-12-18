@@ -5076,6 +5076,14 @@ function claudeForkedSkillToolUseId(
     : undefined;
 }
 
+function claudeEndedTaskIds(messages: ReadonlyArray<SDKMessage>): ReadonlySet<string> {
+  return new Set(
+    messages.flatMap((entry) =>
+      entry.type === "system" && entry.subtype === "task_notification" ? [entry.task_id] : [],
+    ),
+  );
+}
+
 function isClaudeBackgroundTasksChangedMessage(message: SDKMessage): boolean {
   return message.type === "system" && (message.subtype as string) === "background_tasks_changed";
 }
@@ -12680,13 +12688,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             latch.end === undefined ? messages.length - 1 : messages.indexOf(latch.end);
           const retired = messages.slice(0, endIndex + 1);
           const later = messages.slice(endIndex + 1);
-          const retiredTaskIds = new Set(
-            retired.flatMap((entry) =>
-              entry.type === "system" && entry.subtype === "task_notification"
-                ? [entry.task_id]
-                : [],
-            ),
-          );
+          const retiredTaskIds = claudeEndedTaskIds(retired);
           const settledToolUseIds = claudeSettledSubagentToolUseIds(retired);
           const kept = [
             ...retired.filter(
@@ -17850,8 +17852,32 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             ) {
               return true;
             }
-            for (const roster of (yield* Ref.get(pendingBackgroundTasksByNativeThread)).values()) {
-              if (roster.size > 0) {
+            const buffers = yield* Ref.get(wakeBuffers);
+            const latches = yield* Ref.get(requestedContinuations);
+            // An offered wake can wait in T3's queue for hours, such as behind a usage limit. Once
+            // every CLI turn in its buffer has ended without output, a fresh process completes its
+            // run empty and loses nothing, so neither the buffer nor the tasks it ended pin this one.
+            const heldWakeEndedTasks = new Map(
+              [...buffers].flatMap(([nativeThreadId, { messages }]) =>
+                latches.get(nativeThreadId)?.retired === null &&
+                !messages
+                  .slice(messages.findLastIndex((entry) => entry.type === "result") + 1)
+                  .some(isClaudeRootTurnFrame) &&
+                messages.every(
+                  (entry) =>
+                    entry.type !== "result" ||
+                    entry.is_error ||
+                    isClaudeEmptyTaskNotificationSuccess(entry),
+                )
+                  ? [[nativeThreadId, claudeEndedTaskIds(messages)] as const]
+                  : [],
+              ),
+            );
+            for (const [nativeThreadId, roster] of yield* Ref.get(
+              pendingBackgroundTasksByNativeThread,
+            )) {
+              const ended = heldWakeEndedTasks.get(nativeThreadId);
+              if ([...roster.keys()].some((taskId) => !ended?.has(taskId))) {
                 return true;
               }
             }
@@ -17860,9 +17886,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 return true;
               }
             }
-            const buffers = yield* Ref.get(wakeBuffers);
-            for (const entry of buffers.values()) {
+            for (const [nativeThreadId, entry] of buffers) {
               if (
+                !heldWakeEndedTasks.has(nativeThreadId) &&
                 entry.messages.some(
                   (message) =>
                     message.type === "user" ||
