@@ -7837,87 +7837,129 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
   );
 
   // Claude Code 2.1.345 frames: both Monitors end while every turn fails with a 429, and their
-  // task_notification frames arrive outside any T3 turn.
-  it.effect("clears Monitors that end during rate-limited wake turns once their wakes run", () =>
-    Effect.gen(function* () {
-      const h = yield* makeClaudeHarness();
-      const watch = { task_id: "bom1jn6ol", task_type: "local_bash", description: "row status" };
-      const gate = { task_id: "bpcqbzp2n", task_type: "local_bash", description: "gate done" };
-      const rateLimited = (origin?: { readonly kind: "task-notification" }) => [
-        F.assistantError("rate_limit", {
-          text: "API Error: Request rejected (429) · All credentials for model claude-opus-5-5 are cooling down",
-        }),
-        F.result({
-          result: "API Error: Request rejected (429)",
-          isError: true,
-          apiErrorStatus: 429,
-          terminalReason: "api_error",
-          ...(origin === undefined ? {} : { origin }),
-        }),
-      ];
-      const monitorEnded = (
-        task: typeof watch,
-        status: "completed" | "stopped",
-        left: ReadonlyArray<typeof watch>,
-      ) => [
-        F.raw({
-          type: "system",
-          subtype: "task_updated",
-          task_id: task.task_id,
-          patch: { status: status === "stopped" ? "killed" : "completed" },
-        }),
-        F.taskNotification({
-          taskId: task.task_id,
-          toolUseId: `toolu_${task.task_id}`,
-          status,
-          summary:
-            status === "stopped" ? task.description : `Monitor "${task.description}" stream ended`,
-        }),
-        F.bgTasksChanged(left),
-      ];
-      const wakeTurn = Effect.fn(function* (ordinal: number) {
-        yield* h.claude.emitAndWait(F.init());
-        yield* h.awaitContinuation(ordinal - 1);
-        yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: ordinal });
-        yield* h.claude.emitAll(rateLimited({ kind: "task-notification" }));
-        yield* h.awaitTerminal(ordinal);
-      });
-
-      yield* h.startTurn("Watch both checks.");
-      for (const task of [watch, gate]) {
-        yield* h.claude.emitAll([
-          F.assistantToolUse({
-            id: `toolu_${task.task_id}`,
-            name: "Monitor",
-            input: {
-              description: task.description,
-              command: "tail -f /tmp/x",
-              timeout_ms: 1800000,
-            },
+  // task_notification frames arrive outside any T3 turn. On tower the second wake waited behind
+  // the usage limit, and the session it pinned held off a release for nine hours.
+  it.effect.each(["run", "wait behind the usage limit"] as const)(
+    "lets go of Monitors that end during rate-limited wake turns when their wakes %s",
+    (wakes) =>
+      Effect.gen(function* () {
+        const h = yield* makeClaudeHarness();
+        const watch = { task_id: "bom1jn6ol", task_type: "local_bash", description: "row status" };
+        const gate = { task_id: "bpcqbzp2n", task_type: "local_bash", description: "gate done" };
+        const rateLimited = (origin?: { readonly kind: "task-notification" }) => [
+          F.assistantError("rate_limit", {
+            text: "API Error: Request rejected (429) · All credentials for model claude-opus-5-5 are cooling down",
           }),
-          F.bgTasksChanged(task === watch ? [watch] : [watch, gate]),
-          F.taskStarted({
+          F.result({
+            result: "API Error: Request rejected (429)",
+            isError: true,
+            apiErrorStatus: 429,
+            terminalReason: "api_error",
+            ...(origin === undefined ? {} : { origin }),
+          }),
+        ];
+        const monitorEnded = (
+          task: typeof watch,
+          status: "completed" | "stopped",
+          left: ReadonlyArray<typeof watch>,
+        ) => [
+          F.raw({
+            type: "system",
+            subtype: "task_updated",
+            task_id: task.task_id,
+            patch: { status: status === "stopped" ? "killed" : "completed" },
+          }),
+          F.taskNotification({
             taskId: task.task_id,
             toolUseId: `toolu_${task.task_id}`,
-            description: task.description,
-            isBackgrounded: true,
-            taskType: "local_bash",
+            status,
+            summary:
+              status === "stopped"
+                ? task.description
+                : `Monitor "${task.description}" stream ended`,
           }),
-        ]);
-      }
-      yield* h.claude.emitAll(rateLimited());
-      assert.equal((yield* h.awaitTerminal(1)).status, "failed");
+          F.bgTasksChanged(left),
+        ];
+        const wakeTurn = Effect.fn(function* (ordinal: number) {
+          yield* h.claude.emitAndWait(F.init());
+          yield* h.awaitContinuation(ordinal - 1);
+          yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: ordinal });
+          yield* h.claude.emitAll(rateLimited({ kind: "task-notification" }));
+          yield* h.awaitTerminal(ordinal);
+        });
 
-      // A Monitor event wakes the CLI, which hits the limit again; each later wake needs the one
-      // before it to have run.
-      yield* wakeTurn(2);
-      yield* h.claude.emitAll(monitorEnded(gate, "completed", [watch]));
-      yield* wakeTurn(3);
-      yield* h.claude.emitAll(monitorEnded(watch, "stopped", []));
-      yield* wakeTurn(4);
-      assert.deepEqual(h.publishedRoster(), []);
-      assert.isFalse(yield* h.hasPendingBackgroundWork);
-    }).pipe(Effect.provide(layerAdapterTest)),
+        yield* h.startTurn("Watch both checks.");
+        for (const task of [watch, gate]) {
+          yield* h.claude.emitAll([
+            F.assistantToolUse({
+              id: `toolu_${task.task_id}`,
+              name: "Monitor",
+              input: {
+                description: task.description,
+                command: "tail -f /tmp/x",
+                timeout_ms: 1800000,
+              },
+            }),
+            F.bgTasksChanged(task === watch ? [watch] : [watch, gate]),
+            F.taskStarted({
+              taskId: task.task_id,
+              toolUseId: `toolu_${task.task_id}`,
+              description: task.description,
+              isBackgrounded: true,
+              taskType: "local_bash",
+            }),
+          ]);
+        }
+        yield* h.claude.emitAll(rateLimited());
+        assert.equal((yield* h.awaitTerminal(1)).status, "failed");
+
+        // A Monitor event wakes the CLI, which hits the limit again; each later wake needs the one
+        // before it to have run.
+        yield* wakeTurn(2);
+        yield* h.claude.emitAll(monitorEnded(gate, "completed", [watch]));
+        if (wakes === "run") {
+          yield* wakeTurn(3);
+          yield* h.claude.emitAll(monitorEnded(watch, "stopped", []));
+          yield* wakeTurn(4);
+          assert.deepEqual(h.publishedRoster(), []);
+          assert.isFalse(yield* h.hasPendingBackgroundWork);
+          return;
+        }
+        yield* h.claude.emitAndWait(F.init());
+        yield* h.awaitContinuation(2);
+        yield* h.claude.emitAll(rateLimited({ kind: "task-notification" }));
+        yield* h.claude.emitAll(monitorEnded(watch, "stopped", []));
+        const [blocked, result] = rateLimited({ kind: "task-notification" });
+        yield* h.claude.emitAndWait(F.init());
+        yield* h.claude.emitAndWait(blocked!);
+        // A CLI turn still running in the buffer is work the process must keep.
+        assert.isTrue(yield* h.hasPendingBackgroundWork);
+        yield* h.claude.emitAndWait(result!);
+        // The rest waits for the queued wake, which a fresh process completes empty.
+        assert.isFalse(yield* h.hasPendingBackgroundWork);
+        const offers = h.claude.offers().length;
+        const fresh = yield* AdapterHarness.open(h.adapter, {
+          threadId: h.threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-after-release"),
+          modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+          runtimePolicy: CLAUDE_TEST_RUNTIME_POLICY,
+        });
+        const resumed = yield* fresh.session.resumeThread({
+          providerThread: h.lastProviderThread(),
+        });
+        yield* fresh.session.startTurn(
+          yield* h.buildTurnInput("Background task completed.", {
+            providerThread: resumed,
+            providerTurnOrdinal: 3,
+            nativeThreadHasTurns: true,
+            createdBy: "agent",
+            creationSource: "provider",
+          }),
+        );
+        yield* fresh.awaitMatchingEvent(() => fresh.terminals().length === 1, "wake terminal");
+        assert.equal(fresh.terminals()[0]?.status, "completed");
+        assert.equal(h.claude.offers().length, offers);
+      }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   it.effect(
