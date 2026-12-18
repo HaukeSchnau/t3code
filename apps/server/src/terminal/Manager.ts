@@ -80,6 +80,7 @@ import * as SynchronizedRef from "effect/SynchronizedRef";
 import packageJson from "../../package.json" with { type: "json" };
 import * as ServerConfig from "../config.ts";
 import { executionLauncherForCwd, projectExecutionArguments } from "../project/ProjectExecution.ts";
+import { taskWorldEnvForCwd } from "../world/TaskWorlds.ts";
 import { writeTerminalBrowserCommand } from "./browserCommand.ts";
 import {
   mergeProviderInstanceEnvironment,
@@ -1985,6 +1986,15 @@ function normalizedRuntimeUnsetEnv(
   return [...new Set(names)].toSorted();
 }
 
+/** A shell in a Task World gets the env its agents get, so `agent-service` and temp files match. */
+function taskWorldTerminalEnv(cwd: string): Record<string, string> {
+  try {
+    return taskWorldEnvForCwd(cwd);
+  } catch {
+    return {};
+  }
+}
+
 function createTerminalSpawnEnv(
   baseEnv: NodeJS.ProcessEnv,
   runtimeEnv: Record<string, string> | null | undefined,
@@ -3612,7 +3622,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             );
             const terminalEnv = createTerminalSpawnEnv(
               baseEnv,
-              session.runtimeEnv,
+              { ...taskWorldTerminalEnv(session.cwd), ...session.runtimeEnv },
               session.runtimeUnsetEnv,
               platform,
               yield* HostProcess.HomeDirectory,
