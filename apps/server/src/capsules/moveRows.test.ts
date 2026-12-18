@@ -1,5 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Metric from "effect/Metric";
 import * as SqlClient from "effect/sql/SqlClient";
 import { TestClock } from "effect/testing";
@@ -111,6 +112,63 @@ it.effect("a move that lands counts once as done, by what started it", () =>
     assert.strictEqual(
       (yield* movesCounted({ outcome: "done", trigger: "rebalance" })) - doneBefore,
       1,
+    );
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+/** A registry whose move counter throws, as a process that dies while it counts a move. */
+class DiesCountingMoves extends Map<string, unknown> {
+  override get(key: string) {
+    if (key.includes("t3_capsule_moves_total")) throw new Error("the process died");
+    return super.get(key);
+  }
+}
+
+it.effect("a move whose process died as its error was written counts once after the restart", () =>
+  Effect.gen(function* () {
+    const counted = movesCounted({ outcome: "aborted", failedStep: "unpack", trigger: "agent" });
+    const failedBefore = yield* counted;
+    const rows = yield* offerMove("cut-off", "agent");
+    for (const state of ["stop", "pack", "copy", "unpack"]) {
+      yield* rows.setRowState("cut-off", "source", state);
+    }
+    const died = yield* rows
+      .setRowState("cut-off", "source", "aborting", "The capsule arrived damaged.")
+      .pipe(Effect.provideService(Metric.MetricRegistry, new DiesCountingMoves()), Effect.exit);
+    assert.isTrue(Exit.isFailure(died));
+
+    // The next process's reconcile loop undoes the move from what the row says.
+    const restarted = makeMoveRows(yield* SqlClient.SqlClient);
+    const row = yield* restarted.readRow("cut-off", "source");
+    const error = row?.error ?? "The host restarted during the move.";
+    yield* restarted.setRowState("cut-off", "source", "aborting", error);
+    yield* restarted.setRowState("cut-off", "source", "discarding", error);
+    yield* restarted.setRowState("cut-off", "source", "aborted");
+
+    assert.strictEqual((yield* counted) - failedBefore, 1);
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("a finished move that a stale undo writes to stays counted once, as done", () =>
+  Effect.gen(function* () {
+    const doneBefore = yield* movesCounted({ outcome: "done", trigger: "user" });
+    const abortedBefore = yield* movesCounted({ outcome: "aborted", trigger: "user" });
+    const rows = yield* offerMove("finished", "user");
+    for (const state of ["stop", "pack", "copy", "unpack", "flipping", "flipped", "activated"]) {
+      yield* rows.setRowState("finished", "source", state);
+    }
+    yield* rows.setRowState("finished", "source", "done");
+    // A reconcile pass that read the row before it finished undoes it.
+    yield* rows.setRowState("finished", "source", "aborting", "The host restarted during the move.");
+
+    const detail = decodeDetail((yield* rows.readRow("finished", "source"))!.detail_json);
+    assert.isUndefined(detail.failedStep);
+    assert.deepStrictEqual(
+      {
+        done: (yield* movesCounted({ outcome: "done", trigger: "user" })) - doneBefore,
+        aborted: (yield* movesCounted({ outcome: "aborted", trigger: "user" })) - abortedBefore,
+      },
+      { done: 1, aborted: 0 },
     );
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
