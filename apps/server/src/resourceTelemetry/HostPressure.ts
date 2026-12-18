@@ -70,10 +70,8 @@ export const readAgentSlice = Effect.fn("HostPressure.readAgentSlice")(function*
   for (const entry of yield* list(directory)) {
     if (isAgentScope(entry)) running++;
     else if (entry.endsWith(".slice")) {
-      const sliceAgents = (yield* list(path.join(directory, entry))).filter(isAgentScope).length;
-      running += sliceAgents;
-      // Idle thread slices keep agent-exec helpers alive with historical peaks from past turns.
-      if (THREAD_SLICE.test(entry) && sliceAgents > 0) {
+      running += (yield* list(path.join(directory, entry))).filter(isAgentScope).length;
+      if (THREAD_SLICE.test(entry)) {
         const peak = yield* read(path.join(entry, "memory.peak"));
         if (/^\d+$/.test(peak)) threadPeaks.push(Number(peak));
       }

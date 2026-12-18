@@ -122,49 +122,37 @@ describe("readAgentSlice", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.effect(
-    "reports a typical active thread's peak and ignores idle slices without running agents",
-    () =>
-      Effect.gen(function* () {
-        const threads = ["0", "1", "2", "3", "4"].map(
-          (digit) => `app-t3code-agents-t${digit.repeat(20)}.slice`,
-        );
-        const idleThread = `app-t3code-agents-t${"f".repeat(20)}.slice`;
-        const root = withSlice({ "memory.current": "1000\n" }, [
-          ...threads.map((thread, index) => `${thread}/t3code-claude-8236af6${index}.scope`),
-          // An idle thread slice still holds agent-exec helpers, but has no running agent scope.
-          `${idleThread}/agent-home-1234567890abcdef1234.service`,
-        ]);
-        // Peaks of 1 to 5 GiB; the server's own slice and idle thread slices do not count.
-        threads.forEach((thread, index) =>
-          NodeFS.writeFileSync(
-            NodePath.join(root, thread, "memory.peak"),
-            `${(index + 1) * 2 ** 30}\n`,
-          ),
-        );
-        NodeFS.writeFileSync(NodePath.join(root, idleThread, "memory.peak"), `${10 * 2 ** 30}\n`);
-        NodeFS.mkdirSync(NodePath.join(root, "app-t3code-agents-7726cddc2d66.slice"));
+  it.effect("reports a typical thread's peak from the threads' own slices", () =>
+    Effect.gen(function* () {
+      const threads = ["0", "1", "2", "3", "4"].map(
+        (digit) => `app-t3code-agents-t${digit.repeat(20)}.slice`,
+      );
+      const root = withSlice({ "memory.current": "1000\n" }, [
+        ...threads,
+        `${threads[0]}/t3code-claude-8236af65.scope`,
+      ]);
+      // Peaks of 1 to 5 GiB; the server's own slice has a peak too, which is no thread's.
+      threads.forEach((thread, index) =>
         NodeFS.writeFileSync(
-          NodePath.join(root, "app-t3code-agents-7726cddc2d66.slice/memory.peak"),
-          `${64 * 2 ** 30}\n`,
-        );
-        expect(yield* readAgentSlice(root)).toEqual({
-          running: 5,
-          memoryCurrentBytes: 1000,
-          threadPeakBytes: 4 * 2 ** 30,
-        });
-        // With two active threads, the heavier one sets the budget.
-        for (const thread of threads.slice(1, 4))
-          NodeFS.rmSync(NodePath.join(root, thread), { recursive: true });
-        expect((yield* readAgentSlice(root))?.threadPeakBytes).toBe(5 * 2 ** 30);
-        // With zero running agents, stale peaks on idle thread slices do not set threadPeakBytes.
-        for (const thread of [threads[0]!, threads[4]!])
-          NodeFS.rmSync(NodePath.join(root, thread), { recursive: true });
-        expect(yield* readAgentSlice(root)).toEqual({
-          running: 0,
-          memoryCurrentBytes: 1000,
-        });
-      }).pipe(Effect.provide(NodeServices.layer)),
+          NodePath.join(root, thread, "memory.peak"),
+          `${(index + 1) * 2 ** 30}\n`,
+        ),
+      );
+      NodeFS.mkdirSync(NodePath.join(root, "app-t3code-agents-7726cddc2d66.slice"));
+      NodeFS.writeFileSync(
+        NodePath.join(root, "app-t3code-agents-7726cddc2d66.slice/memory.peak"),
+        `${64 * 2 ** 30}\n`,
+      );
+      expect(yield* readAgentSlice(root)).toEqual({
+        running: 1,
+        memoryCurrentBytes: 1000,
+        threadPeakBytes: 4 * 2 ** 30,
+      });
+      // With two threads, the heavier one sets the budget.
+      for (const thread of threads.slice(1, 4))
+        NodeFS.rmSync(NodePath.join(root, thread), { recursive: true });
+      expect((yield* readAgentSlice(root))?.threadPeakBytes).toBe(5 * 2 ** 30);
+    }).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.effect("reports the budget above the slice that leaves agents the least room", () =>
