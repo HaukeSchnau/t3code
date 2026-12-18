@@ -113,6 +113,13 @@ import { worldfsRequest, worldfsSocketPath } from "../world/WorldfsClient.ts";
 import { worldfsCannotMove, worldfsStats, worldUsers } from "../world/worldfsRelease.ts";
 import { SETTLED_STATE_KEPT_MS } from "../world/worldTeardown.ts";
 import { moveNoteText } from "./moveNote.ts";
+import {
+  type MoveRow,
+  type MoveTrigger,
+  decodeDetail,
+  encodeDetail,
+  makeMoveRows,
+} from "./moveRows.ts";
 import { idleWorldKeys } from "./vouch.ts";
 
 export const CAPSULE_OFFER_PATH = "/mcp/capsule/offer";
@@ -131,37 +138,6 @@ const RETRY_INTERVAL = "30 seconds";
 const UNREGISTERED_ROOT = "agent-exec: No separate environment registered here";
 const SHELVE_SWEEP_INTERVAL = "30 minutes";
 const MOVE_STATE_SHOWN_MS = 60 * 60_000;
-
-type Role = "source" | "target";
-type MoveRow = {
-  readonly move_id: string;
-  readonly role: Role;
-  readonly thread_id: string;
-  readonly peer_environment_id: string;
-  readonly peer_label: string;
-  readonly root: string;
-  readonly world: string;
-  readonly state: string;
-  readonly detail_json: string;
-  readonly error: string | null;
-};
-
-const Detail = Schema.Struct({
-  reason: Schema.optional(Schema.String),
-  projectId: Schema.optional(Schema.String),
-  closedTerminals: Schema.optional(Schema.Number),
-  residue: Schema.optional(Schema.Array(Schema.Unknown)),
-  continuation: Schema.optional(Schema.String),
-  kind: Schema.optional(Schema.Literals(["worldfs", "task"])),
-  slug: Schema.optional(Schema.String),
-  sourceRoot: Schema.optional(Schema.String),
-  sourceAltRoot: Schema.optional(Schema.String),
-  threadIds: Schema.optional(Schema.Array(Schema.String)),
-});
-type Detail = typeof Detail.Type;
-const DetailJson = Schema.fromJsonString(Detail);
-const decodeDetail = Schema.decodeUnknownSync(DetailJson);
-const encodeDetail = Schema.encodeSync(DetailJson);
 
 const rowThreadIds = (row: MoveRow): ReadonlyArray<ThreadId> => {
   const detail = decodeDetail(row.detail_json);
@@ -199,6 +175,7 @@ export class ThreadMoves extends Context.Service<
       readonly threadId: ThreadId;
       readonly environmentId: EnvironmentId;
       readonly reason: string;
+      readonly trigger: MoveTrigger;
       /** Starts the next turn on the target with this message, as an agent's move asks. */
       readonly continuation?: string;
       /** For automatic Task World rebalance: reject if new collaborators attached before the lease. */
@@ -212,6 +189,7 @@ export class ThreadMoves extends Context.Service<
       readonly threadId: ThreadId;
       readonly environmentId: EnvironmentId;
       readonly reason: string;
+      readonly trigger: MoveTrigger;
       readonly continuation?: string;
     }) => Effect.Effect<{ readonly moveId: string }, ThreadMoveError>;
     /** Packs the thread's world into a capsule on this host and removes the world. */
@@ -278,41 +256,7 @@ const make = Effect.gen(function* () {
   const environmentId = yield* serverEnvironment.getEnvironmentId;
   const environmentLabel = (yield* serverEnvironment.getDescriptor).label;
 
-  const readRow = (moveId: string, role: Role) =>
-    sql<MoveRow>`SELECT * FROM capsule_moves WHERE move_id = ${moveId} AND role = ${role}`.pipe(
-      Effect.map((rows) => rows[0]),
-      Effect.orDie,
-    );
-
-  const insertRow = Effect.fn("ThreadMoves.insertRow")(function* (row: Omit<MoveRow, "error">) {
-    const at = yield* now;
-    yield* sql`
-        INSERT INTO capsule_moves (move_id, role, thread_id, peer_environment_id, peer_label, root,
-          world, state, detail_json, error, created_at, updated_at)
-        VALUES (${row.move_id}, ${row.role}, ${row.thread_id}, ${row.peer_environment_id},
-          ${row.peer_label}, ${row.root}, ${row.world}, ${row.state}, ${row.detail_json}, NULL,
-          ${at}, ${at})
-      `;
-  }, Effect.orDie);
-
-  const setRowState = Effect.fn("ThreadMoves.setRowState")(function* (
-    moveId: string,
-    role: Role,
-    state: string,
-    error?: string,
-  ) {
-    const at = yield* now;
-    yield* sql`
-        UPDATE capsule_moves SET state = ${state}, error = ${error ?? null}, updated_at = ${at}
-        WHERE move_id = ${moveId} AND role = ${role}
-      `;
-  }, Effect.orDie);
-
-  const setRowDetail = (moveId: string, role: Role, detail: Detail) =>
-    sql`
-      UPDATE capsule_moves SET detail_json = ${encodeDetail(detail)}
-      WHERE move_id = ${moveId} AND role = ${role}
-    `.pipe(Effect.asVoid, Effect.orDie);
+  const { readRow, insertRow, setRowState, updateDetail } = makeMoveRows(sql);
 
   /** For the writes a move depends on: the flip, and the undo that frees the thread again. */
   const recordMove = Effect.fn("ThreadMoves.recordMove")(function* (
@@ -857,8 +801,7 @@ const make = Effect.gen(function* () {
       );
       residue = exported.residue;
     }
-    const detail = { ...decodeDetail(row.detail_json), residue, closedTerminals };
-    yield* setRowDetail(row.move_id, "source", detail);
+    yield* updateDetail(row.move_id, "source", { residue, closedTerminals });
     for (const tid of threadIds) {
       yield* copyAttachments(tid, config.attachmentsDir, NodePath.join(dir, "attachments"));
     }
@@ -866,6 +809,7 @@ const make = Effect.gen(function* () {
     yield* run("ThreadMoves.pack", "tar", ["-C", dir, "-cf", tar, "."]);
     const bytes = NodeFS.statSync(tar).size;
     const sha256 = yield* sha256File(tar);
+    yield* updateDetail(row.move_id, "source", { bytes });
 
     yield* step(row, "copy", { bytes });
     yield* upload(row.peer_environment_id as EnvironmentId, row.move_id, tar);
@@ -1059,6 +1003,7 @@ const make = Effect.gen(function* () {
         state,
         detail_json: encodeDetail({
           reason: input.reason,
+          trigger: input.trigger,
           kind: world.kind,
           ...(world.kind === "task"
             ? {
@@ -1412,7 +1357,8 @@ const make = Effect.gen(function* () {
       return yield* Effect.gen(function* () {
         const claimedAt = yield* now;
         const claimed = yield* sql<{ readonly move_id: string }>`
-          UPDATE capsule_moves SET state = 'unpacking', error = NULL, updated_at = ${claimedAt}
+          UPDATE capsule_moves SET state = 'unpacking', updated_at = ${claimedAt},
+            detail_json = json_set(detail_json, '$.steps.unpacking', ${claimedAt})
           WHERE move_id = ${input.moveId} AND role = 'target' AND state = 'received'
           RETURNING move_id
         `.pipe(Effect.orDie);
@@ -2384,6 +2330,7 @@ export const layerRebalance = Layer.effectDiscard(
             threadId: shell.id,
             environmentId: preview.environmentId,
             reason: full,
+            trigger: "rebalance",
             ...(taskGroup === undefined ? {} : { expectedThreadIds: groupIds }),
           })
           .pipe(Effect.option);
