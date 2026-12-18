@@ -1272,6 +1272,15 @@ function nextQueuedRun(
   );
 }
 
+// A buffered wake prompts nothing: it replays output the CLI already produced, so no hold applies.
+function isBufferedWakeRun(
+  projection: Pick<OrchestrationV2ThreadProjection, "messages">,
+  run: OrchestrationV2Run,
+): boolean {
+  const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
+  return run.queueHeld !== true && message !== undefined && isBufferedProviderNotification(message);
+}
+
 // Delegated completions, monitor notifications and queued messages that name no model never choose a
 // model, so a queued one runs on the thread's current pick rather than the one frozen at queue time.
 function followsCurrentConversation(
@@ -2982,14 +2991,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         providerInstanceId: modelSelection.instanceId,
       };
       // A limited provider would fail and consume every waiting message.
-      if (
-        usageLimitHoldsQueue(
-          projection,
-          queuedRun.providerInstanceId,
-          options?.userStarted === true ? undefined : yield* DateTime.now,
-        )
-      ) {
-        return;
+      const usageLimited = usageLimitHoldsQueue(
+        projection,
+        queuedRun.providerInstanceId,
+        options?.userStarted === true ? undefined : yield* DateTime.now,
+      );
+      if (usageLimited && !isBufferedWakeRun(projection, queuedRun)) {
+        return queuedRunsInDeliveryOrder(projection).find((run) =>
+          isBufferedWakeRun(projection, run),
+        )?.id;
       }
       // Waits without a hold: lowering the thread's mode starts the queue again.
       if (isRuntimeModeAbove(projection.thread.runtimeMode, runtimeModeCeiling?.maxRuntimeMode)) {
@@ -3018,25 +3028,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         projection.thread.projectId,
         queuedRun.providerInstanceId,
       );
+      // A usage limit leaves the rest queued, unheld, so they start once the reset passes.
       const providerFailed =
+        !usageLimited &&
         failureClass !== undefined &&
         failureClass !== "validation_error" &&
         failedRun?.providerInstanceId === queuedRun.providerInstanceId;
       if (worktreeMissing || instanceDisabled || providerFailed) {
-        // A buffered wake prompts nothing: it replays output the CLI already produced.
         const wakes =
           worktreeMissing || instanceDisabled
             ? []
-            : queuedRunsInDeliveryOrder(projection).filter((run) => {
-                const message = projection.messages.find(
-                  (candidate) => candidate.id === run.userMessageId,
-                );
-                return (
-                  run.queueHeld !== true &&
-                  message !== undefined &&
-                  isBufferedProviderNotification(message)
-                );
-              });
+            : queuedRunsInDeliveryOrder(projection).filter((run) =>
+                isBufferedWakeRun(projection, run),
+              );
         const now = yield* DateTime.now;
         yield* writeSystemEvents(
           projection.runs
@@ -3050,7 +3054,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               payload: { ...run, queueHeld: true },
             })),
         );
-        return wakes.length > 0;
+        return wakes[0]?.id;
       }
       // Move queued ordinals after runs that started while they waited to preserve transcript and checkpoint order.
       // Started runs have prompts; cancelled queued messages do not.
@@ -3860,11 +3864,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
   );
 
-  // A provider failure hold leaves buffered wakes unheld, so a second pass starts the first one.
+  // A provider failure or usage limit holds the rest but not buffered wakes, so a second pass starts the first one.
   const startNextQueuedRun = (...args: Parameters<typeof startNextQueuedRunOnce>) =>
     startNextQueuedRunOnce(...args).pipe(
-      Effect.flatMap((wakeLeftUnheld) =>
-        wakeLeftUnheld === true ? startNextQueuedRunOnce(args[0]) : Effect.void,
+      Effect.flatMap((wakeRunId) =>
+        wakeRunId === undefined
+          ? Effect.void
+          : startNextQueuedRunOnce(args[0], { queuedRunId: wakeRunId }),
       ),
     );
 

@@ -6,6 +6,12 @@ import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 const codexModel = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
 const altModel = { instanceId: ProviderInstanceId.make("codex_alt"), model: "gpt-5.5" };
 const claudeModel = { instanceId: ProviderInstanceId.make("claude"), model: "claude-sonnet-4-6" };
+const usageLimit = {
+  message: "Usage limit reached",
+  class: "usage_limit",
+  code: "usage_limit",
+  resetInMs: 60 * 60_000,
+} as const;
 
 describe("Spec: Queue and Holds", () => {
   it.effect.each(["provider_error", "usage_limit"] as const)(
@@ -85,14 +91,7 @@ describe("Spec: Queue and Holds", () => {
         Story.when(Thread.send(t1, "limited")),
         Story.turnStarts(t1, "limited"),
         Story.when(Thread.queue(t1, "queued-codex", { modelSelection: codexModel })),
-        Story.emit(
-          Provider.turnFailed(t1, {
-            message: "Usage limit reached",
-            class: "usage_limit",
-            code: "usage_limit",
-            resetInMs: 60 * 60_000,
-          }),
-        ),
+        Story.emit(Provider.turnFailed(t1, usageLimit)),
 
         // A turn on another provider unloads codex and completes while codex remains limited.
         Story.when(Thread.send(t1, "alt-turn", { modelSelection: altModel })),
@@ -216,11 +215,11 @@ describe("Spec: Queue and Holds", () => {
     );
   });
 
-  it.effect(
-    "rejects moving a queued message ahead of a wake notification and starts wakes behind a failure",
-    () => {
-      const story = Story.make({ name: "queue-wake-ordering" });
-      const t1 = Thread.ref("wake-ordering");
+  it.effect.each(["provider_error", "usage_limit"] as const)(
+    "rejects moving a queued message ahead of a wake notification and starts wakes behind a %s failure",
+    (failureClass) => {
+      const story = Story.make({ name: `queue-wake-ordering-${failureClass}` });
+      const t1 = Thread.ref(`wake-ordering-${failureClass}`);
       return story(
         Story.runningTurn(t1, "active"),
         Story.when(
@@ -239,11 +238,22 @@ describe("Spec: Queue and Holds", () => {
         Story.when(Thread.reorderQueued(t1, 1, 0)),
         Story.rejected("OrchestratorDispatchError", /cannot be reordered ahead/),
 
-        // When the active run fails, the provider wake still starts while the user's message is held.
-        Story.emit(Provider.turnFailed(t1, { message: "HTTP 502" })),
-        Story.turnStarts(t1, "provider-wake"),
-        Story.emit(Provider.turnCompleted(t1)),
-        Story.runs(t1, ["failed", "completed", "queued:held"]),
+        // When the active run fails, the provider wake still starts while the user's message waits.
+        ...(failureClass === "provider_error"
+          ? [
+              Story.emit(Provider.turnFailed(t1, { message: "HTTP 502" })),
+              Story.turnStarts(t1, "provider-wake"),
+              Story.emit(Provider.turnCompleted(t1)),
+              Story.runs(t1, ["failed", "completed", "queued:held"]),
+            ]
+          : [
+              Story.emit(Provider.turnFailed(t1, usageLimit)),
+              Story.turnStarts(t1, "provider-wake"),
+              // The CLI's own wake turn hit the same limit.
+              Story.emit(Provider.turnFailed(t1, usageLimit)),
+              Story.resumeQueuedRuns(),
+              Story.runs(t1, ["failed", "failed", "queued"]),
+            ]),
       );
     },
   );
