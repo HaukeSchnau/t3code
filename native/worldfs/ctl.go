@@ -397,11 +397,11 @@ func (m *machine) status(t *thread) okResult {
 		s := repoStatus{Repo: it.name, Dir: t.target(it.name), Version: it.version, State: "view"}
 		var err error
 		if it.phase == phaseView {
-			s.work, err = inspectAdmin(it.admin)
+			s.work, err = inspectAdmin(it.admin, capsuleRefs(t.ID))
 			s.Following = err == nil && !it.pinned && follows(it.admin, it.version)
 		} else {
 			s.State, s.CheckedOutAt = "checked-out", it.checkedOutAt
-			s.work, err = inspectCheckout(t.hostDir(it.name))
+			s.work, err = inspectCheckout(t.hostDir(it.name), capsuleRefs(t.ID))
 		}
 		if err == nil && it.r != nil {
 			s.Branches, err = unpushedBranches(it.r.mirror)

@@ -423,7 +423,7 @@ func TestResetAwayCommitIsWork(t *testing.T) {
 	git := func(args ...string) { run(t, "", "git", append([]string{"--git-dir=" + tr.Admin}, args...)...) }
 	git("commit", "-q", "--allow-empty", "-m", "on the view")
 	git("reset", "-q", "--soft", "HEAD~1")
-	wk, err := inspectAdmin(tr.Admin)
+	wk, err := inspectAdmin(tr.Admin, "")
 	if err != nil || wk.Commits != 1 || !wk.lost() {
 		t.Fatalf("work %+v, %v", wk, err)
 	}
@@ -465,7 +465,7 @@ func TestResetAwayCommitInJJCheckoutIsWork(t *testing.T) {
 	run(t, dir, "jj", "describe", "-m", "plan")
 	run(t, dir, "jj", "new")
 	run(t, dir, "jj", "abandon", "@-")
-	wk, err := inspectCheckout(dir)
+	wk, err := inspectCheckout(dir, "")
 	if err != nil || wk.Commits != 1 {
 		t.Fatalf("work %+v, %v", wk, err)
 	}

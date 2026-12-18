@@ -31,7 +31,7 @@ export function moveNoteText(input: {
 }): string {
   const time = DateTime.formatIso(input.at).slice(11, 16);
   const lines = [
-    `Note: this thread moved from ${input.from} to ${input.to} at ${time} UTC${input.reason ? ` (${input.reason})` : ""}. Your files, commits, jj changes and home changes are at the same paths. node_modules and build output stayed behind, so install again before you build.`,
+    `Note: this thread moved from ${input.from} to ${input.to} at ${time} UTC${input.reason ? ` (${input.reason})` : ""}. Your files, commits, jj changes and home changes are at the same paths. node_modules and build output stayed behind, so install again before you build. \`jj undo\` stops at the move. Don't \`jj op restore\` an operation from before it: jj would set the branches ${input.to}'s threads share to how they were on ${input.from}.`,
   ];
   const stopped = input.residue.slice(0, MAX_ENTRIES).map((entry) => `- ${residueLabel(entry)}`);
   if (input.residue.length > MAX_ENTRIES) {
@@ -46,17 +46,13 @@ export function moveNoteText(input: {
     );
   }
   if (input.kept.length > 0) {
-    const kept = input.kept
-      .slice(0, MAX_ENTRIES)
-      .map(
-        (branch) =>
-          `- \`${branch.name}\` in ${branch.repo}: yours is ${branch.commit.slice(0, 12)} at ${branch.ref}, ${input.to}'s is ${branch.here.slice(0, 12)}`,
-      );
-    if (input.kept.length > MAX_ENTRIES) {
-      kept.push(`- and ${input.kept.length - MAX_ENTRIES} more`);
-    }
+    // All of them: any could be the thread's own work, and only this note says where it went.
+    const kept = input.kept.map(
+      (branch) =>
+        `- \`${branch.name}\` in ${branch.repo}: yours is ${branch.commit.slice(0, 12)} at ${branch.ref}, ${input.to}'s is ${branch.here.slice(0, 12)}`,
+    );
     lines.push(
-      `Other threads on ${input.to} already use these branches at other commits, so they stay at ${input.to}'s commits and so do your jj bookmarks of the same name. Your commits are still in \`jj log\`. To go on with one, give it a new name instead of moving the shared branch:\n${kept.join("\n")}`,
+      `Other threads on ${input.to} already use these branches at other commits, so they stay at ${input.to}'s commits and so do your jj bookmarks of the same name. Your commits stay at the refs below and in \`jj log\`. To go on with one, give it a new name instead of moving the shared branch:\n${kept.join("\n")}`,
     );
   }
   lines.push(

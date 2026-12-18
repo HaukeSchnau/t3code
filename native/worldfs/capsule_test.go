@@ -56,8 +56,8 @@ func makeWork(t *testing.T, dir string) capsuleWork {
 }
 
 // checkWork checks an imported checkout against makeWork's, then that
-// jj's operation log works: undo, and a restore of an operation whose @
-// no ref reaches any more.
+// jj's operation log works: a restore of an operation whose @ no ref
+// reaches any more.
 func checkWork(t *testing.T, dir string, want capsuleWork) {
 	t.Helper()
 	jj := func(args ...string) string { return jjOut(t, dir, args...) }
@@ -80,7 +80,6 @@ func checkWork(t *testing.T, dir string, want capsuleWork) {
 			t.Errorf("%s exists: %v", f, err)
 		}
 	}
-	jj("undo")
 	jj("op", "restore", want.firstTry)
 	if got := jj("log", "-r", "@", "--no-graph", "-T", "description"); got != "first try" {
 		t.Errorf("after restoring the first try, @ is %q", got)

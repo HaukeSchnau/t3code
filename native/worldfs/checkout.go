@@ -460,7 +460,7 @@ func (m *machine) closable(t *thread, name string, idle bool) (work, error) {
 	if who := m.procInside(t, name, m.hostMnt); who != "" {
 		return work{}, apiErr("busy", "%s is in use by %s", name, who)
 	}
-	w, err := inspectCheckout(t.hostDir(name))
+	w, err := inspectCheckout(t.hostDir(name), "")
 	switch {
 	case err != nil:
 		return w, apiErr("failed", "%s: %v", name, err)
@@ -861,9 +861,9 @@ func (m *machine) teardown(t *thread, moved bool) error {
 		// A clearing repo was clean when it closed, and its checkout may
 		// already lack .git; its admin dir holds what's left.
 		if tr.Phase == phaseView || tr.Phase == phaseClearing {
-			wk, err = inspectAdmin(tr.Admin)
+			wk, err = inspectAdmin(tr.Admin, capsuleRefs(t.ID))
 		} else {
-			wk, err = inspectCheckout(t.hostDir(n))
+			wk, err = inspectCheckout(t.hostDir(n), capsuleRefs(t.ID))
 		}
 		if err != nil {
 			held = append(held, fmt.Sprintf("%s (%v)", n, err))

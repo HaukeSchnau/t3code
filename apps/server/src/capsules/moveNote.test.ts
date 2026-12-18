@@ -54,6 +54,9 @@ describe("moveNoteText", () => {
     expect(text).toContain("- service `m2-dash` (was https://m2-dash.srv-2.schnau.dev)");
     expect(text).toContain("install again before you build");
     expect(text).toContain(
+      "Don't `jj op restore` an operation from before it: jj would set the branches dev-hauke's threads share to how they were on srv-2.",
+    );
+    expect(text).toContain(
       "- `backport/placement-rework-main` in git.schnau.dev/schnau/t3code: yours is 4fb4083dc599 at refs/worldfs-capsule/t3-a/heads/backport/placement-rework-main, dev-hauke's is cee1123a62ce",
     );
   });

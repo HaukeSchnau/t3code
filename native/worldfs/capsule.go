@@ -76,7 +76,9 @@ type keptBranch struct {
 }
 
 // capsuleRefs is where a mirror keeps the heads a capsule brought for a
-// thread, so gc never drops the commits jj's operation log still names.
+// thread, so gc never drops the commits jj's operation log still names, and
+// below heads/ the thread's branches this host holds at other commits. The
+// thread's next export carries them all.
 func capsuleRefs(thread string) string { return "refs/worldfs-capsule/" + thread }
 
 // mirrorOf is the mirror of a worktree admin dir, <mirror>/worktrees/<id>.
@@ -154,7 +156,7 @@ func (m *machine) export(t *thread, dir string) ([]capsuleResult, error) {
 		c := capsuleRepo{Repo: n, Dir: dirFor(t.Layout, n), Version: tr.Version, Pinned: tr.Pinned, Branches: []capsuleBranch{}}
 		ph, admin := tr.Phase, tr.Admin
 		m.mu.Unlock()
-		res, err := exportRepo(&c, t.hostDir(n), admin, ph == phaseOut, dir, strconv.Itoa(len(index.Repos)))
+		res, err := exportRepo(&c, t.hostDir(n), admin, capsuleRefs(t.ID), ph == phaseOut, dir, strconv.Itoa(len(index.Repos)))
 		if err != nil {
 			var ae *apiError
 			if errors.As(err, &ae) {
@@ -175,10 +177,14 @@ func (m *machine) export(t *thread, dir string) ([]capsuleResult, error) {
 }
 
 // exportRepo fills c and writes <n>.bundle and <n>.tar for a checkout, or
-// for a view whose HEAD or reflog holds work. It returns nil for a repo
-// with nothing to carry.
-func exportRepo(c *capsuleRepo, hostDir, admin string, out bool, dir, n string) (*capsuleResult, error) {
+// for a view whose HEAD, reflog or capsule refs hold work. It returns nil
+// for a repo with nothing to carry.
+func exportRepo(c *capsuleRepo, hostDir, admin, capsule string, out bool, dir, n string) (*capsuleResult, error) {
 	mirror := mirrorOf(admin)
+	carried, err := refTips(mirror, capsule+"/")
+	if err != nil {
+		return nil, err
+	}
 	var heads []string
 	var files []string
 	var sizes map[string]int64
@@ -214,7 +220,7 @@ func exportRepo(c *capsuleRepo, hostDir, admin string, out bool, dir, n string) 
 		}
 	} else {
 		c.Phase = "view"
-		w, err := inspectAdmin(admin)
+		w, err := inspectAdmin(admin, capsule)
 		if err != nil {
 			return nil, err
 		}
@@ -226,6 +232,9 @@ func exportRepo(c *capsuleRepo, hostDir, admin string, out bool, dir, n string) 
 		heads = strings.Fields(log)
 	}
 	heads = append(heads, c.Head)
+	for _, tip := range carried {
+		heads = append(heads, tip)
+	}
 	res := &capsuleResult{Repo: c.Repo, Dir: c.Dir, Phase: c.Phase, Version: c.Version}
 	name := n + ".bundle"
 	commits, size, err := writeBundle(mirror, filepath.Join(dir, name), heads)
@@ -235,9 +244,15 @@ func exportRepo(c *capsuleRepo, hostDir, admin string, out bool, dir, n string) 
 	if size > 0 {
 		c.Bundle, res.BundleBytes = &name, size
 	}
-	tips, err := branchTips(mirror)
+	tips, err := refTips(mirror, "refs/heads/")
 	if err != nil {
 		return nil, err
+	}
+	// A branch an import kept is the thread's; the host's branch of that name is other threads'.
+	for name, tip := range carried {
+		if name, ok := strings.CutPrefix(name, "heads/"); ok {
+			tips[name] = tip
+		}
 	}
 	for name, tip := range tips {
 		if commits[tip] {
@@ -256,8 +271,8 @@ func exportRepo(c *capsuleRepo, hostDir, admin string, out bool, dir, n string) 
 }
 
 // jjHeads snapshots the working copy and lists what the bundle needs so
-// that jj's last 50 operations, and so jj undo, work on the target: the
-// visible heads and @ at each, and git commits only HEAD's reflog keeps.
+// that jj's last 50 operations, and so jj op restore, work on the target:
+// the visible heads and @ at each, and git commits only HEAD's reflog keeps.
 func jjHeads(c *capsuleRepo, dir string) ([]string, error) {
 	wc, err := jjText(dir, "log", "-r", "@", "--no-graph", "-T", "commit_id") // snapshots first
 	if err != nil {
@@ -358,15 +373,16 @@ func writeBundle(mirror, path string, heads []string) (map[string]bool, int64, e
 	return commits, st.Size(), f.Close()
 }
 
-func branchTips(mirror string) (map[string]string, error) {
-	out, err := runGit(mirror, nil, "for-each-ref", "--format=%(objectname) %(refname:strip=2)", "refs/heads")
+// refTips maps each ref below prefix to its commit, by its name below prefix.
+func refTips(mirror, prefix string) (map[string]string, error) {
+	out, err := runGit(mirror, nil, "for-each-ref", "--format=%(objectname) %(refname)", prefix)
 	if err != nil {
 		return nil, err
 	}
 	tips := map[string]string{}
 	for _, l := range strings.Split(out, "\n") {
 		if oid, name, ok := strings.Cut(l, " "); ok {
-			tips[name] = oid
+			tips[strings.TrimPrefix(name, prefix)] = oid
 		}
 	}
 	return tips, nil
@@ -686,23 +702,22 @@ func (m *machine) importRepo(t *thread, r *repo, c capsuleRepo, dir string) (kep
 	}); err != nil {
 		return nil, err
 	}
-	tips, err := branchTips(r.mirror)
-	if err != nil {
-		return nil, err
-	}
 	for _, br := range c.Branches {
-		here, held := tips[br.Name]
-		if here == br.Commit {
-			continue
-		}
-		ref, old := "refs/heads/"+br.Name, []string{""}
-		if held {
+		ref := "refs/heads/" + br.Name
+		if _, err := runGit(r.mirror, nil, "update-ref", ref, br.Commit, ""); err != nil {
+			here, _ := runGit(r.mirror, nil, "rev-parse", "-q", "--verify", ref)
+			switch here {
+			case "":
+				return nil, err
+			case br.Commit:
+				continue
+			}
 			// Other threads here share this branch, often a stale one jj imported on the source.
-			ref, old = capsuleRefs(t.ID)+"/heads/"+br.Name, nil
+			ref = capsuleRefs(t.ID) + "/heads/" + br.Name
+			if _, err := runGit(r.mirror, nil, "update-ref", ref, br.Commit); err != nil {
+				return nil, err
+			}
 			kept = append(kept, keptBranch{Name: br.Name, Commit: br.Commit, Here: here, Ref: ref})
-		}
-		if _, err := runGit(r.mirror, nil, append([]string{"update-ref", ref, br.Commit}, old...)...); err != nil {
-			return nil, err
 		}
 		undo = append(undo, func() { _, _ = runGit(r.mirror, nil, "update-ref", "-d", ref, br.Commit) })
 	}
@@ -769,6 +784,11 @@ func (m *machine) importRepo(t *thread, r *repo, c capsuleRepo, dir string) (kep
 				}
 			}
 		}
+		// read-tree leaves the index without stat data, and git stash create, which the next
+		// export runs, then exits 1 for a clean checkout.
+		if _, err := runGit(hostDir, nil, "update-index", "-q", "--refresh"); err != nil {
+			return nil, err
+		}
 		if c.Files != nil {
 			if err := untar(filepath.Join(dir, *c.Files), hostDir); err != nil {
 				return nil, fmt.Errorf("unpacking %s: %w", *c.Files, err)
@@ -776,12 +796,22 @@ func (m *machine) importRepo(t *thread, r *repo, c capsuleRepo, dir string) (kep
 		}
 		// This mirror's branches differ from the source's: a local branch jj exported there, such
 		// as main, is missing here. jj's next import would abandon the commit it pointed at, which
-		// can be the base of the thread's own work, and rebase that work into conflicts. One import
-		// that abandons nothing brings jj's view in line with this mirror.
+		// can be the base of the thread's own work, and rebase that work into conflicts. An import
+		// that abandons nothing brings jj's view in line with this mirror. jj undo of that import
+		// would export the source's bookmarks over the branches this host's threads share, so a
+		// second import from the same operation makes jj merge the two, which it refuses to undo.
+		// jj writes the merge when it next loads the repo, here rather than in the thread.
 		if c.JJ {
-			if _, err := jjText(hostDir, "--ignore-working-copy",
-				"--config", "git.abandon-unreachable-commits=false", "git", "import"); err != nil {
+			head := []string{"--ignore-working-copy", "op", "log", "--no-graph", "-n1", "-T", "id"}
+			op, err := jjText(hostDir, head...)
+			if err != nil {
 				return nil, err
+			}
+			gitImport := []string{"--ignore-working-copy", "--config", "git.abandon-unreachable-commits=false", "git", "import"}
+			for _, args := range [][]string{gitImport, append([]string{"--at-op", op}, gitImport...), head} {
+				if _, err := jjText(hostDir, args...); err != nil {
+					return nil, err
+				}
 			}
 		}
 		tr.Phase, tr.CheckedOutAt, tr.Bytes = phaseOut, time.Now(), tv.bytes
