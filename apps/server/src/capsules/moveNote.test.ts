@@ -37,6 +37,15 @@ describe("moveNoteText", () => {
         { kind: "service", name: "m2-dash", url: "https://m2-dash.srv-2.schnau.dev" },
       ],
       closedTerminals: 0,
+      kept: [
+        {
+          repo: "git.schnau.dev/schnau/t3code",
+          name: "backport/placement-rework-main",
+          commit: "4fb4083dc5990000000000000000000000000000",
+          here: "cee1123a62ce0000000000000000000000000000",
+          ref: "refs/worldfs-capsule/t3-a/heads/backport/placement-rework-main",
+        },
+      ],
     });
     expect(text).toContain(
       "moved from srv-2 to dev-hauke at 14:02 UTC (srv-2 at 84% memory pressure)",
@@ -44,9 +53,12 @@ describe("moveNoteText", () => {
     expect(text).toContain("- `pnpm dev` in Code/t3code (port 5173)");
     expect(text).toContain("- service `m2-dash` (was https://m2-dash.srv-2.schnau.dev)");
     expect(text).toContain("install again before you build");
+    expect(text).toContain(
+      "- `backport/placement-rework-main` in git.schnau.dev/schnau/t3code: yours is 4fb4083dc599 at refs/worldfs-capsule/t3-a/heads/backport/placement-rework-main, dev-hauke's is cee1123a62ce",
+    );
   });
 
-  it("leaves the stopped list out when nothing ran", () => {
+  it("leaves the stopped and kept lists out when there are none", () => {
     const text = moveNoteText({
       from: "a",
       to: "b",
@@ -54,7 +66,9 @@ describe("moveNoteText", () => {
       reason: undefined,
       residue: [],
       closedTerminals: 0,
+      kept: [],
     });
     expect(text).not.toContain("These were stopped");
+    expect(text).not.toContain("jj log");
   });
 });

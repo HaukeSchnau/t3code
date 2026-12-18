@@ -226,7 +226,8 @@ def hold(world, held):
 
 def import_world(runtime, root, source, project_id=None):
     """Registers the capsule's thread world at the root it left, with this host's values, and has
-    worldfs import its checkouts. A failure undoes all of it."""
+    worldfs import its checkouts. A failure undoes all of it. Returns the record and worldfs's
+    result per repo."""
     root, source = Path(root).expanduser().resolve(), Path(source).absolute()
     exported = json.loads((source / "world/registration.json").read_text())
     if (exported.get("root") != str(root) or not isinstance(exported.get("world"), dict)
@@ -268,14 +269,14 @@ def import_world(runtime, root, source, project_id=None):
             runtime.write_text(runtime.record_path(root), json.dumps(record) + "\n")
             workspaces.network_address(runtime, record)
             worlds.register(runtime, record)
-            worlds.call({"method": "import", "thread": record["world"]["thread"],
-                         "dir": str(source / "world/repos")})
+            imported = worlds.call({"method": "import", "thread": record["world"]["thread"],
+                                    "dir": str(source / "world/repos")})
     except BaseException as error:
         failed = undo(runtime, record)
         if failed and isinstance(error, Exception):
             raise ValueError(f"{error}. Undoing the import failed too: {failed}") from error
         raise
-    return record
+    return {**record, "repos": imported.get("repos") or []}
 
 
 def undo(runtime, record):

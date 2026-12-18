@@ -62,6 +62,17 @@ type capsuleResult struct {
 	Version     string `json:"version"`
 	BundleBytes int64  `json:"bundleBytes"`
 	FilesBytes  int64  `json:"filesBytes"`
+	// Kept lists the thread's branches this host already holds at another commit.
+	Kept []keptBranch `json:"kept,omitempty"`
+}
+
+// keptBranch is a thread's branch that an import left at the target's commit
+// (Here), keeping the thread's (Commit) at Ref.
+type keptBranch struct {
+	Name   string `json:"name"`
+	Commit string `json:"commit"`
+	Here   string `json:"here"`
+	Ref    string `json:"ref"`
 }
 
 // capsuleRefs is where a mirror keeps the heads a capsule brought for a
@@ -570,7 +581,6 @@ func (m *machine) importCapsule(t *thread, dir string) ([]capsuleResult, error) 
 	}
 	defer leave()
 	repos := make([]*repo, len(index.Repos))
-	tips := make([]map[string]string, len(index.Repos))
 	for i, c := range index.Repos {
 		if repos[i] = m.repo(t.World, c.Repo); repos[i] == nil {
 			return nil, apiErr("unknown-repo", "no repo %s in world %s", c.Repo, t.World)
@@ -584,20 +594,12 @@ func (m *machine) importCapsule(t *thread, dir string) ([]capsuleResult, error) 
 		if c.Phase != "out" && c.Phase != "view" {
 			return nil, apiErr("invalid", "%s: unknown phase %q", c.Repo, c.Phase)
 		}
-		if tips[i], err = branchTips(repos[i].mirror); err != nil {
-			return nil, err
-		}
-		for _, br := range c.Branches {
-			if tip, ok := tips[i][br.Name]; ok && tip != br.Commit {
-				return nil, apiErr("branch-clash", "%s: branch %s is at %s on this host, and the thread's is at %s",
-					c.Repo, br.Name, short(tip), short(br.Commit))
-			}
-		}
 	}
 	results := []capsuleResult{}
 	made := "none"
 	for i, c := range index.Repos {
-		if err := m.importRepo(t, repos[i], c, dir, tips[i]); err != nil {
+		kept, err := m.importRepo(t, repos[i], c, dir)
+		if err != nil {
 			var ae *apiError
 			if !errors.As(err, &ae) {
 				ae = &apiError{Code: "failed", Message: err.Error()}
@@ -609,7 +611,7 @@ func (m *machine) importCapsule(t *thread, dir string) ([]capsuleResult, error) 
 		} else {
 			made += ", " + c.Repo
 		}
-		res := capsuleResult{Repo: c.Repo, Dir: c.Dir, Phase: c.Phase, Version: c.Version}
+		res := capsuleResult{Repo: c.Repo, Dir: c.Dir, Phase: c.Phase, Version: c.Version, Kept: kept}
 		if c.Bundle != nil {
 			res.BundleBytes = fileSize(filepath.Join(dir, *c.Bundle))
 		}
@@ -629,7 +631,7 @@ func fileSize(p string) int64 {
 	return st.Size()
 }
 
-func (m *machine) importRepo(t *thread, r *repo, c capsuleRepo, dir string, tips map[string]string) (err error) {
+func (m *machine) importRepo(t *thread, r *repo, c capsuleRepo, dir string) (kept []keptBranch, err error) {
 	var undo []func()
 	defer func() {
 		if err != nil {
@@ -662,12 +664,12 @@ func (m *machine) importRepo(t *thread, r *repo, c capsuleRepo, dir string, tips
 			_, err := runGit(r.mirror, nil, "bundle", "verify", "-q", bundle)
 			return err
 		}); err != nil {
-			return err
+			return nil, err
 		}
 		undo = append(undo, func() { _ = deleteRefs(r.mirror, capsuleRefs(t.ID)) })
 		if _, err := runGit(r.mirror, nil, "fetch", "-q", "--no-write-fetch-head", bundle,
 			"+refs/worldfs-capsule/*:"+capsuleRefs(t.ID)+"/*"); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	files := []string{c.Head} // the commits whose trees the checkout needs
@@ -682,30 +684,40 @@ func (m *machine) importRepo(t *thread, r *repo, c capsuleRepo, dir string, tips
 		}
 		return nil
 	}); err != nil {
-		return err
+		return nil, err
+	}
+	tips, err := branchTips(r.mirror)
+	if err != nil {
+		return nil, err
 	}
 	for _, br := range c.Branches {
-		if tips[br.Name] == br.Commit {
+		here, held := tips[br.Name]
+		if here == br.Commit {
 			continue
 		}
-		ref := "refs/heads/" + br.Name
-		if _, err := runGit(r.mirror, nil, "update-ref", ref, br.Commit, ""); err != nil {
-			return err
+		ref, old := "refs/heads/"+br.Name, []string{""}
+		if held {
+			// Other threads here share this branch, often a stale one jj imported on the source.
+			ref, old = capsuleRefs(t.ID)+"/heads/"+br.Name, nil
+			kept = append(kept, keptBranch{Name: br.Name, Commit: br.Commit, Here: here, Ref: ref})
+		}
+		if _, err := runGit(r.mirror, nil, append([]string{"update-ref", ref, br.Commit}, old...)...); err != nil {
+			return nil, err
 		}
 		undo = append(undo, func() { _, _ = runGit(r.mirror, nil, "update-ref", "-d", ref, br.Commit) })
 	}
 	tv, err := r.tree(c.Version)
 	if err != nil {
-		return apiErr("missing-objects", "%s: %v", short(c.Version), err)
+		return nil, apiErr("missing-objects", "%s: %v", short(c.Version), err)
 	}
 	if c.Phase == "out" {
 		if err := fetchBlobs(r.mirror, originFetchEnv(m.cache, r.world, r.mirror), files...); err != nil {
-			return apiErr("missing-objects", "%v", err)
+			return nil, apiErr("missing-objects", "%v", err)
 		}
 	}
 	hostDir := t.hostDir(r.name)
 	if err := os.MkdirAll(hostDir, 0o755); err != nil {
-		return err
+		return nil, err
 	}
 	undo = append(undo, func() { _ = clearDir(hostDir) })
 	r.wtMu.Lock()
@@ -713,17 +725,17 @@ func (m *machine) importRepo(t *thread, r *repo, c capsuleRepo, dir string, tips
 		"--lock", "--reason", "worldfs thread "+t.ID, hostDir, c.Head)
 	r.wtMu.Unlock()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	admin, err := runGit(hostDir, nil, "rev-parse", "--absolute-git-dir")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	undo = append(undo, func() { _ = os.RemoveAll(admin) })
 	tr := &threadRepo{Version: c.Version, Phase: phaseView, Admin: admin, Pinned: true, jjReady: make(chan struct{})}
 	if c.Phase == "view" {
 		if err := tv.writeIndex(filepath.Join(admin, "index")); err != nil {
-			return err
+			return nil, err
 		}
 	} else {
 		tree := c.Head
@@ -732,7 +744,7 @@ func (m *machine) importRepo(t *thread, r *repo, c capsuleRepo, dir string, tips
 		}
 		if _, err := runGit(hostDir, []string{"GIT_DIR=" + admin, "GIT_WORK_TREE=" + hostDir},
 			"-c", "checkout.workers=0", "read-tree", "--reset", "-u", tree); err != nil {
-			return err
+			return nil, err
 		}
 		// jj keeps git's index at @-, with the files @ adds intent-to-add,
 		// and git stash keeps it in its second parent.
@@ -741,25 +753,25 @@ func (m *machine) importRepo(t *thread, r *repo, c capsuleRepo, dir string, tips
 			staged = *c.WorkingCopy + "^2"
 		}
 		if _, err := runGit("", adminEnv(admin), "read-tree", staged); err != nil {
-			return err
+			return nil, err
 		}
 		if c.JJ {
 			added, err := runGit("", adminEnv(admin), "diff-tree", "-r", "-z", "--no-renames", "--name-only", "--diff-filter=A", c.Head, tree)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			if added != "" {
 				cmd := gitCmd(hostDir, []string{"GIT_DIR=" + admin, "GIT_WORK_TREE=" + hostDir},
 					"add", "--intent-to-add", "--force", "--pathspec-from-file=-", "--pathspec-file-nul")
 				cmd.Stdin = strings.NewReader(added)
 				if b, err := cmd.CombinedOutput(); err != nil {
-					return fmt.Errorf("git add --intent-to-add: %w: %s", err, b)
+					return nil, fmt.Errorf("git add --intent-to-add: %w: %s", err, b)
 				}
 			}
 		}
 		if c.Files != nil {
 			if err := untar(filepath.Join(dir, *c.Files), hostDir); err != nil {
-				return fmt.Errorf("unpacking %s: %w", *c.Files, err)
+				return nil, fmt.Errorf("unpacking %s: %w", *c.Files, err)
 			}
 		}
 		// This mirror's branches differ from the source's: a local branch jj exported there, such
@@ -769,7 +781,7 @@ func (m *machine) importRepo(t *thread, r *repo, c capsuleRepo, dir string, tips
 		if c.JJ {
 			if _, err := jjText(hostDir, "--ignore-working-copy",
 				"--config", "git.abandon-unreachable-commits=false", "git", "import"); err != nil {
-				return err
+				return nil, err
 			}
 		}
 		tr.Phase, tr.CheckedOutAt, tr.Bytes = phaseOut, time.Now(), tv.bytes
@@ -781,7 +793,7 @@ func (m *machine) importRepo(t *thread, r *repo, c capsuleRepo, dir string, tips
 	}
 	m.mu.Unlock()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if tr.Phase == phaseOut {
 		if st, err := os.Stat(filepath.Join(hostDir, ".jj", "repo")); err == nil && st.IsDir() {
@@ -791,7 +803,7 @@ func (m *machine) importRepo(t *thread, r *repo, c capsuleRepo, dir string, tips
 			go m.initJJ(t, r, hostDir, tr.jjReady)
 		}
 	}
-	return nil
+	return kept, nil
 }
 
 // fetchBlobs fetches the blobs of the commits' trees that the blobless

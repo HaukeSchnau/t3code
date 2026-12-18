@@ -70,6 +70,7 @@ import {
   exportThreadCapsule,
   importThreadCapsule,
   holdThreadCapsule,
+  KeptBranch,
   registeredThreadKey,
   releaseThreadCapsule,
   retireMovedThreadWorld,
@@ -157,6 +158,7 @@ const Detail = Schema.Struct({
   sourceRoot: Schema.optional(Schema.String),
   sourceAltRoot: Schema.optional(Schema.String),
   threadIds: Schema.optional(Schema.Array(Schema.String)),
+  kept: Schema.optional(Schema.Array(KeptBranch)),
 });
 type Detail = typeof Detail.Type;
 const DetailJson = Schema.fromJsonString(Detail);
@@ -1486,14 +1488,12 @@ const make = Effect.gen(function* () {
               ),
             );
           } else {
-            yield* importThreadCapsule(
-              row.root,
-              dir,
-              decodeDetail(row.detail_json).projectId ?? "",
-            ).pipe(
+            const detail = decodeDetail(row.detail_json);
+            const kept = yield* importThreadCapsule(row.root, dir, detail.projectId ?? "").pipe(
               Effect.provide(processContext),
               Effect.mapError((error) => fail(error.message)),
             );
+            yield* setRowDetail(input.moveId, "target", { ...detail, kept });
           }
           yield* setRowState(input.moveId, "target", "ready");
         }).pipe(
@@ -1573,6 +1573,7 @@ const make = Effect.gen(function* () {
           reason: detail.reason,
           residue,
           closedTerminals: input.closedTerminals ?? 0,
+          kept: detail.kept ?? [],
         }),
         at: DateTime.formatIso(at),
       };
