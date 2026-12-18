@@ -446,30 +446,105 @@ func TestImportRefusals(t *testing.T) {
 		t.Fatalf("import of an unknown repo: %v", err)
 	}
 
-	// Another thread on the target made a branch of the same name.
-	version := m2.repo("w", a).latest
-	run(t, w2.mirror(a), "git", "update-ref", "refs/heads/feat/x", version)
-	_, err := m2.importCapsule(th2, capsule)
-	if code(err) != "branch-clash" || !strings.Contains(err.Error(), "branch feat/x is at "+short(version)) {
-		t.Fatalf("import over a clashing branch: %v", err)
-	}
-	if wts, _ := os.ReadDir(filepath.Join(w2.mirror(a), "worktrees")); len(wts) != 0 {
-		t.Error("the refused import registered a worktree")
-	}
-	if got := run(t, w2.mirror(a), "git", "for-each-ref", "refs/worldfs-capsule/"); got != "" {
-		t.Errorf("the refused import kept refs: %s", got)
-	}
-	if len(th2.Repos) != 0 {
-		t.Error("the refused import recorded a repo")
-	}
-
-	run(t, w2.mirror(a), "git", "update-ref", "-d", "refs/heads/feat/x")
 	if _, err := m2.importCapsule(th2, capsule); err != nil {
 		t.Fatalf("import: %v", err)
 	}
 	waitSettled(m2, th2, a)
 	if _, err := m2.importCapsule(th2, capsule); code(err) != "invalid" {
 		t.Fatalf("a second import: %v", err)
+	}
+}
+
+// Each host's threads share its mirror's branches, so the target can hold a branch name at another
+// commit: one the thread made itself, or a stale one jj imported from the source's mirror. The
+// target keeps its branch, and the thread keeps its commit and its work.
+func TestImportKeepsTheTargetsBranches(t *testing.T) {
+	a := "example.com/x/a"
+	w := newTestWorld(t, a)
+	m1, _ := newTestMachine(t, w, defaultPolicy)
+	th := registerThread(t, m1, "t1", 11)
+	checkedOut(t, m1, th, a)
+	waitSettled(m1, th, a)
+	dir := th.hostDir(a)
+	mirror := w.mirror(a)
+	version := m1.repo("w", a).latest
+	localCommit := func(in, msg string) string {
+		return run(t, in, "git", "commit-tree", version+"^{tree}", "-p", version, "-m", msg)
+	}
+	// Another thread on the source left a branch in the shared mirror; jj imports it.
+	stale := localCommit(mirror, "stale on the source")
+	run(t, mirror, "git", "update-ref", "refs/heads/backport/x", stale)
+	write(t, filepath.Join(dir, "README.md"), "thread work\n")
+	run(t, dir, "jj", "commit", "-m", "thread work")
+	run(t, dir, "jj", "bookmark", "create", "feat/x", "-r", "@-")
+	write(t, filepath.Join(dir, "README.md"), "uncommitted\n")
+	run(t, dir, "jj", "st")
+	mine := run(t, mirror, "git", "rev-parse", "refs/heads/feat/x")
+	wc := jjOut(t, dir, "log", "-r", "@", "--no-graph", "-T", "change_id")
+	if err := m1.hold(th, true); err != nil {
+		t.Fatal(err)
+	}
+	capsule := t.TempDir()
+	if _, err := m1.export(th, capsule); err != nil {
+		t.Fatal(err)
+	}
+
+	w2 := w.twin(t)
+	mirror2 := w2.mirror(a)
+	theirs := map[string]string{"feat/x": localCommit(mirror2, "feat/x of a thread on the target"),
+		"backport/x": localCommit(mirror2, "backport/x on the target")}
+	for name, c := range theirs {
+		run(t, mirror2, "git", "update-ref", "refs/heads/"+name, c)
+	}
+	m2, _ := newTestMachine(t, w2, defaultPolicy)
+	th2 := registerThread(t, m2, "t1", 21)
+	res, err := m2.importCapsule(th2, capsule)
+	if err != nil {
+		t.Fatalf("import: %v", err)
+	}
+	waitSettled(m2, th2, a)
+
+	var wire []struct {
+		Kept []struct{ Name, Commit, Here, Ref string } `json:"kept"`
+	}
+	b, _ := json.Marshal(res)
+	if err := json.Unmarshal(b, &wire); err != nil || len(wire) != 1 {
+		t.Fatalf("results %s: %v", b, err)
+	}
+	thread := map[string]string{"backport/x": stale, "feat/x": mine}
+	var reported []string
+	for _, k := range wire[0].Kept {
+		reported = append(reported, k.Name)
+		if k.Commit != thread[k.Name] || k.Here != theirs[k.Name] || k.Ref != "refs/worldfs-capsule/t1/heads/"+k.Name {
+			t.Errorf("kept %+v", k)
+		}
+	}
+	if !slices.Equal(reported, []string{"backport/x", "feat/x"}) {
+		t.Errorf("reported %v as kept", reported)
+	}
+	for name, c := range theirs {
+		if got := run(t, mirror2, "git", "rev-parse", "refs/heads/"+name); got != c {
+			t.Errorf("%s on the target moved to %s", name, short(got))
+		}
+		if got := run(t, mirror2, "git", "rev-parse", "refs/worldfs-capsule/t1/heads/"+name); got != thread[name] {
+			t.Errorf("the thread's %s is kept at %s", name, short(got))
+		}
+	}
+
+	dir2 := th2.hostDir(a)
+	if got := jjOut(t, dir2, "log", "-r", "@", "--no-graph", "-T", "change_id"); got != wc {
+		t.Errorf("@ on the target is %s, want %s", got, wc)
+	}
+	if got := jjOut(t, dir2, "log", "-r", "@-", "--no-graph", "-T", "commit_id"); got != mine {
+		t.Errorf("@- on the target is %s, want the thread's %s", got, mine)
+	}
+	for _, c := range []string{mine, stale} {
+		if got := jjOut(t, dir2, "log", "-r", c, "--no-graph", "-T", "if(hidden, \"hidden\")"); got != "" {
+			t.Errorf("jj hides %s on the target", short(c))
+		}
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir2, "README.md")); string(b) != "uncommitted\n" {
+		t.Errorf("README.md on the target: %q", b)
 	}
 }
 
