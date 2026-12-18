@@ -159,7 +159,12 @@ it.effect("a finished move that a stale undo writes to stays counted once, as do
     }
     yield* rows.setRowState("finished", "source", "done");
     // A reconcile pass that read the row before it finished undoes it.
-    yield* rows.setRowState("finished", "source", "aborting", "The host restarted during the move.");
+    yield* rows.setRowState(
+      "finished",
+      "source",
+      "aborting",
+      "The host restarted during the move.",
+    );
 
     const detail = decodeDetail((yield* rows.readRow("finished", "source"))!.detail_json);
     assert.isUndefined(detail.failedStep);

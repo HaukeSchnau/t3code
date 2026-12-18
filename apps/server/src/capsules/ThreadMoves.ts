@@ -718,6 +718,7 @@ const make = Effect.gen(function* () {
     const threadId = row.thread_id as ThreadId;
     const threadIds = rowThreadIds(row);
     const world = yield* worldOf((yield* records(threadId)).thread.worktreePath);
+    const { reason, trigger } = decodeDetail(row.detail_json);
     const offer = yield* post(
       row.peer_environment_id as EnvironmentId,
       CAPSULE_OFFER_PATH,
@@ -736,9 +737,8 @@ const make = Effect.gen(function* () {
         root: world.root,
         worldPath: world.settings.path,
         source: { environmentId, label: environmentLabel },
-        ...(decodeDetail(row.detail_json).reason === undefined
-          ? {}
-          : { reason: decodeDetail(row.detail_json).reason }),
+        ...(reason === undefined ? {} : { reason }),
+        ...(trigger === undefined ? {} : { trigger }),
       } satisfies CapsuleOfferRequest,
       CapsuleOfferResult,
     );
@@ -1287,6 +1287,7 @@ const make = Effect.gen(function* () {
               }
             : {}),
           ...(input.reason === undefined ? {} : { reason: input.reason }),
+          ...(input.trigger === undefined ? {} : { trigger: input.trigger }),
         }),
       }).pipe(
         Effect.as(true),
@@ -1334,6 +1335,7 @@ const make = Effect.gen(function* () {
           Effect.promise(() => new Promise<void>((resolve) => out.end(() => resolve()))),
         ),
       );
+      yield* updateDetail(moveId, "target", { bytes });
       yield* setRowState(moveId, "target", "received");
       return { sha256: hash.digest("hex"), bytes };
     },
@@ -1720,6 +1722,8 @@ const make = Effect.gen(function* () {
         continue;
       }
       if (running.has(row.move_id)) continue;
+      // The query ran before `running` was read: a move that ended since must not be undone.
+      if ((yield* readRow(row.move_id, "source"))?.state !== row.state) continue;
       if (row.state === "scheduled") {
         const blocked = yield* groupBlocker(rowThreadIds(row));
         if (blocked === undefined) {

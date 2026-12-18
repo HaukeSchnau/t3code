@@ -71,11 +71,7 @@ interface Setup {
     readonly environmentId: EnvironmentId;
     readonly expiresAt: DateTime.Utc;
   }>;
-  readonly seed?: Effect.Effect<
-    void,
-    unknown,
-    SqlClient.SqlClient | EffectOutbox.EffectOutboxV2 | TestClock.TestClock
-  >;
+  readonly seed?: Effect.Effect<void, never, SqlClient.SqlClient | EffectOutbox.EffectOutboxV2>;
 }
 
 // Each test asks a daemon of its own, or none, never the one this machine may run.
@@ -345,8 +341,9 @@ it.effect("measures each room wait once, when its turn starts or leaves the line
       });
       yield* TestClock.adjust("1 minute");
       yield* Ref.set(host, memoryFor(1));
+      yield* TestClock.adjust("3 seconds");
+      // Later claims and checks find the same admission; it is not another wait.
       assert.deepEqual(yield* placement.admitStarts, [waits]);
-      // The 3 s check and later claims find the same admission; it is not another wait.
       assert.deepEqual(yield* placement.admitStarts, [waits]);
       yield* TestClock.adjust("3 seconds");
 
@@ -358,7 +355,7 @@ it.effect("measures each room wait once, when its turn starts or leaves the line
           admittedMs: admitted.sum - admittedBefore.sum,
           cancelled: cancelled.count - cancelledBefore.count,
         },
-        { admitted: 1, admittedMs: 3 * 60_000, cancelled: 1 },
+        { admitted: 1, admittedMs: 3 * 60_000 + 3_000, cancelled: 1 },
       );
     }),
   ),
@@ -379,7 +376,10 @@ const measuredSince = (before: {
     };
   });
 
-const measuredNow = Effect.all({ admitted: roomWaits("admitted"), cancelled: roomWaits("cancelled") });
+const measuredNow = Effect.all({
+  admitted: roomWaits("admitted"),
+  cancelled: roomWaits("cancelled"),
+});
 
 it.effect("measures a waiting turn once when a subagent's stop holds its start a moment", () =>
   withPlacement({}, (placement, { host }) =>
@@ -464,7 +464,7 @@ it.effect("measures a turn that waited before a restart once, when it starts aft
               ${JSON.stringify({ roomWait })})
           `;
           yield* TestClock.adjust("1 minute");
-        }),
+        }).pipe(Effect.orDie),
       },
       // The first check of the new process has room and starts it.
       () => TestClock.adjust("1 second"),
@@ -500,22 +500,47 @@ it.effect("measures a placed thread's wait once, though a shutdown cut it off", 
   ),
 );
 
-it.effect("measures a placed thread's wait once when Start anyway ends it before it registers", () =>
+it.effect("measures a placed thread's wait once, as cancelled, when its run stops", () =>
   withPlacement({ waitingSince: "1970-01-01T00:00:00.000Z" }, (placement, { host }) =>
     Effect.gen(function* () {
       const before = yield* measuredNow;
       yield* Ref.set(host, memoryFor(0));
-      yield* TestClock.adjust("30 seconds");
-      const threadId = ThreadId.make("thread-started-early");
-      yield* placement.startNow(threadId);
-      yield* placement.awaitRoom(threadId, 0);
+      const threadId = ThreadId.make("thread-stopped");
+      const waiter = yield* placement.awaitRoom(threadId, 0).pipe(Effect.forkChild);
+      yield* TestClock.adjust("6 seconds");
+      yield* placement.cancelWait(threadId);
+      yield* Fiber.interrupt(waiter);
+      // A second stop, or room freeing up, finds the wait already ended.
+      yield* placement.cancelWait(threadId);
+      yield* Ref.set(host, memoryFor(1));
+      yield* TestClock.adjust("3 seconds");
       assert.deepEqual(yield* measuredSince(before), {
-        admitted: 1,
-        admittedMs: 30_000,
-        cancelled: 0,
+        admitted: 0,
+        admittedMs: 0,
+        cancelled: 1,
       });
     }),
   ),
+);
+
+it.effect(
+  "measures a placed thread's wait once when Start anyway ends it before it registers",
+  () =>
+    withPlacement({ waitingSince: "1970-01-01T00:00:00.000Z" }, (placement, { host }) =>
+      Effect.gen(function* () {
+        const before = yield* measuredNow;
+        yield* Ref.set(host, memoryFor(0));
+        yield* TestClock.adjust("30 seconds");
+        const threadId = ThreadId.make("thread-started-early");
+        yield* placement.startNow(threadId);
+        yield* placement.awaitRoom(threadId, 0);
+        assert.deepEqual(yield* measuredSince(before), {
+          admitted: 1,
+          admittedMs: 30_000,
+          cancelled: 0,
+        });
+      }),
+    ),
 );
 
 it.effect("shows a waiting turn why, and starts it anyway on request", () =>
