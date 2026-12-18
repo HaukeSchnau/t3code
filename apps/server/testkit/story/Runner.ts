@@ -28,8 +28,10 @@ import * as PreviewAgentActivity from "../../src/preview/PreviewAgentActivity.ts
 import * as EffectWorker from "../../src/orchestration-v2/EffectWorker.ts";
 import * as EventSink from "../../src/orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../../src/orchestration-v2/Orchestrator.ts";
+import * as ProjectionStore from "../../src/orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../../src/orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderRuntimeRecoveryService from "../../src/orchestration-v2/ProviderRuntimeRecoveryService.ts";
+import { limitRecoveryCommand } from "../../src/orchestration-v2/usageLimitRecovery.ts";
 import * as ProviderReplayHarness from "../ProviderReplayHarness.ts";
 import * as Calls from "./Calls.ts";
 import { isRecord } from "./Match.ts";
@@ -128,6 +130,7 @@ const run = Effect.fn("Story.run")(function* (
     ).pipe(Layer.provide(Layer.succeed(Quiescence.Quiescence, quiescence.tracker))),
   ).pipe(Effect.orDie);
   const orchestrator = Context.get(runtime, Orchestrator.OrchestratorV2);
+  const projectionStore = Context.get(runtime, ProjectionStore.ProjectionStoreV2);
   const eventSink = Context.get(runtime, EventSink.EventSinkV2);
   const worker = Context.get(runtime, EffectWorker.OrchestrationEffectWorkerV2);
   const recovery = Context.get(
@@ -414,6 +417,27 @@ const run = Effect.fn("Story.run")(function* (
         yield* orchestrator.resumeQueuedRuns.pipe(
           Effect.mapError((cause) => new StepFailed({ message: cause.message })),
         );
+        return yield* settle;
+      }
+      case "RecoverLimits": {
+        // Mirrors UsageLimitRecoveryWorker's sweep without its scheduling or hub readings.
+        const now = yield* DateTime.now;
+        const candidates = yield* projectionStore
+          .getLimitRecoveryCandidates({ now, autoResume: true, snooze: false })
+          .pipe(Effect.mapError((cause) => new StepFailed({ message: cause.message })));
+        for (const candidate of candidates) {
+          const command = limitRecoveryCommand(candidate, true, DateTime.toEpochMillis(now));
+          if (command === null) continue;
+          yield* (
+            command.type === "thread.metadata.update" && command.limitRecovery != null
+              ? orchestrator.autoArmLimitRecovery({
+                  commandId: command.commandId,
+                  threadId: command.threadId,
+                  limitRecovery: command.limitRecovery,
+                })
+              : orchestrator.dispatch(command)
+          ).pipe(Effect.mapError((cause) => new StepFailed({ message: cause.message })));
+        }
         return yield* settle;
       }
       case "Advance": {

@@ -12,6 +12,15 @@ const usageLimit = {
   code: "usage_limit",
   resetInMs: 60 * 60_000,
 } as const;
+const bufferedWake = {
+  createdBy: "agent",
+  creationSource: "provider",
+  notification: {
+    source: { kind: "background_task" },
+    outcome: "updated",
+    summary: "Background activity updated",
+  },
+} as const;
 
 describe("Spec: Queue and Holds", () => {
   it.effect.each(["provider_error", "usage_limit"] as const)(
@@ -223,15 +232,7 @@ describe("Spec: Queue and Holds", () => {
       return story(
         Story.runningTurn(t1, "active"),
         Story.when(
-          Thread.queue(t1, "provider-wake", {
-            createdBy: "agent",
-            creationSource: "provider",
-            notification: {
-              source: { kind: "background_task" },
-              outcome: "updated",
-              summary: "Background activity updated",
-            },
-          }),
+          Thread.queue(t1, "provider-wake", bufferedWake),
           Thread.queue(t1, "queued-user"),
         ),
         // Wake notifications stay ahead of user-queued messages.
@@ -254,6 +255,63 @@ describe("Spec: Queue and Holds", () => {
               Story.resumeQueuedRuns(),
               Story.runs(t1, ["failed", "failed", "queued"]),
             ]),
+      );
+    },
+  );
+
+  it.effect.each(["completes", "hits the limit with no reset"] as const)(
+    "keeps a usage limit through buffered wakes that %s, then resumes the failed run at its reset",
+    (wakeOutcome) => {
+      const story = Story.make({ name: `queue-limit-wake-${wakeOutcome}` });
+      const t1 = Thread.ref(`limit-wake-${wakeOutcome}`);
+      const endWake = () =>
+        wakeOutcome === "completes"
+          ? Provider.turnCompleted(t1)
+          : Provider.turnFailed(t1, {
+              message: usageLimit.message,
+              class: usageLimit.class,
+              code: usageLimit.code,
+            });
+      const wakeStatus = wakeOutcome === "completes" ? "completed" : "failed";
+      return story(
+        Story.runningTurn(t1, "active"),
+        Story.when(
+          Thread.queue(t1, "provider-wake", bufferedWake),
+          Thread.queue(t1, "queued-user"),
+        ),
+        Story.emit(Provider.turnFailed(t1, usageLimit)),
+        Story.turnStarts(t1, "provider-wake"),
+        Story.emit(endWake()),
+        // Another Monitor ends while the thread is idle behind the limit.
+        Story.when(Thread.queue(t1, "idle-wake", bufferedWake)),
+        Story.turnStarts(t1, "idle-wake"),
+        Story.emit(endWake()),
+
+        // Before the reset the user's message keeps waiting, and recovery arms for the failed run.
+        Story.recoverLimits(),
+        Story.resumeQueuedRuns(),
+        Story.runs(t1, ["failed", wakeStatus, "queued", wakeStatus]),
+        Story.shell(t1, (shell) => {
+          assert.equal(shell.lastErrorClass, "usage_limit");
+          assert.isNotNull(shell.usageLimitResetAt);
+          assert.isTrue(shell.limitRecovery?.autoResume);
+        }),
+        Story.when(Thread.resumeQueue(t1)),
+        Story.rejected("OrchestratorDispatchError", /Continue the limited thread/),
+
+        // At the reset, recovery continues the run the limit stopped, then the queue drains.
+        Story.advance("61 minutes"),
+        Story.recoverLimits(),
+        Story.turnStarts(t1, /Continue where you left off/),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, "queued-user"),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.projection(t1, (p) => {
+          const continuation = p.runs.find(
+            (run) => run.usageLimitContinuationOfRunId !== undefined,
+          );
+          assert.equal(continuation?.usageLimitContinuationOfRunId, p.runs[0]?.id);
+        }),
       );
     },
   );

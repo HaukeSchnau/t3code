@@ -67,6 +67,7 @@ export type Step =
       readonly expected: boolean;
     }
   | { readonly _tag: "ResumeQueuedRuns" }
+  | { readonly _tag: "RecoverLimits" }
   | { readonly _tag: "Advance"; readonly by: Duration.Input }
   | {
       readonly _tag: "Reconcile";
@@ -162,6 +163,9 @@ export const browserFocus = (threadId: ThreadId, expected: boolean): Step => ({
 });
 
 export const resumeQueuedRuns = (): Step => ({ _tag: "ResumeQueuedRuns" });
+
+/** One usage-limit recovery sweep with auto-resume on: it arms limited threads and resumes those whose reset passed. */
+export const recoverLimits = (): Step => ({ _tag: "RecoverLimits" });
 
 export const advance = (by: Duration.Input): Step => ({ _tag: "Advance", by });
 
