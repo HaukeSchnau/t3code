@@ -18033,6 +18033,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             function* (threadInput: {
               readonly providerThread: OrchestrationV2ProviderThread;
               readonly importedNativeSession?: boolean;
+              readonly movedFromAnotherHost?: boolean;
             }) {
               const nativeThreadId = threadInput.providerThread.nativeThreadRef?.nativeId;
               if (nativeThreadId !== undefined && nativeThreadId !== null) {
@@ -18057,10 +18058,15 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 const transcript = yield* claudeTranscriptState(nativeThreadId).pipe(
                   Effect.orElseSucceed(() => "missing" as const),
                 );
-                // Opening a missing imported session would start an empty one under its id.
+                // Opening a missing imported session would start an empty one under its id. A
+                // session that stayed on another host can't be resumed here, and outside a separate
+                // environment this host's transcripts are all where this looked.
                 if (
                   transcript === "empty" ||
-                  (transcript === "missing" && threadInput.importedNativeSession === true)
+                  (transcript === "missing" && threadInput.importedNativeSession === true) ||
+                  (transcript === "missing" &&
+                    threadInput.movedFromAnotherHost === true &&
+                    separateProject === undefined)
                 ) {
                   return yield* new ProviderAdapter.ProviderAdapterProtocolError({
                     driver: CLAUDE_PROVIDER,
