@@ -347,9 +347,35 @@ export const stopThreadWorld = Effect.fn("ThreadWorlds.stop")(function* (root: s
   return stopped.residue;
 });
 
+const KeptBranchFields = Schema.Struct({
+  name: Schema.String,
+  commit: Schema.String,
+  here: Schema.String,
+  ref: Schema.String,
+});
+/** A thread's branch the target already held at another commit (native/worldfs/README.md). */
+export const KeptBranch = Schema.Struct({ repo: Schema.String, ...KeptBranchFields.fields });
+export type KeptBranch = typeof KeptBranch.Type;
+
+const decodeCapsuleImport = Schema.decodeEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      root: Schema.String,
+      repos: Schema.optional(
+        Schema.Array(
+          Schema.Struct({
+            repo: Schema.String,
+            kept: Schema.optional(Schema.Array(KeptBranchFields)),
+          }),
+        ),
+      ),
+    }),
+  ),
+);
+
 /**
  * `agent-exec capsule-import`: unpacks a capsule's world and layer at `root` and registers it
- * under this host's project for the world.
+ * under this host's project for the world. Returns the branches it kept at this host's commits.
  */
 export const importThreadCapsule = Effect.fn("ThreadWorlds.capsuleImport")(function* (
   root: string,
@@ -363,17 +389,20 @@ export const importThreadCapsule = Effect.fn("ThreadWorlds.capsuleImport")(funct
     args: ["capsule-import", root, "--from", dir, "--project-id", projectId],
     timeout: "20 minutes",
   });
-  const registration = yield* decodeRegistration(output).pipe(
+  const imported = yield* decodeCapsuleImport(output).pipe(
     Effect.mapError((cause) =>
       fail("ThreadWorlds.capsuleImport", "agent-exec returned an unreadable registration.", cause),
     ),
   );
-  if (registration.root !== root) {
+  if (imported.root !== root) {
     return yield* fail(
       "ThreadWorlds.capsuleImport",
       "agent-exec returned another thread world's registration.",
     );
   }
+  return (imported.repos ?? []).flatMap(({ repo, kept }): ReadonlyArray<KeptBranch> =>
+    (kept ?? []).map((branch) => ({ repo, ...branch })),
+  );
 });
 
 /** `agent-exec capsule-hold`: worldfs holds the thread before anything stops it. */

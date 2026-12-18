@@ -72,7 +72,12 @@ with a card the user accepts, while capsules let an agent move its own world thr
   removal left of the world.
 - **worldfs** (`native/worldfs/capsule.go`) writes the bundle itself, because `git bundle create`
   dies on a blobless mirror, and runs one `jj git import` that abandons nothing after an import, so
-  jj doesn't drop the base of the thread's work when the target's branches differ. **agent-exec**
+  jj doesn't drop the base of the thread's work when the target's branches differ. A branch the
+  target holds at another commit stays the target's, and the thread's commit is kept beside it
+  under the thread's capsule refs: jj in a legacy world imports every branch of its host's shared
+  mirror, so threads carry other threads' stale branches, and until 18 Dec such a clash refused
+  the import after the source had stopped, packed and sent the thread (16 minutes on 16 Dec). The
+  move note names the kept branches. **agent-exec**
   (`native/agent-exec/capsules.py`) records the residue, stops the thread and packs and restores the
   layer and the world repo clone; T3's forced release restart runs the residue and stop alone
   (`world-stop`, patches/worldfs.md). T3 has it ask worldfs to hold the thread (`capsule-hold`)

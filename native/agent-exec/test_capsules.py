@@ -208,8 +208,12 @@ class CapsuleTests(WorldTestCase):
         (layer / "stale.txt").parent.mkdir(parents=True)
         (layer / "stale.txt").write_text("from an earlier world here")
 
+        repos = [{"repo": "example.com/x/a", "kept": [{"name": "b", "commit": "c1", "here": "c2",
+                                                       "ref": "refs/worldfs-capsule/t3-a/heads/b"}]}]
+        self.daemon.results["import"] = {"repos": repos}
         imported = self.agent_exec("capsule-import", str(root), "--from", str(capsule),
                                    "--project-id", "project:here")
+        self.assertEqual(imported.pop("repos"), repos)
         self.assertEqual(imported, runtime.lookup(root))
         self.assertEqual(self.daemon.requests[-2]["method"], "register")
         self.assertEqual(self.daemon.requests[-1],

@@ -1,7 +1,7 @@
 import type { OrchestrationV2Run, OrchestrationV2ThreadProjection } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
-import type { CapsuleResidue } from "../world/ThreadWorldLauncher.ts";
+import type { CapsuleResidue, KeptBranch } from "../world/ThreadWorldLauncher.ts";
 
 const MAX_ENTRIES = 10;
 
@@ -27,6 +27,7 @@ export function moveNoteText(input: {
   readonly reason: string | undefined;
   readonly residue: ReadonlyArray<CapsuleResidue>;
   readonly closedTerminals: number;
+  readonly kept: ReadonlyArray<KeptBranch>;
 }): string {
   const time = DateTime.formatIso(input.at).slice(11, 16);
   const lines = [
@@ -42,6 +43,20 @@ export function moveNoteText(input: {
   if (stopped.length > 0) {
     lines.push(
       `These were stopped and did not move; start again what you still need:\n${stopped.join("\n")}`,
+    );
+  }
+  if (input.kept.length > 0) {
+    const kept = input.kept
+      .slice(0, MAX_ENTRIES)
+      .map(
+        (branch) =>
+          `- \`${branch.name}\` in ${branch.repo}: yours is ${branch.commit.slice(0, 12)} at ${branch.ref}, ${input.to}'s is ${branch.here.slice(0, 12)}`,
+      );
+    if (input.kept.length > MAX_ENTRIES) {
+      kept.push(`- and ${input.kept.length - MAX_ENTRIES} more`);
+    }
+    lines.push(
+      `Other threads on ${input.to} already use these branches at other commits, so they stay at ${input.to}'s commits and so do your jj bookmarks of the same name. Your commits are still in \`jj log\`. To go on with one, give it a new name instead of moving the shared branch:\n${kept.join("\n")}`,
     );
   }
   lines.push(
