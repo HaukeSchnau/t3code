@@ -15,7 +15,7 @@ type work struct {
 	HeadOnRemote bool         `json:"headOnRemote"`
 	Dirty        int          `json:"dirty"`             // changed, staged or untracked files
 	Ignored      int          `json:"ignored,omitempty"` // ignored entries, such as node_modules/
-	Commits      int          `json:"commits"`           // git commits only this thread's HEAD or its reflog reaches
+	Commits      int          `json:"commits"`           // git commits only this thread's HEAD, its reflog or its capsule refs reach
 	JJCommits    int          `json:"jjCommits"`         // jj commits no ref reaches, besides an empty @
 	Branches     []branchWork `json:"branches,omitempty"`
 }
@@ -40,8 +40,10 @@ func countLines(s string) int {
 	return len(strings.Split(strings.TrimSpace(s), "\n"))
 }
 
-// inspectCheckout reads a checked-out repo without writing to it.
-func inspectCheckout(dir string) (work, error) {
+// inspectCheckout reads a checked-out repo without writing to it. Without
+// jj, commits only the capsule refs reach count as the reflog's do; give no
+// capsule refs when they stay, as on close.
+func inspectCheckout(dir, capsule string) (work, error) {
 	var w work
 	cmd := gitCmd(dir, []string{"GIT_OPTIONAL_LOCKS=0"}, "status", "--porcelain=v1", "-z", "--ignored=traditional", "--untracked-files=normal")
 	out, err := cmd.Output()
@@ -79,7 +81,7 @@ func inspectCheckout(dir string) (work, error) {
 	}
 	st, err := os.Stat(filepath.Join(dir, ".jj", "repo"))
 	hasJJ := err == nil && st.IsDir()
-	if err := w.inspectHead(dir, nil, !hasJJ); err != nil {
+	if err := w.inspectHead(dir, nil, !hasJJ, capsule); err != nil {
 		return w, err
 	}
 	if hasJJ {
@@ -140,10 +142,10 @@ func gitOnlyReflogCommits(dir string) ([]string, error) {
 
 // inspectAdmin reads the admin dir of a repo the thread has not checked
 // out. Its working tree is the view, so only HEAD and the index can differ.
-func inspectAdmin(admin string) (work, error) {
+func inspectAdmin(admin, capsule string) (work, error) {
 	var w work
 	env := adminEnv(admin)
-	if err := w.inspectHead("", env, true); err != nil {
+	if err := w.inspectHead("", env, true, capsule); err != nil {
 		return w, err
 	}
 	out, err := runGit("", env, "diff-index", "--cached", "--name-only", "HEAD")
@@ -155,10 +157,10 @@ func inspectAdmin(admin string) (work, error) {
 }
 
 // inspectHead counts commits only HEAD reaches, and with reflog also those
-// only its reflog reaches. In a jj checkout jj decides instead: it moves
-// HEAD to every commit it later rewrites, so the reflog fills with
-// superseded commits that are no one's work.
-func (w *work) inspectHead(dir string, env []string, reflog bool) error {
+// only its reflog or the thread's capsule refs reach. In a jj checkout jj
+// decides instead: it moves HEAD to every commit it later rewrites, so the
+// reflog fills with superseded commits that are no one's work.
+func (w *work) inspectHead(dir string, env []string, reflog bool, capsule string) error {
 	head, err := runGit(dir, env, "rev-parse", "--verify", "HEAD")
 	if err != nil {
 		return err
@@ -174,6 +176,9 @@ func (w *work) inspectHead(dir string, env []string, reflog bool) error {
 	tips := []string{"HEAD"}
 	if log, err := runGit(dir, env, "reflog", "show", "--format=%H", "HEAD"); reflog && err == nil {
 		tips = append(tips, strings.Fields(log)...)
+	}
+	if reflog && capsule != "" {
+		tips = append(tips, "--glob="+capsule)
 	}
 	n, err := runGit(dir, env, append(append([]string{"rev-list", "--count"}, tips...), "--not", "--remotes", "--branches", "--tags")...)
 	if err != nil {

@@ -77,7 +77,11 @@ with a card the user accepts, while capsules let an agent move its own world thr
   under the thread's capsule refs: jj in a legacy world imports every branch of its host's shared
   mirror, so threads carry other threads' stale branches, and until 18 Dec such a clash refused
   the import after the source had stopped, packed and sent the thread (16 minutes on 16 Dec). The
-  move note names the kept branches. **agent-exec**
+  move note names every kept branch, the thread's next export carries them as its branches, and
+  without jj teardown counts them as its work. jj records the import as a merge of two identical
+  imports, because `jj undo` of a plain one exported the source's bookmarks over the target's
+  shared branches and deleted those the source lacked, and jj refuses to undo a merge operation;
+  the note warns against `jj op restore` past the move, which still would. **agent-exec**
   (`native/agent-exec/capsules.py`) records the residue, stops the thread and packs and restores the
   layer and the world repo clone; T3's forced release restart runs the residue and stop alone
   (`world-stop`, patches/worldfs.md). T3 has it ask worldfs to hold the thread (`capsule-hold`)

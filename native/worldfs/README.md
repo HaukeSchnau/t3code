@@ -91,11 +91,13 @@ A capsule carries a thread to another host between turns, or shelves it on this 
 `hold` and `export`; the target registers the thread and calls `import`; the source then calls
 `teardown` with `moved`.
 
-- **What travels.** Each checked-out repo, and each view whose HEAD or reflog holds work.
-  `<n>.bundle` holds what no remote or tag has of jj's visible heads and `@` at its last 50
-  operations (so `jj undo` works on the target), HEAD, the commits only HEAD's reflog keeps, and a
-  `git stash create` commit for a checkout without jj; `index.json` names the mirror's branches
-  among those commits. `<n>.tar` holds `.jj` and the untracked and ignored files, without
+- **What travels.** Each checked-out repo, and each view whose HEAD, reflog or capsule refs hold
+  work. `<n>.bundle` holds what no remote or tag has of jj's visible heads and `@` at its last 50
+  operations (so `jj op restore` works on the target), HEAD, the commits only HEAD's reflog keeps,
+  a `git stash create` commit for a checkout without jj, and every ref in
+  `refs/worldfs-capsule/<thread>/` that an earlier import left; `index.json` names the thread's
+  branches among those commits: the ones an earlier import kept, and the mirror's other branches.
+  `<n>.tar` holds `.jj` and the untracked and ignored files, without
   `node_modules`, `.turbo`, `.direnv`, `.devenv`, `.gradle`, `target`, `__pycache__`, `.venv`
   and `.cache` at any depth, up to 1 GiB per repo.
 - **Blobless mirrors.** jj's old heads reach commits whose blobs the mirror never fetched, such as
@@ -107,10 +109,16 @@ A capsule carries a thread to another host between turns, or shelves it on this 
   commit stays as it is, since this host's threads share it and jj in each thread imports every
   mirror branch, stale ones included: the thread's commit goes to
   `refs/worldfs-capsule/<thread>/heads/<branch>`, jj moves the thread's bookmark to the target's
-  commit and still shows the thread's, and `import` lists the branch under `kept`. The heads stay
-  in `refs/worldfs-capsule/<thread>/*` until teardown, so gc keeps jj's hidden commits. A checkout is a new locked worktree, whose admin dir may get another name,
-  with the working copy's files, HEAD's tree as the index plus jj's intent-to-add files (or the
-  stash's index), and the tar. It is recorded checked out and pinned, so no view covers it.
+  commit and still shows the thread's, and `import` lists the branch under `kept`. Two concurrent
+  imports that bring the same new branch keep the second's beside the first's. The heads stay
+  in `refs/worldfs-capsule/<thread>/*` until teardown, so gc keeps jj's hidden commits; without jj,
+  teardown counts the commits only they reach as work. jj's import of the target's branches is a
+  merge of two identical imports, because `jj undo` of a plain import would export the source's
+  bookmarks over the branches this host's threads share and delete those the source lacked; jj
+  refuses to undo a merge operation. A checkout is a new locked worktree, whose admin dir may get
+  another name, with the working copy's files, HEAD's tree as the index plus jj's intent-to-add
+  files (or the stash's index), and the tar. It is recorded checked out and pinned, so no view
+  covers it.
 
 ## Crash recovery
 
