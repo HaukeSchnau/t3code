@@ -107,7 +107,7 @@ func Create(opts CreateOptions) (string, *Manifest, error) {
 	return worldDir, m, nil
 }
 
-// SetupEnvDirs ensures .env/{tmp,claude,codex,cache} exist and refreshes symlinks to host auth/config.
+// SetupEnvDirs ensures .env/{tmp,claude,codex} exist and refreshes symlinks to host auth/config.
 // Uses os.OpenRoot so crafted symlinks at .env or .env/claude cannot redirect writes outside worldDir.
 func SetupEnvDirs(worldDir string) error {
 	root, err := os.OpenRoot(worldDir)
@@ -116,7 +116,7 @@ func SetupEnvDirs(worldDir string) error {
 	}
 	defer root.Close()
 
-	for _, sub := range []string{"tmp", "claude", "codex", "cache"} {
+	for _, sub := range []string{"tmp", "claude", "codex"} {
 		if err := root.MkdirAll(filepath.Join(".env", sub), 0o700); err != nil {
 			return err
 		}
@@ -156,7 +156,6 @@ func Env(worldDir string, m *Manifest, sharedPnpmStore string) []string {
 		"TMPDIR=" + filepath.Join(envDir, "tmp"),
 		"CLAUDE_CONFIG_DIR=" + filepath.Join(envDir, "claude"),
 		"CODEX_HOME=" + filepath.Join(envDir, "codex"),
-		"XDG_CACHE_HOME=" + filepath.Join(envDir, "cache"),
 	}
 	if sharedPnpmStore != "" {
 		out = append(out,
