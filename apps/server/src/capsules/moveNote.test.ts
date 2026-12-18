@@ -58,6 +58,27 @@ describe("moveNoteText", () => {
     );
   });
 
+  it("names every kept branch, however many there are", () => {
+    const names = Array.from({ length: 12 }, (_, i) => `stale/${String(i).padStart(2, "0")}`);
+    names.push("zz/the-threads-own");
+    const text = moveNoteText({
+      from: "a",
+      to: "b",
+      at: DateTime.makeUnsafe(0),
+      reason: undefined,
+      residue: [],
+      closedTerminals: 0,
+      kept: names.map((name) => ({
+        repo: "example.com/x/a",
+        name,
+        commit: "1".repeat(40),
+        here: "2".repeat(40),
+        ref: `refs/worldfs-capsule/t/heads/${name}`,
+      })),
+    });
+    for (const name of names) expect(text).toContain(`- \`${name}\``);
+  });
+
   it("leaves the stopped and kept lists out when there are none", () => {
     const text = moveNoteText({
       from: "a",
