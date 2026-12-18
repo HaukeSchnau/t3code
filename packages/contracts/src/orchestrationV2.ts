@@ -995,6 +995,11 @@ export const OrchestrationV2Run = Schema.Struct({
   restartContinuationOfRunId: Schema.optional(RunId),
   manualContinuationOfRunId: Schema.optional(RunId),
   usageLimitContinuationOfRunId: Schema.optional(RunId),
+  /**
+   * A buffered provider wake that started while a usage limit held the queue. It replays output
+   * the CLI already produced, so the limit stays with the run before it (`latestLimitRun`).
+   */
+  replayedBehindUsageLimit: Schema.optional(Schema.Literal(true)),
   delegatedTaskId: Schema.optional(NodeId),
   workStartedAt: Schema.optional(Schema.DateTimeUtc),
   restartCancelledBackgroundWork: Schema.optional(

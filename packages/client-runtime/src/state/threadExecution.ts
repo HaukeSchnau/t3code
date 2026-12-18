@@ -1,5 +1,5 @@
 import {
-  latestExecutedRun,
+  latestLimitRun,
   latestRootProviderFailure,
   latestRootProviderFailureItem,
   latestUnheldRun,
@@ -459,7 +459,7 @@ export function deriveResumableRunId(
   >,
   runtime: Pick<ThreadStructureRuntime, "lastErrorClass"> | null,
 ): RunId | null {
-  const run = latestExecutedRun(projection.runs);
+  const run = latestLimitRun(projection.runs);
   const resumable =
     run?.status === "interrupted" ||
     (run?.status === "failed" &&

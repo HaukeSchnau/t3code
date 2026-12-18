@@ -110,12 +110,17 @@ export function runRanAfter(
   return end(run) === end(other) ? run.ordinal > other.ordinal : end(run) > end(other);
 }
 
+/** The run whose outcome decides a usage limit. A wake replayed behind the limit never moves it. */
+export function latestLimitRun(runs: ReadonlyArray<OrchestrationV2Run>): OrchestrationV2Run | null {
+  return latestExecutedRun(runs.filter((run) => run.replayedBehindUsageLimit !== true));
+}
+
 export function usageLimitBlockedRun(
   runs: ReadonlyArray<OrchestrationV2Run>,
   turnItems: ReadonlyArray<FailureScanTurnItem>,
   sessionError: string | null,
 ): OrchestrationV2Run | null {
-  const executed = latestExecutedRun(runs);
+  const executed = latestLimitRun(runs);
   if (executed?.status !== "failed") return null;
   const summary = threadErrorSummary(latestRootProviderFailure(executed, turnItems), sessionError);
   return summary.lastErrorClass === "usage_limit" ? executed : null;

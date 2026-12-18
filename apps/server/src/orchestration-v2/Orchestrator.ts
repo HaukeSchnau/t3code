@@ -10,6 +10,7 @@ import type {
 } from "@t3tools/contracts";
 import {
   latestExecutedRun,
+  latestLimitRun,
   latestRootProviderFailure,
   orchestrationV2WorktreePending,
   preparesWorktree,
@@ -1366,7 +1367,7 @@ function usageLimitHoldsQueue(
     latestSession?.lastError ?? null,
   );
   if (limited === null) return false;
-  if (latestExecutedRun(projection.runs)?.id === limited.id) return true;
+  if (latestLimitRun(projection.runs)?.id === limited.id) return true;
   if (now === undefined) return false;
   const resetAt = latestRootProviderFailure(limited, projection.turnItems)?.resetAt;
   return resetAt != null && Date.parse(resetAt) > DateTime.toEpochMillis(now);
@@ -3537,6 +3538,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         queuePosition: null,
         startedAt: null,
         contextHandoffId: activeHandoff?.id ?? null,
+        // Only a buffered wake gets this far while the usage limit holds the queue.
+        ...(usageLimited ? { replayedBehindUsageLimit: true as const } : {}),
         ...wakeWorkStartedAt(
           projection,
           {
@@ -8645,7 +8648,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             source.status === "failed" &&
             (limited?.class === "usage_limit" || isCodexOverloadFailure(limited))
           )) ||
-        latestExecutedRun(projection.runs)?.id !== source.id ||
+        latestLimitRun(projection.runs)?.id !== source.id ||
         projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
         projection.runtimeRequests.some((request) => request.status === "pending")
@@ -10011,6 +10014,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const runId = idAllocator.derive.run({ threadId: command.threadId, ordinal });
     const attemptId = idAllocator.derive.runAttempt({ runId, attemptOrdinal: 1 });
     const rootNodeId = idAllocator.derive.rootNode({ runId });
+    const replayedBehindUsageLimit =
+      isBufferedProviderNotification(incomingMessage) &&
+      usageLimitHoldsQueue(projection, modelSelection.instanceId, now)
+        ? { replayedBehindUsageLimit: true as const }
+        : {};
     const contextBoundary = freshContext ? ordinal : contextBoundaryOrdinal(projection);
     const latestCompletedRun = projection.runs.findLast((run) => run.status === "completed");
     const latestHandoffRun = projection.runs.findLast(isHandoffSourceRun);
@@ -10193,6 +10201,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.usageLimitContinuationOfRunId === undefined
           ? {}
           : { usageLimitContinuationOfRunId: command.usageLimitContinuationOfRunId }),
+        ...replayedBehindUsageLimit,
         ...(dispatchMode.type === "defer_start" && dispatchMode.workspaceStrategy !== undefined
           ? { workspacePreparation: dispatchMode.workspaceStrategy }
           : {}),
@@ -11067,6 +11076,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? {}
         : { usageLimitContinuationOfRunId: command.usageLimitContinuationOfRunId }),
       ...(continuedTaskId === undefined ? {} : { delegatedTaskId: continuedTaskId }),
+      ...replayedBehindUsageLimit,
       ...wakeWorkStartedAt(projection, command),
       ...output,
     };
@@ -14897,7 +14907,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
     const userRuns = queuedRuns.filter((run) => !automaticMessageIds.has(run.userMessageId));
     // User work waiting behind a usage limit cannot start until the reset or the user acts.
-    const latest = latestExecutedRun(projection.runs);
+    const latest = latestLimitRun(projection.runs);
     const limitRecords =
       userRuns.length === 0 || latest?.status !== "failed"
         ? null
@@ -15883,7 +15893,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const { runs, subagents } = input.projection;
     let { thread } = input.projection;
     let recovery = thread.limitRecovery;
-    const latest = latestExecutedRun(runs);
+    const latest = latestLimitRun(runs);
     if (latest?.status === "failed") {
       const { turnItems } = yield* projectionStore
         .getThreadRecords(thread.id, ["turnItems"], {
@@ -19138,8 +19148,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           nextRun === undefined
             ? projection.thread.providerInstanceId
             : queuedRunModelSelection(projection, nextRun).instanceId;
-        // A manual start only honors a usage limit on the latest executed run.
-        const latest = latestExecutedRun(runs);
+        // A manual start only honors a usage limit on the run that decides it.
+        const latest = latestLimitRun(runs);
         if (latest?.status === "failed" && latest.providerInstanceId === nextInstanceId) {
           const failure = yield* loadProjectionForCommand(
             command,

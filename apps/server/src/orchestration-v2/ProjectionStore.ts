@@ -573,7 +573,7 @@ export interface ProjectionRecordFilter {
   readonly includeLatestRun?: true;
   /** The thread's N highest-ordinal runs, plus any run `runStatuses` matches. Ignores `includeLatestRun`. */
   readonly latestRunLimit?: number;
-  /** Keeps the run `latestExecutedRun` picks even when `runStatuses` excludes it. Ignores `includeLatestRun`. */
+  /** Keeps the runs `latestExecutedRun` and `latestLimitRun` pick even when `runStatuses` excludes them. Ignores `includeLatestRun`. */
   readonly includeLatestExecutedRun?: true;
   readonly providerTurnThreadIds?: ReadonlyArray<ProviderThreadId>;
   readonly runningProviderTurnsOnly?: true;
@@ -5659,6 +5659,21 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                           run_id DESC
                         LIMIT 1
                       )
+                      UNION
+                      SELECT run_id FROM (
+                        SELECT run_id FROM orchestration_v2_projection_runs
+                        WHERE thread_id = ${threadId}
+                          AND status <> 'queued'
+                          AND NOT (
+                            status = 'cancelled'
+                            AND json_extract(payload_json, '$.startedAt') IS NULL
+                          )
+                          AND json_extract(payload_json, '$.replayedBehindUsageLimit') IS NOT 1
+                        -- latestLimitRun: as above, skipping replayed wakes.
+                        ORDER BY completed_at IS NULL DESC, completed_at DESC, ordinal DESC,
+                          run_id DESC
+                        LIMIT 1
+                      )
                     )
                     ORDER BY ordinal ASC`
                         : sql`AND run_id IN (
@@ -6774,7 +6789,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 latest.status = 'cancelled'
                 AND json_extract(latest.payload_json, '$.startedAt') IS NULL
               )
-            -- latestExecutedRun: the run that ended last (runRanAfter).
+              AND json_extract(latest.payload_json, '$.replayedBehindUsageLimit') IS NOT 1
+            -- latestLimitRun: the run that ended last (runRanAfter), skipping replayed wakes.
             ORDER BY latest.completed_at IS NULL DESC, latest.completed_at DESC,
               latest.ordinal DESC, latest.run_id DESC
             LIMIT 1
@@ -12148,7 +12164,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   candidate.status = 'cancelled'
                   AND json_extract(candidate.payload_json, '$.startedAt') IS NULL
                 )
-              -- latestExecutedRun: the run that ended last (runRanAfter).
+                AND json_extract(candidate.payload_json, '$.replayedBehindUsageLimit') IS NOT 1
+              -- latestLimitRun: the run that ended last (runRanAfter), skipping replayed wakes.
               ORDER BY candidate.completed_at IS NULL DESC, candidate.completed_at DESC,
                 candidate.ordinal DESC, candidate.run_id DESC
               LIMIT 1
