@@ -1630,6 +1630,10 @@ const make = Effect.gen(function* () {
         placementWaitEnded: true,
       })
       .pipe(Effect.ignoreCause({ log: true }));
+    // A run stopped while it waited: placement ends the wait, so it is measured once.
+    const cancelWait = Option.isSome(localPlacement)
+      ? localPlacement.value.cancelWait(threadId).pipe(Effect.ignoreCause({ log: true }))
+      : endWait;
     // Hold before forking, so a message sent once the launch returns sees the pending worktree.
     const holdsWorkspace =
       input.workspaceStrategy.type === "worktree" ||
@@ -1675,7 +1679,7 @@ const make = Effect.gen(function* () {
       const projection = yield* threads.getThreadRecords(threadId, ["runs"], { runIds: [runId] });
       const status = projection.runs.find((run) => run.id === runId)?.status;
       if (status === "interrupted" || status === "cancelled") {
-        if (waitingSince !== null) yield* endWait;
+        if (waitingSince !== null) yield* cancelWait;
         // The run is terminal, so skip prepared-run.fail; the Deferred keeps this first result.
         if (input.preparation !== undefined) {
           yield* Deferred.fail(input.preparation, "Worktree setup cancelled.");
@@ -1699,7 +1703,7 @@ const make = Effect.gen(function* () {
               ? Effect.never
               : Effect.gen(function* () {
                   // A stopped or archived launch no longer waits; a later message starts at once.
-                  if (yield* Ref.get(waitingForRoom)) yield* endWait;
+                  if (yield* Ref.get(waitingForRoom)) yield* cancelWait;
                   return yield* Effect.interrupt;
                 }),
           ),

@@ -167,6 +167,7 @@ const makeLaunchFixture = (options: LaunchFixtureOptions) => {
             admit: (placement) => Effect.succeed({ placement, release: Effect.void }),
             awaitRoom: () => Effect.void,
             startNow: () => Effect.void,
+            cancelWait: () => Effect.void,
             projectPeakBytes: () => Effect.undefined,
             hydrate: () => Effect.die("unused placement hydrate"),
             admitStarts: Effect.succeed([]),

@@ -70,6 +70,9 @@ export class ThreadMoveError extends Schema.TaggedError<ThreadMoveError>()("Thre
   message: Schema.String,
 }) {}
 
+/** What started a thread move. */
+export const ThreadMoveTrigger = Schema.Literals(["user", "agent", "rebalance"]);
+
 /** The source asks whether the target takes a thread world of this size, before packing. */
 export const CapsuleOfferRequest = Schema.Struct({
   moveId: TrimmedNonEmptyString,
@@ -89,6 +92,7 @@ export const CapsuleOfferRequest = Schema.Struct({
   worldPath: TrimmedNonEmptyString,
   source: Schema.Struct({ environmentId: EnvironmentId, label: TrimmedNonEmptyString }),
   reason: Schema.optional(Schema.String),
+  trigger: Schema.optional(ThreadMoveTrigger),
 });
 export type CapsuleOfferRequest = typeof CapsuleOfferRequest.Type;
 

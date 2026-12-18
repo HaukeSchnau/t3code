@@ -252,6 +252,8 @@ export interface WaitingTurnStart {
   readonly typed: boolean;
   /** When the start was queued. */
   readonly since: DateTime.Utc;
+  /** A worker could claim it now, memory aside; another effect of its thread may hold it. */
+  readonly claimable: boolean;
 }
 
 export interface EffectOutboxV2Shape {
@@ -310,8 +312,8 @@ export interface EffectOutboxV2Shape {
     readonly admittedTurnStarts?: ReadonlyArray<RunId>;
   }) => Effect.Effect<Option.Option<DateTime.Utc>, EffectOutboxError>;
   /**
-   * Fork (patches/fleet-placement.md): turn starts a worker could claim now, ignoring memory
-   * admission, with a turn the user typed first and then the oldest.
+   * Fork (patches/fleet-placement.md): pending turn starts, with a turn the user typed first and
+   * then the oldest, and which of them a worker could claim now, ignoring memory admission.
    */
   readonly waitingTurnStarts: Effect.Effect<ReadonlyArray<WaitingTurnStart>, EffectOutboxError>;
   readonly succeed: (input: {
@@ -850,6 +852,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           readonly run_id: string;
           readonly typed: number;
           readonly created_at: string;
+          readonly claimable: number;
         }>`
           SELECT
             candidate.thread_id,
@@ -862,10 +865,10 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               WHERE run.run_id = json_extract(candidate.payload_json, '$.runId')
                 AND ${messageUserTyped(sql)}
             ) AS typed,
-            candidate.created_at
+            candidate.created_at,
+            (${claimableCandidatePredicate(nowIso)}) AS claimable
           FROM orchestration_v2_effect_outbox AS candidate
-          WHERE ${claimableCandidatePredicate(nowIso)}
-            AND candidate.effect_type = 'provider-turn.start'
+          WHERE candidate.status = 'pending' AND candidate.effect_type = 'provider-turn.start'
           ORDER BY typed DESC, candidate.created_at ASC, candidate.effect_id ASC
         `.pipe(NodeSqliteClient.readOnly, Effect.withTracerEnabled(false));
         return rows.map((row): WaitingTurnStart => ({
@@ -873,6 +876,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           runId: RunId.make(row.run_id),
           typed: row.typed === 1,
           since: DateTime.makeUnsafe(row.created_at),
+          claimable: row.claimable === 1,
         }));
       }).pipe(
         Effect.mapError(
