@@ -215,6 +215,11 @@ const make = Effect.gen(function* () {
   // What each thread shows of its wait, read from the threads once, then kept here.
   const shownWaits = yield* Ref.make<ReadonlyMap<ThreadId, ShownWait> | undefined>(undefined);
   const shownWaitsRead = yield* Semaphore.make(1);
+  // Turn waits whose shown wait was cleared, measured once the outbox shows how their start ended.
+  // A restart forgets them, so each is measured at most once.
+  const endedRoomWaits = yield* Ref.make<
+    ReadonlyMap<RunId, { readonly threadId: ThreadId; readonly waitedMillis: number }>
+  >(new Map());
   // Wall time, so a night tower spent suspended ends the drain it slept through.
   const drained = yield* Ref.make({ since: 0, until: 0 });
   const releaseLease = yield* Effect.serviceOption(ReleaseLease.ReleaseLease);
@@ -492,14 +497,10 @@ const make = Effect.gen(function* () {
       return next;
     });
 
-  const recordRoomWait = (sinceMillis: number, outcome: "admitted" | "cancelled") =>
-    Clock.currentTimeMillis.pipe(
-      Effect.flatMap((now) =>
-        Metric.update(
-          Metric.withAttributes(roomWaitDuration, metricAttributes({ outcome })),
-          Duration.millis(Math.max(0, now - sinceMillis)),
-        ),
-      ),
+  const recordRoomWait = (waitedMillis: number, outcome: "admitted" | "cancelled") =>
+    Metric.update(
+      Metric.withAttributes(roomWaitDuration, metricAttributes({ outcome })),
+      Duration.millis(Math.max(0, waitedMillis)),
     );
 
   /** When a placed thread began waiting, as its record says, or nothing once its wait ended. */
@@ -522,7 +523,9 @@ const make = Effect.gen(function* () {
   const release = Effect.fn("LocalPlacement.release")(function* (threadId: ThreadId) {
     const since = yield* waitingSinceOf(threadId);
     yield* endWait(threadId);
-    if (since !== undefined) yield* recordRoomWait(since, "admitted");
+    if (since !== undefined) {
+      yield* recordRoomWait((yield* Clock.currentTimeMillis) - since, "admitted");
+    }
     const waiter = (yield* Ref.get(waiters)).get(threadId);
     yield* forget(threadId);
     if (waiter !== undefined) yield* Deferred.succeed(waiter.release, undefined);
@@ -566,15 +569,13 @@ const make = Effect.gen(function* () {
     // effect worker's claim must not wait on.
     releaseWaiters: boolean,
   ) {
-    const read = yield* outbox.waitingTurnStarts.pipe(
-      Effect.asSome,
+    const starts = yield* outbox.waitingTurnStarts.pipe(
       Effect.catch((cause) =>
         Effect.logWarning("Placement could not read the turns waiting to start", cause).pipe(
-          Effect.as(Option.none<ReadonlyArray<EffectOutbox.WaitingTurnStart>>()),
+          Effect.as<ReadonlyArray<EffectOutbox.WaitingTurnStart>>([]),
         ),
       ),
     );
-    const starts = Option.getOrElse(read, () => []).filter((start) => start.claimable);
     const now = yield* Clock.currentTimeMillis;
     const pending = new Set(starts.map((start) => start.runId));
     // An admitted start's window begins once it is claimed, however long the claim took.
@@ -649,12 +650,7 @@ const make = Effect.gen(function* () {
       waitingStarts,
       starts.filter((start) => !admitted.has(start.runId)),
     );
-    return {
-      admitted: admittedStarts.size,
-      note,
-      // Every start still pending, held up by its thread or not; none when they couldn't be read.
-      pendingStarts: Option.map(read, (all) => new Set(all.map((start) => start.runId))),
-    };
+    return { admitted: admittedStarts.size, note };
   });
 
   const reservedStarts = Ref.get(startReservations).pipe(
@@ -707,6 +703,12 @@ const make = Effect.gen(function* () {
       roomWait,
     });
     if (roomWait !== null) {
+      // Its start waits again, so the wait shown measures it, not the one that ended.
+      yield* Ref.update(endedRoomWaits, (current) => {
+        const next = new Map(current);
+        next.delete(roomWait.runId);
+        return next;
+      });
       yield* Ref.update(shownWaits, (current) =>
         new Map(current).set(threadId, {
           runId: roomWait.runId,
@@ -718,11 +720,13 @@ const make = Effect.gen(function* () {
     }
   });
 
-  /** Clears what the thread shows of its wait; whoever takes the shown wait from it measures it. */
+  /**
+   * Clears what the thread shows of its wait. Once the clear is recorded, the wait is measured to
+   * now, and counted when the outbox shows how its start ended.
+   */
   const endRoomWait = Effect.fn("LocalPlacement.endRoomWait")(function* (
     threadId: ThreadId,
     runId: RunId,
-    outcome: "admitted" | "cancelled",
   ) {
     yield* readShownWaits;
     const wait = yield* Ref.modify(shownWaits, (known) => {
@@ -732,27 +736,50 @@ const make = Effect.gen(function* () {
       next.delete(threadId);
       return [current, next];
     });
-    if (wait !== undefined) yield* recordRoomWait(wait.since, outcome);
     yield* writeRoomWait(threadId, null);
+    if (wait === undefined) return;
+    const waitedMillis = (yield* Clock.currentTimeMillis) - wait.since;
+    yield* Ref.update(endedRoomWaits, (current) =>
+      new Map(current).set(runId, { threadId, waitedMillis }),
+    );
+  });
+
+  /** Counts each ended wait once the outbox shows its start claimed, or ended without a claim. */
+  const countEndedRoomWaits = Effect.gen(function* () {
+    for (const [runId, wait] of yield* Ref.get(endedRoomWaits)) {
+      yield* Effect.gen(function* () {
+        const claim = yield* outbox.turnStartClaim({ threadId: wait.threadId, runId });
+        if (Option.contains(claim, "pending")) return;
+        yield* Ref.update(endedRoomWaits, (current) => {
+          const next = new Map(current);
+          next.delete(runId);
+          return next;
+        });
+        if (Option.isNone(claim)) return;
+        yield* recordRoomWait(
+          wait.waitedMillis,
+          claim.value === "claimed" ? "admitted" : "cancelled",
+        );
+      }).pipe(Effect.ignoreCause({ log: true }));
+    }
   });
 
   /**
    * Shows each thread whose turn waits for memory why, with what agents have left. A shown wait
-   * ends once admission took its start, or the start left the outbox without one.
+   * ends once admission takes its start, or the outbox shows the start no longer pending.
    */
-  const showRoomWaits = Effect.fn("LocalPlacement.showRoomWaits")(function* (
-    note: string | null,
-    pendingStarts: ReadonlySet<RunId>,
-  ) {
+  const showRoomWaits = Effect.fn("LocalPlacement.showRoomWaits")(function* (note: string | null) {
     const reserved = yield* Ref.get(startReservations);
     for (const [threadId, wait] of yield* readShownWaits) {
-      if (!reserved.has(wait.runId) && pendingStarts.has(wait.runId)) continue;
-      yield* endRoomWait(
-        threadId,
-        wait.runId,
-        reserved.has(wait.runId) ? "admitted" : "cancelled",
-      ).pipe(Effect.ignoreCause({ log: true }));
+      yield* Effect.gen(function* () {
+        if (!reserved.has(wait.runId)) {
+          const claim = yield* outbox.turnStartClaim({ threadId, runId: wait.runId });
+          if (Option.contains(claim, "pending")) return;
+        }
+        yield* endRoomWait(threadId, wait.runId);
+      }).pipe(Effect.ignoreCause({ log: true }));
     }
+    yield* countEndedRoomWaits;
     const shown = yield* readShownWaits;
     const firstByThread = new Map<ThreadId, EffectOutbox.WaitingTurnStart>();
     for (const start of yield* Ref.get(waitingStarts)) {
@@ -791,14 +818,9 @@ const make = Effect.gen(function* () {
 
   // One check per interval for the life of the server; a failed check is no room this time.
   yield* Effect.gen(function* () {
-    const {
-      admitted: started,
-      note,
-      pendingStarts,
-    } = yield* admission.withPermits(1)(admitWaiting(true));
+    const { admitted: started, note } = yield* admission.withPermits(1)(admitWaiting(true));
     if (started > 0) yield* outbox.notifyAvailable(started);
-    // A failed read tells no start's fate, so the waits shown stay as they are.
-    if (Option.isSome(pendingStarts)) yield* showRoomWaits(note, pendingStarts.value);
+    yield* showRoomWaits(note);
     yield* dropEndedForcedStarts;
   }).pipe(
     Effect.catchCause((cause) => Effect.logWarning("Placement could not check for room", cause)),
@@ -860,12 +882,7 @@ const make = Effect.gen(function* () {
           const reserved = yield* Ref.get(startReservations);
           const start = (yield* outbox.waitingTurnStarts.pipe(
             Effect.mapError(() => failure("Could not read the turns waiting to start.")),
-          )).find(
-            (candidate) =>
-              candidate.claimable &&
-              candidate.threadId === threadId &&
-              !reserved.has(candidate.runId),
-          );
+          )).find((candidate) => candidate.threadId === threadId && !reserved.has(candidate.runId));
           if (start === undefined) {
             yield* release(threadId);
             return undefined;
@@ -879,7 +896,7 @@ const make = Effect.gen(function* () {
       );
       if (forced === undefined) return;
       yield* outbox.notifyAvailable();
-      yield* endRoomWait(threadId, forced, "admitted").pipe(
+      yield* endRoomWait(threadId, forced).pipe(
         Effect.mapError(() => failure("Could not record that the thread may start.")),
       );
     },
@@ -892,7 +909,7 @@ const make = Effect.gen(function* () {
         const since = yield* waitingSinceOf(threadId);
         if (since === undefined) return;
         yield* endWait(threadId);
-        yield* recordRoomWait(since, "cancelled");
+        yield* recordRoomWait((yield* Clock.currentTimeMillis) - since, "cancelled");
       }).pipe(Effect.uninterruptible),
     );
 

@@ -69,9 +69,9 @@ export const makeMoveRows = (sql: SqlClient.SqlClient) => {
   }, Effect.orDie);
 
   /**
-   * Keeps the first error, which later states of an undone move only repeat or drop. The write that
-   * decides a move's outcome (its first error, or `done`) counts it on the source in the same
-   * transaction, so a crash keeps both or neither and no later write counts it again.
+   * Keeps the first error, which later states of an undone move only repeat or drop. The source
+   * counts a move once the write that decides its outcome (its first error, or `done`) commits, so
+   * a rollback counts nothing and no later write counts it again; a crash before the count loses it.
    */
   const setRowState = Effect.fn("ThreadMoves.setRowState")(function* (
     moveId: string,
@@ -99,11 +99,13 @@ export const makeMoveRows = (sql: SqlClient.SqlClient) => {
           WHERE move_id = ${moveId} AND role = ${role}
         `;
       if (!decides || role !== "source") return;
-      yield* Metrics.increment(Metrics.capsuleMovesTotal, {
-        outcome: failed ? "aborted" : "done",
-        failedStep: failed ? row.state : undefined,
-        trigger: detail.trigger,
-      });
+      yield* sql.afterCommit(
+        Metrics.increment(Metrics.capsuleMovesTotal, {
+          outcome: failed ? "aborted" : "done",
+          failedStep: failed ? row.state : undefined,
+          trigger: detail.trigger,
+        }),
+      );
     }).pipe(sql.withTransaction);
   }, Effect.orDie);
 
