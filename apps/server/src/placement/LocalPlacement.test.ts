@@ -277,7 +277,7 @@ const queueStart = (thread: string, message: Record<string, unknown>) =>
     return runId;
   });
 
-/** A typed turn's start an earlier process queued, with the wait it showed since the epoch. */
+/** A typed turn's start an earlier process queued, with the wait it showed and stored since the epoch. */
 const shownWaitingStart = (thread: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
@@ -293,6 +293,10 @@ const shownWaitingStart = (thread: string) =>
         default_provider, runtime_mode, interaction_mode, created_at, updated_at, payload_json)
       VALUES (${thread}, 'project-1', 'Restarted', 'codex', 'full-access', 'default',
         '1970-01-01T00:00:00.000Z', '1970-01-01T00:00:00.000Z', ${JSON.stringify({ roomWait })})
+    `;
+    yield* sql`
+      INSERT INTO placement_room_waits (thread_id, waits_for, since)
+      VALUES (${thread}, ${runId}, ${roomWait.since})
     `;
     return runId;
   });
