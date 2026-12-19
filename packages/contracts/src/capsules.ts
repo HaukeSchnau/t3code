@@ -70,6 +70,15 @@ export class ThreadMoveError extends Schema.TaggedError<ThreadMoveError>()("Thre
   message: Schema.String,
 }) {}
 
+/** A legacy world's repo a capsule would carry, and the branches it would bring (worldfs). */
+export const CapsuleCarriedRepo = Schema.Struct({
+  repo: TrimmedNonEmptyString,
+  branches: Schema.Array(
+    Schema.Struct({ name: TrimmedNonEmptyString, commit: TrimmedNonEmptyString }),
+  ),
+});
+export type CapsuleCarriedRepo = typeof CapsuleCarriedRepo.Type;
+
 /** The source asks whether the target takes a thread world of this size, before packing. */
 export const CapsuleOfferRequest = Schema.Struct({
   moveId: TrimmedNonEmptyString,
@@ -87,6 +96,11 @@ export const CapsuleOfferRequest = Schema.Struct({
   sourceAltRoot: Schema.optional(TrimmedNonEmptyString),
   /** Where the thread sees its world, such as `/home/haukeschnau/Schnau`. */
   worldPath: TrimmedNonEmptyString,
+  /**
+   * Legacy worlds: what the capsule would carry, so the target refuses a branch clash before the
+   * source stops the thread. A target that ignores it refuses at import instead.
+   */
+  carried: Schema.optional(Schema.Array(CapsuleCarriedRepo)),
   source: Schema.Struct({ environmentId: EnvironmentId, label: TrimmedNonEmptyString }),
   reason: Schema.optional(Schema.String),
 });

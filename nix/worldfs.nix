@@ -27,6 +27,7 @@ pkgs.buildGoModule {
   nativeCheckInputs = [
     pkgs.git
     pkgs.jujutsu
+    pkgs.util-linux
   ];
   preCheck = "export HOME=$TMPDIR";
   # fusermount3 must be the setuid wrapper on NixOS; the store copy is a fallback elsewhere.

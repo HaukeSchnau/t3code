@@ -80,6 +80,23 @@ with a card the user accepts, while capsules let an agent move its own world thr
   `hold` and upgrades itself only once none of its threads runs (`native/worldfs/upgrade.go`), so
   on a busy host the move is refused with the thread still running, and the abort's release has
   nothing to lift. T3's forced release restart helps only a daemon that answers `checked`.
+- **A branch clash refuses a legacy move at the offer.** A legacy world's branches are its host
+  mirror's `refs/heads`, shared by every thread there, so worldfs's import refuses a capsule that
+  brings a branch the target holds at another commit. On 16 Dec that refusal came after a
+  16-minute stop, pack and copy. The source now sends the branches its worldfs says the capsule
+  would carry (`carries`) with the offer, and the target answers with import's own check
+  (`clashes`), so the move fails at `offered` with the thread untouched and the branch named
+  (`capsules/branchClash.ts`). `carries` writes nothing and runs no jj. For a jj checkout it names
+  every branch of the mirror that no remote or tag reaches, other threads' too, because export's
+  jj snapshot imports them all. Reading git alone, it misses a bookmark git doesn't show as jj
+  holds it: one the snapshot moves with an edit, or `topic` while `topic/nested` exists, which
+  export carries once `topic/nested` is gone. Import refuses those, as before. A ref transaction
+  left half done on the source mirror can make the offer refuse a branch jj has deleted, until a
+  jj command in the checkout exports the deletion. Neither is worth reading jj's store without
+  jj. Import keeps its check, the only one when either side runs an older T3 or worldfs. Such a
+  thread stays until the branches agree: carrying the thread's branch beside the target's (#479)
+  lost commits and repointed other threads' branches in review, and Phase 4b retires legacy
+  worlds (fu-e3a46e25). Task Worlds keep private git state.
 - **Import fetches** take what a source's checkouts use and the target's blobless mirror lacks from
   the forge. For a private repository worldfs sends the token the machine cache sync uses, when
   infra names a readable token file, by absolute path, for an HTTPS origin's host in

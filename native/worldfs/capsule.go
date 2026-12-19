@@ -3,6 +3,7 @@ package main
 import (
 	"archive/tar"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -163,47 +164,106 @@ func (m *machine) export(t *thread, dir string) ([]capsuleResult, error) {
 	return results, nil
 }
 
-// exportRepo fills c and writes <n>.bundle and <n>.tar for a checkout, or
-// for a view whose HEAD or reflog holds work. It returns nil for a repo
-// with nothing to carry.
-func exportRepo(c *capsuleRepo, hostDir, admin string, out bool, dir, n string) (*capsuleResult, error) {
-	mirror := mirrorOf(admin)
+// carried is a repo a capsule would carry, with the mirror's branches among
+// its commits.
+type carried struct {
+	Repo     string          `json:"repo"`
+	Branches []capsuleBranch `json:"branches"`
+}
+
+// offerReadTimeout bounds carries and clashes, which T3 asks while it offers
+// a move. An upgrade waits for every request in flight, and T3's own timeout
+// only stops waiting, so the daemon kills a slow git itself.
+var offerReadTimeout = 10 * time.Second
+
+// carries answers, per repo export would carry, at least the branches it
+// would bring, so T3 can ask the target's clashes before it stops the
+// thread. It holds nothing and writes nothing, so it reads git alone: a
+// bookmark git doesn't show as jj holds it, such as one jj's snapshot moves
+// with an edit, is left to import's check.
+func (m *machine) carries(t *thread) ([]carried, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), offerReadTimeout)
+	defer cancel()
+	m.mu.Lock()
+	type item struct {
+		name, admin string
+		out         bool
+	}
+	items := make([]item, 0, len(t.Repos))
+	for n, tr := range t.Repos {
+		items = append(items, item{n, tr.Admin, tr.Phase == phaseOut})
+	}
+	m.mu.Unlock()
+	sort.Slice(items, func(i, j int) bool { return items[i].name < items[j].name })
+	repos := []carried{}
+	for _, it := range items {
+		var c capsuleRepo
+		mirror := mirrorOf(it.admin)
+		heads, err := repoHeads(ctx, &c, t.hostDir(it.name), it.admin, it.out, false)
+		var branches []capsuleBranch
+		if err == nil && heads != nil {
+			var commits map[string]bool
+			if commits, _, err = bundleCommits(ctx, mirror, heads); err == nil {
+				branches, err = carriedBranches(ctx, mirror, commits)
+			}
+		}
+		if err != nil {
+			return nil, apiErr("failed", "reading %s: %v", it.name, err)
+		}
+		if heads != nil {
+			repos = append(repos, carried{Repo: it.name, Branches: branches})
+		}
+	}
+	return repos, nil
+}
+
+// repoHeads fills c's phase, head and working copy, and lists the commits
+// whose history a capsule carries: for a checkout, jj's heads or git's
+// stash and reflog; for a view, its reflog. It returns nil for a view with
+// nothing to carry. Without snapshot it writes nothing and runs no jj,
+// which merges divergent operations into a new one even when it only
+// reads. It leaves out git's stash then, and for a jj checkout lists every
+// branch tip of the mirror instead: jj's snapshot imports the mirror's
+// branches, which every thread on the host shares.
+func repoHeads(ctx context.Context, c *capsuleRepo, hostDir, admin string, out, snapshot bool) ([]string, error) {
 	var heads []string
-	var files []string
-	var sizes map[string]int64
 	if out {
 		c.Phase = "out"
 		st, err := os.Stat(filepath.Join(hostDir, ".jj", "repo"))
 		c.JJ = err == nil && st.IsDir()
-		if c.JJ {
+		switch {
+		case c.JJ && snapshot:
 			if heads, err = jjHeads(c, hostDir); err != nil {
 				return nil, err
 			}
-		} else {
-			stash, err := runGit(hostDir, []string{"GIT_OPTIONAL_LOCKS=0"}, "stash", "create")
+		case c.JJ:
+			tips, err := branchTips(ctx, mirrorOf(admin))
 			if err != nil {
 				return nil, err
 			}
-			if stash != "" {
-				c.WorkingCopy = &stash
-				heads = append(heads, stash)
+			for _, tip := range tips {
+				heads = append(heads, tip)
 			}
-			log, _ := runGit(hostDir, nil, "reflog", "show", "--format=%H", "HEAD")
+		default:
+			if snapshot {
+				stash, err := runGit(hostDir, []string{"GIT_OPTIONAL_LOCKS=0"}, "stash", "create")
+				if err != nil {
+					return nil, err
+				}
+				if stash != "" {
+					c.WorkingCopy = &stash
+					heads = append(heads, stash)
+				}
+			}
+			log, _ := runGitContext(ctx, hostDir, nil, "reflog", "show", "--format=%H", "HEAD")
 			heads = append(heads, strings.Fields(log)...)
 		}
-		if c.Head, err = runGit(hostDir, nil, "rev-parse", "--verify", "HEAD"); err != nil {
+		if c.Head, err = runGitContext(ctx, hostDir, nil, "rev-parse", "--verify", "HEAD"); err != nil {
 			return nil, err
-		}
-		var total int64
-		if files, sizes, total, err = filesToCarry(hostDir); err != nil {
-			return nil, err
-		}
-		if total > filesCap {
-			return nil, tooBig(c.Repo, sizes, total)
 		}
 	} else {
 		c.Phase = "view"
-		w, err := inspectAdmin(admin)
+		w, err := inspectAdmin(ctx, admin)
 		if err != nil {
 			return nil, err
 		}
@@ -211,10 +271,32 @@ func exportRepo(c *capsuleRepo, hostDir, admin string, out bool, dir, n string) 
 			return nil, nil
 		}
 		c.Head = w.Head
-		log, _ := runGit("", adminEnv(admin), "reflog", "show", "--format=%H", "HEAD")
+		log, _ := runGitContext(ctx, "", adminEnv(admin), "reflog", "show", "--format=%H", "HEAD")
 		heads = strings.Fields(log)
 	}
-	heads = append(heads, c.Head)
+	return append(heads, c.Head), nil
+}
+
+// exportRepo fills c and writes <n>.bundle and <n>.tar for a checkout, or
+// for a view whose HEAD or reflog holds work. It returns nil for a repo
+// with nothing to carry.
+func exportRepo(c *capsuleRepo, hostDir, admin string, out bool, dir, n string) (*capsuleResult, error) {
+	mirror := mirrorOf(admin)
+	heads, err := repoHeads(context.Background(), c, hostDir, admin, out, true)
+	if err != nil || heads == nil {
+		return nil, err
+	}
+	var files []string
+	if out {
+		var sizes map[string]int64
+		var total int64
+		if files, sizes, total, err = filesToCarry(hostDir); err != nil {
+			return nil, err
+		}
+		if total > filesCap {
+			return nil, tooBig(c.Repo, sizes, total)
+		}
+	}
 	res := &capsuleResult{Repo: c.Repo, Dir: c.Dir, Phase: c.Phase, Version: c.Version}
 	name := n + ".bundle"
 	commits, size, err := writeBundle(mirror, filepath.Join(dir, name), heads)
@@ -224,16 +306,9 @@ func exportRepo(c *capsuleRepo, hostDir, admin string, out bool, dir, n string) 
 	if size > 0 {
 		c.Bundle, res.BundleBytes = &name, size
 	}
-	tips, err := branchTips(mirror)
-	if err != nil {
+	if c.Branches, err = carriedBranches(context.Background(), mirror, commits); err != nil {
 		return nil, err
 	}
-	for name, tip := range tips {
-		if commits[tip] {
-			c.Branches = append(c.Branches, capsuleBranch{Name: name, Commit: tip})
-		}
-	}
-	sort.Slice(c.Branches, func(i, j int) bool { return c.Branches[i].Name < c.Branches[j].Name })
 	if len(files) > 0 {
 		name := n + ".tar"
 		if res.FilesBytes, err = writeTar(hostDir, files, filepath.Join(dir, name)); err != nil {
@@ -293,18 +368,9 @@ func jjText(dir string, args ...string) (string, error) {
 // importing mirror to take the pack as a promisor pack, so it accepts them
 // missing too.
 func writeBundle(mirror, path string, heads []string) (map[string]bool, int64, error) {
-	out, err := runGit(mirror, nil, append(append([]string{"rev-list", "--boundary"}, heads...), "--not", "--remotes", "--tags")...)
+	commits, prereqs, err := bundleCommits(context.Background(), mirror, heads)
 	if err != nil {
 		return nil, 0, err
-	}
-	commits := map[string]bool{}
-	var prereqs []string
-	for _, l := range strings.Fields(out) {
-		if p, ok := strings.CutPrefix(l, "-"); ok {
-			prereqs = append(prereqs, p)
-		} else {
-			commits[l] = true
-		}
 	}
 	var hdr, revs strings.Builder
 	hdr.WriteString("# v3 git bundle\n@filter=blob:none\n")
@@ -347,8 +413,85 @@ func writeBundle(mirror, path string, heads []string) (map[string]bool, int64, e
 	return commits, st.Size(), f.Close()
 }
 
-func branchTips(mirror string) (map[string]string, error) {
-	out, err := runGit(mirror, nil, "for-each-ref", "--format=%(objectname) %(refname:strip=2)", "refs/heads")
+// bundleCommits lists the commits heads reach and no remote or tag does,
+// and the commits a bundle of them names as prerequisites.
+func bundleCommits(ctx context.Context, mirror string, heads []string) (map[string]bool, []string, error) {
+	out, err := runGitContext(ctx, mirror, nil, append(append([]string{"rev-list", "--boundary"}, heads...), "--not", "--remotes", "--tags")...)
+	if err != nil {
+		return nil, nil, err
+	}
+	commits := map[string]bool{}
+	var prereqs []string
+	for _, l := range strings.Fields(out) {
+		if p, ok := strings.CutPrefix(l, "-"); ok {
+			prereqs = append(prereqs, p)
+		} else {
+			commits[l] = true
+		}
+	}
+	return commits, prereqs, nil
+}
+
+// carriedBranches lists the mirror's branches whose tip is among commits.
+func carriedBranches(ctx context.Context, mirror string, commits map[string]bool) ([]capsuleBranch, error) {
+	tips, err := branchTips(ctx, mirror)
+	if err != nil {
+		return nil, err
+	}
+	branches := []capsuleBranch{}
+	for name, tip := range tips {
+		if commits[tip] {
+			branches = append(branches, capsuleBranch{Name: name, Commit: tip})
+		}
+	}
+	sort.Slice(branches, func(i, j int) bool { return branches[i].Name < branches[j].Name })
+	return branches, nil
+}
+
+// branchClash is a capsule's branch that a mirror holds at another commit.
+type branchClash struct {
+	Repo   string `json:"repo"`
+	Branch string `json:"branch"`
+	Here   string `json:"here"`
+	Thread string `json:"thread"`
+}
+
+// branchClashes lists the branches the mirror whose tips are given holds at
+// another commit than the capsule. refs/heads is shared by every thread on
+// a host, so an import can't bring its own.
+func branchClashes(repo string, tips map[string]string, branches []capsuleBranch) []branchClash {
+	var clashes []branchClash
+	for _, br := range branches {
+		if tip, ok := tips[br.Name]; ok && tip != br.Commit {
+			clashes = append(clashes, branchClash{Repo: repo, Branch: br.Name, Here: tip, Thread: br.Commit})
+		}
+	}
+	return clashes
+}
+
+// clashes answers which branches an import of these repos into world would
+// refuse, without a thread or a capsule: T3 asks while it offers a move,
+// before the source stops the thread.
+func (m *machine) clashes(world string, repos []carried) ([]branchClash, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), offerReadTimeout)
+	defer cancel()
+	clashes := []branchClash{}
+	for _, c := range repos {
+		r := m.repo(world, c.Repo)
+		if r == nil {
+			return nil, apiErr("unknown-repo", "no repo %s in world %s", c.Repo, world)
+		}
+		tips, err := branchTips(ctx, r.mirror)
+		if err != nil {
+			return nil, err
+		}
+		clashes = append(clashes, branchClashes(c.Repo, tips, c.Branches)...)
+	}
+	return clashes, nil
+}
+
+func branchTips(ctx context.Context, mirror string) (map[string]string, error) {
+	out, err := runGitContext(ctx, mirror, nil, "for-each-ref", "--format=%(objectname) %(refname:strip=2)", "refs/heads")
 	if err != nil {
 		return nil, err
 	}
@@ -584,14 +727,12 @@ func (m *machine) importCapsule(t *thread, dir string) ([]capsuleResult, error) 
 		if c.Phase != "out" && c.Phase != "view" {
 			return nil, apiErr("invalid", "%s: unknown phase %q", c.Repo, c.Phase)
 		}
-		if tips[i], err = branchTips(repos[i].mirror); err != nil {
+		if tips[i], err = branchTips(context.Background(), repos[i].mirror); err != nil {
 			return nil, err
 		}
-		for _, br := range c.Branches {
-			if tip, ok := tips[i][br.Name]; ok && tip != br.Commit {
-				return nil, apiErr("branch-clash", "%s: branch %s is at %s on this host, and the thread's is at %s",
-					c.Repo, br.Name, short(tip), short(br.Commit))
-			}
+		if clash := branchClashes(c.Repo, tips[i], c.Branches); len(clash) > 0 {
+			return nil, apiErr("branch-clash", "%s: branch %s is at %s on this host, and the thread's is at %s",
+				c.Repo, clash[0].Branch, short(clash[0].Here), short(clash[0].Thread))
 		}
 	}
 	results := []capsuleResult{}
