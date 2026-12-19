@@ -6053,6 +6053,26 @@ function isClaudeEmptyTaskNotificationSuccess(message: SDKMessage): boolean {
   );
 }
 
+// A buffered wake frame that holds no work: a CLI turn's start, a usage-limit refusal, or a
+// background task's end. Anything else a wake buffers is output its run must replay.
+function isClaudeIdleWakeFrame(message: SDKMessage): boolean {
+  switch (message.type) {
+    case "system":
+      return message.subtype === "init" || message.subtype === "task_notification";
+    case "rate_limit_event":
+      return true;
+    case "assistant":
+      return message.error === "rate_limit" && message.parent_tool_use_id == null;
+    case "result":
+      return (
+        isClaudeEmptyTaskNotificationSuccess(message) ||
+        (message.subtype === "success" && message.is_error && message.api_error_status === 429)
+      );
+    default:
+      return false;
+  }
+}
+
 // The CLI throttles unchanged rate_limit_event frames, but repeats this
 // undeclared payload on each blocked assistant response.
 const isClaudeBlockedAssistantRateLimit = Schema.is(
@@ -7671,6 +7691,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             { readonly messages: ReadonlyArray<SDKMessage>; readonly detail: string | null }
           >(),
         );
+        let wakeBufferGeneration = 0;
         // Wake results lack task ids and can follow queued prompts; retain reports for one user turn.
         // Keep report stamps atomic with turn changes.
         const wakeReportsByNativeThread = yield* Ref.make<{
@@ -12575,6 +12596,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             });
             return updated;
           });
+          wakeBufferGeneration += 1;
           if (isPendingTaskNotification) {
             yield* consumeWakeEligibilityForBufferedNotification(
               wakeInput.nativeThreadId,
@@ -17860,15 +17882,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             const heldWakeEndedTasks = new Map(
               [...buffers].flatMap(([nativeThreadId, { messages }]) =>
                 latches.get(nativeThreadId)?.retired === null &&
+                messages.every(isClaudeIdleWakeFrame) &&
                 !messages
                   .slice(messages.findLastIndex((entry) => entry.type === "result") + 1)
-                  .some(isClaudeRootTurnFrame) &&
-                messages.every(
-                  (entry) =>
-                    entry.type !== "result" ||
-                    entry.is_error ||
-                    isClaudeEmptyTaskNotificationSuccess(entry),
-                )
+                  .some(isClaudeRootTurnFrame)
                   ? [[nativeThreadId, claudeEndedTaskIds(messages)] as const]
                   : [],
               ),
@@ -17901,6 +17918,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             }
             return false;
           }),
+          // A CLI turn reaches an idle session through its wake buffer and emits no event.
+          backgroundWorkGeneration: () => wakeBufferGeneration,
           hasPendingBackgroundWorkForThread,
           ensureThread: Effect.fn("ClaudeAdapter.ensureThread")(
             function* (threadInput: ProviderAdapter.ProviderAdapterEnsureThreadInput) {
