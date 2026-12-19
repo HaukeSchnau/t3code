@@ -731,9 +731,9 @@ func exited(pid string, d time.Duration) bool {
 	return false
 }
 
-// A git that ends while a process it started in its group still holds its
-// stdout leaves the read to WaitDelay, which closes the pipe. That process
-// goes with the group.
+// A git that ends, in success or failure, while a process it started in its
+// group still holds its stdout leaves the read to WaitDelay, which closes the
+// pipe. That process goes with the group.
 func TestOfferReadsKillWhatGitLeftRunning(t *testing.T) {
 	a := "example.com/x/a"
 	w := newTestWorld(t, a)
@@ -743,33 +743,40 @@ func TestOfferReadsKillWhatGitLeftRunning(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bin := t.TempDir()
-	left := filepath.Join(bin, "left")
-	write(t, filepath.Join(bin, "git"), "#!/bin/sh\ncase \"$*\" in *refs/heads) sleep 20 & echo $! >> "+left+";; esac\nexec "+git+" \"$@\"\n")
-	if err := os.Chmod(filepath.Join(bin, "git"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
-	t.Cleanup(func() {
-		b, _ := os.ReadFile(left)
-		for _, pid := range strings.Fields(string(b)) {
-			if n, err := strconv.Atoi(pid); err == nil {
-				_ = syscall.Kill(n, syscall.SIGKILL)
+	for _, end := range []struct{ name, then string }{
+		{"succeeds", "exec " + git + " \"$@\""},
+		{"fails", "exit 1"},
+	} {
+		t.Run(end.name, func(t *testing.T) {
+			bin := t.TempDir()
+			left := filepath.Join(bin, "left")
+			write(t, filepath.Join(bin, "git"), "#!/bin/sh\ncase \"$*\" in *refs/heads) sleep 20 & echo $! >> "+left+"; "+end.then+";; esac\nexec "+git+" \"$@\"\n")
+			if err := os.Chmod(filepath.Join(bin, "git"), 0o755); err != nil {
+				t.Fatal(err)
 			}
-		}
-	})
-	start := time.Now()
-	_, err = hostRequest(t, m, `{"method": "clashes", "world": "w", "repos": [{"repo": "`+a+`", "branches": []}]}`)
-	if took := time.Since(start); took > 5*time.Second {
-		t.Errorf("clashes: %v after %s", err, took)
-	}
-	b, _ := os.ReadFile(left)
-	pids := strings.Fields(string(b))
-	if len(pids) != 1 {
-		t.Fatalf("%d processes left running, want 1", len(pids))
-	}
-	if !exited(pids[0], 2*time.Second) {
-		t.Errorf("%s, which git left running, still runs", pids[0])
+			t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+			t.Cleanup(func() {
+				b, _ := os.ReadFile(left)
+				for _, pid := range strings.Fields(string(b)) {
+					if n, err := strconv.Atoi(pid); err == nil {
+						_ = syscall.Kill(n, syscall.SIGKILL)
+					}
+				}
+			})
+			start := time.Now()
+			_, err := hostRequest(t, m, `{"method": "clashes", "world": "w", "repos": [{"repo": "`+a+`", "branches": []}]}`)
+			if took := time.Since(start); took > 5*time.Second {
+				t.Errorf("clashes: %v after %s", err, took)
+			}
+			b, _ := os.ReadFile(left)
+			pids := strings.Fields(string(b))
+			if len(pids) != 1 {
+				t.Fatalf("%d processes left running, want 1", len(pids))
+			}
+			if !exited(pids[0], 2*time.Second) {
+				t.Errorf("%s, which git left running, still runs", pids[0])
+			}
+		})
 	}
 }
 
