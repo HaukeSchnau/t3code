@@ -252,8 +252,6 @@ export interface WaitingTurnStart {
   readonly typed: boolean;
   /** When the start was queued. */
   readonly since: DateTime.Utc;
-  /** A worker could claim it now, memory aside; another effect of its thread may hold it. */
-  readonly claimable: boolean;
 }
 
 export interface EffectOutboxV2Shape {
@@ -312,10 +310,18 @@ export interface EffectOutboxV2Shape {
     readonly admittedTurnStarts?: ReadonlyArray<RunId>;
   }) => Effect.Effect<Option.Option<DateTime.Utc>, EffectOutboxError>;
   /**
-   * Fork (patches/fleet-placement.md): pending turn starts, with a turn the user typed first and
-   * then the oldest, and which of them a worker could claim now, ignoring memory admission.
+   * Fork (patches/fleet-placement.md): turn starts a worker could claim now, ignoring memory
+   * admission, with a turn the user typed first and then the oldest.
    */
   readonly waitingTurnStarts: Effect.Effect<ReadonlyArray<WaitingTurnStart>, EffectOutboxError>;
+  /**
+   * Fork (patches/fleet-placement.md): whether the run's turn start is still pending, a worker
+   * claimed it, or it ended unclaimed, as a stop while it waited ends it; none once it is pruned.
+   */
+  readonly turnStartClaim: (input: {
+    readonly threadId: ThreadId;
+    readonly runId: RunId;
+  }) => Effect.Effect<Option.Option<"pending" | "claimed" | "unclaimed">, EffectOutboxError>;
   readonly succeed: (input: {
     readonly effectId: string;
     readonly workerId: string;
@@ -852,7 +858,6 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           readonly run_id: string;
           readonly typed: number;
           readonly created_at: string;
-          readonly claimable: number;
         }>`
           SELECT
             candidate.thread_id,
@@ -865,10 +870,10 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               WHERE run.run_id = json_extract(candidate.payload_json, '$.runId')
                 AND ${messageUserTyped(sql)}
             ) AS typed,
-            candidate.created_at,
-            (${claimableCandidatePredicate(nowIso)}) AS claimable
+            candidate.created_at
           FROM orchestration_v2_effect_outbox AS candidate
-          WHERE candidate.status = 'pending' AND candidate.effect_type = 'provider-turn.start'
+          WHERE ${claimableCandidatePredicate(nowIso)}
+            AND candidate.effect_type = 'provider-turn.start'
           ORDER BY typed DESC, candidate.created_at ASC, candidate.effect_id ASC
         `.pipe(NodeSqliteClient.readOnly, Effect.withTracerEnabled(false));
         return rows.map((row): WaitingTurnStart => ({
@@ -876,13 +881,37 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           runId: RunId.make(row.run_id),
           typed: row.typed === 1,
           since: DateTime.makeUnsafe(row.created_at),
-          claimable: row.claimable === 1,
         }));
       }).pipe(
         Effect.mapError(
           (cause) => new EffectOutboxError({ operation: "waiting-turn-starts", cause }),
         ),
       ),
+      turnStartClaim: ({ threadId, runId }) =>
+        sql<{ readonly status: string; readonly attempt_count: number }>`
+          SELECT status, attempt_count
+          FROM orchestration_v2_effect_outbox
+          WHERE thread_id = ${threadId}
+            AND effect_type = 'provider-turn.start'
+            AND json_extract(payload_json, '$.runId') = ${runId}
+        `.pipe(
+          NodeSqliteClient.readOnly,
+          Effect.withTracerEnabled(false),
+          Effect.map((rows) =>
+            rows.length === 0
+              ? Option.none()
+              : Option.some(
+                  rows.some((row) => row.status === "pending")
+                    ? ("pending" as const)
+                    : rows.some((row) => row.attempt_count > 0)
+                      ? ("claimed" as const)
+                      : ("unclaimed" as const),
+                ),
+          ),
+          Effect.mapError(
+            (cause) => new EffectOutboxError({ operation: "turn-start-claim", cause }),
+          ),
+        ),
       succeed: Effect.fn("EffectOutbox.succeed")(
         function* ({ effectId, workerId }) {
           const now = DateTime.formatIso(yield* DateTime.now);

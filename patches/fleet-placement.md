@@ -164,13 +164,16 @@ the project, and never waits for room.
     thread goes ahead of it. The thread shows `roomWait` (the machine, why, and the memory agents
     have left, rewritten at most once a minute), and the composer and thread list show it like a
     placed thread's wait, with Start anyway and Cancel. Start anyway on a placed thread also lets
-    its run's start skip the wait. `t3_room_wait_duration` measures each wait once, from what the
-    thread records, so a restart or a moment a subagent's stop holds the start up neither loses nor
-    repeats it. A placed thread's wait is measured from `waitingSince` by whichever of admission,
-    Start anyway or a stopped run clears it, under the admission permit. A turn's wait is the
-    `roomWait` it shows: the room check that finds its start admitted, or gone from the outbox
-    without one, measures it, within 3 s of the end; Start anyway measures at once. A turn admitted
-    before any check showed it waiting isn't measured, so the percentiles are those of real waits.
+    its run's start skip the wait. `t3_room_wait_duration` records each wait at most once, after
+    the write that ends it commits, as admitted or cancelled by what the database shows, never by
+    what placement holds in memory. A placed thread's wait is measured from `waitingSince` by
+    whichever of admission, Start anyway or a stopped run clears it, under the admission permit. A
+    turn's wait is the `roomWait` it shows, measured up to when admission or Start anyway clears it,
+    or the room check finds its start no longer pending. It is recorded once the outbox shows the
+    start claimed by a worker (admitted) or ended unclaimed (cancelled); a moment a subagent's stop
+    holds the start up is still waiting. A turn admitted before any check showed it waiting isn't
+    measured, so the percentiles are those of real waits. A restart between a clear and its record
+    loses that wait; the histogram starts over on a restart anyway, and `rate()` reads the reset.
   - Order: what the user typed first (`messageUserTyped`: not a schedule's prompt, a notification,
     a delegated completion or a send the server made, as recovery decides), then the longest
     waiting, across turn starts and placed threads waiting to prepare. Once the first in line does
