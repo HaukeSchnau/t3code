@@ -3,15 +3,18 @@ package main
 import (
 	"archive/tar"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -241,8 +244,11 @@ func repoHeads(ctx context.Context, c *capsuleRepo, hostDir, admin string, out, 
 			if err != nil {
 				return nil, err
 			}
-			for _, tip := range tips {
-				heads = append(heads, tip)
+			for name, tip := range tips {
+				// jj's import skips this one name (parse_git_ref in jj's git.rs).
+				if name != "HEAD" {
+					heads = append(heads, tip)
+				}
 			}
 		default:
 			if snapshot {
@@ -462,20 +468,28 @@ type branchClash struct {
 // given keeps out. refs/heads is shared by every thread on a host, so an
 // import can't bring its own. git keeps no topic beside topic/x.
 func branchClashes(repo string, tips map[string]string, branches []capsuleBranch) []branchClash {
+	names := slices.Sorted(maps.Keys(tips))
 	var clashes []branchClash
+	keptOut := func(br capsuleBranch, name string) {
+		clashes = append(clashes, branchClash{Repo: repo, Branch: br.Name, Thread: br.Commit, HereBranch: name, Here: tips[name]})
+	}
 	for _, br := range branches {
-		for name, tip := range tips {
-			moved := name == br.Name && tip != br.Commit
-			nested := strings.HasPrefix(name, br.Name+"/") || strings.HasPrefix(br.Name, name+"/")
-			if moved || nested {
-				clashes = append(clashes, branchClash{Repo: repo, Branch: br.Name, Thread: br.Commit, HereBranch: name, Here: tip})
+		for i := range len(br.Name) {
+			if br.Name[i] != '/' {
+				continue
+			}
+			if _, ok := tips[br.Name[:i]]; ok {
+				keptOut(br, br.Name[:i])
 			}
 		}
+		if tip, ok := tips[br.Name]; ok && tip != br.Commit {
+			keptOut(br, br.Name)
+		}
+		dir := br.Name + "/"
+		for i := sort.SearchStrings(names, dir); i < len(names) && strings.HasPrefix(names[i], dir); i++ {
+			keptOut(br, names[i])
+		}
 	}
-	sort.Slice(clashes, func(i, j int) bool {
-		a, b := clashes[i], clashes[j]
-		return a.Branch < b.Branch || a.Branch == b.Branch && a.HereBranch < b.HereBranch
-	})
 	return clashes
 }
 
@@ -486,6 +500,7 @@ func (m *machine) clashes(world string, repos []carried) ([]branchClash, error) 
 	ctx, cancel := context.WithTimeout(context.Background(), offerReadTimeout)
 	defer cancel()
 	clashes := []branchClash{}
+	var unread error
 	for _, c := range repos {
 		r := m.repo(world, c.Repo)
 		if r == nil {
@@ -493,9 +508,14 @@ func (m *machine) clashes(world string, repos []carried) ([]branchClash, error) 
 		}
 		tips, err := branchTips(ctx, r.mirror)
 		if err != nil {
-			return nil, err
+			unread = cmp.Or(unread, err)
+			continue
 		}
 		clashes = append(clashes, branchClashes(c.Repo, tips, c.Branches)...)
+	}
+	// One clash refuses the move, whatever another mirror would have said.
+	if len(clashes) == 0 && unread != nil {
+		return nil, unread
 	}
 	return clashes, nil
 }
