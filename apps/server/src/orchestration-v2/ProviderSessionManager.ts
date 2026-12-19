@@ -1780,6 +1780,7 @@ export const layerWithOptions = (
         function* (input: {
           readonly providerSessionId: ProviderSessionId;
           readonly onlyIfIdleFiber?: Fiber.Fiber<unknown, unknown>;
+          readonly onlyIfBackgroundWorkGeneration?: number;
           readonly keepIfBusyOtherThan?: OwnBusyTurns;
           readonly keepIf?: Effect.Effect<boolean>;
         }): Effect.fn.Return<readonly [Option.Option<LiveSessionEntry>, DateTime.Utc]> {
@@ -1796,8 +1797,12 @@ export const layerWithOptions = (
                   return [existing === undefined ? "gone" : "changed", current] as const;
                 }
                 if (
-                  input.onlyIfIdleFiber !== undefined &&
-                  (existing.busyTurns.size > 0 || existing.idleFiber !== input.onlyIfIdleFiber)
+                  (input.onlyIfIdleFiber !== undefined &&
+                    (existing.busyTurns.size > 0 ||
+                      existing.idleFiber !== input.onlyIfIdleFiber)) ||
+                  (input.onlyIfBackgroundWorkGeneration !== undefined &&
+                    existing.runtime.backgroundWorkGeneration?.() !==
+                      input.onlyIfBackgroundWorkGeneration)
                 ) {
                   return ["kept", current] as const;
                 }
@@ -1880,6 +1885,7 @@ export const layerWithOptions = (
         readonly detachedThreadId?: ThreadId;
         readonly cancelIdleFiber?: boolean;
         readonly onlyIfIdleFiber?: Fiber.Fiber<unknown, unknown>;
+        readonly onlyIfBackgroundWorkGeneration?: number;
         readonly keepIfBusyOtherThan?: OwnBusyTurns;
         readonly keepIf?: Effect.Effect<boolean>;
         readonly gracefulSubscribers?: boolean;
@@ -2013,6 +2019,7 @@ export const layerWithOptions = (
           }
           // Capture runtime identity before yielding; replacements can reuse the session id.
           const probedRuntime = entry.runtime;
+          const probedGeneration = probedRuntime.backgroundWorkGeneration?.();
           const hasPendingRuntimeWork =
             probedRuntime.hasPendingBackgroundWork === undefined
               ? false
@@ -2087,12 +2094,16 @@ export const layerWithOptions = (
               }),
             { discard: true },
           );
-          // Adapter probes yield; guard busyTurns and idleFiber atomically when removing the entry.
+          // Adapter probes yield; guard busyTurns, idleFiber and the runtime's work atomically when
+          // removing the entry.
           yield* releaseEntry({
             providerSessionId: input.providerSessionId,
             reason: "idle_timeout",
             cancelIdleFiber: false,
             onlyIfIdleFiber: input.idleFiber,
+            ...(probedGeneration === undefined
+              ? {}
+              : { onlyIfBackgroundWorkGeneration: probedGeneration }),
           }).pipe(
             Effect.catchCause((cause) =>
               Effect.logWarning("orchestration-v2.driver-session.idle-release-failed", {
@@ -2101,6 +2112,10 @@ export const layerWithOptions = (
               }),
             ),
           );
+          const kept = (yield* Ref.get(sessions)).get(key);
+          if (kept?.runtime === probedRuntime && kept.idleFiber === input.idleFiber) {
+            return "retry";
+          }
         },
       );
 
@@ -2873,6 +2888,7 @@ export const layerWithOptions = (
         if (idleFiber == null) return;
         const oversized = yield* outgrewMemoryBudget(entry, threadId);
         if (oversized === undefined) return;
+        const probedGeneration = entry.runtime.backgroundWorkGeneration?.();
         const hasPendingWork =
           entry.runtime.hasPendingBackgroundWork === undefined
             ? false
@@ -2909,6 +2925,9 @@ export const layerWithOptions = (
           detail:
             "The agent's process grew past the size where a session starts over; reopening the provider session.",
           onlyIfIdleFiber: idleFiber,
+          ...(probedGeneration === undefined
+            ? {}
+            : { onlyIfBackgroundWorkGeneration: probedGeneration }),
           keepIf: hasUnfinishedRecords,
         }).pipe(logReleaseFailure(providerSessionId));
         const released =

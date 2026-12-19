@@ -826,6 +826,11 @@ export interface ProviderAdapterSessionRuntime {
     accept?: (event: ProviderAdapterEvent) => boolean,
   ) => Effect.Effect<ProviderAdapterEventSubscription>;
   readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
+  /**
+   * Changes whenever work arrives that `hasPendingBackgroundWork` counts and no event reports, so
+   * a release can tell that work arrived after its probe.
+   */
+  readonly backgroundWorkGeneration?: () => number;
   /** Root-subscription probe; replacement checks opt in to subagents owned by the live process. */
   readonly hasPendingBackgroundWorkForThread?: (
     providerThread: OrchestrationV2ProviderThread,

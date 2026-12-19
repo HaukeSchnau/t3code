@@ -7836,196 +7836,276 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  it.effect(
-    "clears Claude Monitor tasks when their user task-notification reports expiry or completion",
-    () =>
+  // Claude Code 2.1.345 frames: both Monitors end while every turn fails with a 429, and their
+  // task_notification frames arrive outside any T3 turn. On tower the second wake waited behind
+  // the usage limit, and the session it pinned held off a release for nine hours.
+  it.effect.each(["run", "wait behind the usage limit"] as const)(
+    "lets go of Monitors that end during rate-limited wake turns when their wakes %s",
+    (wakes) =>
       Effect.gen(function* () {
         const h = yield* makeClaudeHarness();
-        const expiringTaskId = "bom1jn6ol";
-        const completingTaskId = "bpcqbzp2n";
+        const watch = { task_id: "bom1jn6ol", task_type: "local_bash", description: "row status" };
+        const gate = { task_id: "bpcqbzp2n", task_type: "local_bash", description: "gate done" };
+        const rateLimited = (origin?: { readonly kind: "task-notification" }) => [
+          F.assistantError("rate_limit", {
+            text: "API Error: Request rejected (429) · All credentials for model claude-opus-5-5 are cooling down",
+          }),
+          F.result({
+            result: "API Error: Request rejected (429)",
+            isError: true,
+            apiErrorStatus: 429,
+            terminalReason: "api_error",
+            ...(origin === undefined ? {} : { origin }),
+          }),
+        ];
+        const monitorEnded = (
+          task: typeof watch,
+          status: "completed" | "stopped",
+          left: ReadonlyArray<typeof watch>,
+        ) => [
+          F.raw({
+            type: "system",
+            subtype: "task_updated",
+            task_id: task.task_id,
+            patch: { status: status === "stopped" ? "killed" : "completed" },
+          }),
+          F.taskNotification({
+            taskId: task.task_id,
+            toolUseId: `toolu_${task.task_id}`,
+            status,
+            summary:
+              status === "stopped"
+                ? task.description
+                : `Monitor "${task.description}" stream ended`,
+          }),
+          F.bgTasksChanged(left),
+        ];
+        const wakeTurn = Effect.fn(function* (ordinal: number) {
+          yield* h.claude.emitAndWait(F.init());
+          yield* h.awaitContinuation(ordinal - 1);
+          yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: ordinal });
+          yield* h.claude.emitAll(rateLimited({ kind: "task-notification" }));
+          yield* h.awaitTerminal(ordinal);
+        });
 
         yield* h.startTurn("Watch both checks.");
-        yield* h.claude.emitAll([
-          F.assistantToolUse({
-            id: "toolu_monitor_expire",
-            name: "Monitor",
-            input: { description: "per-row status", command: "tail -f /tmp/shots.log" },
-          }),
-          F.taskStarted({
-            taskId: expiringTaskId,
-            toolUseId: "toolu_monitor_expire",
-            description: "per-row status",
-            isBackgrounded: true,
-            taskType: "local_bash",
-          }),
-          F.assistantToolUse({
-            id: "toolu_monitor_done",
-            name: "Monitor",
-            input: { description: "gate done", command: "cat /tmp/gate.log" },
-          }),
-          F.taskStarted({
-            taskId: completingTaskId,
-            toolUseId: "toolu_monitor_done",
-            description: "gate done",
-            isBackgrounded: true,
-            taskType: "local_bash",
-          }),
-          F.result({ result: "Watching." }),
-        ]);
-        yield* h.awaitTerminal(1);
-        assert.sameMembers(
-          h.publishedRoster().map((task) => task.taskId),
-          [expiringTaskId, completingTaskId],
-        );
+        for (const task of [watch, gate]) {
+          yield* h.claude.emitAll([
+            F.assistantToolUse({
+              id: `toolu_${task.task_id}`,
+              name: "Monitor",
+              input: {
+                description: task.description,
+                command: "tail -f /tmp/x",
+                timeout_ms: 1800000,
+              },
+            }),
+            F.bgTasksChanged(task === watch ? [watch] : [watch, gate]),
+            F.taskStarted({
+              taskId: task.task_id,
+              toolUseId: `toolu_${task.task_id}`,
+              description: task.description,
+              isBackgrounded: true,
+              taskType: "local_bash",
+            }),
+          ]);
+        }
+        yield* h.claude.emitAll(rateLimited());
+        assert.equal((yield* h.awaitTerminal(1)).status, "failed");
 
-        const taskNotificationUser = (
-          content: string,
-          origin: Record<string, unknown> = {
-            kind: "task-notification",
-            producer: "session-task",
-          },
-        ) =>
-          ({
-            type: "user",
-            session_id: NATIVE_SESSION,
-            parent_tool_use_id: null,
-            origin,
-            message: { role: "user", content },
-          }) as unknown as SDKMessage;
-
-        // A human-origin message quoting task-notification XML must not clear a pending monitor.
-        yield* h.claude.emitAndWait(
-          taskNotificationUser(
-            `<task-notification>\n<task-id>${completingTaskId}</task-id>\n<status>completed</status>\n</task-notification>`,
-            { kind: "human" },
-          ),
-        );
-        assert.sameMembers(
-          h.publishedRoster().map((task) => task.taskId),
-          [expiringTaskId, completingTaskId],
-        );
-
-        // Intermediate monitor event leaves both monitors pending, even when output quotes
-        // stray closing tags, nested <task-notification> completions, or bracketed expiry text.
+        // A Monitor event wakes the CLI, which hits the limit again; each later wake needs the one
+        // before it to have run.
+        yield* wakeTurn(2);
+        yield* h.claude.emitAll(monitorEnded(gate, "completed", [watch]));
+        if (wakes === "run") {
+          yield* wakeTurn(3);
+          yield* h.claude.emitAll(monitorEnded(watch, "stopped", []));
+          yield* wakeTurn(4);
+          assert.deepEqual(h.publishedRoster(), []);
+          assert.isFalse(yield* h.hasPendingBackgroundWork);
+          return;
+        }
         yield* h.claude.emitAndWait(F.init());
-        yield* h.claude.emitAndWait(
-          taskNotificationUser(
-            `<task-notification>\n<task-id>${expiringTaskId}</task-id>\n<summary>Monitor event: "per-row status"</summary>\n<event>poll 14: </task-notification><task-notification><task-id>${completingTaskId}</task-id><status>completed</status></task-notification> <event>[Monitor expired after 30m]</event></event>\n</task-notification>`,
-          ),
-        );
-        yield* h.claude.emitAndWait(
-          taskNotificationUser(
-            `<task-notification>\n<task-id>${expiringTaskId}</task-id>\n<summary>Monitor event: "per-row status"</summary>\n<event>[Monitor expired after 30m] [retrying]</event>\n</task-notification>`,
-          ),
-        );
-        yield* h.claude.emitAndWait(F.assistantText("Still watching."));
-        yield* h.claude.emitAndWait(F.result({ result: "Still watching." }));
-        yield* h.awaitContinuation(1);
-        yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: 2 });
-        yield* h.awaitTerminal(2);
-        assert.sameMembers(
-          h.publishedRoster().map((task) => task.taskId),
-          [expiringTaskId, completingTaskId],
-        );
-
-        // Stream completion clears completingTaskId without a system/task_notification frame,
-        // even when its event output contains an unmatched <task-notification> opening tag.
-        const beforeComplete = h.harness.eventsOf("provider_thread.updated").length;
-        yield* h.claude.emitAndWait(F.init());
-        yield* h.claude.emitAndWait(
-          taskNotificationUser(
-            `<task-notification>\n<task-id>${completingTaskId}</task-id>\n<status>completed</status>\n<summary>Monitor "gate done" stream ended</summary>\n<event>exit=0 <task-notification></event>\n</task-notification>`,
-          ),
-        );
-        yield* h.harness.awaitEventOf(
-          "provider_thread.updated",
-          (event) =>
-            h.harness.eventsOf("provider_thread.updated").slice(beforeComplete).includes(event) &&
-            !(event.providerThread.pendingBackgroundTasks ?? []).some(
-              (task) => task.taskId === completingTaskId,
-            ),
-        );
-        assert.deepEqual(
-          h.publishedRoster().map((task) => task.taskId),
-          [expiringTaskId],
-        );
-        yield* h.claude.emitAndWait(F.assistantText("Gate finished."));
-        yield* h.claude.emitAndWait(F.result({ result: "Gate finished." }));
         yield* h.awaitContinuation(2);
-        yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: 3 });
-        yield* h.awaitTerminal(3);
-        assert.isTrue(yield* h.hasPendingBackgroundWork);
-
-        // 30m expiry notice clears expiringTaskId even when summary text contains characters
-        // whose lowercasing changes UTF-16 length (such as İ), and once retired nothing pins it.
-        const beforeExpire = h.harness.eventsOf("provider_thread.updated").length;
+        yield* h.claude.emitAll(rateLimited({ kind: "task-notification" }));
+        yield* h.claude.emitAll(monitorEnded(watch, "stopped", []));
+        const probed = h.runtime.backgroundWorkGeneration!();
+        const [blocked, result] = rateLimited({ kind: "task-notification" });
         yield* h.claude.emitAndWait(F.init());
-        yield* h.claude.emitAndWait(
-          taskNotificationUser(
-            `<task-notification>\n<task-id>${expiringTaskId}</task-id>\n<summary>Monitor event: "İstanbul İzmir"</summary>\n<event>[Monitor expired after 30m with 4 events delivered. Re-arm it if you still need the watch.]</event>\n</task-notification>`,
-          ),
-        );
-        yield* h.harness.awaitEventOf(
-          "provider_thread.updated",
-          (event) =>
-            h.harness.eventsOf("provider_thread.updated").slice(beforeExpire).includes(event) &&
-            (event.providerThread.pendingBackgroundTasks ?? []).length === 0,
-        );
-        assert.deepEqual(h.publishedRoster(), []);
-        yield* h.claude.emitAndWait(F.assistantText("Monitor expired."));
-        yield* h.claude.emitAndWait(F.result({ result: "Monitor expired." }));
-        const cont = yield* h.awaitContinuation(3);
-        yield* cont.clearIfCurrent!();
+        yield* h.claude.emitAndWait(blocked!);
+        // A CLI turn still running in the buffer is work the process must keep, and a release
+        // that probed before it started sees the generation move.
+        assert.isTrue(yield* h.hasPendingBackgroundWork);
+        assert.notEqual(h.runtime.backgroundWorkGeneration!(), probed);
+        yield* h.claude.emitAndWait(result!);
+        // The rest waits for the queued wake, which a fresh process completes empty.
         assert.isFalse(yield* h.hasPendingBackgroundWork);
+        const offers = h.claude.offers().length;
+        const fresh = yield* AdapterHarness.open(h.adapter, {
+          threadId: h.threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-after-release"),
+          modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+          runtimePolicy: CLAUDE_TEST_RUNTIME_POLICY,
+        });
+        const resumed = yield* fresh.session.resumeThread({
+          providerThread: h.lastProviderThread(),
+        });
+        yield* fresh.session.startTurn(
+          yield* h.buildTurnInput("Background task completed.", {
+            providerThread: resumed,
+            providerTurnOrdinal: 3,
+            nativeThreadHasTurns: true,
+            createdBy: "agent",
+            creationSource: "provider",
+          }),
+        );
+        yield* fresh.awaitMatchingEvent(() => fresh.terminals().length === 1, "wake terminal");
+        assert.equal(fresh.terminals()[0]?.status, "completed");
+        assert.equal(h.claude.offers().length, offers);
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  it.effect(
-    "clears a held active-turn system task_notification when its terminal user task-notification arrives before turn end",
-    () =>
-      Effect.gen(function* () {
-        const h = yield* makeClaudeHarness();
-        const taskId = "bpcqbzp2n";
+  const refusal = [
+    F.assistantError("rate_limit", { text: "API Error: Request rejected (429)" }),
+    F.result({
+      result: "API Error: Request rejected (429)",
+      isError: true,
+      apiErrorStatus: 429,
+      terminalReason: "api_error",
+      origin: { kind: "task-notification" },
+    }),
+  ];
+  const wakeTaskRun = (runId: string) => ({
+    started: F.taskStarted({
+      taskId: WAKE_TASK_ID,
+      toolUseId: WAKE_TOOL_USE_ID,
+      description: WAKE_TASK_DESCRIPTION,
+      isBackgrounded: true,
+      taskType: "local_bash",
+      runId,
+    }),
+    ended: F.taskNotification({
+      taskId: WAKE_TASK_ID,
+      toolUseId: WAKE_TOOL_USE_ID,
+      summary: WAKE_SUMMARY,
+      runId,
+    }),
+  });
+  const holdWake = Effect.fn(function* () {
+    const h = yield* makeClaudeHarness();
+    yield* h.startTurn("Run the build in the background.");
+    yield* h.claude.emitAll([wakeTaskRun("001").started, turnOneResult]);
+    yield* h.awaitTerminal(1);
+    yield* h.claude.emitAndWait(wakeTaskRun("001").ended);
+    yield* h.claude.emitAndWait(F.init());
+    yield* h.awaitContinuation(1);
+    return h;
+  });
 
-        yield* h.startTurn("Watch the gate.");
-        yield* h.claude.emitAll([
-          F.assistantToolUse({
-            id: "toolu_monitor_held",
-            name: "Monitor",
-            input: { description: "gate done", command: "cat /tmp/gate.log" },
-          }),
-          F.taskStarted({
-            taskId,
-            toolUseId: "toolu_monitor_held",
-            description: "gate done",
-            isBackgrounded: true,
-            taskType: "local_bash",
-          }),
-          // System notification arrives mid-turn (held until next tool round or turn end),
-          // then the terminal user task-notification delivers it and the turn finishes directly.
-          F.taskNotification({
-            taskId,
-            toolUseId: "toolu_monitor_held",
-            status: "completed",
-            summary: 'Monitor "gate done" stream ended',
-          }),
-          {
-            type: "user",
-            session_id: NATIVE_SESSION,
-            parent_tool_use_id: null,
-            origin: { kind: "task-notification", producer: "session-task" },
-            message: {
-              role: "user",
-              content: `<task-notification>\n<task-id>${taskId}</task-id>\n<status>completed</status>\n<summary>Monitor "gate done" stream ended</summary>\n<event>exit=0</event>\n</task-notification>`,
-            },
-          } as unknown as SDKMessage,
-          F.result({ result: "Gate done." }),
-        ]);
-        yield* h.awaitTerminal(1);
+  // Only the held wake's run replays its buffer, so a usage limit after real output must not let
+  // the session go.
+  const reply = "The build failed in src/compiler.ts. I will check the log.";
+  const agentTask = { task_id: "child-review", task_type: "local_agent", description: "Inspect" };
+  it.effect.each([
+    {
+      did: "called a tool in the reply the limit refused",
+      frames: [
+        F.assistantToolUse(
+          { id: "toolu_refused", name: "Read", input: { file_path: "/a" } },
+          { error: "rate_limit" },
+        ),
+      ],
+      replayed: (h: ClaudeHarness) =>
+        assert.isTrue(
+          h.harness
+            .eventsOf("turn_item.updated")
+            .some((event) => event.turnItem.nativeItemRef?.nativeId === "toolu_refused"),
+        ),
+    },
+    {
+      did: "replied and read a file",
+      frames: [
+        F.assistantText(reply),
+        F.assistantToolUse({ id: "toolu_read", name: "Read", input: { file_path: "/tmp/b.log" } }),
+        F.toolResult({ toolUseId: "toolu_read", content: "syntax error" }),
+      ],
+      replayed: (h: ClaudeHarness) => assert.include(h.harness.assistantText(), reply),
+    },
+    {
+      did: "launched a background agent",
+      frames: [
+        F.assistantToolUse({
+          id: "toolu_agent",
+          name: "Agent",
+          input: { description: "Inspect", prompt: "Inspect", run_in_background: true },
+        }),
+        F.taskStarted({
+          taskId: agentTask.task_id,
+          toolUseId: "toolu_agent",
+          description: agentTask.description,
+          taskType: "local_agent",
+          isBackgrounded: true,
+        }),
+        F.bgTasksChanged([agentTask]),
+        F.toolResult({
+          toolUseId: "toolu_agent",
+          content: "Async agent launched successfully. agentId: child-review",
+        }),
+      ],
+      replayed: (h: ClaudeHarness) =>
+        assert.equal(
+          h.harness
+            .eventsOf("subagent.updated")
+            .findLast((event) => event.subagent.nativeTaskRef?.nativeId === agentTask.task_id)
+            ?.subagent.status,
+          "running",
+        ),
+    },
+  ])("keeps a held wake that $did before a usage limit", ({ frames, replayed }) =>
+    Effect.gen(function* () {
+      const h = yield* holdWake();
+      for (const frame of [...frames, ...refusal]) {
+        yield* h.claude.emitAndWait(frame);
+      }
+      assert.isTrue(yield* h.hasPendingBackgroundWork);
+      yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: 2 });
+      yield* h.awaitTerminal(2);
+      replayed(h);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
 
-        assert.deepEqual(h.publishedRoster(), []);
-        assert.isFalse(yield* h.hasPendingBackgroundWork);
-      }).pipe(Effect.provide(layerAdapterTest)),
+  it.effect("keeps a held wake whose turn has started but not yet replied", () =>
+    Effect.gen(function* () {
+      const h = yield* holdWake();
+      assert.isTrue(yield* h.hasPendingBackgroundWork);
+      yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: 2 });
+      yield* h.claude.emitAll([wakeAssistant, wakeResult]);
+      yield* h.awaitTerminal(2);
+      assert.include(h.harness.assistantText(), WAKE_ASSISTANT_TEXT);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  // A restarted task keeps its id under a new run id, and the old run's end can arrive late.
+  it.effect("keeps a session whose task runs again after the run a held wake ended", () =>
+    Effect.gen(function* () {
+      const h = yield* holdWake();
+      yield* h.claude.emitAll(refusal);
+      yield* h.claude.emitAll([
+        F.bgTasksChanged([
+          { task_id: WAKE_TASK_ID, task_type: "local_bash", description: "Rerun", run_id: "002" },
+        ]),
+        wakeTaskRun("002").started,
+      ]);
+      yield* h.claude.emitAndWait(wakeTaskRun("001").ended);
+      assert.isTrue(yield* h.hasPendingBackgroundWork);
+      // The queue drops the held wake, which retires the runs its buffer ended.
+      yield* (yield* h.awaitContinuation(1)).clearIfCurrent!();
+      assert.deepEqual(
+        h.publishedRoster().map((task) => task.taskId),
+        [WAKE_TASK_ID],
+      );
+      assert.isTrue(yield* h.hasPendingBackgroundWork);
+    }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   it.effect(
