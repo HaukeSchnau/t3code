@@ -731,6 +731,71 @@ func exited(pid string, d time.Duration) bool {
 	return false
 }
 
+// A git that ends while a process it started in its group still holds its
+// stdout leaves the read to WaitDelay, which closes the pipe. That process
+// goes with the group.
+func TestOfferReadsKillWhatGitLeftRunning(t *testing.T) {
+	a := "example.com/x/a"
+	w := newTestWorld(t, a)
+	m, _ := newTestMachine(t, w, defaultPolicy)
+	registerThread(t, m, "t1", 11)
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	left := filepath.Join(bin, "left")
+	write(t, filepath.Join(bin, "git"), "#!/bin/sh\ncase \"$*\" in *refs/heads) sleep 20 & echo $! >> "+left+";; esac\nexec "+git+" \"$@\"\n")
+	if err := os.Chmod(filepath.Join(bin, "git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	t.Cleanup(func() {
+		b, _ := os.ReadFile(left)
+		for _, pid := range strings.Fields(string(b)) {
+			if n, err := strconv.Atoi(pid); err == nil {
+				_ = syscall.Kill(n, syscall.SIGKILL)
+			}
+		}
+	})
+	start := time.Now()
+	_, err = hostRequest(t, m, `{"method": "clashes", "world": "w", "repos": [{"repo": "`+a+`", "branches": []}]}`)
+	if took := time.Since(start); took > 5*time.Second {
+		t.Errorf("clashes: %v after %s", err, took)
+	}
+	b, _ := os.ReadFile(left)
+	pids := strings.Fields(string(b))
+	if len(pids) != 1 {
+		t.Fatalf("%d processes left running, want 1", len(pids))
+	}
+	if !exited(pids[0], 2*time.Second) {
+		t.Errorf("%s, which git left running, still runs", pids[0])
+	}
+}
+
+// git keeps no branch beside one whose name is a directory of it, so an
+// import of topic fails where topic/x exists, and of feat/y where feat
+// does. The offer names those too.
+func TestClashesNameBranchesGitCantKeepBeside(t *testing.T) {
+	a := "example.com/x/a"
+	w := newTestWorld(t, a)
+	m, _ := newTestMachine(t, w, defaultPolicy)
+	version := m.repo("w", a).latest
+	run(t, w.mirror(a), "git", "update-ref", "refs/heads/topic/x", version)
+	run(t, w.mirror(a), "git", "update-ref", "refs/heads/feat", version)
+	repos := asJSON(t, []carried{{Repo: a, Branches: []capsuleBranch{{Name: "feat/y", Commit: version}, {Name: "topic", Commit: version}}}})
+	clashes, err := hostRequest(t, m, `{"method": "clashes", "world": "w", "repos": `+repos+`}`)
+	if err != nil {
+		t.Fatalf("clashes: %v", err)
+	}
+	if got, want := asJSON(t, clashes["clashes"]), asJSON(t, []map[string]string{
+		{"repo": a, "branch": "feat/y", "thread": version, "hereBranch": "feat", "here": version},
+		{"repo": a, "branch": "topic", "thread": version, "hereBranch": "topic/x", "here": version},
+	}); got != want {
+		t.Errorf("clashes: %s, want %s", got, want)
+	}
+}
+
 // A user's core.fsmonitor hook would run under a view's diff-index, though
 // it reads only the index: one that hangs held carries past its deadline,
 // and outlived it.
