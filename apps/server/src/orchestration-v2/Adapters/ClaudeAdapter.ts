@@ -5100,6 +5100,25 @@ function claudeEndsTaskRun(
   );
 }
 
+// A task can come back under its old id, so only an equal run id on both sides proves that an end a
+// held wake buffered belongs to the run on the roster.
+function claudeProvesRosterRunEnded(
+  messages: ReadonlyArray<SDKMessage>,
+  taskId: string,
+  runId: string | undefined,
+): boolean {
+  return (
+    runId !== undefined &&
+    messages.some(
+      (entry) =>
+        entry.type === "system" &&
+        entry.subtype === "task_notification" &&
+        entry.task_id === taskId &&
+        entry.run_id === runId,
+    )
+  );
+}
+
 function isClaudeBackgroundTasksChangedMessage(message: SDKMessage): boolean {
   return message.type === "system" && (message.subtype as string) === "background_tasks_changed";
 }
@@ -7469,18 +7488,16 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         let framesInFlight = 0;
         let frameGeneration = 0;
         const handleCliFrame = <A, E, R>(handle: Effect.Effect<A, E, R>) =>
-          Effect.suspend(() => {
+          Effect.uninterruptibleMask((restore) => {
             framesInFlight += 1;
             frameGeneration += 1;
-            return sdkMessageLock
-              .withPermits(1)(handle)
-              .pipe(
-                Effect.ensuring(
-                  Effect.sync(() => {
-                    framesInFlight -= 1;
-                  }),
-                ),
-              );
+            return restore(sdkMessageLock.withPermits(1)(handle)).pipe(
+              Effect.ensuring(
+                Effect.sync(() => {
+                  framesInFlight -= 1;
+                }),
+              ),
+            );
           });
         // A settled turn's model change applies in the background; a reader of the live selection
         // waits for it, since `setModel` lands before the selection records it.
@@ -7794,13 +7811,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         // Roster entries carry only Claude's task id; the timeline item is keyed by the tool call.
         const toolUseIdsByTaskId = yield* Ref.make(new Map<string, string>());
         // Roster entries carry no run id either; an end that names an earlier run is late. A run is
-        // recorded before its task reaches the roster, and only a task on a roster keeps one.
+        // recorded before its task reaches the roster, only a task on a roster keeps one, and a
+        // task that arrives without one has an unknown run.
         const latestTaskRunIds = new Map<string, string>();
         const recordTaskRun = (taskId: string, runId: unknown) => {
           const latest = latestTaskRunIds.get(taskId);
-          if (typeof runId === "string" && (latest === undefined || runId > latest)) {
-            latestTaskRunIds.set(taskId, runId);
-          }
+          if (typeof runId !== "string") latestTaskRunIds.delete(taskId);
+          else if (latest === undefined || runId > latest) latestTaskRunIds.set(taskId, runId);
         };
         const forgetTaskRunsOffRoster = Effect.fnUntraced(function* () {
           const rosters = (yield* Ref.get(pendingBackgroundTasksByNativeThread)).values();
@@ -12774,7 +12791,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           const notifiedTaskIds = claudeNotifiedTaskIds(retired);
           const endedTaskIds = new Set(
             [...notifiedTaskIds].filter((taskId) =>
-              claudeEndsTaskRun(retired, taskId, latestTaskRunIds.get(taskId)),
+              claudeProvesRosterRunEnded(retired, taskId, latestTaskRunIds.get(taskId)),
             ),
           );
           const settledToolUseIds = claudeSettledSubagentToolUseIds(retired);
@@ -17973,7 +17990,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 [...roster.keys()].some(
                   (taskId) =>
                     held === undefined ||
-                    !claudeEndsTaskRun(held, taskId, latestTaskRunIds.get(taskId)),
+                    !claudeProvesRosterRunEnded(held, taskId, latestTaskRunIds.get(taskId)),
                 )
               ) {
                 return true;

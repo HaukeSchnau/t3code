@@ -7975,28 +7975,28 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
       origin: { kind: "task-notification" },
     }),
   ];
-  const wakeTaskRun = (runId: string) => ({
+  const wakeTaskRun = (runId: string | undefined) => ({
     started: F.taskStarted({
       taskId: WAKE_TASK_ID,
       toolUseId: WAKE_TOOL_USE_ID,
       description: WAKE_TASK_DESCRIPTION,
       isBackgrounded: true,
       taskType: "local_bash",
-      runId,
+      ...(runId === undefined ? {} : { runId }),
     }),
     ended: F.taskNotification({
       taskId: WAKE_TASK_ID,
       toolUseId: WAKE_TOOL_USE_ID,
       summary: WAKE_SUMMARY,
-      runId,
+      ...(runId === undefined ? {} : { runId }),
     }),
   });
-  const holdWake = Effect.fn(function* () {
+  const holdWake = Effect.fn(function* (run = wakeTaskRun("001")) {
     const h = yield* makeClaudeHarness();
     yield* h.startTurn("Run the build in the background.");
-    yield* h.claude.emitAll([wakeTaskRun("001").started, turnOneResult]);
+    yield* h.claude.emitAll([run.started, turnOneResult]);
     yield* h.awaitTerminal(1);
-    yield* h.claude.emitAndWait(wakeTaskRun("001").ended);
+    yield* h.claude.emitAndWait(run.ended);
     yield* h.claude.emitAndWait(F.init());
     yield* h.awaitContinuation(1);
     return h;
@@ -8114,6 +8114,44 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
   );
 
   // Every foreground command starts a task too, so a busy turn must not crowd out the live run.
+  // Without equal run ids on both sides, nothing proves the end a held wake keeps was this run's.
+  it.effect.each(
+    [
+      { ended: "001", again: undefined },
+      { ended: undefined, again: "002" },
+      { ended: undefined, again: undefined },
+    ].flatMap((runs) => (["start", "level"] as const).map((via) => ({ ...runs, via }))),
+  )(
+    "keeps a session whose task comes back by its $via (runs $ended, $again)",
+    ({ ended, again, via }) =>
+      Effect.gen(function* () {
+        const h = yield* holdWake(wakeTaskRun(ended));
+        for (const refused of refusal) {
+          yield* h.claude.emitAndWait(refused);
+        }
+        assert.isFalse(yield* h.hasPendingBackgroundWork);
+        yield* h.claude.emitAndWait(
+          via === "start"
+            ? wakeTaskRun(again).started
+            : F.bgTasksChanged([
+                {
+                  task_id: WAKE_TASK_ID,
+                  task_type: "local_bash",
+                  description: "Rerun",
+                  ...(again === undefined ? {} : { run_id: again }),
+                },
+              ]),
+        );
+        assert.isTrue(yield* h.hasPendingBackgroundWork);
+        yield* (yield* h.awaitContinuation(1)).clearIfCurrent!();
+        assert.deepEqual(
+          h.publishedRoster().map((task) => task.taskId),
+          [WAKE_TASK_ID],
+        );
+        assert.isTrue(yield* h.hasPendingBackgroundWork);
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("keeps a session whose task runs again when its earlier run's end comes late", () =>
     Effect.gen(function* () {
       const h = yield* makeClaudeHarness();
