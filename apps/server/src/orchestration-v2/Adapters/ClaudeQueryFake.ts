@@ -119,6 +119,7 @@ export const ClaudeSdkFrames = {
       readonly parentToolUseId?: string | null;
       readonly userMessageUuids?: ReadonlyArray<string>;
       readonly toolUseMeta?: ReadonlyArray<Record<string, unknown>>;
+      readonly error?: "rate_limit";
     } = {},
   ): SDKMessage => {
     const uuid = o.uuid ?? nextFrameUuid();
@@ -140,6 +141,7 @@ export const ClaudeSdkFrames = {
       session_id: o.sessionId ?? DEFAULT_SESSION_ID,
       user_message_uuids: o.userMessageUuids,
       tool_use_meta: o.toolUseMeta,
+      error: o.error,
     });
   },
 
@@ -148,6 +150,7 @@ export const ClaudeSdkFrames = {
     o: {
       readonly uuid?: string;
       readonly text?: string;
+      readonly model?: string;
       readonly sessionId?: string;
       readonly parentToolUseId?: string | null;
       readonly apiErrorParams?: unknown;
@@ -157,7 +160,7 @@ export const ClaudeSdkFrames = {
     return asFrame({
       type: "assistant",
       message: {
-        model: DEFAULT_MODEL,
+        model: o.model ?? "<synthetic>",
         id: `msg_${uuid}`,
         type: "message",
         role: "assistant",
@@ -294,6 +297,7 @@ export const ClaudeSdkFrames = {
     readonly summary?: string;
     readonly outputFile?: string;
     readonly ownedBySubagent?: boolean;
+    readonly runId?: string;
     readonly uuid?: string;
     readonly sessionId?: string;
   }): SDKMessage =>
@@ -301,6 +305,7 @@ export const ClaudeSdkFrames = {
       type: "system",
       subtype: "task_notification",
       task_id: i.taskId,
+      run_id: i.runId,
       tool_use_id: i.toolUseId,
       status: i.status ?? "completed",
       output_file: i.outputFile ?? `/tmp/${i.taskId}.output`,
