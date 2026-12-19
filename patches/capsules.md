@@ -36,6 +36,18 @@ with a card the user accepts, while capsules let an agent move its own world thr
   activate, sending the rows it exports only now, since a moved thread takes no message and starts
   no run, until the target confirms. `capsule_moves` (migration 163 on `main`, 149 on `redesign`
   until its refresh onto the 2 Dec sync renumbers it) admits one unfinished move per thread and makes both sides finish or undo a move a restart cut off.
+- **Each row keeps why and when** (`moveRows.ts`): the first error stays through the later states
+  of an undone move, `detail_json.steps` holds when the row last entered each state, `failedStep`
+  the state the first error came in, and `bytes` the capsule's size. On 16 Dec a branch clash
+  undid a 16-minute move, and the later states cleared the reason; only the journal, which rotates
+  within days, still had it. The target's row has the `trigger` the offer carried and the bytes it
+  received. The source counts each move once in `t3_capsule_moves_total` (`outcome` done or
+  aborted, `failedStep`, `trigger` user, agent or rebalance), when it is done or when its first
+  error decides it won't land, so a target that never confirms the discard doesn't hide a failure.
+  It counts once the write that decides the outcome commits (`sql.afterCommit`), so a rollback or a
+  failed COMMIT counts nothing, and no later write, such as a stale undo, counts it again. A process
+  that ends between the commit and the count loses that one count: the counter starts over on a
+  restart anyway, and `rate()` reads the reset.
 - **The thread keeps its id**, so the worldfs key, ROOT, agent-exec's state, the slice and Claude's
   project slug are the same on the target. Only ROOT's base path has to match, which every fleet host
   has (`~/.t3`).

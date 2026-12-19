@@ -100,6 +100,12 @@ export const runQueueWait = Metric.timer("t3_run_queue_wait", {
   description: "Time a run waited between being requested and starting.",
 });
 
+export const capsuleMovesTotal = Metric.counter("t3_capsule_moves_total", {
+  description:
+    "Thread moves this host drove, by outcome, the step a failed one failed in, and what started it.",
+  incremental: true,
+});
+
 export const gitCommandsTotal = Metric.counter("t3_git_commands_total", {
   description: "Total git commands executed by the server runtime.",
   incremental: true,
