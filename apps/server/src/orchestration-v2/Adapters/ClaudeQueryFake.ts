@@ -150,6 +150,7 @@ export const ClaudeSdkFrames = {
     o: {
       readonly uuid?: string;
       readonly text?: string;
+      readonly model?: string;
       readonly sessionId?: string;
       readonly parentToolUseId?: string | null;
       readonly apiErrorParams?: unknown;
@@ -159,7 +160,7 @@ export const ClaudeSdkFrames = {
     return asFrame({
       type: "assistant",
       message: {
-        model: DEFAULT_MODEL,
+        model: o.model ?? "<synthetic>",
         id: `msg_${uuid}`,
         type: "message",
         role: "assistant",

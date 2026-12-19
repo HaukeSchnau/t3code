@@ -8023,6 +8023,11 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
         ),
     },
     {
+      did: "replied with text the limit flagged",
+      frames: [F.assistantError("rate_limit", { text: reply, model: "claude-opus-5-5" })],
+      replayed: (h: ClaudeHarness) => assert.include(h.harness.assistantText(), reply),
+    },
+    {
       did: "replied and read a file",
       frames: [
         F.assistantText(reply),
@@ -8099,6 +8104,42 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
       yield* h.claude.emitAndWait(wakeTaskRun("001").ended);
       assert.isTrue(yield* h.hasPendingBackgroundWork);
       // The queue drops the held wake, which retires the runs its buffer ended.
+      yield* (yield* h.awaitContinuation(1)).clearIfCurrent!();
+      assert.deepEqual(
+        h.publishedRoster().map((task) => task.taskId),
+        [WAKE_TASK_ID],
+      );
+      assert.isTrue(yield* h.hasPendingBackgroundWork);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  // Every foreground command starts a task too, so a busy turn must not crowd out the live run.
+  it.effect("keeps a session whose task runs again when its earlier run's end comes late", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      yield* h.startTurn("Run the build in the background.");
+      yield* h.claude.emitAll([
+        wakeTaskRun("001").started,
+        wakeTaskRun("002").started,
+        ...Array.from({ length: 300 }, (_, index) =>
+          F.taskStarted({
+            taskId: `foreground-${index}`,
+            toolUseId: `toolu_foreground_${index}`,
+            description: "Read status",
+            taskType: "local_bash",
+            isBackgrounded: false,
+            runId: "001",
+          }),
+        ),
+        turnOneResult,
+      ]);
+      yield* h.awaitTerminal(1);
+      yield* h.claude.emitAll([wakeTaskRun("001").ended, F.init()]);
+      yield* h.awaitContinuation(1);
+      for (const frame of refusal) {
+        yield* h.claude.emitAndWait(frame);
+      }
+      assert.isTrue(yield* h.hasPendingBackgroundWork);
       yield* (yield* h.awaitContinuation(1)).clearIfCurrent!();
       assert.deepEqual(
         h.publishedRoster().map((task) => task.taskId),

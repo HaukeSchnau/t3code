@@ -6078,10 +6078,11 @@ function isClaudeIdleWakeFrame(message: SDKMessage): boolean {
     case "rate_limit_event":
       return true;
     case "assistant": {
-      // The CLI words a refused request as a single text block; any other block is model output.
+      // Only the CLI's own refusal holds no model output: model <synthetic>, one text block.
       const [block, ...rest] = message.message.content;
       return (
         message.error === "rate_limit" &&
+        message.message.model === "<synthetic>" &&
         message.parent_tool_use_id == null &&
         rest.length === 0 &&
         (block === undefined || block.type === "text")
@@ -7775,18 +7776,24 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         const listedBackgroundTaskIds = yield* Ref.make(new Set<string>());
         // Roster entries carry only Claude's task id; the timeline item is keyed by the tool call.
         const toolUseIdsByTaskId = yield* Ref.make(new Map<string, string>());
-        // Roster entries carry no run id either; an end that names an earlier run is late.
+        // Roster entries carry no run id either; an end that names an earlier run is late. Only a
+        // task on a roster has a run to protect, so the rest are forgotten.
         const latestTaskRunIds = new Map<string, string>();
-        const noteTaskRun = (taskId: string, runId: unknown) => {
-          const latest = latestTaskRunIds.get(taskId);
-          if (typeof runId !== "string" || (latest !== undefined && latest >= runId)) return;
-          latestTaskRunIds.delete(taskId);
-          latestTaskRunIds.set(taskId, runId);
-          for (const oldest of latestTaskRunIds.keys()) {
-            if (latestTaskRunIds.size <= LISTED_BACKGROUND_TASK_IDS_MAX) break;
-            latestTaskRunIds.delete(oldest);
+        const noteTaskRuns = Effect.fnUntraced(function* (
+          runs: ReadonlyArray<readonly [taskId: string, runId: unknown]>,
+        ) {
+          for (const [taskId, runId] of runs) {
+            const latest = latestTaskRunIds.get(taskId);
+            if (typeof runId === "string" && (latest === undefined || runId > latest)) {
+              latestTaskRunIds.set(taskId, runId);
+            }
           }
-        };
+          const rosters = (yield* Ref.get(pendingBackgroundTasksByNativeThread)).values();
+          const live = new Set([...rosters].flatMap((roster) => [...roster.keys()]));
+          for (const taskId of latestTaskRunIds.keys()) {
+            if (!live.has(taskId)) latestTaskRunIds.delete(taskId);
+          }
+        });
         const claudeMonitors = yield* Ref.make<{
           readonly calls: ReadonlySet<string>;
           readonly tasks: ReadonlyMap<
@@ -12984,10 +12991,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 toolUseIds.set(taskId, task.nativeItemId);
               }
             }
+            const runs: Array<readonly [string, unknown]> = [];
             for (const entry of roster) {
               const task = parseClaudeBackgroundTaskEntry(entry, monitorTasks, toolUseIds);
               if (task !== null) {
-                noteTaskRun(task.taskId, Reflect.get(entry, "run_id"));
+                runs.push([task.taskId, Reflect.get(entry, "run_id")]);
                 // A foreground command Claude moved to the background first appears here.
                 nextTasks.push({
                   ...backgroundTaskLaunch(input.activeContext, task.nativeItemId),
@@ -12996,12 +13004,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               }
             }
             yield* replacePendingBackgroundTasks(input.nativeThreadId, nextTasks);
+            yield* noteTaskRuns(runs);
             rosterChanged = true;
           } else if (message.type === "system" && message.subtype === "task_started") {
             if (!isClaudeNonSubagentTask(message)) {
               return false;
             }
-            noteTaskRun(message.task_id, message.run_id);
             const toolUseId = message.tool_use_id?.trim() || undefined;
             if (toolUseId !== undefined) {
               // A foreground command can move to the background later, so remember every one.
@@ -13033,6 +13041,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 toolUseId,
               }),
             });
+            yield* noteTaskRuns([[message.task_id, message.run_id]]);
             rosterChanged = true;
           } else if (message.type === "system" && message.subtype === "task_notification") {
             const latestRunId = latestTaskRunIds.get(message.task_id);
