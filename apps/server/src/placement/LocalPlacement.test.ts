@@ -74,6 +74,8 @@ interface Setup {
   readonly seed?: Effect.Effect<void, never, SqlClient.SqlClient | EffectOutbox.EffectOutboxV2>;
   /** The database an earlier server process used; a new one by default. */
   readonly database?: Layer.Layer<SqlClient.SqlClient>;
+  /** Runs as each room check reads the host's memory, after it read the turns waiting. */
+  readonly duringLoadRead?: Ref.Ref<Effect.Effect<void>>;
 }
 
 // Each test asks a daemon of its own, or none, never the one this machine may run.
@@ -114,6 +116,11 @@ const layerFor = (
         Layer.mock(HostResources.HostResources)({
           threadSlices: Effect.succeed(setup.slices ?? []),
           read: Ref.getAndUpdate(reads, (count) => count + 1).pipe(
+            Effect.tap(() =>
+              setup.duringLoadRead === undefined
+                ? Effect.void
+                : Effect.flatten(Ref.get(setup.duringLoadRead)),
+            ),
             Effect.zip(Ref.get(host)),
             Effect.flatMap(([count, set]) => {
               if (set !== undefined) return Effect.succeed(set);
@@ -579,6 +586,183 @@ it.effect("measures a turn's wait once when clearing it failed before a restart"
     );
     assert.equal((yield* measuredSince(before)).admitted, 1);
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("measures a turn's wait once when its run stops during a room check", () =>
+  Effect.gen(function* () {
+    const duringLoadRead = yield* Ref.make(Effect.void);
+    yield* withPlacement({ waitingSince: null, duringLoadRead }, (_placement, { host }) =>
+      Effect.gen(function* () {
+        const before = yield* measuredNow;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        yield* Ref.set(host, memoryFor(0));
+        const threadId = ThreadId.make("thread-stopped-in-check");
+        const run = yield* queueStart(threadId, typedMessage);
+        yield* TestClock.adjust("3 seconds");
+        // The stop lands after the check read the turns waiting, before it shows them.
+        yield* Ref.set(
+          duringLoadRead,
+          outbox
+            .cancelUnsettled({ threadId, effectTypes: ["provider-turn.start"], reason: "stopped" })
+            .pipe(Effect.asVoid, Effect.orDie),
+        );
+        yield* TestClock.adjust("3 seconds");
+        yield* Ref.set(duringLoadRead, Effect.void);
+        assert.equal(
+          Option.getOrUndefined(yield* outbox.turnStartClaim({ threadId, runId: run })),
+          "unclaimed",
+        );
+        yield* TestClock.adjust("6 seconds");
+        assert.deepEqual(yield* measuredSince(before), {
+          admitted: 0,
+          admittedMs: 0,
+          cancelled: 1,
+        });
+      }),
+    );
+  }),
+);
+
+it.effect("measures a turn's wait once though its start retries after admission forgot it", () =>
+  withPlacement({ waitingSince: null }, (placement, { host }) =>
+    Effect.gen(function* () {
+      const before = yield* measuredNow;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const effectId = "effect:thread-retried";
+      yield* Ref.set(host, memoryFor(0));
+      const run = yield* queueStart("thread-retried", typedMessage);
+      yield* TestClock.adjust("3 seconds");
+      yield* Ref.set(host, memoryFor(1));
+      assert.deepEqual(yield* placement.admitStarts, [run]);
+      yield* claimStart(run);
+      // Past the 20 seconds admission holds its memory, the start fails and goes back in line.
+      yield* TestClock.adjust("24 seconds");
+      yield* Ref.set(host, memoryFor(0));
+      assert.isTrue(
+        yield* outbox.retry({ workerId: "test", effectId, error: "start failed", delayMs: 100 }),
+      );
+      yield* TestClock.adjust("3 seconds");
+      yield* Ref.set(host, memoryFor(1));
+      assert.deepEqual(yield* placement.admitStarts, [run]);
+      yield* claimStart(run);
+      assert.isTrue(yield* outbox.succeed({ workerId: "test", effectId }));
+      yield* TestClock.adjust("6 seconds");
+      assert.deepEqual(yield* measuredSince(before), {
+        admitted: 1,
+        admittedMs: 3_000,
+        cancelled: 0,
+      });
+    }),
+  ),
+);
+
+/** The database of the processes `body` starts one after another. */
+const acrossRestarts = <A, E, R>(
+  body: (database: Layer.Layer<SqlClient.SqlClient>) => Effect.Effect<A, E, R>,
+) =>
+  Effect.gen(function* () {
+    return yield* body(Layer.succeed(SqlClient.SqlClient, yield* SqlClient.SqlClient));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory));
+
+it.effect("measures a turn's wait once, whichever of its ends come and however often", () =>
+  acrossRestarts((database) =>
+    Effect.gen(function* () {
+      const duringLoadRead = yield* Ref.make(Effect.void);
+      const turn = ThreadId.make("thread-turn-ends");
+      const beforeTurn = yield* measuredNow;
+      yield* withPlacement({ database, waitingSince: null }, (placement, { host }) =>
+        Effect.gen(function* () {
+          yield* Ref.set(host, memoryFor(0));
+          const run = yield* queueStart(turn, typedMessage);
+          yield* TestClock.adjust("3 seconds");
+          // Start anyway and admission both let it go, and a worker claims it.
+          yield* Ref.set(host, memoryFor(1));
+          yield* placement.startNow(turn);
+          assert.deepEqual(yield* placement.admitStarts, [run]);
+          yield* claimStart(run);
+          yield* TestClock.adjust("3 seconds");
+        }),
+      );
+      // After a restart its start fails and waits again, is stopped mid-check, then started anyway.
+      yield* withPlacement(
+        { database, waitingSince: null, duringLoadRead },
+        (placement, { host }) =>
+          Effect.gen(function* () {
+            const outbox = yield* EffectOutbox.EffectOutboxV2;
+            yield* Ref.set(host, memoryFor(0));
+            assert.isTrue(
+              yield* outbox.retry({
+                workerId: "test",
+                effectId: `effect:${turn}`,
+                error: "start failed",
+                delayMs: 0,
+              }),
+            );
+            yield* TestClock.adjust("3 seconds");
+            yield* Ref.set(
+              duringLoadRead,
+              outbox
+                .cancelUnsettled({
+                  threadId: turn,
+                  effectTypes: ["provider-turn.start"],
+                  reason: "stopped",
+                })
+                .pipe(Effect.asVoid, Effect.orDie),
+            );
+            yield* TestClock.adjust("3 seconds");
+            yield* Ref.set(duringLoadRead, Effect.void);
+            yield* placement.startNow(turn);
+            yield* TestClock.adjust("3 seconds");
+          }),
+      );
+      assert.deepEqual(yield* measuredSince(beforeTurn), {
+        admitted: 1,
+        admittedMs: 3_000,
+        cancelled: 0,
+      });
+    }),
+  ),
+);
+
+it.effect(
+  "measures a placed thread's wait once, whichever of its ends come and however often",
+  () =>
+    acrossRestarts((database) =>
+      Effect.gen(function* () {
+        const placed = ThreadId.make("thread-placed-ends");
+        const admission = (placement: LocalPlacement.LocalPlacement["Service"]) =>
+          Effect.gen(function* () {
+            const waiter = yield* placement.awaitRoom(placed, 0).pipe(Effect.forkChild);
+            yield* TestClock.adjust("3 seconds");
+            yield* Fiber.join(waiter);
+          });
+        const beforePlaced = yield* measuredNow;
+        // Each restart's thread record still says it waits, as one whose clear was lost would.
+        for (const end of [
+          admission,
+          (placement: LocalPlacement.LocalPlacement["Service"]) => placement.startNow(placed),
+          (placement: LocalPlacement.LocalPlacement["Service"]) => placement.cancelWait(placed),
+        ]) {
+          yield* withPlacement(
+            { database, waitingSince: "1970-01-01T00:00:00.000Z" },
+            (placement, { host }) =>
+              Effect.gen(function* () {
+                yield* Ref.set(host, memoryFor(1));
+                yield* end(placement);
+                // The others come after it in the same process.
+                yield* placement.startNow(placed);
+                yield* placement.cancelWait(placed);
+                yield* admission(placement);
+              }),
+          );
+        }
+        const measured = yield* measuredSince(beforePlaced);
+        assert.deepEqual(
+          { admitted: measured.admitted, cancelled: measured.cancelled },
+          { admitted: 1, cancelled: 0 },
+        );
+      }),
+    ),
 );
 
 it.effect("measures a placed thread's wait once, though a shutdown cut it off", () =>
