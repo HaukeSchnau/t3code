@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -38,11 +39,23 @@ func gitCmd(dir string, env []string, args ...string) *exec.Cmd {
 	return gitCmdContext(context.Background(), dir, env, args...)
 }
 
-// gitCmdContext is gitCmd, killed once ctx is done.
+// gitCmdContext is gitCmd, killed once ctx is done with every process it
+// started in its group: one left running, such as a core.fsmonitor hook,
+// holds git's pipes open, and Wait waits for it.
 func gitCmdContext(ctx context.Context, dir string, env []string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
 	cmd.Env = append(append(os.Environ(), noLazyFetch...), env...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		if errors.Is(err, syscall.ESRCH) {
+			return os.ErrProcessDone
+		}
+		return err
+	}
+	// One that left the group may still hold a pipe.
+	cmd.WaitDelay = time.Second
 	return cmd
 }
 
