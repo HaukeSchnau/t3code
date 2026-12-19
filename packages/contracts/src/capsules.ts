@@ -79,6 +79,9 @@ export const CapsuleCarriedRepo = Schema.Struct({
 });
 export type CapsuleCarriedRepo = typeof CapsuleCarriedRepo.Type;
 
+/** What started a thread move. */
+export const ThreadMoveTrigger = Schema.Literals(["user", "agent", "rebalance"]);
+
 /** The source asks whether the target takes a thread world of this size, before packing. */
 export const CapsuleOfferRequest = Schema.Struct({
   moveId: TrimmedNonEmptyString,
@@ -103,6 +106,7 @@ export const CapsuleOfferRequest = Schema.Struct({
   carried: Schema.optional(Schema.Array(CapsuleCarriedRepo)),
   source: Schema.Struct({ environmentId: EnvironmentId, label: TrimmedNonEmptyString }),
   reason: Schema.optional(Schema.String),
+  trigger: Schema.optional(ThreadMoveTrigger),
 });
 export type CapsuleOfferRequest = typeof CapsuleOfferRequest.Type;
 
