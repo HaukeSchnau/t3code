@@ -8149,6 +8149,95 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  // The session manager reads the generation, probes, then removes the session only if the
+  // generation has not moved; a frame that adds work must defeat each step of that.
+  it.effect.each([
+    {
+      arrives: "the level that lists a task's new run",
+      frame: F.bgTasksChanged([
+        { task_id: WAKE_TASK_ID, task_type: "local_bash", description: "Rerun", run_id: "002" },
+      ]),
+    },
+    { arrives: "the start of a task's new run", frame: wakeTaskRun("002").started },
+    {
+      arrives: "the level that lists a new task",
+      frame: F.bgTasksChanged([
+        { task_id: "b-new-watch", task_type: "local_bash", description: "Watch", run_id: "001" },
+      ]),
+    },
+  ])("keeps a held wake's session when $arrives comes in after the probe", ({ frame }) =>
+    Effect.gen(function* () {
+      const h = yield* holdWake();
+      for (const refused of refusal) {
+        yield* h.claude.emitAndWait(refused);
+      }
+      const probed = h.runtime.backgroundWorkGeneration!();
+      assert.isFalse(yield* h.hasPendingBackgroundWork);
+      yield* h.claude.emitAndWait(frame);
+      assert.notEqual(h.runtime.backgroundWorkGeneration!(), probed);
+      assert.isTrue(yield* h.hasPendingBackgroundWork);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("keeps a held wake's session while a new CLI turn's start is handled", () => {
+    let gated = false;
+    const entered = Deferred.makeUnsafe<void>();
+    const gate = Deferred.makeUnsafe<void>();
+    const reportStartupWaits = Layer.effect(
+      McpProviderSessions.McpProviderSessions,
+      Effect.gen(function* () {
+        const sessions = yield* McpProviderSessions.McpProviderSessions;
+        return {
+          ...sessions,
+          reportStartup: (...args: Parameters<typeof sessions.reportStartup>) =>
+            gated
+              ? Deferred.succeed(entered, undefined).pipe(
+                  Effect.andThen(Deferred.await(gate)),
+                  Effect.andThen(sessions.reportStartup(...args)),
+                )
+              : sessions.reportStartup(...args),
+        };
+      }),
+    ).pipe(Layer.provide(McpProviderSessions.layer));
+    return Effect.gen(function* () {
+      const h = yield* holdWake();
+      for (const refused of refusal) {
+        yield* h.claude.emitAndWait(refused);
+      }
+      assert.isFalse(yield* h.hasPendingBackgroundWork);
+      gated = true;
+      const start = yield* h.claude
+        .emitAndWait(F.init({ mcp_servers: [{ name: "t3", status: "connected" }] }))
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(entered);
+      assert.isTrue(yield* h.hasPendingBackgroundWork);
+      yield* Deferred.succeed(gate, undefined);
+      yield* Fiber.join(start);
+      assert.isTrue(yield* h.hasPendingBackgroundWork);
+    }).pipe(Effect.provide(Layer.merge(layerAdapterTest, reportStartupWaits)));
+  });
+
+  // A late end of an earlier run must not spend the wake the live run's end is owed.
+  it.effect("wakes for a task's live run after a late end of its earlier run", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      yield* h.startTurn("Run the build in the background.");
+      yield* h.claude.emitAll([
+        wakeTaskRun("001").started,
+        wakeTaskRun("002").started,
+        turnOneResult,
+      ]);
+      yield* h.awaitTerminal(1);
+      yield* h.claude.emitAll([wakeTaskRun("001").ended, F.init()]);
+      yield* h.awaitContinuation(1);
+      yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: 2 });
+      yield* h.claude.emitAll([wakeAssistant, wakeResult]);
+      yield* h.awaitTerminal(2);
+      yield* h.claude.emitAll([wakeTaskRun("002").ended, F.init()]);
+      assert.equal((yield* h.awaitContinuation(2)).notification?.outcome, "completed");
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect(
     "a pending session cron reported by the Stop hook keeps the idle Claude session alive",
     () =>

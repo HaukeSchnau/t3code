@@ -7464,6 +7464,24 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             );
           });
         const sdkMessageLock = yield* Semaphore.make(1);
+        // A frame the CLI sent can add work before its handler records it, so a frame being handled
+        // is work, and each arrival moves the generation a release compares against its probe.
+        let framesInFlight = 0;
+        let frameGeneration = 0;
+        const handleCliFrame = <A, E, R>(handle: Effect.Effect<A, E, R>) =>
+          Effect.suspend(() => {
+            framesInFlight += 1;
+            frameGeneration += 1;
+            return sdkMessageLock
+              .withPermits(1)(handle)
+              .pipe(
+                Effect.ensuring(
+                  Effect.sync(() => {
+                    framesInFlight -= 1;
+                  }),
+                ),
+              );
+          });
         // A settled turn's model change applies in the background; a reader of the live selection
         // waits for it, since `setModel` lands before the selection records it.
         const selectionApplyLock = yield* Semaphore.make(1);
@@ -7716,7 +7734,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             { readonly messages: ReadonlyArray<SDKMessage>; readonly detail: string | null }
           >(),
         );
-        let wakeBufferGeneration = 0;
         // Wake results lack task ids and can follow queued prompts; retain reports for one user turn.
         // Keep report stamps atomic with turn changes.
         const wakeReportsByNativeThread = yield* Ref.make<{
@@ -7776,18 +7793,16 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         const listedBackgroundTaskIds = yield* Ref.make(new Set<string>());
         // Roster entries carry only Claude's task id; the timeline item is keyed by the tool call.
         const toolUseIdsByTaskId = yield* Ref.make(new Map<string, string>());
-        // Roster entries carry no run id either; an end that names an earlier run is late. Only a
-        // task on a roster has a run to protect, so the rest are forgotten.
+        // Roster entries carry no run id either; an end that names an earlier run is late. A run is
+        // recorded before its task reaches the roster, and only a task on a roster keeps one.
         const latestTaskRunIds = new Map<string, string>();
-        const noteTaskRuns = Effect.fnUntraced(function* (
-          runs: ReadonlyArray<readonly [taskId: string, runId: unknown]>,
-        ) {
-          for (const [taskId, runId] of runs) {
-            const latest = latestTaskRunIds.get(taskId);
-            if (typeof runId === "string" && (latest === undefined || runId > latest)) {
-              latestTaskRunIds.set(taskId, runId);
-            }
+        const recordTaskRun = (taskId: string, runId: unknown) => {
+          const latest = latestTaskRunIds.get(taskId);
+          if (typeof runId === "string" && (latest === undefined || runId > latest)) {
+            latestTaskRunIds.set(taskId, runId);
           }
+        };
+        const forgetTaskRunsOffRoster = Effect.fnUntraced(function* () {
           const rosters = (yield* Ref.get(pendingBackgroundTasksByNativeThread)).values();
           const live = new Set([...rosters].flatMap((roster) => [...roster.keys()]));
           for (const taskId of latestTaskRunIds.keys()) {
@@ -12639,8 +12654,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             });
             return updated;
           });
-          wakeBufferGeneration += 1;
-          if (isPendingTaskNotification) {
+          // A late end of an earlier run leaves the live run's wake to its own end.
+          if (
+            isPendingTaskNotification &&
+            claudeEndsTaskRun([message], message.task_id, latestTaskRunIds.get(message.task_id))
+          ) {
             yield* consumeWakeEligibilityForBufferedNotification(
               wakeInput.nativeThreadId,
               message.task_id,
@@ -12991,11 +13009,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 toolUseIds.set(taskId, task.nativeItemId);
               }
             }
-            const runs: Array<readonly [string, unknown]> = [];
             for (const entry of roster) {
               const task = parseClaudeBackgroundTaskEntry(entry, monitorTasks, toolUseIds);
               if (task !== null) {
-                runs.push([task.taskId, Reflect.get(entry, "run_id")]);
+                recordTaskRun(task.taskId, Reflect.get(entry, "run_id"));
                 // A foreground command Claude moved to the background first appears here.
                 nextTasks.push({
                   ...backgroundTaskLaunch(input.activeContext, task.nativeItemId),
@@ -13004,7 +13021,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               }
             }
             yield* replacePendingBackgroundTasks(input.nativeThreadId, nextTasks);
-            yield* noteTaskRuns(runs);
+            yield* forgetTaskRunsOffRoster();
             rosterChanged = true;
           } else if (message.type === "system" && message.subtype === "task_started") {
             if (!isClaudeNonSubagentTask(message)) {
@@ -13025,6 +13042,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             if (message.is_backgrounded === false) {
               return false;
             }
+            recordTaskRun(message.task_id, message.run_id);
             yield* upsertPendingBackgroundTask(input.nativeThreadId, {
               ...backgroundTaskLaunch(input.activeContext, message.tool_use_id),
               ...claudePendingBackgroundTask({
@@ -13041,7 +13059,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 toolUseId,
               }),
             });
-            yield* noteTaskRuns([[message.task_id, message.run_id]]);
+            yield* forgetTaskRunsOffRoster();
             rosterChanged = true;
           } else if (message.type === "system" && message.subtype === "task_notification") {
             const latestRunId = latestTaskRunIds.get(message.task_id);
@@ -14297,7 +14315,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   messages: [...entry.messages, message],
                 });
               });
-              wakeBufferGeneration += 1;
             }
             if (!appliedSubagentOutcomes.has(message) && isRegistered) {
               yield* discardBufferedSubagentStarts(
@@ -16402,7 +16419,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
           yield* querySession.messages.pipe(
             Stream.runForEach((message) =>
-              sdkMessageLock.withPermits(1)(
+              handleCliFrame(
                 Effect.gen(function* () {
                   let firstInit = false;
                   if (
@@ -17924,6 +17941,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           hasPendingBackgroundWork: Effect.gen(function* () {
             // A wakeup can be up to an hour out, past the idle timeout, and dies with the process.
             if (
+              framesInFlight > 0 ||
               scheduledWakeupsByNativeThread.size > 0 ||
               sessionCronNativeThreads.size > 0 ||
               heldTurnNotificationsByNativeThread.size > 0
@@ -17982,8 +18000,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             }
             return false;
           }),
-          // A CLI turn reaches an idle session through its wake buffer and emits no event.
-          backgroundWorkGeneration: () => wakeBufferGeneration,
+          backgroundWorkGeneration: () => frameGeneration,
           hasPendingBackgroundWorkForThread,
           ensureThread: Effect.fn("ClaudeAdapter.ensureThread")(
             function* (threadInput: ProviderAdapter.ProviderAdapterEnsureThreadInput) {
