@@ -8,7 +8,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -652,7 +654,9 @@ func TestCarriesWritesNothing(t *testing.T) {
 }
 
 // A git that hangs while T3 offers a move holds neither the request nor an
-// upgrade's drain past offerReadTimeout: the daemon kills it.
+// upgrade's drain past offerReadTimeout: the daemon kills it with every
+// process it started, and stops waiting on a pipe that one which left its
+// process group still holds.
 func TestOfferReadsStopAtTheirDeadline(t *testing.T) {
 	a := "example.com/x/a"
 	w := newTestWorld(t, a)
@@ -665,13 +669,29 @@ func TestOfferReadsStopAtTheirDeadline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	setsid, err := exec.LookPath("setsid")
+	if err != nil {
+		t.Fatal(err)
+	}
 	bin := t.TempDir()
-	pids := filepath.Join(bin, "pids")
-	write(t, filepath.Join(bin, "git"), "#!/bin/sh\ncase \"$*\" in *refs/heads) echo $$ >> "+pids+"; exec sleep 60;; esac\nexec "+git+" \"$@\"\n")
+	group, escaped := filepath.Join(bin, "group"), filepath.Join(bin, "escaped")
+	write(t, filepath.Join(bin, "git"), "#!/bin/sh\ncase \"$*\" in *refs/heads)\n"+
+		"  echo $$ >> "+group+"\n"+
+		"  sleep 20 & echo $! >> "+group+"\n"+
+		"  "+setsid+" sleep 20 & echo $! >> "+escaped+"\n"+
+		"  wait;;\nesac\nexec "+git+" \"$@\"\n")
 	if err := os.Chmod(filepath.Join(bin, "git"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	t.Cleanup(func() {
+		b, _ := os.ReadFile(escaped)
+		for _, pid := range strings.Fields(string(b)) {
+			if n, err := strconv.Atoi(pid); err == nil {
+				_ = syscall.Kill(n, syscall.SIGKILL)
+			}
+		}
+	})
 	for _, body := range []string{
 		`{"method": "carries", "thread": "t1"}`,
 		`{"method": "clashes", "world": "w", "repos": [{"repo": "` + a + `", "branches": []}]}`,
@@ -682,14 +702,66 @@ func TestOfferReadsStopAtTheirDeadline(t *testing.T) {
 			t.Errorf("%s: %v after %s", body, err, took)
 		}
 	}
-	b, _ := os.ReadFile(pids)
-	if hung := strings.Fields(string(b)); len(hung) != 2 {
-		t.Errorf("%d reads hung, want 2", len(hung))
+	b, _ := os.ReadFile(group)
+	if hung := strings.Fields(string(b)); len(hung) != 4 {
+		t.Errorf("%d processes of hung reads, want 4", len(hung))
 	} else {
 		for _, pid := range hung {
-			if _, err := os.Stat("/proc/" + pid); !os.IsNotExist(err) {
-				t.Errorf("the hung git %s still runs", pid)
+			if !exited(pid) {
+				t.Errorf("%s of a hung git still runs", pid)
 			}
+		}
+	}
+}
+
+// exited waits a moment for pid to end. A killed grandchild stays a zombie
+// until its new parent reaps it, which counts as ended.
+func exited(pid string) bool {
+	for range 20 {
+		b, err := os.ReadFile("/proc/" + pid + "/stat")
+		if err != nil {
+			return true
+		}
+		// The state follows the command name, which may hold spaces.
+		if s := string(b); strings.HasPrefix(s[strings.LastIndexByte(s, ')')+1:], " Z") {
+			return true
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return false
+}
+
+// A user's core.fsmonitor hook would run under a view's diff-index, though
+// it reads only the index: one that hangs held carries past its deadline,
+// and outlived it.
+func TestOfferReadsSkipFSMonitor(t *testing.T) {
+	a := "example.com/x/a"
+	w := newTestWorld(t, a)
+	m, _ := newTestMachine(t, w, defaultPolicy)
+	th := registerThread(t, m, "t1", 11)
+	if _, err := m.ensureAdmin(th, m.repo("w", a)); err != nil {
+		t.Fatal(err)
+	}
+	defer func(d time.Duration) { offerReadTimeout = d }(offerReadTimeout)
+	offerReadTimeout = 2 * time.Second
+	hook := filepath.Join(t.TempDir(), "fsmonitor")
+	pids := hook + ".pids"
+	write(t, hook, "#!/bin/sh\necho $$ >> "+pids+"\nexec sleep 13\n")
+	if err := os.Chmod(hook, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CONFIG_COUNT", "3")
+	t.Setenv("GIT_CONFIG_KEY_2", "core.fsmonitor")
+	t.Setenv("GIT_CONFIG_VALUE_2", hook)
+	start := time.Now()
+	_, err := hostRequest(t, m, `{"method": "carries", "thread": "t1"}`)
+	if took := time.Since(start); err != nil || took > offerReadTimeout+time.Second {
+		t.Errorf("carries: %v after %s", err, took)
+	}
+	b, _ := os.ReadFile(pids)
+	for _, pid := range strings.Fields(string(b)) {
+		if !exited(pid) {
+			t.Errorf("the fsmonitor hook %s still runs", pid)
 		}
 	}
 }
