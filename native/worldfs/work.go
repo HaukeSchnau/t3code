@@ -147,7 +147,9 @@ func inspectAdmin(ctx context.Context, admin string) (work, error) {
 	if err := w.inspectHead(ctx, "", env, true); err != nil {
 		return w, err
 	}
-	out, err := runGitContext(ctx, "", env, "diff-index", "--cached", "--name-only", "HEAD")
+	// --cached reads no file of the view, yet loading the index runs a
+	// core.fsmonitor hook, or starts git's watcher on the daemon's cwd.
+	out, err := runGitContext(ctx, "", env, "-c", "core.fsmonitor=false", "diff-index", "--cached", "--name-only", "HEAD")
 	if err != nil {
 		return w, err
 	}

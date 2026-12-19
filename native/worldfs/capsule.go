@@ -178,8 +178,9 @@ var offerReadTimeout = 10 * time.Second
 
 // carries answers, per repo export would carry, at least the branches it
 // would bring, so T3 can ask the target's clashes before it stops the
-// thread. It holds nothing and writes nothing. A bookmark that jj's snapshot
-// moves with an edit is left to import's check.
+// thread. It holds nothing and writes nothing, so it reads git alone: a
+// bookmark git doesn't show as jj holds it, such as one jj's snapshot moves
+// with an edit, is left to import's check.
 func (m *machine) carries(t *thread) ([]carried, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), offerReadTimeout)
 	defer cancel()
