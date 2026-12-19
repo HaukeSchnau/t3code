@@ -451,6 +451,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
     }) => Effect.Effect<void>;
     readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
     readonly hasPendingBackgroundWorkForThread?: Effect.Effect<boolean>;
+    readonly backgroundWorkGeneration?: () => number;
     readonly backgroundTasksEndWithProcess?: boolean;
     readonly canResumeAfterRestart?: boolean;
     readonly runtimeIdleTimeoutMs?: number;
@@ -588,6 +589,9 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
           ...(options.hasPendingBackgroundWork === undefined
             ? {}
             : { hasPendingBackgroundWork: options.hasPendingBackgroundWork }),
+          ...(options.backgroundWorkGeneration === undefined
+            ? {}
+            : { backgroundWorkGeneration: options.backgroundWorkGeneration }),
           ...(options.hasPendingBackgroundWorkForThread === undefined
             ? {}
             : {
@@ -699,6 +703,7 @@ function layerTest(input: {
   };
   readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
   readonly hasPendingBackgroundWorkForThread?: Effect.Effect<boolean>;
+  readonly backgroundWorkGeneration?: () => number;
   readonly backgroundTasksEndWithProcess?: boolean;
   readonly canResumeAfterRestart?: boolean;
   readonly runtimeIdleTimeoutMs?: number;
@@ -758,6 +763,9 @@ function layerTest(input: {
       ...(input.hasPendingBackgroundWork === undefined
         ? {}
         : { hasPendingBackgroundWork: input.hasPendingBackgroundWork }),
+      ...(input.backgroundWorkGeneration === undefined
+        ? {}
+        : { backgroundWorkGeneration: input.backgroundWorkGeneration }),
       ...(input.hasPendingBackgroundWorkForThread === undefined
         ? {}
         : { hasPendingBackgroundWorkForThread: input.hasPendingBackgroundWorkForThread }),
@@ -1755,6 +1763,53 @@ it.effect("ProviderSessionManagerV2 keeps an idle session open while an MCP sign
     }).pipe(
       Effect.provide(
         layerTest({ state, idleTimeoutMs: 1_000, mcpSignInStart: Effect.sleep("2 minutes") }),
+      ),
+    );
+  }),
+);
+
+it.effect("ProviderSessionManagerV2 keeps an idle session that takes in work after its probe", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    // A CLI turn reaches the runtime right after the idle probe found nothing, and emits no event.
+    const work = { pending: false, generation: 0, arrivals: 1 };
+    const hasPendingBackgroundWork = Effect.sync(() => {
+      const pending = work.pending;
+      if (work.arrivals > 0) {
+        work.arrivals -= 1;
+        work.pending = true;
+        work.generation += 1;
+      }
+      return pending;
+    });
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread-provider-session-manager-work-after-probe");
+      yield* eventSink.write({
+        events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+      });
+      const providerSessionId = idAllocator.derive.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+      });
+      yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+
+      yield* TestClock.adjust("1 minute");
+      assert.isTrue(yield* manager.isLive(providerSessionId));
+      // The next idle check releases the session once that turn has ended.
+      work.pending = false;
+      yield* TestClock.adjust("1 minute");
+      assert.isFalse(yield* manager.isLive(providerSessionId));
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          state,
+          idleTimeoutMs: 60_000,
+          hasPendingBackgroundWork,
+          backgroundWorkGeneration: () => work.generation,
+        }),
       ),
     );
   }),
