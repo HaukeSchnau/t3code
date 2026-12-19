@@ -11,7 +11,7 @@ import * as Schema from "effect/Schema";
 import { registeredThreadKey } from "../world/ThreadWorldLauncher.ts";
 import { worldfsRequest, worldfsSocketPath } from "../world/WorldfsClient.ts";
 
-// carries reads jj's operation log and the mirror's history of each repo, as export does.
+// worldfs gives up on both reads after 10 s itself; these bound a daemon that stops answering.
 const CARRIES_TIMEOUT_MS = 60_000;
 const CLASHES_TIMEOUT_MS = 10_000;
 

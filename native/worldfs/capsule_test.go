@@ -651,6 +651,49 @@ func TestCarriesWritesNothing(t *testing.T) {
 	}
 }
 
+// A git that hangs while T3 offers a move holds neither the request nor an
+// upgrade's drain past offerReadTimeout: the daemon kills it.
+func TestOfferReadsStopAtTheirDeadline(t *testing.T) {
+	a := "example.com/x/a"
+	w := newTestWorld(t, a)
+	m, _ := newTestMachine(t, w, defaultPolicy)
+	th := registerThread(t, m, "t1", 11)
+	checkedOut(t, m, th, a)
+	defer func(d time.Duration) { offerReadTimeout = d }(offerReadTimeout)
+	offerReadTimeout = 200 * time.Millisecond
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	pids := filepath.Join(bin, "pids")
+	write(t, filepath.Join(bin, "git"), "#!/bin/sh\ncase \"$*\" in *refs/heads) echo $$ >> "+pids+"; exec sleep 60;; esac\nexec "+git+" \"$@\"\n")
+	if err := os.Chmod(filepath.Join(bin, "git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	for _, body := range []string{
+		`{"method": "carries", "thread": "t1"}`,
+		`{"method": "clashes", "world": "w", "repos": [{"repo": "` + a + `", "branches": []}]}`,
+	} {
+		start := time.Now()
+		_, err := hostRequest(t, m, body)
+		if took := time.Since(start); err == nil || !strings.Contains(err.Error(), "deadline exceeded") || took > 5*time.Second {
+			t.Errorf("%s: %v after %s", body, err, took)
+		}
+	}
+	b, _ := os.ReadFile(pids)
+	if hung := strings.Fields(string(b)); len(hung) != 2 {
+		t.Errorf("%d reads hung, want 2", len(hung))
+	} else {
+		for _, pid := range hung {
+			if _, err := os.Stat("/proc/" + pid); !os.IsNotExist(err) {
+				t.Errorf("the hung git %s still runs", pid)
+			}
+		}
+	}
+}
+
 // A repo that fails to import takes back what it made; those before it stay.
 func TestImportFailureCleansUp(t *testing.T) {
 	a, b := "example.com/x/a", "example.com/x/b"

@@ -84,10 +84,12 @@ with a card the user accepts, while capsules let an agent move its own world thr
   mirror's `refs/heads`, shared by every thread there, so worldfs's import refuses a capsule that
   brings a branch the target holds at another commit. On 16 Dec that refusal came after a
   16-minute stop, pack and copy. The source now sends the branches its worldfs says the capsule
-  would carry (`carries`, which writes nothing) with the offer, and the target answers with
-  import's own check (`clashes`), so the move fails at `offered` with the thread untouched and the
-  branch named (`capsules/branchClash.ts`). Import keeps its check, the only one when either side
-  runs an older T3 or worldfs. Such a thread stays until the branches agree: carrying the thread's
+  would carry (`carries`) with the offer, and the target answers with import's own check
+  (`clashes`), so the move fails at `offered` with the thread untouched and the branch named
+  (`capsules/branchClash.ts`). `carries` writes nothing and runs no jj. For a jj checkout it names
+  every branch of the mirror that no remote or tag reaches, other threads' too, because export's
+  jj snapshot imports them all. Import keeps its check, the only one when either side runs an
+  older T3 or worldfs. Such a thread stays until the branches agree: carrying the thread's
   branch beside the target's (#479) lost commits and repointed other threads' branches in review,
   and Phase 4b retires legacy worlds (fu-e3a46e25). Task Worlds keep private git state.
 - **Import fetches** take what a source's checkouts use and the target's blobless mirror lacks from

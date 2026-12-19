@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -415,7 +416,7 @@ func (m *machine) status(t *thread) okResult {
 		s := repoStatus{Repo: it.name, Dir: t.target(it.name), Version: it.version, State: "view"}
 		var err error
 		if it.phase == phaseView {
-			s.work, err = inspectAdmin(it.admin)
+			s.work, err = inspectAdmin(context.Background(), it.admin)
 			s.Following = err == nil && !it.pinned && follows(it.admin, it.version)
 		} else {
 			s.State, s.CheckedOutAt = "checked-out", it.checkedOutAt
