@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/sha1"
 	"encoding/binary"
 	"encoding/hex"
@@ -34,17 +35,30 @@ const jjNoSigning = "signing.behavior=drop"
 
 // gitCmd builds a git command. env replaces nothing; it is appended.
 func gitCmd(dir string, env []string, args ...string) *exec.Cmd {
-	cmd := exec.Command("git", args...)
+	return gitCmdContext(context.Background(), dir, env, args...)
+}
+
+// gitCmdContext is gitCmd, killed once ctx is done.
+func gitCmdContext(ctx context.Context, dir string, env []string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
 	cmd.Env = append(append(os.Environ(), noLazyFetch...), env...)
 	return cmd
 }
 
 func runGit(dir string, env []string, args ...string) (string, error) {
-	cmd := gitCmd(dir, env, args...)
+	return runGitContext(context.Background(), dir, env, args...)
+}
+
+// runGitContext is runGit, killed once ctx is done.
+func runGitContext(ctx context.Context, dir string, env []string, args ...string) (string, error) {
+	cmd := gitCmdContext(ctx, dir, env, args...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
+	if err != nil && ctx.Err() != nil {
+		err = ctx.Err()
+	}
 	if err != nil {
 		return string(out), fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
 	}
