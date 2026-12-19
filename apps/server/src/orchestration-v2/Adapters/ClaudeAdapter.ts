@@ -5076,11 +5076,27 @@ function claudeForkedSkillToolUseId(
     : undefined;
 }
 
-function claudeEndedTaskIds(messages: ReadonlyArray<SDKMessage>): ReadonlySet<string> {
+function claudeNotifiedTaskIds(messages: ReadonlyArray<SDKMessage>): ReadonlySet<string> {
   return new Set(
     messages.flatMap((entry) =>
       entry.type === "system" && entry.subtype === "task_notification" ? [entry.task_id] : [],
     ),
+  );
+}
+
+// A resumed task keeps its task id under a new run id, and the SDK sorts a task's run ids in the
+// order its runs opened. Older CLIs, and tasks the CLI did not register, send no run id.
+function claudeEndsTaskRun(
+  messages: ReadonlyArray<SDKMessage>,
+  taskId: string,
+  runId: string | undefined,
+): boolean {
+  return messages.some(
+    (entry) =>
+      entry.type === "system" &&
+      entry.subtype === "task_notification" &&
+      entry.task_id === taskId &&
+      (entry.run_id === undefined || runId === undefined || entry.run_id >= runId),
   );
 }
 
@@ -6061,8 +6077,16 @@ function isClaudeIdleWakeFrame(message: SDKMessage): boolean {
       return message.subtype === "init" || message.subtype === "task_notification";
     case "rate_limit_event":
       return true;
-    case "assistant":
-      return message.error === "rate_limit" && message.parent_tool_use_id == null;
+    case "assistant": {
+      // The CLI words a refused request as a single text block; any other block is model output.
+      const [block, ...rest] = message.message.content;
+      return (
+        message.error === "rate_limit" &&
+        message.parent_tool_use_id == null &&
+        rest.length === 0 &&
+        (block === undefined || block.type === "text")
+      );
+    }
     case "result":
       return (
         isClaudeEmptyTaskNotificationSuccess(message) ||
@@ -7751,6 +7775,18 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         const listedBackgroundTaskIds = yield* Ref.make(new Set<string>());
         // Roster entries carry only Claude's task id; the timeline item is keyed by the tool call.
         const toolUseIdsByTaskId = yield* Ref.make(new Map<string, string>());
+        // Roster entries carry no run id either; an end that names an earlier run is late.
+        const latestTaskRunIds = new Map<string, string>();
+        const noteTaskRun = (taskId: string, runId: unknown) => {
+          const latest = latestTaskRunIds.get(taskId);
+          if (typeof runId !== "string" || (latest !== undefined && latest >= runId)) return;
+          latestTaskRunIds.delete(taskId);
+          latestTaskRunIds.set(taskId, runId);
+          for (const oldest of latestTaskRunIds.keys()) {
+            if (latestTaskRunIds.size <= LISTED_BACKGROUND_TASK_IDS_MAX) break;
+            latestTaskRunIds.delete(oldest);
+          }
+        };
         const claudeMonitors = yield* Ref.make<{
           readonly calls: ReadonlySet<string>;
           readonly tasks: ReadonlyMap<
@@ -12710,27 +12746,33 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             latch.end === undefined ? messages.length - 1 : messages.indexOf(latch.end);
           const retired = messages.slice(0, endIndex + 1);
           const later = messages.slice(endIndex + 1);
-          const retiredTaskIds = claudeEndedTaskIds(retired);
+          const notifiedTaskIds = claudeNotifiedTaskIds(retired);
+          const endedTaskIds = new Set(
+            [...notifiedTaskIds].filter((taskId) =>
+              claudeEndsTaskRun(retired, taskId, latestTaskRunIds.get(taskId)),
+            ),
+          );
           const settledToolUseIds = claudeSettledSubagentToolUseIds(retired);
           const kept = [
             ...retired.filter(
               (entry) =>
                 entry.type === "system" &&
                 entry.subtype === "task_started" &&
-                !retiredTaskIds.has(entry.task_id) &&
+                !claudeEndsTaskRun(retired, entry.task_id, entry.run_id) &&
                 (entry.tool_use_id === undefined || !settledToolUseIds.has(entry.tool_use_id)),
             ),
             ...later,
           ];
-          if (!(yield* replaceWakeBuffer(nativeThreadId, buffered, kept, retiredTaskIds))) return;
-          for (const taskId of retiredTaskIds) {
+          if (!(yield* replaceWakeBuffer(nativeThreadId, buffered, kept, notifiedTaskIds))) return;
+          for (const taskId of notifiedTaskIds) {
+            yield* clearOpaqueBackgroundTaskReplayTombstone(nativeThreadId, taskId);
+            if (!endedTaskIds.has(taskId)) continue;
             yield* clearPendingBackgroundTask(nativeThreadId, taskId);
             yield* clearTaskIdFromNativeThreadSet(
               wakeEligibleBackgroundTasksByNativeThread,
               nativeThreadId,
               taskId,
             );
-            yield* clearOpaqueBackgroundTaskReplayTombstone(nativeThreadId, taskId);
           }
           if (
             heldTurnNotificationsByNativeThread.get(nativeThreadId)?.turn !==
@@ -12738,7 +12780,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           ) {
             yield* releaseHeldTurnNotifications(nativeThreadId);
           }
-          yield* endClaudeMonitorTasks((taskId) => retiredTaskIds.has(taskId));
+          yield* endClaudeMonitorTasks((taskId) => endedTaskIds.has(taskId));
           const providerThread = (yield* Ref.get(lastProviderThreadByNativeThread)).get(
             nativeThreadId,
           );
@@ -12945,6 +12987,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             for (const entry of roster) {
               const task = parseClaudeBackgroundTaskEntry(entry, monitorTasks, toolUseIds);
               if (task !== null) {
+                noteTaskRun(task.taskId, Reflect.get(entry, "run_id"));
                 // A foreground command Claude moved to the background first appears here.
                 nextTasks.push({
                   ...backgroundTaskLaunch(input.activeContext, task.nativeItemId),
@@ -12958,6 +13001,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             if (!isClaudeNonSubagentTask(message)) {
               return false;
             }
+            noteTaskRun(message.task_id, message.run_id);
             const toolUseId = message.tool_use_id?.trim() || undefined;
             if (toolUseId !== undefined) {
               // A foreground command can move to the background later, so remember every one.
@@ -12991,6 +13035,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             });
             rosterChanged = true;
           } else if (message.type === "system" && message.subtype === "task_notification") {
+            const latestRunId = latestTaskRunIds.get(message.task_id);
+            if (!claudeEndsTaskRun([message], message.task_id, latestRunId)) return false;
             yield* endClaudeMonitorTasks((taskId) => taskId === message.task_id);
             yield* Ref.update(toolUseIdsByTaskId, (current) => {
               if (!current.has(message.task_id)) return current;
@@ -14242,6 +14288,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   messages: [...entry.messages, message],
                 });
               });
+              wakeBufferGeneration += 1;
             }
             if (!appliedSubagentOutcomes.has(message) && isRegistered) {
               yield* discardBufferedSubagentStarts(
@@ -17878,23 +17925,30 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             const latches = yield* Ref.get(requestedContinuations);
             // An offered wake can wait in T3's queue for hours, such as behind a usage limit. Once
             // every CLI turn in its buffer has ended without output, a fresh process completes its
-            // run empty and loses nothing, so neither the buffer nor the tasks it ended pin this one.
-            const heldWakeEndedTasks = new Map(
+            // run empty and loses nothing, so neither the buffer nor the task runs it ended pin
+            // this one.
+            const heldWakeBuffers = new Map(
               [...buffers].flatMap(([nativeThreadId, { messages }]) =>
                 latches.get(nativeThreadId)?.retired === null &&
                 messages.every(isClaudeIdleWakeFrame) &&
                 !messages
                   .slice(messages.findLastIndex((entry) => entry.type === "result") + 1)
                   .some(isClaudeRootTurnFrame)
-                  ? [[nativeThreadId, claudeEndedTaskIds(messages)] as const]
+                  ? [[nativeThreadId, messages] as const]
                   : [],
               ),
             );
             for (const [nativeThreadId, roster] of yield* Ref.get(
               pendingBackgroundTasksByNativeThread,
             )) {
-              const ended = heldWakeEndedTasks.get(nativeThreadId);
-              if ([...roster.keys()].some((taskId) => !ended?.has(taskId))) {
+              const held = heldWakeBuffers.get(nativeThreadId);
+              if (
+                [...roster.keys()].some(
+                  (taskId) =>
+                    held === undefined ||
+                    !claudeEndsTaskRun(held, taskId, latestTaskRunIds.get(taskId)),
+                )
+              ) {
                 return true;
               }
             }
@@ -17905,9 +17959,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             }
             for (const [nativeThreadId, entry] of buffers) {
               if (
-                !heldWakeEndedTasks.has(nativeThreadId) &&
+                !heldWakeBuffers.has(nativeThreadId) &&
                 entry.messages.some(
                   (message) =>
+                    isClaudeTurnStartMessage(message) ||
                     message.type === "user" ||
                     message.type === "assistant" ||
                     message.type === "result",

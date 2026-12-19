@@ -7965,11 +7965,63 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  const refusal = [
+    F.assistantError("rate_limit", { text: "API Error: Request rejected (429)" }),
+    F.result({
+      result: "API Error: Request rejected (429)",
+      isError: true,
+      apiErrorStatus: 429,
+      terminalReason: "api_error",
+      origin: { kind: "task-notification" },
+    }),
+  ];
+  const wakeTaskRun = (runId: string) => ({
+    started: F.taskStarted({
+      taskId: WAKE_TASK_ID,
+      toolUseId: WAKE_TOOL_USE_ID,
+      description: WAKE_TASK_DESCRIPTION,
+      isBackgrounded: true,
+      taskType: "local_bash",
+      runId,
+    }),
+    ended: F.taskNotification({
+      taskId: WAKE_TASK_ID,
+      toolUseId: WAKE_TOOL_USE_ID,
+      summary: WAKE_SUMMARY,
+      runId,
+    }),
+  });
+  const holdWake = Effect.fn(function* () {
+    const h = yield* makeClaudeHarness();
+    yield* h.startTurn("Run the build in the background.");
+    yield* h.claude.emitAll([wakeTaskRun("001").started, turnOneResult]);
+    yield* h.awaitTerminal(1);
+    yield* h.claude.emitAndWait(wakeTaskRun("001").ended);
+    yield* h.claude.emitAndWait(F.init());
+    yield* h.awaitContinuation(1);
+    return h;
+  });
+
   // Only the held wake's run replays its buffer, so a usage limit after real output must not let
   // the session go.
   const reply = "The build failed in src/compiler.ts. I will check the log.";
   const agentTask = { task_id: "child-review", task_type: "local_agent", description: "Inspect" };
   it.effect.each([
+    {
+      did: "called a tool in the reply the limit refused",
+      frames: [
+        F.assistantToolUse(
+          { id: "toolu_refused", name: "Read", input: { file_path: "/a" } },
+          { error: "rate_limit" },
+        ),
+      ],
+      replayed: (h: ClaudeHarness) =>
+        assert.isTrue(
+          h.harness
+            .eventsOf("turn_item.updated")
+            .some((event) => event.turnItem.nativeItemRef?.nativeId === "toolu_refused"),
+        ),
+    },
     {
       did: "replied and read a file",
       frames: [
@@ -8011,30 +8063,48 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
     },
   ])("keeps a held wake that $did before a usage limit", ({ frames, replayed }) =>
     Effect.gen(function* () {
-      const h = yield* makeClaudeHarness();
-      yield* h.startTurn("Run the build in the background.");
-      yield* h.claude.emitAll([wakeTaskStarted, turnOneResult]);
-      yield* h.awaitTerminal(1);
-      yield* h.claude.emitAndWait(wakeNotification);
-      yield* h.claude.emitAndWait(F.init());
-      yield* h.awaitContinuation(1);
-      for (const frame of [
-        ...frames,
-        F.assistantError("rate_limit", { text: "API Error: Request rejected (429)" }),
-        F.result({
-          result: "API Error: Request rejected (429)",
-          isError: true,
-          apiErrorStatus: 429,
-          terminalReason: "api_error",
-          origin: { kind: "task-notification" },
-        }),
-      ]) {
+      const h = yield* holdWake();
+      for (const frame of [...frames, ...refusal]) {
         yield* h.claude.emitAndWait(frame);
       }
       assert.isTrue(yield* h.hasPendingBackgroundWork);
       yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: 2 });
       yield* h.awaitTerminal(2);
       replayed(h);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("keeps a held wake whose turn has started but not yet replied", () =>
+    Effect.gen(function* () {
+      const h = yield* holdWake();
+      assert.isTrue(yield* h.hasPendingBackgroundWork);
+      yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: 2 });
+      yield* h.claude.emitAll([wakeAssistant, wakeResult]);
+      yield* h.awaitTerminal(2);
+      assert.include(h.harness.assistantText(), WAKE_ASSISTANT_TEXT);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  // A restarted task keeps its id under a new run id, and the old run's end can arrive late.
+  it.effect("keeps a session whose task runs again after the run a held wake ended", () =>
+    Effect.gen(function* () {
+      const h = yield* holdWake();
+      yield* h.claude.emitAll(refusal);
+      yield* h.claude.emitAll([
+        F.bgTasksChanged([
+          { task_id: WAKE_TASK_ID, task_type: "local_bash", description: "Rerun", run_id: "002" },
+        ]),
+        wakeTaskRun("002").started,
+      ]);
+      yield* h.claude.emitAndWait(wakeTaskRun("001").ended);
+      assert.isTrue(yield* h.hasPendingBackgroundWork);
+      // The queue drops the held wake, which retires the runs its buffer ended.
+      yield* (yield* h.awaitContinuation(1)).clearIfCurrent!();
+      assert.deepEqual(
+        h.publishedRoster().map((task) => task.taskId),
+        [WAKE_TASK_ID],
+      );
+      assert.isTrue(yield* h.hasPendingBackgroundWork);
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
