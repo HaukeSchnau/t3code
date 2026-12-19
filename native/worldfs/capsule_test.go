@@ -812,6 +812,92 @@ func TestOfferReadsKillWhatGitLeftRunning(t *testing.T) {
 	}
 }
 
+// An offer read's group kill names git's group itself, not its number. A
+// git that fails while a helper in a session of its own holds its stdout is
+// reaped a WaitDelay before the kill, and meanwhile another process can take
+// its number. The test hands the number to one, in a PID namespace of its own
+// where it may set ns_last_pid.
+func TestOfferReadsSpareAReusedProcessGroup(t *testing.T) {
+	if os.Getenv("WORLDFS_TEST_PIDNS") == "" {
+		ns := []string{"--user", "--map-root-user", "--pid", "--fork", "--mount-proc"}
+		if err := exec.Command("unshare", append(ns, "true")...).Run(); err != nil {
+			t.Skipf("no unprivileged PID namespace here: %v", err)
+		}
+		inner := exec.Command("unshare", append(ns, os.Args[0], "-test.run=^TestOfferReadsSpareAReusedProcessGroup$", "-test.v")...)
+		inner.Env = append(os.Environ(), "WORLDFS_TEST_PIDNS=1")
+		out, err := inner.CombinedOutput()
+		if err != nil || !strings.Contains(string(out), "--- PASS") {
+			t.Fatalf("in a PID namespace: %v\n%s", err, out)
+		}
+		return
+	}
+	a := "example.com/x/a"
+	w := newTestWorld(t, a)
+	m, _ := newTestMachine(t, w, defaultPolicy)
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	setsid, err := exec.LookPath("setsid")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	gitPid := filepath.Join(bin, "git.pid")
+	write(t, filepath.Join(bin, "git"), "#!/bin/sh\ncase \"$*\" in *refs/heads)\n"+
+		"  echo $$ > "+shq(gitPid+".tmp")+"; mv "+shq(gitPid+".tmp")+" "+shq(gitPid)+"\n"+
+		"  "+shq(setsid)+" sleep 20 & exit 1;;\nesac\nexec "+shq(git)+" \"$@\"\n")
+	if err := os.Chmod(filepath.Join(bin, "git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+
+	// Once git is reaped, a new session takes its number.
+	took := make(chan *exec.Cmd, 1)
+	go func() {
+		var pid int
+		for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(2 * time.Millisecond) {
+			b, _ := os.ReadFile(gitPid)
+			if pid, _ = strconv.Atoi(strings.TrimSpace(string(b))); pid > 0 {
+				if _, err := os.Stat("/proc/" + strconv.Itoa(pid)); os.IsNotExist(err) {
+					break
+				}
+			}
+		}
+		for range 50 {
+			if err := os.WriteFile("/proc/sys/kernel/ns_last_pid", []byte(strconv.Itoa(pid-1)), 0); err != nil {
+				break
+			}
+			v := exec.Command("sleep", "30")
+			v.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+			if v.Start() != nil {
+				break
+			}
+			if v.Process.Pid == pid {
+				took <- v
+				return
+			}
+			_ = v.Process.Kill()
+			_ = v.Wait()
+		}
+		took <- nil
+	}()
+	_, _ = hostRequest(t, m, `{"method": "clashes", "world": "w", "repos": [{"repo": "`+a+`", "branches": []}]}`)
+	var v *exec.Cmd
+	select {
+	case v = <-took:
+	default:
+		t.Fatal("no process took git's number before the read ended")
+	}
+	if v == nil {
+		t.Fatal("no process took git's number")
+	}
+	defer func() { _ = v.Process.Kill(); _ = v.Wait() }()
+	if exited(strconv.Itoa(v.Process.Pid), 300*time.Millisecond) {
+		t.Errorf("the read killed %d, an unrelated session that took git's number", v.Process.Pid)
+	}
+}
+
 // git keeps no branch beside one whose name is a directory of it, so an
 // import of topic fails where topic/x exists, and of feat/y where feat
 // does. The offer names those too.

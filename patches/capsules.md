@@ -96,9 +96,10 @@ with a card the user accepts, while capsules let an agent move its own world thr
   branch jj has deleted, until a jj command in the checkout exports the deletion. Neither is
   worth reading jj's store without jj. Import keeps its check. It is the only one when either
   side runs an older T3 or worldfs, or when a read for the offer fails or takes over 10 s, which
-  skips the offer's check. Such a thread stays until the branches agree: carrying the thread's
-  branch beside the target's (#479) lost commits and repointed other threads' branches in review,
-  and Phase 4b retires legacy worlds (fu-e3a46e25). Task Worlds keep private git state.
+  skips the offer's check, even for a clash worldfs found before a mirror that hung, since T3
+  stops waiting as worldfs gives up. Such a thread stays until the branches agree: carrying the
+  thread's branch beside the target's (#479) lost commits and repointed other threads' branches
+  in review, and Phase 4b retires legacy worlds (fu-e3a46e25). Task Worlds keep private git state.
 - **Import fetches** take what a source's checkouts use and the target's blobless mirror lacks from
   the forge. For a private repository worldfs sends the token the machine cache sync uses, when
   infra names a readable token file, by absolute path, for an HTTPS origin's host in
