@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/sha1"
 	"encoding/binary"
 	"encoding/hex"
@@ -17,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -34,17 +36,49 @@ const jjNoSigning = "signing.behavior=drop"
 
 // gitCmd builds a git command. env replaces nothing; it is appended.
 func gitCmd(dir string, env []string, args ...string) *exec.Cmd {
-	cmd := exec.Command("git", args...)
+	return gitCmdContext(context.Background(), dir, env, args...)
+}
+
+// gitCmdContext is gitCmd, killed once ctx is done with every process it
+// started in its group: one left running, such as a core.fsmonitor hook,
+// holds git's pipes open, and Wait waits for it. A git whose ctx can't end
+// stays in the daemon's group, so an interrupt to the daemon reaches it,
+// and Wait lets a hook's leftovers finish.
+func gitCmdContext(ctx context.Context, dir string, env []string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
 	cmd.Env = append(append(os.Environ(), noLazyFetch...), env...)
+	if ctx.Done() == nil {
+		return cmd
+	}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		if errors.Is(err, syscall.ESRCH) {
+			return os.ErrProcessDone
+		}
+		return err
+	}
+	// One that left the group, such as a signature verifier that
+	// log.showSignature starts under reflog and that calls setsid, outlives
+	// the kill. WaitDelay only stops waiting on its pipe.
+	cmd.WaitDelay = time.Second
 	return cmd
 }
 
 func runGit(dir string, env []string, args ...string) (string, error) {
-	cmd := gitCmd(dir, env, args...)
+	return runGitContext(context.Background(), dir, env, args...)
+}
+
+// runGitContext is runGit, killed once ctx is done.
+func runGitContext(ctx context.Context, dir string, env []string, args ...string) (string, error) {
+	cmd := gitCmdContext(ctx, dir, env, args...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
+	if err != nil && ctx.Err() != nil {
+		err = ctx.Err()
+	}
 	if err != nil {
 		return string(out), fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
 	}

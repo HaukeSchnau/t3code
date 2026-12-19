@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -47,6 +48,8 @@ type request struct {
 	Stopped bool     `json:"stopped"`
 	// Brief asks status for the repos alone, without reading their work.
 	Brief bool `json:"brief"`
+	// Repos is what a source host's carries answered, for clashes.
+	Repos []carried `json:"repos"`
 }
 
 // startServing accepts connections until the listener closes or reaches
@@ -239,6 +242,22 @@ func (m *machine) call(req request, pid int) (okResult, error) {
 			return nil, err
 		}
 		return okResult{"ok": true, "repos": repos}, nil
+	case "carries":
+		t, err := m.thread(req.Thread, pid)
+		if err != nil {
+			return nil, err
+		}
+		repos, err := m.carries(t)
+		if err != nil {
+			return nil, err
+		}
+		return okResult{"ok": true, "repos": repos}, nil
+	case "clashes":
+		clashes, err := m.clashes(req.World, req.Repos)
+		if err != nil {
+			return nil, err
+		}
+		return okResult{"ok": true, "clashes": clashes}, nil
 	case "sync":
 		// A launch calls this from its new namespace before it starts
 		// the command, so a checkout or catalog change that raced the
@@ -397,7 +416,7 @@ func (m *machine) status(t *thread) okResult {
 		s := repoStatus{Repo: it.name, Dir: t.target(it.name), Version: it.version, State: "view"}
 		var err error
 		if it.phase == phaseView {
-			s.work, err = inspectAdmin(it.admin)
+			s.work, err = inspectAdmin(context.Background(), it.admin)
 			s.Following = err == nil && !it.pinned && follows(it.admin, it.version)
 		} else {
 			s.State, s.CheckedOutAt = "checked-out", it.checkedOutAt
