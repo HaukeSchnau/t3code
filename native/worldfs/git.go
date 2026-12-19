@@ -41,11 +41,16 @@ func gitCmd(dir string, env []string, args ...string) *exec.Cmd {
 
 // gitCmdContext is gitCmd, killed once ctx is done with every process it
 // started in its group: one left running, such as a core.fsmonitor hook,
-// holds git's pipes open, and Wait waits for it.
+// holds git's pipes open, and Wait waits for it. A git whose ctx can't end
+// stays in the daemon's group, so an interrupt to the daemon reaches it,
+// and Wait lets a hook's leftovers finish.
 func gitCmdContext(ctx context.Context, dir string, env []string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
 	cmd.Env = append(append(os.Environ(), noLazyFetch...), env...)
+	if ctx.Done() == nil {
+		return cmd
+	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
 		err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
@@ -54,7 +59,9 @@ func gitCmdContext(ctx context.Context, dir string, env []string, args ...string
 		}
 		return err
 	}
-	// One that left the group may still hold a pipe.
+	// One that left the group, such as a signature verifier that
+	// log.showSignature starts under reflog and that calls setsid, outlives
+	// the kill. WaitDelay only stops waiting on its pipe.
 	cmd.WaitDelay = time.Second
 	return cmd
 }
