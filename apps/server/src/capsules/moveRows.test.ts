@@ -116,6 +116,38 @@ it.effect("a move that lands counts once as done, by what started it", () =>
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+it.effect("counts a move only once the write that decides its outcome commits", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const counted = movesCounted({ outcome: "aborted", failedStep: "offered", trigger: "agent" });
+    const before = yield* counted;
+    const rows = yield* offerMove("rolled-back", "agent");
+    // A transaction around the write rolls it back.
+    const enclosed = yield* rows
+      .setRowState("rolled-back", "source", "aborting", "refused")
+      .pipe(Effect.andThen(Effect.fail("rolled back")), sql.withTransaction, Effect.exit);
+    assert.isTrue(Exit.isFailure(enclosed));
+    // A deferred foreign key fails its COMMIT.
+    yield* sql`PRAGMA foreign_keys = ON`;
+    yield* sql`CREATE TABLE parent (id TEXT PRIMARY KEY)`;
+    yield* sql`CREATE TABLE child (id TEXT REFERENCES parent (id) DEFERRABLE INITIALLY DEFERRED)`;
+    yield* sql`
+      CREATE TRIGGER reject_commit AFTER UPDATE ON capsule_moves
+      BEGIN INSERT INTO child VALUES ('x'); END
+    `;
+    const refused = yield* rows
+      .setRowState("rolled-back", "source", "aborting", "refused")
+      .pipe(Effect.exit);
+    assert.isTrue(Exit.isFailure(refused));
+    yield* sql`DROP TRIGGER reject_commit`;
+    assert.strictEqual((yield* rows.readRow("rolled-back", "source"))?.state, "offered");
+    assert.strictEqual((yield* counted) - before, 0);
+
+    yield* rows.setRowState("rolled-back", "source", "aborting", "refused");
+    assert.strictEqual((yield* counted) - before, 1);
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 /** A registry whose move counter throws, as a process that dies while it counts a move. */
 class DiesCountingMoves extends Map<string, unknown> {
   override get(key: string) {
