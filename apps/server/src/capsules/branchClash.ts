@@ -22,7 +22,8 @@ const BranchClash = Schema.Struct({
   repo: Schema.String,
   branch: Schema.String,
   thread: Schema.String,
-  hereBranch: Schema.String,
+  // A daemon from before hereBranch reports only a branch of the same name.
+  hereBranch: Schema.optional(Schema.String),
   here: Schema.String,
 });
 type BranchClash = typeof BranchClash.Type;
@@ -60,8 +61,9 @@ const short = (commit: string) => commit.slice(0, 12);
 const SHOWN_CLASHES = 3;
 
 const described = (clash: BranchClash) => {
-  const here = `${clash.hereBranch} of ${clash.repo} at ${short(clash.here)}`;
-  return clash.hereBranch === clash.branch
+  const hereBranch = clash.hereBranch ?? clash.branch;
+  const here = `${hereBranch} of ${clash.repo} at ${short(clash.here)}`;
+  return hereBranch === clash.branch
     ? `${here}, and this thread's is at ${short(clash.thread)}`
     : `${here}, which git can't keep beside this thread's ${clash.branch} at ${short(clash.thread)}`;
 };

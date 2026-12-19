@@ -76,8 +76,9 @@ func runGitContext(ctx context.Context, dir string, env []string, args ...string
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
-	if errors.Is(err, exec.ErrWaitDelay) {
-		// git ended, and something it started in its group holds a pipe.
+	if cmd.Process != nil && cmd.SysProcAttr != nil && cmd.SysProcAttr.Setpgid {
+		// However git ended, something it started in its group may still run.
+		// Right after Wait, the group keeps its id while any member lives.
 		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 	}
 	if err != nil && ctx.Err() != nil {
