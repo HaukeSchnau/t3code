@@ -7929,11 +7929,14 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
         yield* h.awaitContinuation(2);
         yield* h.claude.emitAll(rateLimited({ kind: "task-notification" }));
         yield* h.claude.emitAll(monitorEnded(watch, "stopped", []));
+        const probed = h.runtime.backgroundWorkGeneration!();
         const [blocked, result] = rateLimited({ kind: "task-notification" });
         yield* h.claude.emitAndWait(F.init());
         yield* h.claude.emitAndWait(blocked!);
-        // A CLI turn still running in the buffer is work the process must keep.
+        // A CLI turn still running in the buffer is work the process must keep, and a release
+        // that probed before it started sees the generation move.
         assert.isTrue(yield* h.hasPendingBackgroundWork);
+        assert.notEqual(h.runtime.backgroundWorkGeneration!(), probed);
         yield* h.claude.emitAndWait(result!);
         // The rest waits for the queued wake, which a fresh process completes empty.
         assert.isFalse(yield* h.hasPendingBackgroundWork);
@@ -7960,6 +7963,79 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
         assert.equal(fresh.terminals()[0]?.status, "completed");
         assert.equal(h.claude.offers().length, offers);
       }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  // Only the held wake's run replays its buffer, so a usage limit after real output must not let
+  // the session go.
+  const reply = "The build failed in src/compiler.ts. I will check the log.";
+  const agentTask = { task_id: "child-review", task_type: "local_agent", description: "Inspect" };
+  it.effect.each([
+    {
+      did: "replied and read a file",
+      frames: [
+        F.assistantText(reply),
+        F.assistantToolUse({ id: "toolu_read", name: "Read", input: { file_path: "/tmp/b.log" } }),
+        F.toolResult({ toolUseId: "toolu_read", content: "syntax error" }),
+      ],
+      replayed: (h: ClaudeHarness) => assert.include(h.harness.assistantText(), reply),
+    },
+    {
+      did: "launched a background agent",
+      frames: [
+        F.assistantToolUse({
+          id: "toolu_agent",
+          name: "Agent",
+          input: { description: "Inspect", prompt: "Inspect", run_in_background: true },
+        }),
+        F.taskStarted({
+          taskId: agentTask.task_id,
+          toolUseId: "toolu_agent",
+          description: agentTask.description,
+          taskType: "local_agent",
+          isBackgrounded: true,
+        }),
+        F.bgTasksChanged([agentTask]),
+        F.toolResult({
+          toolUseId: "toolu_agent",
+          content: "Async agent launched successfully. agentId: child-review",
+        }),
+      ],
+      replayed: (h: ClaudeHarness) =>
+        assert.equal(
+          h.harness
+            .eventsOf("subagent.updated")
+            .findLast((event) => event.subagent.nativeTaskRef?.nativeId === agentTask.task_id)
+            ?.subagent.status,
+          "running",
+        ),
+    },
+  ])("keeps a held wake that $did before a usage limit", ({ frames, replayed }) =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      yield* h.startTurn("Run the build in the background.");
+      yield* h.claude.emitAll([wakeTaskStarted, turnOneResult]);
+      yield* h.awaitTerminal(1);
+      yield* h.claude.emitAndWait(wakeNotification);
+      yield* h.claude.emitAndWait(F.init());
+      yield* h.awaitContinuation(1);
+      for (const frame of [
+        ...frames,
+        F.assistantError("rate_limit", { text: "API Error: Request rejected (429)" }),
+        F.result({
+          result: "API Error: Request rejected (429)",
+          isError: true,
+          apiErrorStatus: 429,
+          terminalReason: "api_error",
+          origin: { kind: "task-notification" },
+        }),
+      ]) {
+        yield* h.claude.emitAndWait(frame);
+      }
+      assert.isTrue(yield* h.hasPendingBackgroundWork);
+      yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: 2 });
+      yield* h.awaitTerminal(2);
+      replayed(h);
+    }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   it.effect(
