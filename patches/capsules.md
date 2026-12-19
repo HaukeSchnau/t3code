@@ -44,8 +44,10 @@ with a card the user accepts, while capsules let an agent move its own world thr
   received. The source counts each move once in `t3_capsule_moves_total` (`outcome` done or
   aborted, `failedStep`, `trigger` user, agent or rebalance), when it is done or when its first
   error decides it won't land, so a target that never confirms the discard doesn't hide a failure.
-  The write that decides the outcome counts it in the same transaction, so a crash keeps both or
-  neither, and no later write, such as a stale undo, counts it again.
+  It counts once the write that decides the outcome commits (`sql.afterCommit`), so a rollback or a
+  failed COMMIT counts nothing, and no later write, such as a stale undo, counts it again. A process
+  that ends between the commit and the count loses that one count: the counter starts over on a
+  restart anyway, and `rate()` reads the reset.
 - **The thread keeps its id**, so the worldfs key, ROOT, agent-exec's state, the slice and Claude's
   project slug are the same on the target. Only ROOT's base path has to match, which every fleet host
   has (`~/.t3`).
