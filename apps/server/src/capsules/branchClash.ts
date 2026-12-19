@@ -21,8 +21,9 @@ const decodeCarried = Schema.decodeUnknownEffect(
 const BranchClash = Schema.Struct({
   repo: Schema.String,
   branch: Schema.String,
-  here: Schema.String,
   thread: Schema.String,
+  hereBranch: Schema.String,
+  here: Schema.String,
 });
 type BranchClash = typeof BranchClash.Type;
 const decodeClashes = Schema.decodeUnknownEffect(
@@ -56,17 +57,23 @@ export const carriedBranches = Effect.fn("Capsules.carriedBranches")(
 
 const short = (commit: string) => commit.slice(0, 12);
 
-const named = (clash: BranchClash) => `${clash.branch} of ${clash.repo}`;
+const SHOWN_CLASHES = 3;
+
+const described = (clash: BranchClash) => {
+  const here = `${clash.hereBranch} of ${clash.repo} at ${short(clash.here)}`;
+  return clash.hereBranch === clash.branch
+    ? `${here}, and this thread's is at ${short(clash.thread)}`
+    : `${here}, which git can't keep beside this thread's ${clash.branch} at ${short(clash.thread)}`;
+};
 
 const clashReason = (label: string, clashes: ReadonlyArray<BranchClash>) => {
-  const rule = "A thread in a legacy world can't move while one of its branches differs there.";
-  const [first, ...rest] = clashes;
-  if (first === undefined) return undefined;
-  if (rest.length === 0) {
-    return `${label} has branch ${named(first)} at ${short(first.here)}, and this thread's is at ${short(first.thread)}. ${rule}`;
-  }
-  const names = clashes.map(named);
-  return `${label} has branches ${names.slice(0, -1).join(", ")} and ${names.at(-1)} at other commits than this thread's. ${rule}`;
+  if (clashes.length === 0) return undefined;
+  const rule =
+    "A thread in a legacy world can't move while one of its branches differs there or can't exist there.";
+  const shown = clashes.slice(0, SHOWN_CLASHES).map(described);
+  const more = clashes.length - shown.length;
+  const listed = more > 0 ? [...shown, `and ${more} more`] : shown;
+  return `${label} has ${clashes.length === 1 ? "branch" : "branches"} ${listed.join("; ")}. ${rule}`;
 };
 
 /**

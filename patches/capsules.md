@@ -82,7 +82,8 @@ with a card the user accepts, while capsules let an agent move its own world thr
   nothing to lift. T3's forced release restart helps only a daemon that answers `checked`.
 - **A branch clash refuses a legacy move at the offer.** A legacy world's branches are its host
   mirror's `refs/heads`, shared by every thread there, so worldfs's import refuses a capsule that
-  brings a branch the target holds at another commit. On 16 Dec that refusal came after a
+  brings a branch the target holds at another commit, or one git can't keep beside a branch there
+  (`topic` where `topic/x` exists). On 16 Dec that refusal came after a
   16-minute stop, pack and copy. The source now sends the branches its worldfs says the capsule
   would carry (`carries`) with the offer, and the target answers with import's own check
   (`clashes`), so the move fails at `offered` with the thread untouched and the branch named
