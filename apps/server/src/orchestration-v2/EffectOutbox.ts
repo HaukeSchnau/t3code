@@ -314,6 +314,14 @@ export interface EffectOutboxV2Shape {
    * admission, with a turn the user typed first and then the oldest.
    */
   readonly waitingTurnStarts: Effect.Effect<ReadonlyArray<WaitingTurnStart>, EffectOutboxError>;
+  /**
+   * Fork (patches/fleet-placement.md): whether the run's turn start is still pending, a worker
+   * claimed it, or it ended unclaimed, as a stop while it waited ends it; none once it is pruned.
+   */
+  readonly turnStartClaim: (input: {
+    readonly threadId: ThreadId;
+    readonly runId: RunId;
+  }) => Effect.Effect<Option.Option<"pending" | "claimed" | "unclaimed">, EffectOutboxError>;
   readonly succeed: (input: {
     readonly effectId: string;
     readonly workerId: string;
@@ -879,6 +887,31 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           (cause) => new EffectOutboxError({ operation: "waiting-turn-starts", cause }),
         ),
       ),
+      turnStartClaim: ({ threadId, runId }) =>
+        sql<{ readonly status: string; readonly attempt_count: number }>`
+          SELECT status, attempt_count
+          FROM orchestration_v2_effect_outbox
+          WHERE thread_id = ${threadId}
+            AND effect_type = 'provider-turn.start'
+            AND json_extract(payload_json, '$.runId') = ${runId}
+        `.pipe(
+          NodeSqliteClient.readOnly,
+          Effect.withTracerEnabled(false),
+          Effect.map((rows) =>
+            rows.length === 0
+              ? Option.none()
+              : Option.some(
+                  rows.some((row) => row.status === "pending")
+                    ? ("pending" as const)
+                    : rows.some((row) => row.attempt_count > 0)
+                      ? ("claimed" as const)
+                      : ("unclaimed" as const),
+                ),
+          ),
+          Effect.mapError(
+            (cause) => new EffectOutboxError({ operation: "turn-start-claim", cause }),
+          ),
+        ),
       succeed: Effect.fn("EffectOutbox.succeed")(
         function* ({ effectId, workerId }) {
           const now = DateTime.formatIso(yield* DateTime.now);
