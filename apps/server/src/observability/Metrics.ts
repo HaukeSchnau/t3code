@@ -100,6 +100,22 @@ export const runQueueWait = Metric.timer("t3_run_queue_wait", {
   description: "Time a run waited between being requested and starting.",
 });
 
+export const capsuleMovesTotal = Metric.counter("t3_capsule_moves_total", {
+  description:
+    "Thread moves this host drove, by outcome, the step a failed one failed in, and what started it.",
+  incremental: true,
+});
+
+export const roomWaitDuration = Metric.timer("t3_room_wait_duration", {
+  description:
+    "Time a turn waited for memory on this host before it started or was cancelled; turns that never waited are not recorded.",
+  // Minutes resolve the move-after-waiting threshold; the default doubling buckets are too coarse.
+  boundaries: [
+    5_000, 15_000, 30_000, 60_000, 120_000, 180_000, 240_000, 300_000, 450_000, 600_000, 900_000,
+    1_200_000, 1_800_000, 2_700_000, 3_600_000, 7_200_000, 14_400_000, 28_800_000,
+  ],
+});
+
 export const gitCommandsTotal = Metric.counter("t3_git_commands_total", {
   description: "Total git commands executed by the server runtime.",
   incremental: true,

@@ -164,7 +164,21 @@ the project, and never waits for room.
     thread goes ahead of it. The thread shows `roomWait` (the machine, why, and the memory agents
     have left, rewritten at most once a minute), and the composer and thread list show it like a
     placed thread's wait, with Start anyway and Cancel. Start anyway on a placed thread also lets
-    its run's start skip the wait.
+    its run's start skip the wait. `t3_room_wait_duration` records each wait at most once. Each
+    wait is a row of `placement_room_waits` (migration 193), keyed by its thread and what it waits
+    for: the run whose start waits, or `launch` for a placed thread. One conditional write ends it
+    (`WHERE ended_at IS NULL`), and only the write that changed the row records it, after it
+    commits, measured from the start stored with it. A retried or requeued start, a restart, a
+    check working from a stale read, or a second path such as Start anyway racing admission finds
+    the wait ended and records nothing, so ended rows stay, one small row per wait. A placed
+    thread's wait starts at `waitingSince` and ends when admission, Start anyway or a stopped run
+    clears it. A turn's wait is stored when a room check first shows it, from when its start was
+    queued. Admission and Start anyway store when they let the start go, and the room check ends
+    the wait once the outbox shows the start claimed by a worker (admitted, up to when it was let
+    go) or ended unclaimed (cancelled). A moment a subagent's stop holds the start up is still
+    waiting. A turn admitted before any check showed it waiting isn't measured, so the percentiles
+    are those of real waits. A process that ends between a wait's end and its record loses that
+    sample; the histogram starts over on a restart anyway, and `rate()` reads the reset.
   - Order: what the user typed first (`messageUserTyped`: not a schedule's prompt, a notification,
     a delegated completion or a send the server made, as recovery decides), then the longest
     waiting, across turn starts and placed threads waiting to prepare. Once the first in line does

@@ -213,6 +213,7 @@ import Migration0189 from "./Migrations/147_WorkflowStepThreadIndex.ts";
 import Migration0190 from "./Migrations/148_HomeWidgets.ts";
 import Migration0191 from "./Migrations/149_HomeWidgetInlineWorkOutput.ts";
 import Migration0192 from "./Migrations/192_CapsuleMovesRootIndex.ts";
+import Migration0193 from "./Migrations/193_PlacementRoomWaits.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -417,6 +418,7 @@ const migrationEntries = [
   [190, "HomeWidgets", Migration0190],
   [191, "HomeWidgetInlineWorkOutput", Migration0191],
   [192, "CapsuleMovesRootIndex", Migration0192],
+  [193, "PlacementRoomWaits", Migration0193],
 ] as const;
 
 export const ORCHESTRATION_V2_MIGRATION_ID = 78;
