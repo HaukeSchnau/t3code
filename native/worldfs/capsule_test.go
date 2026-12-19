@@ -560,6 +560,97 @@ func TestImportRefusals(t *testing.T) {
 	}
 }
 
+// A clean jj checkout carries a branch another thread made in the shared
+// mirror: export's jj snapshot imports it. carries must name it, so the
+// offer refuses what import would.
+func TestCarriesWhatJJImports(t *testing.T) {
+	a := "example.com/x/a"
+	w := newTestWorld(t, a)
+	m1, _ := newTestMachine(t, w, defaultPolicy)
+	th := registerThread(t, m1, "t1", 11)
+	checkedOut(t, m1, th, a)
+	other := registerThread(t, m1, "t2", 12)
+	checkedOut(t, m1, other, a)
+	dirB := other.hostDir(a)
+	write(t, filepath.Join(dirB, "b.txt"), "b's work\n")
+	jjOut(t, dirB, "describe", "-m", "b's work")
+	jjOut(t, dirB, "bookmark", "create", "feat/other", "-r", "@")
+	tip := run(t, w.mirror(a), "git", "rev-parse", "refs/heads/feat/other")
+
+	w2 := w.twin(t)
+	m2, _ := newTestMachine(t, w2, defaultPolicy)
+	th2 := registerThread(t, m2, "t1", 21)
+	version := m2.repo("w", a).latest
+	run(t, w2.mirror(a), "git", "update-ref", "refs/heads/feat/other", version)
+
+	carried, err := hostRequest(t, m1, `{"method": "carries", "thread": "t1"}`)
+	if err != nil {
+		t.Fatalf("carries: %v", err)
+	}
+	repos := asJSON(t, carried["repos"])
+	clashes, err := hostRequest(t, m2, `{"method": "clashes", "world": "w", "repos": `+repos+`}`)
+	if err != nil {
+		t.Fatalf("clashes: %v", err)
+	}
+	if got, want := asJSON(t, clashes["clashes"]), asJSON(t, []map[string]string{
+		{"repo": a, "branch": "feat/other", "here": version, "thread": tip},
+	}); got != want {
+		t.Errorf("clashes: %s, want %s (carries said %s)", got, want, repos)
+	}
+
+	if err := m1.hold(th, true); err != nil {
+		t.Fatal(err)
+	}
+	capsule := t.TempDir()
+	if _, err := m1.export(th, capsule); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m2.importCapsule(th2, capsule); code(err) != "branch-clash" {
+		t.Fatalf("import over another thread's branch: %v", err)
+	}
+}
+
+// jjState is what a jj checkout's operation log and its mirror's refs hold.
+func jjState(t *testing.T, dir, mirror string) string {
+	t.Helper()
+	var s strings.Builder
+	for _, d := range []string{"op_heads/heads", "op_store/operations"} {
+		ents, err := os.ReadDir(filepath.Join(dir, ".jj", "repo", d))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range ents {
+			s.WriteString(d + "/" + e.Name() + "\n")
+		}
+	}
+	s.WriteString(run(t, mirror, "git", "for-each-ref"))
+	return s.String()
+}
+
+// A refused offer must leave the source as it was, even where any jj
+// command would merge divergent operations into a new one.
+func TestCarriesWritesNothing(t *testing.T) {
+	a := "example.com/x/a"
+	w := newTestWorld(t, a)
+	m, _ := newTestMachine(t, w, defaultPolicy)
+	th := registerThread(t, m, "t1", 11)
+	checkedOut(t, m, th, a)
+	dir := th.hostDir(a)
+	base := jjOut(t, dir, "op", "log", "-n1", "--no-graph", "-T", "id")
+	jjOut(t, dir, "describe", "-m", "one")
+	jjOut(t, dir, "--at-op", base, "describe", "-m", "two")
+	before := jjState(t, dir, w.mirror(a))
+	if heads, _ := os.ReadDir(filepath.Join(dir, ".jj", "repo", "op_heads", "heads")); len(heads) != 2 {
+		t.Fatalf("%d operation heads, want 2 divergent ones", len(heads))
+	}
+	if _, err := hostRequest(t, m, `{"method": "carries", "thread": "t1"}`); err != nil {
+		t.Fatalf("carries: %v", err)
+	}
+	if after := jjState(t, dir, w.mirror(a)); after != before {
+		t.Errorf("carries changed the checkout:\n%s\nwas:\n%s", after, before)
+	}
+}
+
 // A repo that fails to import takes back what it made; those before it stay.
 func TestImportFailureCleansUp(t *testing.T) {
 	a, b := "example.com/x/a", "example.com/x/b"
