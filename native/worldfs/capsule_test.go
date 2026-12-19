@@ -505,7 +505,7 @@ func TestImportRefusals(t *testing.T) {
 		t.Fatalf("clashes: %v", err)
 	}
 	if got, want := asJSON(t, clashes["clashes"]), asJSON(t, []map[string]string{
-		{"repo": a, "branch": "feat/x", "here": version, "thread": tipA},
+		{"repo": a, "branch": "feat/x", "thread": tipA, "hereBranch": "feat/x", "here": version},
 	}); got != want {
 		t.Errorf("clashes: %s, want %s", got, want)
 	}
@@ -596,7 +596,7 @@ func TestCarriesWhatJJImports(t *testing.T) {
 		t.Fatalf("clashes: %v", err)
 	}
 	if got, want := asJSON(t, clashes["clashes"]), asJSON(t, []map[string]string{
-		{"repo": a, "branch": "feat/other", "here": version, "thread": tip},
+		{"repo": a, "branch": "feat/other", "thread": tip, "hereBranch": "feat/other", "here": version},
 	}); got != want {
 		t.Errorf("clashes: %s, want %s (carries said %s)", got, want, repos)
 	}

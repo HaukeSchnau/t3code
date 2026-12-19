@@ -448,24 +448,34 @@ func carriedBranches(ctx context.Context, mirror string, commits map[string]bool
 	return branches, nil
 }
 
-// branchClash is a capsule's branch that a mirror holds at another commit.
+// branchClash is a capsule's branch that a mirror's branch keeps out: the
+// same name at another commit, or a name git can't keep beside it.
 type branchClash struct {
-	Repo   string `json:"repo"`
-	Branch string `json:"branch"`
-	Here   string `json:"here"`
-	Thread string `json:"thread"`
+	Repo       string `json:"repo"`
+	Branch     string `json:"branch"`
+	Thread     string `json:"thread"`
+	HereBranch string `json:"hereBranch"`
+	Here       string `json:"here"`
 }
 
-// branchClashes lists the branches the mirror whose tips are given holds at
-// another commit than the capsule. refs/heads is shared by every thread on
-// a host, so an import can't bring its own.
+// branchClashes lists the capsule's branches that the mirror whose tips are
+// given keeps out. refs/heads is shared by every thread on a host, so an
+// import can't bring its own. git keeps no topic beside topic/x.
 func branchClashes(repo string, tips map[string]string, branches []capsuleBranch) []branchClash {
 	var clashes []branchClash
 	for _, br := range branches {
-		if tip, ok := tips[br.Name]; ok && tip != br.Commit {
-			clashes = append(clashes, branchClash{Repo: repo, Branch: br.Name, Here: tip, Thread: br.Commit})
+		for name, tip := range tips {
+			moved := name == br.Name && tip != br.Commit
+			nested := strings.HasPrefix(name, br.Name+"/") || strings.HasPrefix(br.Name, name+"/")
+			if moved || nested {
+				clashes = append(clashes, branchClash{Repo: repo, Branch: br.Name, Thread: br.Commit, HereBranch: name, Here: tip})
+			}
 		}
 	}
+	sort.Slice(clashes, func(i, j int) bool {
+		a, b := clashes[i], clashes[j]
+		return a.Branch < b.Branch || a.Branch == b.Branch && a.HereBranch < b.HereBranch
+	})
 	return clashes
 }
 
@@ -731,8 +741,8 @@ func (m *machine) importCapsule(t *thread, dir string) ([]capsuleResult, error) 
 			return nil, err
 		}
 		if clash := branchClashes(c.Repo, tips[i], c.Branches); len(clash) > 0 {
-			return nil, apiErr("branch-clash", "%s: branch %s is at %s on this host, and the thread's is at %s",
-				c.Repo, clash[0].Branch, short(clash[0].Here), short(clash[0].Thread))
+			return nil, apiErr("branch-clash", "%s: branch %s is at %s on this host, and the thread's %s is at %s",
+				c.Repo, clash[0].HereBranch, short(clash[0].Here), clash[0].Branch, short(clash[0].Thread))
 		}
 	}
 	results := []capsuleResult{}

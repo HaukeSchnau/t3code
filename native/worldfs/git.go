@@ -76,6 +76,10 @@ func runGitContext(ctx context.Context, dir string, env []string, args ...string
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
+	if errors.Is(err, exec.ErrWaitDelay) {
+		// git ended, and something it started in its group holds a pipe.
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	}
 	if err != nil && ctx.Err() != nil {
 		err = ctx.Err()
 	}
