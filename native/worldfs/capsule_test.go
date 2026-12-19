@@ -418,9 +418,35 @@ func TestImportKeepsTheThreadsBase(t *testing.T) {
 	}
 }
 
+// hostRequest sends one request as the host's T3 would, without the socket.
+func hostRequest(t *testing.T, m *machine, body string) (okResult, error) {
+	t.Helper()
+	var req request
+	if err := json.Unmarshal([]byte(body), &req); err != nil {
+		t.Fatal(err)
+	}
+	return m.call(req, os.Getpid())
+}
+
+// asJSON writes v as JSON with sorted keys, so values of any type compare.
+func asJSON(t *testing.T, v any) string {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err == nil {
+		var generic any
+		if err = json.Unmarshal(b, &generic); err == nil {
+			b, err = json.Marshal(generic)
+		}
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
 func TestImportRefusals(t *testing.T) {
-	a := "example.com/x/a"
-	w := newTestWorld(t, a)
+	a, b := "example.com/x/a", "example.com/x/b"
+	w := newTestWorld(t, a, b)
 	m1, _ := newTestMachine(t, w, defaultPolicy)
 	th := registerThread(t, m1, "t1", 11)
 	checkedOut(t, m1, th, a)
@@ -428,6 +454,62 @@ func TestImportRefusals(t *testing.T) {
 	write(t, filepath.Join(dir, "README.md"), "work\n")
 	run(t, dir, "jj", "describe", "-m", "work")
 	run(t, dir, "jj", "bookmark", "create", "feat/x", "-r", "@")
+	tipA := jjOut(t, dir, "log", "-r", "feat/x", "--no-graph", "-T", "commit_id")
+	// b: a checkout without jj whose HEAD has a branch, in a mirror that also
+	// holds another thread's branch, which the capsule leaves behind.
+	checkedOut(t, m1, th, b)
+	dirB := th.hostDir(b)
+	if err := os.RemoveAll(filepath.Join(dirB, ".jj")); err != nil {
+		t.Fatal(err)
+	}
+	run(t, dirB, "git", "commit", "-q", "--allow-empty", "-m", "git work")
+	run(t, dirB, "git", "branch", "feat/y")
+	tipB := run(t, dirB, "git", "rev-parse", "HEAD")
+	versionB := m1.repo("w", b).latest
+	other := run(t, w.mirror(b), "git", "commit-tree", "-p", versionB, "-m", "another thread's", versionB+"^{tree}")
+	run(t, w.mirror(b), "git", "update-ref", "refs/heads/other", other)
+
+	w2 := w.twin(t)
+	m2, _ := newTestMachine(t, w2, defaultPolicy)
+	th2 := registerThread(t, m2, "t1", 21)
+	// Another thread on the target made a branch of the same name.
+	version := m2.repo("w", a).latest
+	run(t, w2.mirror(a), "git", "update-ref", "refs/heads/feat/x", version)
+
+	// T3 offers the move before anything stops: the source lists the branches
+	// the capsule would carry, and the target answers which its import refuses.
+	state, _ := os.ReadFile(m1.statePath())
+	op := jjOut(t, dir, "op", "log", "--ignore-working-copy", "-n1", "--no-graph", "-T", "id")
+	carried, err := hostRequest(t, m1, `{"method": "carries", "thread": "t1"}`)
+	if err != nil {
+		t.Fatalf("carries: %v", err)
+	}
+	repos := asJSON(t, carried["repos"])
+	if want := asJSON(t, []any{
+		map[string]any{"repo": a, "branches": []capsuleBranch{{Name: "feat/x", Commit: tipA}}},
+		map[string]any{"repo": b, "branches": []capsuleBranch{{Name: "feat/y", Commit: tipB}}},
+	}); repos != want {
+		t.Errorf("carries: %s, want %s", repos, want)
+	}
+	if after, _ := os.ReadFile(m1.statePath()); string(after) != string(state) || th.Held {
+		t.Error("carries changed the thread")
+	}
+	if got := jjOut(t, dir, "op", "log", "--ignore-working-copy", "-n1", "--no-graph", "-T", "id"); got != op {
+		t.Error("carries wrote a jj operation")
+	}
+	clashes, err := hostRequest(t, m2, `{"method": "clashes", "world": "w", "repos": `+repos+`}`)
+	if err != nil {
+		t.Fatalf("clashes: %v", err)
+	}
+	if got, want := asJSON(t, clashes["clashes"]), asJSON(t, []map[string]string{
+		{"repo": a, "branch": "feat/x", "here": version, "thread": tipA},
+	}); got != want {
+		t.Errorf("clashes: %s, want %s", got, want)
+	}
+	if _, err := hostRequest(t, m2, `{"method": "clashes", "world": "w", "repos": [{"repo": "example.com/x/gone", "branches": []}]}`); code(err) != "unknown-repo" {
+		t.Errorf("clashes of an unknown repo: %v", err)
+	}
+
 	if err := m1.hold(th, true); err != nil {
 		t.Fatal(err)
 	}
@@ -435,21 +517,22 @@ func TestImportRefusals(t *testing.T) {
 	if _, err := m1.export(th, capsule); err != nil {
 		t.Fatal(err)
 	}
+	var exported []any
+	for _, c := range readIndex(t, capsule) {
+		exported = append(exported, map[string]any{"repo": c.Repo, "branches": c.Branches})
+	}
+	if got := asJSON(t, exported); got != repos {
+		t.Errorf("the capsule carries %s, and carries said %s", got, repos)
+	}
 
-	w2 := w.twin(t)
-	m2, _ := newTestMachine(t, w2, defaultPolicy)
-	th2 := registerThread(t, m2, "t1", 21)
 	unknown := t.TempDir()
-	b, _ := os.ReadFile(filepath.Join(capsule, "index.json"))
-	write(t, filepath.Join(unknown, "index.json"), strings.ReplaceAll(string(b), a, "example.com/x/gone"))
+	index, _ := os.ReadFile(filepath.Join(capsule, "index.json"))
+	write(t, filepath.Join(unknown, "index.json"), strings.ReplaceAll(string(index), a, "example.com/x/gone"))
 	if _, err := m2.importCapsule(th2, unknown); code(err) != "unknown-repo" {
 		t.Fatalf("import of an unknown repo: %v", err)
 	}
 
-	// Another thread on the target made a branch of the same name.
-	version := m2.repo("w", a).latest
-	run(t, w2.mirror(a), "git", "update-ref", "refs/heads/feat/x", version)
-	_, err := m2.importCapsule(th2, capsule)
+	_, err = m2.importCapsule(th2, capsule)
 	if code(err) != "branch-clash" || !strings.Contains(err.Error(), "branch feat/x is at "+short(version)) {
 		t.Fatalf("import over a clashing branch: %v", err)
 	}
@@ -464,10 +547,14 @@ func TestImportRefusals(t *testing.T) {
 	}
 
 	run(t, w2.mirror(a), "git", "update-ref", "-d", "refs/heads/feat/x")
+	if clashes, err := hostRequest(t, m2, `{"method": "clashes", "world": "w", "repos": `+repos+`}`); err != nil || asJSON(t, clashes["clashes"]) != "[]" {
+		t.Errorf("clashes without the clash: %v %v", clashes, err)
+	}
 	if _, err := m2.importCapsule(th2, capsule); err != nil {
 		t.Fatalf("import: %v", err)
 	}
 	waitSettled(m2, th2, a)
+	waitSettled(m2, th2, b)
 	if _, err := m2.importCapsule(th2, capsule); code(err) != "invalid" {
 		t.Fatalf("a second import: %v", err)
 	}
