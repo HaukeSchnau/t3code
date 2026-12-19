@@ -3,6 +3,7 @@ package main
 import (
 	"archive/tar"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -707,17 +708,17 @@ func TestOfferReadsStopAtTheirDeadline(t *testing.T) {
 		t.Errorf("%d processes of hung reads, want 4", len(hung))
 	} else {
 		for _, pid := range hung {
-			if !exited(pid) {
+			if !exited(pid, 2*time.Second) {
 				t.Errorf("%s of a hung git still runs", pid)
 			}
 		}
 	}
 }
 
-// exited waits a moment for pid to end. A killed grandchild stays a zombie
+// exited waits up to d for pid to end. A killed grandchild stays a zombie
 // until its new parent reaps it, which counts as ended.
-func exited(pid string) bool {
-	for range 20 {
+func exited(pid string, d time.Duration) bool {
+	for end := time.Now().Add(d); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
 		b, err := os.ReadFile("/proc/" + pid + "/stat")
 		if err != nil {
 			return true
@@ -726,7 +727,6 @@ func exited(pid string) bool {
 		if s := string(b); strings.HasPrefix(s[strings.LastIndexByte(s, ')')+1:], " Z") {
 			return true
 		}
-		time.Sleep(100 * time.Millisecond)
 	}
 	return false
 }
@@ -760,9 +760,99 @@ func TestOfferReadsSkipFSMonitor(t *testing.T) {
 	}
 	b, _ := os.ReadFile(pids)
 	for _, pid := range strings.Fields(string(b)) {
-		if !exited(pid) {
+		if !exited(pid, 2*time.Second) {
 			t.Errorf("the fsmonitor hook %s still runs", pid)
 		}
+	}
+}
+
+// A reference-transaction hook may leave a process running that holds
+// git's stderr. Import waits for it: git has already made the branch, and
+// an import that gave up then would leave the branch without its undo.
+func TestImportWaitsForWhatAHookLeftRunning(t *testing.T) {
+	a := "example.com/x/a"
+	w := newTestWorld(t, a)
+	m1, _ := newTestMachine(t, w, defaultPolicy)
+	th := registerThread(t, m1, "t1", 11)
+	checkedOut(t, m1, th, a)
+	dir := th.hostDir(a)
+	write(t, filepath.Join(dir, "x.txt"), "work\n")
+	jjOut(t, dir, "describe", "-m", "work")
+	jjOut(t, dir, "bookmark", "create", "feat/x", "-r", "@")
+	tip := run(t, w.mirror(a), "git", "rev-parse", "refs/heads/feat/x")
+	if err := m1.hold(th, true); err != nil {
+		t.Fatal(err)
+	}
+	capsule := t.TempDir()
+	if _, err := m1.export(th, capsule); err != nil {
+		t.Fatal(err)
+	}
+
+	w2 := w.twin(t)
+	m2, _ := newTestMachine(t, w2, defaultPolicy)
+	th2 := registerThread(t, m2, "t1", 21)
+	hooks := t.TempDir()
+	write(t, filepath.Join(hooks, "reference-transaction"),
+		"#!/bin/sh\nif [ \"$1\" = committed ] && grep -q ' refs/heads/'; then sleep 2 & fi\n")
+	if err := os.Chmod(filepath.Join(hooks, "reference-transaction"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	run(t, w2.mirror(a), "git", "config", "core.hooksPath", hooks)
+	if _, err := m2.importCapsule(th2, capsule); err != nil {
+		t.Fatalf("import: %v", err)
+	}
+	if got := run(t, w2.mirror(a), "git", "rev-parse", "refs/heads/feat/x"); got != tip {
+		t.Errorf("feat/x is at %s, want %s", got, tip)
+	}
+}
+
+// An interrupt to the daemon's process group, as a terminal sends one,
+// reaches the git it runs. A git left in a group of its own would finish
+// an import's branch after the daemon has gone.
+func TestInterruptReachesTheDaemonsGit(t *testing.T) {
+	if repo := os.Getenv("WORLDFS_TEST_UPDATE_REF"); repo != "" {
+		_, err := runGit(repo, nil, "update-ref", "refs/heads/topic", os.Getenv("WORLDFS_TEST_COMMIT"), "")
+		fmt.Fprintln(os.Stderr, "update-ref:", err)
+		os.Exit(0)
+	}
+	repo := filepath.Join(t.TempDir(), "r.git")
+	run(t, "", "git", "init", "-q", "--bare", repo)
+	commit := run(t, repo, "git", "commit-tree", "-m", "x", run(t, repo, "git", "hash-object", "-w", "-t", "tree", "/dev/null"))
+	hooks := t.TempDir()
+	held := filepath.Join(hooks, "held")
+	write(t, filepath.Join(hooks, "reference-transaction"),
+		"#!/bin/sh\nif [ \"$1\" = prepared ]; then echo $$ $PPID > "+held+".tmp; mv "+held+".tmp "+held+"; sleep 2; fi\n")
+	if err := os.Chmod(filepath.Join(hooks, "reference-transaction"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	run(t, repo, "git", "config", "core.hooksPath", hooks)
+
+	daemon := exec.Command(os.Args[0], "-test.run=^TestInterruptReachesTheDaemonsGit$")
+	daemon.Env = append(os.Environ(), "WORLDFS_TEST_UPDATE_REF="+repo, "WORLDFS_TEST_COMMIT="+commit)
+	daemon.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := daemon.Start(); err != nil {
+		t.Fatal(err)
+	}
+	var pids []string
+	for end := time.Now().Add(10 * time.Second); len(pids) == 0 && time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+		b, _ := os.ReadFile(held)
+		pids = strings.Fields(string(b))
+	}
+	if len(pids) == 0 {
+		_ = daemon.Process.Kill()
+		t.Fatal("the hook never held the transaction")
+	}
+	if err := syscall.Kill(-daemon.Process.Pid, syscall.SIGINT); err != nil {
+		t.Fatal(err)
+	}
+	_ = daemon.Wait()
+	for _, pid := range pids {
+		if !exited(pid, 5*time.Second) {
+			t.Errorf("%s of the interrupted git still runs", pid)
+		}
+	}
+	if out, err := gitCmd(repo, nil, "rev-parse", "--verify", "-q", "refs/heads/topic").Output(); err == nil {
+		t.Errorf("the interrupted git made topic at %s", out)
 	}
 }
 
