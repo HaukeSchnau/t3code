@@ -59,6 +59,8 @@ interface Setup {
   /** The size the waiting thread's placement gave it. */
   readonly threadMemoryBytes?: number;
   readonly endWaitFails?: boolean;
+  /** The host's `placementAgentLimit`, 1 unless given. */
+  readonly agentLimit?: number | null;
   /** What the agents slice's thread slices hold. */
   readonly slices?: ReadonlyArray<ThreadSliceMemory>;
   /** Stored peer links reported when testing `linkedEnvironments`. */
@@ -88,7 +90,9 @@ const layerFor = (
   LocalPlacement.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
-        ServerSettings.layerTest({ placementAgentLimit: 1 }),
+        ServerSettings.layerTest({
+          placementAgentLimit: setup.agentLimit === undefined ? 1 : setup.agentLimit,
+        }),
         ...(setup.peerLinks === undefined
           ? []
           : [
@@ -949,6 +953,76 @@ it.effect("starts a waiting thread once there is room for the size its placement
         yield* Fiber.join(waiter);
         assert.equal(yield* Ref.get(endedWaits), 1);
       }),
+  ),
+);
+
+// tower on 20 Dec: T3 left agents 7.41 GiB, and an idle world's slice had peaked at 7.43.
+const tower = (running: number): HostResourcesSnapshot => ({
+  ...idle,
+  availableMemoryBytes: 6.2 * GiB,
+  agents: {
+    running,
+    memoryCurrentBytes: 192_237_568,
+    budget: { limitBytes: 8_053_063_680, usedBytes: 95_576_064 },
+    threadPeakBytes: 7_980_040_192,
+  },
+});
+
+it.effect("starts one turn on an idle host its heaviest world outgrew, and holds the next", () =>
+  withPlacement({}, (placement, { host }) =>
+    Effect.gen(function* () {
+      yield* Ref.set(host, tower(0));
+      const first = yield* queueStart("thread-first", typedMessage);
+      yield* TestClock.adjust("1 second");
+      yield* queueStart("thread-second", typedMessage);
+      // The first start counts in flight, so the second sees a host that is no longer idle.
+      assert.deepEqual(yield* placement.admitStarts, [first]);
+      assert.equal((yield* placement.report()).waiting, 1);
+    }),
+  ),
+);
+
+it.effect("sizes a turn beside a running agent by its own family's peak, not the host's", () =>
+  withPlacement({}, (placement, { host }) =>
+    Effect.gen(function* () {
+      yield* Ref.set(host, tower(1));
+      yield* insertRun("thread-busy", 1, "running");
+      // No peak recorded for its thread: it waits for room of the host's heaviest thread.
+      yield* queueStart("thread-unsized", wakeMessage);
+      assert.deepEqual(yield* placement.admitStarts, []);
+      // A delegated task belongs to the family of the thread that started it, which peaked at 2.79.
+      yield* insertThread("thread-parent", "project");
+      yield* insertThread("thread-task", "project", "thread-parent");
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`
+        INSERT INTO placement_family_peaks (family_thread_id, project_id, peak_bytes, updated_at)
+        VALUES ('thread-parent', 'project', ${Math.round(2.79 * GiB)}, '1970-01-01T00:00:00.000Z')
+      `;
+      const sized = yield* queueStart("thread-task", typedMessage);
+      assert.deepEqual(yield* placement.admitStarts, [sized]);
+    }),
+  ),
+);
+
+it.effect("lets one placed thread prepare on an idle host its heaviest world outgrew", () =>
+  // No agent limit, so only memory holds the second one back.
+  withPlacement({ resources: [tower(0)], agentLimit: null }, (placement, { endedWaits }) =>
+    Effect.gen(function* () {
+      yield* insertRun("thread-first", 1, "preparing");
+      yield* insertRun("thread-second", 1, "preparing");
+      const first = yield* placement
+        .awaitRoom(ThreadId.make("thread-first"), 0)
+        .pipe(Effect.forkChild);
+      const second = yield* placement
+        .awaitRoom(ThreadId.make("thread-second"), 1)
+        .pipe(Effect.forkChild);
+      yield* TestClock.adjust("3 seconds");
+      // The first one's preparing run is in flight once it leaves the queue.
+      assert.equal(yield* Ref.get(endedWaits), 1);
+      yield* Fiber.join(first);
+      assert.isUndefined(second.pollUnsafe());
+      yield* Fiber.interrupt(second);
+    }),
   ),
 );
 
