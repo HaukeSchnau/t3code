@@ -380,7 +380,7 @@ const make = Effect.gen(function* () {
         WHERE family_thread_id = ${familyOf(thread, byId).familyThreadId}
           AND updated_at >= ${DateTime.formatIso(DateTime.makeUnsafe(nowMs - PEAK_HISTORY_MS))}
       `;
-      return rows[0]?.peak_bytes;
+      return rows[0]?.peak_bytes ?? (yield* projectPeakBytes(ProjectId.make(thread.projectId)));
     },
     Effect.orElseSucceed(() => undefined),
   );

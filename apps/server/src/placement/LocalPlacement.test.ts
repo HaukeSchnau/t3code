@@ -998,6 +998,25 @@ it.effect("sizes a turn beside a running agent by its own family's peak, not the
   ),
 );
 
+it.effect("sizes a turn with no family peak by its project's", () =>
+  withPlacement({}, (placement, { host }) =>
+    Effect.gen(function* () {
+      yield* Ref.set(host, budgetOutgrownByIdleWorld(1));
+      yield* insertRun("thread-busy", 1, "running");
+      yield* insertThread("thread-new", "light");
+      const sql = yield* SqlClient.SqlClient;
+      for (const family of ["light-1", "light-2", "light-3"]) {
+        yield* sql`
+          INSERT INTO placement_family_peaks (family_thread_id, project_id, peak_bytes, updated_at)
+          VALUES (${family}, 'light', ${2 * GiB}, '1970-01-01T00:00:00.000Z')
+        `;
+      }
+      const start = yield* queueStart("thread-new", typedMessage);
+      assert.deepEqual(yield* placement.admitStarts, [start]);
+    }),
+  ),
+);
+
 it.effect("lets one placed thread prepare on an idle host its heaviest world outgrew", () =>
   withPlacement(
     { resources: [budgetOutgrownByIdleWorld(0)], placementAgentLimit: null },

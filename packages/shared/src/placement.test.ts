@@ -348,9 +348,17 @@ describe("agentMemoryNote", () => {
     expect(
       agentMemoryNote({ resources: budgetOutgrownByIdleWorld(0), runningAgents: 0 }),
     ).toBeNull();
-    expect(
-      decidePlacement([option("tower", { resources: budgetOutgrownByIdleWorld(0) })], now)?.wait,
-    ).toBe(false);
+    const tower = option("tower", { resources: budgetOutgrownByIdleWorld(0) });
+    expect(decidePlacement([tower], now)).toMatchObject({ wait: false, chosen: { slots: 1 } });
+    const roomyBusy = option("roomy", {
+      resources: {
+        ...idle,
+        availableMemoryBytes: 20 * GiB,
+        agents: { running: 1, memoryCurrentBytes: 1 * GiB, threadPeakBytes: 6 * GiB },
+      },
+      runningAgents: 1,
+    });
+    expect(decidePlacement([tower, roomyBusy], now)?.chosen.label).toBe("roomy");
     expect(agentMemoryNote({ resources: budgetOutgrownByIdleWorld(1), runningAgents: 1 })).toBe(
       "has 6.2 GiB free for agents, 7.4 per thread",
     );

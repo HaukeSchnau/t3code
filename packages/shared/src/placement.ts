@@ -95,9 +95,8 @@ function agentMemoryRoom(load: AgentLoad) {
     if (agents.running > 0) {
       agentMemory = Math.max(agentMemory, agents.memoryCurrentBytes / agents.running);
     }
-    const protectsAgents =
-      agents.running > 0 || (load.runningAgents ?? 0) > 0 || (load.launchesInFlight ?? 0) > 0;
-    if (protectsAgents) agentMemory = Math.max(agentMemory, agents.threadPeakBytes ?? 0);
+    // An agent's average now hides its peaks; a thread's slice remembers them.
+    agentMemory = Math.max(agentMemory, agents.threadPeakBytes ?? 0);
   }
   // A project whose threads need less than the host's heaviest is sized by its own: on 6 Dec tower
   // showed 3.9 GiB free and no slot. One that needs more still gets in where the host's own
@@ -109,13 +108,21 @@ function agentMemoryRoom(load: AgentLoad) {
   const admitMemory = Math.min(agentMemory, threadMemory);
   // Launches on their way are sized by the host's own measure; their projects aren't known here.
   const roomLeft = memoryRoom - (load.launchesInFlight ?? 0) * agentMemory;
-  return {
-    memoryRoom,
-    threadMemory,
-    admitMemory,
-    roomLeft,
-    memorySlots: Math.floor(roomLeft / admitMemory),
-  };
+  const memorySlots = Math.floor(roomLeft / admitMemory);
+  const runsNothing =
+    (agents?.running ?? 0) === 0 &&
+    (load.runningAgents ?? 0) === 0 &&
+    (load.launchesInFlight ?? 0) === 0;
+  if (memorySlots < 1 && runsNothing) {
+    return {
+      memoryRoom,
+      threadMemory,
+      admitMemory: AGENT_MEMORY_BYTES,
+      roomLeft,
+      memorySlots: roomLeft >= AGENT_MEMORY_BYTES ? 1 : 0,
+    };
+  }
+  return { memoryRoom, threadMemory, admitMemory, roomLeft, memorySlots };
 }
 
 const gibibytes = (bytes: number) => (Math.max(0, bytes) / GiB).toFixed(1);
