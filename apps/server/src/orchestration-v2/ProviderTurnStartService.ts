@@ -103,7 +103,7 @@ import {
   knownProviderFailureMessage,
   makeProviderFailure,
 } from "@t3tools/provider-core/server/failure";
-import { pendingMoveNote } from "../capsules/moveNote.ts";
+import { movedFromAnotherHost, pendingMoveNote } from "../capsules/moveNote.ts";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import { quoteMissedReplies } from "./ThreadAskDecider.ts";
@@ -2649,6 +2649,7 @@ export const layer: Layer.Layer<
                 modelSelection: run.modelSelection,
                 runtimePolicy: resolvedRuntimePolicy,
                 importedNativeSession,
+                movedFromAnotherHost: movedFromAnotherHost(projection, providerThread.id),
                 ...(run.restartContinuationOfRunId === undefined
                   ? {}
                   : { restartContinuationRunId: run.id }),

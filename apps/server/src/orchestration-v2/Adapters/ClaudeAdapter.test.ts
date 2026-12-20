@@ -1387,7 +1387,7 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
   );
 
   it.effect(
-    "resumeThread fails for empty or missing imported transcripts and accepts saved ones",
+    "resumeThread fails for empty, or missing imported or moved, transcripts and accepts saved ones",
     () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
@@ -1439,6 +1439,57 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
           }),
         );
         assert.equal(missingImport._tag, "ProviderAdapterResumeThreadError");
+        const missingAfterMove = yield* Effect.flip(
+          h.runtime.resumeThread({
+            providerThread: withNative("native-thread-missing"),
+            movedFromAnotherHost: true,
+          }),
+        );
+        assert.equal(missingAfterMove._tag, "ProviderAdapterResumeThreadError");
+        const savedAfterMove = yield* h.runtime.resumeThread({
+          providerThread: withNative("native-thread-saved"),
+          movedFromAnotherHost: true,
+        });
+        assert.equal(savedAfterMove.nativeThreadRef?.nativeId, "native-thread-saved");
+        // A transcript this host can't read right now may still hold the conversation.
+        const savedPath = path.join(projectDir, "native-thread-saved.jsonl");
+        yield* fileSystem.chmod(savedPath, 0o000);
+        const unreadableAfterMove = yield* h.runtime.resumeThread({
+          providerThread: withNative("native-thread-saved"),
+          movedFromAnotherHost: true,
+        });
+        yield* fileSystem.chmod(savedPath, 0o600);
+        assert.equal(unreadableAfterMove.nativeThreadRef?.nativeId, "native-thread-saved");
+        yield* fileSystem.chmod(projectDir, 0o000);
+        const inaccessibleAfterMove = yield* h.runtime.resumeThread({
+          providerThread: withNative("native-thread-saved"),
+          movedFromAnotherHost: true,
+        });
+        yield* fileSystem.chmod(projectDir, 0o700);
+        assert.equal(inaccessibleAfterMove.nativeThreadRef?.nativeId, "native-thread-saved");
+        const loopDir = path.join(configDir, "projects", "loop");
+        yield* fileSystem.symlink(loopDir, loopDir);
+        const loopedAfterMove = yield* h.runtime.resumeThread({
+          providerThread: withNative("native-thread-missing"),
+          movedFromAnotherHost: true,
+        });
+        yield* fileSystem.remove(loopDir);
+        assert.equal(loopedAfterMove.nativeThreadRef?.nativeId, "native-thread-missing");
+
+        // A host that never ran Claude has no projects directory to look in.
+        const freshConfigDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-claude-fresh-",
+        });
+        const fresh = yield* makeClaudeHarness({
+          environment: { CLAUDE_CONFIG_DIR: freshConfigDir },
+        });
+        const missingOnFreshHost = yield* Effect.flip(
+          fresh.runtime.resumeThread({
+            providerThread: { ...withNative("native-thread-saved"), id: fresh.providerThread.id },
+            movedFromAnotherHost: true,
+          }),
+        );
+        assert.equal(missingOnFreshHost._tag, "ProviderAdapterResumeThreadError");
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
