@@ -335,8 +335,7 @@ describe("decidePlacement", () => {
 
 describe("agentMemoryNote", () => {
   it("starts a turn on an idle host whose heaviest idle world outgrew the agents' budget", () => {
-    // tower on 20 Dec: T3 left agents 7.41 GiB, and an idle world's slice had peaked at 7.43.
-    const tower = (running: number): HostResourcesSnapshot => ({
+    const budgetOutgrownByIdleWorld = (running: number): HostResourcesSnapshot => ({
       ...idle,
       availableMemoryBytes: 6.2 * GiB,
       agents: {
@@ -346,19 +345,23 @@ describe("agentMemoryNote", () => {
         threadPeakBytes: 7_980_040_192,
       },
     });
-    expect(agentMemoryNote({ resources: tower(0), runningAgents: 0 })).toBeNull();
-    expect(decidePlacement([option("tower", { resources: tower(0) })], now)?.wait).toBe(false);
-    // Beside a running agent, or behind a start in flight, a turn of no known size still waits.
-    expect(agentMemoryNote({ resources: tower(1), runningAgents: 1 })).toBe(
+    expect(
+      agentMemoryNote({ resources: budgetOutgrownByIdleWorld(0), runningAgents: 0 }),
+    ).toBeNull();
+    expect(
+      decidePlacement([option("tower", { resources: budgetOutgrownByIdleWorld(0) })], now)?.wait,
+    ).toBe(false);
+    expect(agentMemoryNote({ resources: budgetOutgrownByIdleWorld(1), runningAgents: 1 })).toBe(
       "has 6.2 GiB free for agents, 7.4 per thread",
     );
-    expect(agentMemoryNote({ resources: tower(0), launchesInFlight: 1 })).toBe(
+    expect(agentMemoryNote({ resources: budgetOutgrownByIdleWorld(0), launchesInFlight: 1 })).toBe(
       "has 6.2 GiB free for agents, 7.4 per thread",
     );
-    // An idle host still needs room for one agent.
-    expect(agentMemoryNote({ resources: { ...tower(0), availableMemoryBytes: 1 * GiB } })).toBe(
-      "has 1.0 GiB free for agents, 1.4 per thread",
-    );
+    expect(
+      agentMemoryNote({
+        resources: { ...budgetOutgrownByIdleWorld(0), availableMemoryBytes: 1 * GiB },
+      }),
+    ).toBe("has 1.0 GiB free for agents, 1.4 per thread");
   });
 });
 

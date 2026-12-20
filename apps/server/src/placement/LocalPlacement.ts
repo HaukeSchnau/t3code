@@ -64,7 +64,7 @@ import {
   makeCloneOffers,
   OFFER_HOLD_MS,
 } from "./PlacementClones.ts";
-import { type FamilyThread, familyPeaks, projectPeak } from "./familyPeaks.ts";
+import { type FamilyThread, familyOf, familyPeaks, projectPeak } from "./familyPeaks.ts";
 import { PlacementNoRoom } from "./PlacementNoRoom.ts";
 
 /** How often a waiting thread checks for room. */
@@ -335,19 +335,8 @@ const make = Effect.gen(function* () {
     return projectPeak(rows.map((row) => row.peak_bytes));
   });
 
-  /** Records what each family whose slices run here holds, keeping its highest. */
-  const recordFamilyPeaks = Effect.gen(function* () {
-    const nowMs = yield* Clock.currentTimeMillis;
-    const now = DateTime.formatIso(DateTime.makeUnsafe(nowMs));
-    // Before any sample, so an expired family's next sample starts it afresh instead of keeping
-    // its old peak.
-    yield* sql`
-      DELETE FROM placement_family_peaks
-      WHERE updated_at < ${DateTime.formatIso(DateTime.makeUnsafe(nowMs - PEAK_HISTORY_MS))}
-    `;
-    const slices = yield* hostResources.threadSlices;
-    if (slices.length === 0) return;
-    const owners = yield* sql<{
+  const familyThreads = (nowMs: number, onlyThreadId?: string) =>
+    sql<{
       readonly thread_id: string;
       readonly project_id: string;
       readonly parent_thread_id: string | null;
@@ -361,14 +350,54 @@ const make = Effect.gen(function* () {
       FROM orchestration_v2_projection_threads
       WHERE deleted_at IS NULL
         AND updated_at >= ${DateTime.formatIso(DateTime.makeUnsafe(nowMs - SLICE_OWNER_WINDOW_MS))}
+        AND ${onlyThreadId === undefined ? sql`1` : sql`thread_id = ${onlyThreadId}`}
+    `.pipe(
+      Effect.map((rows) =>
+        rows.map((row): FamilyThread => ({
+          threadId: row.thread_id,
+          projectId: row.project_id,
+          parentThreadId: row.delegated_from ?? row.parent_thread_id,
+          relationshipToParent: row.delegated_from === null ? row.relationship : "subagent",
+        })),
+      ),
+    );
+
+  const familyPeakBytes = Effect.fn("LocalPlacement.familyPeakBytes")(
+    function* (threadId: ThreadId) {
+      const nowMs = yield* Clock.currentTimeMillis;
+      const byId = new Map<string, FamilyThread>();
+      let next: string | null = threadId;
+      while (next !== null && !byId.has(next)) {
+        const thread: FamilyThread | undefined = (yield* familyThreads(nowMs, next))[0];
+        if (thread === undefined) break;
+        byId.set(thread.threadId, thread);
+        next = thread.relationshipToParent === "subagent" ? thread.parentThreadId : null;
+      }
+      const thread = byId.get(threadId);
+      if (thread === undefined) return undefined;
+      const rows = yield* sql<{ readonly peak_bytes: number }>`
+        SELECT peak_bytes FROM placement_family_peaks
+        WHERE family_thread_id = ${familyOf(thread, byId).familyThreadId}
+          AND updated_at >= ${DateTime.formatIso(DateTime.makeUnsafe(nowMs - PEAK_HISTORY_MS))}
+      `;
+      return rows[0]?.peak_bytes;
+    },
+    Effect.orElseSucceed(() => undefined),
+  );
+
+  /** Records what each family whose slices run here holds, keeping its highest. */
+  const recordFamilyPeaks = Effect.gen(function* () {
+    const nowMs = yield* Clock.currentTimeMillis;
+    const now = DateTime.formatIso(DateTime.makeUnsafe(nowMs));
+    // Before any sample, so an expired family's next sample starts it afresh instead of keeping
+    // its old peak.
+    yield* sql`
+      DELETE FROM placement_family_peaks
+      WHERE updated_at < ${DateTime.formatIso(DateTime.makeUnsafe(nowMs - PEAK_HISTORY_MS))}
     `;
-    // A task delegated from another host has no parent here; it belongs to the thread there.
-    const threads: ReadonlyArray<FamilyThread> = owners.map((row) => ({
-      threadId: row.thread_id,
-      projectId: row.project_id,
-      parentThreadId: row.delegated_from ?? row.parent_thread_id,
-      relationshipToParent: row.delegated_from === null ? row.relationship : "subagent",
-    }));
+    const slices = yield* hostResources.threadSlices;
+    if (slices.length === 0) return;
+    const threads = yield* familyThreads(nowMs);
     for (const family of familyPeaks(slices, threads, (threadId) =>
       worldThreadKey(threadId as ThreadId).slice("t3-".length),
     )) {
@@ -561,14 +590,14 @@ const make = Effect.gen(function* () {
     }
     yield* Ref.set(forcedStarts, new Set([...forced].filter((runId) => !pending.has(runId))));
     const reserved = yield* Ref.get(startReservations);
+    const unreserved = starts.filter((start) => !reserved.has(start.runId));
+    yield* Ref.set(waitingStarts, unreserved);
     const queue = [
-      ...starts
-        .filter((start) => !reserved.has(start.runId))
-        .map((start) => ({
-          typed: start.typed,
-          since: DateTime.toEpochMillis(start.since),
-          start,
-        })),
+      ...unreserved.map((start) => ({
+        typed: start.typed,
+        since: DateTime.toEpochMillis(start.since),
+        start,
+      })),
       ...[...(yield* Ref.get(waiters))].map(([threadId, waiter]) => ({
         typed: waiter.typed,
         since: waiter.since,
@@ -591,6 +620,7 @@ const make = Effect.gen(function* () {
           ...load.value.report,
           launchesInFlight:
             load.value.report.launchesInFlight - (entry.start.typed ? load.value.preparing : 0),
+          threadMemoryBytes: yield* familyPeakBytes(entry.start.threadId),
         });
         if (note !== null) break;
         yield* reserveStart(entry.start.runId, now);

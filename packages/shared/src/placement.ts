@@ -28,9 +28,9 @@ export interface AgentLoad {
   /** A T3 release waits for the host to go idle; it has no room until the release lands. */
   readonly updating?: boolean | undefined;
   /**
-   * What the thread being placed needs at its worst with its delegated tasks, from its project's
-   * history. A host admits it by this when it is less than the host's own measure, never by more,
-   * and ranks hosts by how many such threads fit.
+   * What the thread needs at its worst with its delegated tasks. A host admits it by this when it
+   * is less than the host's own measure, never by more, and ranks hosts by how many such threads
+   * fit.
    */
   readonly threadMemoryBytes?: number | undefined;
 }
@@ -95,8 +95,9 @@ function agentMemoryRoom(load: AgentLoad) {
     if (agents.running > 0) {
       agentMemory = Math.max(agentMemory, agents.memoryCurrentBytes / agents.running);
     }
-    // An agent's average now hides its peaks; a thread's slice remembers them.
-    agentMemory = Math.max(agentMemory, agents.threadPeakBytes ?? 0);
+    const protectsAgents =
+      agents.running > 0 || (load.runningAgents ?? 0) > 0 || (load.launchesInFlight ?? 0) > 0;
+    if (protectsAgents) agentMemory = Math.max(agentMemory, agents.threadPeakBytes ?? 0);
   }
   // A project whose threads need less than the host's heaviest is sized by its own: on 6 Dec tower
   // showed 3.9 GiB free and no slot. One that needs more still gets in where the host's own
