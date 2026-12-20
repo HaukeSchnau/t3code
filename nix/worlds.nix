@@ -27,7 +27,7 @@ pkgs.buildGoModule {
     "-X worlds/internal/taskworld.pinnedGit=${pkgs.git}/bin/git"
     "-X worlds/internal/taskworld.pinnedJJ=${pkgs.jujutsu}/bin/jj"
   ];
-  vendorHash = "sha256-/f6ORGHQit1hSvBLsemfpWiFSOvj+gAXRyxQXZAj61Q=";
+  vendorHash = "sha256-ruLa+ehKxWeJqjNXeRHb3AkS+x6WqC09Nz2hZdADo9g=";
   env.CGO_ENABLED = "0";
   __darwinAllowLocalNetworking = true;
   nativeBuildInputs = [ pkgs.makeWrapper ];

@@ -43,11 +43,6 @@ import {
   taskWorldWorkerAt,
   unpackTaskWorld,
 } from "./TaskWorlds.ts";
-import {
-  buildLazyPastaSpec,
-  TASK_WORLD_NETNS_IDLE_MS,
-  taskWorldLoopbackAddress,
-} from "./taskWorldNetns.ts";
 
 function runSync(command: string, args: ReadonlyArray<string>, cwd?: string) {
   const result = NodeChildProcess.spawnSync(command, args, {
@@ -190,7 +185,7 @@ describe("TaskWorlds", () => {
     expect(env.WORLD_SLUG).toBe("env-world");
     expect(env.WORLD_AREA).toBe("schnau");
     expect(env.TMPDIR).toBe(NodePath.join(worldDir, ".env", "tmp"));
-    expect(env.XDG_CACHE_HOME).toBe(NodePath.join(worldDir, ".env", "cache"));
+    expect(env.XDG_CACHE_HOME).toBeUndefined();
     expect(env.CLAUDE_CONFIG_DIR).toBeUndefined();
     expect(env.CODEX_HOME).toBeUndefined();
     expect(env.pnpm_config_package_import_method).toBe("clone-or-copy");
@@ -266,39 +261,11 @@ describe("TaskWorlds", () => {
     const text = taskWorldInstructions({ found, catalogPath: "/catalog" });
     expect(text).toContain("/catalog/schnau/");
     expect(text).toContain("world_add");
+    expect(text).toContain("agent-service run <name> --port auto");
     const wrapped = buildWorkspaceInstructions({ cwd: worldDir, worldInstructions: text });
     expect(wrapped).toContain("<task_world>");
     expect(wrapped).toContain("</task_world>");
     expect(buildWorkspaceInstructions({ cwd: worldDir })).toBe("");
-  });
-
-  it("builds deterministic lazy pasta netns spec on Linux and returns undefined on macOS", () => {
-    const addr1 = taskWorldLoopbackAddress("billing-v2");
-    const addr2 = taskWorldLoopbackAddress("billing-v2");
-    expect(addr1).toBe(addr2);
-    expect(addr1).toMatch(/^127\.(6[4-9]|[7-8]\d|9[0-5])\.\d+\.\d+$/);
-    expect(TASK_WORLD_NETNS_IDLE_MS).toBe(15 * 60 * 1000);
-
-    const linuxSpec = buildLazyPastaSpec({
-      platform: "linux",
-      slug: "billing-v2",
-      command: "pnpm",
-      args: ["dev"],
-    });
-    expect(linuxSpec).toBeDefined();
-    expect(linuxSpec?.address).toBe(addr1);
-    expect(linuxSpec?.command).toBe("pasta");
-    expect(linuxSpec?.args).toContain(addr1);
-    expect(linuxSpec?.args.slice(-3)).toEqual(["--", "pnpm", "dev"]);
-
-    expect(
-      buildLazyPastaSpec({
-        platform: "darwin",
-        slug: "billing-v2",
-        command: "pnpm",
-        args: ["dev"],
-      }),
-    ).toBeUndefined();
   });
 
   it.effect("commits, rebases, and pushes Task World agent-notes natively", () =>
