@@ -861,7 +861,7 @@ func (m *machine) teardown(t *thread, moved bool) error {
 		// A clearing repo was clean when it closed, and its checkout may
 		// already lack .git; its admin dir holds what's left.
 		if tr.Phase == phaseView || tr.Phase == phaseClearing {
-			wk, err = inspectAdmin(tr.Admin)
+			wk, err = inspectAdmin(context.Background(), tr.Admin)
 		} else {
 			wk, err = inspectCheckout(t.hostDir(n))
 		}

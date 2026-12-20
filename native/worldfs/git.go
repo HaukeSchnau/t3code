@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/sha1"
 	"encoding/binary"
 	"encoding/hex"
@@ -17,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -34,21 +36,74 @@ const jjNoSigning = "signing.behavior=drop"
 
 // gitCmd builds a git command. env replaces nothing; it is appended.
 func gitCmd(dir string, env []string, args ...string) *exec.Cmd {
-	cmd := exec.Command("git", args...)
+	return gitCmdContext(context.Background(), dir, env, args...)
+}
+
+// gitCmdContext is gitCmd, killed once ctx is done with every process it
+// started in its group: one left running, such as a core.fsmonitor hook,
+// holds git's pipes open, and Wait waits for it. A git whose ctx can't end
+// stays in the daemon's group, so an interrupt to the daemon reaches it,
+// and Wait lets a hook's leftovers finish.
+func gitCmdContext(ctx context.Context, dir string, env []string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
 	cmd.Env = append(append(os.Environ(), noLazyFetch...), env...)
+	if ctx.Done() == nil {
+		return cmd
+	}
+	pidfd := -1
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, PidFD: &pidfd}
+	cmd.Cancel = func() error { return killGroup(cmd.Process, pidfd) }
+	// One that left the group, such as a signature verifier that
+	// log.showSignature starts under reflog and that calls setsid, outlives
+	// the kill. WaitDelay only stops waiting on its pipe.
+	cmd.WaitDelay = time.Second
 	return cmd
 }
 
 func runGit(dir string, env []string, args ...string) (string, error) {
-	cmd := gitCmd(dir, env, args...)
+	return runGitContext(context.Background(), dir, env, args...)
+}
+
+// runGitContext is runGit, killed once ctx is done.
+func runGitContext(ctx context.Context, dir string, env []string, args ...string) (string, error) {
+	cmd := gitCmdContext(ctx, dir, env, args...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
+	if attr := cmd.SysProcAttr; cmd.Process != nil && attr != nil && attr.PidFD != nil {
+		// However git ended, something it started in its group may still run.
+		_ = killGroup(cmd.Process, *attr.PidFD)
+		_ = unix.Close(*attr.PidFD)
+	}
+	if err != nil && ctx.Err() != nil {
+		err = ctx.Err()
+	}
 	if err != nil {
 		return string(out), fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
 	}
 	return strings.TrimSpace(string(out)), nil
+}
+
+// pidfdSignalProcessGroup is PIDFD_SIGNAL_PROCESS_GROUP (Linux 6.9), which
+// x/sys/unix lacks.
+const pidfdSignalProcessGroup = 4
+
+// killGroup kills the process group that git leads. Through git's pidfd the
+// kernel signals that group itself, even after git is reaped, never a group
+// that took its number since. Before Linux 6.9 it kills git alone.
+func killGroup(git *os.Process, pidfd int) error {
+	if pidfd < 0 {
+		return git.Kill()
+	}
+	err := unix.PidfdSendSignal(pidfd, unix.SIGKILL, nil, pidfdSignalProcessGroup)
+	if errors.Is(err, unix.EINVAL) {
+		err = unix.PidfdSendSignal(pidfd, unix.SIGKILL, nil, 0)
+	}
+	if errors.Is(err, unix.ESRCH) {
+		return os.ErrProcessDone
+	}
+	return err
 }
 
 // adminEnv addresses a worktree's admin dir without a working tree.

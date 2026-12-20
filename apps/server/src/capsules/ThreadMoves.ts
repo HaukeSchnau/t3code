@@ -97,6 +97,7 @@ import {
   shelvedTaskWorldMatch,
   unpackTaskWorld,
 } from "../world/TaskWorlds.ts";
+import { branchClashRefusal, carriedBranches } from "./branchClash.ts";
 import { type CapsuleRecord, exportThreadRecord, importThreadRecords } from "./CapsuleRecord.ts";
 import { moveBlocker, threadRunsWork, transferBlocker } from "./moveGate.ts";
 import {
@@ -732,7 +733,7 @@ const make = Effect.gen(function* () {
               threadIds,
               ...(world.altRoot === undefined ? {} : { sourceAltRoot: world.altRoot }),
             }
-          : { kind: "worldfs" as const }),
+          : { kind: "worldfs" as const, carried: yield* carriedBranches(world.root) }),
         world: world.id,
         root: world.root,
         worldPath: world.settings.path,
@@ -1240,6 +1241,14 @@ const make = Effect.gen(function* () {
       // Before the source stops anything: a daemon that can't import fails only after the copy.
       const cannot = yield* worldfsCannotMove(environmentLabel);
       if (cannot !== undefined) return refuse(cannot);
+      if (input.carried !== undefined) {
+        const clash = yield* branchClashRefusal({
+          world: input.world,
+          carried: input.carried,
+          label: environmentLabel,
+        });
+        if (clash !== undefined) return refuse(clash);
+      }
     }
     const project = yield* projects
       .getByWorkspaceRoot(worldProjectRoot(config.baseDir, input.world as WorldId))
