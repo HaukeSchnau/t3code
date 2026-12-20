@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -79,7 +80,7 @@ func inspectCheckout(dir string) (work, error) {
 	}
 	st, err := os.Stat(filepath.Join(dir, ".jj", "repo"))
 	hasJJ := err == nil && st.IsDir()
-	if err := w.inspectHead(dir, nil, !hasJJ); err != nil {
+	if err := w.inspectHead(context.Background(), dir, nil, !hasJJ); err != nil {
 		return w, err
 	}
 	if hasJJ {
@@ -140,13 +141,15 @@ func gitOnlyReflogCommits(dir string) ([]string, error) {
 
 // inspectAdmin reads the admin dir of a repo the thread has not checked
 // out. Its working tree is the view, so only HEAD and the index can differ.
-func inspectAdmin(admin string) (work, error) {
+func inspectAdmin(ctx context.Context, admin string) (work, error) {
 	var w work
 	env := adminEnv(admin)
-	if err := w.inspectHead("", env, true); err != nil {
+	if err := w.inspectHead(ctx, "", env, true); err != nil {
 		return w, err
 	}
-	out, err := runGit("", env, "diff-index", "--cached", "--name-only", "HEAD")
+	// --cached reads no file of the view, yet loading the index runs a
+	// core.fsmonitor hook, or starts git's watcher on the daemon's cwd.
+	out, err := runGitContext(ctx, "", env, "-c", "core.fsmonitor=false", "diff-index", "--cached", "--name-only", "HEAD")
 	if err != nil {
 		return w, err
 	}
@@ -158,13 +161,13 @@ func inspectAdmin(admin string) (work, error) {
 // only its reflog reaches. In a jj checkout jj decides instead: it moves
 // HEAD to every commit it later rewrites, so the reflog fills with
 // superseded commits that are no one's work.
-func (w *work) inspectHead(dir string, env []string, reflog bool) error {
-	head, err := runGit(dir, env, "rev-parse", "--verify", "HEAD")
+func (w *work) inspectHead(ctx context.Context, dir string, env []string, reflog bool) error {
+	head, err := runGitContext(ctx, dir, env, "rev-parse", "--verify", "HEAD")
 	if err != nil {
 		return err
 	}
 	w.Head = head
-	on, err := runGit(dir, env, "for-each-ref", "--contains", "HEAD", "--count=1", "--format=x", "refs/remotes")
+	on, err := runGitContext(ctx, dir, env, "for-each-ref", "--contains", "HEAD", "--count=1", "--format=x", "refs/remotes")
 	if err != nil {
 		return err
 	}
@@ -172,10 +175,10 @@ func (w *work) inspectHead(dir string, env []string, reflog bool) error {
 	// Teardown removes the worktree's HEAD and its reflog, so a commit only
 	// those reach (a detached commit, or one reset away) would be lost.
 	tips := []string{"HEAD"}
-	if log, err := runGit(dir, env, "reflog", "show", "--format=%H", "HEAD"); reflog && err == nil {
+	if log, err := runGitContext(ctx, dir, env, "reflog", "show", "--format=%H", "HEAD"); reflog && err == nil {
 		tips = append(tips, strings.Fields(log)...)
 	}
-	n, err := runGit(dir, env, append(append([]string{"rev-list", "--count"}, tips...), "--not", "--remotes", "--branches", "--tags")...)
+	n, err := runGitContext(ctx, dir, env, append(append([]string{"rev-list", "--count"}, tips...), "--not", "--remotes", "--branches", "--tags")...)
 	if err != nil {
 		return err
 	}

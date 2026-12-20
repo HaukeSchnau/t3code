@@ -3,12 +3,15 @@ package main
 import (
 	"archive/tar"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -418,9 +421,35 @@ func TestImportKeepsTheThreadsBase(t *testing.T) {
 	}
 }
 
+// hostRequest sends one request as the host's T3 would, without the socket.
+func hostRequest(t *testing.T, m *machine, body string) (okResult, error) {
+	t.Helper()
+	var req request
+	if err := json.Unmarshal([]byte(body), &req); err != nil {
+		t.Fatal(err)
+	}
+	return m.call(req, os.Getpid())
+}
+
+// asJSON writes v as JSON with sorted keys, so values of any type compare.
+func asJSON(t *testing.T, v any) string {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err == nil {
+		var generic any
+		if err = json.Unmarshal(b, &generic); err == nil {
+			b, err = json.Marshal(generic)
+		}
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
 func TestImportRefusals(t *testing.T) {
-	a := "example.com/x/a"
-	w := newTestWorld(t, a)
+	a, b := "example.com/x/a", "example.com/x/b"
+	w := newTestWorld(t, a, b)
 	m1, _ := newTestMachine(t, w, defaultPolicy)
 	th := registerThread(t, m1, "t1", 11)
 	checkedOut(t, m1, th, a)
@@ -428,6 +457,62 @@ func TestImportRefusals(t *testing.T) {
 	write(t, filepath.Join(dir, "README.md"), "work\n")
 	run(t, dir, "jj", "describe", "-m", "work")
 	run(t, dir, "jj", "bookmark", "create", "feat/x", "-r", "@")
+	tipA := jjOut(t, dir, "log", "-r", "feat/x", "--no-graph", "-T", "commit_id")
+	// b: a checkout without jj whose HEAD has a branch, in a mirror that also
+	// holds another thread's branch, which the capsule leaves behind.
+	checkedOut(t, m1, th, b)
+	dirB := th.hostDir(b)
+	if err := os.RemoveAll(filepath.Join(dirB, ".jj")); err != nil {
+		t.Fatal(err)
+	}
+	run(t, dirB, "git", "commit", "-q", "--allow-empty", "-m", "git work")
+	run(t, dirB, "git", "branch", "feat/y")
+	tipB := run(t, dirB, "git", "rev-parse", "HEAD")
+	versionB := m1.repo("w", b).latest
+	other := run(t, w.mirror(b), "git", "commit-tree", "-p", versionB, "-m", "another thread's", versionB+"^{tree}")
+	run(t, w.mirror(b), "git", "update-ref", "refs/heads/other", other)
+
+	w2 := w.twin(t)
+	m2, _ := newTestMachine(t, w2, defaultPolicy)
+	th2 := registerThread(t, m2, "t1", 21)
+	// Another thread on the target made a branch of the same name.
+	version := m2.repo("w", a).latest
+	run(t, w2.mirror(a), "git", "update-ref", "refs/heads/feat/x", version)
+
+	// T3 offers the move before anything stops: the source lists the branches
+	// the capsule would carry, and the target answers which its import refuses.
+	state, _ := os.ReadFile(m1.statePath())
+	op := jjOut(t, dir, "op", "log", "--ignore-working-copy", "-n1", "--no-graph", "-T", "id")
+	carried, err := hostRequest(t, m1, `{"method": "carries", "thread": "t1"}`)
+	if err != nil {
+		t.Fatalf("carries: %v", err)
+	}
+	repos := asJSON(t, carried["repos"])
+	if want := asJSON(t, []any{
+		map[string]any{"repo": a, "branches": []capsuleBranch{{Name: "feat/x", Commit: tipA}}},
+		map[string]any{"repo": b, "branches": []capsuleBranch{{Name: "feat/y", Commit: tipB}}},
+	}); repos != want {
+		t.Errorf("carries: %s, want %s", repos, want)
+	}
+	if after, _ := os.ReadFile(m1.statePath()); string(after) != string(state) || th.Held {
+		t.Error("carries changed the thread")
+	}
+	if got := jjOut(t, dir, "op", "log", "--ignore-working-copy", "-n1", "--no-graph", "-T", "id"); got != op {
+		t.Error("carries wrote a jj operation")
+	}
+	clashes, err := hostRequest(t, m2, `{"method": "clashes", "world": "w", "repos": `+repos+`}`)
+	if err != nil {
+		t.Fatalf("clashes: %v", err)
+	}
+	if got, want := asJSON(t, clashes["clashes"]), asJSON(t, []map[string]string{
+		{"repo": a, "branch": "feat/x", "thread": tipA, "hereBranch": "feat/x", "here": version},
+	}); got != want {
+		t.Errorf("clashes: %s, want %s", got, want)
+	}
+	if _, err := hostRequest(t, m2, `{"method": "clashes", "world": "w", "repos": [{"repo": "example.com/x/gone", "branches": []}]}`); code(err) != "unknown-repo" {
+		t.Errorf("clashes of an unknown repo: %v", err)
+	}
+
 	if err := m1.hold(th, true); err != nil {
 		t.Fatal(err)
 	}
@@ -435,21 +520,22 @@ func TestImportRefusals(t *testing.T) {
 	if _, err := m1.export(th, capsule); err != nil {
 		t.Fatal(err)
 	}
+	var exported []any
+	for _, c := range readIndex(t, capsule) {
+		exported = append(exported, map[string]any{"repo": c.Repo, "branches": c.Branches})
+	}
+	if got := asJSON(t, exported); got != repos {
+		t.Errorf("the capsule carries %s, and carries said %s", got, repos)
+	}
 
-	w2 := w.twin(t)
-	m2, _ := newTestMachine(t, w2, defaultPolicy)
-	th2 := registerThread(t, m2, "t1", 21)
 	unknown := t.TempDir()
-	b, _ := os.ReadFile(filepath.Join(capsule, "index.json"))
-	write(t, filepath.Join(unknown, "index.json"), strings.ReplaceAll(string(b), a, "example.com/x/gone"))
+	index, _ := os.ReadFile(filepath.Join(capsule, "index.json"))
+	write(t, filepath.Join(unknown, "index.json"), strings.ReplaceAll(string(index), a, "example.com/x/gone"))
 	if _, err := m2.importCapsule(th2, unknown); code(err) != "unknown-repo" {
 		t.Fatalf("import of an unknown repo: %v", err)
 	}
 
-	// Another thread on the target made a branch of the same name.
-	version := m2.repo("w", a).latest
-	run(t, w2.mirror(a), "git", "update-ref", "refs/heads/feat/x", version)
-	_, err := m2.importCapsule(th2, capsule)
+	_, err = m2.importCapsule(th2, capsule)
 	if code(err) != "branch-clash" || !strings.Contains(err.Error(), "branch feat/x is at "+short(version)) {
 		t.Fatalf("import over a clashing branch: %v", err)
 	}
@@ -464,12 +550,545 @@ func TestImportRefusals(t *testing.T) {
 	}
 
 	run(t, w2.mirror(a), "git", "update-ref", "-d", "refs/heads/feat/x")
+	if clashes, err := hostRequest(t, m2, `{"method": "clashes", "world": "w", "repos": `+repos+`}`); err != nil || asJSON(t, clashes["clashes"]) != "[]" {
+		t.Errorf("clashes without the clash: %v %v", clashes, err)
+	}
 	if _, err := m2.importCapsule(th2, capsule); err != nil {
 		t.Fatalf("import: %v", err)
 	}
 	waitSettled(m2, th2, a)
+	waitSettled(m2, th2, b)
 	if _, err := m2.importCapsule(th2, capsule); code(err) != "invalid" {
 		t.Fatalf("a second import: %v", err)
+	}
+}
+
+// A clean jj checkout carries a branch another thread made in the shared
+// mirror: export's jj snapshot imports it. carries must name it, so the
+// offer refuses what import would.
+func TestCarriesWhatJJImports(t *testing.T) {
+	a := "example.com/x/a"
+	w := newTestWorld(t, a)
+	m1, _ := newTestMachine(t, w, defaultPolicy)
+	th := registerThread(t, m1, "t1", 11)
+	checkedOut(t, m1, th, a)
+	other := registerThread(t, m1, "t2", 12)
+	checkedOut(t, m1, other, a)
+	dirB := other.hostDir(a)
+	write(t, filepath.Join(dirB, "b.txt"), "b's work\n")
+	jjOut(t, dirB, "describe", "-m", "b's work")
+	jjOut(t, dirB, "bookmark", "create", "feat/other", "-r", "@")
+	tip := run(t, w.mirror(a), "git", "rev-parse", "refs/heads/feat/other")
+
+	w2 := w.twin(t)
+	m2, _ := newTestMachine(t, w2, defaultPolicy)
+	th2 := registerThread(t, m2, "t1", 21)
+	version := m2.repo("w", a).latest
+	run(t, w2.mirror(a), "git", "update-ref", "refs/heads/feat/other", version)
+
+	carried, err := hostRequest(t, m1, `{"method": "carries", "thread": "t1"}`)
+	if err != nil {
+		t.Fatalf("carries: %v", err)
+	}
+	repos := asJSON(t, carried["repos"])
+	clashes, err := hostRequest(t, m2, `{"method": "clashes", "world": "w", "repos": `+repos+`}`)
+	if err != nil {
+		t.Fatalf("clashes: %v", err)
+	}
+	if got, want := asJSON(t, clashes["clashes"]), asJSON(t, []map[string]string{
+		{"repo": a, "branch": "feat/other", "thread": tip, "hereBranch": "feat/other", "here": version},
+	}); got != want {
+		t.Errorf("clashes: %s, want %s (carries said %s)", got, want, repos)
+	}
+
+	if err := m1.hold(th, true); err != nil {
+		t.Fatal(err)
+	}
+	capsule := t.TempDir()
+	if _, err := m1.export(th, capsule); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m2.importCapsule(th2, capsule); code(err) != "branch-clash" {
+		t.Fatalf("import over another thread's branch: %v", err)
+	}
+}
+
+// git takes a branch named HEAD, and jj's import skips it, so export's
+// snapshot never carries a commit only refs/heads/HEAD reaches. carries
+// must leave it out, or a HEAD on the target refuses the move falsely.
+func TestCarriesLeavesOutWhatJJSkips(t *testing.T) {
+	a := "example.com/x/a"
+	w := newTestWorld(t, a)
+	m, _ := newTestMachine(t, w, defaultPolicy)
+	th := registerThread(t, m, "t1", 11)
+	checkedOut(t, m, th, a)
+	version := m.repo("w", a).latest
+	stray := run(t, w.mirror(a), "git", "commit-tree", "-p", version, "-m", "stray", version+"^{tree}")
+	run(t, w.mirror(a), "git", "update-ref", "refs/heads/HEAD", stray)
+
+	answer, err := hostRequest(t, m, `{"method": "carries", "thread": "t1"}`)
+	if err != nil {
+		t.Fatalf("carries: %v", err)
+	}
+	if got, want := asJSON(t, answer["repos"]), asJSON(t, []carried{{Repo: a, Branches: []capsuleBranch{}}}); got != want {
+		t.Errorf("carries: %s, want %s", got, want)
+	}
+	if err := m.hold(th, true); err != nil {
+		t.Fatal(err)
+	}
+	capsule := t.TempDir()
+	if _, err := m.export(th, capsule); err != nil {
+		t.Fatal(err)
+	}
+	if idx := readIndex(t, capsule); len(idx) != 1 || len(idx[0].Branches) != 0 {
+		t.Errorf("export carries %+v", idx)
+	}
+}
+
+// jjState is what a jj checkout's operation log and its mirror's refs hold.
+func jjState(t *testing.T, dir, mirror string) string {
+	t.Helper()
+	var s strings.Builder
+	for _, d := range []string{"op_heads/heads", "op_store/operations"} {
+		ents, err := os.ReadDir(filepath.Join(dir, ".jj", "repo", d))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range ents {
+			s.WriteString(d + "/" + e.Name() + "\n")
+		}
+	}
+	s.WriteString(run(t, mirror, "git", "for-each-ref"))
+	return s.String()
+}
+
+// A refused offer must leave the source as it was, even where any jj
+// command would merge divergent operations into a new one.
+func TestCarriesWritesNothing(t *testing.T) {
+	a := "example.com/x/a"
+	w := newTestWorld(t, a)
+	m, _ := newTestMachine(t, w, defaultPolicy)
+	th := registerThread(t, m, "t1", 11)
+	checkedOut(t, m, th, a)
+	dir := th.hostDir(a)
+	base := jjOut(t, dir, "op", "log", "-n1", "--no-graph", "-T", "id")
+	jjOut(t, dir, "describe", "-m", "one")
+	jjOut(t, dir, "--at-op", base, "describe", "-m", "two")
+	before := jjState(t, dir, w.mirror(a))
+	if heads, _ := os.ReadDir(filepath.Join(dir, ".jj", "repo", "op_heads", "heads")); len(heads) != 2 {
+		t.Fatalf("%d operation heads, want 2 divergent ones", len(heads))
+	}
+	if _, err := hostRequest(t, m, `{"method": "carries", "thread": "t1"}`); err != nil {
+		t.Fatalf("carries: %v", err)
+	}
+	if after := jjState(t, dir, w.mirror(a)); after != before {
+		t.Errorf("carries changed the checkout:\n%s\nwas:\n%s", after, before)
+	}
+}
+
+// A git that hangs while T3 offers a move holds neither the request nor an
+// upgrade's drain past offerReadTimeout: the daemon kills it with every
+// process it started, and stops waiting on a pipe that one which left its
+// process group still holds.
+func TestOfferReadsStopAtTheirDeadline(t *testing.T) {
+	a := "example.com/x/a"
+	w := newTestWorld(t, a)
+	m, _ := newTestMachine(t, w, defaultPolicy)
+	th := registerThread(t, m, "t1", 11)
+	checkedOut(t, m, th, a)
+	defer func(d time.Duration) { offerReadTimeout = d }(offerReadTimeout)
+	offerReadTimeout = 200 * time.Millisecond
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	setsid, err := exec.LookPath("setsid")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	group, escaped := filepath.Join(bin, "group"), filepath.Join(bin, "escaped")
+	write(t, filepath.Join(bin, "git"), "#!/bin/sh\ncase \"$*\" in *refs/heads)\n"+
+		"  echo $$ >> "+shq(group)+"\n"+
+		"  sleep 20 & echo $! >> "+shq(group)+"\n"+
+		"  "+shq(setsid)+" sleep 20 & echo $! >> "+shq(escaped)+"\n"+
+		"  wait;;\nesac\nexec "+shq(git)+" \"$@\"\n")
+	if err := os.Chmod(filepath.Join(bin, "git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	t.Cleanup(func() {
+		b, _ := os.ReadFile(escaped)
+		for _, pid := range strings.Fields(string(b)) {
+			if n, err := strconv.Atoi(pid); err == nil {
+				_ = syscall.Kill(n, syscall.SIGKILL)
+			}
+		}
+	})
+	for _, body := range []string{
+		`{"method": "carries", "thread": "t1"}`,
+		`{"method": "clashes", "world": "w", "repos": [{"repo": "` + a + `", "branches": []}]}`,
+	} {
+		start := time.Now()
+		_, err := hostRequest(t, m, body)
+		if took := time.Since(start); err == nil || !strings.Contains(err.Error(), "deadline exceeded") || took > 5*time.Second {
+			t.Errorf("%s: %v after %s", body, err, took)
+		}
+	}
+	b, _ := os.ReadFile(group)
+	if hung := strings.Fields(string(b)); len(hung) != 4 {
+		t.Errorf("%d processes of hung reads, want 4", len(hung))
+	} else {
+		for _, pid := range hung {
+			if !exited(pid, 2*time.Second) {
+				t.Errorf("%s of a hung git still runs", pid)
+			}
+		}
+	}
+}
+
+// exited waits up to d for pid to end. A killed grandchild stays a zombie
+// until its new parent reaps it, which counts as ended.
+func exited(pid string, d time.Duration) bool {
+	for end := time.Now().Add(d); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
+		b, err := os.ReadFile("/proc/" + pid + "/stat")
+		if err != nil {
+			return true
+		}
+		// The state follows the command name, which may hold spaces.
+		if s := string(b); strings.HasPrefix(s[strings.LastIndexByte(s, ')')+1:], " Z") {
+			return true
+		}
+	}
+	return false
+}
+
+// A git that ends, in success or failure, while a process it started in its
+// group still holds its stdout leaves the read to WaitDelay, which closes the
+// pipe. That process goes with the group.
+func TestOfferReadsKillWhatGitLeftRunning(t *testing.T) {
+	a := "example.com/x/a"
+	w := newTestWorld(t, a)
+	m, _ := newTestMachine(t, w, defaultPolicy)
+	registerThread(t, m, "t1", 11)
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, end := range []struct{ name, then string }{
+		{"succeeds", "exec " + shq(git) + " \"$@\""},
+		{"fails", "exit 1"},
+	} {
+		t.Run(end.name, func(t *testing.T) {
+			bin := t.TempDir()
+			left := filepath.Join(bin, "left")
+			write(t, filepath.Join(bin, "git"), "#!/bin/sh\ncase \"$*\" in *refs/heads) sleep 20 & echo $! >> "+shq(left)+"; "+end.then+";; esac\nexec "+shq(git)+" \"$@\"\n")
+			if err := os.Chmod(filepath.Join(bin, "git"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+			t.Cleanup(func() {
+				b, _ := os.ReadFile(left)
+				for _, pid := range strings.Fields(string(b)) {
+					if n, err := strconv.Atoi(pid); err == nil {
+						_ = syscall.Kill(n, syscall.SIGKILL)
+					}
+				}
+			})
+			start := time.Now()
+			_, err := hostRequest(t, m, `{"method": "clashes", "world": "w", "repos": [{"repo": "`+a+`", "branches": []}]}`)
+			if took := time.Since(start); took > 5*time.Second {
+				t.Errorf("clashes: %v after %s", err, took)
+			}
+			b, _ := os.ReadFile(left)
+			pids := strings.Fields(string(b))
+			if len(pids) != 1 {
+				t.Fatalf("%d processes left running, want 1", len(pids))
+			}
+			if !exited(pids[0], 2*time.Second) {
+				t.Errorf("%s, which git left running, still runs", pids[0])
+			}
+		})
+	}
+}
+
+// An offer read's group kill names git's group itself, not its number. A
+// git that fails while a helper in a session of its own holds its stdout is
+// reaped a WaitDelay before the kill, and meanwhile another process can take
+// its number. The test hands the number to one, in a PID namespace of its own
+// where it may set ns_last_pid.
+func TestOfferReadsSpareAReusedProcessGroup(t *testing.T) {
+	if os.Getenv("WORLDFS_TEST_PIDNS") == "" {
+		ns := []string{"--user", "--map-root-user", "--pid", "--fork", "--mount-proc"}
+		if err := exec.Command("unshare", append(ns, "true")...).Run(); err != nil {
+			t.Skipf("no unprivileged PID namespace here: %v", err)
+		}
+		inner := exec.Command("unshare", append(ns, os.Args[0], "-test.run=^TestOfferReadsSpareAReusedProcessGroup$", "-test.v")...)
+		inner.Env = append(os.Environ(), "WORLDFS_TEST_PIDNS=1")
+		out, err := inner.CombinedOutput()
+		if err != nil || !strings.Contains(string(out), "--- PASS") {
+			t.Fatalf("in a PID namespace: %v\n%s", err, out)
+		}
+		return
+	}
+	a := "example.com/x/a"
+	w := newTestWorld(t, a)
+	m, _ := newTestMachine(t, w, defaultPolicy)
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	setsid, err := exec.LookPath("setsid")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	gitPid := filepath.Join(bin, "git.pid")
+	write(t, filepath.Join(bin, "git"), "#!/bin/sh\ncase \"$*\" in *refs/heads)\n"+
+		"  echo $$ > "+shq(gitPid+".tmp")+"; mv "+shq(gitPid+".tmp")+" "+shq(gitPid)+"\n"+
+		"  "+shq(setsid)+" sleep 20 & exit 1;;\nesac\nexec "+shq(git)+" \"$@\"\n")
+	if err := os.Chmod(filepath.Join(bin, "git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+
+	// Once git is reaped, a new session takes its number.
+	took := make(chan *exec.Cmd, 1)
+	go func() {
+		var pid int
+		for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(2 * time.Millisecond) {
+			b, _ := os.ReadFile(gitPid)
+			if pid, _ = strconv.Atoi(strings.TrimSpace(string(b))); pid > 0 {
+				if _, err := os.Stat("/proc/" + strconv.Itoa(pid)); os.IsNotExist(err) {
+					break
+				}
+			}
+		}
+		for range 50 {
+			if err := os.WriteFile("/proc/sys/kernel/ns_last_pid", []byte(strconv.Itoa(pid-1)), 0); err != nil {
+				break
+			}
+			v := exec.Command("sleep", "30")
+			v.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+			if v.Start() != nil {
+				break
+			}
+			if v.Process.Pid == pid {
+				took <- v
+				return
+			}
+			_ = v.Process.Kill()
+			_ = v.Wait()
+		}
+		took <- nil
+	}()
+	_, _ = hostRequest(t, m, `{"method": "clashes", "world": "w", "repos": [{"repo": "`+a+`", "branches": []}]}`)
+	var v *exec.Cmd
+	select {
+	case v = <-took:
+	default:
+		t.Fatal("no process took git's number before the read ended")
+	}
+	if v == nil {
+		t.Fatal("no process took git's number")
+	}
+	defer func() { _ = v.Process.Kill(); _ = v.Wait() }()
+	if exited(strconv.Itoa(v.Process.Pid), 300*time.Millisecond) {
+		t.Errorf("the read killed %d, an unrelated session that took git's number", v.Process.Pid)
+	}
+}
+
+// git keeps no branch beside one whose name is a directory of it, so an
+// import of topic fails where topic/x exists, and of feat/y where feat
+// does. The offer names those too.
+func TestClashesNameBranchesGitCantKeepBeside(t *testing.T) {
+	a := "example.com/x/a"
+	w := newTestWorld(t, a)
+	m, _ := newTestMachine(t, w, defaultPolicy)
+	version := m.repo("w", a).latest
+	run(t, w.mirror(a), "git", "update-ref", "refs/heads/topic/x", version)
+	run(t, w.mirror(a), "git", "update-ref", "refs/heads/feat", version)
+	repos := asJSON(t, []carried{{Repo: a, Branches: []capsuleBranch{{Name: "feat/y", Commit: version}, {Name: "topic", Commit: version}}}})
+	clashes, err := hostRequest(t, m, `{"method": "clashes", "world": "w", "repos": `+repos+`}`)
+	if err != nil {
+		t.Fatalf("clashes: %v", err)
+	}
+	if got, want := asJSON(t, clashes["clashes"]), asJSON(t, []map[string]string{
+		{"repo": a, "branch": "feat/y", "thread": version, "hereBranch": "feat", "here": version},
+		{"repo": a, "branch": "topic", "thread": version, "hereBranch": "topic/x", "here": version},
+	}); got != want {
+		t.Errorf("clashes: %s, want %s", got, want)
+	}
+}
+
+// A clash one mirror confirms refuses the offer even when another mirror
+// can't be read: T3 takes an error for no answer, and the move would go
+// ahead until import refuses it.
+func TestClashesKeepWhatOneMirrorConfirms(t *testing.T) {
+	a, b := "example.com/x/a", "example.com/x/b"
+	w := newTestWorld(t, a, b)
+	m, _ := newTestMachine(t, w, defaultPolicy)
+	version := m.repo("w", a).latest
+	run(t, w.mirror(a), "git", "update-ref", "refs/heads/feat/x", version)
+	thread := run(t, w.mirror(a), "git", "commit-tree", "-p", version, "-m", "thread's", version+"^{tree}")
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	write(t, filepath.Join(bin, "git"), "#!/bin/sh\ncase \"$(pwd)\" in */x/b.git) exit 1;; esac\nexec "+shq(git)+" \"$@\"\n")
+	if err := os.Chmod(filepath.Join(bin, "git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	repos := asJSON(t, []carried{
+		{Repo: a, Branches: []capsuleBranch{{Name: "feat/x", Commit: thread}}},
+		{Repo: b, Branches: []capsuleBranch{}},
+	})
+	clashes, err := hostRequest(t, m, `{"method": "clashes", "world": "w", "repos": `+repos+`}`)
+	if err != nil {
+		t.Fatalf("clashes: %v", err)
+	}
+	if got, want := asJSON(t, clashes["clashes"]), asJSON(t, []map[string]string{
+		{"repo": a, "branch": "feat/x", "thread": thread, "hereBranch": "feat/x", "here": version},
+	}); got != want {
+		t.Errorf("clashes: %s, want %s", got, want)
+	}
+}
+
+// A user's core.fsmonitor hook would run under a view's diff-index, though
+// it reads only the index: one that hangs held carries past its deadline,
+// and outlived it.
+func TestOfferReadsSkipFSMonitor(t *testing.T) {
+	a := "example.com/x/a"
+	w := newTestWorld(t, a)
+	m, _ := newTestMachine(t, w, defaultPolicy)
+	th := registerThread(t, m, "t1", 11)
+	if _, err := m.ensureAdmin(th, m.repo("w", a)); err != nil {
+		t.Fatal(err)
+	}
+	defer func(d time.Duration) { offerReadTimeout = d }(offerReadTimeout)
+	offerReadTimeout = 2 * time.Second
+	hook := filepath.Join(t.TempDir(), "fsmonitor")
+	pids := hook + ".pids"
+	write(t, hook, "#!/bin/sh\necho $$ >> "+shq(pids)+"\nexec sleep 13\n")
+	if err := os.Chmod(hook, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CONFIG_COUNT", "3")
+	t.Setenv("GIT_CONFIG_KEY_2", "core.fsmonitor")
+	t.Setenv("GIT_CONFIG_VALUE_2", hook)
+	start := time.Now()
+	_, err := hostRequest(t, m, `{"method": "carries", "thread": "t1"}`)
+	if took := time.Since(start); err != nil || took > offerReadTimeout+time.Second {
+		t.Errorf("carries: %v after %s", err, took)
+	}
+	b, _ := os.ReadFile(pids)
+	for _, pid := range strings.Fields(string(b)) {
+		if !exited(pid, 2*time.Second) {
+			t.Errorf("the fsmonitor hook %s still runs", pid)
+		}
+	}
+}
+
+// A reference-transaction hook may leave a process running that holds
+// git's stderr. Import waits for it: git has already made the branch, and
+// an import that gave up then would leave the branch without its undo.
+func TestImportWaitsForWhatAHookLeftRunning(t *testing.T) {
+	a := "example.com/x/a"
+	w := newTestWorld(t, a)
+	m1, _ := newTestMachine(t, w, defaultPolicy)
+	th := registerThread(t, m1, "t1", 11)
+	checkedOut(t, m1, th, a)
+	dir := th.hostDir(a)
+	write(t, filepath.Join(dir, "x.txt"), "work\n")
+	jjOut(t, dir, "describe", "-m", "work")
+	jjOut(t, dir, "bookmark", "create", "feat/x", "-r", "@")
+	tip := run(t, w.mirror(a), "git", "rev-parse", "refs/heads/feat/x")
+	if err := m1.hold(th, true); err != nil {
+		t.Fatal(err)
+	}
+	capsule := t.TempDir()
+	if _, err := m1.export(th, capsule); err != nil {
+		t.Fatal(err)
+	}
+
+	w2 := w.twin(t)
+	m2, _ := newTestMachine(t, w2, defaultPolicy)
+	th2 := registerThread(t, m2, "t1", 21)
+	hooks := t.TempDir()
+	write(t, filepath.Join(hooks, "reference-transaction"),
+		"#!/bin/sh\nif [ \"$1\" = committed ] && grep -q ' refs/heads/'; then sleep 2 & fi\n")
+	if err := os.Chmod(filepath.Join(hooks, "reference-transaction"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	run(t, w2.mirror(a), "git", "config", "core.hooksPath", hooks)
+	if _, err := m2.importCapsule(th2, capsule); err != nil {
+		t.Fatalf("import: %v", err)
+	}
+	if got := run(t, w2.mirror(a), "git", "rev-parse", "refs/heads/feat/x"); got != tip {
+		t.Errorf("feat/x is at %s, want %s", got, tip)
+	}
+}
+
+// An interrupt to the daemon's process group, as a terminal sends one,
+// reaches the git it runs. A git left in a group of its own would finish
+// an import's branch after the daemon has gone: the hook holds the
+// transaction until the test releases it, after the interrupt.
+func TestInterruptReachesTheDaemonsGit(t *testing.T) {
+	if repo := os.Getenv("WORLDFS_TEST_UPDATE_REF"); repo != "" {
+		_, err := runGit(repo, nil, "update-ref", "refs/heads/topic", os.Getenv("WORLDFS_TEST_COMMIT"), "")
+		fmt.Fprintln(os.Stderr, "update-ref:", err)
+		os.Exit(0)
+	}
+	repo := filepath.Join(t.TempDir(), "r.git")
+	run(t, "", "git", "init", "-q", "--bare", repo)
+	commit := run(t, repo, "git", "commit-tree", "-m", "x", run(t, repo, "git", "hash-object", "-w", "-t", "tree", "/dev/null"))
+	hooks := t.TempDir()
+	held, release := filepath.Join(hooks, "held"), filepath.Join(hooks, "release")
+	write(t, filepath.Join(hooks, "reference-transaction"), "#!/bin/sh\nif [ \"$1\" = prepared ]; then\n"+
+		"  echo $$ $PPID > "+shq(held+".tmp")+"; mv "+shq(held+".tmp")+" "+shq(held)+"\n"+
+		"  while [ ! -e "+shq(release)+" ]; do sleep 0.05; done\nfi\n")
+	if err := os.Chmod(filepath.Join(hooks, "reference-transaction"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	run(t, repo, "git", "config", "core.hooksPath", hooks)
+
+	daemon := exec.Command(os.Args[0], "-test.run=^TestInterruptReachesTheDaemonsGit$")
+	daemon.Env = append(os.Environ(), "WORLDFS_TEST_UPDATE_REF="+repo, "WORLDFS_TEST_COMMIT="+commit)
+	daemon.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := daemon.Start(); err != nil {
+		t.Fatal(err)
+	}
+	waited := false
+	t.Cleanup(func() {
+		write(t, release, "")
+		if !waited {
+			_ = syscall.Kill(-daemon.Process.Pid, syscall.SIGKILL)
+			_ = daemon.Wait()
+		}
+	})
+	var pids []string
+	for end := time.Now().Add(10 * time.Second); len(pids) == 0 && time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+		b, _ := os.ReadFile(held)
+		pids = strings.Fields(string(b))
+	}
+	if len(pids) == 0 {
+		t.Fatal("the hook never held the transaction")
+	}
+	if err := syscall.Kill(-daemon.Process.Pid, syscall.SIGINT); err != nil {
+		t.Fatal(err)
+	}
+	_ = daemon.Wait()
+	waited = true
+	write(t, release, "")
+	for _, pid := range pids {
+		if !exited(pid, 5*time.Second) {
+			t.Errorf("%s of the interrupted git still runs", pid)
+		}
+	}
+	if out, err := gitCmd(repo, nil, "rev-parse", "--verify", "-q", "refs/heads/topic").Output(); err == nil {
+		t.Errorf("the interrupted git made topic at %s", out)
 	}
 }
 

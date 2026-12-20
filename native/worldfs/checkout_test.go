@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -423,7 +424,7 @@ func TestResetAwayCommitIsWork(t *testing.T) {
 	git := func(args ...string) { run(t, "", "git", append([]string{"--git-dir=" + tr.Admin}, args...)...) }
 	git("commit", "-q", "--allow-empty", "-m", "on the view")
 	git("reset", "-q", "--soft", "HEAD~1")
-	wk, err := inspectAdmin(tr.Admin)
+	wk, err := inspectAdmin(context.Background(), tr.Admin)
 	if err != nil || wk.Commits != 1 || !wk.lost() {
 		t.Fatalf("work %+v, %v", wk, err)
 	}
