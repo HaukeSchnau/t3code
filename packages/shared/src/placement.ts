@@ -28,9 +28,9 @@ export interface AgentLoad {
   /** A T3 release waits for the host to go idle; it has no room until the release lands. */
   readonly updating?: boolean | undefined;
   /**
-   * What the thread being placed needs at its worst with its delegated tasks, from its project's
-   * history. A host admits it by this when it is less than the host's own measure, never by more,
-   * and ranks hosts by how many such threads fit.
+   * What the thread needs at its worst with its delegated tasks. A host admits it by this when it
+   * is less than the host's own measure, never by more, and ranks hosts by how many such threads
+   * fit.
    */
   readonly threadMemoryBytes?: number | undefined;
 }
@@ -108,13 +108,21 @@ function agentMemoryRoom(load: AgentLoad) {
   const admitMemory = Math.min(agentMemory, threadMemory);
   // Launches on their way are sized by the host's own measure; their projects aren't known here.
   const roomLeft = memoryRoom - (load.launchesInFlight ?? 0) * agentMemory;
-  return {
-    memoryRoom,
-    threadMemory,
-    admitMemory,
-    roomLeft,
-    memorySlots: Math.floor(roomLeft / admitMemory),
-  };
+  const memorySlots = Math.floor(roomLeft / admitMemory);
+  const runsNothing =
+    (agents?.running ?? 0) === 0 &&
+    (load.runningAgents ?? 0) === 0 &&
+    (load.launchesInFlight ?? 0) === 0;
+  if (memorySlots < 1 && runsNothing) {
+    return {
+      memoryRoom,
+      threadMemory,
+      admitMemory: AGENT_MEMORY_BYTES,
+      roomLeft,
+      memorySlots: roomLeft >= AGENT_MEMORY_BYTES ? 1 : 0,
+    };
+  }
+  return { memoryRoom, threadMemory, admitMemory, roomLeft, memorySlots };
 }
 
 const gibibytes = (bytes: number) => (Math.max(0, bytes) / GiB).toFixed(1);
