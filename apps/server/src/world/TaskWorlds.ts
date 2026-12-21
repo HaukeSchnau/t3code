@@ -334,14 +334,13 @@ function ensureConfinedDir(parentReal: string, name: string): string {
   return realTarget;
 }
 
-/** Ensures `.env/{tmp,claude,codex,cache}` exist strictly inside `worldDir` without following symlinks. */
+/** Ensures `.env/{tmp,claude,codex}` exist strictly inside `worldDir` without following symlinks. */
 export function ensureTaskWorldEnvDirs(worldDir: string, home: string = NodeOS.homedir()): void {
   const realWorld = NodeFS.realpathSync(worldDir);
   const envReal = ensureConfinedDir(realWorld, ".env");
   ensureConfinedDir(envReal, "tmp");
   const claudeReal = ensureConfinedDir(envReal, "claude");
   const codexReal = ensureConfinedDir(envReal, "codex");
-  ensureConfinedDir(envReal, "cache");
 
   const linkIfPresent = (src: string, parentReal: string, name: string) => {
     try {
@@ -546,7 +545,8 @@ export function taskWorldLooseFiles(
 }
 
 /**
- * Portable Env/XDG variables isolating a Task World's temp files, caches, and pnpm store.
+ * Portable Env/XDG variables isolating a Task World's temp files. Caches stay the host's: they
+ * are content-addressed and safe to share between worlds, so a new world starts warm.
  * Leaves `CLAUDE_CONFIG_DIR` and `CODEX_HOME` to T3's provider adapters so session transcripts,
  * fork, background compaction, rewind, and custom provider accounts keep working.
  */
@@ -562,7 +562,6 @@ export function taskWorldEnv(
     WORLD_SLUG: found.manifest.slug,
     WORLD_AREA: found.manifest.area,
     TMPDIR: NodePath.join(envDir, "tmp"),
-    XDG_CACHE_HOME: NodePath.join(envDir, "cache"),
     pnpm_config_store_dir: sharedPnpmStore,
     npm_config_store_dir: sharedPnpmStore,
     pnpm_config_package_import_method: "clone-or-copy",
@@ -1263,6 +1262,7 @@ export function taskWorldInstructions(input: {
       : `- Before editing a repository, check it out into your worker workspace with \`world_add\` (or \`world add <repo> && world worktree add ${worker.worker} <repo>\`). Checked-out repos: ${checkedOut}.`,
     `- Each checked-out repo is a real host directory with colocated \`jj\` and private git state; shared mirrors are read-only.`,
     `- Use \`world_status\` to check dirty/unpushed work and active worker worktrees. Teardown refuses to delete unpushed work.`,
+    `- Ports are shared with the host and every other Task World. Run servers with \`agent-service run <name> --port auto -- <command>\` and listen on \`$PORT\`; names are scoped to this world. Never hard-code a port, and turn off reuse of an already-running server (such as Playwright's \`reuseExistingServer\`), which can attach to another world's server.`,
   ].join("\n");
 }
 
