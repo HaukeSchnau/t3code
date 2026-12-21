@@ -37,24 +37,8 @@ export function familyPeaks(
   for (const thread of threads) {
     const slice = byKey.get(sliceKey(thread.threadId));
     if (slice === undefined) continue;
-    // A delegated task belongs to the thread that started it, however deep.
-    let root = thread;
-    const seen = new Set([root.threadId]);
-    while (root.relationshipToParent === "subagent" && root.parentThreadId !== null) {
-      const parent = byId.get(root.parentThreadId);
-      if (parent === undefined || seen.has(parent.threadId)) break;
-      seen.add(parent.threadId);
-      root = parent;
-    }
-    const familyThreadId =
-      root.relationshipToParent === "subagent" && root.parentThreadId !== null
-        ? root.parentThreadId
-        : root.threadId;
-    const family = families.get(familyThreadId) ?? {
-      projectId: root.projectId,
-      current: 0,
-      peak: 0,
-    };
+    const { familyThreadId, projectId } = familyOf(thread, byId);
+    const family = families.get(familyThreadId) ?? { projectId, current: 0, peak: 0 };
     family.current += slice.currentBytes;
     family.peak = Math.max(family.peak, slice.peakBytes);
     families.set(familyThreadId, family);
@@ -64,6 +48,27 @@ export function familyPeaks(
     projectId: family.projectId,
     peakBytes: Math.max(family.current, family.peak),
   }));
+}
+
+export function familyOf(
+  thread: FamilyThread,
+  byId: ReadonlyMap<string, FamilyThread>,
+): { readonly familyThreadId: string; readonly projectId: string } {
+  let root = thread;
+  const seen = new Set([root.threadId]);
+  while (root.relationshipToParent === "subagent" && root.parentThreadId !== null) {
+    const parent = byId.get(root.parentThreadId);
+    if (parent === undefined || seen.has(parent.threadId)) break;
+    seen.add(parent.threadId);
+    root = parent;
+  }
+  return {
+    familyThreadId:
+      root.relationshipToParent === "subagent" && root.parentThreadId !== null
+        ? root.parentThreadId
+        : root.threadId,
+    projectId: root.projectId,
+  };
 }
 
 /** The 75th percentile of the peaks, or undefined with fewer than `MIN_FAMILIES`. */
