@@ -161,7 +161,7 @@ export function routeKeepsItsHost(route: ConnectionRoute): boolean {
  * Whether uploads reach the server with no relay, tunnel, or forward between. Only then may a
  * file pass the usual size cap, and the server checks the same from its side.
  *
- * `tailscalePeer` is the server's word that this socket's peer has a Tailscale address. A name
+ * `tailscalePeer` is the server's word that this socket's client has a Tailscale address. A name
  * alone cannot show that: a short MagicDNS name such as `desk` can also resolve on the LAN.
  */
 export function isDirectUploadConnection(
