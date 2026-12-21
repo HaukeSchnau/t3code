@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import { PROVIDER_SEND_TURN_MAX_IMAGE_BYTES } from "@t3tools/contracts";
+import {
+  PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
+  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+} from "@t3tools/contracts";
 import type { ImagePickerAsset } from "expo-image-picker";
 
 // Bytes of image files the tests create, so stored attachments can be read back and measured.
@@ -299,6 +302,22 @@ describe("composer file attachments", () => {
       ]);
       expect(mocks.copy).toHaveBeenCalledBefore(mocks.delete);
       expect(mocks.delete).toHaveBeenCalledWith(video.uri);
+    });
+
+    it("keeps a library video past the usual cap when the route takes larger files", async () => {
+      const recording = { ...video, fileSize: 60 * 1024 * 1024 };
+      mocks.pickMedia.mockResolvedValue({ canceled: false, assets: [recording] });
+      mocks.size.mockReturnValue(recording.fileSize);
+
+      const result = await pickComposerMedia({
+        existingCount: 0,
+        maxVideoBytes: PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
+      });
+
+      expect(result).toEqual({
+        attachments: [expect.objectContaining({ type: "file", sizeBytes: recording.fileSize })],
+        error: null,
+      });
     });
 
     it("retains mixed photos and videos, keeping video bytes in durable file storage", async () => {

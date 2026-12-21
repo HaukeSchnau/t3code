@@ -200,16 +200,19 @@ export function isDirectRouteRequest(request: HttpServerRequest.HttpServerReques
 }
 
 /**
- * Whether the peer itself has a Tailscale address and nothing forwarded the request. The client
- * is then on a direct Tailscale route whatever host name it dialed, such as a short MagicDNS name.
+ * Whether the client has a Tailscale address, as the peer or as the address a proxy on this
+ * machine forwarded. The client is then on a direct Tailscale route whatever host name it
+ * dialed, such as a short MagicDNS name or a custom domain the proxy serves.
  */
 export function isTailscalePeerRequest(request: HttpServerRequest.HttpServerRequest): boolean {
   const peer = readRemoteAddressFromSource(request.source);
+  const client = resolveClientIpAddress(request);
   return (
-    peer !== undefined &&
-    (isTailnetHost(peer) || isSharedAddressSpaceHost(peer)) &&
-    request.headers["x-forwarded-for"] === undefined &&
-    request.headers["forwarded"] === undefined
+    client !== undefined &&
+    (isTailnetHost(client) || isSharedAddressSpaceHost(client)) &&
+    (client !== peer ||
+      (request.headers["x-forwarded-for"] === undefined &&
+        request.headers["forwarded"] === undefined))
   );
 }
 

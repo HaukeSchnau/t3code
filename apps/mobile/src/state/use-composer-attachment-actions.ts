@@ -27,6 +27,7 @@ import {
 } from "./use-composer-drafts";
 import { startComposerDraftOperation } from "./composerDraftOperations";
 import { loadResizeImageAttachments } from "./preferences";
+import { readFileAttachmentUploadBytes } from "./session";
 import type { AttachPreviewFile } from "../lib/mediaActionsSource";
 
 export function useComposerAttachmentActions(props: {
@@ -85,7 +86,7 @@ export function useComposerAttachmentActions(props: {
       const result = await pickComposerMedia({
         existingCount: countComposerDraftAttachmentsAfterSelection(key, insertion),
         source,
-        maxVideoBytes: capabilities?.fileAttachments?.maxUploadBytes,
+        maxVideoBytes: readFileAttachmentUploadBytes(props.serverConfig),
         resizeImages: await loadResizeImageAttachments(),
       });
       report(
@@ -98,7 +99,7 @@ export function useComposerAttachmentActions(props: {
   const onPickDraftFiles = async () => {
     const key = props.draftKey;
     if (!key || props.locked) return;
-    const maxBytes = capabilities?.fileAttachments?.maxUploadBytes;
+    const maxBytes = readFileAttachmentUploadBytes(props.serverConfig);
     if (maxBytes === undefined) {
       Dialog.alert(
         m(msg("Could not attach file")),
@@ -148,7 +149,7 @@ export function useComposerAttachmentActions(props: {
   const onAttachPreviewFile: AttachPreviewFile = async (loadFile) => {
     const key = props.draftKey;
     if (!key || props.locked) return;
-    const maxBytes = capabilities?.fileAttachments?.maxUploadBytes;
+    const maxBytes = readFileAttachmentUploadBytes(props.serverConfig);
     const insertion = captureComposerDraftInsertion(key);
     await withDraftOperation(key, async (signal) => {
       const file = await loadFile(signal);
@@ -168,7 +169,7 @@ export function useComposerAttachmentActions(props: {
           name: file.name,
           mimeType: file.mimeType || "application/octet-stream",
           sizeBytes: null,
-          maxBytes: clampFileAttachmentUploadBytes(maxBytes),
+          maxBytes,
         }).finally(file.dispose);
         const rejected = await append(key, signal, [attachment], insertion);
         if (rejected) await removePersistedComposerAttachmentFile(attachment.fileUri);

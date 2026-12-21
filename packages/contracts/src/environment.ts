@@ -113,7 +113,7 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   fileAttachments: Schema.optionalKey(
     Schema.Struct({
       maxUploadBytes: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
-      /** The server sees this socket's peer at a Tailscale address, with no proxy between. */
+      /** The server sees this socket's client at a Tailscale address, or a proxy on its machine did. */
       tailscalePeer: Schema.optionalKey(Schema.Literal(true)),
     }),
   ),

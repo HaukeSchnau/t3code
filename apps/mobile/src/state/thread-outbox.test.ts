@@ -463,6 +463,13 @@ describe("thread outbox", () => {
         serverConfig: { maxFileUploadBytes: 1024 * 1024 },
       }),
     ).toEqual({ step: "send" });
+    expect(
+      resolveThreadOutboxDispatchStep({
+        deliveryAction: "send",
+        fileAttachments: [{ name: "recording.mov", sizeBytes: 60 * 1024 * 1024 }],
+        serverConfig: { maxFileUploadBytes: 2 * 1024 * 1024 * 1024 },
+      }),
+    ).toEqual({ step: "send" });
   });
 
   it("only removes a missing-thread message after shell synchronization is live", () => {
