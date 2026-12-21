@@ -24,6 +24,7 @@ import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/Fi
 import { VideoPreviewModal, type VideoPreviewSource } from "../../components/ui/VideoPreviewModal";
 import { useServerConfigs } from "../../state/entities";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { readFileAttachmentUploadBytes } from "../../state/session";
 import {
   appendComposerDraftAttachments,
   composerDraftsAtom,
@@ -149,7 +150,7 @@ export function QuestionAttachments(props: {
       const result = await pickQuestionAttachments({
         key,
         kind,
-        maxUploadBytes: capabilities?.fileAttachments?.maxUploadBytes,
+        maxUploadBytes: readFileAttachmentUploadBytes(configs.get(environmentId)),
         resizeImages: await loadResizeImageAttachments(),
         isActive: () => scope.active,
         append: (attachments) => append(key, attachments),

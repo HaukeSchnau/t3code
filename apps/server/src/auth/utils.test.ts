@@ -57,10 +57,11 @@ describe("isDirectRouteRequest", () => {
       direct: true,
     },
     {
-      route: "Tailscale Serve",
+      route: "a proxy on this machine, such as Tailscale Serve",
       peer: "127.0.0.1",
       headers: { "x-forwarded-for": "100.101.102.103" },
       direct: true,
+      tailscalePeer: true,
     },
     // cloudflared reaches the server on loopback, so only its headers show the tunnel.
     {
@@ -86,7 +87,7 @@ describe("isDirectRouteRequest", () => {
   ])("$route is direct: $direct", ({ peer, headers, direct, tailscalePeer = false }) => {
     const request = { headers, source: { remoteAddress: peer } } as never;
     expect(isDirectRouteRequest(request)).toBe(direct);
-    // Only a peer the server sees on Tailscale itself vouches for a name the client dialed.
+    // Only a client the server sees on Tailscale vouches for a name the client dialed.
     expect(isTailscalePeerRequest(request)).toBe(tailscalePeer);
   });
 });

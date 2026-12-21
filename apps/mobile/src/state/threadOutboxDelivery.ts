@@ -64,7 +64,12 @@ import { environmentProjects } from "./projects";
 import { environmentServerConfigsAtom, serverEnvironment } from "./server";
 import { uploadComposerAttachmentShared } from "./composer-attachment-uploads";
 import { gitEnvironment } from "./git";
-import { environmentSession, readEnvironmentScope, sessionHasScope } from "./session";
+import {
+  environmentSession,
+  readEnvironmentScope,
+  readFileAttachmentUploadBytes,
+  sessionHasScope,
+} from "./session";
 import {
   confirmThreadOutboxMessageQueued,
   threadOutboxManager,
@@ -1461,10 +1466,7 @@ export function createThreadOutboxDelivery(): {
         (attachment) => attachment.type === "file",
       ),
       serverConfig: serverConfig
-        ? {
-            maxFileUploadBytes:
-              serverConfig.environment.capabilities.fileAttachments?.maxUploadBytes,
-          }
+        ? { maxFileUploadBytes: readFileAttachmentUploadBytes(serverConfig) }
         : null,
     });
     if (dispatchStep.step === "wait") {

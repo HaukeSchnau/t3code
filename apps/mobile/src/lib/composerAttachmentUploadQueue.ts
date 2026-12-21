@@ -1,5 +1,8 @@
-import { EnvironmentId, type ServerConfig } from "@t3tools/contracts";
-import { clampFileAttachmentUploadBytes } from "@t3tools/client-runtime/state/attachments";
+import {
+  EnvironmentId,
+  PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
+  type ServerConfig,
+} from "@t3tools/contracts";
 import type { AttachmentUploadStatus } from "@t3tools/client-runtime/state/attachment-uploads";
 import { mSource, msg } from "gt-react-native";
 import type { MessageResolver } from "../i18n/messages";
@@ -62,6 +65,7 @@ type UploadServerConfig = {
   };
 };
 
+/** The server advertises what this socket's route accepts; attaching already applied this device's view. */
 export function canUploadComposerAttachment(
   attachment: DraftComposerAttachment,
   config: UploadServerConfig | null | undefined,
@@ -72,7 +76,10 @@ export function canUploadComposerAttachment(
     (attachment.type === "image" ||
       (capabilities.fileAttachments !== undefined &&
         attachment.sizeBytes <=
-          clampFileAttachmentUploadBytes(capabilities.fileAttachments.maxUploadBytes)))
+          Math.min(
+            capabilities.fileAttachments.maxUploadBytes,
+            PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
+          )))
   );
 }
 

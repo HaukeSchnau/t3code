@@ -5,6 +5,7 @@ import {
   MessageId,
   ProjectId,
   ProviderInstanceId,
+  type ServerConfig,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -80,6 +81,8 @@ vi.mock("./session", async () => {
     sessionHasScope,
     readEnvironmentScope: (environmentId: string, scope: string) =>
       sessionHasScope(appAtomRegistry.get(sessionStateAtom(environmentId)), scope),
+    readFileAttachmentUploadBytes: (config: ServerConfig | null) =>
+      config?.environment.capabilities.fileAttachments?.maxUploadBytes,
   };
 });
 vi.mock("./projects", async () => {
