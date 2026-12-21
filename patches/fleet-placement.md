@@ -159,6 +159,18 @@ the project, and never waits for room.
     don't count against a typed turn, whose wait would otherwise follow another thread's setup;
     agent work still leaves them the room they were admitted for. On 14 Dec, at normal
     pressure, m1 measured 8.5 GiB and the laptop 6.4 GiB from `vm_stat`, so Macs keep the measure.
+  - A turn start is sized by its own family, as a placed thread is sized by its project: its
+    family's peak in `placement_family_peaks`, where a delegated task belongs to the thread that
+    started it, else its project's. On 20 Dec two turns on tower waited for hours, sized by an
+    idle world's 7.43 GiB peak, while their own families had peaked at 2.79 and 5.67 GiB.
+  - A host that runs no agent and has no start in flight, where the peaks fit nothing, still has
+    one slot of 1.4 GiB, in placement as in admission. Admission protects running agents, and an
+    idle host has none; the agents' cgroup confines a thread that outgrows the host. Otherwise a
+    thread whose peak passed the agents' budget kept every turn waiting for good, as the 7.43 GiB
+    world did against tower's 7.41 GiB. The first start counts in flight (below), so the next is
+    sized by the peaks again and a burst still waits. Memory pressure and the 1.4 GiB floor still
+    apply, so a host that CI squeezes starts nothing. A typed turn ignores another thread's setup
+    here too, so it may start beside one preparing thread.
   - A waiting start stays pending in the outbox, which survives restarts and holds no worker; a
     Stop cancels it as it does under the release lease, and stopping a native subagent on that
     thread goes ahead of it. The thread shows `roomWait` (the machine, why, and the memory agents
@@ -346,7 +358,8 @@ waiting case in `ThreadLaunchService.test.ts`, the drain, admission and hidden c
 `PlacementClones.test.ts`, the daemon case in `worldCatalog.test.ts`, and worldfs
 `TestStatsNamesTheCache`. "Fork: Placement Waits Across Restarts" in
 `apps/server/stories/RestartAndRecovery.story.ts` covers a waiting run surviving a restart.
-Admission: the typed-first, wait and Start anyway cases in `LocalPlacement.test.ts`, the admitted
+Admission: the typed-first, wait, Start anyway, idle host and own family cases in
+`LocalPlacement.test.ts`, the `agentMemoryNote` case in shared `placement.test.ts`, the admitted
 starts in `EffectOutbox.test.ts`, and `placementWait.test.ts`.
 Delegated tasks: "where a delegated task runs" in `OrchestratorMcpService.test.ts`, the worktree
 case in `RemoteDelegation.test.ts`, the commit bases in `ThreadLaunchService.test.ts` and

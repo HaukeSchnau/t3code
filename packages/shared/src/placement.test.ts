@@ -7,6 +7,7 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  agentMemoryNote,
   decidePlacement,
   type PlacementOption,
   referencedContextEnvironments,
@@ -329,6 +330,46 @@ describe("decidePlacement", () => {
     const warm = option("dev-hauke");
     const cold = option("srv-2", {}, { warmth: 0.5 });
     expect(decidePlacement([cold, warm], now)?.chosen.label).toBe("dev-hauke");
+  });
+});
+
+describe("agentMemoryNote", () => {
+  it("starts a turn on an idle host whose heaviest idle world outgrew the agents' budget", () => {
+    const budgetOutgrownByIdleWorld = (running: number): HostResourcesSnapshot => ({
+      ...idle,
+      availableMemoryBytes: 6.2 * GiB,
+      agents: {
+        running,
+        memoryCurrentBytes: 192_237_568,
+        budget: { limitBytes: 8_053_063_680, usedBytes: 95_576_064 },
+        threadPeakBytes: 7_980_040_192,
+      },
+    });
+    expect(
+      agentMemoryNote({ resources: budgetOutgrownByIdleWorld(0), runningAgents: 0 }),
+    ).toBeNull();
+    const tower = option("tower", { resources: budgetOutgrownByIdleWorld(0) });
+    expect(decidePlacement([tower], now)).toMatchObject({ wait: false, chosen: { slots: 1 } });
+    const roomyBusy = option("roomy", {
+      resources: {
+        ...idle,
+        availableMemoryBytes: 20 * GiB,
+        agents: { running: 1, memoryCurrentBytes: 1 * GiB, threadPeakBytes: 6 * GiB },
+      },
+      runningAgents: 1,
+    });
+    expect(decidePlacement([tower, roomyBusy], now)?.chosen.label).toBe("roomy");
+    expect(agentMemoryNote({ resources: budgetOutgrownByIdleWorld(1), runningAgents: 1 })).toBe(
+      "has 6.2 GiB free for agents, 7.4 per thread",
+    );
+    expect(agentMemoryNote({ resources: budgetOutgrownByIdleWorld(0), launchesInFlight: 1 })).toBe(
+      "has 6.2 GiB free for agents, 7.4 per thread",
+    );
+    expect(
+      agentMemoryNote({
+        resources: { ...budgetOutgrownByIdleWorld(0), availableMemoryBytes: 1 * GiB },
+      }),
+    ).toBe("has 1.0 GiB free for agents, 1.4 per thread");
   });
 });
 

@@ -17399,34 +17399,42 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           // Any message in any transcript copy means Claude may still resume it.
           let found = false;
           let unreadable = false;
-          for (const project of directoryCandidateNames(
-            yield* fileSystem.readDirectoryEntries(projectsDir),
-          )) {
+          const projects = yield* fileSystem.readDirectoryEntries(projectsDir).pipe(
+            Effect.asSome,
+            // Claude never wrote a transcript where there is no projects directory.
+            Effect.catchReason("PlatformError", "NotFound", () => Effect.succeedNone),
+          );
+          if (Option.isNone(projects)) return "missing" as const;
+          for (const project of directoryCandidateNames(projects.value)) {
             const transcriptPath = path.join(projectsDir, project, `${nativeThreadId}.jsonl`);
-            if (
-              !(yield* fileSystem.exists(transcriptPath).pipe(Effect.orElseSucceed(() => false)))
-            ) {
-              continue;
-            }
-            const conversationLine = yield* fileSystem
-              .stream(transcriptPath)
-              .pipe(
-                Stream.decodeText,
-                Stream.splitLines,
-                Stream.filter(isClaudeConversationLine),
-                Stream.runHead,
-                Effect.option,
-              );
-            if (Option.isNone(conversationLine)) {
+            const present = yield* fileSystem
+              .exists(transcriptPath)
+              .pipe(Effect.orElseSucceed(() => "unreadable" as const));
+            if (present === "unreadable") {
               unreadable = true;
               continue;
             }
-            if (Option.isSome(conversationLine.value)) {
-              return "conversation" as const;
-            }
-            found = true;
+            if (!present) continue;
+            const transcript = yield* fileSystem.stream(transcriptPath).pipe(
+              Stream.decodeText,
+              Stream.splitLines,
+              Stream.filter(isClaudeConversationLine),
+              Stream.runHead,
+              Effect.map((line) =>
+                Option.isSome(line) ? ("conversation" as const) : ("empty" as const),
+              ),
+              // Cleanup can remove a transcript after the check above.
+              Effect.catchReason("PlatformError", "NotFound", () =>
+                Effect.succeed("gone" as const),
+              ),
+              Effect.orElseSucceed(() => "unreadable" as const),
+            );
+            if (transcript === "conversation") return "conversation" as const;
+            if (transcript === "unreadable") unreadable = true;
+            if (transcript === "empty") found = true;
           }
-          return found && !unreadable ? ("empty" as const) : ("missing" as const);
+          if (unreadable) return "unreadable" as const;
+          return found ? ("empty" as const) : ("missing" as const);
         });
 
         // Untraced: the run's event stream calls this once per provider event.
@@ -17946,6 +17954,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             function* (threadInput: {
               readonly providerThread: OrchestrationV2ProviderThread;
               readonly importedNativeSession?: boolean;
+              readonly movedFromAnotherHost?: boolean;
             }) {
               const nativeThreadId = threadInput.providerThread.nativeThreadRef?.nativeId;
               if (nativeThreadId !== undefined && nativeThreadId !== null) {
@@ -17968,12 +17977,17 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 }
                 // An unreadable transcript leaves the resume to the CLI.
                 const transcript = yield* claudeTranscriptState(nativeThreadId).pipe(
-                  Effect.orElseSucceed(() => "missing" as const),
+                  Effect.orElseSucceed(() => "unreadable" as const),
                 );
-                // Opening a missing imported session would start an empty one under its id.
+                // Opening a missing imported session would start an empty one under its id. A
+                // session that stayed on another host can't be resumed here, and outside a separate
+                // environment this host's transcripts are all where this looked.
                 if (
                   transcript === "empty" ||
-                  (transcript === "missing" && threadInput.importedNativeSession === true)
+                  (transcript !== "conversation" && threadInput.importedNativeSession === true) ||
+                  (transcript === "missing" &&
+                    threadInput.movedFromAnotherHost === true &&
+                    separateProject === undefined)
                 ) {
                   return yield* new ProviderAdapter.ProviderAdapterProtocolError({
                     driver: CLAUDE_PROVIDER,

@@ -59,6 +59,7 @@ interface Setup {
   /** The size the waiting thread's placement gave it. */
   readonly threadMemoryBytes?: number;
   readonly endWaitFails?: boolean;
+  readonly placementAgentLimit?: number | null;
   /** What the agents slice's thread slices hold. */
   readonly slices?: ReadonlyArray<ThreadSliceMemory>;
   /** Stored peer links reported when testing `linkedEnvironments`. */
@@ -88,7 +89,10 @@ const layerFor = (
   LocalPlacement.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
-        ServerSettings.layerTest({ placementAgentLimit: 1 }),
+        ServerSettings.layerTest({
+          placementAgentLimit:
+            setup.placementAgentLimit === undefined ? 1 : setup.placementAgentLimit,
+        }),
         ...(setup.peerLinks === undefined
           ? []
           : [
@@ -887,12 +891,11 @@ it.effect("starts threads in a hidden clone, until its files are removed for roo
 it.effect("admits a placed thread by the size its decider gave it, when smaller", () =>
   withPlacement(
     {
-      // 3.9 GiB left for agents, whose heaviest threads peaked at 4.5.
       resources: [
         {
           ...idle,
           agents: {
-            running: 0,
+            running: 1,
             memoryCurrentBytes: 1.1 * GiB,
             memoryMaxBytes: 5 * GiB,
             threadPeakBytes: 4.5 * GiB,
@@ -927,12 +930,11 @@ it.effect("starts a waiting thread once there is room for the size its placement
   withPlacement(
     {
       threadMemoryBytes: 1.5 * GiB,
-      // 3.9 GiB left for agents, whose heaviest threads peaked at 4.5.
       resources: [
         {
           ...idle,
           agents: {
-            running: 0,
+            running: 1,
             memoryCurrentBytes: 1.1 * GiB,
             memoryMaxBytes: 5 * GiB,
             threadPeakBytes: 4.5 * GiB,
@@ -948,6 +950,91 @@ it.effect("starts a waiting thread once there is room for the size its placement
         yield* TestClock.adjust("3 seconds");
         yield* Fiber.join(waiter);
         assert.equal(yield* Ref.get(endedWaits), 1);
+      }),
+  ),
+);
+
+const budgetOutgrownByIdleWorld = (running: number): HostResourcesSnapshot => ({
+  ...idle,
+  availableMemoryBytes: 6.2 * GiB,
+  agents: {
+    running,
+    memoryCurrentBytes: 192_237_568,
+    budget: { limitBytes: 8_053_063_680, usedBytes: 95_576_064 },
+    threadPeakBytes: 7_980_040_192,
+  },
+});
+
+it.effect("starts one turn on an idle host its heaviest world outgrew, and holds the next", () =>
+  withPlacement({}, (placement, { host }) =>
+    Effect.gen(function* () {
+      yield* Ref.set(host, budgetOutgrownByIdleWorld(0));
+      const first = yield* queueStart("thread-first", typedMessage);
+      yield* TestClock.adjust("1 second");
+      yield* queueStart("thread-second", typedMessage);
+      assert.deepEqual(yield* placement.admitStarts, [first]);
+      assert.equal((yield* placement.report()).waiting, 1);
+    }),
+  ),
+);
+
+it.effect("sizes a turn beside a running agent by its own family's peak, not the host's", () =>
+  withPlacement({}, (placement, { host }) =>
+    Effect.gen(function* () {
+      yield* Ref.set(host, budgetOutgrownByIdleWorld(1));
+      yield* insertRun("thread-busy", 1, "running");
+      yield* queueStart("thread-unsized", wakeMessage);
+      assert.deepEqual(yield* placement.admitStarts, []);
+      yield* insertThread("thread-parent", "project");
+      yield* insertThread("thread-task", "project", "thread-parent");
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`
+        INSERT INTO placement_family_peaks (family_thread_id, project_id, peak_bytes, updated_at)
+        VALUES ('thread-parent', 'project', ${Math.round(2.79 * GiB)}, '1970-01-01T00:00:00.000Z')
+      `;
+      const sized = yield* queueStart("thread-task", typedMessage);
+      assert.deepEqual(yield* placement.admitStarts, [sized]);
+    }),
+  ),
+);
+
+it.effect("sizes a turn with no family peak by its project's", () =>
+  withPlacement({}, (placement, { host }) =>
+    Effect.gen(function* () {
+      yield* Ref.set(host, budgetOutgrownByIdleWorld(1));
+      yield* insertRun("thread-busy", 1, "running");
+      yield* insertThread("thread-new", "light");
+      const sql = yield* SqlClient.SqlClient;
+      for (const family of ["light-1", "light-2", "light-3"]) {
+        yield* sql`
+          INSERT INTO placement_family_peaks (family_thread_id, project_id, peak_bytes, updated_at)
+          VALUES (${family}, 'light', ${2 * GiB}, '1970-01-01T00:00:00.000Z')
+        `;
+      }
+      const start = yield* queueStart("thread-new", typedMessage);
+      assert.deepEqual(yield* placement.admitStarts, [start]);
+    }),
+  ),
+);
+
+it.effect("lets one placed thread prepare on an idle host its heaviest world outgrew", () =>
+  withPlacement(
+    { resources: [budgetOutgrownByIdleWorld(0)], placementAgentLimit: null },
+    (placement, { endedWaits }) =>
+      Effect.gen(function* () {
+        yield* insertRun("thread-first", 1, "preparing");
+        yield* insertRun("thread-second", 1, "preparing");
+        const first = yield* placement
+          .awaitRoom(ThreadId.make("thread-first"), 0)
+          .pipe(Effect.forkChild);
+        const second = yield* placement
+          .awaitRoom(ThreadId.make("thread-second"), 1)
+          .pipe(Effect.forkChild);
+        yield* TestClock.adjust("3 seconds");
+        assert.equal(yield* Ref.get(endedWaits), 1);
+        yield* Fiber.join(first);
+        assert.isUndefined(second.pollUnsafe());
+        yield* Fiber.interrupt(second);
       }),
   ),
 );
