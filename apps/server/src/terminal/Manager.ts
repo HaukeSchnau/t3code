@@ -81,6 +81,7 @@ import packageJson from "../../package.json" with { type: "json" };
 import * as ServerConfig from "../config.ts";
 import { executionLauncherForCwd, projectExecutionArguments } from "../project/ProjectExecution.ts";
 import { taskWorldEnvForCwd } from "../world/TaskWorlds.ts";
+import { isInWorlds } from "../world/threadWorldPaths.ts";
 import { writeTerminalBrowserCommand } from "./browserCommand.ts";
 import {
   mergeProviderInstanceEnvironment,
@@ -1948,10 +1949,24 @@ function normalizedRuntimeUnsetEnv(
   return [...new Set(names)].toSorted();
 }
 
-/** A shell in a Task World gets the env its agents get, so `agent-service` and temp files match. */
-function taskWorldTerminalEnv(cwd: string): Record<string, string> {
+/**
+ * A shell in a Task World gets the env its agents get, so `agent-service` and temp files match.
+ * Legacy thread worlds keep their launcher's env, and a variable the provider unsets stays unset.
+ */
+function taskWorldTerminalEnv(
+  baseDir: string | undefined,
+  cwd: string,
+  unsetEnv: ReadonlyArray<string>,
+): Record<string, string> {
+  if (baseDir !== undefined && isInWorlds(baseDir, cwd)) return {};
   try {
-    return taskWorldEnvForCwd(cwd);
+    const unset = new Set(unsetEnv);
+    return Object.fromEntries(
+      // Windows names in runtimeUnsetEnv come uppercased.
+      Object.entries(taskWorldEnvForCwd(cwd)).filter(
+        ([key]) => !unset.has(key) && !unset.has(key.toUpperCase()),
+      ),
+    );
   } catch {
     return {};
   }
@@ -2052,6 +2067,8 @@ interface TerminalManagerOptions {
   env?: NodeJS.ProcessEnv;
   managedBinaryCacheDir?: string;
   managedBinaryToolsDir?: string;
+  /** T3's state directory, whose legacy thread worlds keep their launcher's env. */
+  stateBaseDir?: string;
   /** What integrated terminals get as BROWSER unless they already have one. */
   browserCommand?: string;
   subprocessInspector?: TerminalSubprocessInspector;
@@ -2194,6 +2211,7 @@ export const make = Effect.fn("TerminalManager.make")(function* (
     ),
     managedBinaryCacheDir: providerStatusCacheDir,
     managedBinaryToolsDir: path.join(baseDir, "tools"),
+    stateBaseDir: baseDir,
     ...(browserCommand === undefined ? {} : { browserCommand }),
     registerTerminalProcesses: portDiscovery.registerTerminalProcesses,
     unregisterTerminal: portDiscovery.unregisterTerminal,
@@ -3554,7 +3572,10 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             );
             const terminalEnv = createTerminalSpawnEnv(
               baseEnv,
-              { ...taskWorldTerminalEnv(session.cwd), ...session.runtimeEnv },
+              {
+                ...taskWorldTerminalEnv(options.stateBaseDir, session.cwd, session.runtimeUnsetEnv),
+                ...session.runtimeEnv,
+              },
               session.runtimeUnsetEnv,
               platform,
               yield* HostProcess.HomeDirectory,
