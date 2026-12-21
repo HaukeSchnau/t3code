@@ -21,6 +21,8 @@ Devices run on the environment's server machine (or an SSH/Simlock device host):
 
 Restart the environment server after installing SDK tools or changing `PATH` / `SERVE_EMU_FFMPEG`.
 
+To use only device hosts, turn off **Local simulators** in **Settings → Devices → Device sources** (`localDeviceHostEnabled` in `settings.json`). The Device panel and agents then don't see the server machine's own simulators and emulators, and it starts no device helpers for them, even when Xcode or the Android SDK is installed.
+
 ## Agents and devices
 
 Enable **Settings → Devices → Agents can use devices** so agents can drive devices through `agent-device` (restart existing agent sessions after enabling). First iOS tap builds a small test runner once per server (~2 minutes).
@@ -80,6 +82,8 @@ Connect to a [Simlock](https://incubator.callstack.com/simlock/) device pool (re
 1. Enable **Settings → Labs → Simlock device hosts (alpha)** and **Settings → Devices → Use devices**.
 2. Choose **Add source → Simlock pool** with an agent token (`simlock --gateway token create --role agent`) over HTTPS or Tailscale (give each T3 server its own token; treat it like worker shell access).
 3. Closing a device with **Return device to the pool** releases the lease; simulators and emulators are wiped. Toolbar tools/rotation/screenshots are unavailable in the UI (agents can still invoke them via `device_open`).
+
+If the pool's workers sleep when idle, give the host a `wakeCommand` in `settings.json` (there's no field for it in Settings). T3 runs it before every lease request with the platform, `ios` or `android`, as its last argument, so it can wake just the workers that platform needs. The command should exit once they're serving. If it fails or runs longer than 3 minutes, opening the device fails. While a worker sleeps, its devices aren't in the list, because the pool lists only connected workers.
 
 ### Enrolled phones and tablets
 
