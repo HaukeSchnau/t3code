@@ -1,4 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
+import { isDirectUploadConnection } from "@t3tools/client-runtime/connection";
+import { directFileAttachmentUploadBytes } from "@t3tools/client-runtime/state/attachments";
 import {
   createEnvironmentSessionAtoms,
   sessionDeniesScope,
@@ -7,6 +9,7 @@ import {
   type AuthEnvironmentScope,
   type AuthSessionState,
   type EnvironmentId,
+  type ServerConfig,
   sessionGrantsScope,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
@@ -112,5 +115,22 @@ export function usePreparedConnection(environmentId: EnvironmentId | null) {
     environmentId === null
       ? EMPTY_PREPARED_CONNECTION_ATOM
       : environmentSession.preparedConnectionValueAtom(environmentId),
+  );
+}
+
+/** The largest file this device may upload to the environment now; undefined when it takes none. */
+export function readFileAttachmentUploadBytes(
+  config: Pick<ServerConfig, "environment"> | null | undefined,
+): number | undefined {
+  if (!config) return undefined;
+  const { environmentId, capabilities } = config.environment;
+  const advertised = capabilities.fileAttachments;
+  if (advertised === undefined) return undefined;
+  const connection = Option.getOrNull(
+    appAtomRegistry.get(environmentSession.preparedConnectionValueAtom(environmentId)),
+  );
+  return directFileAttachmentUploadBytes(
+    advertised.maxUploadBytes,
+    isDirectUploadConnection(connection, advertised.tailscalePeer),
   );
 }
