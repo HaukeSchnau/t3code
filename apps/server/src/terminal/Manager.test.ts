@@ -233,6 +233,7 @@ const historyLogPath = (logsDir: string, threadId = "thread-1") =>
   );
 
 interface CreateManagerOptions {
+  stateBaseDir?: string;
   shellResolver?: () => string;
   env?: NodeJS.ProcessEnv;
   subprocessInspector?: (terminalPid: number) => Effect.Effect<{
@@ -319,6 +320,7 @@ const createManager = (
               managedBinaryToolsDir: options.managedBinaryToolsDir,
             }),
         ...(options.browserCommand === undefined ? {} : { browserCommand: options.browserCommand }),
+        ...(options.stateBaseDir === undefined ? {} : { stateBaseDir: options.stateBaseDir }),
       }).pipe(Effect.provideService(SpawnExecutableResolution, (command) => command));
       const eventsRef = yield* Ref.make<ReadonlyArray<TerminalEvent>>([]);
       const unsubscribe = yield* manager.subscribe((event) =>
@@ -2237,6 +2239,57 @@ it.layer(
             JSON.stringify({ env, terminalEnv, providerUnset }),
           )
           .toBe(expected);
+      }
+    }),
+  );
+
+  it.effect("gives a Task World shell its agents' env, but not a legacy thread world's", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const { join } = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-terminal-worlds-" });
+      const writeWorld = (dir: string, slug: string) =>
+        fs
+          .makeDirectory(dir, { recursive: true })
+          .pipe(
+            Effect.andThen(
+              fs.writeFileString(
+                join(dir, "world.toml"),
+                `version = 1\nslug = "${slug}"\narea = "schnau"\n`,
+              ),
+            ),
+          );
+      const taskWorld = join(root, "worlds", "billing");
+      const legacyWorld = join(root, "state", "worlds", "schnau", "t3-legacy");
+      yield* writeWorld(taskWorld, "billing");
+      yield* writeWorld(legacyWorld, "legacy");
+      for (const [cwd, providerUnset, slug, tmpdir] of [
+        [taskWorld, undefined, "billing", join(taskWorld, ".env", "tmp")],
+        [taskWorld, ["TMPDIR"], "billing", undefined],
+        [legacyWorld, undefined, undefined, undefined],
+      ] as const) {
+        const { manager, ptyAdapter } = yield* createManager(5, {
+          env: {},
+          stateBaseDir: join(root, "state"),
+          ...(providerUnset === undefined
+            ? {}
+            : {
+                resolveProviderInstanceEnvironment: () =>
+                  Effect.succeed({ env: {}, unset: providerUnset }),
+              }),
+        });
+        yield* manager.open(
+          openInput({
+            cwd,
+            ...(providerUnset === undefined
+              ? {}
+              : { providerInstanceId: ProviderInstanceId.make("codex_work") }),
+          }),
+        );
+        const env = ptyAdapter.spawnInputs[0]!.env;
+        const label = JSON.stringify({ cwd, providerUnset });
+        expect.soft(env.WORLD_SLUG, label).toBe(slug);
+        expect.soft(env.TMPDIR, label).toBe(tmpdir);
       }
     }),
   );
