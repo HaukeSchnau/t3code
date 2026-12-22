@@ -4700,6 +4700,7 @@
     "."
   ],
   "7448152d3d28bbdc": "Add a Bitbucket token below to enable Bitbucket pull requests and issues.",
+  "5484bf6df2b48a42": "Trage unten die Adressen deines Tangled-Servers, dein Handle und ein App-Passwort ein, um Pull Requests von Tangled zu aktivieren.",
   "6af062189346cfa1": [
     "Installiere die Origin CLI mit ",
     ["install"],

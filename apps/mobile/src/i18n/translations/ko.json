@@ -4560,6 +4560,7 @@
     "로 Azure DevOps 지원을 켜세요."
   ],
   "7448152d3d28bbdc": "Add a Bitbucket token below to enable Bitbucket pull requests and issues.",
+  "5484bf6df2b48a42": "Tangled 풀 리퀘스트를 사용하려면 아래에 Tangled 서버 주소, 핸들, 앱 비밀번호를 입력하세요.",
   "6af062189346cfa1": [["install"], "로 Origin CLI를 설치한 후 ", ["login"], "을(를) 실행하세요."],
   "795d518c8f085157": [
     ["fjUrl"],

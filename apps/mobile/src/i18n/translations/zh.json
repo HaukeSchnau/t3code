@@ -4431,6 +4431,7 @@
     " 启用 Azure DevOps 支持。"
   ],
   "7448152d3d28bbdc": "Add a Bitbucket token below to enable Bitbucket pull requests and issues.",
+  "5484bf6df2b48a42": "在下方填写 Tangled 服务器的地址、你的 handle 和应用密码，以启用 Tangled 拉取请求。",
   "6af062189346cfa1": ["请使用 ", ["install"], " 安装 Origin CLI，然后运行 ", ["login"], "。"],
   "795d518c8f085157": [
     "请从 ",

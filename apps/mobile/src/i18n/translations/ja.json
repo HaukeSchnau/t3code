@@ -4571,6 +4571,7 @@
     " で Azure DevOps のサポートを有効にしてください。"
   ],
   "7448152d3d28bbdc": "Add a Bitbucket token below to enable Bitbucket pull requests and issues.",
+  "5484bf6df2b48a42": "Tangled のプルリクエストを有効にするには、下に Tangled サーバーのアドレス、ハンドル、アプリパスワードを入力してください。",
   "6af062189346cfa1": [
     ["install"],
     " で Origin CLI をインストールしてから、",

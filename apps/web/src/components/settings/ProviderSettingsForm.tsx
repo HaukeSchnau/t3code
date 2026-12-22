@@ -235,6 +235,25 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string | Msg> = new Map([
     msg("Reaches every repository your Atlassian account can."),
   ],
   ["Create an API token", msg("Create an API token")],
+  ["Web app", msg("Web app")],
+  ["Knot", msg("Knot")],
+  ["Index", msg("Index")],
+  ["Handle", msg("Handle")],
+  ["App password", msg("App password")],
+  ["Where pull requests open in the browser.", msg("Where pull requests open in the browser.")],
+  [
+    "The git server that holds the repositories.",
+    msg("The git server that holds the repositories."),
+  ],
+  [
+    "The bobbin that finds repositories and compares commits.",
+    msg("The bobbin that finds repositories and compares commits."),
+  ],
+  ["The server that holds your account.", msg("The server that holds your account.")],
+  [
+    "Create it on your PDS. T3 Code sends it nowhere else.",
+    msg("Create it on your PDS. T3 Code sends it nowhere else."),
+  ],
   [
     "A git.cafe token, used before CAFE_TOKEN and the cafe login, so GitCafe works without the CLI signed in.",
     msg(
