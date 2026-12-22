@@ -224,7 +224,8 @@ const testServer = Vitest.files({
       "apps/server/src/testUtils/weightedShardSequencer.ts",
     ]),
   ),
-  shards: 6,
+  // On 22 Dec, five of six shards took 11 to 21 minutes on dev-hauke, and the one on srv-2 over 45.
+  shards: 12,
 }).pipe(Step.timeout("45 minutes"));
 
 /**
