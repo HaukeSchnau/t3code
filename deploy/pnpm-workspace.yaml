@@ -2,3 +2,6 @@
 allowBuilds:
   esbuild: true
   workerd: false
+# A release installs once it is a day old. Our own package installs the day it comes out.
+minimumReleaseAgeExclude:
+  - "@schnau/fleet"
