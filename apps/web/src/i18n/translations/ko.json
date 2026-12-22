@@ -98,6 +98,7 @@
     "로 Azure DevOps 지원을 켜세요."
   ],
   "7448152d3d28bbdc": "Add a Bitbucket token below to enable Bitbucket pull requests and issues.",
+  "5484bf6df2b48a42": "Tangled 풀 리퀘스트를 사용하려면 아래에 Tangled 서버 주소, 핸들, 앱 비밀번호를 입력하세요.",
   "6af062189346cfa1": [["install"], "로 Origin CLI를 설치한 후 ", ["login"], "을(를) 실행하세요."],
   "795d518c8f085157": [
     ["fjUrl"],
@@ -129,6 +130,7 @@
     ["variable"],
     "을(를) 설정하세요."
   ],
+  "f04411a91d8f48af": "저장소의 CI 또는 Tangled에서 병합하세요. T3 Code에서 병합하면 CI를 건너뛰게 됩니다. Tangled에는 리뷰, 줄 댓글, 초안, 자동 병합이 없습니다.",
   "a279312cbf1d834e": "원래 스레드에서 대기 중",
   "ba8d5d38bac36bdf": "보냄",
   "d9fb5f81e4193e31": "보내지 않음",
@@ -19068,6 +19070,16 @@
   "9e5b039959e38eb3": "액세스 토큰 대신 API 토큰을 사용합니다.",
   "6a1b4100eb1d93cb": "Atlassian 계정이 접근할 수 있는 모든 저장소에 접근합니다.",
   "f747f15315fb3022": "API 토큰 만들기",
+  "8157d906e69cafd0": "웹 앱",
+  "b44d4fc1a1a83178": "Knot",
+  "13e58471a6ed7665": "인덱스",
+  "cd0f7275b0c275db": "핸들",
+  "a640714d325009fc": "앱 비밀번호",
+  "6d1ae4a7a9b8a3ff": "브라우저에서 풀 리퀘스트가 열리는 곳입니다.",
+  "3e9ac0864dab8900": "저장소를 보관하는 git 서버입니다.",
+  "f858b4bdd5a0f97c": "저장소를 찾고 커밋을 비교하는 bobbin입니다.",
+  "4b697c18b5a9c0ec": "계정을 보관하는 서버입니다.",
+  "9f366027b4377436": "PDS에서 만드세요. T3 Code는 다른 곳으로 보내지 않습니다.",
   "733db4a56e82c7a4": "CAFE_TOKEN과 cafe 로그인보다 먼저 사용되는 git.cafe 토큰입니다. CLI에 로그인하지 않아도 GitCafe를 사용할 수 있습니다.",
   "cac6fd72a138de86": "예: --chrome",
   "517b443f80c8d58e": "예: 300000",

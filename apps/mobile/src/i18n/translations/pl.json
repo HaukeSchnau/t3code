@@ -4815,6 +4815,7 @@
     "."
   ],
   "7448152d3d28bbdc": "Add a Bitbucket token below to enable Bitbucket pull requests and issues.",
+  "5484bf6df2b48a42": "Dodaj poniżej adresy swojego serwera Tangled, handle i hasło aplikacji, aby włączyć pull requesty z Tangled.",
   "6af062189346cfa1": [
     "Zainstaluj Origin CLI poleceniem ",
     ["install"],
@@ -4855,6 +4856,7 @@
     ["variable"],
     " na serwerze."
   ],
+  "f04411a91d8f48af": "Scal to przez CI repozytorium lub w Tangled. Scalenie z T3 Code pominęłoby CI. Tangled nie ma recenzji, komentarzy do wierszy, wersji roboczych ani automatycznego scalania.",
   "a279312cbf1d834e": "Oczekiwanie w oryginalnym wątku",
   "ba8d5d38bac36bdf": "Wysłano",
   "d9fb5f81e4193e31": "Niewysłane",

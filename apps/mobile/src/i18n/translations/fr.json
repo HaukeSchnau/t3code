@@ -4741,6 +4741,7 @@
     "."
   ],
   "7448152d3d28bbdc": "Add a Bitbucket token below to enable Bitbucket pull requests and issues.",
+  "5484bf6df2b48a42": "Ajoutez ci-dessous les adresses de votre serveur Tangled, votre handle et un mot de passe d’application pour activer les pull requests de Tangled.",
   "6af062189346cfa1": [
     "Installez la CLI Origin avec ",
     ["install"],
@@ -4781,6 +4782,7 @@
     ["variable"],
     " sur le serveur."
   ],
+  "f04411a91d8f48af": "Fusionnez ceci via la CI du dépôt ou dans Tangled. Une fusion depuis T3 Code contournerait la CI. Tangled n’a ni revues, ni commentaires de ligne, ni brouillons, ni fusion automatique.",
   "a279312cbf1d834e": "En attente dans le fil d'origine",
   "ba8d5d38bac36bdf": "Envoyé",
   "d9fb5f81e4193e31": "Non envoyé",

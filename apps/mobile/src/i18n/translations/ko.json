@@ -4560,6 +4560,7 @@
     "로 Azure DevOps 지원을 켜세요."
   ],
   "7448152d3d28bbdc": "Add a Bitbucket token below to enable Bitbucket pull requests and issues.",
+  "5484bf6df2b48a42": "Tangled 풀 리퀘스트를 사용하려면 아래에 Tangled 서버 주소, 핸들, 앱 비밀번호를 입력하세요.",
   "6af062189346cfa1": [["install"], "로 Origin CLI를 설치한 후 ", ["login"], "을(를) 실행하세요."],
   "795d518c8f085157": [
     ["fjUrl"],
@@ -4591,6 +4592,7 @@
     ["variable"],
     "을(를) 설정하세요."
   ],
+  "f04411a91d8f48af": "저장소의 CI 또는 Tangled에서 병합하세요. T3 Code에서 병합하면 CI를 건너뛰게 됩니다. Tangled에는 리뷰, 줄 댓글, 초안, 자동 병합이 없습니다.",
   "a279312cbf1d834e": "원래 스레드에서 대기 중",
   "ba8d5d38bac36bdf": "보냄",
   "d9fb5f81e4193e31": "보내지 않음",
