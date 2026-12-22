@@ -125,7 +125,8 @@ export const PullRequestCheck = Schema.Struct({
   required: Schema.optional(Schema.Boolean),
   /**
    * Not a check: it stands for ones the host could not list, such as workflow runs awaiting
-   * approval when that read fails, so nothing waits on it or counts it as passing.
+   * approval when that read fails, so nothing counts it as passing. A pending one stands for checks
+   * that exist but could not be read, and a workflow waits until they can be.
    */
   placeholder: Schema.optional(Schema.Boolean),
 });
