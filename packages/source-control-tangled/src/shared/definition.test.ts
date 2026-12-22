@@ -35,6 +35,7 @@ describe("Tangled pull request URLs", () => {
       repository: "alice.example.com/proj",
       number: 8,
       repositoryUrl: "https://tangled.example.com/alice.example.com/Proj",
+      authority: "tangled.example.com",
     });
   });
 
@@ -55,8 +56,10 @@ describe("Tangled pull request URLs", () => {
     const other = { ...link, repository: "alice.example.com/other" };
     expect(definition.isChangeRequestInRepository(project, other)).toBe(false);
     expect(definition.canReadChangeRequestOnHost(project, other)).toBe(true);
-    expect(definition.canReadChangeRequestOnHost(project, { ...link, host: "tangled.org" })).toBe(
-      false,
-    );
+    for (const host of ["tangled.org", "tangled.example.com:8443"]) {
+      const elsewhere = parse(`https://${host}/alice.example.com/proj/pulls/8`)!;
+      expect(definition.canReadChangeRequestOnHost(project, elsewhere)).toBe(false);
+      expect(definition.isChangeRequestInRepository(project, elsewhere)).toBe(false);
+    }
   });
 });

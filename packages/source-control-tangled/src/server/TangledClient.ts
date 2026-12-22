@@ -10,7 +10,12 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
-import { HttpClient, HttpClientRequest, type HttpClientResponse } from "effect/http";
+import {
+  FetchHttpClient,
+  HttpClient,
+  HttpClientRequest,
+  type HttpClientResponse,
+} from "effect/http";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
@@ -308,7 +313,11 @@ const make = Effect.gen(function* () {
             ? request
             : request.pipe(HttpClientRequest.bearerToken(input.token)),
         )
-        .pipe(Effect.mapError(unreachable));
+        .pipe(
+          // A redirect would carry the app password or a token to a server the settings don't name.
+          Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
+          Effect.mapError(unreachable),
+        );
       const body = yield* readText(response).pipe(Effect.mapError(unreachable));
       if (response.status >= 200 && response.status < 300) return body;
       const refusal = decodeRefusal(body.text);

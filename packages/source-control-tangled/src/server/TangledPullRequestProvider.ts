@@ -90,12 +90,12 @@ const UNSUBMITTED_COMMITS: ProviderCheck = {
     "The branch has commits this pull request doesn't have yet. They join it seconds after a push, when the repository's CI adds them.",
   url: null,
 };
+/** Pending rather than a placeholder, so a wait for checks outlasts a restart of the CI. */
 const UNREADABLE_CHECKS: ProviderCheck = {
   name: "CI",
   status: "pending",
   description: "The repository's CI did not answer, so its checks are unknown.",
   url: null,
-  placeholder: true,
 };
 
 const reasons = {
@@ -320,10 +320,10 @@ export const make = Effect.gen(function* () {
         pull.latest.head,
         target,
         mergeability,
-        ...checks.map(({ name, status }) => `${name}=${status}`),
+        ...checks.flatMap(Object.values),
       ].join(" "),
       remarks: comments.join(" "),
-      coversDetail: !checks.some(({ placeholder }) => placeholder),
+      coversDetail: true,
     };
   });
 

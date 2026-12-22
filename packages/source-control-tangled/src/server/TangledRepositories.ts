@@ -598,19 +598,25 @@ const make = Effect.gen(function* () {
         )
         .pipe(
           // Without commits the ticket is no pull request, and nothing would ever show it.
-          Effect.tapError(() =>
-            client
-              .write(
-                repository,
-                "com.atproto.repo.deleteRecord",
-                { collection: COLLECTIONS.ticket, rkey: key, swapRecord: ticket.cid },
-                Schema.Unknown,
-              )
-              .pipe(
-                Effect.catch((error) =>
-                  Effect.logWarning("could not remove a ticket without commits", { error }),
-                ),
-              ),
+          Effect.tapError(({ reason }) =>
+            // The knot may have taken the commits, and then the ticket is a pull request.
+            reason === "unreachable" || reason === "invalid-response"
+              ? Effect.logWarning("could not tell whether the knot opened a pull request", {
+                  repository: repository.did,
+                  number: key,
+                })
+              : client
+                  .write(
+                    repository,
+                    "com.atproto.repo.deleteRecord",
+                    { collection: COLLECTIONS.ticket, rkey: key, swapRecord: ticket.cid },
+                    Schema.Unknown,
+                  )
+                  .pipe(
+                    Effect.catch((error) =>
+                      Effect.logWarning("could not remove a ticket without commits", { error }),
+                    ),
+                  ),
           ),
         );
       return Number(key);

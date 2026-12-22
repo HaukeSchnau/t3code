@@ -43,6 +43,14 @@ function isTangledHost(hostname: string): boolean {
     .some((label) => label === "tangled" || /^knot\d*$/u.test(label));
 }
 
+/** Keeps the port, which is part of what the server knows a project's host by. */
+function parsePullRequestUrl(url: URL) {
+  const link = isTangledHost(url.hostname)
+    ? parseChangeRequestPath(url, CHANGE_REQUEST_PATH)
+    : null;
+  return link === null ? null : { ...link, authority: url.host.toLowerCase() };
+}
+
 function savedWebUrl(identity: ChangeRequestHostIdentity): URL | null {
   return identity?.webUrl ? parseUrl(identity.webUrl) : null;
 }
@@ -58,7 +66,7 @@ const isInRepository = (
   const web = savedWebUrl(identity);
   return web === null
     ? isChangeRequestInProjectRepository(changeRequestHost(identity), identity, link)
-    : web.hostname.toLowerCase() === link.host &&
+    : web.host.toLowerCase() === (link.authority ?? link.host) &&
         canonicalRepositoryPath(web.pathname.replace(/^\/+|\/+$/g, "")) ===
           canonicalRepositoryPath(link.repository);
 };
@@ -128,8 +136,7 @@ export const definition = defineSourceControl({
   defaultCloneTransport: "https",
   changeRequestUrl: ({ host, repository, number, webUrl }) =>
     changeRequestUrlBelow(webUrl ?? `https://${host}/${repository}`, `pulls/${number}`),
-  parseChangeRequestUrl: (url) =>
-    isTangledHost(url.hostname) ? parseChangeRequestPath(url, CHANGE_REQUEST_PATH) : null,
+  parseChangeRequestUrl: parsePullRequestUrl,
   commitUrl: (input) => buildCommitUrl(input, "commit"),
   parseCommitUrl: (url) => (isTangledHost(url.hostname) ? parseCommitPath(url, COMMIT_PATH) : null),
   repositoryUrlFromPage: (url) =>
@@ -146,11 +153,7 @@ export const definition = defineSourceControl({
   checkoutCommandArgument: () => null,
   isChangeRequestReference: (reference) => {
     const url = parseUrl(reference);
-    return (
-      url !== null &&
-      isTangledHost(url.hostname) &&
-      parseChangeRequestPath(url, CHANGE_REQUEST_PATH) !== null
-    );
+    return url !== null && parsePullRequestUrl(url) !== null;
   },
   checkoutChangeRequestHost: () => null,
   recognizeRemote: ({ remoteUrl, host, hostname }) =>
@@ -167,7 +170,7 @@ export const definition = defineSourceControl({
     const web = savedWebUrl(identity);
     return web === null
       ? isChangeRequestOnProjectHost(changeRequestHost(identity), identity, link)
-      : web.hostname.toLowerCase() === link.host;
+      : web.host.toLowerCase() === (link.authority ?? link.host);
   },
   settings,
   unsupported: {

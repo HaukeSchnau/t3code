@@ -5,8 +5,9 @@ import * as SourceControlRateLimit from "@t3tools/source-control-core/server/Sou
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 
 import { driver } from "./driver.ts";
 
@@ -30,6 +31,7 @@ interface Request {
   readonly token: string | undefined;
   readonly params: URLSearchParams;
   readonly body: any;
+  readonly redirect: RequestRedirect | undefined;
 }
 
 const comment = (cid: string) => ({
@@ -132,7 +134,8 @@ function world(overrides: Record<string, (request: Request) => unknown> = {}) {
     ...overrides,
   };
   const http = HttpClient.make((request, url) =>
-    Effect.sync(() => {
+    Effect.gen(function* () {
+      const init = yield* Effect.serviceOption(FetchHttpClient.RequestInit);
       const method = url.pathname.replace("/xrpc/", "");
       const asked: Request = {
         host: url.host,
@@ -143,6 +146,7 @@ function world(overrides: Record<string, (request: Request) => unknown> = {}) {
           request.body._tag === "Uint8Array"
             ? JSON.parse(new TextDecoder().decode(request.body.body))
             : undefined,
+        redirect: Option.getOrUndefined(init)?.redirect,
       };
       requests.push(asked);
       const answer = answers[method]?.(asked) ?? { refusal: "MethodNotImplemented" };
@@ -219,7 +223,9 @@ it.effect("gives the app password to the PDS alone, and each server a token for 
       changedFiles: 1,
       checks: [{ name: "calder", status: "success", url: "https://ci/7" }],
     });
-    for (const { host, method, token, body } of requests) {
+    for (const { host, method, token, body, redirect } of requests) {
+      // Following one would hand the password or the token on.
+      expect(redirect).toBe("manual");
       const sent = JSON.stringify([token, body]);
       if (host === "pds.example.com") continue;
       expect(SECRETS.filter((secret) => sent.includes(secret))).toEqual([]);
@@ -244,7 +250,7 @@ it.effect.each([
   [
     "a silent CI is unknown rather than without checks",
     { "org.tangled.ci.queryPipelines": () => ({ refusal: "InternalServerError" }) },
-    [{ name: "CI", status: "pending", placeholder: true }],
+    [{ name: "CI", status: "pending" }],
   ],
   [
     "a repository its CI doesn't know has no checks",
@@ -258,12 +264,30 @@ it.effect.each([
     );
     expect(read.checks).toMatchObject(expected);
     expect(read.checks).toHaveLength(expected.length);
+    // A workflow waiting for checks takes a placeholder for having none, and goes on.
+    expect(read.checks.filter(({ placeholder }) => placeholder)).toEqual([]);
   }),
 );
 
 // A watch rereads a pull request only when this moves, so a change it misses wakes nobody.
 it.effect.each([
   ["a first check", "status", { "org.tangled.ci.queryPipelines": () => ({ pipelines: [] }) }],
+  [
+    "a retry that ends the same way",
+    "status",
+    {
+      "org.tangled.ci.queryPipelines": () => ({
+        pipelines: [
+          {
+            createdAt: "2026-01-01T00:00:02Z",
+            workflows: [
+              { id: "calder", status: "success", definition: { source: { link: "https://ci/8" } } },
+            ],
+          },
+        ],
+      }),
+    },
+  ],
   ["a push", "status", { "org.tangled.git.getBranch": () => ({ hash: PUSHED }) }],
   ["a conflict", "status", { "org.tangled.temp.git.mergeCheck": () => ({ isConflicted: true }) }],
   [
@@ -316,6 +340,10 @@ it.effect("opens a pull request at its merge base, and leaves nothing behind whe
     "org.tangled.review.submitPatch": () => ({ refusal: "InvalidRequest" }),
     "com.atproto.repo.deleteRecord": () => ({}),
   });
+  const garbled = world({
+    "com.atproto.repo.createRecord": () => written,
+    "org.tangled.review.submitPatch": () => "<html>",
+  });
   return Effect.gen(function* () {
     yield* accepting.run(({ sourceControl }) => sourceControl.createChangeRequest(input));
     const round = accepting.requests.find(({ method }) => method.endsWith("submitPatch"));
@@ -339,6 +367,12 @@ it.effect("opens a pull request at its merge base, and leaves nothing behind whe
       rkey: "9",
       swapRecord: "new-cid",
     });
+
+    // The knot may have taken the commits, so the pull request stays.
+    yield* Effect.flip(
+      garbled.run(({ sourceControl }) => sourceControl.createChangeRequest(input)),
+    );
+    expect(garbled.requests.some(({ method }) => method.endsWith("deleteRecord"))).toBe(false);
   });
 });
 
