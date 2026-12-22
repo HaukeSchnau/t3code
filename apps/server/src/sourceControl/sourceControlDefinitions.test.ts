@@ -25,6 +25,14 @@ it.each([
   expect(parsed?.link).toEqual({ host, scope, key });
 });
 
+// Forgejo runs on any host, so it reads `/pulls/<number>` everywhere nobody else claims it.
+it.each([
+  ["https://tangled.example.com/alice.example.com/web/pulls/8/latest", "tangled"],
+  ["https://git.example.com/acme/web/pulls/8", "forgejo"],
+] as const)("reads %s as a pull request on its host", (url, kind) => {
+  expect(sourceControlDefinitions.parseChangeRequestUrl(url)?.definition.kind).toBe(kind);
+});
+
 it.each(["https://github.com/acme/web/pull/42"])("does not read %s as an issue", (url) => {
   expect(sourceControlDefinitions.parseIssueUrl(url)).toBeNull();
 });

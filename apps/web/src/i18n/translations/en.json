@@ -99,6 +99,7 @@
     ["command"],
     "."
   ],
+  "5484bf6df2b48a42": "Add your Tangled server's addresses, handle and app password below to enable Tangled pull requests.",
   "9596ea2497ab3328": "Add a Bitbucket token in Settings → Source control & issues.",
   "6af062189346cfa1": ["Install the Origin CLI with ", ["install"], ", then run ", ["login"], "."],
   "795d518c8f085157": [
@@ -134,6 +135,7 @@
     ["variable"],
     " on the server."
   ],
+  "f04411a91d8f48af": "Merge this through the repository's CI or in Tangled. Merging from T3 Code would skip the CI. Tangled has no reviews, line comments, drafts or auto-merge.",
   "a279312cbf1d834e": "Waiting in the original thread",
   "ba8d5d38bac36bdf": "Sent",
   "d9fb5f81e4193e31": "Not sent",
@@ -18093,6 +18095,16 @@
   "9e5b039959e38eb3": "With an API token instead of an access token.",
   "6a1b4100eb1d93cb": "Reaches every repository your Atlassian account can.",
   "f747f15315fb3022": "Create an API token",
+  "8157d906e69cafd0": "Web app",
+  "b44d4fc1a1a83178": "Knot",
+  "13e58471a6ed7665": "Index",
+  "cd0f7275b0c275db": "Handle",
+  "a640714d325009fc": "App password",
+  "6d1ae4a7a9b8a3ff": "Where pull requests open in the browser.",
+  "3e9ac0864dab8900": "The git server that holds the repositories.",
+  "f858b4bdd5a0f97c": "The bobbin that finds repositories and compares commits.",
+  "4b697c18b5a9c0ec": "The server that holds your account.",
+  "9f366027b4377436": "Create it on your PDS. T3 Code sends it nowhere else.",
   "733db4a56e82c7a4": "A git.cafe token, used before CAFE_TOKEN and the cafe login, so GitCafe works without the CLI signed in.",
   "cac6fd72a138de86": "e.g. --chrome",
   "517b443f80c8d58e": "e.g. 300000",

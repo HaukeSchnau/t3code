@@ -358,6 +358,23 @@ const VERDICT_LABELS: Record<PullRequestReviewVerdict, string> = {
   "request-changes": "request changes on",
 };
 
+/** Why a host's change requests can't do `action` at all, in the host's own words where it has some. */
+const unsupportedActionDetail = (kind: SourceControlProviderKind, action: PullRequestAction) => {
+  const unsupported = sourceControlDefinitions.find(kind)?.unsupported;
+  switch (action) {
+    case "merge":
+      return unsupported?.merge;
+    case "enable-auto-merge":
+    case "disable-auto-merge":
+      return unsupported?.autoMerge;
+    case "ready":
+    case "draft":
+      return unsupported?.draft;
+    default:
+      return undefined;
+  }
+};
+
 const ACTION_ACCESS_REFUSALS: Record<PullRequestAction, string> = {
   merge: "You need write access on this repository to merge.",
   ready:
@@ -2616,7 +2633,9 @@ const make = Effect.gen(function* () {
           return Effect.fail(
             new PullRequestOperationError({
               operation: "runAction",
-              detail: `This host cannot ${input.action} a change request.`,
+              detail:
+                unsupportedActionDetail(project.api.kind, input.action) ??
+                `This host cannot ${input.action} a change request.`,
             }),
           );
         }
@@ -2928,7 +2947,10 @@ const make = Effect.gen(function* () {
         const refuse = (detail: string) =>
           Effect.fail(new PullRequestOperationError({ operation: "submitReview", detail }));
         if (!review.verdicts.includes(input.verdict)) {
-          return refuse(`This host cannot ${VERDICT_LABELS[input.verdict]} a change request.`);
+          return refuse(
+            sourceControlDefinitions.find(project.api.kind)?.unsupported?.review ??
+              `This host cannot ${VERDICT_LABELS[input.verdict]} a change request.`,
+          );
         }
         if (input.comments.length > 0 && !review.inlineComment) {
           return refuse("This host cannot comment on a line of a change request.");

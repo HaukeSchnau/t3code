@@ -4560,6 +4560,7 @@
     ["command"],
     "."
   ],
+  "5484bf6df2b48a42": "Lägg till adresserna till din Tangled-server, ditt handle och ett applösenord nedan för att aktivera pull requests från Tangled.",
   "9596ea2497ab3328": "Lägg till en Bitbucket-token i Inställningar → Versionshantering och ärenden.",
   "6af062189346cfa1": [
     "Installera Origin CLI med ",
@@ -4601,6 +4602,7 @@
     ["variable"],
     " på servern."
   ],
+  "f04411a91d8f48af": "Slå ihop detta via repots CI eller i Tangled. En sammanslagning från T3 Code skulle hoppa över CI. Tangled har inga granskningar, radkommentarer, utkast eller automatisk sammanslagning.",
   "a279312cbf1d834e": "Väntar i den ursprungliga tråden",
   "ba8d5d38bac36bdf": "Skickat",
   "d9fb5f81e4193e31": "Inte skickat",

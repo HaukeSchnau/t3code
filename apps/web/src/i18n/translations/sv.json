@@ -108,6 +108,7 @@
     ["command"],
     "."
   ],
+  "5484bf6df2b48a42": "Lägg till adresserna till din Tangled-server, ditt handle och ett applösenord nedan för att aktivera pull requests från Tangled.",
   "9596ea2497ab3328": "Lägg till en Bitbucket-token i Inställningar → Versionshantering och ärenden.",
   "6af062189346cfa1": [
     "Installera Origin CLI med ",
@@ -149,6 +150,7 @@
     ["variable"],
     " på servern."
   ],
+  "f04411a91d8f48af": "Slå ihop detta via repots CI eller i Tangled. En sammanslagning från T3 Code skulle hoppa över CI. Tangled har inga granskningar, radkommentarer, utkast eller automatisk sammanslagning.",
   "a279312cbf1d834e": "Väntar i den ursprungliga tråden",
   "ba8d5d38bac36bdf": "Skickat",
   "d9fb5f81e4193e31": "Inte skickat",
@@ -18210,6 +18212,16 @@
   "9e5b039959e38eb3": "Med en API-token i stället för en åtkomsttoken.",
   "6a1b4100eb1d93cb": "Når alla repon som ditt Atlassian-konto kan nå.",
   "f747f15315fb3022": "Skapa en API-token",
+  "8157d906e69cafd0": "Webbapp",
+  "b44d4fc1a1a83178": "Knot",
+  "13e58471a6ed7665": "Index",
+  "cd0f7275b0c275db": "Handle",
+  "a640714d325009fc": "Applösenord",
+  "6d1ae4a7a9b8a3ff": "Där pull requests öppnas i webbläsaren.",
+  "3e9ac0864dab8900": "Git-servern som har repona.",
+  "f858b4bdd5a0f97c": "Den bobbin som hittar repon och jämför commits.",
+  "4b697c18b5a9c0ec": "Servern som har ditt konto.",
+  "9f366027b4377436": "Skapa det på din PDS. T3 Code skickar det ingen annanstans.",
   "733db4a56e82c7a4": "En git.cafe-token som används före CAFE_TOKEN och cafe-inloggningen, så att GitCafe fungerar utan att CLI:t är inloggat.",
   "cac6fd72a138de86": "t.ex. --chrome",
   "517b443f80c8d58e": "t.ex. 300000",
