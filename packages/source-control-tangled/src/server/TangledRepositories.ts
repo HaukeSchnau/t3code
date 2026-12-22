@@ -1,6 +1,7 @@
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -30,7 +31,9 @@ import {
   RecordVersions,
   RepositoryView,
   Spaces,
+  StoredRecord,
   ticketUri,
+  Written,
 } from "./tangledRecords.ts";
 
 const { TangledError } = TangledClient;
@@ -118,8 +121,37 @@ export class TangledRepositories extends Context.Service<
       repository: RepositorySnapshot,
       pull: Pull,
     ) => Effect.Effect<(typeof Pipelines.Type)["pipelines"], TangledError>;
+    readonly open: (
+      repository: TangledRepository,
+      input: {
+        readonly title: string;
+        readonly body: string;
+        readonly target: string;
+        readonly branch: string;
+        readonly base: string;
+        readonly head: string;
+      },
+    ) => Effect.Effect<number, TangledError>;
+    readonly edit: (
+      repository: TangledRepository,
+      number: number,
+      changes: {
+        readonly title?: string | undefined;
+        readonly body?: string | undefined;
+        readonly state?: "open" | "closed";
+      },
+    ) => Effect.Effect<void, TangledError>;
+    readonly comment: (
+      repository: TangledRepository,
+      number: number,
+      body: string,
+    ) => Effect.Effect<void, TangledError>;
   }
 >()("@t3tools/source-control-tangled/server/TangledRepositories") {}
+
+const markdown = (text: string) => ({ $type: "org.tangled.markup.markdown", text });
+const inline = (text: string) => ({ $type: "org.tangled.markup.markdown#inline", text });
+const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
 
 class RepositoryPath extends Data.Class<{
   /** Whose view of which index, since both decide what a path names. */
@@ -421,6 +453,18 @@ const make = Effect.gen(function* () {
     { capacity: 1024, timeToLive: lasting("Infinity") },
   );
 
+  /** Someone else changed the record between the read and the write. */
+  const overtaken = (error: TangledError) =>
+    error.reason === "refused" &&
+    ["InvalidSwap", "InvalidRequest", "Conflict"].includes(error.refusal ?? "");
+  const ticketRecord = (repository: TangledRepository, number: number) =>
+    client.read(
+      repository,
+      "com.atproto.repo.getRecord",
+      { repo: repository.did, collection: COLLECTIONS.ticket, rkey: String(number) },
+      StoredRecord,
+    );
+
   return TangledRepositories.of({
     find,
     snapshot,
@@ -518,6 +562,118 @@ const make = Effect.gen(function* () {
               }),
               Effect.catchIf(isMissing, () => Effect.succeed([])),
             ),
+    ),
+    open: Effect.fn("TangledRepositories.open")(function* (repository, input) {
+      const ticket = yield* client.write(
+        repository,
+        "com.atproto.repo.createRecord",
+        {
+          collection: COLLECTIONS.ticket,
+          record: {
+            $type: COLLECTIONS.ticket,
+            title: inline(input.title),
+            ...(input.body.trim() === "" ? {} : { body: markdown(input.body) }),
+            state: "open",
+            targetBranch: input.target,
+            createdAt: yield* nowIso,
+          },
+        },
+        Written,
+      );
+      const key = keyOf(ticket.uri);
+      yield* client
+        .write(
+          repository,
+          "org.tangled.review.submitPatch",
+          {
+            patch: {
+              ticket: key,
+              base: { oid: input.base },
+              head: { oid: input.head },
+              sourceRepo: repository.did,
+              sourceBranch: input.branch,
+            },
+          },
+          Written,
+        )
+        .pipe(
+          // Without commits the ticket is no pull request, and nothing would ever show it.
+          Effect.tapError(() =>
+            client
+              .write(
+                repository,
+                "com.atproto.repo.deleteRecord",
+                { collection: COLLECTIONS.ticket, rkey: key, swapRecord: ticket.cid },
+                Schema.Unknown,
+              )
+              .pipe(
+                Effect.catch((error) =>
+                  Effect.logWarning("could not remove a ticket without commits", { error }),
+                ),
+              ),
+          ),
+        );
+      return Number(key);
+    }),
+    edit: Effect.fn("TangledRepositories.edit")(
+      function* (repository, number, changes) {
+        const { cid, value } = yield* ticketRecord(repository, number);
+        if (changes.state !== undefined && value.state === "completed") {
+          return yield* new TangledError({
+            operation: "com.atproto.repo.putRecord",
+            service: "knot",
+            reason: "unsupported",
+            explanation: "This pull request is already merged.",
+          });
+        }
+        const onlyState = changes.title === undefined && changes.body === undefined;
+        // The knot refuses to write a record that is already there.
+        if (onlyState && changes.state === value.state) return;
+        // The knot writes who edited the record and refuses one that says so itself.
+        const { "x-tngl-editor": _editor, ...stored } = value;
+        yield* client.write(
+          repository,
+          "com.atproto.repo.putRecord",
+          {
+            collection: COLLECTIONS.ticket,
+            rkey: String(number),
+            swapRecord: cid,
+            record: {
+              ...stored,
+              ...(changes.title === undefined ? {} : { title: inline(changes.title) }),
+              ...(changes.body === undefined ? {} : { body: markdown(changes.body) }),
+              ...(changes.state === undefined ? {} : { state: changes.state }),
+            },
+          },
+          Written,
+        );
+      },
+      (effect) => effect.pipe(Effect.retry({ times: 2, while: overtaken })),
+    ),
+    comment: Effect.fn("TangledRepositories.comment")(
+      function* (repository, number, body) {
+        // The knot refuses a comment that names an older version of the pull request.
+        const { cid } = yield* ticketRecord(repository, number);
+        yield* client.write(
+          repository,
+          "com.atproto.repo.createRecord",
+          {
+            collection: COLLECTIONS.comment,
+            record: {
+              $type: COLLECTIONS.comment,
+              subject: {
+                $type: "com.atproto.repo.strongRef",
+                uri: ticketUri(repository.did, number),
+                cid,
+              },
+              body: markdown(body),
+              createdAt: yield* nowIso,
+            },
+          },
+          Written,
+        );
+      },
+      (effect) => effect.pipe(Effect.retry({ times: 2, while: overtaken })),
     ),
   });
 });

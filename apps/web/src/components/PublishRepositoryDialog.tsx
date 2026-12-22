@@ -68,6 +68,7 @@ const tileRank = (kind: string) => {
 
 /** Every built-in host. `ownerLabel` names the first path segment the way each host does. */
 const PUBLISH_PROVIDER_OPTIONS = sourceControlClients.definitions
+  .filter((definition) => definition.unsupported?.publish === undefined)
   .toSorted((left, right) => tileRank(left.kind) - tileRank(right.kind))
   .map((definition) => {
     const ownerSegment = definition.repositoryPathHint.split("/")[0] ?? "owner";

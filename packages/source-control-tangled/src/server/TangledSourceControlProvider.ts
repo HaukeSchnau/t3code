@@ -9,6 +9,7 @@ import * as SourceControlProvider from "@t3tools/source-control-core/server/Sour
 import { parseGitRemoteHost } from "@t3tools/source-control-core/shared/definition";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 
 import { definition } from "../shared/definition.ts";
@@ -37,7 +38,8 @@ const refuse = (operation: string, explanation: string) =>
 export const make = Effect.gen(function* () {
   const client = yield* TangledClient.TangledClient;
   const repositories = yield* TangledRepositories.TangledRepositories;
-  const { process } = yield* SourceControlHost.SourceControlHost;
+  const { git, process } = yield* SourceControlHost.SourceControlHost;
+  const fileSystem = yield* FileSystem.FileSystem;
 
   const mapError = (operation: string, cwd: string) =>
     Effect.mapError(
@@ -180,10 +182,55 @@ export const make = Effect.gen(function* () {
       },
       (effect, input) => effect.pipe(mapError("getChangeRequest", input.cwd)),
     ),
-    createChangeRequest: Effect.fn("TangledSourceControlProvider.createChangeRequest")(({ cwd }) =>
-      Effect.fail(
-        refuse("createChangeRequest", "T3 Code can only read Tangled pull requests yet."),
-      ).pipe(mapError("createChangeRequest", cwd)),
+    createChangeRequest: Effect.fn("TangledSourceControlProvider.createChangeRequest")(
+      function* (input) {
+        const { cwd, context } = input;
+        const path = yield* pathOf(context);
+        const repository = yield* repositories.snapshot(path);
+        const owner = yield* repositories.handleOf(repository.owner);
+        const source = SourceControlProvider.sourceControlRefFromInput(input);
+        const sourceOwner = source?.owner ?? source?.repository?.split("/")[0];
+        if (sourceOwner !== undefined && sourceOwner.toLowerCase() !== owner.toLowerCase()) {
+          return yield* refuse(
+            "createChangeRequest",
+            "T3 Code opens Tangled pull requests from branches of the same repository only. Push the branch there, or open the pull request in Tangled.",
+          );
+        }
+        const branch = SourceControlProvider.sourceBranch(input);
+        const target = input.target?.refName ?? input.baseRefName;
+        const head = yield* repositories.branchTip(repository, branch);
+        if (head === null) {
+          return yield* refuse(
+            "createChangeRequest",
+            "The branch is not on Tangled yet. Push it, then open the pull request.",
+          );
+        }
+        // Tangled takes the commits a pull request starts and ends at rather than two branches.
+        const remoteName = context?.remoteName ?? "origin";
+        yield* Effect.forEach([target, branch], (remoteBranch) =>
+          git.fetchRemoteTrackingBranch({ cwd, remoteName, remoteBranch }),
+        );
+        const base = (yield* git.execute({
+          operation: "TangledSourceControlProvider.mergeBase",
+          cwd,
+          args: ["merge-base", `refs/remotes/${remoteName}/${target}`, head],
+        })).stdout.trim();
+        if (base === head) {
+          return yield* refuse(
+            "createChangeRequest",
+            `${branch} has no commits that ${target} doesn't have.`,
+          );
+        }
+        yield* repositories.open(repository, {
+          title: input.title,
+          body: yield* fileSystem.readFileString(input.bodyFile),
+          target,
+          branch,
+          base,
+          head,
+        });
+      },
+      (effect, input) => effect.pipe(mapError("createChangeRequest", input.cwd)),
     ),
     getRepositoryCloneUrls: Effect.fn("TangledSourceControlProvider.getRepositoryCloneUrls")(
       function* (input) {
@@ -208,9 +255,9 @@ export const make = Effect.gen(function* () {
       (effect, input) => effect.pipe(mapError("getRepositoryCloneUrls", input.cwd)),
     ),
     createRepository: Effect.fn("TangledSourceControlProvider.createRepository")(({ cwd }) =>
-      Effect.fail(
-        refuse("createRepository", "T3 Code can't create Tangled repositories yet."),
-      ).pipe(mapError("createRepository", cwd)),
+      Effect.fail(refuse("createRepository", definition.unsupported.publish)).pipe(
+        mapError("createRepository", cwd),
+      ),
     ),
     getDefaultBranch: Effect.fn("TangledSourceControlProvider.getDefaultBranch")(
       function* (input) {

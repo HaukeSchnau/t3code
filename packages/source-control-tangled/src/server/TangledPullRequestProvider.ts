@@ -27,17 +27,18 @@ const { TangledError } = TangledClient;
 const CAPABILITIES: PullRequestCapabilities = {
   diff: true,
   viewedFiles: "environment",
-  comment: false,
+  comment: true,
   actions: [...definition.changeRequestActions],
   mergeMethods: [],
   search: false,
   review: { inlineComment: false, reply: false, resolve: false, verdicts: [] },
   reviewers: { request: false, listCandidates: false },
+  edit: { changeRequest: true, comment: false },
 };
 
 type PullRef = ProviderRepositoryRef & { readonly number: number };
 
-const READ_ONLY = "T3 Code can only read Tangled pull requests yet.";
+const { unsupported: UNSUPPORTED } = definition;
 
 function checkStatus(status: string): PullRequestCheckStatus {
   switch (status) {
@@ -226,15 +227,22 @@ export const make = Effect.gen(function* () {
     return tip === null || tip === pull.latest.head ? checks : [UNSUBMITTED_COMMITS, ...checks];
   });
 
-  const PERMISSIONS = {
-    actions: [],
-    comment: false,
-    resolve: false,
-    verdicts: [],
-    requestReviewers: false,
-    labels: false,
-    editChangeRequest: false,
-  } satisfies PullRequestViewerPermissions;
+  const permissionsOf = Effect.fnUntraced(function* (
+    repository: TangledRepositories.RepositorySnapshot,
+    pull: Pull,
+  ) {
+    const { did } = yield* client.account;
+    const canEdit = repository.canPush || pull.author === did;
+    return {
+      actions: canEdit ? CAPABILITIES.actions : [],
+      comment: true,
+      resolve: false,
+      verdicts: [],
+      requestReviewers: false,
+      labels: false,
+      editChangeRequest: canEdit,
+    } satisfies PullRequestViewerPermissions;
+  });
 
   /** Whether it merges into its target branch as that is now. */
   const mergeStateOf = Effect.fn("TangledPullRequestProvider.mergeStateOf")(function* (
@@ -261,18 +269,20 @@ export const make = Effect.gen(function* () {
     input: PullRef,
   ) {
     const { repository, pull } = yield* pullOf(input);
-    const [ended, checks, stats, { mergeability, baseComparison }, mergedBy] = yield* Effect.all(
-      [
-        endedAt(repository, pull),
-        checksOf(repository, pull),
-        repositories
-          .stats(repository, pull.latest)
-          .pipe(Effect.orElseSucceed(() => ({ additions: 0, deletions: 0, changedFiles: 0 }))),
-        mergeStateOf(repository, pull),
-        pull.state === "merged" ? actor(pull.lastEditor) : Effect.succeed(null),
-      ],
-      { concurrency: "unbounded" },
-    );
+    const [ended, checks, viewerPermissions, stats, { mergeability, baseComparison }, mergedBy] =
+      yield* Effect.all(
+        [
+          endedAt(repository, pull),
+          checksOf(repository, pull),
+          permissionsOf(repository, pull),
+          repositories
+            .stats(repository, pull.latest)
+            .pipe(Effect.orElseSucceed(() => ({ additions: 0, deletions: 0, changedFiles: 0 }))),
+          mergeStateOf(repository, pull),
+          pull.state === "merged" ? actor(pull.lastEditor) : Effect.succeed(null),
+        ],
+        { concurrency: "unbounded" },
+      );
     return {
       ...(yield* changeRequest(repository, pull, ended)),
       ...stats,
@@ -284,7 +294,7 @@ export const make = Effect.gen(function* () {
       reviewers: [],
       checks,
       mergeCapabilities: { merge: false, squash: false, rebase: false },
-      viewerPermissions: PERMISSIONS,
+      viewerPermissions,
     } satisfies ProviderChangeRequestDetail;
   });
 
@@ -380,7 +390,10 @@ export const make = Effect.gen(function* () {
       detail(input).pipe(fail("getChangeRequest")),
     ),
     getViewerPermissions: Effect.fn("TangledPullRequestProvider.getViewerPermissions")((input) =>
-      pullOf(input).pipe(Effect.as(PERMISSIONS), fail("getViewerPermissions")),
+      pullOf(input).pipe(
+        Effect.flatMap(({ repository, pull }) => permissionsOf(repository, pull)),
+        fail("getViewerPermissions"),
+      ),
     ),
     getChangeRequestActivity: Effect.fn("TangledPullRequestProvider.getChangeRequestActivity")(
       function* (input) {
@@ -463,26 +476,44 @@ export const make = Effect.gen(function* () {
       }
       return { revisions, complete: !truncated };
     }, fail("getFileRevisions")),
-    runAction: Effect.fn("TangledPullRequestProvider.runAction")(() =>
-      unsupported("runAction", READ_ONLY),
+    runAction: Effect.fn("TangledPullRequestProvider.runAction")(function* (input) {
+      if (input.action !== "close" && input.action !== "reopen") {
+        return yield* unsupported("runAction", UNSUPPORTED.merge);
+      }
+      const state = input.action === "close" ? "closed" : "open";
+      return yield* repositories.find(input.repository).pipe(
+        Effect.flatMap((repository) => repositories.edit(repository, input.number, { state })),
+        Effect.andThen(summary(input)),
+        fail("runAction"),
+      );
+    }),
+    updateChangeRequest: Effect.fn("TangledPullRequestProvider.updateChangeRequest")(
+      ({ repository, number, title, body }) =>
+        repositories.find(repository).pipe(
+          Effect.flatMap((found) => repositories.edit(found, number, { title, body })),
+          fail("updateChangeRequest"),
+        ),
     ),
-    comment: Effect.fn("TangledPullRequestProvider.comment")(() =>
-      unsupported("comment", READ_ONLY),
+    comment: Effect.fn("TangledPullRequestProvider.comment")(({ repository, number, body }) =>
+      repositories.find(repository).pipe(
+        Effect.flatMap((found) => repositories.comment(found, number, body)),
+        fail("comment"),
+      ),
     ),
     submitReview: Effect.fn("TangledPullRequestProvider.submitReview")(() =>
-      unsupported("submitReview", READ_ONLY),
+      unsupported("submitReview", UNSUPPORTED.review),
     ),
     listReviewerCandidates: Effect.fn("TangledPullRequestProvider.listReviewerCandidates")(() =>
-      unsupported("listReviewerCandidates", READ_ONLY),
+      unsupported("listReviewerCandidates", UNSUPPORTED.review),
     ),
     setReviewerRequest: Effect.fn("TangledPullRequestProvider.setReviewerRequest")(() =>
-      unsupported("setReviewerRequest", READ_ONLY),
+      unsupported("setReviewerRequest", UNSUPPORTED.review),
     ),
     replyToThread: Effect.fn("TangledPullRequestProvider.replyToThread")(() =>
-      unsupported("replyToThread", READ_ONLY),
+      unsupported("replyToThread", UNSUPPORTED.review),
     ),
     setThreadResolution: Effect.fn("TangledPullRequestProvider.setThreadResolution")(() =>
-      unsupported("setThreadResolution", READ_ONLY),
+      unsupported("setThreadResolution", UNSUPPORTED.review),
     ),
     setReaction: Effect.fn("TangledPullRequestProvider.setReaction")(() =>
       unsupported("setReaction", "T3 Code doesn't show reactions on Tangled yet."),

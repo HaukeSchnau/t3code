@@ -408,6 +408,21 @@ export interface SourceControlDefinition {
     readonly path: string;
   }) => string | null;
   readonly settings?: SourceControlHostSettingsSchema;
+  readonly unsupported?: UnsupportedChangeRequestFeatures;
+}
+
+/**
+ * What a host lacks that others offer, each as the sentence that says so and what to do instead.
+ * Agents get it as the refusal; `summary` stands where clients would show the merge control.
+ */
+export interface UnsupportedChangeRequestFeatures {
+  readonly summary: string;
+  readonly merge: string;
+  readonly autoMerge: string;
+  readonly draft: string;
+  readonly review: string;
+  /** Why T3 can't publish a new repository there. Clients leave such a host out of the choice. */
+  readonly publish: string;
 }
 
 export type SourceControlHostSettingsSchema = {

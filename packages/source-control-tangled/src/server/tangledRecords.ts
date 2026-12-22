@@ -48,6 +48,14 @@ export const RecordPage = Schema.Struct({
   cursor: Schema.optional(Schema.NullOr(Schema.String)),
 });
 
+/** A record as stored, kept whole so an edit drops no field T3 doesn't know. */
+export const StoredRecord = Schema.Struct({
+  cid: Schema.String,
+  value: Schema.Record(Schema.String, Schema.Unknown),
+});
+
+export const Written = Schema.Struct({ uri: Schema.String, cid: Schema.String });
+
 export const RecordVersions = Schema.Struct({
   total: Schema.Number,
   versions: Schema.NonEmptyArray(Schema.Struct({ createdAt: Schema.String })),

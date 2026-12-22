@@ -6,6 +6,7 @@ import {
   resolvePullRequestReviewAnchor,
   type PullRequestAnchor,
 } from "@t3tools/shared/pullRequestAnchor";
+import { unsupportedChangeRequestFeaturesText } from "@t3tools/client-runtime/contract-labels";
 import { PULL_REQUEST_ACTIVITY_STALE_TIME_MS } from "@t3tools/client-runtime/state/pull-requests";
 import {
   internPullRequestReference,
@@ -1896,6 +1897,9 @@ export function PullRequestDetailPanel({
         confirmDeleteBranch={confirmDeleteBranch}
       />
     ) : null;
+  // Said where the merge button would be, because it is the answer to why there is none.
+  const unsupportedNote =
+    detail?.state === "open" ? unsupportedChangeRequestFeaturesText(hostClient, resolve) : null;
   const readinessCard =
     detail === null ? null : (
       <TooltipProvider delay={150} closeDelay={150} timeout={400}>
@@ -1938,8 +1942,12 @@ export function PullRequestDetailPanel({
                   : "default"
           }
           note={
-            armedPrimary || showsArmedNote || noteStackMerge !== null ? (
+            armedPrimary ||
+            showsArmedNote ||
+            noteStackMerge !== null ||
+            unsupportedNote !== null ? (
               <>
+                {unsupportedNote === null ? null : <p>{unsupportedNote}</p>}
                 {armedPrimary ? (
                   <p>
                     <T>The host merges this once its requirements are met.</T>

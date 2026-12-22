@@ -135,7 +135,7 @@ export const definition = defineSourceControl({
   repositoryUrlFromPage: (url) =>
     isTangledHost(url.hostname) ? repositoryUrlFromPagePath(url, REPOSITORY_PAGE_PATH) : null,
   changeRequestUrlFromReferenceAutolink: () => null,
-  changeRequestActions: new Set(),
+  changeRequestActions: new Set(["close", "reopen"] as const),
   checkoutCommand: () => null,
   authorProfileUrl: ({ login }, repositoryUrl) => {
     const web = parseUrl(repositoryUrl);
@@ -170,4 +170,17 @@ export const definition = defineSourceControl({
       : web.hostname.toLowerCase() === link.host;
   },
   settings,
+  unsupported: {
+    summary:
+      "Merge this through the repository's CI or in Tangled. Merging from T3 Code would skip the CI. Tangled has no reviews, line comments, drafts or auto-merge.",
+    merge:
+      "T3 Code doesn't merge Tangled pull requests, because that would skip the repository's CI. Ask the CI to merge it, such as with `calder merge <project> <number>`, or merge it in Tangled.",
+    autoMerge:
+      "Tangled has no auto-merge. The repository's CI may merge a pull request once it is green, such as with `calder merge <project> <number>`.",
+    draft: "Tangled has no drafts. Say in the title that the pull request isn't ready.",
+    review:
+      "Tangled has no reviews, approvals or comments on lines. Leave a comment that names the file and line instead.",
+    publish:
+      "T3 Code can't create Tangled repositories yet. Create it in Tangled, then add its URL as a remote.",
+  },
 });

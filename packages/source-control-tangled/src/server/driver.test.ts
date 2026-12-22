@@ -160,7 +160,7 @@ function world(overrides: Record<string, (request: Request) => unknown> = {}) {
   const layer = Layer.mergeAll(
     Layer.succeed(HttpClient.HttpClient, http),
     SourceControlRateLimit.layer,
-    FileSystem.layerNoop({}),
+    FileSystem.layerNoop({ readFileString: () => Effect.succeed("Body") }),
     TestSourceControlHost.layer({
       settings: {
         ...DEFAULT_SERVER_SETTINGS,
@@ -175,6 +175,10 @@ function world(overrides: Record<string, (request: Request) => unknown> = {}) {
           },
         },
       },
+      git: {
+        fetchRemoteTrackingBranch: () => Effect.void,
+        execute: () => Effect.succeed(TestSourceControlHost.processOutput(`${BASE}\n`)),
+      },
     }),
   );
   const run = <A, E>(use: (instance: SourceControlDriverInstance) => Effect.Effect<A, E>) =>
@@ -187,6 +191,15 @@ const pull = {
   host: "tangled.example.com",
   repository: "acme.example.com/proj",
   number: 7,
+};
+const context = {
+  provider: {
+    kind: driver.kind,
+    name: "Tangled",
+    baseUrl: "https://knot.example.com",
+  },
+  remoteName: "origin",
+  remoteUrl: "https://knot.example.com/acme.example.com/proj",
 };
 
 it.effect("gives the app password to the PDS alone, and each server a token for one method", () => {
@@ -281,5 +294,75 @@ it.effect("finds a private repository whose index lease ran out through its knot
     const summary = yield* run(({ pullRequests }) => pullRequests!.getChangeRequestSummary!(pull));
     expect(summary.title).toBe("Add a thing");
     expect(requests.map(({ method }) => method)).toContain("org.tangled.space.refreshLease");
+  });
+});
+
+it.effect("opens a pull request at its merge base, and leaves nothing behind when refused", () => {
+  const input = {
+    cwd: "/repo",
+    context,
+    baseRefName: "main",
+    headSelector: "feature",
+    title: "Add a thing",
+    bodyFile: "/body.md",
+  };
+  const written = { uri: `at://${REPO}/${TICKET}/9`, cid: "new-cid" };
+  const accepting = world({
+    "com.atproto.repo.createRecord": () => written,
+    "org.tangled.review.submitPatch": () => written,
+  });
+  const refusing = world({
+    "com.atproto.repo.createRecord": () => written,
+    "org.tangled.review.submitPatch": () => ({ refusal: "InvalidRequest" }),
+    "com.atproto.repo.deleteRecord": () => ({}),
+  });
+  return Effect.gen(function* () {
+    yield* accepting.run(({ sourceControl }) => sourceControl.createChangeRequest(input));
+    const round = accepting.requests.find(({ method }) => method.endsWith("submitPatch"));
+    expect(round?.body.patch).toEqual({
+      ticket: "9",
+      base: { oid: BASE },
+      head: { oid: HEAD },
+      sourceRepo: REPO,
+      sourceBranch: "feature",
+    });
+    expect(accepting.requests.some(({ method }) => method.endsWith("deleteRecord"))).toBe(false);
+
+    const failure = yield* Effect.flip(
+      refusing.run(({ sourceControl }) => sourceControl.createChangeRequest(input)),
+    );
+    expect(failure).toMatchObject({ _tag: "SourceControlProviderError" });
+    const erased = refusing.requests.find(({ method }) => method.endsWith("deleteRecord"));
+    expect(erased?.body).toEqual({
+      repo: REPO,
+      collection: TICKET,
+      rkey: "9",
+      swapRecord: "new-cid",
+    });
+  });
+});
+
+it.effect("closes a pull request without dropping fields T3 doesn't know", () => {
+  let overtaken = true;
+  const { requests, run } = world({
+    "com.atproto.repo.putRecord": () => {
+      if (!overtaken) return { uri: `at://${REPO}/${TICKET}/7`, cid: "closed-cid" };
+      overtaken = false;
+      return { refusal: "InvalidSwap" };
+    },
+  });
+  return Effect.gen(function* () {
+    yield* run(({ pullRequests }) => pullRequests!.runAction({ ...pull, action: "close" }));
+    const writes = requests.filter(({ method }) => method.endsWith("putRecord"));
+    expect(writes).toHaveLength(2);
+    expect(writes[1]?.body).toMatchObject({
+      swapRecord: "ticket-cid",
+      record: { state: "closed", tangledLabels: ["kept"], body: { text: "Why" } },
+    });
+    expect(writes[1]?.body.record).not.toHaveProperty("x-tngl-editor");
+
+    const again = world();
+    yield* again.run(({ pullRequests }) => pullRequests!.runAction({ ...pull, action: "reopen" }));
+    expect(again.requests.some(({ method }) => method.endsWith("putRecord"))).toBe(false);
   });
 });

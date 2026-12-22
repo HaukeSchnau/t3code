@@ -262,6 +262,24 @@ const INSTALL_HINTS = [
   msg`Install the TanStack Source CLI with ${{ install: "`curl -fsSL https://source.tanstack.com/install | sh`" }}, then run ${{ login: "`src auth login --web --hostname source.tanstack.com`" }}, save a token in Settings, or set ${{ variable: "SRC_TOKEN" }} on the server.`,
 ];
 
+// The `unsupported.summary` of each host definition that has one, in the same English.
+const UNSUPPORTED_SUMMARIES = [
+  msg(
+    "Merge this through the repository's CI or in Tangled. Merging from T3 Code would skip the CI. Tangled has no reviews, line comments, drafts or auto-merge.",
+  ),
+];
+
+/** @public What a host's pull requests can't do in T3 Code, translated when the host is known. */
+export function unsupportedChangeRequestFeaturesText(
+  definition: { readonly unsupported?: { readonly summary: string } } | undefined,
+  resolve: M = mSource,
+): string | null {
+  const summary = definition?.unsupported?.summary;
+  if (summary === undefined) return null;
+  const known = UNSUPPORTED_SUMMARIES.find((entry) => mSource(entry) === summary);
+  return known === undefined ? summary : resolve(known);
+}
+
 /** @public A source-control `installHint`, translated when it is one of the server's fixed hints. */
 export function sourceControlInstallHintText(hint: string, resolve: M = mSource): string {
   const known = INSTALL_HINTS.find((entry) => mSource(entry) === hint);

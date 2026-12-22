@@ -213,7 +213,10 @@ export function PullRequestReadinessCard({
   primaryMenu: ReactNode;
   /** The menu half matches the button it is welded to. */
   primaryMenuVariant?: "default" | "destructive-tint" | "merged-tint" | "info-tint";
-  /** A line under the merge control, such as an auto-merge that is already armed. */
+  /**
+   * A line under the merge control, such as an auto-merge that is already armed, or in its place
+   * where the host's pull requests don't merge here.
+   */
   note?: ReactNode;
 }) {
   const gt = useGT();
@@ -290,6 +293,9 @@ export function PullRequestReadinessCard({
       : approved.length > 0
         ? ("approved" as const)
         : null;
+  // Some hosts have no reviews, so waiting for one would never end.
+  const canReview =
+    detail.capabilities.review.verdicts.length > 0 || detail.capabilities.reviewers.request;
   const reviewLabel = activityPending
     ? gt`Reading reviews`
     : changesRequested.length > 0
@@ -453,93 +459,95 @@ export function PullRequestReadinessCard({
           )}
         </ReadinessRow>
 
-        <ReadinessRow
-          key={`${viewKey}:reviews`}
-          openKey={`${viewKey}:reviews`}
-          icon={
-            activityPending ? (
-              <PullRequestCheckStatusIcon status="neutral" />
-            ) : reviewOutcome ? (
-              <PullRequestReviewOutcomeIcon outcome={reviewOutcome} />
-            ) : (
-              <PullRequestCheckStatusIcon status="skipped" />
-            )
-          }
-          label={reviewLabel}
-          meta={reviewMeta}
-        >
-          <div className="flex min-w-0 flex-wrap items-center gap-1.5 py-1">
-            {reviewerEntries.length === 0 && !detail.reviewDecision ? (
-              <span className="px-1.5 text-meta leading-5 text-muted-foreground">
-                <T>Nobody has been asked yet.</T>
-              </span>
-            ) : (
-              reviewerEntries.map((entry) => {
-                const verdict = entry.outcome
-                  ? entry.stale
-                    ? pullRequestReviewOutcomeStaleLabel(entry.outcome, messages)
-                    : pullRequestReviewOutcomeLabel(entry.outcome, messages)
-                  : gt({ context: "reviewer has not reviewed yet" })`Pending`;
-                return (
-                  <Tooltip key={entry.key}>
-                    <TooltipTrigger
-                      render={
-                        <span className="inline-flex min-w-0 items-center gap-1.5 rounded-row px-1.5 py-1 text-meta" />
-                      }
-                    >
-                      <span
-                        className={cn(
-                          "relative rounded-full",
-                          entry.outcome
-                            ? pullRequestReviewOutcomeRingClassName(entry.outcome, entry.stale)
-                            : undefined,
-                        )}
+        {canReview ? (
+          <ReadinessRow
+            key={`${viewKey}:reviews`}
+            openKey={`${viewKey}:reviews`}
+            icon={
+              activityPending ? (
+                <PullRequestCheckStatusIcon status="neutral" />
+              ) : reviewOutcome ? (
+                <PullRequestReviewOutcomeIcon outcome={reviewOutcome} />
+              ) : (
+                <PullRequestCheckStatusIcon status="skipped" />
+              )
+            }
+            label={reviewLabel}
+            meta={reviewMeta}
+          >
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5 py-1">
+              {reviewerEntries.length === 0 && !detail.reviewDecision ? (
+                <span className="px-1.5 text-meta leading-5 text-muted-foreground">
+                  <T>Nobody has been asked yet.</T>
+                </span>
+              ) : (
+                reviewerEntries.map((entry) => {
+                  const verdict = entry.outcome
+                    ? entry.stale
+                      ? pullRequestReviewOutcomeStaleLabel(entry.outcome, messages)
+                      : pullRequestReviewOutcomeLabel(entry.outcome, messages)
+                    : gt({ context: "reviewer has not reviewed yet" })`Pending`;
+                  return (
+                    <Tooltip key={entry.key}>
+                      <TooltipTrigger
+                        render={
+                          <span className="inline-flex min-w-0 items-center gap-1.5 rounded-row px-1.5 py-1 text-meta" />
+                        }
                       >
-                        <PullRequestActorLabel
-                          actor={entry.actor}
-                          tooltip={false}
-                          variant="avatar"
-                        />
-                        {entry.outcome ? (
-                          <PullRequestReviewOutcomeAvatarBadge
-                            outcome={entry.outcome}
-                            stale={entry.stale}
+                        <span
+                          className={cn(
+                            "relative rounded-full",
+                            entry.outcome
+                              ? pullRequestReviewOutcomeRingClassName(entry.outcome, entry.stale)
+                              : undefined,
+                          )}
+                        >
+                          <PullRequestActorLabel
+                            actor={entry.actor}
+                            tooltip={false}
+                            variant="avatar"
                           />
-                        ) : null}
-                      </span>
-                      <span className="truncate text-foreground">
-                        {entry.actor?.login ?? "ghost"}
-                      </span>
-                      <span className="sr-only">{verdict}</span>
-                    </TooltipTrigger>
-                    <TooltipPopup side="bottom">{verdict}</TooltipPopup>
-                  </Tooltip>
-                );
-              })
-            )}
-            {detail.reviewDecision ? (
-              <span className="px-1.5 text-meta leading-5">
-                <PullRequestReviewDecisionGlyph decision={detail.reviewDecision} labeled />
-              </span>
+                          {entry.outcome ? (
+                            <PullRequestReviewOutcomeAvatarBadge
+                              outcome={entry.outcome}
+                              stale={entry.stale}
+                            />
+                          ) : null}
+                        </span>
+                        <span className="truncate text-foreground">
+                          {entry.actor?.login ?? "ghost"}
+                        </span>
+                        <span className="sr-only">{verdict}</span>
+                      </TooltipTrigger>
+                      <TooltipPopup side="bottom">{verdict}</TooltipPopup>
+                    </Tooltip>
+                  );
+                })
+              )}
+              {detail.reviewDecision ? (
+                <span className="px-1.5 text-meta leading-5">
+                  <PullRequestReviewDecisionGlyph decision={detail.reviewDecision} labeled />
+                </span>
+              ) : null}
+              {/* Shown wherever the host can take a review request at all, and disabled with the
+                  reason where this account may not make one. */}
+              {detail.capabilities.reviewers.request &&
+              detail.capabilities.reviewers.listCandidates ? (
+                <PullRequestReviewerPicker
+                  searchable={detail.capabilities.reviewers.searchCandidates === true}
+                  environmentId={environmentId}
+                  reference={reference}
+                  allowed={detail.viewerPermissions.requestReviewers}
+                />
+              ) : null}
+            </div>
+            {detail.commentsTruncated ? (
+              <p className="px-1.5 pb-1.5 text-meta leading-5 text-muted-foreground">
+                <T>Only the recent conversation was read, so older reviews may be missing here.</T>
+              </p>
             ) : null}
-            {/* Shown wherever the host can take a review request at all, and disabled with the
-                reason where this account may not make one. */}
-            {detail.capabilities.reviewers.request &&
-            detail.capabilities.reviewers.listCandidates ? (
-              <PullRequestReviewerPicker
-                searchable={detail.capabilities.reviewers.searchCandidates === true}
-                environmentId={environmentId}
-                reference={reference}
-                allowed={detail.viewerPermissions.requestReviewers}
-              />
-            ) : null}
-          </div>
-          {detail.commentsTruncated ? (
-            <p className="px-1.5 pb-1.5 text-meta leading-5 text-muted-foreground">
-              <T>Only the recent conversation was read, so older reviews may be missing here.</T>
-            </p>
-          ) : null}
-        </ReadinessRow>
+          </ReadinessRow>
+        ) : null}
 
         {open ? (
           <ReadinessRow
@@ -600,7 +608,7 @@ export function PullRequestReadinessCard({
           </ReadinessRow>
         ) : null}
       </div>
-      {primary ? (
+      {primary || note ? (
         <div className="px-3 pt-1 pb-3">
           <div className="flex min-w-0 items-stretch">
             {primaryMenu ? (
@@ -627,7 +635,9 @@ export function PullRequestReadinessCard({
               primary
             )}
           </div>
-          {note ? <div className="mt-2 text-meta text-muted-foreground">{note}</div> : null}
+          {note ? (
+            <div className={cn("text-meta text-muted-foreground", primary && "mt-2")}>{note}</div>
+          ) : null}
         </div>
       ) : null}
     </div>

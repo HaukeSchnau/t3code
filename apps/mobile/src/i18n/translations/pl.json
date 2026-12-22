@@ -4856,6 +4856,7 @@
     ["variable"],
     " na serwerze."
   ],
+  "f04411a91d8f48af": "Scal to przez CI repozytorium lub w Tangled. Scalenie z T3 Code pominęłoby CI. Tangled nie ma recenzji, komentarzy do wierszy, wersji roboczych ani automatycznego scalania.",
   "a279312cbf1d834e": "Oczekiwanie w oryginalnym wątku",
   "ba8d5d38bac36bdf": "Wysłano",
   "d9fb5f81e4193e31": "Niewysłane",

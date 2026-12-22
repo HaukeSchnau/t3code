@@ -4714,6 +4714,7 @@
     ["variable"],
     " på servern."
   ],
+  "f04411a91d8f48af": "Slå ihop detta via repots CI eller i Tangled. En sammanslagning från T3 Code skulle hoppa över CI. Tangled har inga granskningar, radkommentarer, utkast eller automatisk sammanslagning.",
   "a279312cbf1d834e": "Väntar i den ursprungliga tråden",
   "ba8d5d38bac36bdf": "Skickat",
   "d9fb5f81e4193e31": "Inte skickat",
