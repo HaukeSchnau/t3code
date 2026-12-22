@@ -187,6 +187,20 @@ const makeForge = (
     }),
   );
 
+it("a wait for checks goes on while the host can't read them, and ends when it has none", () => {
+  const settled = (checks: ProviderChangeRequestDetail["checks"]) =>
+    WorkflowForge.isSettled(
+      "checks",
+      WorkflowForge.standingOf({ ...changeRequestDetail, state: "open", checks }),
+      10 * 60_000,
+    );
+  const unread = { name: "CI", description: null, url: null, placeholder: true };
+  assert.isFalse(settled([{ ...unread, status: "pending" }]));
+  assert.isTrue(settled([]));
+  // GitHub's stands for approvals it couldn't read, which may be none.
+  assert.isTrue(settled([{ ...unread, status: "action-required" }]));
+});
+
 it.effect("what a step does through the forge is kept against it, one key per thing", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;

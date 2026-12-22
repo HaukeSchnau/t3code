@@ -250,7 +250,7 @@ it.effect.each([
   [
     "a silent CI is unknown rather than without checks",
     { "org.tangled.ci.queryPipelines": () => ({ refusal: "InternalServerError" }) },
-    [{ name: "CI", status: "pending" }],
+    [{ name: "CI", status: "pending", placeholder: true }],
   ],
   [
     "a repository its CI doesn't know has no checks",
@@ -264,8 +264,6 @@ it.effect.each([
     );
     expect(read.checks).toMatchObject(expected);
     expect(read.checks).toHaveLength(expected.length);
-    // A workflow waiting for checks takes a placeholder for having none, and goes on.
-    expect(read.checks.filter(({ placeholder }) => placeholder)).toEqual([]);
   }),
 );
 
@@ -280,6 +278,7 @@ it.effect.each([
         pipelines: [
           {
             createdAt: "2026-01-01T00:00:02Z",
+            trigger: { pull: `at://${REPO}/${TICKET}/7` },
             workflows: [
               { id: "calder", status: "success", definition: { source: { link: "https://ci/8" } } },
             ],
@@ -368,10 +367,11 @@ it.effect("opens a pull request at its merge base, and leaves nothing behind whe
       swapRecord: "new-cid",
     });
 
-    // The knot may have taken the commits, so the pull request stays.
-    yield* Effect.flip(
+    // The knot may have taken the commits, so the pull request stays and the error names it.
+    const unclear = yield* Effect.flip(
       garbled.run(({ sourceControl }) => sourceControl.createChangeRequest(input)),
     );
+    expect(unclear.message).toContain("#9");
     expect(garbled.requests.some(({ method }) => method.endsWith("deleteRecord"))).toBe(false);
   });
 });
