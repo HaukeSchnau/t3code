@@ -332,6 +332,7 @@ const integrationPackages = [
   "packages/source-control-gitcafe",
   "packages/source-control-github",
   "packages/source-control-gitlab",
+  "packages/source-control-tangled",
   "packages/source-control-tanstack-source",
   "packages/source-control-testing",
 ];
