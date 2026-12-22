@@ -4583,6 +4583,7 @@
     ["command"],
     "."
   ],
+  "5484bf6df2b48a42": "Trage unten die Adressen deines Tangled-Servers, dein Handle und ein App-Passwort ein, um Pull Requests von Tangled zu aktivieren.",
   "9596ea2497ab3328": "Füge unter Einstellungen → Versionskontrolle & Issues ein Bitbucket-Token hinzu.",
   "6af062189346cfa1": [
     "Installiere die Origin CLI mit ",
@@ -4624,6 +4625,7 @@
     ["variable"],
     " auf dem Server."
   ],
+  "f04411a91d8f48af": "Führe das über die CI des Repositorys oder in Tangled zusammen. Ein Merge aus T3 Code würde die CI umgehen. Tangled hat keine Reviews, Zeilenkommentare, Entwürfe oder Auto-Merge.",
   "a279312cbf1d834e": "Wartet im ursprünglichen Thread",
   "ba8d5d38bac36bdf": "Gesendet",
   "d9fb5f81e4193e31": "Nicht gesendet",

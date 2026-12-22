@@ -112,6 +112,7 @@
     ["command"],
     "."
   ],
+  "5484bf6df2b48a42": "Ajoutez ci-dessous les adresses de votre serveur Tangled, votre handle et un mot de passe d’application pour activer les pull requests de Tangled.",
   "9596ea2497ab3328": "Ajoutez un jeton Bitbucket dans Paramètres → Gestion de versions et tickets.",
   "6af062189346cfa1": [
     "Installez la CLI Origin avec ",
@@ -153,6 +154,7 @@
     ["variable"],
     " sur le serveur."
   ],
+  "f04411a91d8f48af": "Fusionnez ceci via la CI du dépôt ou dans Tangled. Une fusion depuis T3 Code contournerait la CI. Tangled n’a ni revues, ni commentaires de ligne, ni brouillons, ni fusion automatique.",
   "a279312cbf1d834e": "En attente dans le fil d'origine",
   "ba8d5d38bac36bdf": "Envoyé",
   "d9fb5f81e4193e31": "Non envoyé",
@@ -18401,6 +18403,16 @@
   "9e5b039959e38eb3": "Avec un jeton d’API au lieu d’un jeton d’accès.",
   "6a1b4100eb1d93cb": "Accède à tous les dépôts accessibles à votre compte Atlassian.",
   "f747f15315fb3022": "Créer un jeton d’API",
+  "8157d906e69cafd0": "Application web",
+  "b44d4fc1a1a83178": "Knot",
+  "13e58471a6ed7665": "Index",
+  "cd0f7275b0c275db": "Handle",
+  "a640714d325009fc": "Mot de passe d’application",
+  "6d1ae4a7a9b8a3ff": "Là où les pull requests s’ouvrent dans le navigateur.",
+  "3e9ac0864dab8900": "Le serveur git qui héberge les dépôts.",
+  "f858b4bdd5a0f97c": "Le bobbin qui trouve les dépôts et compare les commits.",
+  "4b697c18b5a9c0ec": "Le serveur qui héberge votre compte.",
+  "9f366027b4377436": "Créez-le sur votre PDS. T3 Code ne l’envoie nulle part ailleurs.",
   "733db4a56e82c7a4": "Un jeton git.cafe, utilisé avant CAFE_TOKEN et la connexion cafe, pour que GitCafe fonctionne sans connexion à la CLI.",
   "cac6fd72a138de86": "p. ex. --chrome",
   "517b443f80c8d58e": "p. ex. 300000",

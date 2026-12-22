@@ -109,6 +109,7 @@
     ["command"],
     "."
   ],
+  "5484bf6df2b48a42": "Adicione abaixo os endereços do seu servidor Tangled, seu handle e uma senha de app para ativar os pull requests do Tangled.",
   "9596ea2497ab3328": "Adicione um token do Bitbucket em Configurações → Controle de versão e issues.",
   "6af062189346cfa1": ["Instale a CLI do Origin com ", ["install"], " e execute ", ["login"], "."],
   "795d518c8f085157": [
@@ -144,6 +145,7 @@
     ["variable"],
     " no servidor."
   ],
+  "f04411a91d8f48af": "Faça o merge pela CI do repositório ou no Tangled. Um merge pelo T3 Code pularia a CI. O Tangled não tem revisões, comentários de linha, rascunhos nem merge automático.",
   "a279312cbf1d834e": "Aguardando na thread original",
   "ba8d5d38bac36bdf": "Enviado",
   "d9fb5f81e4193e31": "Não enviada",
@@ -18345,6 +18347,16 @@
   "9e5b039959e38eb3": "Com um token de API em vez de um token de acesso.",
   "6a1b4100eb1d93cb": "Acessa todos os repositórios que sua conta Atlassian acessa.",
   "f747f15315fb3022": "Criar um token de API",
+  "8157d906e69cafd0": "Aplicativo web",
+  "b44d4fc1a1a83178": "Knot",
+  "13e58471a6ed7665": "Índice",
+  "cd0f7275b0c275db": "Handle",
+  "a640714d325009fc": "Senha de app",
+  "6d1ae4a7a9b8a3ff": "Onde os pull requests abrem no navegador.",
+  "3e9ac0864dab8900": "O servidor git que guarda os repositórios.",
+  "f858b4bdd5a0f97c": "O bobbin que encontra repositórios e compara commits.",
+  "4b697c18b5a9c0ec": "O servidor que guarda sua conta.",
+  "9f366027b4377436": "Crie-a no seu PDS. O T3 Code não a envia para nenhum outro lugar.",
   "733db4a56e82c7a4": "Um token do git.cafe, usado antes de CAFE_TOKEN e do cafe login, para que o GitCafe funcione sem login na CLI.",
   "cac6fd72a138de86": "ex.: --chrome",
   "517b443f80c8d58e": "ex.: 300000",
