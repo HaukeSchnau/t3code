@@ -1,4 +1,4 @@
-import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts";
+import type { OrchestrationV2ThreadProjection, PlacementReport } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
 import type { WaitingTurnStart } from "../orchestration-v2/EffectOutbox.ts";
@@ -73,6 +73,28 @@ export function threadRunsWork(records: GateRecords): boolean {
     backgroundTasks(records).length > 0 ||
     unfinishedNative(records).length > 0
   );
+}
+
+/** Why a host that reports this takes no thread of that world, or null when it does. */
+export function moveTargetNote(
+  report: Pick<PlacementReport, "platform" | "capsules" | "updating" | "keepsRoomForArrivals"> & {
+    readonly worlds: ReadonlyArray<string>;
+  },
+  world: { readonly kind: "task" | "worldfs"; readonly id: string } | undefined,
+  forWaitingTurn = false,
+): string | null {
+  if (report.capsules !== true) return "runs a T3 that can't take moved threads";
+  // It would accept the turn, give the room away meanwhile, and leave the turn waiting there.
+  if (forWaitingTurn && report.keepsRoomForArrivals !== true) {
+    return "runs a T3 that keeps no room for a turn on its way";
+  }
+  if (world?.kind === "worldfs" && report.platform !== "linux") {
+    return "can't run legacy worldfs threads";
+  }
+  if (world !== undefined && !report.worlds.includes(world.id)) {
+    return `doesn't serve the ${world.id} world`;
+  }
+  return report.updating === true ? "is updating" : null;
 }
 
 /** Native agy sessions live on this host, outside the files a world capsule carries. */

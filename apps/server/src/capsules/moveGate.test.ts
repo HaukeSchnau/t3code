@@ -2,7 +2,13 @@ import { describe, expect, it } from "@effect/vitest";
 import { RunId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
-import { moveBlocker, queueHeldByUser, threadRunsWork, transferBlocker } from "./moveGate.ts";
+import {
+  moveBlocker,
+  moveTargetNote,
+  queueHeldByUser,
+  threadRunsWork,
+  transferBlocker,
+} from "./moveGate.ts";
 
 type Records = Parameters<typeof moveBlocker>[0];
 
@@ -150,6 +156,17 @@ describe("moveBlocker", () => {
     expect(moveBlocker(records({ thread: { ...thread, move: { state: "shelved" } } }))).toBe(
       "it is shelved until its next message",
     );
+  });
+});
+
+describe("moveTargetNote", () => {
+  it("sends a waiting turn only to a host that keeps room for it, and any other move to an older one", () => {
+    const world = { kind: "task" as const, id: "schnau" };
+    const older = { platform: "linux", worlds: ["schnau"], capsules: true };
+    expect(moveTargetNote(older, world)).toBeNull();
+    expect(moveTargetNote(older, world, true)).toMatch(/keeps no room/);
+    expect(moveTargetNote({ ...older, keepsRoomForArrivals: true }, world, true)).toBeNull();
+    expect(moveTargetNote({ ...older, worlds: [] }, world)).toBe("doesn't serve the schnau world");
   });
 });
 

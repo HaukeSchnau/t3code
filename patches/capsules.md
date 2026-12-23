@@ -42,7 +42,7 @@ with a card the user accepts, while capsules let an agent move its own world thr
   undid a 16-minute move, and the later states cleared the reason; only the journal, which rotates
   within days, still had it. The target's row has the `trigger` the offer carried and the bytes it
   received. The source counts each move once in `t3_capsule_moves_total` (`outcome` done, aborted or
-  stayed, `failedStep`, `trigger` user, agent or rebalance), when it is done or when its first
+  stayed, `failedStep`, `trigger` user, agent, rebalance or waiting), when it is done or when its first
   error decides it won't land, so a target that never confirms the discard doesn't hide a failure.
   It counts once the write that decides the outcome commits (`sql.afterCommit`), so a rollback or a
   failed COMMIT counts nothing, and no later write, such as a stale undo, counts it again. A process
@@ -94,6 +94,25 @@ with a card the user accepts, while capsules let an agent move its own world thr
   meanwhile goes along, as with any move. Until 7 Dec placement moved a thread at turn start
   instead, holding the message that started the turn: of 34 moves from 4 to 6 Dec, 28 failed after
   holding it 7 to 20 minutes, and one srv-2 thread tried nine times in 21 hours.
+- **A turn that waits too long moves** (`waitingTurns.ts`, also in `layerRebalance`): every 15
+  seconds a host looks for turns that have waited for memory for `moveWaitingTurnsAfterMinutes`
+  (3 by default, null turns it off; fleet sets it per host). It moves the first in line that has
+  somewhere to go, to the host placement picks among those that take moved threads, with the wait's
+  reason, such as "tower has 5.5 GiB free for agents, 7.4 per thread". In the 14 days to 23 Dec tower
+  had under 4 GiB available 15% of the time, and in 96% of that time dev-hauke had over 12 GiB free.
+  - Only T3-made Task Worlds move this way, with all their threads. Hauke decided on 19 Dec that
+    legacy world threads never do, since a branch clash can refuse them. Delegated tasks, workflow
+    steps and Antigravity sessions stay too, and so does a world where a terminal runs a program, a
+    queue is held, a run still prepares, or a thread moved or failed to in the last six hours.
+  - One automatic move, of either kind, is on its way from a host at a time.
+  - The offer says `needsRoom`: the target refuses it without room for one more agent, and counts the
+    turn as a launch in flight until the thread arrives, for an hour at most, in case the source is
+    gone. That room then goes to the arrived turn, ahead of turns that began to wait there meanwhile,
+    unless memory ran short on the way. A target that filled up refuses before anything stops, which
+    counts as `stayed`. The thread may move at the next check, but not to that host for ten minutes.
+    A host says in its placement report that it keeps this room (`keepsRoomForArrivals`). One on an
+    older T3 doesn't, and would accept and then leave the turn waiting there, so no waiting turn
+    moves to it by itself.
 - **Shelving** reuses the same export with the capsule kept under `~/.t3/capsules/shelved/<key>`;
   `ThreadWorlds.ensure` unpacks it before the next turn's provider starts. Shelving holds the
   workspace lease turn startup takes, and once the shelf is recorded it wins over whatever a failed

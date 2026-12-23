@@ -89,7 +89,10 @@ A thread can't move while a turn, a workflow or background work runs. A turn tha
 room goes along and starts on the new host, unless room opens on the old one first. The thread's header shows
 each step, messages you send meanwhile go along, and an open thread follows the move to its new
 host. A host that stays full may also move a thread that has been quiet for an hour to a host with
-room, and the thread says why. It leaves a thread alone while its terminal runs a program or
+room, and the thread says why. In a Task World, a turn that has waited three minutes for room moves
+the same way, with every thread of that world; a thread that moved in the last six hours waits
+instead. Set `moveWaitingTurnsAfterMinutes` with `t3 settings patch` to change the minutes on a
+host, or to `null` to turn this off. A host leaves a thread alone while its terminal runs a program or
 another thread, such as a side chat, works in the same world. A thread outside a world uses the same menu entry, but it
 continues there as a new thread with its conversation and git work.
 
