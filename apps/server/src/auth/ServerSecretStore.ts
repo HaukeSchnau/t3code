@@ -11,7 +11,6 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import * as ServerConfig from "../config.ts";
-import { routineSpan } from "@t3tools/shared/observability";
 
 const secretStoreErrorContext = {
   resource: Schema.String,
@@ -191,6 +190,7 @@ export const make = Effect.gen(function* () {
   const isMissingOrNonEmpty = (secret: Option.Option<Uint8Array>) =>
     Option.isNone(secret) || secret.value.byteLength > 0;
 
+  // Only a failed read makes a span: several callers go on without the secret and record nothing.
   const get: ServerSecretStore["Service"]["get"] = (name) =>
     resolveSecretPath(name).pipe(
       Effect.flatMap((secretPath) =>
@@ -204,11 +204,10 @@ export const make = Effect.gen(function* () {
                     resource: `secret ${name}`,
                     cause,
                   }),
-                ),
+                ).pipe(Effect.withSpan("ServerSecretStore.get")),
           ),
         ),
       ),
-      Effect.withSpan("ServerSecretStore.get", { attributes: routineSpan }),
     );
 
   const set: ServerSecretStore["Service"]["set"] = (name, value) =>
