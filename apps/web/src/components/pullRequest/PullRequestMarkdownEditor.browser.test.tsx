@@ -67,6 +67,8 @@ async function openEditor(options?: { value?: string; allowEmpty?: boolean }) {
       value={options?.value ?? "Original description"}
       cwd="/repo"
       environmentId={secondary}
+      projectId={ProjectId.make("project")}
+      ownerKey="pull-request-description"
       completionScope={{
         environmentId: secondary,
         projectId: ProjectId.make("project"),

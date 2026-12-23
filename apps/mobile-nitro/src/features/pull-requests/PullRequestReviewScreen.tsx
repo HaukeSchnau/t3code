@@ -1,5 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import { clearSubmittedReview } from "@t3tools/client-runtime/pull-request-review-drafts";
+import {
+  clearSubmittedReview,
+  pullRequestReviewKey,
+} from "@t3tools/client-runtime/pull-request-review-drafts";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { PullRequestReviewVerdict } from "@t3tools/contracts";
@@ -7,7 +10,7 @@ import { AsyncResult } from "effect/reactivity";
 import { msg, part, plural, select, type Msg } from "gt-i18n";
 import { useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
-import { Text, TextInput, View } from "nitro-ui-renderer";
+import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
@@ -20,6 +23,8 @@ import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { dismissKeyboard } from "../../ui/uikit.ts";
+import { useDictatedSubmit, useDictationField } from "../voice/dictationField.ts";
+import { DictationInput } from "../voice/DictationInput.tsx";
 import { changeRequestTerm, changeRequestTermKind } from "./pullRequestActions.ts";
 import {
   PullRequestCompletionSuggestions,
@@ -74,22 +79,18 @@ export function PullRequestReviewScreen() {
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
   const [error, setError] = useState<string | null>(null);
-  const canSubmit =
+  const maySubmit =
     store.ready &&
-    (reviewing
-      ? !stale &&
-        canSubmitComments &&
-        verdict !== undefined &&
-        (summaryRequired
-          ? body.trim() !== ""
-          : verdict.value === "approve" || body.trim() !== "" || lineComments.length > 0)
-      : permissions.canComment && body.trim() !== "");
+    (reviewing ? !stale && canSubmitComments && verdict !== undefined : permissions.canComment);
+  const hasFeedback =
+    body.trim() !== "" ||
+    (reviewing && !summaryRequired && (verdict?.value === "approve" || lineComments.length > 0));
   const loadError =
     detailResult._tag === "Failure" && pr === null ? formatQueryError(detailResult.cause) : null;
 
   const submit = () => {
     if (pending.current) return;
-    if (!canSubmit) {
+    if (!maySubmit || !hasFeedback) {
       setError(m(msg("Add your feedback and check your permissions before submitting.")));
       return;
     }
@@ -143,6 +144,18 @@ export function PullRequestReviewScreen() {
     });
   };
 
+  const title = reviewing ? m(msg("Submit review")) : m(msg("Add comment"));
+  const dictation = useDictationField({
+    ownerKey: `pull-request-${params.mode}:${pullRequestReviewKey(params)}`,
+    environmentId: params.environmentId,
+    label: title,
+    disabled: !store.ready || busy,
+    lifetime: "stored",
+    readText: () => (reviewing ? store.read().summary : store.read().comment),
+    writeText: completions.replaceText,
+  });
+  const dictated = useDictatedSubmit([dictation.ownerKey], submit);
+
   const label = busy
     ? m(msg("Submitting…"))
     : reviewing
@@ -156,7 +169,7 @@ export function PullRequestReviewScreen() {
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
         title={{
-          text: reviewing ? m(msg("Submit review")) : m(msg("Add comment")),
+          text: title,
           subtitle: `#${params.number} · ${
             reviewing && reviewedHeadSha
               ? m(msg`reviewing ${{ sha: reviewedHeadSha.slice(0, 7) }}`)
@@ -192,7 +205,8 @@ export function PullRequestReviewScreen() {
           style={{ background: theme.groupedCard, cornerRadius: 20 }}
           layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 8, paddingBottom: 8 }}
         >
-          <TextInput
+          <DictationInput
+            dictation={dictation}
             // Remounts with the saved draft once the file is read.
             key={store.ready ? "ready" : "loading"}
             {...(store.ready ? completions.inputProps : { isUserInteractionEnabled: false })}
@@ -257,8 +271,8 @@ export function PullRequestReviewScreen() {
         <PrimaryButton
           key="submit"
           label={label}
-          enabled={canSubmit && !busy && pr !== null}
-          onPress={submit}
+          enabled={maySubmit && !busy && pr !== null && dictated.allows(hasFeedback)}
+          onPress={() => dictated.submit()}
         />
         <ErrorText
           key="error"

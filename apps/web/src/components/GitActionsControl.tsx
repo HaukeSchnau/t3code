@@ -1589,8 +1589,9 @@ function CheckoutGitActionsControl({
         </div>
       ) : null}
 
-      {commitDialogMounted ? (
+      {commitDialogMounted && activeEnvironmentId !== null ? (
         <GitCommitDialog
+          environmentId={activeEnvironmentId}
           open={isCommitDialogOpen}
           onOpenChange={(open) => {
             setIsCommitDialogOpen(open);

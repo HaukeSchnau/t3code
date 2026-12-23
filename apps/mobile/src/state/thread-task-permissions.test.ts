@@ -258,7 +258,7 @@ vi.mock("./use-remote-environment-registry", () => ({ setPendingConnectionError:
 
 import { Alert } from "react-native";
 import { useThreadComposerState } from "./use-thread-composer-state";
-import { useSelectedThreadRequests } from "./use-selected-thread-requests";
+import { customAnswerDraft, useSelectedThreadRequests } from "./use-selected-thread-requests";
 import { appAtomRegistry } from "./atom-registry";
 import {
   questionAttachmentDraftKey,
@@ -801,6 +801,35 @@ describe("mobile task permissions", () => {
       expect(threadDraftWrites).not.toEqual([]);
     },
   );
+
+  it("lands a transcript in the thread draft once its question closed, and in the answer before", () => {
+    const requestId = RuntimeRequestId.make("dictated");
+    const environmentId = EnvironmentId.make("secondary");
+    const threadId = ThreadId.make("thread");
+    state.draft.text = "Keep my draft";
+    state.pendingRequests = {
+      approvals: [],
+      userInputs: [
+        {
+          requestId,
+          createdAt: "2026-09-05T00:00:00.000Z",
+          responseCapability: "live",
+          dismissible: false,
+          questions: [state.question],
+        },
+      ],
+    };
+    const answer = customAnswerDraft({ environmentId, threadId }, requestId, state.question);
+    answer.writeText("Typed");
+    expect(answer.readText()).toBe("Typed");
+    expect(state.draft.text).toBe("Keep my draft");
+
+    state.pendingRequests = { approvals: [], userInputs: [] };
+    // The typed part left with the question, so only the transcript is added.
+    expect(answer.readText()).toBe("");
+    answer.writeText("spoken words");
+    expect(state.draft.text).toBe("Keep my draft\n\nspoken words");
+  });
 
   it("keeps answer drafts editable after revocation while blocking their submission", async () => {
     state.pendingRequests = {

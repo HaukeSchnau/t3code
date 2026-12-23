@@ -32,6 +32,7 @@ import {
   type EnvironmentId,
   type ProviderApprovalDecision,
   type RuntimeRequestId,
+  type ScopedThreadRef,
   type ThreadId,
 } from "@t3tools/contracts";
 import {
@@ -50,6 +51,7 @@ import {
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 
+import type { FieldDraft } from "../features/voice-input/useFieldDictation";
 import { environmentThreadDetails, threadEnvironment } from "./threads";
 import {
   buildPendingUserInputAnswers,
@@ -110,6 +112,52 @@ function setUserInputDraftCustomAnswer(
         customAnswer,
       ),
     },
+  });
+}
+
+/** Whether the thread waits on the question. A thread whose requests are not loaded counts as waiting. */
+function isUserInputPending(thread: ScopedThreadRef, requestId: RuntimeRequestId): boolean {
+  const pending = appAtomRegistry.get(environmentThreadDetails.pendingRequestsAtom(thread));
+  return pending === null || pending.userInputs.some((request) => request.requestId === requestId);
+}
+
+/**
+ * A draft that can close before a transcript for it arrives. The words then go to the thread's own
+ * draft, like the typed answers of a question that closed unsent.
+ */
+export function draftWhileOpen(
+  thread: ScopedThreadRef,
+  isOpen: () => boolean,
+  draft: FieldDraft,
+): FieldDraft {
+  return {
+    readText: () => (isOpen() ? draft.readText() : ""),
+    writeText: (text) => {
+      if (isOpen()) {
+        draft.writeText(text);
+        return;
+      }
+      const threadKey = scopedThreadKey(thread.environmentId, thread.threadId);
+      setComposerDraftText(
+        threadKey,
+        appendUnsentAnswers(getComposerDraftSnapshot(threadKey).text, [text]),
+      );
+    },
+  };
+}
+
+/** The stored custom answer of one question, for dictation that can outlive its card. */
+export function customAnswerDraft(
+  thread: ScopedThreadRef,
+  requestId: RuntimeRequestId,
+  question: ThreadUserInputQuestion,
+): FieldDraft {
+  const requestKey = userInputDraftKey(thread.environmentId, thread.threadId, requestId);
+  return draftWhileOpen(thread, () => isUserInputPending(thread, requestId), {
+    readText: () =>
+      seededDraft(appAtomRegistry.get(userInputDraftsByRequestKeyAtom)[requestKey], question)
+        ?.customAnswer ?? "",
+    writeText: (text) => setUserInputDraftCustomAnswer(requestKey, question, text),
   });
 }
 

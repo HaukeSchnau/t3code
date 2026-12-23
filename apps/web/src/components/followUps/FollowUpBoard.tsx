@@ -34,11 +34,12 @@ import type {
 } from "@t3tools/contracts";
 import { T, useGT, useMessages, Var, part, plural } from "gt-react";
 import { BellOffIcon, MessageSquareReplyIcon, Trash2Icon, XIcon } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { useClientSettings } from "~/hooks/useSettings";
 import { cn } from "~/lib/utils";
+import { DictatedFieldMic, DictatedTextarea, useDictatedField } from "~/speech/useTextFieldSpeech";
 import { useProject, useThreadShell } from "~/state/entities";
 import { followUpEnvironment } from "~/state/followUps";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -50,7 +51,6 @@ import { CollapsibleSectionHeader } from "../ui/collapsible-section-header";
 import { Meter } from "../ui/meter";
 import { Separator } from "../ui/separator";
 import { Text } from "../ui/text";
-import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import { FollowUpFlowChart } from "./FollowUpFlowChart";
 import { FollowUpMapStrip, FollowUpMapView } from "./FollowUpMapView";
@@ -418,6 +418,66 @@ function Origin(props: { readonly followUp: FollowUp }) {
   );
 }
 
+/** Its own component, so cancelling the answer also discards a recording. */
+function AnswerForm(props: {
+  readonly homeEnvironmentId: EnvironmentId;
+  readonly followUp: FollowUp;
+  readonly answer: string;
+  readonly disabled: boolean;
+  readonly onAnswerChange: (answer: string) => void;
+  readonly onStart: (project: EnvironmentProject, answer: string) => void;
+  readonly onCancel: () => void;
+}) {
+  const { answer, disabled } = props;
+  const gt = useGT();
+  const answerRef = useRef<HTMLTextAreaElement>(null);
+  const { speech, submit } = useDictatedField<EnvironmentProject>({
+    environmentId: props.homeEnvironmentId,
+    ownerKey: JSON.stringify(["follow-up-answer", props.homeEnvironmentId, props.followUp.id]),
+    label: props.followUp.title,
+    text: answer,
+    textareaRef: answerRef,
+    onTextChange: props.onAnswerChange,
+    onSubmit: (text, project) => {
+      if (!disabled && text.trim() !== "") props.onStart(project, text);
+    },
+  });
+  return (
+    <form
+      className="flex flex-col gap-2"
+      onSubmit={(event) => {
+        event.preventDefault();
+      }}
+    >
+      <DictatedTextarea
+        speech={speech}
+        textareaRef={answerRef}
+        rows={3}
+        autoFocus
+        aria-label={gt`Your answer`}
+        placeholder={gt`Your answer. It starts a thread on this follow-up.`}
+        value={answer}
+        onValueChange={props.onAnswerChange}
+      />
+      <div className="flex flex-wrap items-center gap-2">
+        <StartButton
+          followUp={props.followUp}
+          disabled={
+            disabled || speech.preparing || (answer.trim() === "" && !speech.blocksSubmission)
+          }
+          label={gt`Start a thread with this answer`}
+          onStart={submit}
+        />
+        <Button size="sm" variant="ghost" onClick={props.onCancel}>
+          <XIcon />
+          <T>Cancel</T>
+        </Button>
+        <DictatedFieldMic speech={speech} disabled={disabled} />
+      </div>
+    </form>
+  );
+}
+
 /** A follow-up only the user can move: what it's about, the question, and the answer box. */
 function NeedsYouCard(props: { readonly context: BoardContext; readonly followUp: FollowUp }) {
   const { followUp, context } = props;
@@ -430,13 +490,13 @@ function NeedsYouCard(props: { readonly context: BoardContext; readonly followUp
   const nowMs = useNowMs();
   const disabled = busy || starting || !canSave;
   const openParts = countOpenDescendants(context.followUps, followUp);
-  const start = async (project: EnvironmentProject) => {
+  const start = async (project: EnvironmentProject, text: string) => {
     setStarting(true);
     await startThread({
       homeEnvironmentId: context.homeEnvironmentId,
       followUp,
       project,
-      answer,
+      answer: text,
     });
     setStarting(false);
   };
@@ -477,33 +537,15 @@ function NeedsYouCard(props: { readonly context: BoardContext; readonly followUp
         <Touches layout={context.layout} touches={followUp.touches} />
       </div>
       {answering ? (
-        <form
-          className="flex flex-col gap-2"
-          onSubmit={(event) => {
-            event.preventDefault();
-          }}
-        >
-          <Textarea
-            rows={3}
-            autoFocus
-            aria-label={gt`Your answer`}
-            placeholder={gt`Your answer. It starts a thread on this follow-up.`}
-            value={answer}
-            onChange={(event) => setAnswer(event.target.value)}
-          />
-          <div className="flex flex-wrap items-center gap-2">
-            <StartButton
-              followUp={followUp}
-              disabled={disabled || answer.trim() === ""}
-              label={gt`Start a thread with this answer`}
-              onStart={(project) => void start(project)}
-            />
-            <Button size="sm" variant="ghost" onClick={() => setAnswering(false)}>
-              <XIcon />
-              <T>Cancel</T>
-            </Button>
-          </div>
-        </form>
+        <AnswerForm
+          homeEnvironmentId={context.homeEnvironmentId}
+          followUp={followUp}
+          answer={answer}
+          disabled={disabled}
+          onAnswerChange={setAnswer}
+          onStart={(project, text) => void start(project, text)}
+          onCancel={() => setAnswering(false)}
+        />
       ) : (
         <div className="flex flex-wrap items-center gap-2">
           <Button size="sm" disabled={disabled} onClick={() => setAnswering(true)}>

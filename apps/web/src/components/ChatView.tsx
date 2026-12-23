@@ -459,7 +459,7 @@ import { useIncrementalTimelineEntries } from "../hooks/useIncrementalTimelineEn
 import type { ComposerBannerStackItem } from "./chat/ComposerBannerStack";
 import { modelFallbackBannerItem } from "./chat/ComposerUsageLimits";
 import { ComposerSurface } from "./chat/ComposerSurface";
-import { createInlineReplyDraftStore } from "./chat/inlineReplies";
+import { createInlineReplyDraftStore, trackShownInlineReplyStore } from "./chat/inlineReplies";
 import { EnvironmentNetworkStatus } from "./chat/TrainNetworkStatus";
 import { DurableOutboxStrip } from "./chat/DurableOutboxStrip";
 import { useThreadDurableOutbox, type RestoredComposerContent } from "../durableCommandOutbox";
@@ -573,6 +573,7 @@ function deriveResolvedApprovalDecisions(
 function createComposerInlineReplyStore(target: ScopedThreadRef | DraftId) {
   const draftStore = useComposerDraftStore.getState();
   return createInlineReplyDraftStore({
+    draftTarget: target,
     initialReplies: draftStore.getComposerDraft(target)?.inlineReplies ?? [],
     onChange: (replies) => draftStore.setInlineReplies(target, replies),
   });
@@ -756,6 +757,8 @@ export default function ChatView(props: ChatViewProps) {
     });
   }
   const inlineReplyStore = inlineReplyState.store;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the shown store for a dictation that finishes after its reply left the screen
+  useLayoutEffect(() => trackShownInlineReplyStore(inlineReplyStore), [inlineReplyStore]);
   const hasInlineReplyContent = useSyncExternalStore(
     inlineReplyStore.subscribe,
     inlineReplyStore.hasSendableContent,

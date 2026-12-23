@@ -1,8 +1,9 @@
+import type { EnvironmentId } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 import { useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { LiquidGlassView } from "nitro-ui-glass";
-import { Text, TextInput, type TextInputRef, View } from "nitro-ui-renderer";
+import { Text, type TextInputRef, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { Icon } from "../../ui/Icon.tsx";
@@ -10,6 +11,8 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
+import { useDictatedSubmit, useDictationField } from "../voice/dictationField.ts";
+import { DictationInput } from "../voice/DictationInput.tsx";
 
 /** Label names on a tinted pill; colors are the host's six-digit hex when it sends one. */
 export function LabelPills(props: {
@@ -123,12 +126,16 @@ const SEND_SIZE = 40;
  * keyboard. `onSend` resolves to an error message, or null once the comment is posted.
  */
 export function CommentComposer(props: {
+  readonly environmentId: EnvironmentId;
+  /** Names what the comment is on: one issue or one discussion. */
+  readonly draftKey: string;
   readonly placeholder: string;
   /** Defaults to the bottom safe area. */
   readonly bottomInset?: number;
   readonly onSend: (body: string) => Promise<string | null>;
 }) {
   const theme = useTheme();
+  const m = useMessages();
   const sides = useSafeArea("left", "right");
   const bottomInset = useBottomInset();
   const input = useRef<TextInputRef>(null);
@@ -136,10 +143,9 @@ export function CommentComposer(props: {
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const canSend = draft.trim() !== "" && !sending;
 
   const send = () => {
-    if (!canSend) return;
+    if (draft.trim() === "" || sending) return;
     const body = draft;
     setSending(true);
     setError(null);
@@ -156,6 +162,21 @@ export function CommentComposer(props: {
       input.current?.blur();
     });
   };
+  const editDraft = (text: string) => {
+    draftRef.current = text;
+    setDraft(text);
+  };
+  const dictation = useDictationField({
+    ownerKey: `comment:${props.draftKey}`,
+    environmentId: props.environmentId,
+    label: m(msg({ context: "noun, field label" })`Comment`),
+    disabled: false,
+    lifetime: "screen",
+    readText: () => draft,
+    writeText: editDraft,
+  });
+  const dictated = useDictatedSubmit([dictation.ownerKey], send);
+  const canSend = !sending && dictated.allows(draft.trim() !== "");
 
   return (
     <View
@@ -199,26 +220,27 @@ export function CommentComposer(props: {
           gap: 8,
         }}
       >
-        <TextInput
+        <DictationInput
+          dictation={dictation}
           ref={input}
           multiline
           defaultValue={draft}
           placeholder={props.placeholder}
-          onTextChanged={(change) => {
-            draftRef.current = change.text;
-            setDraft(change.text);
-          }}
+          onTextChanged={(change) => editDraft(change.text)}
+          // 4 pt taller than the send button for the mic, taken back so the bar keeps its height.
+          containerLayout={{ flex: 1, marginTop: -2, marginBottom: -2 }}
           layout={{
-            flex: 1,
             height: undefined,
-            minHeight: SEND_SIZE,
-            maxHeight: 140,
-            paddingTop: 10,
-            paddingBottom: 9,
+            minHeight: SEND_SIZE + 4,
+            maxHeight: 144,
+            paddingTop: 12,
+            paddingBottom: 11,
           }}
         />
         <Pressable
-          onPress={send}
+          onPress={() => {
+            if (canSend) dictated.submit();
+          }}
           layout={{
             width: SEND_SIZE,
             height: SEND_SIZE,

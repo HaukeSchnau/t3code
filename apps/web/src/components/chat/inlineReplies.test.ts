@@ -1,12 +1,50 @@
-import { MessageId } from "@t3tools/contracts";
+import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { useComposerDraftStore } from "../../composerDraftStore";
 import {
   createInlineReplyDraftStore,
   formatInlineReplyPrompt,
   resolveInlineReplySelectionScope,
+  storedInlineReply,
+  trackShownInlineReplyStore,
 } from "./inlineReplies";
 
 describe("inline replies", () => {
+  it("lands a late dictation in the reply without undoing edits made since its store was left", () => {
+    const target = {
+      environmentId: EnvironmentId.make("environment-1"),
+      threadId: ThreadId.make("thread-1"),
+    };
+    const drafts = useComposerDraftStore.getState();
+    const visit = () => {
+      const store = createInlineReplyDraftStore({
+        draftTarget: target,
+        initialReplies: drafts.getComposerDraft(target)?.inlineReplies ?? [],
+        onChange: (replies) => drafts.setInlineReplies(target, replies),
+      });
+      return { store, leave: trackShownInlineReplyStore(store) };
+    };
+    const anchor = { messageId: MessageId.make("assistant-1"), quote: "Quoted." };
+    const first = visit();
+    const dictated = first.store.add({ ...anchor, blockId: "a", anchorKind: "paragraph" });
+    const typed = first.store.add({ ...anchor, blockId: "b", anchorKind: "paragraph" });
+    const reply = storedInlineReply(target, dictated);
+    first.leave();
+
+    const second = visit();
+    second.store.update(typed, "Typed later.");
+    reply.write("Spoken.");
+    expect(second.store.getAll().map(({ text }) => text)).toEqual(["Spoken.", "Typed later."]);
+    second.leave();
+
+    reply.write("Spoken off screen.");
+    expect(drafts.getComposerDraft(target)?.inlineReplies.map(({ text }) => text)).toEqual([
+      "Spoken off screen.",
+      "Typed later.",
+    ]);
+    expect(reply.read()).toBe("Spoken off screen.");
+  });
+
   it("restores persisted replies and continues emitting draft changes", () => {
     const messageId = MessageId.make("assistant-1");
     const onChange = vi.fn();

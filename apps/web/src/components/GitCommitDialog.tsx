@@ -1,10 +1,11 @@
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
-import type { VcsStatusResult } from "@t3tools/contracts";
+import type { EnvironmentId, VcsStatusResult } from "@t3tools/contracts";
 import { T, useGT, plural, part } from "gt-react";
 import { FileDiffIcon, GitBranchIcon, GitBranchPlusIcon } from "lucide-react";
-import { type SetStateAction, useId, useState } from "react";
+import { type SetStateAction, useId, useRef, useState } from "react";
 
 import { cn } from "~/lib/utils";
+import { DictatedTextarea, useDictatedField } from "~/speech/useTextFieldSpeech";
 import { DialogSubmitKbd, isDialogSubmitShortcut } from "./DialogSubmitShortcut";
 import { StartTruncatedPath } from "./StartTruncatedPath";
 import { Badge } from "./ui/badge";
@@ -21,7 +22,6 @@ import {
 import { Label } from "./ui/label";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "./ui/select";
 import { Spinner } from "./ui/spinner";
-import { Textarea } from "./ui/textarea";
 
 type CommitBranchTarget = "current" | "new";
 
@@ -125,6 +125,7 @@ function CommitFileRows({
 export function GitCommitDialog({
   open,
   onOpenChange,
+  environmentId,
   gitStatus,
   isDefaultRef,
   isLoadingFiles = false,
@@ -142,6 +143,7 @@ export function GitCommitDialog({
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  environmentId: EnvironmentId;
   gitStatus: VcsStatusResult | null;
   isDefaultRef: boolean;
   isLoadingFiles?: boolean;
@@ -205,15 +207,25 @@ export function GitCommitDialog({
 
   const submitDisabled =
     noneSelected || !canWriteSourceControl || (branchTarget === "new" && !canChangeThreadBranch);
-  const submit = () => {
+  const submitMessage = (message: string) => {
     if (submitDisabled) return;
-    const trimmedMessage = commitMessage.trim();
+    const trimmedMessage = message.trim();
     onSubmit({
       commitMessage: trimmedMessage.length > 0 ? trimmedMessage : null,
       filePaths: allSelected ? null : selectedFiles.map((file) => file.path),
       featureBranch: branchTarget === "new",
     });
   };
+  const messageRef = useRef<HTMLTextAreaElement>(null);
+  const { speech, submit } = useDictatedField({
+    environmentId,
+    ownerKey: JSON.stringify(["commit-message", environmentId, messageFieldId]),
+    text: commitMessage,
+    textareaRef: messageRef,
+    onTextChange: setCommitMessage,
+    onSubmit: submitMessage,
+    disabled: !open,
+  });
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -343,11 +355,14 @@ export function GitCommitDialog({
             <Label htmlFor={messageFieldId}>
               <T>Commit message (optional)</T>
             </Label>
-            <Textarea
+            <DictatedTextarea
+              speech={speech}
+              textareaRef={messageRef}
+              micAbove
               id={messageFieldId}
               dir="auto"
               value={commitMessage}
-              onChange={(event) => setCommitMessage(event.target.value)}
+              onValueChange={setCommitMessage}
               placeholder={gt`Leave empty to auto-generate`}
               size="sm"
             />
@@ -375,7 +390,11 @@ export function GitCommitDialog({
           <Button variant="secondary" size="standard" onClick={() => onOpenChange(false)}>
             <T>Cancel</T>
           </Button>
-          <Button size="standard" disabled={submitDisabled} onClick={submit}>
+          <Button
+            size="standard"
+            disabled={submitDisabled || speech.preparing}
+            onClick={() => submit()}
+          >
             {branchTarget === "new" ? <T>Commit on new branch</T> : <T context="verb">Commit</T>}
             <DialogSubmitKbd />
           </Button>

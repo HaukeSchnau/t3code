@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { Atom } from "effect/reactivity";
 import { askedAgo, workflowStartedAgo } from "@t3tools/client-runtime/relative-time";
 import {
   allWorkflowRunNodes,
@@ -22,7 +23,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { RelativeTime } from "../../components/RelativeTime";
 import { AppBar } from "../../components/ui/AppBar";
-import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
+import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { EmptyState } from "../../components/ui/EmptyState";
@@ -32,7 +33,14 @@ import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentSessionId } from "../../state/session";
+import { appAtomRegistry } from "../../state/atom-registry";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { DictationField } from "../voice-input/DictationField";
+import {
+  useDictatedSubmit,
+  useDiscardDictationOnUnmount,
+  useFieldDictation,
+} from "../voice-input/useFieldDictation";
 import {
   Card,
   Facts,
@@ -53,6 +61,9 @@ export type WorkflowRunParams = {
 // Opened by a choice the server refuses without a reason; it goes with the answer sent next.
 type QuestionReason = { readonly for: string; readonly text: string };
 
+const reasonOwner = (environmentId: EnvironmentId, runId: string) =>
+  `workflow-reason:${environmentId}:${runId}`;
+
 function QuestionCard(props: {
   readonly environmentId: EnvironmentId;
   readonly question: WorkflowQuestion;
@@ -63,9 +74,11 @@ function QuestionCard(props: {
   readonly inline?: boolean;
   /** Held by the run: the card is made again under its step once the steps load. */
   readonly reason: QuestionReason | null;
+  /** The reason as it is now, for a transcript that lands after later edits. */
+  readonly readReason: () => QuestionReason | null;
   readonly onReason: (reason: QuestionReason) => void;
 }) {
-  const { question, reason, onReason: setReason } = props;
+  const { question, reason, readReason, onReason: setReason } = props;
   const view = readWorkflowQuestion(question);
   const gt = useGT();
   const [busy, setBusy] = useState<string | null>(null);
@@ -93,6 +106,21 @@ function QuestionCard(props: {
     setBusy(null);
     reportFailure(gt`Could not send the answer`, result);
   };
+  const dictation = useFieldDictation({
+    ownerKey: `${reasonOwner(props.environmentId, question.runId)}:${question.name}:${question.askedAt}`,
+    environmentId: props.environmentId,
+    label: view.title,
+    // The run holds the reason and discards its recording; this card can be made again meanwhile.
+    lifetime: "stored",
+    readText: () => readReason()?.text ?? "",
+    writeText: (text) => setReason({ for: readReason()?.for ?? "", text }),
+    disabled: busy !== null || !props.canAnswer,
+    hidden: reason === null,
+  });
+  const submission = useDictatedSubmit<WorkflowQuestionChoice>(
+    [dictation.ownerKey],
+    (choice) => void choose(choice),
+  );
   const thread = question.thread;
   return (
     <Card tone="input">
@@ -125,9 +153,13 @@ function QuestionCard(props: {
               label={choice.value}
               tone={index === 0 ? "primary" : "secondary"}
               fullWidth
-              disabled={!props.canAnswer || (busy !== null && busy !== choice.value)}
+              disabled={
+                !props.canAnswer ||
+                (busy !== null && busy !== choice.value) ||
+                !submission.canSubmit(true)
+              }
               loading={busy === choice.value}
-              onPress={() => void choose(choice)}
+              onPress={() => submission.submit(choice)}
             />
             {choice.description === null ? null : (
               <Text className="text-xs text-foreground-muted">{choice.description}</Text>
@@ -136,7 +168,8 @@ function QuestionCard(props: {
         ))}
         {reason === null ? null : (
           <View className="gap-1">
-            <TextInput
+            <DictationField
+              dictation={dictation}
               autoFocus
               value={reason.text}
               editable={busy === null && props.canAnswer}
@@ -194,7 +227,9 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
     reportFailure: false,
   });
   const [busy, setBusy] = useState(false);
-  const [reasons, setReasons] = useState<Readonly<Record<string, QuestionReason>>>({});
+  const [reasonsAtom] = useState(() => Atom.make<Readonly<Record<string, QuestionReason>>>({}));
+  const reasons = useAtomValue(reasonsAtom);
+  useDiscardDictationOnUnmount(reasonOwner(environmentId, run.runId));
   // Steps already there when the run opens are simply shown; later ones arrive with a fade.
   const [openedAtMs] = useState(() => Date.now());
   // Taken in the handler itself: a second tap can land before the busy state renders.
@@ -267,7 +302,13 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
         canAnswer={canOperate}
         onOpenThread={asked.thread === null ? null : threadOpener(asked.thread)}
         reason={reasons[reasonKey] ?? null}
-        onReason={(next) => setReasons((current) => ({ ...current, [reasonKey]: next }))}
+        readReason={() => appAtomRegistry.get(reasonsAtom)[reasonKey] ?? null}
+        onReason={(next) =>
+          appAtomRegistry.set(reasonsAtom, {
+            ...appAtomRegistry.get(reasonsAtom),
+            [reasonKey]: next,
+          })
+        }
       />
     );
   };

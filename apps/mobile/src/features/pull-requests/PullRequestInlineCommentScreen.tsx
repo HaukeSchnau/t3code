@@ -5,8 +5,8 @@ import { useFocusEffect, useNavigation, type StaticScreenProps } from "@react-na
 import { T, useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
 import { View } from "react-native";
-import type { PullRequestReviewPosition } from "@t3tools/contracts";
-import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
+import { EnvironmentId, type PullRequestReviewPosition } from "@t3tools/contracts";
+import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { uuidv4 } from "../../lib/uuid";
 import { composerPullRequests } from "../../state/pull-requests";
@@ -18,6 +18,8 @@ import { pullRequestTarget, type PullRequestParams } from "./usePullRequestDiff"
 import { usePullRequestPermissions } from "./usePullRequestPermissions";
 import { PullRequestCompletionSuggestions } from "./PullRequestCompletionSuggestions";
 import { usePullRequestCompletions } from "./usePullRequestCompletions";
+import { DictationField } from "../voice-input/DictationField";
+import { useDictatedSubmit, useFieldDictation } from "../voice-input/useFieldDictation";
 
 export type InlineCommentParams = PullRequestParams & {
   readonly draftId?: string;
@@ -52,6 +54,18 @@ export function PullRequestInlineCommentScreen({ route }: StaticScreenProps<Inli
   const stale = detail.data && detail.data.headSha !== params.headSha;
   const pending = useRef(false);
   const [busy, setBusy] = useState(false);
+  const dictation = useFieldDictation({
+    ownerKey: `pull-request-line-comment:${commentId}`,
+    environmentId: EnvironmentId.make(params.environmentId),
+    label: gt`Inline review comment`,
+    lifetime: "screen",
+    maxLength: 65536,
+    readText: () => body,
+    writeText: setBody,
+    caret: completions.selection,
+    closeSuggestions: completions.onBlur,
+    disabled: !store.ready || busy,
+  });
   const save = async () => {
     if (
       pending.current ||
@@ -87,6 +101,7 @@ export function PullRequestInlineCommentScreen({ route }: StaticScreenProps<Inli
     if (AsyncResult.isSuccess(result) && result.value && navigation.isFocused())
       navigation.goBack();
   };
+  const submission = useDictatedSubmit([dictation.ownerKey], () => void save());
   return (
     <PullRequestSheetContent
       busy={busy}
@@ -100,13 +115,13 @@ export function PullRequestInlineCommentScreen({ route }: StaticScreenProps<Inli
           loading={busy}
           disabled={
             !store.ready ||
-            !body.trim() ||
+            !submission.canSubmit(body.trim() !== "") ||
             detail.isPending ||
             detail.error !== null ||
             Boolean(stale) ||
             !permissions.canInlineComment
           }
-          onPress={() => void save()}
+          onPress={() => submission.submit()}
         />
       }
     >
@@ -117,7 +132,8 @@ export function PullRequestInlineCommentScreen({ route }: StaticScreenProps<Inli
         </Text>
       </View>
       <PullRequestCompletionSuggestions completions={completions} />
-      <TextInput
+      <DictationField
+        dictation={dictation}
         multiline
         selection={completions.selection}
         onSelectionChange={completions.onSelectionChange}
@@ -127,7 +143,6 @@ export function PullRequestInlineCommentScreen({ route }: StaticScreenProps<Inli
         accessibilityLabel={gt`Inline review comment`}
         placeholder={gt`Write feedback on this line…`}
         placeholderTextColorClassName="accent-foreground-muted"
-        maxLength={65536}
         value={body}
         onChangeText={setBody}
         className="min-h-32 rounded-[20px] bg-grouped-card p-4 text-base text-foreground"

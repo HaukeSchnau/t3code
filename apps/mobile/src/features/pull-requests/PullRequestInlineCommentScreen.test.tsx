@@ -55,7 +55,16 @@ vi.mock("@react-navigation/native", () => ({
 vi.mock("../../components/ui/Dialog", () => ({ alert: () => {} }));
 vi.mock("../../components/ui/AppText", () => ({
   AppText: ({ children }: { children: ReactNode }) => <span>{children}</span>,
-  AppTextInput: (props: { onChangeText: (text: string) => void }) => {
+}));
+vi.mock("../voice-input/useFieldDictation", () => ({
+  useFieldDictation: () => ({}),
+  useDictatedSubmit: (_ownerKeys: unknown, submit: () => void) => ({
+    canSubmit: (ready: boolean) => ready,
+    submit,
+  }),
+}));
+vi.mock("../voice-input/DictationField", () => ({
+  DictationField: (props: { onChangeText: (text: string) => void }) => {
     mocks.changeText = props.onChangeText;
     return null;
   },
