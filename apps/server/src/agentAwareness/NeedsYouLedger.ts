@@ -2,7 +2,6 @@ import type {
   NeedsYouSubject,
   NeedsYouSubjectKind,
   NeedsYouSubjectSource,
-  RunId,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -14,7 +13,7 @@ import * as PubSub from "effect/PubSub";
 import type * as SqlError from "effect/sql/SqlError";
 import * as SqlClient from "effect/sql/SqlClient";
 
-/** Subjects and checks unchanged for this long are dropped at start, but for needs still open. */
+/** Subjects unchanged for this long are dropped at start, but for needs still open. */
 const RETENTION_MS = 30 * 24 * 60 * 60_000;
 /** A delivery that failed is tried again after this. */
 const RETRY_AFTER_MS = 60_000;
@@ -90,15 +89,9 @@ type NeedsYouDeliveryKey = Pick<NeedsYouDelivery, "token" | "attemptedAt"> & {
   readonly subjectId: string;
 };
 
-export interface NeedsYouCheck {
-  readonly runId: RunId;
-  readonly threadId: ThreadId;
-}
-
 /**
  * The durable side of needs-you alerts: the event cursor, the subjects recorded from committed
- * events and schedules, each device's delivery of each published subject, and the completed runs
- * the turn-end detector still has to read (`needs_you_checks`).
+ * events and schedules, and each device's delivery of each published subject.
  */
 export class NeedsYouLedger extends Context.Service<
   NeedsYouLedger,
@@ -115,7 +108,7 @@ export class NeedsYouLedger extends Context.Service<
       { readonly sequence: number; readonly startedAt: number },
       SqlError.SqlError
     >;
-    /** Resolves once the cursor is loaded, so the detector and clients read recorded state. */
+    /** Resolves once the cursor is loaded, so clients read recorded state. */
     readonly ready: Effect.Effect<void>;
     readonly markReady: Effect.Effect<void>;
     /** The ids among these that are already recorded, with their state. */
@@ -128,8 +121,7 @@ export class NeedsYouLedger extends Context.Service<
     /**
      * Records new subjects as decided, marks completions and failures superseded, ends resolved
      * subjects (and their reminders), cancelling the open deliveries of both, opens resolved asks
-     * again, publishes again what a thread brought back, adds checks and moves the cursor, in one
-     * transaction.
+     * again, publishes again what a thread brought back and moves the cursor, in one transaction.
      */
     readonly record: (input: {
       readonly cursor?: number | undefined;
@@ -149,7 +141,6 @@ export class NeedsYouLedger extends Context.Service<
       readonly rearrive?:
         | ReadonlyArray<{ readonly subject: NewSubject; readonly decision: SubjectDecision }>
         | undefined;
-      readonly checks: ReadonlyArray<NeedsYouCheck & { readonly endedAt: number }>;
     }) => Effect.Effect<void, SqlError.SqlError>;
     /** Subjects waiting for background work to free them. */
     readonly waiting: Effect.Effect<ReadonlyArray<StoredSubject>, SqlError.SqlError>;
@@ -182,14 +173,6 @@ export class NeedsYouLedger extends Context.Service<
     ) => Effect.Effect<ReadonlyArray<NeedsYouSubject>, SqlError.SqlError>;
     /** Signals each commit that published or resolved a subject. */
     readonly changes: PubSub.PubSub<void>;
-    /** Completed runs not read yet, ended since. */
-    readonly pendingChecks: (
-      since: number,
-    ) => Effect.Effect<ReadonlyArray<NeedsYouCheck>, SqlError.SqlError>;
-    readonly isChecked: (runId: RunId) => Effect.Effect<boolean, SqlError.SqlError>;
-    readonly markChecked: (runId: RunId) => Effect.Effect<void, SqlError.SqlError>;
-    /** Checks added after this process started, as they commit. */
-    readonly checksAdded: PubSub.PubSub<NeedsYouCheck>;
   }
 >()("t3/agentAwareness/NeedsYouLedger") {}
 
@@ -229,7 +212,6 @@ const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const readyLatch = yield* Deferred.make<void>();
   const changes = yield* PubSub.unbounded<void>();
-  const checksAdded = yield* PubSub.unbounded<NeedsYouCheck>();
   const now = DateTime.now.pipe(Effect.map(DateTime.toEpochMillis));
   // An ask, request or guest's message that has not ended: it can still remind.
   const openNeed = sql`source IN ('ask', 'request', 'guest') AND state != 'resolved'`;
@@ -263,7 +245,6 @@ const make = Effect.gen(function* () {
         )
       `;
       yield* sql`DELETE FROM needs_you_subjects WHERE ${pruned}`;
-      yield* sql`DELETE FROM needs_you_checks WHERE ended_at < ${cutoff}`;
       yield* sql`
         INSERT OR IGNORE INTO needs_you_cursor (id, sequence, started_at)
         VALUES (1, ${input.sequence}, ${iso(input.startedAt)})
@@ -419,32 +400,17 @@ const make = Effect.gen(function* () {
         );
         changed = true;
       }
-      const added: Array<NeedsYouCheck> = [];
-      for (const check of input.checks) {
-        const inserted = yield* sql`
-          INSERT INTO needs_you_checks (run_id, thread_id, ended_at)
-          VALUES (${check.runId}, ${check.threadId}, ${iso(check.endedAt)})
-          ON CONFLICT(run_id) DO NOTHING
-          RETURNING run_id
-        `;
-        if (inserted.length > 0) added.push({ runId: check.runId, threadId: check.threadId });
-      }
       if (input.cursor !== undefined) {
         yield* sql`UPDATE needs_you_cursor SET sequence = ${input.cursor} WHERE id = 1`;
       }
-      return { changed, added };
+      return changed;
     },
     (effect) => sql.withTransaction(effect),
   );
 
   const record: NeedsYouLedger["Service"]["record"] = (input) =>
     recordTransaction(input).pipe(
-      Effect.flatMap(({ changed, added }) =>
-        Effect.andThen(
-          changed ? PubSub.publish(changes, undefined) : Effect.void,
-          PubSub.publishAll(checksAdded, added),
-        ),
-      ),
+      Effect.flatMap((changed) => (changed ? PubSub.publish(changes, undefined) : Effect.void)),
       Effect.asVoid,
     );
 
@@ -592,26 +558,6 @@ const make = Effect.gen(function* () {
     }));
   });
 
-  const pendingChecks = (since: number) =>
-    sql<{ readonly run_id: string; readonly thread_id: string }>`
-      SELECT run_id, thread_id FROM needs_you_checks
-      WHERE checked_at IS NULL AND ended_at >= ${iso(since)}
-      ORDER BY ended_at
-    `.pipe(
-      Effect.map((rows) =>
-        rows.map((row) => ({ runId: row.run_id as RunId, threadId: row.thread_id as ThreadId })),
-      ),
-    );
-
-  const isChecked = (runId: RunId) =>
-    sql`SELECT 1 FROM needs_you_checks WHERE run_id = ${runId} AND checked_at IS NOT NULL`.pipe(
-      Effect.map((rows) => rows.length > 0),
-    );
-
-  const markChecked = Effect.fn("NeedsYouLedger.markChecked")(function* (runId: RunId) {
-    yield* sql`UPDATE needs_you_checks SET checked_at = ${iso(yield* now)} WHERE run_id = ${runId}`;
-  });
-
   return NeedsYouLedger.of({
     seedCursor,
     ready: Deferred.await(readyLatch),
@@ -628,10 +574,6 @@ const make = Effect.gen(function* () {
     settle,
     recent,
     changes,
-    pendingChecks,
-    isChecked,
-    markChecked,
-    checksAdded,
   });
 });
 
