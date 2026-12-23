@@ -109,33 +109,43 @@ function defaultKeybinding(command: KeybindingRule["command"], key: string): Key
 
 const LATE_DEFAULT_KEYBINDINGS: ReadonlyArray<{
   readonly id: string;
-  readonly alongside: KeybindingRule;
-  readonly rule: KeybindingRule;
-  readonly replaceAlongsideWith?: KeybindingRule;
+  readonly match: KeybindingRule;
+  readonly add?: KeybindingRule;
+  readonly replaceWith?: KeybindingRule;
 }> = [
   {
+    id: "thread.next:ctrl+tab",
+    match: { key: "ctrl+tab", command: "thread.recent.next", when: "isDesktop" },
+    replaceWith: defaultKeybinding("thread.next", "ctrl+tab"),
+  },
+  {
+    id: "thread.previous:ctrl+shift+tab",
+    match: { key: "ctrl+shift+tab", command: "thread.recent.previous", when: "isDesktop" },
+    replaceWith: defaultKeybinding("thread.previous", "ctrl+shift+tab"),
+  },
+  {
     id: "composer.sendBackground:mod+enter",
-    alongside: defaultKeybinding("composer.sendBackground", "mod+alt+enter"),
-    rule: defaultKeybinding("composer.sendBackground", "mod+enter"),
+    match: defaultKeybinding("composer.sendBackground", "mod+alt+enter"),
+    add: defaultKeybinding("composer.sendBackground", "mod+enter"),
   },
   {
     id: "thread.steerQueuedMessage:ctrl+enter",
-    alongside: defaultKeybinding("thread.steerQueuedMessage", "mod+shift+enter"),
-    rule: defaultKeybinding("thread.steerQueuedMessage", "ctrl+enter"),
+    match: defaultKeybinding("thread.steerQueuedMessage", "mod+shift+enter"),
+    add: defaultKeybinding("thread.steerQueuedMessage", "ctrl+enter"),
   },
   // Saved configs keep the old Cmd+Shift+3/4 defaults, which macOS takes for screenshots; they
   // would also outrank the new Mac rule as the shortcut the Usage page shows.
   {
     id: "usage.period.month:mod+alt+3",
-    alongside: { key: "mod+shift+3", command: "usage.period.month", when: "usagePageOpen" },
-    rule: defaultKeybinding("usage.period.month", "mod+alt+3"),
-    replaceAlongsideWith: defaultKeybinding("usage.period.month", "mod+shift+3"),
+    match: { key: "mod+shift+3", command: "usage.period.month", when: "usagePageOpen" },
+    add: defaultKeybinding("usage.period.month", "mod+alt+3"),
+    replaceWith: defaultKeybinding("usage.period.month", "mod+shift+3"),
   },
   {
     id: "usage.period.quarter:mod+alt+4",
-    alongside: { key: "mod+shift+4", command: "usage.period.quarter", when: "usagePageOpen" },
-    rule: defaultKeybinding("usage.period.quarter", "mod+alt+4"),
-    replaceAlongsideWith: defaultKeybinding("usage.period.quarter", "mod+shift+4"),
+    match: { key: "mod+shift+4", command: "usage.period.quarter", when: "usagePageOpen" },
+    add: defaultKeybinding("usage.period.quarter", "mod+alt+4"),
+    replaceWith: defaultKeybinding("usage.period.quarter", "mod+shift+4"),
   },
 ];
 
@@ -177,19 +187,26 @@ const LEGACY_DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
 
 // Built-in defaults are persisted in the user's config. Exact matching keeps
 // intentional custom bindings out of this startup migration.
-function migrateLegacyDefaults(config: readonly KeybindingRule[]): {
+function migrateLegacyDefaults(
+  config: readonly KeybindingRule[],
+  rawEntries: ReadonlyArray<unknown>,
+): {
   readonly keybindings: ReadonlyArray<KeybindingRule>;
+  /** What to write back for each of `keybindings`, by index. */
+  readonly entries: ReadonlyArray<unknown>;
   readonly changed: boolean;
 } {
   const migrated: KeybindingRule[] = [];
+  const entries: unknown[] = [];
   let changed = false;
 
-  for (const rule of config) {
+  for (const [index, rule] of config.entries()) {
     const isLegacyDefault = LEGACY_DEFAULT_KEYBINDINGS.some((legacy) =>
       isSameKeybindingRule(rule, legacy),
     );
     if (!isLegacyDefault) {
       migrated.push(rule);
+      entries.push(rawEntries[index]);
       continue;
     }
 
@@ -201,13 +218,14 @@ function migrateLegacyDefaults(config: readonly KeybindingRule[]): {
         !migrated.some((entry) => isSameKeybindingRule(entry, replacement))
       ) {
         migrated.push(replacement);
+        entries.push(replacement);
       }
     }
   }
 
   return migrated.length <= MAX_KEYBINDINGS_COUNT
-    ? { keybindings: migrated, changed }
-    : { keybindings: config, changed: false };
+    ? { keybindings: migrated, entries, changed }
+    : { keybindings: config, entries: rawEntries, changed: false };
 }
 
 function keybindingShortcutContext(rule: KeybindingRule): string | null {
@@ -421,7 +439,7 @@ const make = Effect.gen(function* () {
           decodedRule._tag === "Success" &&
           decodeResolvedKeybindingFromConfigExit(decodedRule.value)._tag === "Success"
         ) {
-          return [{ value: decodedRule.value, rule: decodedRule.value }];
+          return [{ value: entry, rule: decodedRule.value }];
         }
         return [{ value: entry, rule: null }];
       },
@@ -432,12 +450,14 @@ const make = Effect.gen(function* () {
     {
       readonly keybindings: readonly KeybindingRule[];
       readonly issues: readonly ServerConfigIssue[];
+      /** The raw entry behind each of `keybindings`, by index, after the fork's command renames. */
+      readonly entries: ReadonlyArray<unknown>;
       readonly migrated: boolean;
     },
     KeybindingsConfigError
   > {
     if (!(yield* readConfigExists)) {
-      return { keybindings: [], issues: [], migrated: false };
+      return { keybindings: [], issues: [], entries: [], migrated: false };
     }
 
     const rawConfig = yield* readRawConfig;
@@ -447,11 +467,13 @@ const make = Effect.gen(function* () {
       return {
         keybindings: [],
         issues: [malformedConfigIssue(detail)],
+        entries: [],
         migrated: false,
       };
     }
 
     const keybindings: KeybindingRule[] = [];
+    const entries: unknown[] = [];
     const issues: ServerConfigIssue[] = [];
     let migrated = false;
     for (const [index, rawEntry] of decodedEntries.value.entries()) {
@@ -484,9 +506,10 @@ const make = Effect.gen(function* () {
         continue;
       }
       keybindings.push(decodedRule.value);
+      entries.push(entry);
     }
 
-    return { keybindings, issues, migrated };
+    return { keybindings, issues, entries, migrated };
   });
 
   const appliedMigrationsPath = path.join(
@@ -608,7 +631,7 @@ const make = Effect.gen(function* () {
         yield* Cache.invalidate(resolvedConfigCache, resolvedConfigCacheKey);
         return;
       }
-      const migration = migrateLegacyDefaults(runtimeConfig.keybindings);
+      const migration = migrateLegacyDefaults(runtimeConfig.keybindings, runtimeConfig.entries);
       const customConfig = migration.keybindings;
       const existingCommands = new Set(customConfig.map((entry) => entry.command));
       const missingDefaults: KeybindingRule[] = [];
@@ -636,16 +659,19 @@ const make = Effect.gen(function* () {
         }
         missingDefaults.push(defaultRule);
       }
-      for (const { alongside, rule } of pendingLateDefaults) {
+      const matchedDefaults = pendingLateDefaults.filter(({ match }) =>
+        customConfig.some((entry) => isSameKeybindingRule(entry, match)),
+      );
+      for (const { add } of matchedDefaults) {
         if (
-          customConfig.some((entry) => isSameKeybindingRule(entry, alongside)) &&
+          add &&
           !customConfig.some(
             (entry) =>
-              hasSameShortcutContext(entry, rule) ||
-              isSameKeybindingRule(entry, { ...rule, when: "false" }),
+              hasSameShortcutContext(entry, add) ||
+              isSameKeybindingRule(entry, { ...add, when: "false" }),
           )
         ) {
-          missingDefaults.push(rule);
+          missingDefaults.push(add);
         }
       }
       for (const conflict of shortcutConflictWarnings) {
@@ -683,21 +709,26 @@ const make = Effect.gen(function* () {
           commands: skippedDefaults.map((rule) => rule.command),
         });
       }
-      if (defaultsToAppend.length > 0) {
-        const appendedReplacements = pendingLateDefaults.filter(
-          (late) => late.replaceAlongsideWith && defaultsToAppend.includes(late.rule),
-        );
-        const updatedConfig = customConfig.map(
-          (entry) =>
-            appendedReplacements.find((late) => isSameKeybindingRule(entry, late.alongside))
-              ?.replaceAlongsideWith ?? entry,
-        );
+      const replacements = matchedDefaults.filter(
+        ({ add, replaceWith }) => replaceWith && (!add || defaultsToAppend.includes(add)),
+      );
+      if (defaultsToAppend.length > 0 || replacements.length > 0) {
+        const updatedConfig = customConfig.flatMap((entry, index) => {
+          const replacement = replacements.find((late) =>
+            isSameKeybindingRule(entry, late.match),
+          )?.replaceWith;
+          if (!replacement) return [migration.entries[index]];
+          // The fork's legacy migration may have added the same default already.
+          return customConfig.some((saved) => isSameKeybindingRule(saved, replacement))
+            ? []
+            : [replacement];
+        });
         yield* writeConfigAtomically([...defaultsToAppend, ...updatedConfig]);
       } else if (runtimeConfig.migrated || migration.changed) {
-        yield* writeConfigAtomically(customConfig);
+        yield* writeConfigAtomically(migration.entries);
       }
       const settledLateDefaults = pendingLateDefaults.filter(
-        (late) => !skippedDefaults.includes(late.rule),
+        (late) => !late.add || !skippedDefaults.includes(late.add),
       );
       if (settledLateDefaults.length > 0) {
         yield* recordAppliedMigrations([

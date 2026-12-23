@@ -39,6 +39,8 @@ archived or deleted since, so it never brings a settled thread back.
   (patches/restart-continuation-settlement.md). It replaces the start retry for continuations the
   provider never took, which it carries on with their cause and crash budget. Every failed source
   goes through `runEnding`, whichever effect woke it, so only a restart's continuation starts again.
+  A failed wake for a delegated result gets neither while its results are pending or claimed again:
+  upstream delivers them in another wake, with its own backoff, and only the last failure is answered.
 - A process exit records the background work it cut on the run, as before, but wakes the run only
   when its turn already ended. A live turn ends from that exit: a failure is answered above, and a
   completion is woken by `Orchestrator.wakeCutWork`, which runs on the completion and on the
@@ -51,7 +53,8 @@ archived or deleted since, so it never brings a settled thread back.
   `continueThreadsAfterServerUpdate` is on, inside the restart chain's cap. Only a resume that
   started counts: the message command rechecks the thread, a snooze included, and accepts a
   resume it no longer allows without starting it, which then raises the ask unless the thread was
-  answered or put away since. A maintenance command
+  answered or put away since. That recheck is upstream's `restartContinuationBlockReason`, told that
+  a failed run's turn has ended, or it would refuse every resume of one. A maintenance command
   such as `/compact` is not resumed; the user's gets the ask. Otherwise it raises the
   run's `turn_end` ask with `failedRun`: an older client reads it as an ordinary question. A run
   whose workspace never prepared gets no continue option, since a reply would run in the project

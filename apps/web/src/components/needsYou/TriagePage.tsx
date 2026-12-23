@@ -30,7 +30,6 @@ import {
   useAllEnvironmentProjectSnapshotsReady,
   useDelegatedUnderParent,
   useQuietThreadShells,
-  useServerConfigs,
 } from "~/state/entities";
 import { environmentProjects } from "~/state/projects";
 import { useUiStateStore } from "~/uiStateStore";
@@ -55,14 +54,20 @@ const triageDrafts = makeNeedsYouDraftStore({
 });
 
 /**
- * The sidebar's Needs you section: its project filter, the threads it lists, and its snooze rule
- * (a snooze counts once the environment's config has loaded).
+ * The sidebar's Needs you section: its environment and project filters, the threads it lists, and
+ * its snooze rule.
  */
 function useNeedsYouDeckThreads() {
-  const threads = useQuietThreadShells();
+  const excludedEnvironmentIds = new Set(
+    useUiStateStore((store) => store.sidebarExcludedEnvironmentIds),
+  );
+  const allThreads = useQuietThreadShells();
+  const threads =
+    excludedEnvironmentIds.size === 0
+      ? allThreads
+      : allThreads.filter((thread) => !excludedEnvironmentIds.has(thread.environmentId));
   const delegatedUnderParent = useDelegatedUnderParent();
-  const serverConfigs = useServerConfigs();
-  const projectGroups = useSidebarProjectGroups();
+  const projectGroups = useSidebarProjectGroups(excludedEnvironmentIds);
   const scopeKeys = useUiStateStore((store) => store.sidebarProjectScopeKeys);
   const groupingSettings = useClientSettings(selectProjectGroupingSettings);
   const snapshotsReady = useAllEnvironmentProjectSnapshotsReady();
@@ -70,7 +75,7 @@ function useNeedsYouDeckThreads() {
   const nowMinute = useNowMinute();
   const snoozeWakeClock = useSnoozeWakeClock(threads);
   const worldFiling = useWorldFiling();
-  const { projectKeys: scopeProjectKeys } = resolveSidebarProjectScope({
+  const { scopedProjectKeys: scopeProjectKeys } = resolveSidebarProjectScope({
     groups: projectGroups,
     keys: expandWorldScopeKeys(scopeKeys, worldFiling, projectGroups),
     settings: groupingSettings,
@@ -86,7 +91,7 @@ function useNeedsYouDeckThreads() {
   return needsYouDeckThreads(threads, {
     now: new Date(Math.max(Date.parse(`${nowMinute}:00.000Z`), snoozeWakeClock)).toISOString(),
     isListed: (thread) => listed.has(thread),
-    honorsSnooze: (thread) => serverConfigs.has(thread.environmentId),
+    honorsSnooze: () => true,
   });
 }
 

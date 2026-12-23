@@ -28,9 +28,12 @@ merge conflicts easier to reason about.
   upstream 057 to 066 run as 82 to 91, 067 to 069 as 92 to 94, 070 to 072 as 96 to 98, 073 to
   081 as 100 to 108, 082 to 111 as 117 to 146, after fork 115 and 116, 112 to 125 as 149 to
   162, after fork 147 and 148, 126 as 164, after fork 163, 127 to 133 as 167 to 173, after
-  fork 165 and 166, and 134 to 149 as 176 to 191, after fork 174 and 175; fork-only migrations
-  such as 95, 99, 109 to 116, 147, 148, 163, 165, 166, 174 and 175 take the ids around them).
-  Upstream's `LONG_MIGRATION_IDS` lists upstream ids too; map each by name, and some source filenames share a numeric prefix with a fork migration. Keep upstream's filenames and point the fork's registry
+  fork 165 and 166, 134 to 149 as 176 to 191, after fork 174 and 175, and 150 to 179 as 193 to
+  222, after fork 192; fork-only migrations such as 95, 99, 109 to 116, 147, 148, 163, 165, 166,
+  174, 175 and 192 take the ids around them).
+  Upstream's `LONG_MIGRATION_IDS`, `LATEST_DEADLINE_BREAKING_MIGRATION_ID` and the ids that start
+  `migrationPrefetch` in `runMigrations` are upstream ids too; map each by name, and some source
+  filenames share a numeric prefix with a fork migration. Keep upstream's filenames and point the fork's registry
   ids at them, so a sync never sees a rename as a delete. Upstream migration tests and
   `apps/server/scripts/migrate-dev-db.test.ts` hardcode upstream ids; rewrite them to the fork
   ids. `migrate-dev-db.ts` itself reads the registry, so its slot collision check uses fork ids.
@@ -65,7 +68,11 @@ merge conflicts easier to reason about.
   `vitest.config.ts`. That includes the root `vite.config.ts` `test` block and its repo-root project
   routing, which `vp test run <file>` from the root relies on; the root `vite.config.ts` keeps only
   upstream's `run`, lint and fmt settings. `apps/desktop` and `packages/client-runtime` keep
-  upstream's `test` blocks, since neither config merges the root one. Tests import from `vite-plus/test`. The fork has no direct `vitest`
+  upstream's `test` blocks, since neither config merges the root one. `evals`, `infra/relay` and
+  `packages/shared` have no `test` script: upstream runs their tests as a cached task in a small
+  `vite.config.ts`, whose command points at the fork's root `vitest.config.ts`, as
+  `scripts/lib/cached-tests.ts` does. `apps/mobile` keeps its `test` script, because the fork has no
+  `vite.config.ts` there. Tests import from `vite-plus/test`. The fork has no direct `vitest`
   dependency or catalog entry.
 - Package `typecheck` scripts stay upstream's `effect-tsgo tsrs --noEmit`, or upstream's
   `run.tasks.typecheck` in an app's `vite.config.ts`. A limit only Calder needs, such as

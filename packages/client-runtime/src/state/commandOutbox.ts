@@ -88,6 +88,12 @@ export function classifyCommandDeliveryFailure(error: unknown): CommandOutboxFai
   if (typeof error === "object" && error !== null && "_tag" in error) {
     switch (error._tag) {
       case "EnvironmentRpcUnavailableError":
+        // Sent without an answer, so the environment may have taken it.
+        return {
+          classification:
+            "outcomeUnknown" in error && error.outcomeUnknown === true ? "ambiguous" : "transient",
+          ...message,
+        };
       case "EnvironmentNotRegisteredError":
       case "ConnectionTransientError":
         return { classification: "transient", ...message };

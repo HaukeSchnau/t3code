@@ -20,7 +20,9 @@ handling, because the maintainer and their agents work in jj repositories.
   driver. Later checkpoints are kept after a rollback, so it can be undone. Turn diffs keep every
   changed path: upstream's Git driver drops paths a pull or rebase brought in
   (`listAuthoredPaths`), and the jj driver returns null there because telling them apart would
-  need jj's operation log.
+  need jj's operation log. jj has no staging area, so the driver's `saveIndex`, which a failed
+  rewind puts back, does nothing, and it leaves out `prepareCheckpoint`, upstream's early index
+  read while the user composes.
 - Every turn ends in its own change (`jj/JjTurnService.ts`, called from
   `CheckpointCaptureService` before the checkpoint, failed runs included). A turn that committed
   its own work leaves nothing to seal. A `@` the agent described stays as it is, unrenamed,

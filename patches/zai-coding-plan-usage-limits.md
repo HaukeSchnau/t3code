@@ -24,10 +24,11 @@ Upstream's OpenCode driver only reads OpenCode Go.
   unreadable provider list and a lookup and quota read that take over five seconds.
 - Only OpenCode 1.x instances look the plan up, after the status probe, because the lookup lists
   providers through a 1.x server. An OpenCode 2 instance never starts one.
-- The windows refresh only when the status probe runs. Upstream's usage recovery
+- The windows refresh when the status probe runs, and on upstream's interval reread of shown
+  usage (`refreshUsageOnInterval`), which would otherwise replace them with the Go reading. The
+  reread uses the plan the last probe found, so it starts no 1.x server. Upstream's usage recovery
   (`checkUsageLimits`) reads OpenCode Go or OpenCode 2 workspace usage alone. The orchestration v2
-  OpenCode adapters have no Z.AI code, so there is no refresh between probes, and a Z.AI 429
-  carries no retry time from the plan's reset.
+  OpenCode adapters have no Z.AI code, and a Z.AI 429 carries no retry time from the plan's reset.
 
 ## Surfaces
 

@@ -1,5 +1,5 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { MessageId, type OrchestrationV2ThreadProjection } from "@t3tools/contracts";
+import { MessageId } from "@t3tools/contracts";
 import {
   codexOverloadRetry,
   codexOverloadRetryNotice,
@@ -19,7 +19,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
  */
 export function useCodexTurnContinuation(
   thread: EnvironmentThreadShell | null,
-  projection: OrchestrationV2ThreadProjection | null,
+  projection: Parameters<typeof codexResumableRunId>[0] | null,
 ) {
   const startTurn = useAtomCommand(threadEnvironment.startTurn, "resume thread");
   const canPause = useMemo(() => projection !== null && isCodexRunActive(projection), [projection]);

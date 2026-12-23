@@ -99,6 +99,17 @@ const graphql = Task.make("graphql", {
   run: cmd`vp run --filter @t3tools/source-control-github --filter t3 generate --check`,
 }).pipe(Step.timeout("10 minutes"));
 
+/** The committed HTML preview scripts match their sources. */
+const htmlRenderAssets = Task.make("html-render-assets", {
+  shell,
+  setup: install,
+  inputs: Files.union(
+    Files.of("packages/shared/src/htmlRender"),
+    Files.imports("scripts/generate-html-render.ts"),
+  ),
+  run: cmd`vp run html-render:generate --check`,
+}).pipe(Step.timeout("5 minutes"));
+
 /**
  * The web, server and desktop bundles build, the preload bundle exposes the desktop bridge under
  * Electron's sandbox, and the built web client boots in Chromium. Linux builds the same bundles as
@@ -591,6 +602,7 @@ export default Project.standard({
     lintChatView,
     knip,
     graphql,
+    htmlRenderAssets,
     desktopBuild,
     desktopLaunch,
     desktopLaunchLinux,

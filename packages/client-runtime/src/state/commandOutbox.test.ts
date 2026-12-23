@@ -1,7 +1,9 @@
 import { CommandId, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
+import { EnvironmentRpcUnavailableError } from "../rpc/client.ts";
 import {
+  classifyCommandDeliveryFailure,
   CommandOutboxDeliveryError,
   createCommandOutboxController,
   type CommandOutboxCommand,
@@ -138,6 +140,17 @@ const states = (controller: { entries: () => ReadonlyArray<CommandOutboxEntry<Te
   controller.entries().map((entry) => [entry.command.text, entry.state._tag]);
 
 describe("command outbox", () => {
+  it("may have delivered only a send whose answer never came", () => {
+    const unavailable = { environmentId: "environment-1", message: "Not connected." };
+    const classify = (error: unknown) => classifyCommandDeliveryFailure(error).classification;
+    expect(classify(new EnvironmentRpcUnavailableError(unavailable))).toBe("transient");
+    expect(
+      classify(new EnvironmentRpcUnavailableError({ ...unavailable, outcomeUnknown: true })),
+    ).toBe("ambiguous");
+    // A client bug must not hold back its thread forever.
+    expect(classify(new TypeError("x is undefined"))).toBe("permanent");
+  });
+
   it("keeps a message sent while offline and delivers it after reconnecting", async () => {
     const { controller, server } = setup();
     server.setReachable(false);

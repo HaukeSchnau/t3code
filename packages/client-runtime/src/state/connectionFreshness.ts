@@ -240,7 +240,7 @@ export function projectEnvironmentSnapshotFreshness(
   state: EnvironmentShellState,
 ): EnvironmentSnapshotFreshness {
   const snapshot = snapshotIdentity(state);
-  const error = Option.getOrNull(state.error);
+  const error = Option.getOrNull(state.error)?.message ?? null;
 
   switch (state.status) {
     case "empty":

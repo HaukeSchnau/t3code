@@ -1,10 +1,11 @@
 import { useMessages, msg, useGT } from "gt-react";
+import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { usePlacementPreview } from "../../hooks/useLoadBalancedEnvironment";
 import { useLogicalProjectEnvironments } from "../../hooks/useLogicalProjectEnvironments";
 import { useScratchProject } from "../../hooks/useScratchProject";
 import { useStableCallback } from "../../hooks/useStableCallback";
-import type { EnvironmentId, ScopedProjectRef } from "@t3tools/contracts";
+import type { EnvironmentId, ProviderInstanceId, ScopedProjectRef } from "@t3tools/contracts";
 import {
   scopedThreadKey,
   scopeProjectRef,
@@ -16,6 +17,8 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { isTriagePrompt, replaceTriagePlaybookLink } from "@t3tools/shared/triagePrompt";
 import { useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
+import { shallow } from "zustand/shallow";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import {
   deriveLogicalProjectKeyFromSettings,
@@ -30,6 +33,7 @@ import type { DraftSessionState } from "../../composerDraftStore";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { retargetDraftWorkspace } from "../../lib/retargetDraftWorkspace";
 import { vcsEnvironment } from "../../state/vcs";
+import { readInitialBranchRefs } from "../../state/queries";
 import { resolveDefaultWorktreeBaseBranch } from "../BranchToolbar.logic";
 import { seedDraftModelSelection } from "../../lib/seedDraftModelSelection";
 import { draftFanoutSelectionsAtom } from "./chatViewSend";
@@ -42,6 +46,7 @@ interface DraftEnvironmentRoutingInput {
   /** The draft holds something placement keeps on its own machine. */
   readonly placementStaysHere: boolean;
   readonly sourceEnvironmentLabel: string | null;
+  readonly activeProviderInstanceId: ProviderInstanceId | null;
   readonly logicalProjectEnvironments: ReturnType<typeof useLogicalProjectEnvironments>;
   readonly activeProjectKey: string | null;
   readonly activeProjectIsScratch: boolean;
@@ -89,6 +94,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     placementPreview: preview,
     placementStaysHere,
     sourceEnvironmentLabel,
+    activeProviderInstanceId,
     logicalProjectEnvironments,
     activeProjectKey,
     activeProjectIsScratch,
@@ -106,6 +112,15 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
   const allProjects = useProjects();
   const readRefs = useAtomCommand(vcsEnvironment.readRefs, { reportFailure: false });
   const { openScratchProject } = useScratchProject();
+  const mountedRoutingScope = useRef<object | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- invalidates send preparation when the draft or project scope closes
+  useLayoutEffect(() => {
+    mountedRoutingScope.current = { draftId, activeProjectKey };
+    return () => {
+      mountedRoutingScope.current = null;
+    };
+  }, [draftId, activeProjectKey]);
+  const readInput = useStableCallback(() => input);
   const readWorktreeBase = async (projectRef: ScopedProjectRef, branch: string | null) => {
     const cwd = readProject(projectRef)?.workspaceRoot;
     if (!cwd) return null;
@@ -137,7 +152,66 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     return result._tag === "Success" ? resolveDefaultWorktreeBaseBranch(result.value.refs) : null;
   };
   // An automatic draft stays on its machine; on send, that machine's placement picks where the
-  // thread starts, which may be a linked machine without this project yet.
+  // thread starts, which may be a linked machine without this project yet. So a send waits only
+  // for the default base branch, which a first send can beat.
+  const refreshBeforeSend = (isGitRepo: boolean) => {
+    if (!draftId) return null;
+    const originalDraft = getDraftSession(draftId);
+    const scope = mountedRoutingScope.current;
+    if (!originalDraft || originalDraft.promotedTo || !scope) return null;
+    if (
+      !isGitRepo ||
+      activeProjectIsScratch ||
+      originalDraft.envMode !== "worktree" ||
+      originalDraft.worktreePath !== null ||
+      originalDraft.branch !== null
+    )
+      return null;
+    const routingUnchanged = () => {
+      const current = readInput();
+      const latestDraft = getDraftSession(draftId);
+      return (
+        mountedRoutingScope.current === scope &&
+        current.draftId === draftId &&
+        current.activeProjectKey === activeProjectKey &&
+        current.activeProviderInstanceId === activeProviderInstanceId &&
+        (latestDraft === originalDraft ||
+          // The picker may fill the empty base meanwhile; a pick by hand also switches to manual.
+          (latestDraft?.branch != null &&
+            shallow(latestDraft, {
+              ...originalDraft,
+              branch: latestDraft.branch,
+              environmentSelection:
+                latestDraft.environmentSelection === "manual"
+                  ? "manual"
+                  : (originalDraft.environmentSelection ?? "auto"),
+              // A fresh draft lacks this key; any store update writes it as null.
+              loadBalancedEnvironmentId: originalDraft.loadBalancedEnvironmentId ?? null,
+            })))
+      );
+    };
+    const { environmentId, projectId } = originalDraft;
+    const cwd = readProject(scopeProjectRef(environmentId, projectId))?.workspaceRoot;
+    if (!cwd) return null;
+    return readInitialBranchRefs(environmentId, cwd).then((refs): boolean | "changed" => {
+      if (!routingUnchanged()) return "changed";
+      const branch = resolveDefaultWorktreeBaseBranch(refs);
+      const currentBranch = getDraftSession(draftId)?.branch;
+      // A failed or empty lookup cannot contradict a base the user has already picked.
+      if (currentBranch != null)
+        return branch === null || currentBranch === branch ? true : "changed";
+      if (branch !== null) {
+        // The send must read the filled base.
+        flushSync(() =>
+          setDraftThreadContext(draftId, {
+            branch,
+            environmentSelection: originalDraft.environmentSelection ?? "auto",
+          }),
+        );
+      }
+      return true;
+    });
+  };
   const environmentChangeScope = `${draftId ?? ""}:${activeProjectKey ?? ""}`;
   // The busy state belongs to the request that set it, so an older request settling late
   // (abandoned, or superseded by a newer switch) can never clear a newer one's.
@@ -221,6 +295,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
       const currentDraft = getDraftSession(draftId);
       if (
         environmentChangeRef.current !== request ||
+        pastedSecretReferenceFiles(getComposerDraft(draftId)?.prompt ?? "").length > 0 ||
         environmentChangeScopeRef.current !== request.scope ||
         sendInFlightRef.current ||
         !currentDraft ||
@@ -368,6 +443,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
   const onEnvironmentChangeStable = useStableCallback(onEnvironmentChange);
 
   return {
+    refreshBeforeSend,
     onAutoEnvironmentStable,
     autoEnvironmentLabel,
     isEnvironmentChanging,

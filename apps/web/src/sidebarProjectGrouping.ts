@@ -6,12 +6,13 @@ import type {
 import {
   buildProjectGroups,
   derivePhysicalProjectKey,
-  pickableProjectGroups,
   isPickableProjectMember,
+  pickableProjectGroups,
   resolveScratchProjectScopeKey,
   selectGroupDefaultProject,
   type ProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
+import { selectProjectWithProvider } from "@t3tools/client-runtime/state/new-thread-project";
 import { msg, mSource, type Msg } from "gt-react";
 
 import type { MessageResolver } from "./i18n/messages";
@@ -95,7 +96,7 @@ export function getSidebarProjectSettingsKey(
   );
 }
 
-function resolveSidebarProjectScopeKey(input: {
+export function resolveSidebarProjectScopeKey(input: {
   readonly groups: ReadonlyArray<SidebarProjectSnapshot>;
   readonly key: string | null;
   readonly settings?: ProjectGroupingSettings;
@@ -124,45 +125,83 @@ export function resolveSidebarProjectScopeKeys(input: {
   ];
 }
 
+export function filterSidebarProjectScopeKeysByEnvironment(input: {
+  readonly groups: readonly SidebarProjectSnapshot[];
+  readonly environmentIds: readonly EnvironmentId[];
+  readonly keys: readonly string[];
+  readonly settings: ProjectGroupingSettings;
+  readonly excludedEnvironmentIds: ReadonlySet<EnvironmentId>;
+}): readonly string[] {
+  if (input.environmentIds.every((id) => input.excludedEnvironmentIds.has(id))) return input.keys;
+  // Only an explicit deselection drops a project. Already hidden and unloaded groups keep their keys.
+  const hidden = new Set(
+    input.groups
+      .filter((group) =>
+        group.memberProjectRefs.every((ref) => input.excludedEnvironmentIds.has(ref.environmentId)),
+      )
+      .map((group) => group.projectKey),
+  );
+  return input.keys.filter(
+    (key) => !hidden.has(resolveSidebarProjectScopeKey({ ...input, key }) ?? key),
+  );
+}
+
 /**
- * The sidebar's project filter: the chosen groups and their projects' `environmentId:projectId`
- * keys, or null keys for every project. A chosen project that has not loaded yet adds no keys and
- * sets `loading`. One that is gone once every snapshot loaded, or archived (as in the menu), scopes
- * to all; the stored keys stay, so the scope returns with its project.
+ * A chosen project that has not loaded yet adds no `scopedProjectKeys` and sets `loading`. One
+ * that is gone once every snapshot loaded, or archived, scopes to all projects.
  */
-export function resolveSidebarProjectScope(input: {
-  readonly groups: ReadonlyArray<SidebarProjectSnapshot>;
-  readonly keys: ReadonlyArray<string>;
-  readonly settings?: ProjectGroupingSettings;
-  readonly canClearMissingScope?: boolean;
-}) {
-  const archivedProjectKeys = new Set(
-    input.groups.filter((project) => project.archived).map((project) => project.projectKey),
+export function resolveSidebarProjectScope(
+  input: Parameters<typeof resolveSidebarProjectScopeKeys>[0],
+) {
+  const projectScopeKeys = resolveSidebarProjectScopeKeys(input).filter(
+    (key) => !input.groups.some((group) => group.projectKey === key && group.archived),
   );
-  const scopeKeys = resolveSidebarProjectScopeKeys(input).filter(
-    (key) => !archivedProjectKeys.has(key),
-  );
-  const groups = pickableProjectGroups(input.groups).filter((project) =>
-    scopeKeys.includes(project.projectKey),
-  );
-  const projectKeys =
-    scopeKeys.length === 0
+  const projectGroups =
+    projectScopeKeys.length === 0
+      ? []
+      : pickableProjectGroups(input.groups).filter((group) =>
+          projectScopeKeys.includes(group.projectKey),
+        );
+  const scopedProjectKeys =
+    projectScopeKeys.length === 0
       ? null
       : new Set(
-          groups.flatMap((project) =>
-            project.memberProjectRefs.map(
-              (projectRef) => `${projectRef.environmentId}:${projectRef.projectId}`,
-            ),
+          projectGroups.flatMap((group) =>
+            group.memberProjectRefs.map((ref) => `${ref.environmentId}:${ref.projectId}`),
           ),
         );
-  return { scopeKeys, groups, projectKeys, loading: groups.length < scopeKeys.length };
+  return {
+    projectScopeKeys,
+    projectGroups,
+    scopedProjectKeys,
+    loading: projectGroups.length < projectScopeKeys.length,
+  };
 }
+
+// Browser history, thread menus and pull-request actions can all ask for the same
+// grouping. Keep only the latest settings per immutable project snapshot.
+const projectKeyMaps = new WeakMap<
+  ReadonlyArray<Project>,
+  ProjectGroupingSettings & {
+    readonly primaryEnvironmentId: EnvironmentId | null;
+    readonly mapping: ReadonlyMap<string, string>;
+  }
+>();
 
 export function buildPhysicalToLogicalProjectKeyMap(input: {
   projects: ReadonlyArray<Project>;
   settings: ProjectGroupingSettings;
   primaryEnvironmentId: EnvironmentId | null;
-}): Map<string, string> {
+}): ReadonlyMap<string, string> {
+  const cached = projectKeyMaps.get(input.projects);
+  if (
+    cached &&
+    cached.primaryEnvironmentId === input.primaryEnvironmentId &&
+    cached.sidebarProjectGroupingMode === input.settings.sidebarProjectGroupingMode &&
+    cached.sidebarProjectGroupingOverrides === input.settings.sidebarProjectGroupingOverrides
+  ) {
+    return cached.mapping;
+  }
   const mapping = new Map<string, string>();
   const groups = buildProjectGroups({
     projects: input.projects,
@@ -174,6 +213,12 @@ export function buildPhysicalToLogicalProjectKeyMap(input: {
       mapping.set(member.physicalProjectKey, group.key);
     }
   }
+  projectKeyMaps.set(input.projects, {
+    sidebarProjectGroupingMode: input.settings.sidebarProjectGroupingMode,
+    sidebarProjectGroupingOverrides: input.settings.sidebarProjectGroupingOverrides,
+    primaryEnvironmentId: input.primaryEnvironmentId,
+    mapping,
+  });
   return mapping;
 }
 
@@ -181,6 +226,7 @@ export function buildSidebarProjectSnapshots(
   input: {
     projects: ReadonlyArray<Project>;
     settings: ProjectGroupingSettings;
+    excludedEnvironmentIds?: ReadonlySet<EnvironmentId> | undefined;
     groupScratchProjects?: boolean;
     primaryEnvironmentId: EnvironmentId | null;
     resolveEnvironmentLabel: (environmentId: EnvironmentId) => string | null;
@@ -189,9 +235,12 @@ export function buildSidebarProjectSnapshots(
   },
   resolve: MessageResolver = mSource,
 ): SidebarProjectSnapshot[] {
+  const excluded = input.excludedEnvironmentIds;
   return buildProjectGroups(
     {
-      projects: input.projects,
+      projects: excluded?.size
+        ? input.projects.filter((project) => !excluded.has(project.environmentId))
+        : input.projects,
       groupScratchProjects: input.groupScratchProjects ?? false,
       settings: input.settings,
       preferredEnvironmentId: input.primaryEnvironmentId,
@@ -255,6 +304,8 @@ export function buildSidebarProjectSnapshots(
 export function buildSidebarProjectPickerEntries(input: {
   groups: ReadonlyArray<SidebarProjectSnapshot>;
   preferredProjectRef: ScopedProjectRef | null;
+  /** Moves an entry off a machine that has no provider when another of its machines has one. */
+  hasReadyProvider?: (project: SidebarProjectGroupMember) => boolean | null;
 }) {
   const preferredProjectRef = input.preferredProjectRef;
   const entries = input.groups.flatMap((group): SidebarProjectPickerEntry[] => {
@@ -276,13 +327,16 @@ export function buildSidebarProjectPickerEntries(input: {
           members.filter((project) => project.environmentId === preferredProjectRef.environmentId),
         ))
       : null;
-    const targetProject =
+    const defaultProject =
       preferredProject ??
       members.find(
         (project) => project.environmentId === group.environmentId && project.id === group.id,
       ) ??
       members[0];
-    if (!targetProject) return [];
+    if (!defaultProject) return [];
+    const targetProject = input.hasReadyProvider
+      ? selectProjectWithProvider(defaultProject, members, input.hasReadyProvider)
+      : defaultProject;
 
     return [{ group, targetProject, isPreferred }];
   });

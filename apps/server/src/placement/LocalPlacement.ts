@@ -750,7 +750,7 @@ const make = Effect.gen(function* () {
   // One check per interval for the life of the server; a failed check is no room this time.
   yield* Effect.gen(function* () {
     const { admitted: started, note } = yield* admission.withPermits(1)(admitWaiting(true));
-    if (started > 0) yield* outbox.notifyAvailable(started);
+    if (started > 0) yield* outbox.notifyAvailable(["turns"], started);
     yield* showRoomWaits(note);
     yield* dropEndedForcedStarts;
   }).pipe(

@@ -24,8 +24,9 @@ execution backend.
   agent-exec replaces `XDG_RUNTIME_DIR` and drops the session bus, so a scope started there could
   not reach the user manager. Codex spawns that command without a cwd, so `ProviderProcessSpawner`
   does not route it again (`CodexAdapter.ts`). Claude points the SDK's executable at the
-  launcher and starts it in upstream's process group from the host cwd
-  (`withSeparateProjectLaunch` in `ClaudeAdapter.ts`). Antigravity does the same for every agy
+  launcher and passes the host cwd to upstream's own spawn (`withSeparateProjectLaunch` in
+  `ClaudeAdapter.ts`), which holds and stops the agent scope; a spawn of its own would leave each
+  scope running. Antigravity does the same for every agy
   runtime, text generation included, through `separateProjectAcpSpawn` in `AntigravityDriver.ts`;
   `AcpSpawnInput.slice` puts a thread world's agy scope in the world's slice.
 - Codex, Claude and Antigravity show the agent its visible cwd in thread, turn and `session/new`
@@ -72,7 +73,12 @@ execution backend.
 - On a launcher host, Codex reports no session sharing (`separateProjectSessionCapabilities`), so
   each thread gets its own app-server. Upstream shares one per provider instance, and the launcher
   decides where a process runs only when it starts, so a shared process would run every thread
-  wherever the first one opened it.
+  wherever the first one opened it. `CodexDriver.ts` and `CodexManagedProvider.ts` report the same,
+  because upstream's lazy adapter answers capabilities itself until the first session loads it.
+- Claude resumes a session in a registered directory even when the host has no transcript for it.
+  Upstream fails such a resume (#59224), but the environment keeps its transcripts in its own home.
+  Its CLI also starts the user's stdio MCP servers itself, because upstream's gateway serves them on
+  the host's loopback.
 - `ProviderSessionManager` rejects drivers other than Codex, Claude and Antigravity in registered
   directories.
 - Agent-reported environment paths resolve through `projectHostPath` in `WorkspaceFileSystem` and

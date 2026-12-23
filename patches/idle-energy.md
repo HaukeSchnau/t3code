@@ -13,8 +13,10 @@ CPU and 168 wakeups/s on an M1. The fork's dictation key watcher (`patches/globa
 polled the same way. Both now run an `osascript` global `flagsChanged` monitor and sleep until a
 modifier changes. The pair watcher keeps upstream's typing guard: it compares the key-down counter
 with its value when the pair last left fully up. A late Left Shift callback can count the first
-typed letter in that value, so the pair also does not fire while a non-modifier key is held. Stdin
-is a pipe from T3, so a watcher exits when it closes instead of polling `getppid()`.
+typed letter in that value, so the pair also does not fire while a non-modifier key is held. Each
+watcher holds a pipe from T3 and exits when it closes instead of polling `getppid()`. The dictation
+watcher uses stdin. The pair watcher uses fd 3, since upstream sends its script
+(`modifierPair.jxa.js`) over stdin.
 
 On macOS 27, a process with neither Input Monitoring nor Accessibility receives global
 `flagsChanged` events, including the left/right device bits and Fn, even while another app holds
@@ -31,8 +33,9 @@ window behind another app keeps the GPU busy whenever an agent works.
 
 `trackWindowAnimationState` (`apps/web/src/lib/visibleAnimation.ts`) sets `--window-animation-state`
 on the root from `documentActivity`. The looping theme animations in `apps/web/src/index.css` read it
-in their `animation` shorthand, and `observeVisibleAnimation` points an on-screen element's
-`--visible-animation-state` at it, so indicators freeze while the window is hidden or unfocused.
+in their `animation` shorthand, and `observeVisibleAnimation` sets an on-screen element's
+`--visible-animation-state` from the activity of the element's own window (a thread pop-out has its
+own), so indicators freeze while that window is hidden or unfocused.
 
 ## Removal
 

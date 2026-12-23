@@ -1,3 +1,5 @@
+import { graphemePrefix } from "@t3tools/shared/graphemes";
+
 import type {
   EventId,
   MessageId,
@@ -26,8 +28,6 @@ import * as Struct from "effect/Struct";
 import { derive } from "./IdAllocator.ts";
 import { isOrchestrationV2WorkActive, latestProviderTurnForAttempt } from "@t3tools/contracts";
 
-const titleGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-
 function trimmed(value: string | null | undefined): string | undefined {
   const result = value?.trim();
   return result && result.length > 0 ? result : undefined;
@@ -43,13 +43,7 @@ export function subagentThreadTitle(input: {
   if (detail === undefined) {
     return `${input.parentTitle} subagent ${input.ordinal}`;
   }
-  if (detail.length <= 72) return detail;
-  let prefix = "";
-  for (const { segment } of titleGraphemes.segment(detail)) {
-    if (prefix.length + segment.length > 69) break;
-    prefix += segment;
-  }
-  return `${prefix}...`;
+  return detail.length <= 72 ? detail : `${graphemePrefix(detail, 69)}...`;
 }
 
 export function makeSubagentChildThread(input: {
@@ -64,11 +58,13 @@ export function makeSubagentChildThread(input: {
   readonly createdBy: OrchestrationV2Actor;
   readonly creationSource: OrchestrationV2CreationSource;
 }): OrchestrationV2AppThread {
-  // The remote parent delegated the parent thread, not its subagents. Placement placed the parent
-  // and a move or handoff moved it; the child starts beside it with none of them, nor joins its group.
+  // The remote parent delegated the parent thread, and an agent launched it, not its subagents.
+  // Placement placed the parent and a move or handoff moved it; the child starts beside it with
+  // none of them, nor joins its group.
   // Fork (patches/needs-you.md): what the parent's agents asked waits on the parent.
   const {
     delegatedFrom: _delegatedFrom,
+    launchedFrom: _launchedFrom,
     handoff: _handoff,
     group: _group,
     placement: _placement,

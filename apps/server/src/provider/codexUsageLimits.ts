@@ -19,6 +19,7 @@ import {
   makeUsageLimits,
   UsageLimitsReadError,
 } from "@t3tools/provider-core/server/usageLimits";
+import { planUsageWindows } from "@t3tools/shared/usageLimits";
 
 interface CodexRateLimitWindow {
   readonly usedPercent: number;
@@ -156,9 +157,11 @@ export function codexBackendHeaders(chatgptAccountId: string | null | undefined)
   };
 }
 
+const isResetDelay = Schema.is(Schema.Int.check(Schema.isGreaterThan(0)));
 const CodexUsageWindow = Schema.Struct({
   used_percent: Schema.Number,
   reset_at: Schema.optional(Schema.NullOr(Schema.Number)),
+  reset_after_seconds: Schema.optional(Schema.Unknown),
   limit_window_seconds: Schema.optional(Schema.Number),
 });
 
@@ -178,12 +181,18 @@ export function codexUsageToLimits(
   usage: typeof CodexUsage.Type,
   checkedAt: string,
   planType: string | undefined = usage.plan_type,
+  /** When the response arrived, which its reset countdowns start from. */
+  receivedAtMs: number = Date.parse(checkedAt),
 ): ServerProviderUsageLimits {
   const toWindow = (window: typeof CodexUsageWindow.Type | null | undefined) =>
     window
       ? {
           usedPercent: window.used_percent,
-          resetsAt: window.reset_at ?? null,
+          resetsAt:
+            window.reset_at ??
+            (isResetDelay(window.reset_after_seconds)
+              ? receivedAtMs / 1000 + window.reset_after_seconds
+              : null),
           ...(window.limit_window_seconds === undefined
             ? {}
             : { windowDurationMins: window.limit_window_seconds / 60 }),
@@ -307,7 +316,7 @@ export function activeCodexUsageLimit(
   if (!snapshot) return undefined;
   const nowMs = now === undefined ? undefined : DateTime.toEpochMillis(now);
   let resetAt: string | undefined;
-  for (const window of codexRateLimitsToWindows(snapshot)) {
+  for (const window of planUsageWindows("codex", codexRateLimitsToWindows(snapshot))) {
     if (window.usedPercent < 100) continue;
     // All exhausted windows must reset before a continuation can run.
     if (!window.resetsAt) return { resetAt: null };

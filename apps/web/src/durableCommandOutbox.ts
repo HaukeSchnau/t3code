@@ -48,7 +48,7 @@ import {
 } from "./composerDraftStore";
 import { environmentCatalog } from "./connection/catalog";
 import { deliverDurableComposerCommand, placedFollowUpRef } from "./durableCommandOutboxDelivery";
-import { stripInlineContextReferences } from "./lib/composerContextReferences";
+import { stripInlineContextReferences } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { randomUUID } from "./lib/utils";
 import { readAttachmentUpload, releaseDraftAttachment } from "./lib/attachmentUploadQueue";
 import { appAtomRegistry } from "./rpc/atomRegistry";

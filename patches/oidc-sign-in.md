@@ -60,6 +60,8 @@ user. Upstream closed OIDC as not planned (pingdotgg/t3code#12278).
 - `apps/server/src/auth/EnvironmentAuth.ts`: `listPairingLinks` and
   `revokePairedClientsThePolicyDisallows`. `apps/server/src/auth/EnvironmentAuthPolicy.ts` reads
   the config reference. `apps/server/src/server.ts` wires the layers.
+- `apps/server/src/auth/mcpOAuthHtml.ts` and `mcpOAuthError.raw.html`: `renderErrorPage` takes the
+  page's last line (`__next__`), since a failed sign-in here starts again from T3 Code.
 - `packages/client-runtime/src/authorization/remote.ts`: `fetchRemoteSessionState` takes an
   optional bearer token.
 - `apps/server/src/auth/EnvironmentAuth.ts`: the `renewable` check in the bootstrap exchange.

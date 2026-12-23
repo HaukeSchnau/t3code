@@ -23,6 +23,7 @@ const resources = vi.hoisted(() => ({
   projects: [] as EnvironmentProject[],
   refs: [] as VcsRef[],
   refsEnvironment: "machine-b",
+  listRefs: vi.fn(),
   beforeRefs: vi.fn<() => Promise<void>>(),
   projectListeners: new Set<(projects: readonly EnvironmentProject[]) => void>(),
   getProjectFileQueryAtom:
@@ -53,6 +54,7 @@ vi.mock(import("../../state/vcs"), async (original) => {
   return {
     vcsEnvironment: {
       ...vcsEnvironment,
+      listRefs: resources.listRefs,
       readRefs: {
         ...vcsEnvironment.readRefs,
         run: (
@@ -113,6 +115,7 @@ function projectFileAtom(contents: string) {
 }
 
 function setup() {
+  resources.listRefs.mockReset();
   resources.getProjectFileQueryAtom.mockReset().mockReturnValue(projectFileAtom("{}"));
   resources.refs = [];
   resources.refsEnvironment = "machine-b";
@@ -139,6 +142,7 @@ function setup() {
     >[0]["placementPreview"],
     placementStaysHere: false,
     sourceEnvironmentLabel: null,
+    activeProviderInstanceId: ProviderInstanceId.make("codex"),
     logicalProjectEnvironments: [a, b].map((environmentId) => ({
       environmentId,
       projectId,
@@ -156,6 +160,7 @@ function setup() {
 
 interface HarnessProps {
   input: Parameters<typeof useDraftEnvironmentRouting>[0];
+  onPrepared?: (ready: boolean | "changed" | null) => void;
 }
 
 function Harness(props: HarnessProps) {
@@ -166,7 +171,7 @@ function Harness(props: HarnessProps) {
   );
 }
 
-function RoutingProbe({ input }: HarnessProps) {
+function RoutingProbe({ input, onPrepared }: HarnessProps) {
   const routing = useDraftEnvironmentRouting(input);
   const draft = useComposerDraftStore((state) => state.getDraftSession(input.draftId!));
   const selections = useAtomValue(
@@ -189,10 +194,101 @@ function RoutingProbe({ input }: HarnessProps) {
       ))}
       <span>{draft?.environmentId}</span>
       <button onClick={routing.onAutoEnvironmentStable}>Auto balance</button>
-      <button disabled={routing.isEnvironmentChanging}>Send</button>
+      <button
+        disabled={routing.isEnvironmentChanging}
+        onClick={async () => {
+          const ready = await routing.refreshBeforeSend(true);
+          onPrepared?.(ready);
+        }}
+      >
+        Send
+      </button>
     </>
   );
 }
+
+it.each([
+  { picked: null, base: "trunk", auto: false, expected: true },
+  { picked: "trunk", base: "trunk", auto: false, expected: true },
+  { picked: "chosen", base: "trunk", auto: false, expected: "changed" },
+  { picked: "chosen", base: "trunk", auto: true, expected: "changed" },
+  { picked: "chosen", base: null, auto: false, expected: true },
+  { picked: "chosen", base: null, auto: true, expected: true },
+])(
+  "checks a concurrent pick of $picked against base $base (auto: $auto)",
+  async ({ picked, base, auto, expected }) => {
+    const { a, draftId, input, store } = fanoutSetup();
+    store.setDraftThreadContext(draftId, {
+      branch: null,
+      environmentSelection: auto ? "auto" : "manual",
+    });
+    const page = Atom.make<AsyncResult.AsyncResult<{ refs: VcsRef[] }>>(AsyncResult.initial());
+    resources.listRefs.mockReturnValue(page);
+    const prepared = vi.fn();
+    const props = { ...input, automaticEnvironment: auto };
+    await using screen = await render(<Harness input={props} onPrepared={prepared} />);
+    await screen.getByRole("button", { name: "Send" }).click();
+    expect(prepared).not.toHaveBeenCalled();
+    if (picked) await act(async () => store.setDraftThreadContext(draftId, { branch: picked }));
+    await screen.rerender(<Harness input={{ ...props }} onPrepared={prepared} />);
+    await act(async () =>
+      appAtomRegistry.set(
+        page,
+        AsyncResult.success({
+          refs: base ? [{ name: base, current: true, isDefault: true, worktreePath: null }] : [],
+        }),
+      ),
+    );
+    await vi.waitFor(() => expect(prepared).toHaveBeenCalledWith(expected));
+    expect(store.getDraftSession(draftId)).toMatchObject({
+      branch: picked ?? base,
+      environmentId: a,
+      environmentSelection: "manual",
+    });
+    expect(store.getComposerDraft(draftId)?.prompt).toBe("Keep this prompt");
+  },
+);
+
+it("sends a fresh draft when the picker fills its base during the wait", async () => {
+  const { a, draftId, input, store } = fanoutSetup();
+  const { projectId } = store.getDraftSession(draftId)!;
+  store.clearDraftThread(draftId);
+  store.setProjectDraftThreadId(scopeProjectRef(a, projectId), draftId, {
+    envMode: "worktree",
+  });
+  const page = Atom.make<AsyncResult.AsyncResult<{ refs: VcsRef[] }>>(AsyncResult.initial());
+  resources.listRefs.mockReturnValue(page);
+  const prepared = vi.fn();
+  await using screen = await render(<Harness input={input} onPrepared={prepared} />);
+  await screen.getByRole("button", { name: "Send" }).click();
+  expect(prepared).not.toHaveBeenCalled();
+  await act(async () =>
+    store.setDraftThreadContext(draftId, { branch: "main", environmentSelection: "auto" }),
+  );
+  await act(async () =>
+    appAtomRegistry.set(
+      page,
+      AsyncResult.success({
+        refs: [{ name: "main", current: true, isDefault: true, worktreePath: null }],
+      }),
+    ),
+  );
+  await vi.waitFor(() => expect(prepared).toHaveBeenCalled());
+  expect(prepared).toHaveBeenCalledWith(true);
+});
+
+it("keeps a base picked before the draft rerenders", async () => {
+  const { draftId, input, store } = fanoutSetup();
+  store.setDraftThreadContext(draftId, { branch: null });
+  const prepared = vi.fn();
+  await using screen = await render(
+    <Harness input={{ ...input, automaticEnvironment: false }} onPrepared={prepared} />,
+  );
+  await act(async () => store.setDraftThreadContext(draftId, { branch: "chosen" }));
+  await screen.getByRole("button", { name: "Send" }).click();
+  expect(prepared).toHaveBeenCalledWith(null);
+  expect(store.getDraftSession(draftId)?.branch).toBe("chosen");
+});
 
 function fanoutSetup() {
   const routing = setup();

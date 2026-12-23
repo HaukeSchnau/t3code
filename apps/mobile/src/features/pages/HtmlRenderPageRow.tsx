@@ -9,7 +9,7 @@ import { IconButton } from "../../components/ui/IconButton";
 import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { RowPressable } from "../../components/ui/RowPressable";
 import { useNowMinuteMs } from "../../lib/clock";
-import { relativeTime } from "../../lib/time";
+import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
 import { PAGE_ICON } from "./pagePresentation";
 
 /**
@@ -37,7 +37,7 @@ export function HtmlRenderPageRow(props: {
   ]
     .filter((fact) => fact !== null)
     .join(" · ");
-  const time = relativeTime(page.latestPublishedAt, nowMs, messages);
+  const time = formatCompactRelativeTime(page.latestPublishedAt, messages, nowMs);
   return (
     <RowPressable
       accessibilityRole="button"

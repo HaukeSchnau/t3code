@@ -181,6 +181,8 @@ const emitUnreadable = (
 
 const eventStoreOf = (world: World) =>
   Layer.mock(OrchestrationEventStore.OrchestrationEventStore)({
+    eventLogId: "test",
+    holdsCursor: () => true,
     latestAgentSequence: () => Effect.sync(() => world.sequence),
   });
 
@@ -1446,6 +1448,8 @@ describe("NeedsYouNotifications", () => {
           yield* emit(w, world.thread("t"));
           let database: "failing" | "hanging" | "fine" = "failing";
           const eventStore = Layer.mock(OrchestrationEventStore.OrchestrationEventStore)({
+            eventLogId: "test",
+            holdsCursor: () => true,
             latestAgentSequence: () =>
               Effect.suspend(() =>
                 database === "failing"
@@ -1578,6 +1582,8 @@ describe("NeedsYouNotifications", () => {
         const held = yield* Deferred.make<void>();
         let duringRead: Effect.Effect<void> = Effect.void;
         const eventStore = Layer.mock(OrchestrationEventStore.OrchestrationEventStore)({
+          eventLogId: "test",
+          holdsCursor: () => true,
           latestAgentSequence: () =>
             Effect.suspend(() => {
               const during = duringRead;

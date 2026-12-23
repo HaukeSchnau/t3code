@@ -1,14 +1,13 @@
 import type { WorldFiling } from "@t3tools/client-runtime/state/worlds";
 import { needsYouDeckThreads } from "@t3tools/client-runtime/state/needs-you-triage";
+import { buildThreadListItems } from "@t3tools/client-runtime/state/thread-list";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentId } from "@t3tools/contracts";
 
 import type { ResolvedHomeListOptions } from "../home/home-list-options";
 import { buildHomeProjectScopes, resolveHomeProjectFilterScope } from "../home/homeThreadList";
-import { buildThreadListItems } from "../threads/threadList";
 
 /**
  * The thread list's Needs you section under the list's environment and project filters, taken
@@ -21,14 +20,12 @@ export function triageDeckThreads(input: {
     ResolvedHomeListOptions,
     "selectedEnvironmentId" | "selectedProjectKey" | "projectGroupingMode"
   >;
-  readonly settlementEnvironmentIds: ReadonlySet<EnvironmentId>;
-  readonly snoozeEnvironmentIds: ReadonlySet<EnvironmentId>;
   readonly now: string;
   readonly worldFiling?: WorldFiling;
   /** A thread opened from its ask line, dealt while it needs the user, also snoozed or filtered. */
   readonly include?: { readonly environmentId: string; readonly threadId: string };
 }) {
-  const { threads, projects, options, snoozeEnvironmentIds, now } = input;
+  const { threads, projects, options, now } = input;
   const projectScope = resolveHomeProjectFilterScope(
     buildHomeProjectScopes({
       projects,
@@ -44,9 +41,8 @@ export function triageDeckThreads(input: {
     environmentId: options.selectedEnvironmentId,
     projectRefs: projectScope?.projectRefs ?? null,
     searchQuery: "",
-    settlementEnvironmentIds: input.settlementEnvironmentIds,
-    snoozeEnvironmentIds,
     now,
+    needsYouSection: true,
   });
   const listed = new Set(layout.items.slice(0, layout.needsYouCount).map((item) => item.thread));
   const included = (thread: EnvironmentThreadShell) =>
@@ -54,7 +50,7 @@ export function triageDeckThreads(input: {
   return needsYouDeckThreads(threads, {
     now,
     isListed: (thread) => listed.has(thread) || included(thread),
-    honorsSnooze: (thread) => !included(thread) && snoozeEnvironmentIds.has(thread.environmentId),
+    honorsSnooze: (thread) => !included(thread),
   });
 }
 

@@ -38,18 +38,18 @@ projects run their launcher inside the scope (see
 Upstream also gives the parent `app-t3code.slice` low CPU and IO weights and a task limit; the
 fork's caps sit under those.
 
-The fork caps each session's scope (`agentMemoryLimits`) and runs it with `OOMPolicy=continue`.
-Upstream limits only the slice, so on srv-2 one runaway tool exhausted the host before the slice
+The fork caps each session's scope (`agentMemoryLimits`). Upstream runs an agent's scope with
+`OOMPolicy=continue` too (#62698), but limits only the slice, so on srv-2 one runaway tool exhausted the host before the slice
 limit applied, and the global OOM killer took unrelated sessions. With the cap the kernel kills the
-largest process inside that session, the agent sees its tool killed and continues, and the thread
-reports the kill from the scope's `memory.events`. When the agent process itself is the one killed
-and its scope is gone before T3 reads it, the turn fails without the OOM label. `T3CODE_AGENT_MEMORY_HIGH`,
+largest process inside that session, and the agent sees its tool killed and continues. Upstream's
+diagnosis labels a failed turn as an OOM kill only when the agent itself was killed, not for a tool's
+earlier kill. The fork caps terminals as well and runs them with `continue`, where upstream uses
+`stop`, so a command killed at the cap does not end the user's shell. `T3CODE_AGENT_MEMORY_HIGH`,
 `T3CODE_AGENT_MEMORY_MAX` and `T3CODE_AGENT_SESSION_MEMORY_MAX` let a host that runs other work set
 its own budget. Fleet sets all three to `infinity` on its Linux hosts since 7 Dec: they admit new
 work by free memory and give classes protected floors instead of ceilings, so a session or its tools
 get no `MemoryMax` or `MemorySwapMax` there (`sessionCap`, `agentToolScopeScript`) and may swap like
-any other process. Drop this once upstream caps sessions and keeps them running after a tool's OOM
-kill.
+any other process. Drop this once upstream caps sessions.
 
 Each capped scope also gets `MemorySwapMax=0`, so the cap is everything the scope holds. The cap
 counts RAM only: on 4 Dec a Claude session's scope on dev-hauke held 7.1 GB under its 8 GiB cap
@@ -102,8 +102,9 @@ sustained memory pressure, the agent included. The kernel counts nothing in `mem
 systemd records the unit's `oom-kill` result only once the cgroup empties, which under heavy reclaim
 came long after the agent's exit and after T3's own stop had failed the scope with `timeout`. So the
 scope reads oomd's `user.oomd_ooms` xattr with `getfattr` (the Nix package puts `attr` on its PATH),
-labels the turn as an OOM kill, and leaves the scope for systemd to finish. Without `getfattr` these
-turns fail without the label, as upstream's do.
+labels the turn as an OOM kill, and leaves the scope for systemd to finish. Without `getfattr`, or
+without the xattr, upstream's check applies: it looks for systemd's journal record of the kill for two
+seconds, which misses a scope that empties later.
 
 ## Upstream touch points
 

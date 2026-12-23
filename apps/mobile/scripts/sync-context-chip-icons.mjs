@@ -42,6 +42,7 @@ const lucideIcons = [
   "git-pull-request-draft",
   "image",
   "list-todo",
+  "lock",
   "message-circle",
   "messages-square",
   "mouse-pointer-click",

@@ -1,4 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  formatRelativeElapsed,
+  relativeTimeElapsedMs,
+} from "@t3tools/client-runtime/relative-time";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import {
   EMPTY_NEEDS_YOU_DECK,
@@ -22,7 +27,6 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell
 import { askStillOpen, threadNeedLabel } from "@t3tools/client-runtime/state/thread-inbox";
 import { derivePendingThreadRequests } from "@t3tools/client-runtime/state/thread-requests";
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
-import * as Option from "effect/Option";
 import { T, useGT, useMessages, Var } from "gt-react-native";
 import { useEffectEvent, useState, useSyncExternalStore } from "react";
 import { Pressable, View } from "react-native";
@@ -47,14 +51,12 @@ import { useBarOverlap } from "../../components/ui/useBarInset";
 import { useNowMinuteMs } from "../../lib/clock";
 import { SelectableMarkdownText } from "../../native/SelectableMarkdownText";
 import { useNavigationThreadShells, useProject, useProjects } from "../../state/entities";
-import { threadListEnvironmentsAtom } from "../../state/presentation";
 import { htmlRenderEnvironment } from "../../state/htmlRender";
 import { useEnvironmentQuery } from "../../state/query";
-import { threadEnvironment, useEnvironmentThread } from "../../state/threads";
+import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useSavedRemoteConnections } from "../../state/use-remote-environment-registry";
 import { useWorkspaceEnvironments } from "../../state/workspace";
-import { relativeTime } from "../../lib/time";
 import { useMarkdownPreviewStyles } from "../files/FileMarkdownPreview";
 import { useHomeListOptions } from "../home/home-list-options";
 import { useThreadListActions } from "../home/useThreadListActions";
@@ -77,17 +79,12 @@ function useNeedsYouDeckThreads(include: TriageRouteParams | undefined) {
   const { options } = useHomeListOptions(
     new Set(Object.values(savedConnectionsById).map((connection) => connection.environmentId)),
   );
-  const { settlementEnvironmentIds, snoozeEnvironmentIds } = useAtomValue(
-    threadListEnvironmentsAtom,
-  );
   const now = useThreadListNow(threads);
   const worldFiling = useWorldFiling();
   return triageDeckThreads({
     threads,
     projects,
     options,
-    settlementEnvironmentIds,
-    snoozeEnvironmentIds,
     now,
     worldFiling,
     ...(include === undefined ? {} : { include }),
@@ -181,7 +178,10 @@ function TriageCard(props: {
   const { color: iconColor } = useResolveClassNames("text-icon-subtle");
   const markdownStyles = useMarkdownPreviewStyles();
   const project = useProject({ environmentId: thread.environmentId, projectId: thread.projectId });
-  const detail = Option.getOrNull(useEnvironmentThread(thread.environmentId, thread.id).data);
+  const detail =
+    useAtomValue(
+      environmentThreadDetails.threadAtom(scopeThreadRef(thread.environmentId, thread.id)),
+    )?.projection ?? null;
   const connected = useWorkspaceEnvironments().some(
     (environment) =>
       environment.environmentId === thread.environmentId &&
@@ -303,7 +303,8 @@ function TriageCard(props: {
   );
 
   if (need === null) return null;
-  const waited = need.since === null ? null : relativeTime(need.since, nowMs);
+  const waitedMs = need.since === null ? null : relativeTimeElapsedMs(need.since, nowMs);
+  const waited = waitedMs === null ? null : formatRelativeElapsed(waitedMs, messages);
 
   return (
     <GestureDetector gesture={swipe}>
@@ -320,7 +321,9 @@ function TriageCard(props: {
                 {project?.isScratch ? gt`No project` : (project?.title ?? gt`Project`)}
                 {" · "}
                 {threadNeedLabel({ ...need, text: null }, messages)}
-                {waited === null ? null : ` · ${gt`waiting ${{ time: waited }}`}`}
+                {waited === null
+                  ? null
+                  : ` · ${waited.suffix === null ? waited.label : gt`waiting ${{ time: waited.value }}`}`}
               </Text>
               <DeckStep
                 symbol="chevron.left"

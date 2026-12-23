@@ -1,4 +1,5 @@
 import * as Hash from "effect/Hash";
+import type { Plugin } from "vite-plus";
 import { playwright } from "vite-plus/test/browser-playwright";
 import {
   defineConfig,
@@ -61,8 +62,20 @@ const chromiumExecutablePath = process.env.T3CODE_BROWSER_TEST_CHROMIUM?.trim() 
 // half-width Latin), so layout tests pass or fail by host. CI pins upstream CI's fonts (flake.nix).
 const chromiumFontconfig = process.env.T3CODE_BROWSER_TEST_FONTCONFIG?.trim() || undefined;
 
+// Requests under this path never answer, so a test can hold a download open without CDP Fetch
+// interception (Fetch.enable can reply before the test frame's requests pass through it).
+function pendingResponsePlugin(): Plugin {
+  return {
+    name: "t3code:test-pending-response",
+    configureServer(server) {
+      server.middlewares.use("/__test-pending/", () => {});
+    },
+  };
+}
+
 const browserTestProject = {
   extends: true,
+  plugins: [pendingResponsePlugin()],
   // Pre-bundle lazy browser and worker dependencies to avoid mid-run reloads.
   optimizeDeps: {
     include: [

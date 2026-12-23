@@ -19,8 +19,10 @@ client-neutral, so mobile uses it as is and adds no server code.
 - `apps/mobile/src/features/threads/use-thread-find.ts` sends the query, the reader's place
   (`start`) and step offsets to `searchThread` through `orchestrationEnvironment.threadFind`. The
   server counts in user messages, assistant messages and plans, and stepping wraps there. The hook
-  keeps the last answer while the next one loads and recounts 300 ms after the thread's content
-  changes, without moving the reader.
+  keeps the last answer while the next one loads and recounts 300 ms after the thread's items
+  change, without moving the reader. Upstream's `ThreadTimelineFeed` keeps the feed out of
+  `ThreadDetailScreen.tsx`, so the screen passes the quiet turn items as that signal; they hold
+  through streamed text, and a reply recounts when it completes.
 - `thread-find-feed.ts` maps feed rows to the server's entry ids (message id for messages, item id
   for plans) and works out which run fold, work group and plan row hide a match. `ThreadFeed.tsx`
   opens those folds while find is open, keeps them open when find closes, pages in older history

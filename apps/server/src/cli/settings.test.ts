@@ -11,7 +11,6 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
-import { Command } from "effect/cli";
 import { FetchHttpClient } from "effect/http";
 import * as Etag from "effect/http/Etag";
 import * as HttpPlatform from "effect/http/HttpPlatform";
@@ -23,7 +22,7 @@ import * as TestConsole from "effect/testing/TestConsole";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as AuthHttp from "../auth/http.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
-import { cli } from "../binCli.ts";
+import { runCliWith } from "../binCli.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -55,7 +54,7 @@ const runCli = (args: ReadonlyArray<string>) =>
       stdout: (yield* TestConsole.logLines).length,
       stderr: (yield* TestConsole.errorLines).length,
     };
-    yield* Command.runWith(cli, { version: "0.0.0" })(args);
+    yield* runCliWith(args, { version: "0.0.0" });
     return {
       exitCode: process.exitCode,
       stdout: (yield* TestConsole.logLines).slice(seen.stdout).map(String).join("\n"),

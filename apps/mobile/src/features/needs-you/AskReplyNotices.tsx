@@ -1,3 +1,5 @@
+import { useAtomValue } from "@effect/atom-react";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   askReplyOutcome,
   type PendingAskReply,
@@ -8,7 +10,7 @@ import { useEffect, useEffectEvent, useSyncExternalStore } from "react";
 
 import * as Dialog from "../../components/ui/Dialog";
 import { pendingAskReplies } from "../../state/ask-replies";
-import { useEnvironmentThread } from "../../state/threads";
+import { environmentThreadDetails } from "../../state/threads";
 import { makeNoticeQueue } from "./noticeQueue";
 
 /** What the agent is told about a reply to an ask that had ended. */
@@ -42,9 +44,10 @@ export function AskReplyNotices() {
 function AskReplyNotice(props: { readonly reply: PendingAskReply }) {
   const { reply } = props;
   const gt = useGT();
-  const thread = useEnvironmentThread(
-    EnvironmentId.make(reply.environmentId),
-    ThreadId.make(reply.threadId),
+  const thread = useAtomValue(
+    environmentThreadDetails.stateAtom(
+      scopeThreadRef(EnvironmentId.make(reply.environmentId), ThreadId.make(reply.threadId)),
+    ),
   );
   const outcome = askReplyOutcome(
     {

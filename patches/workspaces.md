@@ -107,12 +107,14 @@ workspaces get through thread-scoped file restore in the jj driver (see `jujutsu
 - shared `orchestrationV2ThreadError.ts`: `preparesWorktree` treats an unfinished `workspace`
   preparation like a worktree's. The orchestrator's queue holds and the side-chat guard on server,
   web and mobile use it, so neither queued messages nor side chats start in the project checkout.
+  Restart recovery uses it to leave a cut preparation interrupted, which offers Retry.
   Test: "Fork: Side Chats and Workspace Setup" in `apps/server/stories/ThreadFork.story.ts`.
 - `ws.ts`: `vcs.removeWorktree` goes through `ManagedWorkspaces.removeWorktree`.
 - `server.ts`: provides the layer. `environment/ServerEnvironment.ts`: advertises the capability.
 - `project/ProjectSetupScriptRunner.ts`: visible setup paths.
 - `mcp/WorktreeMcpService.ts`: `t3_worktree_handoff` delegates to `mcp/ManagedWorkspaceHandoff.ts`
-  when `launchBackendFor` picks a managed backend. `t3_thread_launch` takes the new strategy through the schema. The
+  when `launchBackendFor` picks a managed backend, with the run that upstream resumes when the
+  handoff names no `continuationPrompt`. `t3_thread_launch` takes the new strategy through the schema. The
   `workspace` sentences in `mcp/toolkits/project/tools.ts` and `mcp/toolkits/worktree/tools.ts`
   describe it to agents.
 - `packages/provider-core/src/server/orchestrationInstructions.ts`: one sentence in the

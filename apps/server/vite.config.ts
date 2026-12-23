@@ -1,3 +1,5 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- tsdown embeds the server assets and Pi extension as source text.
+import * as NodeFS from "node:fs";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- tsdown needs the asset path when it reads this config.
 import * as NodePath from "node:path";
 
@@ -14,6 +16,16 @@ import {
 } from "../../scripts/lib/cli-external-packages.ts";
 
 export { shouldBundleCliDependency };
+
+const sourceDir = NodePath.join(import.meta.dirname, "src");
+const serverAssets = Object.fromEntries(
+  NodeFS.globSync("**/*.raw.{html,js,mjs,cjs}", { cwd: sourceDir })
+    .sort()
+    .map((file) => [
+      file.replaceAll("\\", "/"),
+      NodeFS.readFileSync(NodePath.join(sourceDir, file), "utf8"),
+    ]),
+);
 
 const repoEnv = loadRepoEnv();
 const sourcemapEnv = process.env.T3CODE_SERVER_SOURCEMAP?.trim().toLowerCase();
@@ -40,6 +52,7 @@ const packBootstrap = packMode === "1";
 const packExecutable = packBootstrap || packMode === "bundle";
 const cliAssetDir = process.env.T3CODE_CLI_ASSET_DIR ?? "";
 if (packExecutable && !cliAssetDir) throw new Error("Build the executable with build:exe.");
+const bundledOfficeEngines = new Set<string>();
 const SEA_TARGETS = {
   "darwin-arm64": { platform: "darwin", arch: "arm64" },
   "darwin-x64": { platform: "darwin", arch: "x64" },
@@ -91,6 +104,28 @@ export default {
           };
         },
       },
+      {
+        // The web client beside the bundle already ships these engines.
+        name: "t3code:office-engines",
+        transform: {
+          filter: { id: /@betteroffice/, code: /_bg\.wasm/ },
+          handler: (source: string) => ({
+            map: null,
+            code: source.replaceAll(
+              /new URL\("\.\/generated\/(?:edit\/)?((?:docx_edit|pptx_wasm|xlsx_wasm)_bg)\.wasm",import\.meta\.url\)/g,
+              (_, engine: string) => {
+                bundledOfficeEngines.add(engine);
+                const assets = 'new URL("./client/assets/",import.meta.url)';
+                return `new URL(process.getBuiltinModule("node:fs").readdirSync(${assets}).find((name)=>name.startsWith("${engine}-")),${assets})`;
+              },
+            ),
+          }),
+        },
+        buildEnd(this: { error: (message: string) => never }) {
+          if (!packBootstrap && bundledOfficeEngines.size !== 3)
+            this.error("BetterOffice changed how it locates its engines.");
+        },
+      },
     ],
     // SEA embeds one entry; expose the workers as hidden subcommands.
     entry: packBootstrap
@@ -139,6 +174,13 @@ export default {
       js: "#!/usr/bin/env node\n",
     },
     define: {
+      __T3CODE_SERVER_ASSETS__: JSON.stringify(serverAssets),
+      __T3CODE_PI_MCP_EXTENSION__: JSON.stringify(
+        NodeFS.readFileSync(
+          new URL("../../packages/provider-pi/src/server/mcpExtension.ts", import.meta.url),
+          "utf8",
+        ),
+      ),
       __T3CODE_BUILD_CHANNEL__: JSON.stringify(cliBuildChannel),
       __T3CODE_TELEMETRY_CHANNEL__: JSON.stringify(telemetryChannel),
       __T3CODE_BUILD_RELAY_URL__: JSON.stringify(repoEnv.T3CODE_RELAY_URL?.trim() ?? ""),

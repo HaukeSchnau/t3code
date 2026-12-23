@@ -66,9 +66,9 @@
           pkgs,
           preferLocalWebBuild ? false,
           pnpmDepsHashes ? {
-            web = "sha256-njR8uHqCOwJwRvohry5gzu98jWkE9MhQqCBJveS3BTU=";
-            server = "sha256-xhb3vQp7ADh90hlVCoCxBlpvzdoYr/LneWtK15Jcb48=";
-            runtime = "sha256-xhb3vQp7ADh90hlVCoCxBlpvzdoYr/LneWtK15Jcb48=";
+            web = "sha256-t9gs8MTFAHsSdpESYSnzmqpCiJNBPea5BNNIfT1HfHE=";
+            server = "sha256-TwpqBYtNa5JyJlzpWvxX9YqjxhJtSElUdig1XGrhqA0=";
+            runtime = "sha256-TwpqBYtNa5JyJlzpWvxX9YqjxhJtSElUdig1XGrhqA0=";
           },
         }:
         let
@@ -130,6 +130,7 @@
               (productionFiles ./packages/contracts)
               (productionFiles ./packages/effect-acp)
               (productionFiles ./packages/shared)
+              (productionFiles ./packages/terminal-ghostty)
               integrationPackages
               ./scripts/lib/public-config.ts
               ./scripts/lib/tagged-source-version.ts
@@ -162,6 +163,7 @@
               integrationPackages
               ./scripts/lib/cli-assets.ts
               ./scripts/lib/cli-external-packages.ts
+              ./scripts/lib/compile-cache.ts
               ./scripts/lib/public-config.ts
               ./scripts/lib/tagged-source-version.ts
             ];

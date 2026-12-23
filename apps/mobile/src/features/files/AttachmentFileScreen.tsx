@@ -87,7 +87,7 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
     params.htmlRender === "1" && htmlRenderBridge !== undefined && uri ? htmlRenderBridge : null,
   );
   // A file only the native viewer can show opens it as soon as the file resolves.
-  if (nativeViewer === "pending" && uri) {
+  if (nativeKind && (nativeViewer === "pending" || nativeViewer === null) && uri) {
     setNativeViewer("open");
     setNativeOpen(true);
   }

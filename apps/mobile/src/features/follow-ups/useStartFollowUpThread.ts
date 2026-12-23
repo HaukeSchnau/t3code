@@ -31,7 +31,7 @@ import { serverEnvironment } from "../../state/server";
 import { readEnvironmentScope } from "../../state/session";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { scheduledTaskDefaultModel } from "../settings/scheduledTaskDraft";
+import { scheduledTaskDefaultModel } from "@t3tools/client-runtime/scheduled-task-model";
 
 export function failureMessage(result: AtomCommandResult<unknown, unknown>): string | null {
   if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return null;
