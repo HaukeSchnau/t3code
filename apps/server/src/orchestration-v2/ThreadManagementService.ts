@@ -1359,7 +1359,7 @@ const make = Effect.gen(function* () {
     });
     if (!isListedThreadLineage(thread.lineage) || isDelegatedAppThread(thread)) {
       return yield* reject(
-        "Asks from this thread don't reach the user. Put what you need in your report to the parent thread, which can ask.",
+        "Asks from this thread don't reach Needs you. A subagent puts what it needs in its report to the parent thread, which can ask; a side chat uses its question tool.",
       );
     }
     if (input.askId !== undefined) {
@@ -1392,13 +1392,17 @@ const make = Effect.gen(function* () {
     );
     const { asks } = (yield* orchestrator.getThreadRecords(threadId, [])).thread;
     const openAsks = threadOpenAsks(asks);
-    if (input.ask === "") return { askId, openAsks };
+    const ended = asks?.find((ask) => ask.id === askId);
     // The user may have answered it, or the turn ended, while the command was on its way.
+    if (input.ask === "") {
+      return ended?.status === "withdrawn"
+        ? { askId, openAsks }
+        : yield* reject(endedAskProblem(ended));
+    }
     const standing = openAsks.find(
       (ask) => ask.id === askId || (input.askId === undefined && ask.text === input.ask),
     );
     if (standing !== undefined) return { askId: standing.id, openAsks };
-    const ended = asks?.find((ask) => ask.id === askId);
     return yield* reject(ended === undefined ? NO_TURN_TO_ASK_FROM : endedAskProblem(ended));
   });
 

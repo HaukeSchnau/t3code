@@ -847,7 +847,7 @@ export const make = Effect.gen(function* () {
         at: dueAt,
         text:
           need.source === "ask"
-            ? (need.text ?? "Input")
+            ? (subjectOpenAsk(need.id, shell)?.text ?? need.text ?? "Input")
             : need.source === "guest"
               ? "Guest message"
               : REQUEST_LABELS[need.kind === "approval" ? "approval" : "input"],
