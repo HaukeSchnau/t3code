@@ -43,7 +43,8 @@ Tower suspends when idle, and an open T3 connection counted as use. The MacBook 
 its T3 app stayed connected with nobody there. `GET /api/server/idle` (`t3 status idle --json`) now
 carries `lastClientUseAt`, when a client last reported someone interacting with it, and fleet's
 `hosts/tower/live-connections-busy.sh` ignores T3's connections 30 minutes after that. Focus doesn't
-count, since a window keeps it on a computer nobody sits at.
+count, since a window keeps it on a computer nobody sits at. Typing in the terminal and working in a
+thread pop-out count through `apps/web/src/lib/clientInteraction.ts`.
 
 ## Removal
 
