@@ -1943,6 +1943,10 @@ export const t3Default = (
       if (question !== undefined) sample.answered.add(question.requestId);
       return { sequence: 1 };
     }
+    case "ask_and_continue": {
+      const askId = input.askId ?? "declared:ask-1";
+      return { askId, openAsks: input.ask === "" ? [] : [{ askId, text: input.ask }] };
+    }
     case "html_preview":
       return { width: 728, contentHeight: 560, capturedHeight: 560, consoleMessages: [] };
     case "html_render":

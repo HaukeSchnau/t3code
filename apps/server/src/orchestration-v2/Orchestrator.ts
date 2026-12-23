@@ -5614,12 +5614,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? { runs: [], latestUserReplyAt: null, queuedReplyId: null }
         : yield* Effect.gen(function* () {
             const { runs } = yield* projectionStore.getThreadRecords(command.threadId, ["runs"], {
-              runIds: [
-                turnEndRunId,
-                ...(current.asks ?? []).flatMap((ask) =>
-                  ask.source.type === "turn_end" ? [ask.source.runId] : [],
-                ),
-              ],
+              runIds: [turnEndRunId],
             });
             const ended = runs.find((run) => run.id === turnEndRunId)?.completedAt ?? null;
             if (ended === null) return { runs, latestUserReplyAt: null, queuedReplyId: null };
@@ -20279,7 +20274,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             command.type === "queued-run.reorder" ||
             // A group the thread already has changes nothing; a launch claims its command id this way.
             command.type === "thread.group.set" ||
-            // Nor is a stale detector result, or dismissing an ask that already ended.
+            // Nor is asking the same again, or ending an ask that already ended.
             command.type === "thread.ask.raise" ||
             command.type === "thread.ask.withdraw" ||
             command.type === "thread.ask.dismiss" ||

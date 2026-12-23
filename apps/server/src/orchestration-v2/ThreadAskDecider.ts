@@ -37,7 +37,7 @@ export type ThreadAskCommand = Extract<
   }
 >;
 
-type AskRun = Pick<OrchestrationV2Run, "id" | "status" | "completedAt">;
+type AskRun = Pick<OrchestrationV2Run, "id" | "completedAt">;
 
 const isAskReply = Schema.is(AskReplyContextRecord);
 const isPageRecord = Schema.is(HtmlRenderContextRecord);
@@ -74,13 +74,8 @@ function trimAsks(
   return kept.toReversed();
 }
 
-/**
- * A turn-end ask from the detector. A lost question's ask and a failed run's neither replace one
- * nor are replaced by one.
- */
-const isDetectedTurnEnd = (
-  ask: ThreadAsk,
-): ask is ThreadAsk & { readonly source: { readonly type: "turn_end" } } =>
+/** An ask the agent declared itself (`ask_and_continue`). Several can wait at once. */
+export const isDeclaredAsk = (ask: ThreadAsk) =>
   ask.source.type === "turn_end" && ask.lostQuestion === undefined && ask.failedRun === undefined;
 
 /** The open failed-run ask of `runId`, or of any run when `runId` is undefined. */
@@ -101,17 +96,17 @@ const resolve = (
 
 /**
  * Applies an ask command to the thread. A command with nothing to change returns the thread
- * itself, so a late detector, a repeated dismiss, or a withdraw of a resolved ask is a no-op.
+ * itself, so a repeated ask or dismiss, or a withdraw of a resolved ask is a no-op.
  */
 export function decideThreadAskCommand(input: {
   readonly thread: OrchestrationV2AppThread;
   readonly command: ThreadAskCommand;
   readonly now: DateTime.Utc;
-  /** Only a `turn_end` raise reads these: its run, and the runs of the thread's `turn_end` asks. */
+  /** Only a `turn_end` raise reads it: the run it names. */
   readonly runs: ReadonlyArray<AskRun>;
   /**
-   * When the user's latest reply arrived (`ProjectionStore.getLatestUserReply`); for a lost
-   * question, of the replies no longer queued.
+   * When the user's latest reply after the run arrived (`ProjectionStore.getLatestUserReply`); for
+   * a lost question, of the replies no longer queued.
    */
   readonly latestUserReplyAt: DateTime.Utc | null;
   /** For a lost question without such a reply: the newest reply still queued after its run. */
@@ -129,36 +124,32 @@ export function decideThreadAskCommand(input: {
   if (command.type === "thread.ask.page-version") {
     if (thread.archivedAt !== null || thread.deletedAt !== null) return thread;
     const { renderId, attachmentId } = command;
-    const decided =
+    const isPageAsk = (ask: ThreadAsk) =>
+      ask.source.type === "page" && ask.source.renderId === renderId;
+    const waiting = asks.find((ask) => ask.status === "open" && isPageAsk(ask));
+    const base = { commandId: command.commandId, threadId: thread.id };
+    const change: ThreadAskCommand | undefined =
       command.ask === undefined
-        ? thread
-        : decideThreadAskCommand({
-            ...input,
-            command:
-              command.ask === ""
-                ? {
-                    type: "thread.ask.withdraw",
-                    commandId: command.commandId,
-                    threadId: thread.id,
-                    renderId,
-                  }
-                : {
-                    type: "thread.ask.raise",
-                    commandId: command.commandId,
-                    threadId: thread.id,
-                    askId: ThreadAskId.make(`page:${attachmentId}`),
-                    source: {
-                      type: "page",
-                      renderId,
-                      ...(command.runId === undefined ? {} : { runId: command.runId }),
-                    },
-                    text: command.ask,
-                  },
-          });
+        ? undefined
+        : command.ask !== ""
+          ? {
+              ...base,
+              type: "thread.ask.raise",
+              askId: ThreadAskId.make(`page:${attachmentId}`),
+              source: {
+                type: "page",
+                renderId,
+                ...(command.runId === undefined ? {} : { runId: command.runId }),
+              },
+              text: command.ask,
+            }
+          : waiting === undefined
+            ? undefined
+            : { ...base, type: "thread.ask.withdraw", askId: waiting.id };
+    const decided =
+      change === undefined ? thread : decideThreadAskCommand({ ...input, command: change });
     // The page's open ask, else its latest, records what this version showed.
-    const pageAsks = (decided.asks ?? []).filter(
-      (ask) => ask.source.type === "page" && ask.source.renderId === renderId,
-    );
+    const pageAsks = (decided.asks ?? []).filter(isPageAsk);
     const open = pageAsks.find((ask) => ask.status === "open");
     const recording = open ?? pageAsks.at(-1);
     if (recording === undefined) return decided;
@@ -268,26 +259,25 @@ export function decideThreadAskCommand(input: {
         }
         next = [...asks, raised];
       } else {
-        const endedAt = (runId: RunId) =>
-          input.runs.find((run) => run.id === runId && run.status === "completed")?.completedAt ??
-          null;
-        const ended = endedAt(source.runId);
-        if (ended === null) return thread;
-        // Queued runs can finish out of order, so completion and arrival times decide, not ordinals.
-        const after = (at: DateTime.Utc | null) => at !== null && DateTime.isGreaterThan(at, ended);
-        if (
-          after(input.latestUserReplyAt) ||
-          // Once for each run, and never under an ask of a run that ended later, in any status.
-          asks.some(
-            (ask) =>
-              isDetectedTurnEnd(ask) &&
-              (ask.source.runId === source.runId || after(endedAt(ask.source.runId))),
-          )
-        ) {
-          return thread;
+        const active = input.runs.some(
+          (run) => run.id === source.runId && run.completedAt === null,
+        );
+        const known = asks.find((ask) => ask.id === command.askId);
+        if (!active) return thread;
+        if (known !== undefined) {
+          // It keeps the run that asked and its time; an ask that ended stays ended.
+          return known.status === "open" && isDeclaredAsk(known)
+            ? withAsks(
+                asks.map((ask) =>
+                  ask === known
+                    ? { ...raised, source: known.source, raisedAt: known.raisedAt }
+                    : ask,
+                ),
+              )
+            : thread;
         }
-        const open = asks.find((ask) => ask.status === "open" && isDetectedTurnEnd(ask));
-        next = [...asks.map((ask) => (ask === open ? resolve(ask, "replaced", now) : ask)), raised];
+        if (asks.some((ask) => ask.status === "open" && ask.text === command.text)) return thread;
+        next = [...asks, raised];
       }
       // A new ask needs the user: the thread returns to the inbox, and a settled one comes back.
       const returned = { ...withAsks(next), returnedAt: raised.raisedAt };
@@ -296,12 +286,7 @@ export function decideThreadAskCommand(input: {
         : returned;
     }
     case "thread.ask.withdraw": {
-      const open = asks.find(
-        (ask) =>
-          ask.status === "open" &&
-          ask.source.type === "page" &&
-          ask.source.renderId === command.renderId,
-      );
+      const open = asks.find((ask) => ask.status === "open" && ask.id === command.askId);
       return open === undefined
         ? thread
         : withAsks(asks.map((ask) => (ask === open ? resolve(ask, "withdrawn", now) : ask)));
@@ -432,8 +417,8 @@ type ReplyMessage = Parameters<typeof isUserReply>[0] &
 /**
  * A queued reply the agent will not get as an answer (cancelled, or edited into a command) passes
  * each ask it answered to the user's next reply after that ask, else opens it, unless a newer ask
- * took the same place. A lost question goes only to a reply still queued, with which the agent
- * gets the question.
+ * of the same page, or a newer failure, took its place. A lost question goes only to a reply still
+ * queued, with which the agent gets the question.
  */
 export function threadAfterCancelledReply(
   thread: OrchestrationV2AppThread,
@@ -452,8 +437,7 @@ export function threadAfterCancelledReply(
   // A thread has one failure waiting, so a newer failed run's ask holds an older one's slot.
   const sameSlot = (left: ThreadAsk, right: ThreadAsk) =>
     left.source.type === "turn_end"
-      ? (isDetectedTurnEnd(left) && isDetectedTurnEnd(right)) ||
-        (left.failedRun !== undefined && right.failedRun !== undefined)
+      ? left.failedRun !== undefined && right.failedRun !== undefined
       : right.source.type === "page" && right.source.renderId === left.source.renderId;
   // The rule of `ProjectionStore.getLatestUserReply`: a send cancelled before it ran is no reply.
   const replies = transcript.messages

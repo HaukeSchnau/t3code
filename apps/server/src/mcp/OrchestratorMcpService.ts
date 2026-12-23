@@ -314,6 +314,7 @@ export function threadManagementFailure(error: unknown): OrchestratorMcpFailure 
         `${error.message} Send with mode: "auto" or "queue" to start a new turn there.`,
       );
     case "ThreadManagementRunOutputRejectedError":
+    case "ThreadManagementAskRejectedError":
       return failure("invalid_request", error.message);
     case "ThreadManagementThreadNotInterruptibleError":
       return failure("thread_not_interruptible", error.message);

@@ -18,7 +18,11 @@ export const THREAD_ASK_TEXT_MAX_LENGTH = 120;
 export const THREAD_ASK_LIMIT = 20;
 
 export const ThreadAskSource = Schema.Union([
-  /** A turn of a top-level thread ended waiting on the user. */
+  /**
+   * The run of a top-level thread that needs the user: its agent asked with `ask_and_continue`, or
+   * the run lost a question or failed (`lostQuestion`, `failedRun`). The type keeps its first name,
+   * since older clients decode this union strictly.
+   */
   Schema.Struct({ type: Schema.Literal("turn_end"), runId: RunId }),
   /**
    * A page (`html_render`) asks the reader for input. `renderId` is its first version's id;
@@ -46,7 +50,7 @@ export const ThreadAskStatus = Schema.Literals([
 ]);
 export type ThreadAskStatus = typeof ThreadAskStatus.Type;
 
-const THREAD_ASK_WHY_MAX_LENGTH = 200;
+export const THREAD_ASK_WHY_MAX_LENGTH = 200;
 export const THREAD_ASK_OPTION_MAX_LENGTH = 60;
 export const THREAD_ASK_OPTIONS_MAX = 5;
 export const THREAD_ASK_QUESTION_MAX_LENGTH = 4_000;
@@ -109,7 +113,7 @@ export const ThreadAsk = Schema.Struct({
   /**
    * A page ask's record of what each version of the page showed, newest last and bounded: the
    * line, or null for none. A page's send answers with the line its version showed. Absent on
-   * page asks raised before versions were recorded, and on turn-end asks.
+   * page asks raised before versions were recorded, and on `turn_end` asks.
    */
   shown: Schema.optional(
     Schema.Array(
@@ -153,15 +157,3 @@ export const threadOpenAsks = (
         ]
       : [],
   );
-
-/**
- * The run whose ending an ask stands in for, so that ending needs no ask and no Done of its own:
- * a turn-end ask's run in any status, or the run that last set a page's ask unless the agent
- * withdrew it (an answered or dismissed page ask still covers it).
- */
-export const askedRunId = (ask: Pick<ThreadAsk, "source" | "status">): RunId | undefined =>
-  ask.source.type === "turn_end"
-    ? ask.source.runId
-    : ask.status === "withdrawn"
-      ? undefined
-      : ask.source.runId;

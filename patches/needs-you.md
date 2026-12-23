@@ -5,22 +5,40 @@
 The user starts agents and leaves, and comes back when a thread needs them or is done. Upstream
 shows a turn that ended on a question in prose as the same Completed as finished work, keeps a page
 that waits for input under Working, and treats opening a thread as handling it. Only the question
-tool avoids this: its thread leaves Working and shows Awaiting Input until answered. On the fork
-maintainer's hosts, agents asked in prose more often than with the question tool, and 27% of those
-prose asks waited over two hours or never got a reply.
+tool avoids this: its thread leaves Working and shows Awaiting Input until answered. But it blocks
+the turn, and other agents' messages queue behind it, so a coordinator wrote "waiting on you: ..."
+into a message instead, which reached nobody.
+
+Until 23 December 2026 a text-generation model read each finished turn and raised an ask when it
+guessed that the turn waited on the user. From 5 to 23 December it raised 82 on one host, and the
+maintainer dismissed 41. Of the 82 endings, 30 were real and new, 26 repeated an open ask or
+reminded of one, 12 were wrong and 14 unclear; 8 long coordinator threads raised 52. Agents now
+declare what they need, and nothing reads their messages for questions.
 
 ## Required behavior
 
 - An ask is something an agent needs from the user, stored on the thread with a start and an end.
   Visiting the thread never ends it; acting does.
-- Two sources raise asks: a `turn_end` ask when a top-level thread's turn ends waiting on the
-  user, and a `page` ask when a page asks its reader for input: `html_render` and `html_render_update`
-  take an optional `ask`, one line under 120 characters (longer text is cut), and an update with
-  `ask: ""` withdraws it. An update without `ask` leaves the page's ask as it is. A page has one
-  ask under one id while it waits: an update that asks a different line changes its text and keeps
-  its first raise time. A reply answers an ask only with the line the user saw (below), so an old
-  "Approve the npm release?" never answers "Rotate the registry token?". A question its run lost
-  is a `turn_end` ask of that run that also carries `lostQuestion`.
+- Asks have two sources. A `turn_end` ask belongs to a run of a top-level thread: its agent declared
+  it with `ask_and_continue`, or the run lost a question (`lostQuestion`) or failed (`failedRun`).
+  The source keeps the name it had when a model read turn ends, and a declared ask is one without
+  either field, because older clients decode the union strictly: they show all of them as ordinary
+  questions. A `page` ask is a page asking its reader for input: `html_render` and
+  `html_render_update` take an optional `ask`, one line under 120 characters (longer text is cut),
+  and an update with `ask: ""` withdraws it. An update without `ask` leaves the page's ask as it is.
+  A page has one ask under one id while it waits: an update that asks a different line changes its
+  text and keeps its first raise time. A reply answers an ask only with the line the user saw
+  (below), so an old "Approve the npm release?" never answers "Rotate the registry token?".
+- `ask_and_continue` returns at once: it neither blocks the turn nor holds queued messages. It takes
+  the decision in one line (`ask`, 120 characters), up to five `options` of 60 characters and a
+  one-line `why` (200), and returns the ask's id with every open ask of the thread. A thread can
+  hold several, and one never replaces another. The same text as an ask that is open returns that
+  ask and raises nothing. With an `askId` it changes that open ask in place, which keeps its raise
+  time and its run, or withdraws it when `ask` is empty. Any open ask of the thread can be
+  withdrawn, but only a declared one changes: a page's line belongs to its versions, and a lost
+  question's and a failure's to their run. An `askId` that is unknown or no longer open fails and
+  says what became of the ask. Raising needs a running turn. A thread the user's lists do not show
+  (a subagent, a delegated task, a side chat) is refused and told to report to its parent.
 - A question survives its session. A question-tool request (`user_input`) that a provider failure
   closed becomes an ask on a top-level thread once its run ends `failed`, or `cancelled` by a
   restart that came before the failure was written. The failure marks the request
@@ -41,10 +59,9 @@ prose asks waited over two hours or never got a reply.
   then answers the ask instead, as if the ask had been open when it arrived; cancelling that reply
   opens the ask. Neither read counts a command (`isSlashCommand`: `/compact`,
   `/compact <instructions>`, `/goal`, a provider's own), which answers no ask; the store runs that
-  same function over the rows it reads. The detector's known gap below does not apply to lost
-  questions. An archived thread's question still goes to the decider, which drops it and records
-  the raise, so unarchiving never brings back an old question. A lost question's ask neither
-  replaces the detector's turn-end asks nor is replaced by them.
+  same function over the rows it reads. An archived thread's question still goes to the decider,
+  which drops it and records
+  the raise, so unarchiving never brings back an old question.
 - No message stores a lost question. When the server builds a message's provider input, at a
   turn's start or a steer, it quotes each lost question whose ask that message answers
   (`answeredBy`). A reply sent from the ask reads as its answer, followed by the question its tool
@@ -68,14 +85,15 @@ prose asks waited over two hours or never got a reply.
   land in either order, so both trigger the check, and a start raises what a crash kept from being
   raised. On srv-2 all 15 questions lost in the first weeks were `cancelled` live requests in
   `failed` runs.
-- Lost questions keep an existing wire shape: an older client reads the ask as its run's turn-end
-  ask and ignores `lostQuestion` and `closedByFailure`, so it shows an ordinary question. Thread
+- Lost questions keep an existing wire shape: an older client reads the ask as its run's
+  `turn_end` ask and ignores `lostQuestion` and `closedByFailure`, so it shows an ordinary question.
+  Thread
   lists don't carry `lostQuestion`; the triage card (web and mobile) and the web ask line read it
   from the thread's detail and show every question with its choices under the line.
 - An ask ends when the user sends a user-authored message to the thread (any client, a
   notification reply, a page's `t3.send`), when the user chooses No reply needed for one ask or all
-  of them, when the thread is settled, when the agent withdraws a page ask or asks a different
-  line on the same page, or when a newer `turn_end` ask replaces the open one. A later turn that ends without an ask does not end it.
+  of them, when the thread is settled, when the agent withdraws it, or when a newer failure takes a
+  failed run's place. A turn that ends does not end it.
   Messages from agents, the server, notifications, delegated results, scheduled prompts,
   continuations (Resume, automatic retries), commands (`isSlashCommand`) and
   messages with no text, attachment or context do not end asks. Clients send `/compact` just ahead
@@ -83,15 +101,12 @@ prose asks waited over two hours or never got a reply.
 - Cancelling the queued reply that answered asks passes them to the user's next reply sent after
   the ask (a reply bound to an ask takes only that ask, and only while its run is still queued, so a run that started, failed or ended keeps what it was told), or opens them again when there is none, because the agent never got the reply.
   Editing the queued reply into a command does the same, since a command answers no ask. An ask
-  stays as it is when a newer ask, open or ended, took the same place. A bound reply that takes an
+  stays as it is when a newer ask of the same page, or a newer failure, open or ended, took its place;
+  a declared ask has no such place, so it always passes on or opens. A bound reply that takes an
   ask this way is stamped again in the same commit, so the agent reads it as the answer.
-- A `turn_end` ask lands only while no user-authored message arrived after its run ended, so a
-  slow detector cannot raise what the user already answered. A queued reply cancelled before it ran
-  does not count. Queued runs can finish out of order, so arrival and completion times decide, not
-  run order: an ask never lands under any recorded ask (open or ended) of a run that ended later,
-  and it replaces the open ask of a run that ended earlier. Known gap: a reply queued behind
-  another run makes the detector skip the run that ended before the reply, and cancelling that
-  reply later does not bring the ask back.
+- A lost question's or a failed run's ask lands only while no user-authored message arrived after
+  its run ended, so a late raise never asks what the user already answered. A queued reply cancelled
+  before it ran does not count.
 - A new ask brings a settled thread back. Open asks block auto-settle. A snoozed thread stays
   hidden with asks it already had, and wakes for an ask raised after it was snoozed.
 - A thread made from another thread's state (a subagent, a side chat, a fork) starts with no asks:
@@ -106,40 +121,12 @@ prose asks waited over two hours or never got a reply.
   oldest ask. Run state does not matter, so a working thread whose page asks still needs the user.
   A failed run is a need only through the `turn_end` ask with `failedRun` that the server raises
   when nothing resumes it (patches/run-endings.md).
-- A `turn_end` ask is written for someone who has not read the thread: its text is the decision
-  in one line, and it carries the choices the agent offered (`options`, two to five short replies
-  in the user's words) and one line of why (`why`). Both are optional, so asks from before them,
-  and page asks, show their line alone. Apps from before them read the shell and thread without
-  the two fields, and drop a reply's `ask` context record, showing its reference as an unavailable
-  chip that reads "Answer to: ..." (checked by decoding with the base's contracts).
-- The detector prefers a missed need to a false one (the maintainer's call after the first ten
-  days: 6 of 18 turn-end asks were false). Its prompt counts as no ask: a need another agent,
-  thread or service owes; a question another thread asks the user itself; "I'll ask you at 09:15";
-  the agent's own next steps and facts with nothing for the user to do; the user's own question
-  repeated back; and anything it is unsure of. A hand-off stated rather than asked ("Whether to
-  send those three is your call") counts, and each hand-off counts on its own: a relay or status
-  report in the same message does not cancel it.
-- One alert per problem: the detector sees the open asks of the thread and of its orchestration
-  (its parent, its children and their siblings, listed and not archived) and raises nothing when
-  one of them already asks the user for the same thing. An open ask covers the ending only when it
-  covers every decision the message hands the user; when it covers one of two, the new ask is the
-  other one. A thread's parent is its lineage parent, else the thread whose agent sent its first
-  message (a launch). A thread that only messages another is not related. Runs of one
-  orchestration (keyed by its top thread) are read one at a time, so two runs that end on the
-  same decision raise it once; a run waits for its orchestration before it takes one of the
-  three reading slots, so a busy orchestration never holds up the others. When the model says an
-  open ask covers the ending and an agent replaced or withdrew that ask while the model read, the
-  detector reads again with the asks open then, and checks the cover again after each read (three
-  reads at most). The same holds when it was about to raise: a shown ask an agent replaced or
-  withdrew may have covered another decision of the ending, so it reads again. One the user
-  answered or dismissed meanwhile settled the decision, so it stays in every later read as cover,
-  whichever way the model answered, and the ending stays covered. Before it raises, the detector
-  reads the related asks once more and reads the ending again when one appeared meanwhile, such as
-  a sibling's page asking the same; a page raised in the moment between that read and the raise is
-  not caught (page raises do not take the detector's lock). The related
-  threads with an open ask are found by a text match on the thread payload, checked as JSON after;
-  migration 175 (`ThreadOpenAskIndex`) adds a partial index on that match. It lands on main, since
-  migration ids follow main, and reaches redesign with the next refresh from main.
+- An ask is written for someone who has not read the thread: its text is the decision in one line,
+  and it can carry choices (`options`, short replies in the user's words) and one line of why
+  (`why`). Both are optional, so page asks and asks from before them show their line alone. Apps
+  from before them read the shell and thread without the two fields, and drop a reply's `ask`
+  context record, showing its reference as an unavailable chip that reads "Answer to: ..." (checked
+  by decoding with the base's contracts).
 - A reply sent from an ask (its triage card, an option on the thread's ask line, its notification)
   carries an `ask` context record with the ask's id and line, as a page's send carries its render
   id. When the message is dispatched, the server stamps the record with how the ask stood
@@ -149,9 +136,9 @@ prose asks waited over two hours or never got a reply.
   same. The
   agent reads that the reply answers that ask, and for an ask that had ended, that it answers an
   older ask and must not be applied to another step. The reply answers only the ask it names:
-  other open asks keep waiting, and the detector does not count it as a reply that came after a
-  run, so it stops no newer `turn_end` ask. The detector's prompt still shows it as the user's
-  latest message (`getUserReplyAt`), so the model can tell when an ending hands it back. A reply without the record answers every open ask, as before, except a page's send.
+  other open asks keep waiting, and it does not count as a reply that came after a run, so it stops
+  no lost question's or failed run's ask. A reply without the record answers every open ask, as
+  before, except a page's send.
 - The record carries the ask's line as the user saw it (a notification reply quotes the line the
   notification showed). The reply answers the ask only while it is open with that same line; an
   open ask whose line changed since is stamped `replaced`, so the agent is told the reply answers
@@ -205,20 +192,10 @@ prose asks waited over two hours or never got a reply.
   While the environment is offline, a typed reply or option says "Queued as ..." from what the
   client knows. The phone posts "Sent as the answer to an older ask" when the reply endpoint
   returns `olderAsk` (mobile shows it in a dialog, as it has no toast).
-- The turn-end detector classifies the final assistant message of each completed run of a
-  top-level thread with the text-generation model (`textGenerationModelSelection`), at most three
-  at once. It skips subagent and delegated threads, runs whose stop was requested, runs that ended
-  while a request or card waited on the user (each one counts, also behind a later run's
-  approval; a later run's own request does not; a sign-in request never does; as in the shell, a
-  secret card counts only while its run is live; a link card the user answered after the run
-  ended, such as by linking, still counts), runs without a final message, runs that set or updated a page's ask
-  that the agent did not withdraw (the page's ask covers the question even once answered or
-  dismissed before the run ends; each page ask records the run that last set it, and keeps its
-  first raise time), and runs the user already answered. Failures are logged and
-  skipped.
-- T3's agent instructions tell agents to ask every decision, approval or answer with their
-  question tool, including one that comes up mid-work while they keep going. The turn-end detector
-  only reads the final message, so a question in an earlier message would never become a need.
+- T3's agent instructions tell agents to use `ask_and_continue` for a decision, approval or answer
+  when they can go on, or while other agents still report to them, and their question tool when they
+  can't. They say that a question or "waiting on you" written into a message reaches nobody, and
+  that an open ask is not repeated in later reports.
 - Web and mobile lists open with a **Needs you** section above Pinned: every listed thread that
   `threadNeedsYou` reports and that is not archived or snoozed, the one waiting longest first and
   needs without a start time after them. Settled and pinned threads count too. A thread there is
@@ -350,7 +327,7 @@ prose asks waited over two hours or never got a reply.
   on their listed parent), and `guest:<id>` for a guest's message. A link card stops waiting once
   the user writes in the thread again or a later run completes; a reply bound to an ask, and the
   run it starts, do neither (the shell's `latestUnboundUserMessageAt`, null when every reply is
-  bound, used by the shell, its SQL, reminders, auto-settle and the detector through
+  bound, used by the shell, its SQL, reminders and auto-settle through
   `userWrotePastLinkCardsAt`, which falls back to the authored time only for a shell without it). Every thread event whose
   payload is the thread carries its asks, so an ask also ends with an event that is not its own,
   such as settling. A visit's and a pull request link's events carry no thread. A
@@ -360,7 +337,7 @@ prose asks waited over two hours or never got a reply.
   nothing from before it. After that, a restart reads the events it missed. Before the cursor
   passes a run's end, the service stamps the thread's `returnedAt` (`thread.return`, a no-op
   when repeated). The cursor moves only once everything a batch of events calls for (subjects,
-  runs to read, return stamps) is recorded. A batch that fails, or a stream that breaks, is read
+  return stamps) is recorded. A batch that fails, or a stream that breaks, is read
   again from the cursor, backing off up to a minute, while the minute tick goes on.
 - One event never holds up the rest. An event of a type this build does not know, such as a row a
   newer build wrote before a downgrade, and an event whose payload lacks what the service reads of
@@ -396,43 +373,43 @@ prose asks waited over two hours or never got a reply.
   run such as a queued wake is the thread's latest. A need that ended no longer alerts: for a
   guest, that message was sent or dismissed, whatever other messages still wait; a secret card
   ends with its run, as in the shell. A
-  completion does not alert once its run has an ask: a turn-end ask in any state, or a page's ask
-  that run set unless the agent withdrew it (PR 2's rule). The completion records that it was
+  completion does not alert when its run left an ask open: agents ask while the run goes on, so an
+  ask the user answered or dismissed, or the agent withdrew, before the run ended leaves the run its
+  Done and its return to the inbox, and one still open at the end takes the Done's place, also once
+  it is resolved later (`askReplacedDone` compares the ask's `resolvedAt` with the run's end). A
+  page's ask that run set takes it in any state unless the agent withdrew it. The completion records
+  that it was
   superseded, for good, so No reply needed never brings it back, on the phone or on a browser
   catching up. It also does not alert once the user wrote in the thread or settled it, or while
   the thread waits on something else. A failure stays its own alert, except where a lost
   question's ask or a failed run's ask takes the place of the failure it was raised for
-  (`lostQuestion.failedAt`, `failedRun.failedAt`), as a turn-end ask takes a completion's: one
-  alert per problem. A failure T3 resumes does not alert (patches/run-endings.md). That ask alerts where the failure
+  (`lostQuestion.failedAt`, `failedRun.failedAt`): one alert per problem. A failure T3 resumes does
+  not alert (patches/run-endings.md). That ask alerts where the failure
   would have: it goes to devices with failure alerts on as well as those with question alerts on,
   and since it is raised after the failure, it wakes any snooze the failure woke. While background work or a
   `t3_watch` watch holds a completion, it waits, also through an outage longer than ten minutes;
   its ten minutes count from the last minute it was seen held, so a long hold still ends in one
   alert, and one whose hold ended unseen, such as during an outage, alerts when it is first seen
   free.
-- The ledger (migration 113) keeps the cursor, the subjects, one delivery row per device that
-  wants a subject, and the completed runs the turn-end detector has to read. Subject versions,
+- The ledger (migration 113) keeps the cursor, the subjects and one delivery row per device that
+  wants a subject. Its table of runs to read (`needs_you_checks`) is unused and stays, so the release
+  before 23 December 2026 still runs on the database. Subject versions,
   which browsers resume from, come from a counter on the cursor row, so pruning old subjects never
   hands a version out again. Each start prunes subjects unchanged for 30 days, but keeps needs
   still open and their reminders, so a long snooze still ends in a reminder and none reminds
   twice. One worker sends deliveries one at a time and checks each right before
   it goes out, once it holds the lock that badge and Live Activity requests share, so no delivery
-  acts on state read for another or read before a request ahead of it. An ask that replaces its run's completion takes its place (the same APNs
+  acts on state read for another or read before a request ahead of it. An ask that replaces its
+  run's failure takes its place (the same APNs
   collapse id and web notification tag) and is quiet only on a device whose APNs accepted that
-  completion; a device still waiting for the completion gets only the ask, with a sound. When a
+  failure; a device still waiting for it gets only the ask, with a sound. Any other ask has a
+  place of its own, so two asks of one run never fold into one notification. When a
   need ends (an ask answered or dismissed, a request resolved), its deliveries that have not gone
   out are cancelled. When APNs does not answer, the delivery counts as failed and goes out again a
   minute later, within the ten minutes: a missed "your turn" costs more than a second buzz, and
   the collapse id folds the copies on the phone. Every APNs request has a fifteen-second deadline,
   after which its HTTP/2 session is closed, so a stalled badge or Live Activity update never holds
   up an alert.
-- The turn-end detector reads each completed run of a listed thread that the needs-you service
-  records, by its id, so a wake queued behind it does not hide it. A read counts as done only
-  after it succeeded and raised any ask. A failed read is tried again for seven and a half
-  minutes, and so is a failed lookup or write of whether the run was read, each on its own, so a
-  failed write does not read the run again. A start reads what was left unread in the last ten
-  minutes. When reading that list fails, it is read again on the same schedule, from the last ten minutes as they are then,
-  while new runs are read meanwhile.
 - An ask, a pending question, approval or card, or a guest's message that still waits an hour
   after it started reminds once (`remind:<subject>`), each on its own. A need a snooze covered
   reminds an hour after the snooze ended, also when the user woke the thread early (the shell
@@ -573,13 +550,15 @@ Fork-owned files:
 
 - `packages/contracts/src/threadAsks.ts`: the ask entry, its source and status, the 120-character
   ask text, and the shell's open-ask summary.
-- `apps/server/src/orchestration-v2/ThreadAskDecider.ts`: raise, replace, guard, withdraw,
+- `apps/server/src/orchestration-v2/ThreadAskDecider.ts`: raise, change, guard, withdraw,
   dismiss, answer on reply, reopen on a cancelled reply, dismiss on settle; a raise also stamps
   `returnedAt`. Pure, like
   `GuestShareDecider.ts`. Keeps every open ask, every lost question whose reply waits to run, and
   the newest resolved ones, 20 in all; only a raise, withdraw or dismiss prunes, since an answer
   adds no ask.
-- `apps/server/src/orchestration-v2/TurnEndAskDetector.ts`: the reactor on completed runs.
+- `apps/server/src/mcp/toolkits/message/`: `ask_and_continue`, with `send_to_user`'s access and
+  visibility. It calls `ThreadManagementService.declareAsk`, which checks the thread, its turn and
+  the `askId`, and words each refusal for the agent.
 - `apps/server/src/orchestration-v2/LostQuestionAsks.ts`: the reactor that raises a lost
   question's ask from the orchestrator's event stream (`run.updated` and
   `runtime-request.updated`), started in `server.ts` next to `DelegatedTaskQuestionReactor`. On
@@ -587,12 +566,10 @@ Fork-owned files:
   (`ProjectionStore.getFailureClosedQuestions`), then streams from the sequence it read at.
 - `apps/server/src/orchestration-v2/userTurn.ts`: `isUserTurn`, shared by the title refresh and
   asks, and `isUserReply`, a user turn with text, an attachment or context.
-- `evals/thread-asks/`: the detector eval, with cases anonymized from the first ten days'
-  false asks, misses and duplicates.
 - `apps/web/src/state/htmlRenderOpenRequest.ts`: lets the ask line open a page's full-screen
   dialog, which the page's frame owns with the bridge the page answers through.
 - `apps/server/src/agentAwareness/NeedsYouNotifications.ts`: the event consumer that records
-  subjects, resolutions and runs to read; the count; the minute tick (held completions,
+  subjects and resolutions; the count; the minute tick (held completions,
   reminders, the digest); the delivery worker; the subjects stream for clients.
 - `apps/server/src/agentAwareness/needsYouRules.ts`: when a subject alerts (`subjectVerdict`),
   which listed thread a child's request waits on, reminder and digest times, and what a thread
@@ -600,8 +577,8 @@ Fork-owned files:
   requests on their parents and snoozes from `ThreadSettlementService.isSnoozed`), which is also
   the watch list's rule.
 - `apps/server/src/agentAwareness/NeedsYouLedger.ts` and
-  `apps/server/src/persistence/Migrations/113_NeedsYouLedger.ts`: the cursor, subjects,
-  deliveries per device and runs to read. Migration 112 is needs-you PR 2's; the migrator refuses
+  `apps/server/src/persistence/Migrations/113_NeedsYouLedger.ts`: the cursor, subjects
+  and deliveries per device. Migration 112 is needs-you PR 2's; the migrator refuses
   to skip an id, so 112 must ship first.
 - `packages/contracts/src/needsYou.ts`: the subject clients receive and `needsYou.subscribe`, and
   `NeedsYouStalled`.
@@ -610,8 +587,7 @@ Fork-owned files:
 - `apps/server/src/orchestration-v2/threadReturn.ts`: who started a run (`readRunEnd`) and when its
   end returns a thread.
 - `apps/mobile/src/features/agent-awareness/appIconBadge.ts`: the app icon count while the app runs.
-- Tests: `ThreadAskDecider.test.ts`, `ThreadAsk.test.ts`, `TurnEndAskDetector.test.ts`,
-  `NeedsYouNotifications.test.ts`.
+- Tests: `ThreadAskDecider.test.ts`, `ThreadAsk.test.ts`, `NeedsYouNotifications.test.ts`.
 - `packages/contracts/src/htmlRenderPages.ts`: the page row, list input and result, seen input,
   change tick.
 - `apps/server/src/htmlRender/HtmlRenderIndex.ts`: the index (record, index an older page, seen,
@@ -639,8 +615,9 @@ Upstream-owned hooks:
   provider's subagents) leave `asks` out of what a new thread inherits.
 - `apps/server/src/persistence/Migrations/174_ForkedThreadStaleAsks.ts`, registered in
   `Migrations.ts`, clears the copies forks took before.
-- `apps/server/src/persistence/Migrations/175_ThreadOpenAskIndex.ts`: the partial index for the
-  detector's open-ask match in `ProjectionStore.ts`; its predicate must stay that query's.
+- `apps/server/src/persistence/Migrations/175_ThreadOpenAskIndex.ts`: a partial index on threads
+  with an open ask. Its only query went with the model that read turn ends; dropping it needs a
+  migration on `main`.
 - `packages/contracts/src/orchestrationV2.ts`: `asks` and `returnedAt` on
   `OrchestrationV2AppThread`, stored in the thread's `payload_json` with no migration; `openAsks`
   on the thread shell, present only when there are some, and `returnedAt`;
@@ -681,8 +658,8 @@ Upstream-owned hooks:
   as the user's), `returnedAt` and
   `lastSnoozeWakeAt` in both shell paths, `openAsks` in the awareness snapshot and settlement
   candidates, `card` on secret and link cards, and `getLatestUserReply` (the newest
-  `isUserReply` message in SQL, without cancelled queued sends), which the guard and the detector
-  read instead of every run and message of the thread. Under the command lock the guard reads
+  `isAskAnswer` message in SQL, without cancelled queued sends), which the guard reads instead of
+  every run and message of the thread. Under the command lock the guard reads
   only messages after the run ended.
 - `apps/server/src/orchestration-v2/ThreadSettlementService.ts`: open asks block auto-settle; a
   newer ask ends a snooze; `unsettledAt` joins the anchor a finished pull request must be newer
@@ -690,9 +667,6 @@ Upstream-owned hooks:
 - `AgentAwarenessRelay.ts`, `GuestShareService.ts`, `apps/server/testkit/OrchestratorScenario.ts`, client-runtime
   `orchestrationV2Projection.ts`: the new event and command in their switches. The relay's event
   filter publishes `thread.asks-updated`.
-- `TurnEndAskDetector.ts` reads the completed runs the needs-you service records instead of its
-  own event subscription, marks each read once it succeeded, retries a failed read, and on start
-  reads what was left unread in the last ten minutes.
 - Agent awareness: `packages/shared/src/agentAwareness.ts` (open asks read as
   `waiting_for_input`, a quiet run's completion projects to nothing),
   `LocalAgentAwarenessPublisher.ts` (rows only, published as they change),
@@ -706,7 +680,7 @@ Upstream-owned hooks:
   `apns-expiration: 0`, and `sendApnsRequest`, which closes a request's HTTP/2 session at its
   deadline), `packages/contracts/src/relay.ts` (optional `attentionCount` on the
   aggregate, which older apps ignore), `threadControl/ThreadControl.ts` (the watch's waits by
-  `needsYouThreads`), `server.ts` (one ledger for the needs-you service and the detector), and
+  `needsYouThreads`), and
   `ws.ts`, `auth/RpcAuthorization.ts` and `observability/RpcInstrumentation.ts`
   (`needsYou.subscribe` with the read scope). The T3 Connect relay path (off in this fork) keeps upstream's
   five-second completion confirmation; its relay decides alerts from state transitions, so
@@ -751,18 +725,12 @@ Upstream-owned hooks:
   quiet arrival and the second arrival (`rearrive` in `NeedsYouLedger.record`) in
   `NeedsYouNotifications.ts`; `NeedsYouLedger.ts` marks a quiet delivery by its `attempted_at` and
   scopes `openDelivery` and `settle` to the `attempted_at` an attempt was picked with.
-- Text generation: `generateTurnEndAsk` on `ProviderTextGeneration`
-  (`packages/provider-core/src/server/textGeneration.ts`), its prompt in `textGenerationPrompts.ts`
-  (the open asks it is shown), its operation in `textGenerationOperations.ts`, the sanitizer in
-  `textGenerationUtils.ts` (`sanitizeTurnEndAskResult`, which also drops options such as
-  "Neither" the agent never offered, and keeps one whose words the final message has), the
-  server's `TextGeneration.ts`, and every provider: Claude runs it in a temporary directory like
-  titles, Codex, Muse and OpenCode implement it, and ACP Registry, Fx and Kiro report it
-  unsupported.
-- `packages/provider-core/src/server/orchestrationInstructions.ts`: the question-tool line, and
-  `apps/server/src/provider/agentContextBudget.json` for its measured size.
-- `apps/server/src/server.ts`: starts the detector next to the title refresh, and provides the page
-  index once for `/mcp` and the WebSocket handlers.
+- Tool surfaces: the row and summary copy in `packages/shared/src/t3McpToolPresentation.ts` and
+  client-runtime `t3ToolSummary.ts` and `work-log/t3ToolSentences.ts`, and the tools Claude may call
+  in a read-only sandbox (`ClaudeAdapter.ts`).
+- `packages/provider-core/src/server/orchestrationInstructions.ts`: the line on asking, and
+  `apps/server/src/provider/agentContextBudget.json` for its and the tool's measured size.
+- `apps/server/src/server.ts`: provides the page index once for `/mcp` and the WebSocket handlers.
 - `apps/server/src/htmlRender/HtmlRender.ts`: `publish` writes the index for a page and each later
   version (a failed index write is logged; the page still shows). `mcp/toolkits/html/` adds `ask`
   to both tools and raises or withdraws the page ask after publishing, with the calling thread's
@@ -787,15 +755,10 @@ Upstream-owned hooks:
   above the composer), `Stack.tsx` and `features/layout/workspace-overlay-routes.ts` (the `Pages`
   and `ThreadPages` routes), `features/follow-ups/FollowUpsScreen.tsx` (the Pages row),
   `features/keyboard/CommandPalette.tsx`, `components/ui/AppSymbol.android.tsx` (`doc.richtext`).
-- Actionable asks and one alert per problem: `options` and `why` on `ThreadAsk`, `ThreadOpenAsk`
-  and `thread.ask.raise` (`threadAsks.ts`, `orchestrationV2.ts`); `getOrchestrationOpenAsks` in
-  `ProjectionStore.ts`, which `TurnEndAskDetector.ts` turns into the prompt's open asks
-  (`turnEndOpenAsks`); `ask` on client-runtime `ThreadNeed` and on `needsYouCard`, and
-  `askStillOpen`; `askPushBody` and `subjectOpenAsk` in `needsYouRules.ts` and `askId` and
-  `askText` through `NeedsYouPush`, `LocalAgentAwareness.ts` and `ApnsProvider.ts`;
-  `getOrchestrationOpenAsks` also returns the orchestration's top thread, which keys the
-  detector's lock, and reads its candidates by the open-ask text match (main's migration 175
-  indexes it).
+- Actionable asks: `options` and `why` on `ThreadAsk`, `ThreadOpenAsk` and `thread.ask.raise`
+  (`threadAsks.ts`, `orchestrationV2.ts`); `ask` on client-runtime `ThreadNeed` and on
+  `needsYouCard`, and `askStillOpen`; `askPushBody` and `subjectOpenAsk` in `needsYouRules.ts` and
+  `askId` and `askText` through `NeedsYouPush`, `LocalAgentAwareness.ts` and `ApnsProvider.ts`.
 - Replies bound to their ask: `AskReplyContextRecord` (kind `ask`) in `composerContext.ts`;
   `askReplyMessage` and the agent's text for it in `packages/shared/src/composerContextReferences.ts`;
   `withAskReplyStatus`, `boundAskIds` and the bound branch of `threadAfterUserReply` in
@@ -821,8 +784,8 @@ Upstream-owned hooks:
   a failed turn's questions. Claude's question callback (`ClaudeAdapter.ts`) skips its
   withdrawal when the query has closed, read through the SDK's untyped `Query.isClosed()`; the
   query runner logs `orchestration-v2.claude-query-is-closed-missing` once when the SDK lacks it.
-  `ThreadAskDecider.ts` has the raise rule, keeps lost questions apart from the detector's
-  turn-end asks, passes a cancelled reply's lost question only to a reply still queued, keeps its
+  `ThreadAskDecider.ts` has the raise rule, passes a cancelled reply's lost question only to a reply
+  still queued, keeps its
   ask while its reply waits to run (`trimAsks`, fed by `dispatchThreadAsk`), and quotes missed
   replies for the retry hand-off (`quoteMissedReplies`); `isAskAnswer` keeps commands from
   answering asks, and `Orchestrator.ts`'s `handOverAsks` runs for a cancel and for an edit into a
@@ -840,9 +803,8 @@ Upstream-owned hooks:
 - The release's question closures go through `EventSink`'s write-time question guard with the
   released session, so an answer that commits after the release read the question as pending
   stays, with its node and card.
-- `apps/server/src/orchestration-v2/TurnEndAskDetector.ts`: skips a run that set a page ask, so a
-  page that asks and the turn that showed it do not make two asks for one question.
-  `threadAsks.ts` adds `runId` to the page source and `ThreadAskDecider.ts` moves it with the text.
+- `threadAsks.ts` adds `runId` to the page source and `ThreadAskDecider.ts` moves it with the text,
+  so a page that asks and the Done of the turn that showed it do not alert twice.
 - `packages/client-runtime`: `openAsks` on `EnvironmentThreadShell` (`state/models.ts`),
   `threadNeedsYou`, `threadNeedLabel`, `sortThreadsByNeed` and the inbox tracker's `actionable`
   (`state/threadInbox.ts`), snooze wakes for newer asks (`state/threadSettled.ts`),
@@ -901,7 +863,8 @@ Upstream-owned hooks:
 ## Removal
 
 Retire this patch when upstream tracks what agents ask the user as durable state that only acting
-ends, detects turns that end waiting on the user, and lists those threads apart from finished ones.
+ends, gives agents a way to ask without blocking their turn, and lists those threads apart from
+finished ones.
 Retire the page index and lists when upstream keeps an index of html renders with seen state; drop
 migration 112's table only with a migration that removes it. This patch's notification rules go
 when upstream notifies by who started a run and counts what needs the user on every surface. The
@@ -911,16 +874,18 @@ dismiss paths.
 
 ## Verification
 
-- `ThreadAskDecider.test.ts` covers raise, replace, the guard, runs that finish out of order, a
-  later run's ask in any status winning, page text and run updates, unsettle and `returnedAt`,
-  withdraw, dismiss one and all, trimming, answering, reopening and settle.
+- `ThreadAskDecider.test.ts` covers an agent's asks side by side, once per text and only while the
+  run goes on, one changed in place and never once it ended, page text and run updates, unsettle and
+  `returnedAt`, withdraw, dismiss one and all, trimming, answering, reopening (declared asks always,
+  a page's not under a newer one) and settle.
 - `ThreadAsk.test.ts` covers answering on a user's message (context-only too), a question card
-  answer and not an agent's or an empty message, reopening on a cancelled queued reply, a turn-end
-  ask landing past a cancelled queued reply or a Codex retry, the guard's reply read starting at
+  answer and not an agent's or an empty message, reopening on a cancelled queued reply, a lost
+  question landing past a cancelled queued reply or a Codex retry, the guard's reply read starting at
   the run's end, dismiss, settle, auto-settle refusing open asks, and unsettle through the
   orchestrator, with every shell path agreeing.
-- `TurnEndAskDetector.test.ts` covers the detector's skip rules (including a run that showed or
-  updated a page that asks, but not another run's page ask) and its guarded raise.
+- `mcp/toolkits/core.test.ts` runs `ask_and_continue` against the real orchestrator: two open asks,
+  the same text raising once, a change, a withdrawal, an `askId` that was withdrawn, dismissed or
+  never existed, and a subagent refused.
 - `ThreadSettlementService.test.ts`, client-runtime `threadInbox.test.ts` and
   `threadSnoozed.test.ts` cover settlement, snooze, the inbox and `threadNeedsYou`.
 - `ThreadForkService.test.ts` (a fork and a side chat) and provider-core
@@ -928,25 +893,13 @@ dismiss paths.
   `174_ForkedThreadStaleAsks.test.ts` clears copies, also a nested subagent's and those whose
   source already trimmed them, and keeps a thread's own asks, asks of unknown owner, and a thread
   whose source is gone or holds malformed asks.
-- `evals/thread-asks` measures the detector prompt; `evals/mcp-tool-use` secrets, follow-up and
-  question cases check the instruction line. Round 2 (Claude Haiku 5.5): 50 cases, with the
-  review's false asks, misses and duplicates; the old prompt passed 23 (it reproduced the two
-  relays, the stated hand-off and both duplicates, and gave no options or why), the new one 50 at
-  five samples each. Review round 1 added two cases where an open ask covers one of two decisions
-  the message hands the user. At ten samples the earlier prompt passed the stated hand-off 7 times,
-  the mixed old-and-new case 10 and two-hand-offs-one-covered 6; the prompt that judges each
-  hand-off on its own passed all 30, and 51 of the 52 cases (256 of 260 samples) at five samples,
-  where the miss was a why-style check that passed 8 of 10 on a rerun.
-- Round 2 tests: provider-core `textGenerationPrompts.test.ts` (the open asks in the prompt, the
-  result sanitizer), `TurnEndAskDetector.test.ts` (open asks passed, options and why raised, a
-  covered ending raising nothing, their order and limit, one run of an orchestration at a time, a
-  second read only when an agent replaced or withdrew the covering ask, another orchestration
-  reading while one waits for its lock, the prompt showing a reply bound to an ask, an answered
-  cover kept past an unrelated withdrawal, a sibling's page found before the raise, a withdrawn
-  page that covered one decision read again before the raise),
-  `ProjectionStore.test.ts` (parent, children and siblings by lineage and by launch, without
-  subagents, archived or unrelated threads, the top thread, bound replies left out of the latest
-  reply and kept in `getUserReplyAt`, a link card waiting past a bound reply and its run),
+- `evals/mcp-tool-use` `questions` cases check which way agents ask: a coordinator with delegates
+  running and an agent that can carry on (`ask_and_continue`), one with nothing left to do (the
+  question tool), a status report with nothing to ask and an ask that is already open (neither). Its
+  secrets and follow-up cases also cover the instruction line. The four new cases have not been run
+  on a model yet.
+- Replies and actionable asks: `ProjectionStore.test.ts` (bound replies left out of the latest
+  reply, a link card waiting past a bound reply and its run),
   `ThreadAsk.test.ts` (the queued bound reply that takes a cancelled reply's ask, restamped),
   `ThreadAskDecider.test.ts` (`withAskReplyStatus`, bound replies answering only their ask, also
   after a cancelled reply, a page that changes its decision), `ThreadControl.test.ts` (a
@@ -956,8 +909,8 @@ dismiss paths.
   thread; the server's stamp read from the accepted message), mobile
   `htmlRenderRouteBridge.test.ts` (a full-screen page names its version), web
   `askReply.test.ts` (offline only says queued), shared
-  `composerContextReferences.test.ts` (the label that names the decision), provider-core
-  `textGenerationPrompts.test.ts` (an offered way out kept), contracts `threadAsks.test.ts` (old
+  `composerContextReferences.test.ts` (the label that names the decision), contracts
+  `threadAsks.test.ts` (old
   asks without options, bounds) and `composerContext.test.ts` (the `ask` record).
 - Lost questions: `LostQuestionAsks.test.ts` ends a question and its run as each path leaves them
   (a session that died, a turn that failed, either order, a restart that cancelled the run first;
@@ -979,14 +932,14 @@ dismiss paths.
   answer, and not when an edit saved the ended stamp it had before the hand-over), an edited
   reply, the next reply when the answering one is edited into a command (with
   none, the ask opens), and replies with 200 context records. `ThreadAskDecider.test.ts` covers the
-  raise rule, lost questions beside the detector's asks, a cancelled reply passing a lost question
+  raise rule, a cancelled reply passing a lost question
   only to a reply still queued (not a starting one), and never to a command, the lost question kept
   past the limit while its reply waits, and `quoteMissedReplies`; `LostQuestionAsks.test.ts` also
   covers a reply reordered ahead that built its turn, a missed reply's quote in the next turn, and
   20 newer settled asks; `EffectWorker.test.ts` the steer fallback's shared receipt; the "Fork: Lost Questions" story in
   `apps/server/stories/SteeringAndStop.story.ts` a steered reply carrying its lost question;
   `ProjectionStore.test.ts` that the latest reply passes over exactly what `isSlashCommand` reads as a command, past a run of
-  commands longer than one read; `ThreadAsk.test.ts` a turn-end ask landing past a command sent
+  commands longer than one read; `ThreadAsk.test.ts` a lost question landing past a command sent
   after its run; shared `composerContextReferences.test.ts` the agent's text either way, a record
   stamped `replaced`, `missing` or ended, or naming another line, never read as the answer, a reply
   whose own reference an edit removed, the reference on its own line, `lostQuestionsAnsweredBy` and
@@ -1057,8 +1010,9 @@ dismiss paths.
   changed since.
   `HtmlRenderIndex.test.ts` covers the list's lookup by render id.
 - Notifications: `NeedsYouNotifications.test.ts` drives the service with committed events over a
-  real ledger, across restarts (an ask replacing its run's Done and No reply needed staying
-  quiet; a user's run alerting, failing and returning its thread with a wake queued behind it,
+  real ledger, across restarts (an ask that ended mid-run leaving the run its Done and one open at
+  its end taking it for good, two asks of one run alerting on their own; a user's run alerting,
+  failing and returning its thread with a wake queued behind it,
   the wake quiet; each delivery checked right before it goes out; a held completion staying
   replaced by its ask after No reply needed; a completion held past the window alerting once a
   watch closes without an event; every pending request alerting on its own, a subagent's approval
@@ -1080,12 +1034,8 @@ dismiss paths.
   alarm waits on APNs, sent to no further device once cleared, and cleared on a server where
   nothing new happens once reading works again; a hold
   across an outage, also one that ended during it; a failed read of the subjects retried;
-  settling ending an ask; versions across pruning), `TurnEndAskDetector.test.ts`
-  (reads only after success, retries within the window, also of the ledger's lookup and mark, a
-  run another process read, recovery of
-  the user's run with a wake queued behind it, also after a failed first read of that list, a later run's question and its own completed
-  secret card or a sign-in not covering it, a link card the run left waiting behind a later run's
-  approval or linked before the read), `ThreadAsk.test.ts` (`thread.return`, quiet runs
+  settling ending an ask; versions across pruning),
+  `ThreadAsk.test.ts` (`thread.return`, quiet runs
   on settled threads, a late failure on a thread settled after it),
   `ThreadNotificationCoordinator.logic.test.ts` (new subjects by version, the cursor kept before
   waiting subjects, the presentation channel, claims per environment that expire, the stream or the shells
@@ -1131,19 +1081,16 @@ dismiss paths.
   environments, nothing until a server answered, 0 once none is paired, the count written again
   on foreground, also when a write was under way).
 - Real clients (web and the iOS app): the Needs you section, No reply needed from the row, menu,
-  swipe and ask line, a reply ending an ask, and the ask line, captured on a dev server with real
-  turn-end asks from Claude Haiku and a question from Claude's question tool. Page asks arrive with
+  swipe and ask line, a reply ending an ask, and the ask line, captured on a dev server with asks a
+  model read from Claude Haiku's turn ends and a question from Claude's question tool. Page asks
+  arrive with
   `html_render` in a later change; their line, Open and Jump to it were checked with a page ask
   written into a dev database. Notifications were checked on a dev server with real Claude Haiku
-  turns and APNs off: a Done and its ask taking its place without a second sound, a quiet
-  agent-started run, a server stopped while the detector read a run still giving one ask; and on
+  turns and APNs off: a quiet agent-started run; and on
   the iOS app, the icon count clearing when the last environment is removed.
 
 ## Follow-ups
 
-- Threads that only message each other (a coordinator and another coordinator's threads) are not
-  related, so the same decision can still ask in two orchestrations. In the review, two of the
-  three threads that asked about one disk were one orchestration.
 - A retry of the run can ask the same question again: replaying the request uses the same command
   id, and a fresh pending request takes precedence in Needs you, so the lost ask stays beside it.
   If a retry can identify the request it replaces, close that lost ask then; equal question text is
@@ -1155,8 +1102,9 @@ dismiss paths.
 
 - APNs: reuse one HTTP/2 session per origin instead of a connection per push. Declined for now;
   the server sends tens of pushes a day.
-- The T3 Connect relay path keeps upstream's five-second completion confirmation, which fires
-  before the turn-end detector; the relay is off in this fork, and its alerts come from state
+- The T3 Connect relay path keeps upstream's five-second completion confirmation, which confirms
+  from thread state, not from committed events; the relay is off in this fork, and its alerts come
+  from state
   transitions, so they cannot be collapsed. Revisit if the relay is turned on.
 - Needs that were open before the first start with the ledger never remind, since no subject
   records them. Declined in review (S50): a one-time edge of the first deploy.

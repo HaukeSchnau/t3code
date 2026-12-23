@@ -13,6 +13,7 @@ import {
   ProviderInstanceId,
   RunId,
   ScheduledTaskId,
+  ThreadAskId,
   ThreadId,
   TurnItemId,
   type OrchestrationV2DomainEvent,
@@ -787,6 +788,113 @@ it.effect("captures send_to_user results for providers that drop MCP outputs", (
     ),
   ),
 );
+
+it.effect("ask_and_continue raises, changes and withdraws asks while the turn goes on", () => {
+  const childThreadId = ThreadId.make("mcp-core-child");
+  const child = McpToolAccessTestkit.liveThreadShell(childThreadId, {
+    activeRunId: RunId.make("mcp-core-child-run"),
+  });
+  return Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const ask = (args: Record<string, unknown>, caller = threadId) =>
+      server.callTool({ name: "ask_and_continue", arguments: args }).pipe(
+        Effect.provideService(McpInvocationContext.McpInvocationContext, {
+          ...scope,
+          thread: { ...scope.thread!, threadId: caller },
+        }),
+        Effect.provideService(McpSchema.McpServerClient, client),
+      );
+    const raised = (result: McpSchema.CallToolResult) =>
+      result.structuredContent as {
+        readonly askId: string;
+        readonly openAsks: ReadonlyArray<{ readonly askId: string; readonly text: string }>;
+      };
+    const stored = Effect.map(threads.getThreadRecords(threadId, []), ({ thread }) => thread.asks);
+
+    const release = raised(
+      yield* ask({
+        ask: "Approve the\n release?",
+        options: ["Ship it", "Hold it"],
+        why: "Two PRs wait for it.",
+      }),
+    );
+    expect(release.openAsks).toEqual([{ askId: release.askId, text: "Approve the release?" }]);
+    expect(yield* stored).toMatchObject([
+      {
+        id: release.askId,
+        source: { type: "turn_end", runId: "run:mcp-test" },
+        options: ["Ship it", "Hold it"],
+        why: "Two PRs wait for it.",
+        status: "open",
+      },
+    ]);
+    const token = raised(yield* ask({ ask: "Rotate the token?" }));
+    expect(token.openAsks.map(({ text }) => text)).toEqual([
+      "Approve the release?",
+      "Rotate the token?",
+    ]);
+    expect(raised(yield* ask({ ask: "Approve the release?" }))).toEqual({
+      askId: release.askId,
+      openAsks: token.openAsks,
+    });
+
+    const changed = raised(yield* ask({ ask: "Release on Monday?", askId: release.askId }));
+    expect(changed.openAsks.map(({ text }) => text)).toEqual([
+      "Release on Monday?",
+      "Rotate the token?",
+    ]);
+    const withdrawn = raised(yield* ask({ ask: "", askId: release.askId }));
+    expect(withdrawn.openAsks).toEqual([{ askId: token.askId, text: "Rotate the token?" }]);
+
+    yield* threads.dispatch({
+      type: "thread.ask.dismiss",
+      commandId: CommandId.make("dismiss-token"),
+      threadId,
+      askId: ThreadAskId.make(token.askId),
+    });
+    const problems = yield* Effect.forEach(
+      [
+        ask({ ask: "Release today?", askId: release.askId }),
+        ask({ ask: "", askId: token.askId }),
+        ask({ ask: "Release today?", askId: "no-such-ask" }),
+        ask({ ask: "" }),
+        ask({ ask: "Approve the export?" }, childThreadId),
+      ],
+      (call) => Effect.map(call, (result) => declaredFailure(result)?.message),
+    );
+    expect(problems).toEqual([
+      expect.stringContaining("withdrawn already"),
+      expect.stringContaining("The user dismissed that ask"),
+      expect.stringContaining("no ask with that id"),
+      expect.stringContaining("Say in `ask` what you need"),
+      expect.stringContaining("report to the parent thread"),
+    ]);
+    expect((yield* stored)?.map(({ status }) => status)).toEqual(["withdrawn", "dismissed"]);
+  }).pipe(
+    Effect.provide(
+      McpHttpServer.layerMessageToolkit.pipe(
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provide(McpProviderSessions.layer),
+        Layer.provideMerge(
+          layerCoreSupport({
+            seedThreads: [
+              McpToolAccessTestkit.liveThreadShell(threadId),
+              {
+                ...child,
+                lineage: {
+                  rootThreadId: threadId,
+                  parentThreadId: threadId,
+                  relationshipToParent: "subagent",
+                },
+              },
+            ],
+          }),
+        ),
+      ),
+    ),
+  );
+});
 
 it.effect("rejects an unknown organize target instead of archiving the calling thread", () => {
   const dispatched: Array<unknown> = [];

@@ -46,7 +46,11 @@ import {
   RunId,
   type RuntimeRequestId,
   type ScheduledTaskId,
+  type ThreadAsk,
+  ThreadAskId,
   ThreadId,
+  threadOpenAsks,
+  type ThreadOpenAsk,
   type TurnItemId,
 } from "@t3tools/contracts";
 import {
@@ -95,6 +99,7 @@ import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { ThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
 import { checkOutput, outputRequestProblem } from "./runOutput.ts";
+import { isDeclaredAsk } from "./ThreadAskDecider.ts";
 import { routineSpan } from "@t3tools/shared/observability";
 
 export type ThreadManagementSendMode = "auto" | "queue" | "steer" | "restart";
@@ -341,6 +346,19 @@ export class ThreadManagementRunOutputRejectedError extends Schema.TaggedError<T
   }
 }
 
+export class ThreadManagementAskRejectedError extends Schema.TaggedError<ThreadManagementAskRejectedError>()(
+  "ThreadManagementAskRejectedError",
+  {
+    threadId: ThreadId,
+    /** One of a few fixed sentences, written for the agent that asked. */
+    problem: Schema.String,
+  },
+) {
+  override get message(): string {
+    return this.problem;
+  }
+}
+
 export class ThreadManagementThreadNotInterruptibleError extends Schema.TaggedError<ThreadManagementThreadNotInterruptibleError>()(
   "ThreadManagementThreadNotInterruptibleError",
   {
@@ -454,6 +472,7 @@ export const ThreadManagementError = Schema.Union([
   ThreadManagementThreadArchivedError,
   ThreadManagementNoSteerableRunError,
   ThreadManagementRunOutputRejectedError,
+  ThreadManagementAskRejectedError,
   ThreadManagementThreadNotInterruptibleError,
   ThreadManagementProjectionLoadError,
   ThreadManagementProjectThreadsListError,
@@ -580,6 +599,21 @@ export interface ThreadManagementServiceShape {
     readonly commandId: CommandId;
     readonly json: string;
   }) => Effect.Effect<{ readonly runId: RunId }, ThreadManagementFailure>;
+  /**
+   * What `ask_and_continue` does with the asks a thread's agent declares: raises one, changes the
+   * open one `askId` names, or withdraws it when `ask` is "". Returns the thread's open asks.
+   */
+  readonly declareAsk: (input: {
+    readonly threadId: ThreadId;
+    readonly commandId: CommandId;
+    readonly ask: string;
+    readonly options?: ReadonlyArray<string> | undefined;
+    readonly why?: string | undefined;
+    readonly askId?: ThreadAskId | undefined;
+  }) => Effect.Effect<
+    { readonly askId: ThreadAskId; readonly openAsks: ReadonlyArray<ThreadOpenAsk> },
+    ThreadManagementFailure
+  >;
   readonly assertProviderInstanceEnabled: (input: {
     readonly projectId: ProjectId;
     readonly commandId: CommandId;
@@ -696,6 +730,25 @@ export function latestActiveRun(
   return projection.runs
     .filter(isActiveRun)
     .toSorted((left, right) => right.ordinal - left.ordinal)[0];
+}
+
+const NO_TURN_TO_ASK_FROM =
+  "Nothing was asked: this thread's turn has ended. Say what you need in your next turn.";
+
+/** Tells the agent why the ask it named is no longer open. */
+function endedAskProblem(ask: ThreadAsk | undefined): string {
+  switch (ask?.status) {
+    case "answered":
+      return "The user answered that ask. Their reply comes as a message.";
+    case "dismissed":
+      return "The user dismissed that ask: they saw it, and no reply is coming.";
+    case "withdrawn":
+      return "That ask was withdrawn already.";
+    case "replaced":
+      return "A newer ask took the place of that ask.";
+    default:
+      return "This thread has no ask with that id. Leave out `askId` to raise a new one.";
+  }
 }
 
 function latestSteerableRun(
@@ -1294,6 +1347,59 @@ const make = Effect.gen(function* () {
       value: checked.success,
     });
     return { runId: run.id };
+  });
+
+  const declareAsk: ThreadManagementServiceShape["declareAsk"] = Effect.fn(
+    "ThreadManagementService.declareAsk",
+  )(function* (input) {
+    const { threadId, commandId } = input;
+    const reject = (problem: string) => new ThreadManagementAskRejectedError({ threadId, problem });
+    const { thread, runs } = yield* orchestrator.getThreadRecords(threadId, ["runs"], {
+      runStatuses: ACTIVE_RUN_STATUSES,
+    });
+    if (!isListedThreadLineage(thread.lineage) || isDelegatedAppThread(thread)) {
+      return yield* reject(
+        "Asks from this thread don't reach the user. Put what you need in your report to the parent thread, which can ask.",
+      );
+    }
+    if (input.askId !== undefined) {
+      const named = thread.asks?.find((ask) => ask.id === input.askId);
+      if (named?.status !== "open") return yield* reject(endedAskProblem(named));
+      if (input.ask !== "" && !isDeclaredAsk(named)) {
+        return yield* reject(
+          "ask_and_continue can only change an ask it raised. Change a page's ask with html_render_update.",
+        );
+      }
+    } else if (input.ask === "") {
+      return yield* reject("Say in `ask` what you need, or pass the `askId` to withdraw.");
+    }
+    const run = latestActiveRun({ runs });
+    if (input.ask !== "" && run === undefined) return yield* reject(NO_TURN_TO_ASK_FROM);
+    const askId = input.askId ?? ThreadAskId.make(`declared:${commandId}`);
+    yield* dispatch(
+      input.ask === "" || run === undefined
+        ? { type: "thread.ask.withdraw", commandId, threadId, askId }
+        : {
+            type: "thread.ask.raise",
+            commandId,
+            threadId,
+            askId,
+            source: { type: "turn_end", runId: run.id },
+            text: input.ask,
+            ...(input.options === undefined ? {} : { options: input.options }),
+            ...(input.why === undefined ? {} : { why: input.why }),
+          },
+    );
+    const { asks } = (yield* orchestrator.getThreadRecords(threadId, [])).thread;
+    const openAsks = threadOpenAsks(asks);
+    if (input.ask === "") return { askId, openAsks };
+    // The user may have answered it, or the turn ended, while the command was on its way.
+    const standing = openAsks.find(
+      (ask) => ask.id === askId || (input.askId === undefined && ask.text === input.ask),
+    );
+    if (standing !== undefined) return { askId: standing.id, openAsks };
+    const ended = asks?.find((ask) => ask.id === askId);
+    return yield* reject(ended === undefined ? NO_TURN_TO_ASK_FROM : endedAskProblem(ended));
   });
 
   const waitForThread: ThreadManagementServiceShape["waitForThread"] = Effect.fn(
@@ -2574,6 +2680,7 @@ const make = Effect.gen(function* () {
     sendToThread,
     steerQueuedRun,
     submitRunOutput,
+    declareAsk,
     assertProviderInstanceEnabled,
     isProviderInstanceEnabledForProject,
     hasReceipt,

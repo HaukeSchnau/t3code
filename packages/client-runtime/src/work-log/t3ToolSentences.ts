@@ -2009,6 +2009,23 @@ const T3_TOOL_SENTENCES: ReadonlyMap<string, T3ToolSentence> = new Map<string, T
     },
   ],
   [
+    "Ask\nAsking\nAsked\na question",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Asking a question",
+            completed: "Asked a question",
+            failed: "Failed to ask a question",
+            declined: "Declined to ask a question",
+            stopped: "Stopped asking a question",
+            other: "Asking a question",
+          },
+        )}`,
+    },
+  ],
+  [
     "Write\nWriting\nWrote\nT3 feedback",
     {
       detail: ({ status }: { status: string }) =>
