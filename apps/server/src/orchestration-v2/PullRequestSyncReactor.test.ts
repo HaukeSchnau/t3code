@@ -684,44 +684,45 @@ describe("PullRequestSyncReactor", () => {
     }),
   );
 
-  it.effect("does not sweep a link an idle side chat inherited from its settled parent", () =>
-    Effect.gen(function* () {
-      const parentId = ThreadId.make("parent");
-      const inherited = makeLink(9, null, { linkedAt: "2026-08-10T00:00:00.000Z" });
-      const fixture = yield* makeHarness({
-        threads: [
-          makeSyncThread("parent", {
-            settledOverride: "settled",
-            settledAt: DateTime.makeUnsafe("2026-08-21T00:00:00.000Z"),
-            pullRequests: [inherited],
-          }),
-          makeSyncThread("side-chat", {
-            createdAt: DateTime.makeUnsafe("2026-08-15T00:00:00.000Z"),
-            lineage: {
-              parentThreadId: parentId,
-              relationshipToParent: "fork",
-              rootThreadId: parentId,
-              sideChat: true,
-            },
-            pullRequests: [inherited],
-          }),
-        ],
-        summary: (input) =>
-          Effect.fail(
-            new PullRequestOperationError({
-              operation: "summary",
-              detail: `pull request ${input.number} not found`,
-              reason: "not-found",
+  it.effect(
+    "reads a link an idle side chat inherited no more often than its settled parent does",
+    () =>
+      Effect.gen(function* () {
+        const parentId = ThreadId.make("parent");
+        const inherited = makeLink(
+          9,
+          { state: "open", updatedAt: NOW },
+          { linkedAt: "2026-08-10T00:00:00.000Z" },
+        );
+        const fixture = yield* makeHarness({
+          threads: [
+            makeSyncThread("parent", {
+              settledOverride: "settled",
+              settledAt: DateTime.makeUnsafe("2026-08-21T00:00:00.000Z"),
+              pullRequests: [inherited],
             }),
-          ),
-      });
+            makeSyncThread("side-chat", {
+              createdAt: DateTime.makeUnsafe("2026-08-15T00:00:00.000Z"),
+              lineage: {
+                parentThreadId: parentId,
+                relationshipToParent: "fork",
+                rootThreadId: parentId,
+                sideChat: true,
+              },
+              pullRequests: [inherited],
+            }),
+          ],
+        });
 
-      yield* Effect.gen(function* () {
-        const reactor = yield* startAndSweep(fixture);
-        yield* sweepFor(fixture, reactor, 60);
-        assert.deepStrictEqual(yield* Ref.get(fixture.summaryCalls), []);
-      }).pipe(Effect.provide(fixture.layer));
-    }),
+        yield* Effect.gen(function* () {
+          const reactor = yield* startAndSweep(fixture);
+          yield* Ref.set(fixture.summaryCalls, []);
+          yield* sweepFor(fixture, reactor, 14);
+          assert.deepStrictEqual(yield* Ref.get(fixture.summaryCalls), []);
+          yield* sweepAgain(fixture, reactor);
+          assert.strictEqual((yield* Ref.get(fixture.summaryCalls)).length, 1);
+        }).pipe(Effect.provide(fixture.layer));
+      }),
   );
 
   it.effect("still sweeps links a side chat watches or added after its parent settled", () =>
@@ -760,10 +761,14 @@ describe("PullRequestSyncReactor", () => {
             ],
           }),
         ],
+        summary: (input) => Effect.succeed(makeSummary(input, { updatedAt: NOW })),
       });
 
       yield* Effect.gen(function* () {
-        yield* startAndSweep(fixture);
+        const reactor = yield* startAndSweep(fixture);
+        // The first sweep also reads the settled parent's links; the next is too soon for those.
+        yield* Ref.set(fixture.summaryCalls, []);
+        yield* sweepAgain(fixture, reactor);
         assert.deepStrictEqual(
           (yield* Ref.get(fixture.summaryCalls))
             .map((call) => call.number)

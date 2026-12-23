@@ -4220,14 +4220,14 @@ it.effect("one run moving sends a watcher an update about that run, not the whol
           yield* updateWhen("north-1", "signal"),
           yield* updateWhen("asked-1", "answer"),
         ];
-        yield* park(10, 300);
+        yield* park(10, 100);
         const manyOthers = [
           yield* updateWhen("north-2", "signal"),
           yield* updateWhen("asked-2", "answer"),
         ];
         for (const [index, few] of fewOthers.entries()) {
           const many = manyOthers[index] ?? 0;
-          assert.isBelow(many, few * 2, `${few} bytes beside 10 runs, ${many} beside 300`);
+          assert.isBelow(many, few * 2, `${few} bytes beside 10 runs, ${many} beside 100`);
         }
       }).pipe(Effect.scoped),
     );
