@@ -47,6 +47,7 @@ describe("Spec: Server Restart Continuation & Recovery", () => {
           Provider.turnFailed(t1, {
             message: "The provider timed out.",
             class: "transport_error",
+            retryable: null,
             promptDropped: true,
           }),
         ),

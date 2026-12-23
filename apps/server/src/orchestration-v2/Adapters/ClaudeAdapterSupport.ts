@@ -191,6 +191,8 @@ export interface ClaudeAgentSdkQueryOpenInput {
   readonly threadId: ThreadId;
   /** A thread world's own slice, where its agent and each command it runs get their scopes. */
   readonly slice?: string;
+  /** Where a separate project's launcher starts: the SDK's cwd is the agent's view of the project. */
+  readonly hostCwd?: string;
   readonly providerSessionId: OrchestrationV2ProviderSession["id"];
   /** Reports the step the CLI is on before the turn can start, such as `mcp`; `undefined` ends it. */
   readonly onStartupPhase?: (phase: string | undefined) => Effect.Effect<void>;

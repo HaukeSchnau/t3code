@@ -23,6 +23,14 @@ that is a set of separate programs, dash as `/bin/sh`, x86-64 or Apple silicon, 
   would then need native modules built against an older glibc.
   `apps/web/vitest.config.ts` pins that browser's locale to `en-US`, because the headless shell follows the
   host's German `LANGUAGE`, and tests match English number formats.
+- `apps/server/src/process/NonBlockingSpawner.test.ts`: the truncated interpreter case runs only where the
+  native spawner falls back to the shell, and the command with its own environment gets a `PATH`,
+  because NixOS has no `/usr/bin/true`.
+- `apps/server/src/cloud/servicePreflight.test.ts`: the example home is outside `/home`, which Calder's
+  job sandbox hides, so the check would report a database it cannot inspect.
+- `apps/desktop/src/app/DesktopCliCommand.test.ts`: the fake WSL shell's `PATH` includes the directories
+  of the tools its install script calls, and it sets `__NIXOS_SET_ENVIRONMENT_DONE`, so the script's
+  login shell keeps that `PATH`.
 - `apps/desktop/src/wsl/DesktopWslEnvironment.test.ts`: the busy-runtime holder renames a shell instead of
   `cat`. A multi-call coreutils picks its program from argv[0].
 - `packages/provider-acp/src/server/clientTerminals.test.ts`: the Devin shell test passes PATH in the session
@@ -36,7 +44,9 @@ that is a set of separate programs, dash as `/bin/sh`, x86-64 or Apple silicon, 
   Calder (`CALDER=1`). The peer MCP client resolves that name with the system resolver, and NixOS reaches
   glibc's `myhostname` and `resolve` modules only through nscd, which Calder's job sandbox lacks, so
   the lookup goes to DNS and hangs. Production hosts run nscd and resolve their peers' names.
-- `apps/server/src/device/sshDeviceScript.test.ts`: the SIGTERM stop test adds the directory of `ps` to
+- `apps/server/src/persistence/Migrations.ts`: the read-ahead before a large index build runs `dd` from
+  `PATH`. Upstream calls `/bin/dd`, which NixOS lacks, so production would skip the read-ahead.
+- `apps/server/src/device/sshDeviceScript.test.ts`: both hub stop tests add the directory of `ps` to
   the script's `PATH`, because `stop` finds the hub with `ps`. Device hosts run the script with
   their login `PATH`, which has `ps` on NixOS too.
 - `apps/server/src/provider/ClaudeAuth.test.ts`: the fake `claude` runs with the host's `PATH`, not

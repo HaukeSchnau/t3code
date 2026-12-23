@@ -148,7 +148,7 @@ export function useComposerAttachmentActions(props: {
     const failureTitle = fileUris.length
       ? m(msg("Could not attach file"))
       : m(msg("Could not paste images"));
-    const maxFileBytes = capabilities?.fileAttachments?.maxUploadBytes;
+    const maxFileBytes = readFileAttachmentUploadBytes(props.serverConfig);
     return withDraftOperation(key, async (signal) => {
       try {
         const images = await convertPastedImagesToAttachments({

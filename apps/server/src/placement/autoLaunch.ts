@@ -40,6 +40,7 @@ interface LaunchParams {
   readonly clientRequestId?: string | undefined;
   readonly generateTitle?: boolean | undefined;
   readonly outputSchema?: unknown;
+  readonly reviewPullRequest?: string | undefined;
 }
 
 const unavailable = (message: string) =>
@@ -230,6 +231,9 @@ export const autoLaunch = Effect.fn("Placement.autoLaunch")(function* <A, E, R, 
           // The peer's own launch checks them, so the thread behaves as it would here.
           ...(params.generateTitle === undefined ? {} : { generateTitle: params.generateTitle }),
           ...(params.outputSchema === undefined ? {} : { outputSchema: params.outputSchema }),
+          ...(params.reviewPullRequest === undefined
+            ? {}
+            : { reviewPullRequest: params.reviewPullRequest }),
           ...(clientRequestId === undefined ? {} : { clientRequestId }),
         },
         current,

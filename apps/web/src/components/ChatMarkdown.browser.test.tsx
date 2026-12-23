@@ -2113,3 +2113,17 @@ it("follows a link to a heading in a separate reply in the same pop-out", async 
   expect(popoutScroll).toHaveBeenCalledOnce();
   expect(mainScroll).not.toHaveBeenCalled();
 });
+
+it("wraps list items for replies when the same text first rendered without them", async () => {
+  setup();
+  const text = "- An item that first showed before it could be answered.";
+  await using screen = await render(<ChatMarkdown cwd={undefined} text={text} />);
+  await screen.rerender(
+    <ChatMarkdown
+      cwd={undefined}
+      text={text}
+      renderBlock={(block, element) => <div data-testid={block.kind}>{element}</div>}
+    />,
+  );
+  await expect.element(screen.getByTestId("list-item")).toBeVisible();
+});

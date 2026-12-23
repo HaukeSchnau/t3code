@@ -503,6 +503,7 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
           const task = p.subagents[0];
           assert.isDefined(task);
           assert.equal(task.completionDelivery?.state, "claimed");
+          assert.isUndefined(p.thread.asks, "a wake that is retried asks for nobody");
         }),
 
         // After 5s backoff, the retry wake starts and delivers the child result.

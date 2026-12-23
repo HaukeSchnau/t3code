@@ -3,7 +3,6 @@ import * as NodeEvents from "node:events";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeStream from "node:stream";
-import * as NodeStreamConsumers from "node:stream/consumers";
 
 import * as ClaudeSdk from "@anthropic-ai/claude-agent-sdk";
 import type {
@@ -1956,51 +1955,40 @@ describe("ClaudeAdapter MCP sign-in", () => {
 });
 
 describe("ClaudeAdapter separate projects", () => {
-  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-    "starts the CLI through the project launcher in the host checkout",
-    () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const fileSystem = yield* FileSystem.FileSystem;
-          const hostCwd = yield* fileSystem.makeTempDirectoryScoped({
-            prefix: "t3-claude-separate-project-",
-          });
-          const options = ClaudeAdapter.withSeparateProjectLaunch(
-            ClaudeAdapter.makeClaudeQueryOptions({
-              modelSelection: CLAUDE_TEST_MODEL_SELECTION,
-              nativeThreadId: "separate-project-thread",
-              resume: false,
-              cwd: "/home/agent/app",
-              settings: DEFAULT_CLAUDE_SETTINGS,
-            }),
-            {
-              launcher: "/bin/agent-exec",
-              hostCwd,
-              cwd: "/home/agent/app",
-              id: "0123456789abcdef0123",
-              listenerAddress: async () => "127.64.1.2",
-              scratch: "/state/tmp",
-              endpoint: (endpoint) => endpoint,
-            },
-          );
-          assert.equal(options.cwd, "/home/agent/app");
-          assert.equal(options.pathToClaudeCodeExecutable, "/bin/agent-exec");
-          assert.deepEqual(options.executableArgs, ["exec", "--cwd", hostCwd, "--", "claude"]);
-
-          const spawn = options.spawnClaudeCodeProcess;
-          assert.isDefined(spawn);
-          const child = spawn({
-            command: "/bin/sh",
-            args: ["-c", "pwd -P"],
-            cwd: "/home/agent/app",
-            env: {},
-            signal: yield* Effect.abortSignal,
-          });
-          const stdout = yield* Effect.promise(() => NodeStreamConsumers.text(child.stdout));
-          assert.equal(stdout.trim(), yield* fileSystem.realPath(hostCwd));
-        }),
-      ).pipe(Effect.provide(NodeServices.layer)),
-  );
+  it("opens the CLI through the project launcher in the host checkout", () => {
+    const opened = ClaudeAdapter.withSeparateProjectLaunch(
+      ClaudeAdapter.makeClaudeQueryOptions({
+        modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+        nativeThreadId: "separate-project-thread",
+        resume: false,
+        cwd: "/home/agent/app",
+        settings: DEFAULT_CLAUDE_SETTINGS,
+      }),
+      {
+        launcher: "/bin/agent-exec",
+        hostCwd: "/srv/checkout",
+        cwd: "/home/agent/app",
+        id: "0123456789abcdef0123",
+        listenerAddress: async () => "127.64.1.2",
+        scratch: "/state/tmp",
+        endpoint: (endpoint) => endpoint,
+        slice: "t3code-world.slice",
+      },
+    );
+    assert.equal(opened.options.cwd, "/home/agent/app");
+    assert.equal(opened.options.pathToClaudeCodeExecutable, "/bin/agent-exec");
+    assert.deepEqual(opened.options.executableArgs, [
+      "exec",
+      "--cwd",
+      "/srv/checkout",
+      "--",
+      "claude",
+    ]);
+    assert.equal(opened.hostCwd, "/srv/checkout");
+    assert.equal(opened.slice, "t3code-world.slice");
+    // Its own spawn would skip the runner's, which holds and stops the agent scope.
+    assert.isUndefined(opened.options.spawnClaudeCodeProcess);
+  });
 });
 
 describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mode", () => {

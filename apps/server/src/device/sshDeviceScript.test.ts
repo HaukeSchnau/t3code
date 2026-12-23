@@ -254,12 +254,13 @@ it.effect("stop keeps the hub record and fails when the hub outlives SIGKILL", (
         `const kill = process.kill.bind(process);
 process.kill = (pid, signal) => (signal === "SIGKILL" ? true : kill(pid, signal));`,
       );
+      const ps = NodeChildProcess.execFileSync("sh", ["-c", "command -v ps"], { encoding: "utf8" });
       const run = (mode: "start" | "stop", stuck = false) =>
         NodeChildProcess.spawnSync(process.execPath, [], {
           input: remoteDeviceScript("owner", mode),
           env: {
             HOME: home,
-            PATH: `${NodePath.join(home, "bin")}:/usr/bin:/bin`,
+            PATH: `${NodePath.join(home, "bin")}:/usr/bin:/bin:${NodePath.dirname(ps.trim())}`,
             ANDROID_HOME: NodePath.join(home, "sdk"),
             ...(stuck ? { NODE_OPTIONS: `--require ${preload}` } : {}),
           },

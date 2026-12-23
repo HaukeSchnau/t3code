@@ -23,7 +23,7 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
   const homeFocused = useNavigationState((state) => state.routes[state.index]?.name === "Home");
   const listFocused = homeFocused && (workspace === null || threadsSelected === true);
   const connectionState = useWorkspaceConnectionState();
-  const { search, sidebar } = props;
+  const { search } = props;
   const onSearchQueryChange = search.onChangeText;
   const searchInputRef = useRef<TextInputInstance>(null);
   const rememberSearch = useRememberThreadSearch();

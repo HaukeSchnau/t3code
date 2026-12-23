@@ -1,7 +1,4 @@
-import {
-  clampFileAttachmentUploadBytes,
-  fileAttachmentTooLargeMessage,
-} from "@t3tools/client-runtime/state/attachments";
+import { fileAttachmentTooLargeMessage } from "@t3tools/client-runtime/state/attachments";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   isProviderSendTurnSupportedImageMimeType,
@@ -791,7 +788,7 @@ export async function convertPastedFilesToAttachments(input: {
           name,
           mimeType: file.type || "application/octet-stream",
           sizeBytes: null,
-          maxBytes: clampFileAttachmentUploadBytes(input.maxBytes),
+          maxBytes: input.maxBytes,
         }),
       );
     } catch (cause) {

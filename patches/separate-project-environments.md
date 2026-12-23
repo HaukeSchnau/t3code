@@ -24,8 +24,9 @@ execution backend.
   agent-exec replaces `XDG_RUNTIME_DIR` and drops the session bus, so a scope started there could
   not reach the user manager. Codex spawns that command without a cwd, so `ProviderProcessSpawner`
   does not route it again (`CodexAdapter.ts`). Claude points the SDK's executable at the
-  launcher and starts it in upstream's process group from the host cwd
-  (`withSeparateProjectLaunch` in `ClaudeAdapter.ts`). Antigravity does the same for every agy
+  launcher and passes the host cwd to upstream's own spawn (`withSeparateProjectLaunch` in
+  `ClaudeAdapter.ts`), which holds and stops the agent scope; a spawn of its own would leave each
+  scope running. Antigravity does the same for every agy
   runtime, text generation included, through `separateProjectAcpSpawn` in `AntigravityDriver.ts`;
   `AcpSpawnInput.slice` puts a thread world's agy scope in the world's slice.
 - Codex, Claude and Antigravity show the agent its visible cwd in thread, turn and `session/new`

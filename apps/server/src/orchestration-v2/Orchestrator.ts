@@ -4072,12 +4072,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     );
 
+  // Whether the delegated results this run's wake carried go out again in another wake.
+  const wakesAgain = Effect.fnUntraced(function* (threadId: ThreadId, runId: RunId) {
+    const wake = (yield* projectionStore.getRunMessage(threadId, runId))?.delegatedCompletion;
+    if (wake === undefined) return false;
+    const { subagents } = yield* projectionStore.getThreadRecords(threadId, ["subagents"], {
+      subagentRunIds: [wake.parentRunId],
+    });
+    return subagents.some(
+      ({ id, completionDelivery }) =>
+        wake.taskIds.includes(id) &&
+        (completionDelivery?.state === "pending" || completionDelivery?.state === "claimed"),
+    );
+  });
+
   // Fork (patches/run-endings.md): a failed run T3 resumes once, or puts in Needs you. A pending
   // continuation keeps a delegated task open, so this is written before the parent hears.
   const answerFailedRun = Effect.fn("Orchestrator.answerFailedRun")(function* (
     threadId: ThreadId,
     runId: RunId,
   ) {
+    if (yield* wakesAgain(threadId, runId)) return false;
     const ended = yield* readRunEnding(projectionStore.getThreadRecords, threadId, runId);
     if (ended === null || ended.ending === null) return false;
     const { thread, run, ending } = ended;

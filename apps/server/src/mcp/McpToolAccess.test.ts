@@ -709,6 +709,7 @@ const LaunchProbeToolkit = Toolkit.make(
       interactionMode: Schema.optional(ProviderInteractionMode),
       generateTitle: Schema.optional(Schema.Boolean),
       outputSchema: Schema.optional(Schema.Record(Schema.String, Schema.Json)),
+      reviewPullRequest: Schema.optional(Schema.String),
     }),
   }),
 );
@@ -794,10 +795,15 @@ it.effect.each([
       title: "Summarize the logs",
       generateTitle: true,
       outputSchema: { type: "object" },
+      reviewPullRequest: "https://github.com/acme/app/pull/7",
     }).pipe(Effect.provide(server));
     expect(outcome).toBe("box");
     const [args] = yield* Ref.get(sent);
-    expect(args).toMatchObject({ generateTitle: true, outputSchema: { type: "object" } });
+    expect(args).toMatchObject({
+      generateTitle: true,
+      outputSchema: { type: "object" },
+      reviewPullRequest: "https://github.com/acme/app/pull/7",
+    });
     expect(args?.workspaceStrategy).toEqual(workspace);
   }),
 );

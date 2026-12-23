@@ -39,6 +39,8 @@ archived or deleted since, so it never brings a settled thread back.
   (patches/restart-continuation-settlement.md). It replaces the start retry for continuations the
   provider never took, which it carries on with their cause and crash budget. Every failed source
   goes through `runEnding`, whichever effect woke it, so only a restart's continuation starts again.
+  A failed wake for a delegated result gets neither while its results are pending or claimed again:
+  upstream delivers them in another wake, with its own backoff, and only the last failure is answered.
 - A process exit records the background work it cut on the run, as before, but wakes the run only
   when its turn already ended. A live turn ends from that exit: a failure is answered above, and a
   completion is woken by `Orchestrator.wakeCutWork`, which runs on the completion and on the

@@ -2536,6 +2536,7 @@ function markdownIslandOptions(state: ChatMarkdownComponentState): MarkdownIslan
       imageBaseDir ?? cwd,
       homeDirectory,
       onTaskListChange !== undefined,
+      renderBlock !== undefined,
     ],
     isIsland: (node) => {
       switch (node.tagName) {

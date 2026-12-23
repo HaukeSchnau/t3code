@@ -345,8 +345,23 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
         const home = yield* fs.makeTempDirectoryScoped();
         const linuxHome = yield* fs.makeTempDirectoryScoped();
         const aliasDir = `${linuxHome}/alias`;
-        const distroPath = `${aliasDir}:${linuxHome}/.local/bin:/usr/bin:/bin`;
-        const distroEnv = { HOME: linuxHome, PATH: distroPath, WSL_DISTRO_NAME: "Ubuntu" };
+        // NixOS keeps the script's tools outside /usr/bin and /bin, and its /etc/profile resets PATH
+        // in a login shell unless the first variable is set.
+        const tools = NodeChildProcess.execFileSync("sh", ["-c", "command -v mkdir awk grep"], {
+          encoding: "utf8",
+        })
+          .trim()
+          .split("\n")
+          .map((tool) => path.dirname(tool));
+        const distroPath = [aliasDir, `${linuxHome}/.local/bin`, "/usr/bin", "/bin", ...tools].join(
+          ":",
+        );
+        const distroEnv = {
+          __NIXOS_SET_ENVIRONMENT_DONE: "1",
+          HOME: linuxHome,
+          PATH: distroPath,
+          WSL_DISTRO_NAME: "Ubuntu",
+        };
         for (const profile of [".profile", ".zprofile"]) {
           yield* fs.writeFileString(path.join(linuxHome, profile), "echo 'Welcome to Ubuntu'\n");
         }

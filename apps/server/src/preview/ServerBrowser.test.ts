@@ -3212,7 +3212,7 @@ it.live("a snapshot's console entries include what the page threw and never caug
   Effect.scoped(
     Effect.gen(function* () {
       const chromiumBrowser = yield* Effect.acquireRelease(
-        Effect.promise(() => chromium.launch({ headless: true })),
+        Effect.promise(() => chromium.launch(testChromiumLaunch)),
         (launched) => Effect.promise(() => launched.close()),
       );
       const context = yield* Effect.promise(() => chromiumBrowser.newContext());
@@ -4232,7 +4232,7 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
     Effect.scoped(
       Effect.gen(function* () {
         const chromiumBrowser = yield* Effect.acquireRelease(
-          Effect.promise(() => chromium.launch({ headless: true })),
+          Effect.promise(() => chromium.launch(testChromiumLaunch)),
           (launched) => Effect.promise(() => launched.close()),
         );
         const context = yield* Effect.promise(() => chromiumBrowser.newContext());

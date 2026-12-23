@@ -195,7 +195,7 @@ it.layer(NodeServices.layer)("service preflight database", (it) => {
   ] as const)("the steps for %s name its database and home", ([, directory, file]) =>
     Effect.gen(function* () {
       const path = yield* Path.Path;
-      const home = path.resolve("/home/me");
+      const home = path.resolve("/srv/home/me");
       const baseDir = path.join(home, directory);
       const databasePath = path.join(baseDir, "userdata", file);
       const { reason } = yield* askPreflight(

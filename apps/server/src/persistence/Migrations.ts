@@ -688,7 +688,7 @@ const migrationPrefetch = Effect.fn("migrationPrefetch")(
     if (!db?.file || db.bytes < 128 * MiB) return;
     const readCommand = (skip: number, count: number) =>
       ChildProcess.make(
-        "/bin/dd",
+        "dd",
         [`if=${db.file}`, "of=/dev/null", `bs=${MiB}`, `skip=${skip}`, `count=${count}`],
         {
           stdin: "ignore",

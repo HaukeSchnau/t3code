@@ -274,8 +274,8 @@ describe("split/new/close terminal shortcuts", () => {
     assert.strictEqual(label("terminal.previous", "MacIntel"), "\u21e7\u2318[");
     assert.strictEqual(label("usage.period.month", "MacIntel"), "\u2325\u23183");
     assert.strictEqual(label("composer.sendAlternate", "Linux", true), "Ctrl+Shift+Enter");
-    // Platform identifiers keep their real values: web never gets the desktop-only jumps.
-    assert.isNull(label("thread.jump.1", "Linux"));
+    // Platform identifiers keep their real values: web gets its own jumps, not the desktop's.
+    assert.strictEqual(label("thread.jump.1", "Linux"), "Alt+1");
   });
 });
 
@@ -345,11 +345,12 @@ describe("thread navigation helpers", () => {
       "thread.jump.3",
     );
     assert.strictEqual(
-      shortcutLabelForCommand(DEFAULT_RESOLVED_KEYBINDINGS, "thread.next", {
-        platform: "MacIntel",
-        context: { desktop: true },
-      }),
-      "⇧⌘]",
+      resolveShortcutCommand(
+        event({ key: "}", code: "BracketRight", metaKey: true, shiftKey: true }),
+        DEFAULT_RESOLVED_KEYBINDINGS,
+        { platform: "MacIntel", context: { desktop: true } },
+      ),
+      "thread.next",
     );
   });
 

@@ -877,19 +877,20 @@ export function makeClaudeDescendantPoll(
 export function withSeparateProjectLaunch(
   options: ClaudeAgentSdkQueryOptions,
   project: SeparateProjectProvider | undefined,
-): ClaudeAgentSdkQueryOptions {
-  if (project === undefined) return options;
+): Pick<ClaudeAgentSdkQueryOpenInput, "options" | "hostCwd" | "slice"> {
+  if (project === undefined) return { options };
   return {
-    ...options,
-    pathToClaudeCodeExecutable: project.launcher,
-    executableArgs: projectExecutionArguments(
-      project.hostCwd,
-      options.pathToClaudeCodeExecutable ?? "claude",
-      options.executableArgs ?? [],
-    ),
-    // The SDK's cwd is the agent's view of the project, which the host may not have.
-    spawnClaudeCodeProcess: (spawnOptions) =>
-      spawnClaudeProcessGroup({ ...spawnOptions, cwd: project.hostCwd }),
+    options: {
+      ...options,
+      pathToClaudeCodeExecutable: project.launcher,
+      executableArgs: projectExecutionArguments(
+        project.hostCwd,
+        options.pathToClaudeCodeExecutable ?? "claude",
+        options.executableArgs ?? [],
+      ),
+    },
+    hostCwd: project.hostCwd,
+    ...(project.slice === undefined ? {} : { slice: project.slice }),
   };
 }
 
@@ -1931,7 +1932,7 @@ export const makeClaudeQueryRunner = (
       const tools = launch?.tools;
       const options =
         tools === undefined ||
-        (queryOptions.spawnClaudeCodeProcess !== undefined && input.slice === undefined) ||
+        (input.hostCwd !== undefined && input.slice === undefined) ||
         (sdkOptions.env ?? hostEnvironment).CLAUDE_CODE_SHELL_PREFIX !== undefined
           ? scoped
           : {
@@ -1967,7 +1968,11 @@ export const makeClaudeQueryRunner = (
       const cliId = NodeCrypto.randomUUID();
       const spawnProcess =
         options.spawnClaudeCodeProcess ??
-        ((spawnOptions: ClaudeSpawnOptions) => {
+        ((sdkSpawnOptions: ClaudeSpawnOptions) => {
+          const spawnOptions =
+            input.hostCwd === undefined
+              ? sdkSpawnOptions
+              : { ...sdkSpawnOptions, cwd: input.hostCwd };
           if (platform !== "win32") {
             // Node can report "exit" before it has read the stderr the CLI wrote.
             let stderrDone = () => {};
@@ -10879,8 +10884,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           return yield* queryRunner.open({
             threadId,
             providerSessionId: input.providerSessionId,
-            options: withSeparateProjectLaunch(options, separateProject),
-            ...(separateProject?.slice === undefined ? {} : { slice: separateProject.slice }),
+            ...withSeparateProjectLaunch(options, separateProject),
           });
         });
 
@@ -16721,8 +16725,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 .open({
                   threadId: turnInput.threadId,
                   providerSessionId: input.providerSessionId,
-                  options: withSeparateProjectLaunch(queryOptions, separateProject),
-                  ...(separateProject?.slice === undefined ? {} : { slice: separateProject.slice }),
+                  ...withSeparateProjectLaunch(queryOptions, separateProject),
                   // The gateway's stdio routes listen on the host's loopback, which a separate
                   // project's agent cannot reach, so its CLI starts those servers itself.
                   ...(separateProject === undefined ? { mcpSession } : {}),

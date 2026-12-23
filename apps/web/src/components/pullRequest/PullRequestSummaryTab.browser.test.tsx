@@ -195,11 +195,19 @@ it("ticks a description checkbox placed after an attachment and edits from the t
 
 it("shows placeholders, not zero reviewers and comments, until activity loads", async () => {
   setup();
-  await using screen = await renderUi(tab(detail, undefined, true));
+  // Hosts without reviews show no Reviewers row (patches/tangled-provider.md).
+  const reviewed: PullRequestDetailView = {
+    ...detail,
+    capabilities: {
+      ...detail.capabilities,
+      review: { ...detail.capabilities.review, verdicts: ["approve"] },
+    },
+  };
+  await using screen = await renderUi(tab(reviewed, undefined, true));
   expect(screen.container.innerText).toContain("Comments (…)");
   expect(screen.container.innerText).not.toContain("None");
 
-  await screen.rerender(tab(detail));
+  await screen.rerender(tab(reviewed));
   expect(screen.container.innerText).toContain("Comments (0)");
   expect(screen.container.innerText).toContain("None");
 });

@@ -635,7 +635,11 @@ function fakeClaudeCli(script: string): string {
   return cli;
 }
 
-const openFakeCli = (cli: string, options?: Pick<ClaudeSdk.Options, "canUseTool">) =>
+const openFakeCli = (
+  cli: string,
+  options?: Pick<ClaudeSdk.Options, "canUseTool" | "cwd">,
+  hostCwd?: string,
+) =>
   Effect.gen(function* () {
     const runner = yield* ClaudeAgentSdkQueryRunner;
     return yield* runner.open({
@@ -649,6 +653,7 @@ const openFakeCli = (cli: string, options?: Pick<ClaudeSdk.Options, "canUseTool"
         pathToClaudeCodeExecutable: cli,
         ...options,
       },
+      ...(hostCwd === undefined ? {} : { hostCwd }),
     });
   });
 
@@ -786,7 +791,11 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
   );
 
   // The leftover child holds a FIFO open; its death produces EOF without polling.
-  it.effect("stops what the CLI left running when the session closes", () =>
+  // A separate project's agent sees a cwd the host lacks, so its launcher starts in the host's.
+  it.effect.each([
+    { where: "on the host", cwd: undefined },
+    { where: "in a separate project", cwd: "/only/in/the/project" },
+  ])("stops what the CLI left running $where when the session closes", ({ cwd }) =>
     Effect.gen(function* () {
       const cli = fakeClaudeCli(
         [
@@ -812,7 +821,11 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
       alive.resume();
 
       const stopped = yield* Deferred.make<string>();
-      const session = yield* openFakeCli(cli).pipe(
+      const session = yield* openFakeCli(
+        cli,
+        cwd === undefined ? undefined : { cwd },
+        cwd === undefined ? undefined : dir,
+      ).pipe(
         Effect.provide(
           realQueryRunner.pipe(
             Layer.provide(
