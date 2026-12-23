@@ -116,7 +116,6 @@ export function AssistantCitationSheet(props: {
                 placeholder={gt`Add an optional comment…`}
                 placeholderTextColorClassName="accent-foreground-muted"
                 multiline
-                maxLength={ASSISTANT_CITATION_MAX_COMMENT_LENGTH}
                 value={comment}
                 onChangeText={setComment}
                 className="min-h-24 rounded-none border-0 bg-transparent px-4 py-3"

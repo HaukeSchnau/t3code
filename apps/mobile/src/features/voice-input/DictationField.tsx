@@ -16,7 +16,11 @@ import { resolveVoiceComposerPresentation } from "./voiceInputPresentation";
 const MIC_ROOM = 48;
 const LEVEL_HEIGHT = 24;
 
-type FieldInputProps = Omit<AppTextInputProps, "defaultValue" | "readOnly" | "value"> & {
+type FieldInputProps = Omit<
+  AppTextInputProps,
+  // The limit comes from the dictation, so typing and transcripts share one.
+  "defaultValue" | "maxLength" | "readOnly" | "value"
+> & {
   readonly value: string;
 };
 
@@ -66,6 +70,7 @@ export function DictationField({
       <View className={cn("min-w-0", fill && "min-h-0 flex-1")}>
         <Input
           {...input}
+          maxLength={dictation.maxLength}
           editable={input.editable !== false && !dictation.freezesEditor}
           selection={dictation.placed ?? input.selection}
           onSelectionChange={(event) => {
@@ -125,7 +130,7 @@ function NativeOwnedTextInput({
   onChangeText,
   onSelectionChange,
   ...props
-}: FieldInputProps) {
+}: FieldInputProps & { readonly maxLength?: number | undefined }) {
   const nativeText = useRef(value);
   const [pushed, setPushed] = useState({ text: value, held: false });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- only the native input knows which text it holds, so an outside write shows up by comparing after render

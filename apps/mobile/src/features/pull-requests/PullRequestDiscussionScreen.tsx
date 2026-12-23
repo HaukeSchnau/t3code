@@ -144,6 +144,7 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
     environmentId: target.environmentId,
     label: gt`Discussion reply`,
     lifetime: "screen",
+    maxLength: 65536,
     readText: () => body,
     writeText: setBody,
     caret: completions.selection,
@@ -334,7 +335,6 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
                   onSelectionChange={completions.onSelectionChange}
                   onBlur={completions.onBlur}
                   multiline
-                  maxLength={65536}
                   placeholder={gt`Reply…`}
                   placeholderTextColorClassName="accent-foreground-muted"
                   value={body}

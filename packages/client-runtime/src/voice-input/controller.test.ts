@@ -267,6 +267,10 @@ describe("resolveTranscriptCommit", () => {
       kind: "commit",
       text: "Start midd end",
     });
+    // One UTF-16 unit of room cannot hold half an emoji.
+    expect(
+      resolveTranscriptCommit(captured, { ...captured, maxLength: 11 }, "😀", "ja-JP"),
+    ).toMatchObject({ kind: "commit", text: captured.text });
   });
 
   it.each([

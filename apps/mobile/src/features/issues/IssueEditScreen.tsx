@@ -92,7 +92,6 @@ export function IssueEditScreen({ route }: StaticScreenProps<IssueEditParams>) {
         accessibilityLabel={isTitle ? gt`Issue title` : gt`Issue description`}
         placeholder={isTitle ? gt({ context: "issue title field" })`Title` : gt`Write in Markdown…`}
         placeholderTextColorClassName="accent-foreground-muted"
-        maxLength={maxLength}
         value={value}
         onChangeText={setDraft}
         returnKeyType={isTitle ? "done" : undefined}

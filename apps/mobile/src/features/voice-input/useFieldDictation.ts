@@ -81,6 +81,7 @@ export function useFieldDictation(
   return {
     ...voice,
     ownerKey: input.ownerKey,
+    maxLength: input.maxLength,
     hasMicRoom: offered || voice.isAvailable,
     placed,
     start: () => {

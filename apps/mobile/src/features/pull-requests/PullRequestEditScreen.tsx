@@ -208,7 +208,6 @@ export function PullRequestEditScreen({ route }: StaticScreenProps<PullRequestEd
             : gt`Write in Markdown…`
         }
         placeholderTextColorClassName="accent-foreground-muted"
-        maxLength={maxLength}
         value={value}
         onChangeText={setDraft}
         returnKeyType={params.field === "title" ? "done" : undefined}

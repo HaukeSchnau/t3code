@@ -163,7 +163,8 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
     props.pendingUserInput.questions.map((question) => answerOwnerKey(question.id)),
     () => void props.onSubmit(),
   );
-  // The transcript will clear these ticks, which has to be seen before the answer goes out.
+  // The transcript will clear these ticks, which has to be seen before the answer goes out, so
+  // Submit only finishes the recording.
   const replacesTicks = props.pendingUserInput.questions.some(
     (question) =>
       question.multiSelect &&
@@ -473,10 +474,9 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
             disabled={
               !props.canOperateThread ||
               responseDisabled ||
-              replacesTicks ||
               !submission.canSubmit(props.answers !== null)
             }
-            onPress={() => submission.submit()}
+            onPress={() => (replacesTicks ? submission.stop() : submission.submit())}
           />
         </View>
         {stopButton(false)}

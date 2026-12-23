@@ -10,6 +10,7 @@ import {
 import { VoiceInputSetup } from "~/components/chat/VoiceInputSetup";
 import { Textarea, type TextareaProps } from "~/components/ui/textarea";
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { useLayoutPane } from "~/layout/layoutPaneContext";
 import { cn } from "~/lib/utils";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { useDictationShortcut } from "./useDictationShortcut";
@@ -21,6 +22,11 @@ import {
 
 /** False around fields that stay mounted in a hidden pane, so the global indicator shows theirs. */
 export const TextFieldSpeechPresentedContext = createContext(true);
+
+function usePanePresented() {
+  const { visible } = useLayoutPane();
+  return use(TextFieldSpeechPresentedContext) && visible;
+}
 
 /** Binds dictation to a plain textarea draft; the shortcut targets it only while it has focus. */
 export function useTextFieldSpeech(input: {
@@ -36,7 +42,7 @@ export function useTextFieldSpeech(input: {
   /** False while the owner renders without its field, so the global indicator shows the recording. */
   readonly presented?: boolean | undefined;
 }) {
-  const panePresented = use(TextFieldSpeechPresentedContext);
+  const panePresented = usePanePresented();
   const latest = useRef(input);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes committed field callbacks to the asynchronous recording controller
   useEffect(() => {
@@ -203,7 +209,7 @@ export function useDictatedField<Action = void>(
   },
 ) {
   const speech = useTextFieldSpeech(input);
-  const presented = use(TextFieldSpeechPresentedContext) && input.presented !== false;
+  const presented = usePanePresented() && input.presented !== false;
   const mounted = useRef(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a persistent recording finishes after its field unmounts, and must not submit then
   useEffect(() => {

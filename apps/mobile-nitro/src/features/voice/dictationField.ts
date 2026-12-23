@@ -159,6 +159,8 @@ export type DictatedSubmit<A> = {
   readonly activeOwner: string | null;
   /** Whether the button takes a press: `draftReady` when idle, else once a send can queue. */
   readonly allows: (draftReady: boolean) => boolean;
+  /** Finishes the recording without submitting. */
+  readonly stop: () => void;
   /** Submits now, or stops the recording and submits once its transcript is in the draft. */
   readonly submit: (action: A) => void;
 };
@@ -204,6 +206,9 @@ export function useDictatedSubmit<A = void>(
     activeOwner: active ? owner : null,
     allows: (draftReady) =>
       active ? phase !== "preparing" && pending === "none" : draftReady && pending === "none",
+    stop: () => {
+      if (active && owner !== null) globalVoiceSession.stop(owner);
+    },
     submit: (action) => {
       const { ownerKey, state } = globalVoiceSession.getSnapshot();
       const key = ownerOf(ownerKey);

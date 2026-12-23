@@ -45,6 +45,8 @@ export function useSubmitThroughSession<Choice>(
     dictating: owner,
     /** Whether a submit press does something now. While dictating, `ready` waits for the transcript. */
     canSubmit: (ready: boolean) => (owner === null ? ready : canQueue),
+    /** Finishes the recording without submitting. */
+    stop: () => void session.stop(owner),
     submit: (choice: Choice) => {
       if (owner === null) submit(choice);
       else session.queueSend(owner, () => setLanded({ owner, choice }));

@@ -59,6 +59,7 @@ export function PullRequestInlineCommentScreen({ route }: StaticScreenProps<Inli
     environmentId: EnvironmentId.make(params.environmentId),
     label: gt`Inline review comment`,
     lifetime: "screen",
+    maxLength: 65536,
     readText: () => body,
     writeText: setBody,
     caret: completions.selection,
@@ -142,7 +143,6 @@ export function PullRequestInlineCommentScreen({ route }: StaticScreenProps<Inli
         accessibilityLabel={gt`Inline review comment`}
         placeholder={gt`Write feedback on this line…`}
         placeholderTextColorClassName="accent-foreground-muted"
-        maxLength={65536}
         value={body}
         onChangeText={setBody}
         className="min-h-32 rounded-[20px] bg-grouped-card p-4 text-base text-foreground"

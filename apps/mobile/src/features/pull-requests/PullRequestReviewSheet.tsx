@@ -115,6 +115,7 @@ export function PullRequestReviewSheet({
     environmentId: target.environmentId,
     label: fieldLabel,
     lifetime: "stored",
+    maxLength: 65536,
     readText: () => store.read()[params.mode === "review" ? "summary" : "comment"],
     writeText: setBody,
     caret: completions.selection,
@@ -235,7 +236,6 @@ export function PullRequestReviewSheet({
         placeholderTextColorClassName="accent-foreground-muted"
         editable={store.ready && !submission.busy}
         value={body}
-        maxLength={65536}
         onChangeText={setBody}
         className="min-h-36 rounded-[20px] bg-grouped-card p-4 text-base text-foreground"
         style={{ textAlignVertical: "top" }}

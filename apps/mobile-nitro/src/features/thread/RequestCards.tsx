@@ -402,15 +402,15 @@ export function PendingUserInputCard(props: {
     request.questions.map((question) => userInputAnswerKey(props.threadRef, request, question)),
     () => void submitUserInput(props.threadRef, request),
   );
-  // The transcript will clear these ticks, which has to be seen before the answer goes out.
+  // The transcript will clear these ticks, which has to be seen before the answer goes out, so
+  // Submit only finishes the recording.
   const replacesTicks = request.questions.some(
     (question) =>
       question.multiSelect &&
       dictated.activeOwner === userInputAnswerKey(props.threadRef, request, question) &&
       (drafts[question.id]?.selectedOptionValues?.length ?? 0) > 0,
   );
-  const canSubmit =
-    props.canOperate && !disabled && !replacesTicks && dictated.allows(answers !== null);
+  const canSubmit = props.canOperate && !disabled && dictated.allows(answers !== null);
   const stop = props.onStop ? (
     <View
       layout={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
@@ -602,7 +602,7 @@ export function PendingUserInputCard(props: {
             fullWidth
             tone={answers || canSubmit ? "primary" : "secondary"}
             disabled={!canSubmit}
-            onPress={() => dictated.submit()}
+            onPress={() => (replacesTicks ? dictated.stop() : dictated.submit())}
           />
         </View>
         {stop}

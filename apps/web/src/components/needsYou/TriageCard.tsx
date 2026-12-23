@@ -57,6 +57,8 @@ export function TriageCard(props: {
   readonly threadRef: ScopedThreadRef;
   readonly draft: string;
   /** The stored draft, for a dictation that finishes after the card is gone. */
+  /** Brings this card back to the front of the deck. */
+  readonly onOpen: () => void;
   readonly readDraft: () => {
     readonly text: string;
     readonly target: NeedsYouDraftTarget | undefined;
@@ -196,7 +198,10 @@ export function TriageCard(props: {
         if (takesTranscript()) props.onDraftChange(text, dictationTarget);
         else appendToThreadDraft(threadRef.environmentId, threadRef.threadId, text);
       },
-      open: () => void navigate({ to: "/triage" }),
+      open: () => {
+        props.onOpen();
+        void navigate({ to: "/triage" });
+      },
     },
     text: props.draft,
     textareaRef: replyRef,

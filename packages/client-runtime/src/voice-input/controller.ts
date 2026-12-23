@@ -290,7 +290,8 @@ export function resolveTranscriptCommit(
 
   if (current.maxLength !== undefined) {
     const room = Math.max(0, current.maxLength - (text.length - (end - start)));
-    insertion = insertion.slice(0, room);
+    const splits = room < insertion.length && isHighSurrogate(insertion.charCodeAt(room - 1));
+    insertion = insertion.slice(0, splits ? room - 1 : room);
   }
 
   // A native paste still needs to replace its whole selection. Keep the selected

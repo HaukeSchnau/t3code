@@ -531,8 +531,7 @@ export function submitAfterVoiceInput(
   for (const session of sessions.keys()) {
     const { ownerKey, state } = session;
     if (ownerKey === null || !voiceInputBlocksSubmission(state) || !matches(ownerKey)) continue;
-    if (state.phase !== "preparing") session.queueSubmission(ownerKey, submit);
-    return true;
+    return session.queueSubmission(ownerKey, submit);
   }
   return false;
 }
