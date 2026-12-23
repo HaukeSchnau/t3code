@@ -1,31 +1,19 @@
-import type { EnvironmentThreadStatus } from "@t3tools/client-runtime/state/threads";
+import {
+  resolveThreadSyncPhase as resolveSharedThreadSyncPhase,
+  type ThreadSyncPhase as SharedThreadSyncPhase,
+} from "@t3tools/client-runtime/state/threads";
 import { mSource, msg } from "gt-react";
 
 import type { MessageResolver } from "./i18n/messages";
 
-export type ThreadSyncPhase = "loading" | "failed";
+export type ThreadSyncPhase = Exclude<SharedThreadSyncPhase, "syncing">;
 
-export function resolveThreadSyncPhase(input: {
-  readonly detailExists: boolean;
-  readonly shellExists: boolean;
-  readonly status: EnvironmentThreadStatus;
-  readonly hasError: boolean;
-}): ThreadSyncPhase | null {
-  if (!input.shellExists) {
-    return null;
-  }
-
-  switch (input.status) {
-    case "empty":
-    case "cached":
-    case "synchronizing":
-      // Cached messages reconcile quietly; only a failed sync is worth a status line.
-      if (!input.detailExists) return "loading";
-      return input.hasError ? "failed" : null;
-    case "deleted":
-    case "live":
-      return null;
-  }
+/** Cached messages reconcile quietly (patches/quiet-thread-revisits.md); only a failed sync is worth a status line. */
+export function resolveThreadSyncPhase(
+  input: Parameters<typeof resolveSharedThreadSyncPhase>[0],
+): ThreadSyncPhase | null {
+  const phase = resolveSharedThreadSyncPhase(input);
+  return phase === "syncing" ? null : phase;
 }
 
 export function threadSyncLabel(

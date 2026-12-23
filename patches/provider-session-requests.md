@@ -21,7 +21,8 @@ sign-in's OAuth state in its own process, so the finish must reach the process t
 - `apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts`: a thread without a live Claude
   process gets one that only serves sign-ins and never takes a prompt. One lock per session
   orders its sign-ins' starts and finishes, and a finish fails as stopped when a turn has replaced the process holding the
-  sign-in.
+  sign-in. A session with a started sign-in is not released on a network change
+  (`releaseOnNetworkChange`).
 - Tests: `McpSignIn.test.ts`, `ProviderSessionManager.test.ts` and `ClaudeAdapter.test.ts`.
 
 Upstream reopens an idle agent only after T3's MCP gateway (Labs) signed a server in itself. The

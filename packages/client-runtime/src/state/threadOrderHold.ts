@@ -25,6 +25,8 @@ export function createPendingThreadOrderHold(input: {
   /** The environments whose server config is loaded, keyed by id. */
   readonly serverConfigsAtom: Atom.Atom<ReadonlyMap<EnvironmentId, unknown>>;
   readonly queuedThreadKeysAtom?: Atom.Atom<ReadonlySet<string>>;
+  /** The list shows a Needs you section, whose threads take no part in moves. */
+  readonly needsYouSection?: boolean;
   readonly label: string;
 }) {
   const { registry } = input;
@@ -69,18 +71,16 @@ export function createPendingThreadOrderHold(input: {
       if (refreshPendingOrder !== refresh) return;
       const current = registry.get(pendingThreadOrderAtom);
       if (current === null) return;
-      const loaded = new Set(registry.get(input.serverConfigsAtom).keys());
       const threads = registry.get(input.threadsAtom);
       const nowMs = Date.now();
       const ordered = getThreadListOrderedSection({
         threads,
         section: current.section,
+        needsYouSection: input.needsYouSection === true,
         now: new Date(nowMs).toISOString(),
         ...(input.queuedThreadKeysAtom
           ? { queuedThreadKeys: registry.get(input.queuedThreadKeysAtom) }
           : {}),
-        settlementEnvironmentIds: loaded,
-        snoozeEnvironmentIds: loaded,
       });
       const next = reconcilePendingThreadOrder(current, ordered);
       if (next === null) {

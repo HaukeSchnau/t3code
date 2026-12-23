@@ -129,6 +129,8 @@ export interface EventSinkV2Shape {
 
   readonly write: (input: {
     readonly skipUnchangedNode?: boolean;
+    /** Every event was just decoded with the domain schema, so the store may skip encoding it again. */
+    readonly decoded?: boolean;
     /** Return no events if another thread owns this native session at commit time. */
     readonly unlessNativeThreadOwned?: Pick<
       OrchestrationV2ProviderThread,
@@ -287,6 +289,8 @@ export interface EventSinkV2Shape {
     readonly throughSequence?: number;
     /** Bound RPC subscribers; internal workers must not drop their subscription under load. */
     readonly bounded?: boolean;
+    /** Skips streaming progress that background reactors never read. */
+    readonly reactor?: ReactorEventStream;
   }) => Stream.Stream<OrchestrationV2StoredEvent, EventSinkV2Error>;
   /**
    * Fork (patches/needs-you.md): `stream` from a sequence whose replay hands back the rows it
@@ -305,6 +309,29 @@ export interface EventSinkV2Shape {
     readonly commandId: CommandId;
   }) => Stream.Stream<OrchestrationV2StoredEvent, EventSinkV2Error>;
 }
+
+/**
+ * `withTurnItems` drops message and node streaming updates; `lifecycle` also drops
+ * turn-item updates. Both keep every other event in commit order.
+ */
+export type ReactorEventStream = "withTurnItems" | "lifecycle";
+
+const reactorEventStreamIncludes = (
+  reactor: ReactorEventStream,
+  stored: OrchestrationV2StoredEvent,
+) =>
+  stored.event.type !== "message.updated" &&
+  stored.event.type !== "node.updated" &&
+  (reactor === "withTurnItems" || stored.event.type !== "turn-item.updated");
+
+// Reuses the batch when nothing is skipped, the common case outside streaming.
+const reactorBatch = (
+  reactor: ReactorEventStream,
+  events: ReadonlyArray<OrchestrationV2StoredEvent>,
+) =>
+  events.every((stored) => reactorEventStreamIncludes(reactor, stored))
+    ? events
+    : events.filter((stored) => reactorEventStreamIncludes(reactor, stored));
 
 export class EventSinkV2 extends Context.Service<EventSinkV2, EventSinkV2Shape>()(
   "t3/orchestration-v2/EventSink/EventSinkV2",
@@ -333,6 +360,13 @@ const layerBase: Layer.Layer<
     const projectStore = yield* ProjectStore.ProjectStoreV2;
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
     const liveEvents = yield* PubSub.unbounded<OrchestrationV2StoredEvent>();
+    const liveReactorEvents: Record<
+      ReactorEventStream,
+      PubSub.PubSub<OrchestrationV2StoredEvent>
+    > = {
+      withTurnItems: yield* PubSub.unbounded<OrchestrationV2StoredEvent>(),
+      lifecycle: yield* PubSub.unbounded<OrchestrationV2StoredEvent>(),
+    };
     // Channels per thread, counted rather than set: a released channel can close after its replacement opens.
     const threadChannelCounts = new Map<ThreadId, number>();
     const liveEventsByThread = yield* RcMap.make({
@@ -358,6 +392,13 @@ const layerBase: Layer.Layer<
       Effect.fnUntraced(function* (events: ReadonlyArray<OrchestrationV2StoredEvent>) {
         if (events.length === 0) return;
         yield* PubSub.publishAll(liveEvents, events);
+        const withTurnItems = reactorBatch("withTurnItems", events);
+        if (withTurnItems.length > 0) {
+          yield* PubSub.publishAll(liveReactorEvents.withTurnItems, withTurnItems);
+          const lifecycle = reactorBatch("lifecycle", withTurnItems);
+          if (lifecycle.length > 0)
+            yield* PubSub.publishAll(liveReactorEvents.lifecycle, lifecycle);
+        }
         for (const [type, pubsub] of liveEventsByType) {
           const matched = events.filter((stored) => stored.event.type === type);
           if (matched.length > 0) yield* PubSub.publishAll(pubsub, matched);
@@ -743,7 +784,7 @@ const layerBase: Layer.Layer<
       input: Parameters<EventSinkV2Shape["writeWithEffects"]>[0] &
         Pick<
           Parameters<EventSinkV2Shape["write"]>[0],
-          "moveTurnItemToEnd" | "releasedProviderSessionId" | "skipUnchangedNode"
+          "moveTurnItemToEnd" | "releasedProviderSessionId" | "skipUnchangedNode" | "decoded"
         >,
     ) {
       yield* Effect.annotateCurrentSpan({
@@ -787,7 +828,12 @@ const layerBase: Layer.Layer<
           event.type === "plan.updated" ||
           (event.type === "provider-turn.updated" && event.payload.tokenUsage !== undefined)
         ) {
-          const insert = yield* prepareInsert(event, position?.ordinal, input.skipUnchangedNode);
+          const insert = yield* prepareInsert(
+            event,
+            position?.ordinal,
+            input.skipUnchangedNode,
+            input.decoded,
+          );
           const projections = yield* projectionStore.prepareProgress(
             event,
             insert.payloadJson,
@@ -822,12 +868,16 @@ const layerBase: Layer.Layer<
           const imported = input.unlessNativeThreadOwned;
           if (imported?.nativeThreadRef != null) {
             const owners = yield* sql`
-              SELECT provider_thread_id
+              SELECT 1
               FROM orchestration_v2_projection_provider_threads
               WHERE driver = ${imported.driver}
                 AND provider_instance_id = ${imported.providerInstanceId}
                 AND thread_id IS NOT ${imported.appThreadId}
-                AND json_extract(payload_json, '$.nativeThreadRef.nativeId') = ${imported.nativeThreadRef.nativeId}
+                AND (
+                  CASE
+                    WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.nativeThreadRef.nativeId')
+                  END
+                ) = ${imported.nativeThreadRef.nativeId}
               LIMIT 1
             `;
             if (owners.length > 0) return { committed: [], outcomes: [] };
@@ -855,7 +905,10 @@ const layerBase: Layer.Layer<
         ({ committed, outcomes }) =>
           Effect.gen(function* () {
             if (input.effects.length > 0) {
-              yield* effectOutbox.notifyAvailable(input.effects.length);
+              yield* effectOutbox.notifyAvailable(
+                EffectOutbox.lanesForEffects(input.effects),
+                input.effects.length,
+              );
             }
             yield* publishStoredEvents(committed, outcomes);
           }),
@@ -948,7 +1001,10 @@ const layerBase: Layer.Layer<
                 yield* effectOutbox.signalCancellations(result.cancelledEffectIds);
               }
               if (input.effects !== undefined && input.effects.length > 0) {
-                yield* effectOutbox.notifyAvailable(input.effects.length);
+                yield* effectOutbox.notifyAvailable(
+                  EffectOutbox.lanesForEffects(input.effects),
+                  input.effects.length,
+                );
               }
               yield* publishStoredEvents(result.storedEvents, result.outcomes);
             }),
@@ -1146,18 +1202,34 @@ const layerBase: Layer.Layer<
             return { ...existing, committed: false as const, cancelledEffectIds: [] };
           }
 
-          // Planning does not lock the source. Once deletion commits, maintenance
-          // can remove its checkpoints, so a new fork must not revive that history.
-          if (input.commandType === "thread.fork") {
+          // Maintenance can purge a deleted source. Only a fork can reuse a run
+          // still shown by another live fork. A merge-back needs a live source.
+          if (input.commandType === "thread.fork" || input.commandType === "thread.merge_back") {
             for (const event of input.events) {
-              if (event.type !== "thread.created" || event.payload.forkedFrom?.type !== "run")
-                continue;
-              const sourceId = event.payload.forkedFrom.threadId;
+              let sourceId: ThreadId;
+              let forkRunId: RunId | undefined;
+              if (input.commandType === "thread.fork") {
+                if (event.type !== "thread.created" || event.payload.forkedFrom?.type !== "run")
+                  continue;
+                sourceId = event.payload.forkedFrom.threadId;
+                forkRunId = event.payload.forkedFrom.runId;
+              } else {
+                if (
+                  event.type !== "context-transfer.created" ||
+                  event.payload.type !== "merge_back"
+                )
+                  continue;
+                sourceId = event.payload.sourceThreadId;
+              }
               const source = yield* sql`
                 SELECT 1 FROM orchestration_v2_projection_threads
                 WHERE thread_id = ${sourceId} AND deleted_at IS NULL
               `;
-              if (source.length === 0) {
+              if (
+                source.length === 0 &&
+                (forkRunId === undefined ||
+                  !(yield* projectionStore.isRunShownByLiveFork(sourceId, forkRunId)))
+              ) {
                 const receipt: CommandReceiptStore.CommandReceiptV2 = {
                   commandId: input.commandId,
                   threadId: input.threadId,
@@ -1165,7 +1237,10 @@ const layerBase: Layer.Layer<
                   acceptedAt: input.acceptedAt,
                   resultSequence: yield* eventStore.latestSequence({ threadId: input.threadId }),
                   status: "rejected",
-                  error: "Cannot fork a missing or deleted thread.",
+                  error:
+                    input.commandType === "thread.fork"
+                      ? "Cannot fork a missing or deleted thread."
+                      : "Cannot merge back from a missing or deleted thread.",
                 };
                 yield* commandReceipts.upsert(receipt);
                 return {
@@ -1221,7 +1296,10 @@ const layerBase: Layer.Layer<
           Effect.gen(function* () {
             yield* effectOutbox.signalCancellations(result.cancelledEffectIds);
             if (result.committed && input.effects.length > 0) {
-              yield* effectOutbox.notifyAvailable(input.effects.length);
+              yield* effectOutbox.notifyAvailable(
+                EffectOutbox.lanesForEffects(input.effects),
+                input.effects.length,
+              );
             }
             if (result.committed) yield* publishStoredEvents(result.storedEvents, result.outcomes);
           }),
@@ -1383,9 +1461,11 @@ const layerBase: Layer.Layer<
 
     const stream = (input?: Parameters<EventSinkV2Shape["stream"]>[0]) => {
       const afterSequence = input?.afterSequence ?? 0;
+      const reactor = input?.reactor;
       const matches = (stored: OrchestrationV2StoredEvent) =>
         (input?.threadId === undefined || stored.event.threadId === input.threadId) &&
-        (input?.eventType === undefined || stored.event.type === input.eventType);
+        (input?.eventType === undefined || stored.event.type === input.eventType) &&
+        (reactor === undefined || reactorEventStreamIncludes(reactor, stored));
       const replay = (throughSequence: number) =>
         catchUp({
           afterSequence,
@@ -1404,7 +1484,11 @@ const layerBase: Layer.Layer<
           const channel = yield* RcMap.get(liveEventsByThread, input.threadId);
           return yield* PubSub.subscribe(channel);
         }
-        if (input?.eventType === undefined) return yield* PubSub.subscribe(liveEvents);
+        if (input?.eventType === undefined) {
+          return yield* PubSub.subscribe(
+            reactor === undefined ? liveEvents : liveReactorEvents[reactor],
+          );
+        }
         let pubsub = liveEventsByType.get(input.eventType);
         if (pubsub === undefined) {
           const created = yield* PubSub.unbounded<OrchestrationV2StoredEvent>();
@@ -1427,10 +1511,14 @@ const layerBase: Layer.Layer<
         Effect.gen(function* () {
           const subscription = yield* subscribe;
           const highWater = yield* eventStore.latestSequence();
-          const live = Stream.fromSubscription(subscription).pipe(
+          const fresh = Stream.fromSubscription(subscription).pipe(
             Stream.filter((stored) => stored.sequence > Math.max(highWater, afterSequence)),
-            Stream.filter(matches),
           );
+          // Unscoped subscriptions read a channel that already holds exactly what they match.
+          const live =
+            input?.threadId === undefined && input?.eventType === undefined
+              ? fresh
+              : fresh.pipe(Stream.filter(matches));
           return Stream.concat(replay(highWater), live);
         }),
       );

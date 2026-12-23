@@ -40,6 +40,8 @@ const setup = Effect.fn(function* (watchFollowUps: "works" | "fails" = "works") 
               : Stream.make(snapshot).pipe(Stream.concat(Stream.fromQueue(followUpChanges))),
         }),
         Layer.mock(OrchestrationEventStore.OrchestrationEventStore)({
+          eventLogId: "test",
+          holdsCursor: () => true,
           latestApplicationSequence: Effect.succeed(7),
           streamApplicationEvents: () => Stream.fromQueue(threadEvents) as never,
         }),

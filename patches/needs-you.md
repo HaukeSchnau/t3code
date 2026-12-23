@@ -273,9 +273,8 @@ prose asks waited over two hours or never got a reply.
 
 - Triage goes through the threads that need you one card at a time: the threads the Needs you
   section lists, in its order. It follows the section's filters and snooze rule: on web the
-  sidebar's project filter (`resolveSidebarProjectScope`, shared with `Sidebar.tsx`; a chosen
-  project that has not loaded yet scopes to no thread, not to all) and a snooze
-  only once the environment's config has loaded; on mobile the list's environment and project
+  sidebar's environment filter and its project filter (`resolveSidebarProjectScope`, shared with
+  `Sidebar.tsx`; a chosen project that has not loaded yet scopes to no thread, not to all); on mobile the list's environment and project
   filters, read from the list's own layout (`buildThreadListItems`) under the scope the lists
   resolve (upstream's `resolveHomeProjectFilterScope`, which reads a legacy per-environment scratch
   key as "No project"). A search hides the section on both, so no search applies. A card shows the project, the thread's title, how long it waited,
@@ -458,7 +457,11 @@ prose asks waited over two hours or never got a reply.
   Lock. Only a
   tab that can present a subject claims it, through the channel it then uses: a toast in a
   focused tab, a system notification in a background one, a sound otherwise, and for reminders and
-  the digest a system notification whenever those are on. When the browser refuses a system
+  the digest a system notification whenever those are on. With upstream's "Only when a thread needs
+  you" on, a finished turn makes no sound and no system notification; toasts are their own setting.
+  On macOS a system notification stays on screen when the window gains focus and closes once its
+  thread opens, since withdrawing one before Notification Center delivered it leaves an empty
+  banner. When the browser refuses a system
   notification it allows, a focused tab uses its other channels. It claims the subject once it
   presented it, so one whose system notification the browser refused stays for another tab. A tab that
   cannot present it tries again when it gains focus. A subject whose thread the tab has not loaded
@@ -844,7 +847,7 @@ Upstream-owned hooks:
   `threadNeedsYou`, `threadNeedLabel`, `sortThreadsByNeed` and the inbox tracker's `actionable`
   (`state/threadInbox.ts`), snooze wakes for newer asks (`state/threadSettled.ts`),
   `dismissThreadAsks` (`operations/commands.ts`), and the `dismissAsks` command with an optimistic
-  update (`state/threadCommands.ts`).
+  update (`state/threadCommands.ts`, `state/threadShellUpdates.ts`).
 - Web sidebar: the `needs-you` section and `needs-you-header` marker in `Sidebar.logic.ts` (drop
   targets, drop verbs, and `resolveSidebarThreadStatus`, which reads `threadNeedsYou`; upstream's
   `resolveThreadListStatus` in client-runtime `state/threadStatus.ts` does not),
@@ -859,8 +862,14 @@ Upstream-owned hooks:
   (the attention line after a subagent's request), `chat/useTimelineFollow.ts` (`revealHtmlRender`),
   `chat/HtmlRenderFrame.tsx` (registers to open full screen), `ChatView.tsx` (passes the timeline
   in).
-- Mobile: `features/threads/threadList.ts` (section, ordering, status, swipe action, move
-  sections), `features/threads/thread-list-items.tsx` (header, need line, swipe and menu),
+- Mobile list: upstream keeps the native list's layout in client-runtime `state/threadListLayout.ts`,
+  shared with `apps/mobile-nitro`. The fork adds the section there behind `needsYouSection` (members,
+  order, need labels, header and rule rows, move sections, the `dismiss-asks` swipe), and to
+  `state/threadOrderHold.ts`. `apps/mobile` passes it everywhere it lays out or plans moves
+  (`features/threads/useThreadList.ts`, `ThreadArrangementSheet.tsx`, `state/thread-order.ts`,
+  `features/needs-you/triageDeck.ts`); Nitro leaves it off and its `HomeScreen.tsx` skips the two row types.
+- Mobile: `features/threads/threadList.ts` (the row status: asks read as Input, a run waiting for a
+  machine as `room`), `features/threads/thread-list-items.tsx` (header, need line, swipe and menu),
   `features/home/useThreadListActions.ts`, `HomeScreen.tsx`, `HomeRouteScreen.tsx`,
   `features/threads/ThreadNavigationSidebar.tsx`, and the `ask` status in
   `features/threads/ThreadDetailScreen.tsx`, `floating-working-status.ts` and
@@ -1081,7 +1090,7 @@ dismiss paths.
   `ThreadNotificationCoordinator.logic.test.ts` (new subjects by version, the cursor kept before
   waiting subjects, the presentation channel, claims per environment that expire, the stream or the shells
   for an older server, alerts from shells by thread and need), `ThreadNotificationCoordinator.badge.browser.test.ts`
-  (the badge, each subject once per browser across reconnects, tabs and reloads, history for a
+  (the badge, finished turns quiet under "only when needed", macOS banners kept through focus, each subject once per browser across reconnects, tabs and reloads, history for a
   first-time browser, the quiet replacement, catching up past a superseded Done, a subject waiting
   for its thread, also across snapshots queued behind another tab's claims, an ask waiting until
   the tab's thread shows it open, a failure on a snoozed

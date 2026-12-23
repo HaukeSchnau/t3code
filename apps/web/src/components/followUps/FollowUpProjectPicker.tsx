@@ -1,22 +1,15 @@
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import {
-  pickableProjectGroups,
-  selectProjectGroupingSettings,
-} from "@t3tools/client-runtime/state/project-grouping";
+import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
 import { T, useGT } from "gt-react";
 import { MessageSquarePlusIcon } from "lucide-react";
 import { useState } from "react";
 
-import { useClientSettings } from "~/hooks/useSettings";
-import {
-  buildSidebarProjectPickerEntries,
-  buildSidebarProjectSnapshots,
-} from "~/sidebarProjectGrouping";
-import { useProjects, useVisibleThreadShells } from "~/state/entities";
-import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
+import { useSidebarProjectGroups } from "~/hooks/useSidebarProjectGroups";
+import { readNewThreadProject } from "~/lib/newThreadProject";
+import { buildSidebarProjectPickerEntries } from "~/sidebarProjectGrouping";
+import { useProjects } from "~/state/entities";
 import { DraftProjectName } from "../chat/DraftProjectName";
 import { ProjectFavicon } from "../ProjectFavicon";
-import { sortLogicalProjectsForSidebar } from "../Sidebar.logic";
 import { Button } from "../ui/button";
 import {
   Combobox,
@@ -41,31 +34,12 @@ export function FollowUpProjectPicker(props: {
 }) {
   const gt = useGT();
   const projects = useProjects();
-  const threads = useVisibleThreadShells();
-  const { environments } = useEnvironments();
-  const primaryEnvironmentId = usePrimaryEnvironmentId();
-  const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
-  const projectSortOrder = useClientSettings((settings) => settings.sidebarProjectSortOrder);
+  const projectGroups = useSidebarProjectGroups();
   const filter = useComboboxFilter();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const environmentLabelById = new Map(
-    environments.map((environment) => [environment.environmentId, environment.label] as const),
-  );
   const entries = buildSidebarProjectPickerEntries({
-    groups: pickableProjectGroups(
-      sortLogicalProjectsForSidebar(
-        buildSidebarProjectSnapshots({
-          projects,
-          settings: projectGroupingSettings,
-          primaryEnvironmentId,
-          resolveEnvironmentLabel: (environmentId) =>
-            environmentLabelById.get(environmentId) ?? null,
-        }),
-        threads,
-        projectSortOrder,
-      ),
-    ),
+    groups: pickableProjectGroups(projectGroups),
     preferredProjectRef: null,
   }).filter((entry) => !entry.group.isScratch);
   const entryByKey = new Map(entries.map((entry) => [entry.group.projectKey, entry] as const));
@@ -99,7 +73,7 @@ export function FollowUpProjectPicker(props: {
           (candidate) =>
             candidate.environmentId === target?.environmentId && candidate.id === target.id,
         );
-        if (project) props.onPick(project);
+        if (project) props.onPick(readNewThreadProject(project));
       }}
     >
       <ComboboxTrigger

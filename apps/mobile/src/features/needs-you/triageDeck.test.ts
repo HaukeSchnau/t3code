@@ -55,8 +55,6 @@ describe("triageDeckThreads", () => {
           selectedProjectKey,
           projectGroupingMode: "separate",
         },
-        settlementEnvironmentIds: new Set(),
-        snoozeEnvironmentIds: new Set(),
         now: NOW,
       })
         .map((thread) => thread.id)
@@ -100,8 +98,6 @@ describe("triageDeckThreads, opened from an ask line", () => {
           selectedProjectKey: null,
           projectGroupingMode: "separate",
         },
-        settlementEnvironmentIds: new Set(),
-        snoozeEnvironmentIds: new Set([owner.environmentId]),
         now: NOW,
         ...(include === undefined ? {} : { include }),
       }).map((thread) => thread.id);

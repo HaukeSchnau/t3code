@@ -20,8 +20,9 @@ traces of over 200 spans. Upstream starts a separate trace only for HTTP request
   starts a new trace with a link to that parent. Trace age comes from a monotonic clock, since
   span start times read 0 with trace timing off. A parent from another process keeps its trace.
   A turn longer than ten minutes shows as several linked traces.
-- `runServer` (`apps/server/src/server.ts`) builds the server's layers with
-  `withRootRequestSpans`, so services never start under the lifetime span.
+- `layerApplication` (`apps/server/src/server.ts`), which upstream's `serverStartup.ts` loads and
+  launches, builds the server's layers with `withRootRequestSpans`, so services never start under
+  the lifetime span. It stays out of `serverStartup.ts`, which must not load `http.ts` early.
 
 ## Removal
 

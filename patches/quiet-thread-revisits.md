@@ -13,8 +13,9 @@ over a slow remote connection.
 This covers web and desktop. Mobile runs upstream's behavior, a delayed sync status in the thread
 header subtitle (`ThreadRouteScreen.tsx`).
 
-- Show `Loading messages...` only when no conversation content is available. `threadSync.ts` has
-  no syncing phase.
+- Show `Loading messages...` only when no conversation content is available. `threadSync.ts`
+  drops the `syncing` phase of client-runtime's `resolveThreadSyncPhase`, so web imports the
+  resolver from there.
 - Offline, reconnecting, unavailable, and failed connection states stay visible over cached content
   through the [connection freshness](connection-freshness-projection.md) banner.
 - `Sidebar.tsx` mounts the fork's `SidebarThreadDetailPrewarmer` with its final rendered

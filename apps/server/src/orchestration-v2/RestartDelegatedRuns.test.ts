@@ -186,6 +186,7 @@ it.effect("a release restart continues every delegated task it cut and settles n
           Layer.mock(PullRequestService.PullRequestService)({
             subscribeMerges: Effect.succeed(Stream.never),
             subscribeRefreshes: Stream.never,
+            pollsChecks: () => false,
           }),
           Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({}),
           Layer.mock(TerminalManager.TerminalManager)({

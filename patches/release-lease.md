@@ -78,8 +78,10 @@ threads (patches/thread-waits.md). Below 6 hours the updater still waits for an 
   `forced` when the lease was granted past the restart time. Recovery reads the record in both
   passes and removes it once a startup has recovered. A user's message the provider never accepted
   is then sent again, as agents' and scheduled tasks' messages already are, instead of waiting for
-  **Resume**: the server held it on purpose. A thread that is snoozed, settled or archived still
-  holds it. After a forced restart, startup recovery also stops the thread worlds the worldfs
+  **Resume**: the server held it on purpose. Upstream sends a user's message again too, but only a
+  thread's first one, with `continueThreadsAfterServerUpdate` on, within five minutes of a clean
+  shutdown; the lease's restart needs none of that. A thread that is snoozed, settled or archived
+  still holds it. After a forced restart, startup recovery also stops the thread worlds the worldfs
   daemon's pending upgrade waits on, before the effect worker resumes any turn, so the daemon
   follows its release (patches/worldfs.md).
 
@@ -91,7 +93,7 @@ threads (patches/thread-waits.md). Below 6 hours the updater still waits for an 
   `getRunningToolCalls`. `cli/status.ts`: `--waiting-since`, the forced wait, and the fallback to
   `drain` for an older running server.
 - `EffectOutbox.ts`: `excludeTurnStarts` on `claimNext` and `nextClaimableAt`; `EffectWorker.ts`
-  sets it while a lease lives. `placement/LocalPlacement.ts`: `updating` while a lease lives.
+  sets it while a lease lives, on the `turns` lane only, since no other lane claims a turn start. `placement/LocalPlacement.ts`: `updating` while a lease lives.
 - `Adapters/ClaudeAdapter.ts`: `releaseLeasePreToolUse` in `makeClaudeQueryOptions`.
 - `Orchestrator.ts`: `dispatchMessage` queues a steer or restart send while a lease lives,
   `dispatchQueuedMessagePromoteToSteer` refuses (a deferred steer then stays queued), and

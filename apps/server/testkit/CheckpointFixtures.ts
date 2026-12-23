@@ -22,7 +22,7 @@ import * as Stream from "effect/Stream";
 
 import * as CheckpointStore from "../src/checkpointing/CheckpointStore.ts";
 import * as WorkspaceFolders from "../src/workspace/WorkspaceFolders.ts";
-import { CodexProviderCapabilities } from "../src/orchestration-v2/Adapters/CodexAdapter.ts";
+import { CodexProviderCapabilities } from "../src/orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import { TEST_PROVIDER_DRIVER, TEST_PROVIDER_INSTANCE_ID } from "./PersistenceFixtures.ts";
 
 export function makeCheckpointScope(
@@ -153,6 +153,7 @@ export function checkpointStoreTestLayer(
   return Layer.succeed(CheckpointStore.CheckpointStore, {
     isGitRepository,
     isCheckpointable: isGitRepository,
+    prepareProjectCheckpoint: unused("CheckpointStore.prepareProjectCheckpoint"),
     captureCheckpoint: unused("CheckpointStore.captureCheckpoint"),
     resolveCleanHead: () => Effect.succeed(null),
     captureHeadCheckpoint: unused("CheckpointStore.captureHeadCheckpoint"),
@@ -160,6 +161,7 @@ export function checkpointStoreTestLayer(
     copyCheckpointRef: () => Effect.succeed(false),
     copyCheckpointRefIfUnchanged: () => Effect.succeed(false),
     restoreCheckpoint: unused("CheckpointStore.restoreCheckpoint"),
+    saveIndex: unused("CheckpointStore.saveIndex"),
     diffCheckpoints: unused("CheckpointStore.diffCheckpoints"),
     listAuthoredPaths: () => Effect.succeed(null),
     deleteCheckpointRefs: () => Effect.void,

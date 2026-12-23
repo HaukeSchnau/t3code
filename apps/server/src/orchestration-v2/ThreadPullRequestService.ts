@@ -24,6 +24,7 @@ import * as Stream from "effect/Stream";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as GitManager from "../git/GitManager.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import { makeLinkedThreadsChangeDetector } from "../pullRequest/linkedThreads.ts";
@@ -33,6 +34,7 @@ import { sourceControlDefinitions } from "../sourceControl/sourceControlDefiniti
 import { WorldThreadHooks } from "../world/WorldThreadHooks.ts";
 import { makeNoPullRequestRechecks } from "./noPullRequestRechecks.ts";
 import {
+  threadPullRequestKeyOf,
   threadPullRequestKeysEqual,
   threadPullRequestsOf,
 } from "../sourceControl/threadPullRequests.ts";
@@ -92,9 +94,9 @@ const resolveProjectForPullRequestDiscovery = Effect.fn(
   options?: { readonly refresh?: boolean },
 ) {
   // Post-turn discovery refreshes 15-minute identity caches because agents may add remotes.
-  const repositoryIdentity = yield* repositoryIdentities.resolve(project.workspaceRoot, {
-    refresh: options?.refresh ?? false,
-  });
+  const repositoryIdentity = yield* repositoryIdentities
+    .resolve(project.workspaceRoot, { refresh: options?.refresh ?? false })
+    .pipe(Effect.orElseSucceed(() => null));
   return {
     project: { ...project, repositoryIdentity },
     repository: sourceControlDefinitions.repositorySelector(repositoryIdentity),
@@ -160,9 +162,9 @@ export const make = Effect.gen(function* () {
         : { threadId },
     );
 
-  // The tracked repositories a thread changed each have their own branch, so an open pull
-  // request there is linked like one the thread opened. Only a thread's own events ask: the
-  // sweep would query the host for every repository of every thread each minute.
+  // Tracked repositories checked out in a thread's own worktrees have their own branch, so an
+  // open pull request there is linked like one the thread opened. Shared project checkouts
+  // (cwd === repositoryPath) are skipped because another thread or user can move them at any time.
   const linkRepositoryPullRequests = Effect.fn(
     "ThreadPullRequestServiceV2.linkRepositoryPullRequests",
   )(function* (
@@ -188,6 +190,7 @@ export const make = Effect.gen(function* () {
     const cwds = new Set(
       checkpointScopes.flatMap((scope) =>
         typeof scope.repositoryPath === "string" &&
+        scope.cwd !== scope.repositoryPath &&
         tracked.some((folder) => folder.path === scope.repositoryPath)
           ? [scope.cwd]
           : [],
@@ -196,12 +199,10 @@ export const make = Effect.gen(function* () {
     const trackedBranch = Effect.fn("ThreadPullRequestServiceV2.trackedBranch")(function* (
       cwd: string,
     ) {
-      const local = yield* git.localStatus({ cwd });
-      if (!local.isRepo || local.refName === null || local.isDefaultRef) return null;
-      // A worktree thread's repositories are on its branch. A scope recorded before the
-      // thread moved still names the shared checkout, whose branch is someone else's.
-      if (thread.worktreePath !== null && local.refName !== thread.branch) return null;
-      return local.refName;
+      const branch = yield* git.readNonDefaultBranch(cwd);
+      // A worktree thread's repositories follow its branch; skip checkouts switched elsewhere.
+      if (thread.worktreePath !== null && branch !== thread.branch) return null;
+      return branch;
     });
     // Two bookmarks on one change can name the same pull request.
     const linked = new Set<string>();
@@ -218,7 +219,7 @@ export const make = Effect.gen(function* () {
           );
           if (detected === null || detected.state !== "open") return;
           const key = sourceControlDefinitions.parseChangeRequestUrl(detected.url)?.link;
-          // A link the user removed from a stack stays as a tombstone and is not added back.
+          // A link the user removed stays as a tombstone and is not added back.
           if (
             key === undefined ||
             linked.has(detected.url) ||
@@ -227,10 +228,12 @@ export const make = Effect.gen(function* () {
             return;
           }
           linked.add(detected.url);
-          const uuid = yield* random.uuidV4();
           yield* orchestrator.dispatch({
             type: "thread.pull-request.link",
-            commandId: CommandId.make(`server:thread-repository-pull-request:${thread.id}:${uuid}`),
+            // Stable per thread and PR so discovery links it at most once and cannot race an unlink.
+            commandId: CommandId.make(
+              `server:thread-repository-pull-request:${thread.id}:${threadPullRequestKeyOf(key)}`,
+            ),
             threadId: thread.id,
             host: key.host,
             repository: key.repository,
@@ -450,9 +453,9 @@ export const make = Effect.gen(function* () {
               { cwd, branch: first.branch },
               { freshGitState: true },
             );
-            const currentIdentity = yield* repositoryIdentities.resolve(project.workspaceRoot, {
-              refresh: true,
-            });
+            const currentIdentity = yield* repositoryIdentities
+              .resolve(project.workspaceRoot, { refresh: true })
+              .pipe(Effect.orElseSucceed(() => null));
             if (
               current === null ||
               current.number !== detected.number ||
@@ -548,6 +551,7 @@ export const make = Effect.gen(function* () {
       return synchronize(request);
     }).pipe(
       Effect.provideService(GitVcsDriver.BackgroundGitWork, true),
+      Effect.provideService(VcsProcess.Background, true),
       Effect.catchCauseIf(
         (cause) => !Cause.hasInterruptsOnly(cause),
         (cause) =>

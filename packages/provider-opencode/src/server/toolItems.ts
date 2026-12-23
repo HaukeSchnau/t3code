@@ -3,7 +3,11 @@ import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { parseGrepOutput } from "@t3tools/shared/grepOutput";
 import { HTML_RENDER_TOOL_NAME } from "@t3tools/shared/htmlRender";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
-import { formatReadToolLabel, formatSearchToolLabel } from "@t3tools/shared/toolActivity";
+import {
+  commandDescription,
+  formatReadToolLabel,
+  formatSearchToolLabel,
+} from "@t3tools/shared/toolActivity";
 import {
   MAX_TOOL_OUTPUT_IMAGES,
   readToolOutputImage,
@@ -50,6 +54,9 @@ function openCodeToolProjectionKind(
   toolName: string,
 ): "command_execution" | "file_change" | "file_search" | "web_search" | "dynamic_tool" {
   if (toolName.startsWith("mcp__") || resolveT3McpToolId(toolName) !== null) return "dynamic_tool";
+  // OpenCode 2 registers the user's MCP servers as `t3u-<digest>-<server>`, so their tool names
+  // say nothing about what the tool does.
+  if (toolName.startsWith("t3u-")) return "dynamic_tool";
   const normalized = toolName.toLowerCase();
   if (normalized === "todowrite") {
     return "dynamic_tool";
@@ -94,6 +101,89 @@ function recordText(input: Record<string, unknown>, ...keys: ReadonlyArray<strin
   return undefined;
 }
 
+// OpenCode 1's apply_patch and OpenCode 2's patch take only patch text, not paths.
+function patchChanges(
+  input: Record<string, unknown>,
+  metadata: unknown,
+): Array<OrchestrationV2FileChangeDetail> {
+  const files = (metadata as { readonly files?: unknown } | null | undefined)?.files;
+  if (!Array.isArray(files)) return patchHeaderChanges(recordText(input, "patchText") ?? "");
+  return files.flatMap((file: unknown) => {
+    const operation = recordString(file, "type", "status")?.trim();
+    const path = recordString(file, "filePath", "file")?.trim();
+    if (operation === undefined || path === undefined) return [];
+    const movePath = recordString(file, "movePath")?.trim();
+    return [movePath ? { operation, path: movePath, oldPath: path } : { operation, path }];
+  });
+}
+
+/** Files a patch without metadata names, unless `singlePatchPath` already labels its only one. */
+function patchHeaderChanges(patchText: string): Array<OrchestrationV2FileChangeDetail> {
+  const changes: Array<OrchestrationV2FileChangeDetail> = [];
+  for (const line of patchText.split(/\r?\n/)) {
+    const file = /^\*\*\* (Add|Update|Delete) File:(.+)$/.exec(line);
+    const path = file?.[2]?.trim();
+    if (file?.[1] !== undefined && path) {
+      changes.push({ operation: file[1].toLowerCase(), path });
+      continue;
+    }
+    const movePath = /^\*\*\* Move to:(.+)$/.exec(line)?.[1]?.trim();
+    const previous = changes.at(-1);
+    if (movePath && previous?.operation === "update") {
+      changes[changes.length - 1] = { operation: "move", path: movePath, oldPath: previous.path };
+    }
+  }
+  return changes.length === 1 && changes[0]?.oldPath === undefined ? [] : changes;
+}
+
+function singlePatchPath(input: Record<string, unknown>) {
+  const patch = recordText(input, "patchText");
+  if (!patch || /^\*\*\* Move to:/m.test(patch)) return undefined;
+  const [first, second] = patch.matchAll(/^\*\*\* (?:Update|Add|Delete) File:(.*)/gm);
+  if (second) return undefined;
+  return first?.[1]?.trim() || undefined;
+}
+
+function openCodeFileOperation(status: string | undefined) {
+  switch (status) {
+    case "added":
+      return "create" as const;
+    case "modified":
+      return "edit" as const;
+    case "deleted":
+      return "delete" as const;
+  }
+}
+
+// OpenCode 2 reports each file's unified patch and line counts under metadata.files.
+function openCodeFilePatches(metadata: unknown) {
+  const files = (metadata as { readonly files?: unknown } | null | undefined)?.files;
+  const patches: Array<string> = [];
+  let additions: number | undefined;
+  let deletions: number | undefined;
+  const count = (total: number | undefined, file: unknown, key: string) => {
+    const value = recordNumber(file, key);
+    return value !== undefined && Number.isSafeInteger(value) && value >= 0
+      ? (total ?? 0) + value
+      : total;
+  };
+  for (const file of Array.isArray(files) ? files : []) {
+    const patch = recordString(file, "patch");
+    if (patch === undefined) continue;
+    patches.push(patch.endsWith("\n") ? patch : `${patch}\n`);
+    additions = count(additions, file, "additions");
+    deletions = count(deletions, file, "deletions");
+  }
+  const single = Array.isArray(files) && files.length === 1 ? files[0] : undefined;
+  return {
+    diffStr: patches.length === 0 ? undefined : patches.join(""),
+    additions,
+    deletions,
+    path: recordString(single, "file"),
+    operation: openCodeFileOperation(recordString(single, "status")),
+  };
+}
+
 function recordNumber(input: unknown, ...keys: ReadonlyArray<string>): number | undefined {
   if (typeof input !== "object" || input === null) return undefined;
   for (const key of keys) {
@@ -110,48 +200,6 @@ function stableJson(value: unknown): string {
   } catch {
     return String(value);
   }
-}
-
-/**
- * Files an apply_patch call touches. The finished call's metadata lists them;
- * while it runs, only the patch text's file headers name them.
- */
-function patchFileChanges(
-  input: Record<string, unknown>,
-  completedMetadata: unknown,
-): Array<OrchestrationV2FileChangeDetail> {
-  const files =
-    typeof completedMetadata === "object" && completedMetadata !== null
-      ? (completedMetadata as Record<string, unknown>).files
-      : undefined;
-  if (Array.isArray(files)) {
-    return files.flatMap((file): Array<OrchestrationV2FileChangeDetail> => {
-      const path = recordString(file, "filePath")?.trim();
-      const operation = recordString(file, "type")?.trim();
-      if (path === undefined || operation === undefined) return [];
-      const movePath = recordString(file, "movePath")?.trim();
-      return [
-        movePath === undefined
-          ? { operation, path }
-          : { operation: "move", path: movePath, oldPath: path },
-      ];
-    });
-  }
-  const changes: Array<OrchestrationV2FileChangeDetail> = [];
-  for (const line of (recordString(input, "patchText") ?? "").split(/\r?\n/)) {
-    const file = /^\*\*\* (Add|Update|Delete) File:(.+)$/.exec(line);
-    const path = file?.[2]?.trim();
-    if (file?.[1] !== undefined && path) {
-      changes.push({ operation: file[1].toLowerCase(), path });
-      continue;
-    }
-    const movePath = /^\*\*\* Move to:(.+)$/.exec(line)?.[1]?.trim();
-    const previous = changes.at(-1);
-    if (movePath && previous?.operation === "update") {
-      changes[changes.length - 1] = { operation: "move", path: movePath, oldPath: previous.path };
-    }
-  }
-  return changes;
 }
 
 function nativeReadOutput(output: string): string {
@@ -337,6 +385,7 @@ export function openCodeToolTurnItem(
         type: "command_execution",
         input: recordString(input, "command", "cmd") ?? stableJson(input),
         ...(cwd === undefined ? {} : { cwd }),
+        ...commandDescription(input),
         ...(output === undefined ? {} : { output }),
         ...(exitCode === undefined ? {} : { exitCode }),
       };
@@ -344,22 +393,38 @@ export function openCodeToolTurnItem(
     case "file_change": {
       const oldStr = recordText(input, "oldString", "oldText");
       const newStr = recordText(input, "newString", "content", "newText");
+      const filePatches = openCodeFilePatches(tool.completedMetadata);
       const diffStr =
         recordString(tool.completedMetadata, "diff", "patch") ??
+        filePatches.diffStr ??
         (base.status === "failed" && output?.trim() ? output : undefined);
-      const files = tool.name.toLowerCase().includes("patch")
-        ? patchFileChanges(input, tool.completedMetadata)
-        : [];
+      const isPatch = tool.name === "apply_patch" || tool.name === "patch";
+      const files = isPatch ? patchChanges(input, tool.completedMetadata) : [];
       // Clients read the diff of a lone add or delete change as raw file contents.
       const lone = files.length === 1 && ["add", "delete"].includes(files[0]?.operation ?? "");
       const changes = lone ? [] : files;
+      const operation = lone
+        ? files[0]?.operation === "add"
+          ? "create"
+          : "delete"
+        : filePatches.operation;
       return {
         ...base,
         type: "file_change",
-        fileName: recordString(input, "filePath", "path", "file") ?? files[0]?.path ?? tool.name,
+        fileName:
+          recordString(input, "filePath", "path", "file") ??
+          files[0]?.path ??
+          filePatches.path ??
+          (isPatch && (base.status === "running" || base.status === "failed")
+            ? singlePatchPath(input)
+            : undefined) ??
+          tool.name,
         ...(oldStr === undefined ? {} : { oldStr }),
         ...(newStr === undefined ? {} : { newStr }),
         ...(diffStr === undefined ? {} : { diffStr }),
+        ...(filePatches.additions === undefined ? {} : { additions: filePatches.additions }),
+        ...(filePatches.deletions === undefined ? {} : { deletions: filePatches.deletions }),
+        ...(operation === undefined || changes.length > 1 ? {} : { operation }),
         ...(changes.length === 0 ? {} : { changes }),
       };
     }

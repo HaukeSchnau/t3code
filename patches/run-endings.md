@@ -51,7 +51,8 @@ archived or deleted since, so it never brings a settled thread back.
   `continueThreadsAfterServerUpdate` is on, inside the restart chain's cap. Only a resume that
   started counts: the message command rechecks the thread, a snooze included, and accepts a
   resume it no longer allows without starting it, which then raises the ask unless the thread was
-  answered or put away since. A maintenance command
+  answered or put away since. That recheck is upstream's `restartContinuationBlockReason`, told that
+  a failed run's turn has ended, or it would refuse every resume of one. A maintenance command
   such as `/compact` is not resumed; the user's gets the ask. Otherwise it raises the
   run's `turn_end` ask with `failedRun`: an older client reads it as an ordinary question. A run
   whose workspace never prepared gets no continue option, since a reply would run in the project

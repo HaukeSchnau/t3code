@@ -15,7 +15,7 @@ Upstream has no way to VACUUM a server that nobody restarts from Settings.
 
 `storageCleanup.reclaimDatabaseOnStart` is false by default and has no Settings row. Reclaim
 already covers desktop and supervised servers, and a start that silently takes minutes would
-surprise a desktop user. When it is on, `cli/server.ts` takes the server ownership lock, as
+surprise a desktop user. When it is on, `cli/serverCommand.ts` takes the server ownership lock, as
 `t3 doctor` does for its repairs, and calls `DatabaseMaintenance.runStartReclaim` before the server
 opens its database. Another server or doctor therefore never repairs alongside it. That runs
 `DatabaseMaintenance.compact` when:

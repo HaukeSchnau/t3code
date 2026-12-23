@@ -3,7 +3,7 @@ import { MessageCircleQuestionIcon, MessagesSquareIcon } from "lucide-react";
 import { T, useGT, useMessages } from "gt-react";
 
 import { useNowMinute } from "~/hooks/useNowMinute";
-import { formatRelativeTimeLabel } from "~/timestampFormat";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -23,8 +23,8 @@ export function PageListRow(props: {
   const nowMinute = useNowMinute();
   const when = formatRelativeTimeLabel(
     page.latestPublishedAt,
-    Date.parse(`${nowMinute}:00.000Z`),
     m,
+    Date.parse(`${nowMinute}:00.000Z`),
   );
   const details = [
     props.showThread ? page.threadTitle : null,

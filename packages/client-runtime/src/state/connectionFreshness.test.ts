@@ -7,7 +7,7 @@ import {
   ConnectionTransientError,
   type SupervisorConnectionState,
 } from "../connection/model.ts";
-import { EMPTY_SHELL_STATE, type EnvironmentShellState } from "./shell.ts";
+import { EMPTY_SHELL_STATE, type EnvironmentShellState, ShellSyncError } from "./shell.ts";
 import {
   projectEnvironmentConnectionFreshness,
   projectEnvironmentConnectionProgress,
@@ -43,7 +43,7 @@ function connectionState(
 function shellState(
   status: EnvironmentShellState["status"],
   snapshot: Option.Option<OrchestrationV2ShellSnapshot>,
-  error = Option.none<string>(),
+  error = Option.none<ShellSyncError>(),
 ): EnvironmentShellState {
   return { ...EMPTY_SHELL_STATE, status, snapshot, error };
 }
@@ -182,7 +182,7 @@ describe("connection freshness projection", () => {
       shellState(
         "cached",
         Option.some(SNAPSHOT),
-        Option.some("Could not synchronize environment data."),
+        Option.some(new ShellSyncError({ cause: new Error("stream failed") })),
       ),
     );
 
@@ -306,7 +306,11 @@ describe("connection freshness projection", () => {
     );
     expect(() =>
       projectEnvironmentSnapshotFreshness(
-        shellState("live", Option.some(SNAPSHOT), Option.some("stale error")),
+        shellState(
+          "live",
+          Option.some(SNAPSHOT),
+          Option.some(new ShellSyncError({ cause: new Error("stale") })),
+        ),
       ),
     ).toThrow("live shell lacks a snapshot or carries a stale error");
   });

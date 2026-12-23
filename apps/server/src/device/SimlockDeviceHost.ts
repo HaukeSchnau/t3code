@@ -774,7 +774,7 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Effect.mapError((error) => unavailable(wakeFailureReason(error) ?? error.message, error)),
       );
-    yield* writeAgentDeviceConfig(configPath, {
+    yield* writeAgentDeviceConfig(server.stateDir, configPath, {
       baseUrl: agentDeviceUrl,
       token: agentToken,
       stateDir: dir,

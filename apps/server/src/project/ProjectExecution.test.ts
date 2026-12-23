@@ -1,6 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import * as ChildProcess from "effect/process/ChildProcess";
-import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapter.ts";
+import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import {
   projectExecutionArguments,
   separateProjectAcpSpawn,

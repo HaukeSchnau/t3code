@@ -488,6 +488,7 @@ const config: ExpoConfig = {
     // Generates the Apple Watch app from targets/watch. Personal teams can't sign extra targets.
     ...(!isIosPersonalTeamBuild ? ["@bacons/apple-targets"] : []),
     "./plugins/withAndroidNetworkSecurityConfig.cjs",
+    "./plugins/withAndroidOptionalHardwareFeatures.cjs",
     "./plugins/withAndroidGradleHeap.cjs",
     "./plugins/withAndroidInputBackground.cjs",
     "./plugins/withAndroidModernPopupMenu.cjs",

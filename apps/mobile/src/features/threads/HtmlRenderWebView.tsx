@@ -44,9 +44,10 @@ import { useContentTopInset } from "../../components/ui/useBarInset";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { AppText as Text } from "../../components/ui/AppText";
 import { mobileHtmlRenderTheme } from "../../lib/htmlRenderTheme";
+import { useCutWebViewLoad } from "../../lib/useCutWebViewLoad";
 import { uuidv4 } from "../../lib/uuid";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
-import { useAssetUrlState, useRefreshAssetUrl } from "../../state/assets";
+import { refreshAssetUrl, useAssetUrlState, useNewSession } from "../../state/assets";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { htmlRenderEnvironment, htmlRenderStateStore } from "../../state/htmlRender";
 import { useEnvironmentQuery } from "../../state/query";
@@ -188,6 +189,7 @@ type HtmlRenderWebViewProps = {
   readonly onFocusRect?:
     | ((rect: { readonly top: number; readonly bottom: number }) => void)
     | undefined;
+  readonly onLoad?: () => void;
   readonly onLoadError?: () => void;
   /** The page loaded and drew itself (true), or its document restarted or unmounted (false). */
   readonly onLoadedChange?: (loaded: boolean) => void;
@@ -341,6 +343,7 @@ function HtmlRenderPage(
     setPageState(props.saved.read());
     setGeneration((value) => value + 1);
   };
+  const cutLoad = useCutWebViewLoad(() => props.onLoadError?.());
 
   const receive = (event: WebViewMessageEvent) => {
     let envelope: unknown;
@@ -362,6 +365,7 @@ function HtmlRenderPage(
       if (!loaded) {
         setLoaded(true);
         props.onLoadedChange?.(true);
+        props.onLoad?.();
         shownTheme.current = initialTheme;
         if (theme !== initialTheme) post(htmlRenderThemeMessage(theme));
       }
@@ -421,6 +425,9 @@ function HtmlRenderPage(
         onShouldStartLoadWithRequest={(request) =>
           Platform.OS === "android" || request.isTopFrame === false || request.url === "about:blank"
         }
+        onLoadStart={cutLoad.handleLoadStart}
+        onLoadProgress={cutLoad.handleLoadProgress}
+        onLoadEnd={cutLoad.handleLoadEnd}
         onMessage={receive}
         onError={props.onLoadError}
         onContentProcessDidTerminate={restart}
@@ -434,6 +441,15 @@ function HtmlRenderPage(
       )}
     </View>
   );
+}
+
+/** Mounted only for a page that failed: a thread can show many that need not follow the connection. */
+function NewSessionListener(props: {
+  readonly environmentId: EnvironmentId;
+  readonly onSession: () => void;
+}) {
+  useNewSession(props.environmentId, props.onSession);
+  return null;
 }
 
 /**
@@ -482,7 +498,7 @@ export function ThreadHtmlRender(props: {
     disposition: "inline" as const,
   };
   const asset = useAssetUrlState(props.environmentId, resource);
-  const refresh = useRefreshAssetUrl(props.environmentId, resource);
+  const refresh = () => refreshAssetUrl(props.environmentId, resource).catch(() => null);
   // Signed URLs are re-minted periodically; following them would reload the page.
   const [loadedUri, setLoadedUri] = useState<{ attachmentId: string; uri: string } | null>(null);
   const uri = loadedUri?.attachmentId === attachmentId ? loadedUri.uri : null;
@@ -502,8 +518,9 @@ export function ThreadHtmlRender(props: {
     }
     retried.current = true;
     void refresh().then((next) => {
-      if (next === null) setFailed(true);
-      else if (next !== uri) setLoadedUri({ attachmentId, uri: next });
+      setFailed(next === null);
+      if (next === null) return;
+      if (next !== uri) setLoadedUri({ attachmentId, uri: next });
       else setAttempt((value) => value + 1);
     });
   };
@@ -515,6 +532,12 @@ export function ThreadHtmlRender(props: {
   useMarkHtmlRenderSeenInView(
     uri !== null && loadedDocument === documentKey && !failed ? bridge : null,
   );
+  const reload = () => {
+    retried.current = false;
+    setFailed(false);
+    if (uri === null)
+      void refresh().then((next) => next !== null && setLoadedUri({ attachmentId, uri: next }));
+  };
 
   return (
     <View style={{ marginBottom: ROW_BOTTOM_MARGIN }}>
@@ -611,24 +634,27 @@ export function ThreadHtmlRender(props: {
             onLoadedChange={(loaded) => setLoadedDocument(loaded ? documentKey : null)}
           />
         ) : failed || asset._tag === "Failure" ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={gt`Reload ${{ title }}`}
-            className="flex-1 items-center justify-center"
-            onPress={() => {
-              retried.current = false;
-              setFailed(false);
-              if (uri === null) {
-                void refresh().then(
-                  (next) => next !== null && setLoadedUri({ attachmentId, uri: next }),
-                );
-              }
-            }}
-          >
-            <Text className="text-sm text-foreground-muted">
-              <T>Page unavailable</T>
-            </Text>
-          </Pressable>
+          <>
+            {failed ? (
+              <NewSessionListener
+                environmentId={props.environmentId}
+                onSession={() => {
+                  retried.current = false;
+                  handleLoadError();
+                }}
+              />
+            ) : null}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={gt`Reload ${{ title }}`}
+              className="flex-1 items-center justify-center"
+              onPress={reload}
+            >
+              <Text className="text-sm text-foreground-muted">
+                <T>Page unavailable</T>
+              </Text>
+            </Pressable>
+          </>
         ) : (
           <View className="flex-1 items-center justify-center">
             <AppActivityIndicator />

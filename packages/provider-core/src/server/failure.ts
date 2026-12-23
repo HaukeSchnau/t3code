@@ -1,3 +1,5 @@
+import { graphemePrefix } from "@t3tools/shared/graphemes";
+
 import {
   GoogleAccountVerificationUrl,
   type NodeId,
@@ -103,6 +105,16 @@ const PROVIDER_FAILURE_REASONS: Record<ProviderAdapterFailureReason, string> = {
   previous_turn_active: "the previous turn is still running",
   attachment_unreadable: "an attachment could not be read",
 };
+
+/**
+ * Failure codes of a provider process that ended by itself. The Claude SDK names the first two;
+ * `makeProviderFailure` gives the last to an ACP or Codex process exit that has no code.
+ */
+export const PROVIDER_PROCESS_EXIT_CODES: ReadonlySet<string> = new Set([
+  "process_killed_by_signal",
+  "process_exited_nonzero",
+  "process_exited",
+]);
 
 /**
  * Walks a cause chain for curated text without reading arbitrary provider
@@ -340,18 +352,10 @@ function redactProviderFailureText(value: string): string {
     .trim();
 }
 
-const graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-
 function boundedText(value: string, maxLength: number): string {
   const redacted = redactProviderFailureText(value);
   if (redacted.length <= maxLength) return redacted;
-  const limit = Math.max(0, maxLength - 1);
-  let prefix = "";
-  for (const { segment } of graphemeSegmenter.segment(redacted)) {
-    if (prefix.length + segment.length > limit) break;
-    prefix += segment;
-  }
-  return `${prefix}…`;
+  return `${graphemePrefix(redacted, maxLength - 1)}…`;
 }
 
 const decodeVerificationUrl = Schema.decodeUnknownOption(GoogleAccountVerificationUrl);

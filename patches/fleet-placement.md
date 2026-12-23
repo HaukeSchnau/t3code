@@ -283,7 +283,10 @@ the project, and never waits for room.
 - Each candidate carries what agents hold against that budget (`agentMemory`). The composer's Run
   on menu and the placement chip show it as the memory each machine has left for agents.
 - Web replaces upstream's browser-side Auto balance, including its recheck of machine load before
-  a send (`refreshBeforeSend`), because the server decides at send time. An automatic draft stays
+  a send, because the server decides at send time. Of upstream's `refreshBeforeSend` only the wait
+  for a new worktree's default base branch remains; a managed workspace (patches/workspaces.md)
+  skips it. A draft with pasted API keys is locked to the machine that stores them, so it has no
+  Auto. An automatic draft stays
   on its machine and shows the server's `placement.preview` ("Auto → dev-hauke"). Its send calls
   `placement.launch` (`startThreadTurn` with `placement: "auto"`), resent after a dropped socket
   like upstream's launch, and `redirectPromotedDraftThread` points the draft at the thread

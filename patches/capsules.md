@@ -128,7 +128,7 @@ with a card the user accepts, while capsules let an agent move its own world thr
   `ThreadMoveDialog.tsx` and `ThreadMoveChip.tsx`, mobile `ThreadMoveSheet.tsx` and
   `ThreadMoveStatus.tsx`). The rows arrive without their events, so a client that cached the thread
   during an earlier stay on that host can't catch up by sequence: the arrival event makes it load
-  the thread again (`state/threads.ts`).
+  the thread again (`state/environmentThreads.ts`).
 
 ## Not yet
 

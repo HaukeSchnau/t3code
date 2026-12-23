@@ -32,7 +32,10 @@ import { htmlRenderEnvironment } from "~/state/htmlRender";
 import { useEnvironmentQuery } from "~/state/query";
 import { threadEnvironment } from "~/state/threads";
 import { useOrchestrationCommand } from "~/state/use-orchestration-command";
-import { formatRelativeTime } from "~/timestampFormat";
+import {
+  formatRelativeElapsed,
+  relativeTimeElapsedMs,
+} from "@t3tools/client-runtime/relative-time";
 import { buildThreadRouteParams } from "~/threadRoutes";
 
 import ChatMarkdown from "../ChatMarkdown";
@@ -190,7 +193,8 @@ export function TriageCard(props: {
 
   if (need === null) return null;
   const kindLabel = threadNeedLabel({ ...need, text: null });
-  const waited = need.since === null ? null : formatRelativeTime(need.since, nowMs, m);
+  const waitedMs = need.since === null ? null : relativeTimeElapsedMs(need.since, nowMs);
+  const waited = waitedMs === null ? null : formatRelativeElapsed(waitedMs, m);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-testid="triage-card">

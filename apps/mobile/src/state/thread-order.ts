@@ -17,6 +17,7 @@ export const { pendingThreadOrderAtom, getPendingThreadOrder, beginPendingThread
     threadsAtom: steadyNavigationThreadShellsAtom,
     serverConfigsAtom: environmentServerConfigsAtom,
     queuedThreadKeysAtom,
+    needsYouSection: true,
     label: "mobile:pending-thread-order",
   });
 

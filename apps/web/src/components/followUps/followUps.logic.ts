@@ -9,7 +9,8 @@ import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { mSource, msg, type Msg } from "gt-react";
 
 import type { MessageResolver } from "../../i18n/messages";
-import { formatRelativeTimeLabel, formatUpcomingTimestamp } from "../../timestampFormat";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
+import { formatUpcomingTimestamp } from "../../timestampFormat";
 
 interface FollowUpSection {
   readonly key: "returned" | "open" | "picked_up" | "closed";
@@ -74,12 +75,12 @@ export function followUpWhenLabel(
     const closedAt = CLOSED_AT_LABELS[followUp.status];
     return followUp.closedAt === null || closedAt === undefined
       ? resolve(STATUS_LABELS[followUp.status])
-      : resolve(closedAt(formatRelativeTimeLabel(followUp.closedAt, nowMs, resolve)));
+      : resolve(closedAt(formatRelativeTimeLabel(followUp.closedAt, resolve, nowMs)));
   }
   if (followUp.status === "picked_up") return resolve(STATUS_LABELS.picked_up);
   if (followUp.returnedAt !== null) {
     return resolve(
-      msg`Back ${{ time: formatRelativeTimeLabel(followUp.returnedAt, nowMs, resolve) }}`,
+      msg`Back ${{ time: formatRelativeTimeLabel(followUp.returnedAt, resolve, nowMs) }}`,
     );
   }
   if (followUp.dueAt !== null) {

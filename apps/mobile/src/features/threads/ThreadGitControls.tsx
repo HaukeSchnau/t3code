@@ -31,6 +31,7 @@ import {
   threadPullRequestKeyOf,
 } from "@t3tools/client-runtime/thread-pull-requests";
 import { useNavigation } from "@react-navigation/native";
+import { resolveCheckoutBranch } from "@t3tools/client-runtime/checkout-branch";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 
@@ -136,7 +137,9 @@ function useThreadGitControlModel(props: ThreadGitMenuProps) {
   const jjStack = jjStackViewFromStatus(gitStatus, String(threadId));
   const statusTitle = jjStack
     ? jjBreadcrumb(jjStack)
-    : compactMenuBranchLabel(gitStatus?.refName ?? props.currentBranch ?? gt`Detached HEAD`);
+    : compactMenuBranchLabel(
+        resolveCheckoutBranch(gitStatus, props.currentBranch) ?? gt`Detached HEAD`,
+      );
   const statusSubtitle = jjStack
     ? jjPushState(jjStack, messages)
     : compactMenuStatus(gitStatus, messages);

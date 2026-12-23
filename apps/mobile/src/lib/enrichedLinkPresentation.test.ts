@@ -77,11 +77,11 @@ describe("Enriched link presentation", () => {
   it("rewrites URL code spans into links before native rendering, leaving identifiers as code", () => {
     expect(
       markdownForNativeRendering(
-        "Open `files.schnau.dev` from `node.meta`, not ```\nhttps://example.com\n```",
+        "Open `files.schnau.dev` from `node.meta`, not:\n\n```\nhttps://example.com\n```",
         ENRICHED_INLINE_CODE_LINK_REGEX,
       ),
     ).toBe(
-      "Open [files.schnau.dev](<files.schnau.dev>) from `node.meta`, not ```\nhttps://example.com\n```",
+      "Open [files.schnau.dev](<files.schnau.dev>) from `node.meta`, not:\n\n```\nhttps://example.com\n```",
     );
   });
 

@@ -19,7 +19,8 @@ per account when it is read too often, and upstream cannot tell that apart from 
   loop stops at an interval of 0; limits keep refreshing. `server.refreshProviders` with
   `usageLimitsOnly` runs the same reads at once (`readUsageLimits`), and providers without a direct
   reader run their status probe instead. Older servers ignore the flag and run a full refresh. The
-  hub's own polling loop in `UsageLimitSources.ts` is gone. Web `UsagePage.tsx`, mobile
+  hub's own polling loop in `UsageLimitSources.ts` is gone, and with it the five-minute floor
+  upstream puts on that loop's hub reads (#57820). Web `UsagePage.tsx`, mobile
   `features/usage/usageLimitsRefresh.ts` and the usage widget's refresher
   (`widgets/useSubscriptionUsage.ts`) send the flag.
 - `makeManagedServerProvider` (`packages/provider-core/src/server/managedProvider.ts`) takes an

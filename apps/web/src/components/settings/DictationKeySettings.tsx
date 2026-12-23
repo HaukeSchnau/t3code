@@ -67,6 +67,7 @@ function DictationKeyRows({ dictation }: { readonly dictation: DesktopDictationB
       <SettingsRow
         {...searchableSetting("dictation-key")}
         title={gt`Dictation key`}
+        devicePreference
         description={gt`Dictate with one key, in T3 and, if allowed, in other apps. It follows the shortcut mode above. Add Shift to save a new draft thread, or Control to speak an instruction that rewrites the selection.`}
         status={status?.message ?? globeWarning}
         control={
@@ -98,6 +99,7 @@ function DictationKeyRows({ dictation }: { readonly dictation: DesktopDictationB
         <SettingsRow
           {...searchableSetting("dictation-in-other-apps")}
           title={gt`Use the key in other apps`}
+          devicePreference
           description={gt`Text lands where you started: pasted at the cursor of that app, or copied if you moved on. Keep T3's window open.`}
           status={
             inOtherApps && status && !status.accessibility
@@ -131,6 +133,7 @@ function DictationKeyRows({ dictation }: { readonly dictation: DesktopDictationB
         <SettingsRow
           {...searchableSetting("dictation-reads-field")}
           title={gt`Read the text around the cursor`}
+          devicePreference
           description={gt`Sends up to about 1 KB around your cursor in the other app to transcript cleanup. Mac apps share it; most browsers and Electron apps don't, and password fields never do.`}
           control={
             <Switch

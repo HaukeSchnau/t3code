@@ -25,6 +25,7 @@ function FullScreenHtmlRender(props: {
   readonly uri: string;
   readonly title: string;
   readonly bridge: HtmlRenderBridgeTarget | undefined;
+  readonly loadEvents: ReturnType<typeof useAttachmentDocument>["loadEvents"] | undefined;
 }) {
   return (
     <HtmlRenderWebView
@@ -32,6 +33,7 @@ function FullScreenHtmlRender(props: {
       title={props.title.replace(/\.html$/i, "")}
       nested={false}
       bridge={props.bridge}
+      {...props.loadEvents}
     />
   );
 }
@@ -48,7 +50,8 @@ export function AttachmentDocumentBody(props: {
     | "needsText"
     | "retry"
     | "revision"
-  >;
+  > &
+    Partial<Pick<ReturnType<typeof useAttachmentDocument>, "loadEvents">>;
   readonly name: string;
   readonly environmentId: EnvironmentId | null;
   readonly htmlRender: boolean;
@@ -107,9 +110,23 @@ export function AttachmentDocumentBody(props: {
   }
   if (!document.uri) return null;
   if (document.kind === "epub")
-    return <EpubFilePreview key={document.uri} uri={document.uri} name={props.name} />;
+    return (
+      <EpubFilePreview
+        key={document.uri}
+        uri={document.uri}
+        name={props.name}
+        {...document.loadEvents}
+      />
+    );
   if (document.kind === "audio") {
-    return <AudioFilePreview key={document.revision} uri={document.uri} onRetry={document.retry} />;
+    return (
+      <AudioFilePreview
+        key={document.revision}
+        uri={document.uri}
+        environmentId={props.environmentId}
+        onRetry={document.retry}
+      />
+    );
   }
   if (document.kind === "html") {
     return props.htmlRender ? (
@@ -118,9 +135,10 @@ export function AttachmentDocumentBody(props: {
         uri={document.uri}
         title={props.name}
         bridge={props.htmlRenderBridge}
+        loadEvents={document.loadEvents}
       />
     ) : (
-      <WorkspaceFileWebPreview uri={document.uri} />
+      <WorkspaceFileWebPreview uri={document.uri} {...document.loadEvents} />
     );
   }
   return (

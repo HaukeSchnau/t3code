@@ -58,6 +58,7 @@ export interface StoryOptions extends Pick<
   readonly defaultModel?: ModelSelection;
   /** Optional services the server reads when present, such as the fork's release lease. */
   readonly services?: Layer.Layer<never>;
+  readonly settings?: { readonly backgroundCompactionEnabled?: boolean };
 }
 
 export interface StoryRunner<Key extends string> {
@@ -81,6 +82,7 @@ const run = Effect.fn("Story.run")(function* (
     defaultModel,
     providers,
     services: _services,
+    settings,
     ...harnessOptions
   }: StoryOptions & {
     readonly providers: ReadonlyArray<readonly [string, StubAdapter.StoryProviderConfig]>;
@@ -119,6 +121,7 @@ const run = Effect.fn("Story.run")(function* (
           databaseLayer: layerDatabase,
           runEffectWorker: false,
           settings: {
+            ...settings,
             providerInstances: Object.fromEntries(
               adapters.map(({ instanceId, driver }) => [instanceId, { driver, enabled: true }]),
             ),

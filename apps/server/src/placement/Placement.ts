@@ -767,7 +767,9 @@ const make = Effect.gen(function* () {
     if (project === undefined) return yield* failure("The project was not found.");
     if (project.world != null) return { kind: "world", world: project.world } as const;
     if (yield* folders.isScratchProject(projectId)) return { kind: "scratch" } as const;
-    const identity = yield* identities.resolve(project.workspaceRoot);
+    const identity = yield* identities
+      .resolve(project.workspaceRoot)
+      .pipe(Effect.orElseSucceed(() => null));
     // The key the sidebar groups copies by: a fork's own remote, not its upstream.
     const repository =
       identity === null ? null : shareableRepositoryKey(repositoryGroupingKeyOf(identity));

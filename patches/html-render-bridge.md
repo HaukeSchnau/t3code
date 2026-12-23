@@ -81,8 +81,11 @@ renders; MCP Apps cover only third-party MCP servers through a provider session.
   subscriptions), `HtmlRenderSources.ts` (what each source reads and follows), `HtmlRenderState.ts`,
   migrations 95 and 148, `apps/server/src/calder/Calder.ts`, `apps/server/src/mcp/McpToolDirectory.ts`
   (records what `/mcp` registers), `toolkits/html/`.
-- Page side: `HTML_RENDER_BRIDGE_SCRIPT` in `packages/shared/src/htmlRender.ts`, injected at
-  publish, so pages published before this patch keep the old bootstrap.
+- Page side: `bridge.js` and `focus.js` in upstream's `packages/shared/src/htmlRender/`, with their
+  method names in its `protocol.ts`. `scripts/generate-html-render.ts` bundles them into
+  `assets.generated.ts` (`vp run html-render:generate` after an edit). They are injected at publish,
+  so pages published before this patch keep the old bootstrap. The fork drops upstream's
+  `nativeOpenImage.js` from that build, since its mobile client frames the page (above).
 - Clients: `packages/client-runtime/src/htmlRender/host.ts` and `stateStore.ts`, the
   subscription atom in `state/htmlRender.ts`, web
   `useHtmlRenderHost.ts` and `HtmlRenderFrame.tsx`, mobile

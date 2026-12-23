@@ -72,7 +72,12 @@ execution backend.
 - On a launcher host, Codex reports no session sharing (`separateProjectSessionCapabilities`), so
   each thread gets its own app-server. Upstream shares one per provider instance, and the launcher
   decides where a process runs only when it starts, so a shared process would run every thread
-  wherever the first one opened it.
+  wherever the first one opened it. `CodexDriver.ts` and `CodexManagedProvider.ts` report the same,
+  because upstream's lazy adapter answers capabilities itself until the first session loads it.
+- Claude resumes a session in a registered directory even when the host has no transcript for it.
+  Upstream fails such a resume (#59224), but the environment keeps its transcripts in its own home.
+  Its CLI also starts the user's stdio MCP servers itself, because upstream's gateway serves them on
+  the host's loopback.
 - `ProviderSessionManager` rejects drivers other than Codex, Claude and Antigravity in registered
   directories.
 - Agent-reported environment paths resolve through `projectHostPath` in `WorkspaceFileSystem` and

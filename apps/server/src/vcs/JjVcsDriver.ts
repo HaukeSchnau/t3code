@@ -319,6 +319,9 @@ export const makeVcsDriverShape = Effect.fn("makeJjVcsDriverShape")(function* ()
     // Only a snapshot tells whether jj's working copy changed, and that snapshot is the capture.
     copyCheckpointRefIfUnchanged: () => Effect.succeed(false),
 
+    // jj has no staging area, so a restore loses nothing the capture did not record.
+    saveIndex: () => Effect.succeed(Effect.void),
+
     restoreCheckpoint: Effect.fn("JjVcsDriver.checkpoints.restoreCheckpoint")(function* (input) {
       const marker = yield* requireRoot("JjVcsDriver.checkpoints.restoreCheckpoint", input.cwd);
       let commit = yield* resolveCheckpoint(marker.root, input.checkpointRef);

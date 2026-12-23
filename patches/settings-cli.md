@@ -114,8 +114,9 @@ remove and rename projects, but not list them.
 ## Upstream touch points
 
 - `apps/server/src/serverSettings.ts`:
-  - The upstream update path becomes `updateWithReport`, which `updateSettings` and
-    `updateProviderInstance` call.
+  - The upstream update path becomes `updateWithReport`, which `updateSettings`,
+    `updateProviderInstance`, `updateProjectMcpServer` and `updateProjectSettingsOverrides` call.
+    Upstream's `guard` is an input of it, and its project overrides updater is part of the plan.
   - `updateWithReport` takes a `check` and a `dryRun`, drops secret operations that leave a secret
     as it is, and skips a write that would store the same file.
   - `renderSettingsFile` is split out of `writeSettingsAtomically`.

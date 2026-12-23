@@ -59,7 +59,7 @@ const releaseLease = Effect.fn("environment.server.releaseLease.acquire")(functi
       yield* lease.release(granted.leaseId);
       // Turn starts the lease held for this moment go on now rather than at the next poll.
       const outbox = yield* Effect.serviceOption(EffectOutbox.EffectOutboxV2);
-      if (Option.isSome(outbox)) yield* outbox.value.notifyAvailable(4);
+      if (Option.isSome(outbox)) yield* outbox.value.notifyAvailable(["turns"], 4);
     }
     return {
       ready: status.idle,

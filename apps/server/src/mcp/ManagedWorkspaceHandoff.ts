@@ -9,6 +9,7 @@ import {
   type MessageId,
   type ProjectId,
   type ProjectScript,
+  type RunId,
   WorktreeMcpFailure,
   type WorktreeMcpContinuationStatus,
   type WorktreeMcpHandoffInput,
@@ -17,11 +18,13 @@ import {
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 
 import type * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import type * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import type * as ManagedWorkspaces from "../workspace/ManagedWorkspaces.ts";
 import type { McpThreadInvocationScope } from "./McpInvocationContext.ts";
+import { dispatchFailure, unavailable } from "./threadAccess.ts";
 
 const failure = (code: WorktreeMcpFailure["code"], message: string) =>
   new WorktreeMcpFailure({ code, message });
@@ -45,6 +48,8 @@ export const managedWorkspaceHandoff = Effect.fn("ManagedWorkspaceHandoff.handof
       readonly commandId: CommandId;
       readonly continuationMessageId: MessageId;
     };
+    /** The caller's run, which the next turn resumes when the handoff names no prompt. */
+    readonly resumeRunId: RunId | null;
   },
   services: {
     readonly workspaces: ManagedWorkspaces.ManagedWorkspaces["Service"];
@@ -100,26 +105,38 @@ export const managedWorkspaceHandoff = Effect.fn("ManagedWorkspaceHandoff.handof
             worktreePath,
             expectedWorktreePath: null,
             // Binding detaches the session and ends the caller; a later send could lose the race.
-            ...(handoff.continuationPrompt === undefined
-              ? {}
-              : {
+            ...(handoff.continuationPrompt !== undefined
+              ? {
                   continuation: {
                     messageId: input.ids.continuationMessageId,
                     text: handoff.continuationPrompt,
                   },
-                }),
+                }
+              : input.resumeRunId === null
+                ? {}
+                : {
+                    continuation: {
+                      messageId: input.ids.continuationMessageId,
+                      resumeRunId: input.resumeRunId,
+                    },
+                  }),
           })
           .pipe(
-            Effect.catchCause((cause) =>
-              Cause.hasInterruptsOnly(cause)
-                ? Effect.failCause(cause as Cause.Cause<never>)
-                : Effect.fail(
-                    failure(
-                      "operation_failed",
-                      `Unable to re-point the thread at the workspace: ${detail(cause)}`,
-                    ),
-                  ),
-            ),
+            Effect.catchCause((cause) => {
+              if (Cause.hasInterruptsOnly(cause)) {
+                return Effect.failCause(cause as Cause.Cause<never>);
+              }
+              const error = Cause.findErrorOption(cause);
+              const reason = Option.isSome(error)
+                ? dispatchFailure(error.value).message
+                : unavailable().message;
+              return Effect.fail(
+                failure(
+                  "operation_failed",
+                  `Unable to re-point the thread at the workspace: ${reason}`,
+                ),
+              );
+            }),
           );
       }).pipe(
         Effect.onError((cause) =>
@@ -129,17 +146,18 @@ export const managedWorkspaceHandoff = Effect.fn("ManagedWorkspaceHandoff.handof
         ),
       );
 
+      const continuationRun = bound.storedEvents.find(
+        ({ event }) =>
+          event.type === "run.created" &&
+          event.payload.userMessageId === input.ids.continuationMessageId,
+      )?.event;
       const continuation: WorktreeMcpContinuationStatus =
-        handoff.continuationPrompt === undefined
-          ? { status: "skipped" }
-          : {
+        continuationRun?.type === "run.created"
+          ? {
               status: "scheduled",
-              delivery: bound.storedEvents.some(
-                ({ event }) => event.type === "run.created" && event.payload.status !== "queued",
-              )
-                ? "started"
-                : "queued",
-            };
+              delivery: continuationRun.payload.status === "queued" ? "queued" : "started",
+            }
+          : { status: "skipped" };
 
       const setupScript: WorktreeMcpSetupScriptStatus =
         handoff.runSetupScript === false
@@ -179,7 +197,7 @@ export const managedWorkspaceHandoff = Effect.fn("ManagedWorkspaceHandoff.handof
         startedFromOrigin: input.startFromOrigin,
         setupScript,
         continuation,
-        note: `Handoff recorded into a new ${created.backend === "jj" ? "jj workspace" : "thread world"} named after the requested branch; no Git branch was created. Changing the workspace detaches this provider session, so the current turn ends shortly after this call.${continuation.status === "scheduled" ? " The queued continuation prompt starts the next turn inside the workspace." : " Pass continuationPrompt to resume automatically."} The workspace is kept when the thread is deleted.`,
+        note: `Handoff recorded into a new ${created.backend === "jj" ? "jj workspace" : "thread world"} named after the requested branch; no Git branch was created. ${continuation.status === "scheduled" ? "Changing the workspace ends this provider turn. The follow-up runs in the workspace and picks up the conversation." : "The next message runs in the workspace."} The workspace stays after the thread is deleted.`,
       } satisfies WorktreeMcpHandoffResult;
     }),
   );

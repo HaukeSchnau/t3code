@@ -3,7 +3,13 @@ import {
   type EnvironmentThreadShell,
   presentThreadShell,
 } from "@t3tools/client-runtime/state/models";
-import { EnvironmentId, type NeedsYouSubject, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  NEEDS_YOU_WS_METHODS,
+  type NeedsYouSubject,
+  ThreadId,
+} from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
@@ -14,6 +20,7 @@ import { stubGlobal } from "../../test/render";
 const state = vi.hoisted(() => ({
   mode: "notifications",
   inApp: false,
+  onlyWhenNeeded: false,
   toast: vi.fn(),
   closeToast: vi.fn(),
   shells: null as unknown as { set: (id: string, value: unknown) => void },
@@ -98,6 +105,7 @@ vi.mock(import("../hooks/useSettings"), async (original) => ({
   getClientSettings: (() => ({
     notificationMode: state.mode,
     inAppNotificationsEnabled: state.inApp,
+    notificationsOnlyWhenNeeded: state.onlyWhenNeeded,
     sidebarProjectGroupingMode: "repository",
     sidebarProjectGroupingOverrides: {},
   })) as never,
@@ -120,7 +128,7 @@ const subjectsAtom = Atom.family((_id: string) =>
   ),
 );
 const environmentIdsAtom = Atom.make<ReadonlyArray<string>>([]);
-const noRequestsAtom = Atom.make(new Map());
+const noRequestsAtom = Atom.make<ReadonlyMap<string, "approval" | "user_input">>(new Map());
 const noDelegatedAtom = Atom.make<ReadonlySet<string>>(new Set<string>());
 const listedShellsAtom = Atom.make<ReadonlyArray<EnvironmentThreadShell>>([]);
 const projectsAtom = Atom.make(
@@ -314,10 +322,12 @@ function setup() {
   stack.defer(() => testRegistry.dispose());
   state.mode = "notifications";
   state.inApp = false;
+  state.onlyWhenNeeded = false;
   state.settingsListeners.clear();
   useUiStateStore.setState({ sidebarProjectScopeKeys: [] });
   stack.defer(() => useUiStateStore.setState({ sidebarProjectScopeKeys: [] }));
   registry.set(environmentIdsAtom, ["one", "two"]);
+  registry.set(noRequestsAtom, new Map());
   state.shells.set("one", shell());
   state.shells.set("two", shell());
   focused = false;
@@ -463,6 +473,67 @@ it("an ask that replaces its run's completion takes its place without a second s
   expect(ask!.tag).toBe(completion!.tag);
   expect(state.sound).toHaveBeenCalledTimes(1);
   expect(state.sound).toHaveBeenCalledWith("completion", expect.any(Function));
+});
+
+it("stays quiet for finished turns but still alerts requests when only notifying on need", async () => {
+  await using app = setup();
+  state.mode = "notifications-and-sound";
+  state.onlyWhenNeeded = true;
+  app.start();
+  await publish("one", subject("run:r", 1, { source: "run", kind: "completed" }));
+  await publish("two", subject("request:q", 1, { kind: "approval" }));
+  expect(titles()).toEqual(["Approval needed"]);
+  expect(state.sound.mock.calls).toEqual([["input", expect.any(Function)]]);
+});
+
+it("notifies for a request added while a cursor-only snapshot keeps an older server's thread list", async () => {
+  await using app = setup();
+  const initial = shell({ openAsks: [] });
+  state.shells.set("one", initial);
+  app.start();
+  registry.set(
+    subjectsAtom("one"),
+    AsyncResult.failure(Cause.die(`Unknown request tag: ${NEEDS_YOU_WS_METHODS.subscribe}`)),
+  );
+
+  state.shells.set("one", {
+    ...initial,
+    snapshot: Option.map(initial.snapshot, (value) => ({ ...value, snapshotSequence: 1 })),
+  });
+  registry.set(noRequestsAtom, new Map([["thread", "approval"]]));
+  await claimsSettled();
+  expect(titles()).toEqual(["Approval needed"]);
+});
+
+it("keeps macOS banners clickable through focus, until their thread opens", async () => {
+  await using app = setup();
+  using _bridge = stubGlobal("desktopBridge", {
+    getClientPlatform: () => "darwin",
+    revealWindow: async () => {},
+  });
+  app.start();
+  await publish("one", subject("request:q", 1));
+  const first = TestNotification.sent[0]!;
+  window.dispatchEvent(new Event("focus"));
+  expect(first.close).not.toHaveBeenCalled();
+  first.dispatchEvent(new Event("click"));
+  expect(first.close).toHaveBeenCalledOnce();
+  expect(state.navigate).toHaveBeenCalledWith({
+    to: "/$environmentId/$threadId",
+    params: { environmentId: EnvironmentId.make("one"), threadId: "thread" },
+  });
+
+  const done = subject("run:r", 1, { source: "run", kind: "completed" });
+  await publish("two", done);
+  await publish("two", done, subject("ask:turn_end:r", 2, { source: "ask", replaces: "run:r" }));
+  const [, completion, ask] = TestNotification.sent;
+  expect(ask!.tag).not.toBe(completion!.tag);
+  completion!.dispatchEvent(new Event("close"));
+  app.openThread("two", "thread");
+  expect(ask!.close).not.toHaveBeenCalled();
+  window.dispatchEvent(new Event("focus"));
+  app.openThread("two", "thread");
+  expect(ask!.close).toHaveBeenCalledOnce();
 });
 
 it("gives each Windows notification its own tag and closes the one it replaces", async () => {
@@ -675,7 +746,12 @@ it("leaves a reminder, or an alert the browser would not show, to a tab that can
 });
 
 it.each([
-  { client: "desktop app", when: "at startup", bridge: {}, beforeGesture: 1 },
+  {
+    client: "desktop app",
+    when: "at startup",
+    bridge: { getClientPlatform: () => "linux" },
+    beforeGesture: 1,
+  },
   { client: "browser", when: "on the first gesture", bridge: undefined, beforeGesture: 0 },
 ])("readies notification sound in the $client $when", async ({ bridge, beforeGesture }) => {
   await using app = setup();
