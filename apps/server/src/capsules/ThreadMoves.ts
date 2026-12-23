@@ -47,6 +47,7 @@ import { HttpClient, HttpClientRequest } from "effect/http";
 import { toSafeThreadAttachmentSegment } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
@@ -99,7 +100,7 @@ import {
 } from "../world/TaskWorlds.ts";
 import { branchClashRefusal, carriedBranches } from "./branchClash.ts";
 import { type CapsuleRecord, exportThreadRecord, importThreadRecords } from "./CapsuleRecord.ts";
-import { moveBlocker, threadRunsWork, transferBlocker } from "./moveGate.ts";
+import { moveBlocker, queueHeldByUser, threadRunsWork, transferBlocker } from "./moveGate.ts";
 import {
   AFTER_MOVE_MS,
   CANDIDATES_PER_CHECK,
@@ -134,6 +135,8 @@ const CALL_TIMEOUT = Duration.seconds(30);
 export const UPLOAD_TIMEOUT = Duration.minutes(30);
 const UNPACK_POLL = Duration.seconds(3);
 const UNPACK_DEADLINE_MS = 30 * 60_000;
+// As often as a host checks for room (`LocalPlacement`).
+const STAY_CHECK_INTERVAL = "3 seconds";
 const RETRY_INTERVAL = "30 seconds";
 // All agent-exec's retire prints when no thread world is registered at the root.
 const UNREGISTERED_ROOT = "agent-exec: No separate environment registered here";
@@ -232,6 +235,7 @@ const make = Effect.gen(function* () {
   const terminals = yield* TerminalManager.TerminalManager;
   const links = yield* PeerLinks.PeerLinks;
   const local = yield* LocalPlacement.LocalPlacement;
+  const outbox = yield* EffectOutbox.EffectOutboxV2;
   const projects = yield* ProjectService.ProjectService;
   const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
   const sql = yield* SqlClient.SqlClient;
@@ -263,6 +267,7 @@ const make = Effect.gen(function* () {
   const recordMove = Effect.fn("ThreadMoves.recordMove")(function* (
     threadId: ThreadId,
     move: ThreadMove | null,
+    options?: { readonly unlessQueueHeld?: boolean },
   ) {
     yield* threads
       .dispatch({
@@ -270,6 +275,7 @@ const make = Effect.gen(function* () {
         commandId: CommandId.make(yield* randomUuidV4),
         threadId,
         move,
+        ...options,
       })
       .pipe(Effect.mapError((cause) => fail(`Could not record the move: ${String(cause)}`)));
   });
@@ -379,25 +385,43 @@ const make = Effect.gen(function* () {
     return { ids, shells: attached };
   });
 
-  const blocker = (
-    threadId: ThreadId,
-    ownMoveId?: string,
-    coMovingThreadIds?: ReadonlySet<string>,
-  ) =>
-    records(threadId).pipe(
-      Effect.map(
-        (current) => transferBlocker(current) ?? moveBlocker(current, ownMoveId, coMovingThreadIds),
+  /** The threads' turns that no worker has started on, which a move takes along. */
+  const waitingTurnsOf = (threadIds: ReadonlyArray<ThreadId>) =>
+    outbox.waitingTurnStarts.pipe(
+      Effect.map((starts) =>
+        starts.filter((start) => start.untried && threadIds.includes(start.threadId)),
       ),
-      Effect.orElseSucceed(() => "the thread could not be read"),
+      Effect.mapError((cause) => fail(`Could not read the waiting turns: ${String(cause)}`)),
     );
+
+  const blocker = Effect.fn("ThreadMoves.blocker")(
+    function* (
+      threadId: ThreadId,
+      options: {
+        readonly ownMoveId?: string | undefined;
+        readonly coMovingThreadIds?: ReadonlySet<string> | undefined;
+        /** A shelved thread stays here, so a turn waiting to start holds the shelve back. */
+        readonly shelving?: boolean | undefined;
+      } = {},
+    ) {
+      // Read before the runs: a start claimed in between then shows as running.
+      const waiting = options.shelving === true ? [] : yield* waitingTurnsOf([threadId]);
+      const current = yield* records(threadId);
+      return (
+        transferBlocker(current) ??
+        moveBlocker(current, options.ownMoveId, options.coMovingThreadIds, waiting)
+      );
+    },
+    Effect.orElseSucceed(() => "the thread could not be read"),
+  );
 
   const groupBlocker = Effect.fn("ThreadMoves.groupBlocker")(function* (
     threadIds: ReadonlyArray<ThreadId>,
-    ownMoveId?: string,
+    options: { readonly ownMoveId?: string; readonly shelving?: boolean } = {},
   ) {
-    const coMoving = threadIds.length > 1 ? new Set<string>(threadIds) : undefined;
+    const coMovingThreadIds = threadIds.length > 1 ? new Set<string>(threadIds) : undefined;
     for (const tid of threadIds) {
-      const reason = yield* blocker(tid, ownMoveId, coMoving);
+      const reason = yield* blocker(tid, { ...options, coMovingThreadIds });
       if (reason !== undefined) {
         return tid === threadIds[0] ? reason : `collaborating thread ${tid}: ${reason}`;
       }
@@ -615,17 +639,41 @@ const make = Effect.gen(function* () {
           providerSessionId: session.id,
           ownProviderThreadIds: [],
           throughRunOrdinal,
+          // The agent can finish background work after the gate looked.
+          keepIf: waitingTurnsOf([threadId]).pipe(
+            Effect.map((starts) => starts.some((start) => start.holdsWake)),
+            Effect.orElseSucceed(() => true),
+          ),
           reason: "manual_shutdown",
           detail: "The thread moves away.",
         })
         .pipe(Effect.mapError((error) => fail(error.message)));
-      if (!released) return yield* fail("A turn started while the thread was stopping.");
+      if (!released) return yield* fail("The agent got new work while the thread was stopping.");
     }
     const busyTerminal = yield* terminals
       .hasActiveSubprocess({ threadId })
       .pipe(Effect.orElseSucceed(() => false));
     yield* terminals.close({ threadId, deleteHistory: false }).pipe(Effect.ignore);
     return busyTerminal ? 1 : 0;
+  });
+
+  /**
+   * Gives up the move once the turn it takes along was admitted here, so moving never makes a turn
+   * wait longer than staying would, or once the user stopped that turn.
+   */
+  const checkStays = Effect.fn("ThreadMoves.checkStays")(function* (row: MoveRow) {
+    const waiting = yield* waitingTurnsOf(rowThreadIds(row));
+    const admitted = new Set(yield* local.admittedStarts);
+    if (waiting.some((start) => admitted.has(start.runId))) {
+      yield* updateDetail(row.move_id, "source", { stays: "room" });
+      return yield* fail(`Room for the waiting turn opened on ${environmentLabel} first.`);
+    }
+    const latest = yield* readRow(row.move_id, "source");
+    const taken =
+      latest === undefined ? [] : (decodeDetail(latest.detail_json).waitingRunIds ?? []);
+    if (taken.every((runId) => waiting.some((start) => start.runId === runId))) return;
+    yield* updateDetail(row.move_id, "source", { stays: "stopped" });
+    return yield* fail("The waiting turn was stopped.");
   });
 
   const step = Effect.fn("ThreadMoves.step")(function* (
@@ -656,6 +704,7 @@ const make = Effect.gen(function* () {
    * from `aborting`; once the thread(s) are free here, only the target's copy is left to discard.
    */
   const abortSource = Effect.fn("ThreadMoves.abortSource")(function* (row: MoveRow, error: string) {
+    const { stays } = decodeDetail(row.detail_json);
     yield* Effect.logWarning("A thread move was undone", { moveId: row.move_id, error });
     yield* setRowState(row.move_id, "source", "aborting", error);
     if (!isTaskRow(row)) {
@@ -671,16 +720,23 @@ const make = Effect.gen(function* () {
     yield* Effect.sync(() => NodeFS.rmSync(`${outgoingDir(row.move_id)}.tar`, { force: true }));
     const at = yield* now;
     for (const tid of rowThreadIds(row)) {
-      yield* recordMove(tid, {
-        state: "failed",
-        moveId: row.move_id,
-        environmentId: row.peer_environment_id as EnvironmentId,
-        label: row.peer_label,
-        error,
-        at,
-      });
-      yield* resumeQueue(tid);
+      yield* recordMove(
+        tid,
+        stays !== undefined
+          ? null
+          : {
+              state: "failed",
+              moveId: row.move_id,
+              environmentId: row.peer_environment_id as EnvironmentId,
+              label: row.peer_label,
+              error,
+              at,
+            },
+      );
+      if (!queueHeldByUser((yield* records(tid)).runs)) yield* resumeQueue(tid);
     }
+    // The turns it held may start here again.
+    yield* outbox.notifyAvailable(["turns"], rowThreadIds(row).length);
     yield* setRowState(row.move_id, "source", "discarding", error);
     yield* discardOnTarget(row);
   });
@@ -720,6 +776,9 @@ const make = Effect.gen(function* () {
     const threadIds = rowThreadIds(row);
     const world = yield* worldOf((yield* records(threadId)).thread.worktreePath);
     const { reason, trigger } = decodeDetail(row.detail_json);
+    yield* updateDetail(row.move_id, "source", {
+      waitingRunIds: (yield* waitingTurnsOf(threadIds)).map((start) => start.runId),
+    });
     const offer = yield* post(
       row.peer_environment_id as EnvironmentId,
       CAPSULE_OFFER_PATH,
@@ -771,8 +830,9 @@ const make = Effect.gen(function* () {
         );
       }
     }
-    const blocked = yield* groupBlocker(threadIds, row.move_id);
+    const blocked = yield* groupBlocker(threadIds, { ownMoveId: row.move_id });
     if (blocked !== undefined) return yield* fail(`The thread can't move now: ${blocked}.`);
+    yield* checkStays(row);
     if (world.kind === "worldfs") {
       // A worldfs that can't hold refuses here, before the session and terminals stop.
       yield* holdThreadCapsule(world.root).pipe(
@@ -785,6 +845,34 @@ const make = Effect.gen(function* () {
       closedTerminals += yield* stopThread(tid);
     }
 
+    yield* Effect.raceFirst(
+      deliver(row, world, closedTerminals),
+      checkStays(row).pipe(
+        Effect.repeat(Schedule.spaced(STAY_CHECK_INTERVAL)),
+        Effect.andThen(Effect.never),
+      ),
+    );
+    if (world.kind === "task") {
+      // Re-verify no new collaborating thread attached while packing, copying, or unpacking.
+      const currentAttached = yield* attachedTaskWorldThreads(world.root, threadId);
+      const planned = new Set<string>(threadIds);
+      if (currentAttached.ids.some((id) => !planned.has(id))) {
+        return yield* fail(
+          "A new thread joined this Task World while the move was in progress; retry once it settles.",
+        );
+      }
+    }
+    yield* checkStays(row);
+    yield* flip(row);
+  });
+
+  /** Packs the stopped world, copies it over and waits until the target has unpacked it. */
+  const deliver = Effect.fn("ThreadMoves.deliver")(function* (
+    row: MoveRow,
+    world: Effect.Success<ReturnType<typeof worldOf>>,
+    closedTerminals: number,
+  ) {
+    const threadIds = rowThreadIds(row);
     yield* step(row, "pack");
     const dir = outgoingDir(row.move_id);
     yield* removeDir(dir);
@@ -831,17 +919,6 @@ const make = Effect.gen(function* () {
       }
       yield* Effect.sleep(UNPACK_POLL);
     }
-    if (world.kind === "task") {
-      // Re-verify no new collaborating thread attached while packing, copying, or unpacking.
-      const currentAttached = yield* attachedTaskWorldThreads(world.root, threadId);
-      const planned = new Set<string>(threadIds);
-      if (currentAttached.ids.some((id) => !planned.has(id))) {
-        return yield* fail(
-          "A new thread joined this Task World while the move was in progress; retry once it settles.",
-        );
-      }
-    }
-    yield* flip(row);
   });
 
   /**
@@ -1069,8 +1146,9 @@ const make = Effect.gen(function* () {
     // `moving` is what holds new messages here, so a move that can't record it on every thread
     // doesn't start and clears any partial locks it just recorded.
     const lockedThreads: Array<ThreadId> = [];
+    const unlessQueueHeld = decodeDetail(row.detail_json).trigger === "rebalance";
     yield* Effect.forEach(rowThreadIds(row), (tid) =>
-      recordMove(tid, movingPayload).pipe(
+      recordMove(tid, movingPayload, { unlessQueueHeld }).pipe(
         Effect.tap(() => Effect.sync(() => lockedThreads.push(tid))),
       ),
     ).pipe(
@@ -1136,7 +1214,7 @@ const make = Effect.gen(function* () {
       const gate =
         world._tag === "Success" && world.success.kind === "task"
           ? yield* groupBlocker((yield* attachedTaskWorldThreads(world.success.root, threadId)).ids)
-          : (transferBlocker(current) ?? moveBlocker(current));
+          : yield* blocker(threadId);
       const blocked =
         world._tag === "Failure"
           ? world.failure.message
@@ -1870,7 +1948,7 @@ const make = Effect.gen(function* () {
                 return yield* fail("This Task World is already moving.");
               }
               const { ids: threadIds } = yield* attachedTaskWorldThreads(canonicalRoot, threadId);
-              const blocked = yield* groupBlocker(threadIds);
+              const blocked = yield* groupBlocker(threadIds, { shelving: true });
               if (blocked !== undefined) {
                 return yield* fail(`The Task World can't be shelved now: ${blocked}.`);
               }
