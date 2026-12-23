@@ -111,6 +111,33 @@ describe("BackgroundPolicy", () => {
     }).pipe(Effect.provide(layerFor(nominalHostPower))),
   );
 
+  it.effect("a client counts as used only while someone interacts with it", () =>
+    Effect.gen(function* () {
+      const policy = yield* BackgroundPolicy.BackgroundPolicy;
+      const report = (overrides: Partial<ClientActivityReportInput>) =>
+        policy.reportClientActivity(
+          AuthSessionId.make("session-1"),
+          RpcClientId.make(1),
+          makeReport(overrides),
+        );
+      const start = yield* DateTime.now;
+      assert.deepStrictEqual(yield* policy.lastClientUseAt, start);
+
+      yield* TestClock.adjust("10 minutes");
+      yield* report({ recentlyInteracted: true });
+      const used = yield* DateTime.now;
+      assert.deepStrictEqual(yield* policy.lastClientUseAt, used);
+
+      // An unattended computer keeps the window visible and focused.
+      yield* TestClock.adjust("10 minutes");
+      yield* report({ visible: true, focused: true, recentlyInteracted: false });
+      assert.deepStrictEqual(yield* policy.lastClientUseAt, used);
+
+      yield* policy.removeRpcClient(AuthSessionId.make("session-1"), RpcClientId.make(1));
+      assert.deepStrictEqual(yield* policy.lastClientUseAt, used);
+    }).pipe(Effect.provide(layerFor(nominalHostPower))),
+  );
+
   it.effect("host work follows host constraints without any client lease", () =>
     Effect.gen(function* () {
       const nominal = yield* BackgroundPolicy.BackgroundPolicy.pipe(
