@@ -15,6 +15,11 @@ export interface SheetProps {
   readonly onClose: () => void;
   /** Blocks the close button and the swipe, such as while a submit is in flight. */
   readonly dismissDisabled?: boolean;
+  /**
+   * Takes over the close button and the swipe while set, for a sheet that has to finish something
+   * before it closes.
+   */
+  readonly onCloseRequest?: (() => void) | undefined;
   /** The trailing action of a form, such as Save. The close button then leads and cancels. */
   readonly confirm?: AppBarConfirm;
   /** Opens at full height, for a long form. */

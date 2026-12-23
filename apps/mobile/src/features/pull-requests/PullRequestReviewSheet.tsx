@@ -10,10 +10,13 @@ import { msg, T, useGT, useMessages, plural, part, select } from "gt-react-nativ
 import { useRef, useState } from "react";
 import { useFocusEffect } from "@react-navigation/native";
 import { Pressable, View } from "react-native";
-import { clearSubmittedReview } from "@t3tools/client-runtime/pull-request-review-drafts";
+import {
+  clearSubmittedReview,
+  pullRequestReviewKey,
+} from "@t3tools/client-runtime/pull-request-review-drafts";
 import { usePullRequestReviewDraft } from "./usePullRequestReviewDraft";
 import { reviewPositionLabel } from "./pullRequestDiffComments";
-import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
+import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { composerPullRequests } from "../../state/pull-requests";
@@ -24,6 +27,8 @@ import { pullRequestTarget, type PullRequestParams } from "./usePullRequestDiff"
 import { usePullRequestPermissions } from "./usePullRequestPermissions";
 import { PullRequestCompletionSuggestions } from "./PullRequestCompletionSuggestions";
 import { usePullRequestCompletions } from "./usePullRequestCompletions";
+import { DictationField } from "../voice-input/DictationField";
+import { useDictatedSubmit, useFieldDictation } from "../voice-input/useFieldDictation";
 
 function useActionSubmission(params: PullRequestParams) {
   const resolveMessage = useMessages();
@@ -103,6 +108,20 @@ export function PullRequestReviewSheet({
     onChangeValue: setBody,
     support: result.data?.capabilities ?? null,
   });
+  const fieldLabel =
+    params.mode === "review" ? gt`Review summary` : gt({ context: "noun, field label" })`Comment`;
+  const dictation = useFieldDictation({
+    ownerKey: `pull-request-review:${pullRequestReviewKey(params)}:${params.mode}`,
+    environmentId: target.environmentId,
+    label: fieldLabel,
+    lifetime: "stored",
+    maxLength: 65536,
+    readText: () => store.read()[params.mode === "review" ? "summary" : "comment"],
+    writeText: setBody,
+    caret: completions.selection,
+    closeSuggestions: completions.onBlur,
+    disabled: !store.ready || submission.busy,
+  });
   const reviewedHeadSha = params.reviewedHeadSha ?? result.data?.headSha;
   const stale = store.draft.comments.some((comment) => comment.headSha !== result.data?.headSha);
   const [requestedVerdict, setRequestedVerdict] = useState<PullRequestReviewVerdict>("comment");
@@ -115,17 +134,15 @@ export function PullRequestReviewSheet({
     verdict !== undefined && result.data
       ? sourceControlClients.get(result.data.provider).reviewSummaryRequired(verdict.value)
       : false;
-  const canSubmit =
+  const maySubmit =
     store.ready &&
-    (!reviewing || (!stale && canSubmitComments)) &&
-    (reviewing
-      ? verdict !== undefined &&
-        (summaryRequired
-          ? body.trim().length > 0
-          : verdict.value === "approve" ||
-            body.trim().length > 0 ||
-            store.draft.comments.length > 0)
-      : permissions.canComment && body.trim().length > 0);
+    (reviewing ? !stale && canSubmitComments && verdict !== undefined : permissions.canComment);
+  const hasFeedback =
+    body.trim().length > 0 ||
+    (reviewing &&
+      !summaryRequired &&
+      (verdict?.value === "approve" || store.draft.comments.length > 0));
+  const canSubmit = maySubmit && hasFeedback;
   const perform = () =>
     submission.submit(async () => {
       if (!canSubmit)
@@ -154,6 +171,10 @@ export function PullRequestReviewSheet({
       );
       await store.flush();
     });
+  const loaded = !result.isPending && result.error === null;
+  const dictated = useDictatedSubmit([dictation.ownerKey], () => {
+    if (loaded) void perform();
+  });
   return (
     <SheetContent
       title={reviewing ? gt`Submit review` : gt`Add comment`}
@@ -179,8 +200,8 @@ export function PullRequestReviewSheet({
           fullWidth
           tone="contrast"
           loading={submission.busy}
-          disabled={!canSubmit || result.isPending || result.error !== null}
-          onPress={() => void perform()}
+          disabled={!loaded || !maySubmit || !dictated.canSubmit(hasFeedback)}
+          onPress={() => dictated.submit()}
         />
       }
     >
@@ -198,14 +219,13 @@ export function PullRequestReviewSheet({
         {reviewing ? gt`Summary` : gt({ context: "noun, field label" })`Comment`}
       </Text>
       <PullRequestCompletionSuggestions completions={completions} />
-      <TextInput
+      <DictationField
+        dictation={dictation}
         multiline
         selection={completions.selection}
         onSelectionChange={completions.onSelectionChange}
         onBlur={completions.onBlur}
-        accessibilityLabel={
-          reviewing ? gt`Review summary` : gt({ context: "noun, field label" })`Comment`
-        }
+        accessibilityLabel={fieldLabel}
         placeholder={
           reviewing
             ? summaryRequired
@@ -216,7 +236,6 @@ export function PullRequestReviewSheet({
         placeholderTextColorClassName="accent-foreground-muted"
         editable={store.ready && !submission.busy}
         value={body}
-        maxLength={65536}
         onChangeText={setBody}
         className="min-h-36 rounded-[20px] bg-grouped-card p-4 text-base text-foreground"
         style={{ textAlignVertical: "top" }}

@@ -71,6 +71,7 @@ export function createVoiceInputTarget(
   readText: () => string | null,
   commitDraft: VoiceInputTarget["commitDraft"],
   selection: VoiceDraftSnapshot["selection"] | (() => VoiceDraftSnapshot["selection"]),
+  maxLength?: number,
 ): VoiceInputTarget {
   return {
     ownerKey,
@@ -81,6 +82,7 @@ export function createVoiceInputTarget(
         ownerKey,
         text,
         selection: typeof selection === "function" ? selection() : selection,
+        maxLength,
       };
     },
     commitDraft,

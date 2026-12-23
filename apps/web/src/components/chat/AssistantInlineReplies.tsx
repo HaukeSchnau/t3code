@@ -1,4 +1,5 @@
-import { type MessageId } from "@t3tools/contracts";
+import { type MessageId, type ScopedThreadRef } from "@t3tools/contracts";
+import { useNavigate } from "@tanstack/react-router";
 import { CornerDownLeftIcon, XIcon } from "lucide-react";
 import { T, useGT } from "gt-react";
 import {
@@ -10,6 +11,7 @@ import {
   useSyncExternalStore,
   type KeyboardEvent,
   type ReactElement,
+  type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
 import ChatMarkdown, {
@@ -19,7 +21,17 @@ import ChatMarkdown, {
 } from "../ChatMarkdown";
 import { cn } from "../../lib/utils";
 import {
+  DictatedFieldMic,
+  TextFieldDictationCover,
+  useDictatedField,
+  type TextFieldSpeech,
+} from "../../speech/useTextFieldSpeech";
+import { useThreadShell } from "../../state/entities";
+import { buildThreadRouteParams } from "../../threadRoutes";
+import {
+  inlineReplyVoiceOwnerKey,
   resolveInlineReplySelectionScope,
+  storedInlineReply,
   type InlineReplyDraft,
   type InlineReplyDraftStore,
 } from "./inlineReplies";
@@ -106,19 +118,61 @@ function focusReplyEditor(replyId: string) {
   });
 }
 
+interface InlineReplyEditorProps {
+  readonly reply: InlineReplyDraft;
+  readonly store: InlineReplyDraftStore;
+}
+
+/** The replies outlive the message's row, so scrolling it away keeps a recording going. */
+function DictatedInlineReplyEditor({
+  reply,
+  store,
+  threadRef,
+}: InlineReplyEditorProps & { readonly threadRef: ScopedThreadRef }) {
+  const navigate = useNavigate();
+  const thread = useThreadShell(threadRef);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const setText = (text: string) => store.update(reply.id, text);
+  const stored = store.draftTarget === null ? null : storedInlineReply(store.draftTarget, reply.id);
+  const { speech } = useDictatedField({
+    environmentId: threadRef.environmentId,
+    projectId: thread?.projectId,
+    ownerKey: inlineReplyVoiceOwnerKey(threadRef, reply.messageId, reply.id),
+    label: thread?.title,
+    persistentDraft: stored
+      ? {
+          readStoredText: stored.read,
+          commitStoredText: stored.write,
+          open: () =>
+            void navigate({
+              to: "/$environmentId/$threadId",
+              params: buildThreadRouteParams(threadRef),
+            }),
+        }
+      : undefined,
+    text: reply.text,
+    textareaRef,
+    onTextChange: setText,
+  });
+  return <InlineReplyEditor reply={reply} store={store} dictation={{ speech, textareaRef }} />;
+}
+
 function InlineReplyEditor({
   reply,
   store,
-}: {
-  reply: InlineReplyDraft;
-  store: InlineReplyDraftStore;
+  dictation,
+}: InlineReplyEditorProps & {
+  readonly dictation?: {
+    readonly speech: TextFieldSpeech;
+    readonly textareaRef: RefObject<HTMLTextAreaElement | null>;
+  };
 }) {
   const gt = useGT();
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const boxRef = useRef<HTMLDivElement>(null);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The textarea height is measured from the DOM after each edit.
   useLayoutEffect(() => {
-    const textarea = textareaRef.current;
+    const textarea = boxRef.current?.querySelector("textarea");
     if (!textarea) return;
     textarea.style.height = "0px";
     textarea.style.height = `${Math.min(textarea.scrollHeight, 160)}px`;
@@ -128,32 +182,39 @@ function InlineReplyEditor({
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key !== "Escape") return;
     event.stopPropagation();
-    store.remove(reply.id);
+    if (dictation && dictation.speech.state.phase !== "idle") dictation.speech.cancel();
+    else store.remove(reply.id);
   };
 
   return (
     <div
       data-inline-reply-ui
       data-thread-find-ignore
-      className="group/inline-editor relative mt-1.5 ml-2"
+      className="group/inline-editor relative mt-1.5 ml-2 flex items-start gap-1"
     >
-      <div className="relative rounded-md border border-border/65 focus-within:border-foreground/25">
+      <div
+        ref={boxRef}
+        className="relative min-w-0 flex-1 rounded-md border border-border/65 focus-within:border-foreground/25"
+      >
         <span className="absolute -top-2 left-2.5 max-w-[calc(100%-2.75rem)] truncate bg-background px-1 text-3xs leading-4 text-muted-foreground">
           {reply.anchorKind === "paragraph" ? gt`Whole paragraph` : `“${reply.quote}”`}
         </span>
-        <textarea
-          ref={textareaRef}
-          data-inline-reply-id={reply.id}
-          rows={1}
-          value={reply.text}
-          aria-label={
-            reply.anchorKind === "paragraph" ? gt`Reply to paragraph` : gt`Reply to selection`
-          }
-          placeholder={gt`Reply…`}
-          className="block min-h-9 max-h-40 w-full resize-none overflow-y-auto bg-transparent px-2.5 py-2 pr-8 text-sm leading-5 outline-none placeholder:text-muted-foreground/60"
-          onChange={(event) => store.update(reply.id, event.target.value)}
-          onKeyDown={onKeyDown}
-        />
+        <TextFieldDictationCover speech={dictation?.speech}>
+          <textarea
+            ref={dictation?.textareaRef}
+            data-inline-reply-id={reply.id}
+            rows={1}
+            value={reply.text}
+            readOnly={dictation?.speech.freezesEditor}
+            aria-label={
+              reply.anchorKind === "paragraph" ? gt`Reply to paragraph` : gt`Reply to selection`
+            }
+            placeholder={gt`Reply…`}
+            className="block min-h-9 max-h-40 w-full resize-none overflow-y-auto bg-transparent px-2.5 py-2 pr-8 text-sm leading-5 outline-none placeholder:text-muted-foreground/60"
+            onChange={(event) => store.update(reply.id, event.target.value)}
+            onKeyDown={onKeyDown}
+          />
+        </TextFieldDictationCover>
         <button
           type="button"
           aria-label={gt`Remove inline reply`}
@@ -163,6 +224,7 @@ function InlineReplyEditor({
           <XIcon className="size-3.5" />
         </button>
       </div>
+      {dictation ? <DictatedFieldMic speech={dictation.speech} /> : null}
     </div>
   );
 }
@@ -172,12 +234,16 @@ function InlineReplyBlock({
   block,
   element,
   store,
+  environmentId,
+  threadId,
   onParagraphReply,
 }: {
   messageId: MessageId;
   block: ChatMarkdownBlock;
   element: ReactElement;
   store: InlineReplyDraftStore;
+  environmentId: ScopedThreadRef["environmentId"] | undefined;
+  threadId: ScopedThreadRef["threadId"] | undefined;
   onParagraphReply: (blockId: string) => void;
 }) {
   const gt = useGT();
@@ -186,6 +252,18 @@ function InlineReplyBlock({
     (listener) => store.subscribeToBlock(messageId, block.id, listener),
     getReplies,
     getReplies,
+  );
+  const editors = replies.map((reply) =>
+    environmentId === undefined || threadId === undefined ? (
+      <InlineReplyEditor key={reply.id} reply={reply} store={store} />
+    ) : (
+      <DictatedInlineReplyEditor
+        key={reply.id}
+        reply={reply}
+        store={store}
+        threadRef={{ environmentId, threadId }}
+      />
+    ),
   );
   const hasParagraphReply = replies.some((reply) => reply.anchorKind === "paragraph");
   const htmlElement = element as ReactElement<React.HTMLAttributes<HTMLElement>>;
@@ -225,18 +303,14 @@ function InlineReplyBlock({
         <CornerDownLeftIcon className="size-3.5" />
       </span>
     </button>,
-    block.kind === "list-item"
-      ? replies.map((reply) => <InlineReplyEditor key={reply.id} reply={reply} store={store} />)
-      : null,
+    block.kind === "list-item" ? editors : null,
   );
 
   if (block.kind === "list-item") return decoratedElement;
   return (
     <>
       {decoratedElement}
-      {replies.map((reply) => (
-        <InlineReplyEditor key={reply.id} reply={reply} store={store} />
-      ))}
+      {editors}
     </>
   );
 }
@@ -296,6 +370,9 @@ export function AssistantInlineReplies({
     focusReplyEditor(replyId);
   };
 
+  // Ids, not the ref: a renderBlock that changes identity would remount the reply textareas.
+  const environmentId = markdownProps.threadRef?.environmentId;
+  const threadId = markdownProps.threadRef?.threadId;
   const renderBlock: ChatMarkdownBlockRenderer = (block, element) => (
     <InlineReplyBlock
       key={block.id}
@@ -303,6 +380,8 @@ export function AssistantInlineReplies({
       block={block}
       element={element}
       store={store}
+      environmentId={environmentId}
+      threadId={threadId}
       onParagraphReply={addParagraphReply}
     />
   );

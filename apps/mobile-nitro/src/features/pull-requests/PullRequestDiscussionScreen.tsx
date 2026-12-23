@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { pullRequestReviewKey } from "@t3tools/client-runtime/pull-request-review-drafts";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { pullRequestConversationThreads, type PullRequestThreadComment } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
@@ -290,6 +291,8 @@ export function PullRequestDiscussionScreen() {
           <KeyboardInset layout={{ flex: 1 }}>
             {list}
             <CommentComposer
+              environmentId={params.environmentId}
+              draftKey={`pull-request:${pullRequestReviewKey(params)}:${params.discussionId}`}
               placeholder={m(msg("Reply…"))}
               bottomInset={bottomInset}
               onSend={reply}

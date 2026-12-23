@@ -205,6 +205,8 @@ import {
   useEnvironmentSpeechInput,
   type VoiceInputPersistentDraft,
 } from "../../speech/useEnvironmentSpeechInput";
+import { hasActiveVoiceInputMatching, submitAfterVoiceInput } from "../../speech/voiceInputSession";
+import { inlineReplyVoiceOwnerOf } from "./inlineReplies";
 import {
   ComposerDictationLevelPill,
   ComposerSpeechControls,
@@ -1698,8 +1700,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     isSendDisabled ||
     noProviderAvailable ||
     projectSelectionRequired ||
-    environmentUnavailable !== null ||
-    (!hasMessageToSend && !showResumeAction);
+    environmentUnavailable !== null;
   const collapsedComposerPrimaryActionLabel = composerSendHeld
     ? gt`Sending when ready`
     : showResumeAction
@@ -2364,13 +2365,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   };
   const readComposerSnapshotStable = useStableCallback(readComposerSnapshot);
 
-  const dictationDisabled =
+  const recordingDisabled =
     !canOperateThread ||
     environmentUnavailable !== null ||
     projectSelectionRequired ||
     isComposerApprovalState ||
-    activePendingIsResponding ||
     activePendingProgress?.activeQuestion?.allowCustomAnswer === false;
+  // Dismissing or skipping a question must not discard a running recording: its transcript goes
+  // to the thread's draft. It only keeps a new one from starting.
+  const dictationDisabled = recordingDisabled || activePendingIsResponding;
   const openDraftRoute = () =>
     void (routeKind === "draft" && typeof composerDraftTarget === "string"
       ? navigate({
@@ -2421,7 +2424,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     projectId: activeProjectId,
     projectName,
     ownerKey: questionAttachmentTarget ?? composerDraftTargetKey,
-    disabled: dictationDisabled,
+    disabled: recordingDisabled,
     label: activeThread?.title ?? null,
     presented: !hiddenThread,
     allowDraftEdits: true,
@@ -2472,17 +2475,24 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       activePendingUserInput.requestId,
       activePendingUserInput.questions,
     );
+  const inlineReplyVoiceActive =
+    speechInput.busyElsewhere &&
+    !activePendingProgress &&
+    !isEditingQueuedMessage &&
+    hasActiveVoiceInputMatching(inlineReplyVoiceOwnerOf(routeThreadRef));
+  // Submitting waits for the transcript, and only then checks that every question is answered.
+  const answerBeingDictated = voiceInputActive && !speechInput.preparing;
   const pendingPrimaryAction = activePendingProgress
     ? {
         questionIndex: activePendingProgress.questionIndex,
         isLastQuestion: activePendingProgress.isLastQuestion,
         canAdvance:
-          activePendingProgress.canAdvance &&
+          (activePendingProgress.canAdvance || answerBeingDictated) &&
           !attachmentBlockReason &&
           !(questionPreparations[attachmentTargetKey] ?? 0) &&
           !(activePendingProgress.isLastQuestion && otherQuestionVoiceActive),
         isResponding: activePendingIsResponding,
-        isComplete: Boolean(activePendingResolvedAnswers),
+        isComplete: Boolean(activePendingResolvedAnswers) || answerBeingDictated,
       }
     : null;
   const citationVoiceDraft = createComposerCitationVoiceDraft({
@@ -2979,6 +2989,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   ) => {
     if (voiceInputActive && !options?.afterDictation) {
       event?.preventDefault();
+      // The transcript will clear ticked options, which has to be seen before the answer goes out.
+      if (
+        activePendingProgress?.activeQuestion?.multiSelect &&
+        activePendingProgress.selectedOptionValues.length > 0
+      ) {
+        void speechInput.stop();
+        return false;
+      }
       const queuedOwnerKey = attachmentTargetKey;
       const cancelGeneration = composerAttachmentCancelGeneration(queuedOwnerKey);
       const capturedDraftTarget = composerDraftTarget;
@@ -3051,6 +3069,19 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         });
       });
       return false;
+    }
+    // Inline replies go out with the message, so one still being dictated holds it back.
+    if (inlineReplyVoiceActive && !options?.afterDictation) {
+      const queuedOwnerKey = attachmentTargetKey;
+      const held = submitAfterVoiceInput(inlineReplyVoiceOwnerOf(routeThreadRef), () => {
+        if (composerMountedRef.current && attachmentTargetKeyRef.current === queuedOwnerKey) {
+          submitComposerRef.current(dispatchMode, submissionIntent, { afterDictation: true });
+        }
+      });
+      if (held) {
+        event?.preventDefault();
+        return false;
+      }
     }
     if (
       (activePendingProgress?.isLastQuestion && otherQuestionVoiceActive) ||
@@ -5081,6 +5112,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       cwd={gitCwd ?? undefined}
                       threadRef={routeThreadRef}
                       disabled={!canOperateThread}
+                      optionsDisabled={voiceInputActive}
                       respondingRequestIds={
                         activePendingIsResponding && activePendingUserInput
                           ? [...respondingRequestIds, activePendingUserInput.requestId]
@@ -5171,7 +5203,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   canPauseTurn={canPauseTurn}
                   stopShortcutLabel={stopShortcutLabel}
                   runId={activeThread?.runtime?.activeRunId ?? null}
-                  hasSendableContent={hasMessageToSend}
+                  hasSendableContent={hasMessageToSend || inlineReplyVoiceActive}
                   isEditingQueuedMessage={isEditingQueuedMessage}
                   onInterrupt={handleInterruptPrimaryActionStable}
                   stopRef={collapsedStopRef}
@@ -5180,7 +5212,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     type="button"
                     data-chat-composer-transition-actions="true"
                     className="flex size-8 shrink-0 items-center justify-center rounded-full bg-message-action text-message-action-foreground hover:bg-message-action-hover disabled:opacity-64"
-                    disabled={collapsedComposerPrimaryActionDisabled}
+                    disabled={
+                      collapsedComposerPrimaryActionDisabled ||
+                      (!hasMessageToSend && !inlineReplyVoiceActive && !showResumeAction)
+                    }
                     aria-label={collapsedComposerPrimaryActionLabel}
                     aria-busy={composerSendHeld || isSendBusy || undefined}
                     onPointerDown={(event) => event.preventDefault()}
@@ -5516,7 +5551,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     sendDisabledReason={primaryActionSendDisabledReason}
                     isEnvironmentUnavailable={primaryActionEnvironmentUnavailable}
                     isPreparingWorktree={isPreparingWorktree}
-                    hasSendableContent={hasMessageToSend || voiceInputActive}
+                    hasSendableContent={
+                      hasMessageToSend || voiceInputActive || inlineReplyVoiceActive
+                    }
                     canResume={showResumeAction}
                     preserveComposerFocusOnPointerDown={isMobileViewport}
                     isEditingQueuedMessage={isEditingQueuedMessage}

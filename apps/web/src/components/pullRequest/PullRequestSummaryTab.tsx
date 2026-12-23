@@ -219,6 +219,7 @@ interface CommentEditing {
   readonly viewKey: string;
   readonly cwd: string;
   readonly environmentId: EnvironmentId;
+  readonly reference: PullRequestRef;
   readonly completionScope: PullRequestCompletionScope | null;
   readonly threadRef: ScopedThreadRef | null;
   readonly canEdit: (comment: PullRequestComment) => boolean;
@@ -245,6 +246,13 @@ function CommentBody({
         value={comment.body}
         cwd={editing.cwd}
         environmentId={editing.environmentId}
+        projectId={editing.reference.projectId}
+        ownerKey={JSON.stringify([
+          "pr-comment-edit",
+          editing.environmentId,
+          editing.reference,
+          comment.id,
+        ])}
         completionScope={editing.completionScope}
         threadRef={editing.threadRef}
         label={gt`Edit comment`}
@@ -821,6 +829,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
     viewKey,
     cwd: detail.workspaceRoot,
     environmentId,
+    reference,
     completionScope,
     threadRef,
     canEdit: (comment) => canEditPullRequestComment(detail, comment),
@@ -1138,6 +1147,8 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
               value={bodyScope.body}
               cwd={detail.workspaceRoot}
               environmentId={environmentId}
+              projectId={reference.projectId}
+              ownerKey={JSON.stringify(["pr-description", environmentId, reference])}
               completionScope={completionScope}
               threadRef={threadRef}
               label={gt`${select(

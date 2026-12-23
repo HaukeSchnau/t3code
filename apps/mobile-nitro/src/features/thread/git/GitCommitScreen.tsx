@@ -4,7 +4,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
-import { Text, TextInput, View } from "nitro-ui-renderer";
+import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../../i18n/messages.ts";
 import type { DetailRoutes } from "../../../routes.ts";
@@ -21,6 +21,8 @@ import { useTheme } from "../../../ui/theme.ts";
 import { dismissKeyboard } from "../../../ui/uikit.ts";
 import { CardGroup } from "../../pull-requests/PullRequestUI.tsx";
 import { SelectionRow } from "../../pull-requests/PullRequestLabelsScreen.tsx";
+import { useDictatedSubmit, useDictationField } from "../../voice/dictationField.ts";
+import { DictationInput } from "../../voice/DictationInput.tsx";
 import {
   pendingCreatedBranchForDraft,
   reconcileCommitSelectionBranch,
@@ -177,6 +179,21 @@ export function GitCommitScreen() {
     }
   };
 
+  const dictation = useDictationField({
+    ownerKey: `commit-message:${threadRef.environmentId}:${threadRef.threadId}`,
+    environmentId: threadRef.environmentId,
+    label: m(msg("Commit message")),
+    disabled: false,
+    lifetime: "screen",
+    readText: () => message,
+    writeText: setMessage,
+  });
+  const dictated = useDictatedSubmit<"commit" | "new-branch">(
+    [dictation.ownerKey],
+    (action) => void commit(action === "new-branch"),
+  );
+  const canPressCommit = canCommit && dictated.allows(true);
+
   const toggle = (path: string) =>
     setExcluded((current) => {
       const next = new Set(current);
@@ -207,8 +224,9 @@ export function GitCommitScreen() {
             style={{ background: theme.groupedCard, cornerRadius: 16 }}
             layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 8, paddingBottom: 8 }}
           >
-            <TextInput
+            <DictationInput
               key={messageResetKey}
+              dictation={dictation}
               multiline
               defaultValue={message}
               placeholder={m(msg("Describe your changes…"))}
@@ -317,16 +335,16 @@ export function GitCommitScreen() {
             icon="checkmark"
             tone="primary"
             fullWidth
-            disabled={!canCommit}
-            onPress={() => void commit(false)}
+            disabled={!canPressCommit}
+            onPress={() => dictated.submit("commit")}
           />
           <Button
             label={m(msg("Commit on a new branch"))}
             icon="arrow.branch"
             tone="text"
             fullWidth
-            disabled={!canCommit || !git.canChangeBranch}
-            onPress={() => void commit(true)}
+            disabled={!canPressCommit || !git.canChangeBranch}
+            onPress={() => dictated.submit("new-branch")}
           />
         </View>
       </ScrollPage>

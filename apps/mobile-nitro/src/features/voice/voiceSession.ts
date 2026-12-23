@@ -7,6 +7,7 @@ import {
   voiceInputBlocksSubmission,
   type PreparedVoiceTranscription,
   type VoiceDraftSnapshot,
+  type VoiceInputControllerDependencies,
   type VoiceRecordingHandler,
   type VoiceInputPhase,
   type VoiceInputState,
@@ -128,6 +129,8 @@ export type VoiceInputTarget = {
   readonly ownerKey: string;
   readonly label: string;
   readonly readDraft: () => VoiceDraftSnapshot | null;
+  /** Lets a keyboard that is still composing settle before the draft is read and written. */
+  readonly waitForDraft?: VoiceInputControllerDependencies["waitForDraft"];
   readonly commitDraft: (text: string, selection: VoiceDraftSnapshot["selection"]) => void;
   readonly recordingHandler: VoiceRecordingHandler | null;
 };
@@ -137,7 +140,6 @@ export type VoiceInputSnapshot = {
   readonly ownerKey: string | null;
   readonly label: string | null;
   readonly elapsedSeconds: number;
-  readonly levels: ReadonlyArray<number>;
   readonly focusedOwners: ReadonlySet<string>;
   /** A send waits until the recording or transcript is in the owner's draft. */
   readonly pendingSend: { readonly ownerKey: string; readonly committed: boolean } | null;
@@ -149,7 +151,6 @@ const EMPTY_SNAPSHOT: VoiceInputSnapshot = {
   ownerKey: null,
   label: null,
   elapsedSeconds: 0,
-  levels: SILENT_LEVELS,
   focusedOwners: new Set(),
   pendingSend: null,
   rawAudio: false,
@@ -176,6 +177,8 @@ class GlobalVoiceSession {
   private controller: VoiceInputController | null = null;
   private target: VoiceInputTarget | null = null;
   private snapshot: VoiceInputSnapshot = EMPTY_SNAPSHOT;
+  // Apart from the snapshot, so a screen that holds a dictated draft does not render on every sample.
+  private levels = SILENT_LEVELS;
   private readonly listeners = new Set<() => void>();
   private meteringTimer: ReturnType<typeof setInterval> | null = null;
   private silenceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -200,6 +203,8 @@ class GlobalVoiceSession {
   };
 
   readonly getSnapshot = (): VoiceInputSnapshot => this.snapshot;
+
+  readonly getLevels = (): ReadonlyArray<number> => this.levels;
 
   setOwnerFocused(ownerKey: string, focused: boolean): void {
     if (this.snapshot.focusedOwners.has(ownerKey) === focused) return;
@@ -337,6 +342,7 @@ class GlobalVoiceSession {
       releaseRecording: () => getNativeVoice().releaseRecording(),
       deleteRecording: (path) => getNativeVoice().deleteRecording(path),
       readDraft: () => this.target?.readDraft() ?? null,
+      waitForDraft: (signal) => this.target?.waitForDraft?.(signal),
       commitDraft: (text, selection) => this.target?.commitDraft(text, selection),
       onDraftCommitted: () => {
         const pending = this.snapshot.pendingSend;
@@ -353,11 +359,10 @@ class GlobalVoiceSession {
     if (state.phase === "idle" && this.target?.recordingHandler) this.target = null;
     const previousPhase = this.snapshot.state.phase;
     let elapsedSeconds = this.snapshot.elapsedSeconds;
-    let levels = this.snapshot.levels;
     if (state.phase !== previousPhase) {
       if (previousPhase === "recording") this.stopRecordingActivity();
       if (capturesAudio(state.phase)) {
-        levels = SILENT_LEVELS;
+        this.levels = SILENT_LEVELS;
         elapsedSeconds = 0;
       }
     }
@@ -374,7 +379,6 @@ class GlobalVoiceSession {
       ownerKey: this.target?.ownerKey ?? null,
       label: this.target?.label ?? null,
       elapsedSeconds,
-      levels,
     });
     if (state.phase === "recording" && previousPhase !== "recording") {
       this.startRecordingActivity();
@@ -417,19 +421,20 @@ class GlobalVoiceSession {
       return;
     }
     const nextLevel = normalizeDecibels(sample.metering);
-    const levelsChanged =
-      nextLevel !== 0 || this.snapshot.levels.some((existing) => existing !== 0);
-    const levels = levelsChanged
-      ? [...this.snapshot.levels.slice(1), nextLevel]
-      : this.snapshot.levels;
+    const levelsChanged = nextLevel !== 0 || this.levels.some((existing) => existing !== 0);
+    if (levelsChanged) this.levels = [...this.levels.slice(1), nextLevel];
     const elapsedSeconds = Math.max(0, Math.floor(sample.durationMillis / 1_000));
-    if (levelsChanged || elapsedSeconds !== this.snapshot.elapsedSeconds) {
-      this.publish({ ...this.snapshot, levels, elapsedSeconds });
-    }
+    if (elapsedSeconds !== this.snapshot.elapsedSeconds) {
+      this.publish({ ...this.snapshot, elapsedSeconds });
+    } else if (levelsChanged) this.notify();
   }
 
   private publish(next: VoiceInputSnapshot): void {
     this.snapshot = next;
+    this.notify();
+  }
+
+  private notify(): void {
     for (const listener of this.listeners) listener();
   }
 
@@ -451,6 +456,15 @@ class GlobalVoiceSession {
 }
 
 export const globalVoiceSession = new GlobalVoiceSession();
+
+/** The recording's recent loudness, 0–1 with the newest last. */
+export function useVoiceLevels(): ReadonlyArray<number> {
+  return useSyncExternalStore(
+    globalVoiceSession.subscribe,
+    globalVoiceSession.getLevels,
+    globalVoiceSession.getLevels,
+  );
+}
 
 // apps/mobile's localVoiceTranscriberAtom: on Android unavailable until the first probe settles,
 // and probed again on foreground because a language model can install while the app is away.

@@ -28,6 +28,7 @@ import { msg, T, useGT, useMessages, Var } from "gt-react";
 
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { useClientSettings } from "~/hooks/useSettings";
+import { DictatedFieldMic, DictatedTextarea, useDictatedField } from "~/speech/useTextFieldSpeech";
 import { useProject, useThreadShell } from "~/state/entities";
 import { followUpEnvironment } from "~/state/followUps";
 import { useEnvironmentQuery } from "~/state/query";
@@ -41,7 +42,6 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuItemDetail, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
-import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import { isFollowUpClosed } from "@t3tools/client-runtime/state/follow-ups";
 import { followUpStatusLabel, followUpWhenLabel } from "./followUps.logic";
@@ -219,7 +219,65 @@ function LaterMenu(props: {
   );
 }
 
+/** Its own component, so closing the popover also discards a recording. */
+function DoneForm(props: {
+  readonly homeEnvironmentId: EnvironmentId;
+  readonly followUpId: FollowUpId;
+  readonly open: boolean;
+  readonly disabled: boolean;
+  readonly result: string;
+  readonly onResultChange: (result: string) => void;
+  readonly onSubmit: (result: string) => void;
+}) {
+  const { result, disabled } = props;
+  const resultRef = useRef<HTMLTextAreaElement>(null);
+  const { speech, submit } = useDictatedField({
+    environmentId: props.homeEnvironmentId,
+    ownerKey: JSON.stringify(["follow-up-result", props.homeEnvironmentId, props.followUpId]),
+    text: result,
+    textareaRef: resultRef,
+    onTextChange: props.onResultChange,
+    onSubmit: (text) => {
+      if (!disabled) props.onSubmit(text.trim());
+    },
+    disabled: !props.open,
+  });
+  return (
+    <form
+      className="flex flex-col gap-3"
+      onSubmit={(event) => {
+        event.preventDefault();
+        submit();
+      }}
+    >
+      <label className="flex flex-col gap-1.5 text-sm font-medium">
+        <T>What came of it? (optional)</T>
+        <DictatedTextarea
+          speech={speech}
+          textareaRef={resultRef}
+          rows={3}
+          value={result}
+          onValueChange={props.onResultChange}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+              event.currentTarget.form?.requestSubmit();
+            }
+          }}
+        />
+      </label>
+      <div className="flex items-center justify-end gap-2">
+        <DictatedFieldMic speech={speech} disabled={disabled} />
+        <Button type="submit" size="sm" disabled={disabled || speech.preparing}>
+          <T>Mark done</T>
+        </Button>
+      </div>
+    </form>
+  );
+}
+
 function DonePopover(props: {
+  readonly homeEnvironmentId: EnvironmentId;
+  readonly followUpId: FollowUpId;
   readonly disabled: boolean;
   /** Resolves whether the save went through; the popover keeps the text until it does. */
   readonly onDone: (result: string) => Promise<boolean>;
@@ -239,37 +297,21 @@ function DonePopover(props: {
         <T context="verb, marks the follow-up done">Done</T>
       </PopoverTrigger>
       <PopoverPopup align="start" width="md">
-        <form
-          className="flex flex-col gap-3"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (props.disabled) return;
-            void props.onDone(result.trim()).then((saved) => {
+        <DoneForm
+          homeEnvironmentId={props.homeEnvironmentId}
+          followUpId={props.followUpId}
+          open={open}
+          disabled={props.disabled}
+          result={result}
+          onResultChange={setResult}
+          onSubmit={(text) =>
+            void props.onDone(text).then((saved) => {
               if (!saved) return;
               setOpen(false);
               setResult("");
-            });
-          }}
-        >
-          <label className="flex flex-col gap-1.5 text-sm font-medium">
-            <T>What came of it? (optional)</T>
-            <Textarea
-              rows={3}
-              value={result}
-              onChange={(event) => setResult(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
-                  event.currentTarget.form?.requestSubmit();
-                }
-              }}
-            />
-          </label>
-          <div className="flex justify-end">
-            <Button type="submit" size="sm" disabled={props.disabled}>
-              <T>Mark done</T>
-            </Button>
-          </div>
-        </form>
+            })
+          }
+        />
       </PopoverPopup>
     </Popover>
   );
@@ -344,6 +386,8 @@ function FollowUpActions(props: {
         <FollowUpProjectPicker disabled={disabled} onPick={(project) => void start(project)} />
       )}
       <DonePopover
+        homeEnvironmentId={homeEnvironmentId}
+        followUpId={followUp.id}
         disabled={disabled}
         onDone={(result) => apply({ status: "done", ...(result === "" ? {} : { result }) })}
       />

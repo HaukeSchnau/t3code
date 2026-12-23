@@ -260,7 +260,7 @@ it.each(["cancelled"] as const)(
   },
 );
 
-it("persists question voice drafts while pending and stops writing once resolved", () => {
+it("persists question voice drafts while pending and moves a later transcript to the thread draft", () => {
   const request = RuntimeRequestId.make("voice-question");
   const requestKey = userInputDraftKey(environmentId, threadId, request);
   const question = {
@@ -297,7 +297,12 @@ it("persists question voice drafts while pending and stops writing once resolved
     environmentId,
     threadId,
   )([{ id: request, status: "resolved" }]);
-  expect(draft.readStoredText()).toBeNull();
-  draft.commitStoredText("ignored after resolved announcement");
+  // Still a draft, so the recording goes on; its transcript joins what the composer holds.
+  expect(draft.readStoredText()).toBe("");
+  useComposerDraftStore.getState().setPrompt({ environmentId, threadId }, "Unsent prompt");
+  draft.commitStoredText("spoken past the end");
   expect(usePendingUserInputAnswers.getState()[requestKey]).toBeUndefined();
+  expect(
+    useComposerDraftStore.getState().getComposerDraft({ environmentId, threadId })?.prompt,
+  ).toBe("Unsent prompt\n\nspoken past the end");
 });

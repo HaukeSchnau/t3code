@@ -1,9 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
+import { pullRequestReviewKey } from "@t3tools/client-runtime/pull-request-review-drafts";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
-import { Text, TextInput, View } from "nitro-ui-renderer";
+import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { randomUUID } from "../../platform/native.ts";
@@ -15,6 +16,8 @@ import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { confirmAlert, dismissKeyboard } from "../../ui/uikit.ts";
 import { TextButton } from "../forge/ForgeUI.tsx";
+import { useDictatedSubmit, useDictationField } from "../voice/dictationField.ts";
+import { DictationInput } from "../voice/DictationInput.tsx";
 import {
   PullRequestCompletionSuggestions,
   usePullRequestCompletions,
@@ -50,16 +53,10 @@ export function PullRequestInlineCommentScreen() {
   const stale = pr !== null && pr.headSha !== params.headSha;
   const pending = useRef(false);
   const [busy, setBusy] = useState(false);
-  const canSave =
-    store.ready &&
-    body.trim() !== "" &&
-    pr !== null &&
-    !stale &&
-    permissions.canInlineComment &&
-    !busy;
+  const canEdit = store.ready && pr !== null && !stale && permissions.canInlineComment && !busy;
 
   const save = async () => {
-    if (pending.current || !canSave) return;
+    if (pending.current || !canEdit || body.trim() === "") return;
     pending.current = true;
     dismissKeyboard();
     setBusy(true);
@@ -84,6 +81,17 @@ export function PullRequestInlineCommentScreen() {
     setBusy(false);
     if (written) navigation.goBack();
   };
+  const title = saved ? m(msg("Edit review comment")) : m(msg("Review comment"));
+  const dictation = useDictationField({
+    ownerKey: `pull-request-line:${pullRequestReviewKey(params)}:${commentId}`,
+    environmentId: params.environmentId,
+    label: title,
+    disabled: !canEdit,
+    lifetime: "screen",
+    readText: () => body,
+    writeText: completions.replaceText,
+  });
+  const dictated = useDictatedSubmit([dictation.ownerKey], () => void save());
 
   const remove = async () => {
     if (saved === undefined) return;
@@ -105,7 +113,7 @@ export function PullRequestInlineCommentScreen() {
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
         title={{
-          text: saved ? m(msg("Edit review comment")) : m(msg("Review comment")),
+          text: title,
           subtitle: `#${params.number} · ${reviewPositionLabel(params.position, m)}`,
         }}
       />
@@ -135,7 +143,8 @@ export function PullRequestInlineCommentScreen() {
           style={{ background: theme.groupedCard, cornerRadius: 20 }}
           layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 8, paddingBottom: 8 }}
         >
-          <TextInput
+          <DictationInput
+            dictation={dictation}
             // Remounts with the saved draft once the file is read.
             key={store.ready ? "ready" : "loading"}
             {...(store.ready ? completions.inputProps : { isUserInteractionEnabled: false })}
@@ -151,8 +160,8 @@ export function PullRequestInlineCommentScreen() {
         <PrimaryButton
           key="save"
           label={busy ? m(msg("Saving…")) : m(msg("Save draft"))}
-          enabled={canSave}
-          onPress={() => void save()}
+          enabled={canEdit && dictated.allows(body.trim() !== "")}
+          onPress={() => dictated.submit()}
         />
         {saved ? (
           <TextButton key="delete" label={m(msg("Delete draft"))} onPress={() => void remove()} />

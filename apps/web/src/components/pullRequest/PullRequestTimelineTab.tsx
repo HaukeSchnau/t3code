@@ -373,6 +373,13 @@ function ConversationCard({
             value={editable.body}
             cwd={cwd}
             environmentId={reactions.environmentId}
+            projectId={reactions.reference.projectId}
+            ownerKey={JSON.stringify([
+              "pr-timeline-comment-edit",
+              reactions.environmentId,
+              reactions.reference,
+              editable.id,
+            ])}
             completionScope={reactions.completionScope}
             threadRef={reactions.threadRef}
             label={gt`Edit comment`}

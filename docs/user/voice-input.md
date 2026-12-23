@@ -1,6 +1,8 @@
 # Voice input
 
-Dictate into the composer, citation comments, diff/file annotations, PR comments, and desktop browser annotations. Transcripts land in your draft for review—nothing is sent to an agent until you submit.
+Dictate wherever you write prose: the composer, answers to an agent's questions, triage replies, comments and edits on issues and pull requests, inline replies, follow-ups, scheduled task prompts, commit messages, and desktop browser annotations. Transcripts land in your draft for review—nothing is sent to an agent until you submit.
+
+To answer by voice in one go, press the submit button while you're still recording: T3 Code finishes the transcript, then submits it. If a question closes before you finish speaking, your words move to the thread's composer.
 
 ## Send a recording
 

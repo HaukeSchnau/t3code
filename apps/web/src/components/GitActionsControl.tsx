@@ -19,6 +19,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type {
+  EnvironmentId,
   GitStackedAction,
   SourceControlCloneProtocol,
   SourceControlProviderDiscoveryItem,
@@ -28,7 +29,7 @@ import type {
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import * as Option from "effect/Option";
-import { memo, useEffect, useEffectEvent, useId, useRef, useState } from "react";
+import { memo, useEffect, useEffectEvent, useId, useRef, useState, type ReactNode } from "react";
 import { useDeadlinePassed } from "../hooks/useDeadline";
 import { useNowSecond } from "../hooks/useNowSecond";
 import { flushSync } from "react-dom";
@@ -90,7 +91,6 @@ import { Input } from "~/components/ui/input";
 import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuTrigger } from "~/components/ui/menu";
 import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
 import { ScrollArea } from "~/components/ui/scroll-area";
-import { Textarea } from "~/components/ui/textarea";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
@@ -118,6 +118,7 @@ import {
   useDiffPanelStore,
 } from "~/diffPanelStore";
 import { useClientSettings } from "~/hooks/useSettings";
+import { DictatedTextarea, useDictatedField } from "~/speech/useTextFieldSpeech";
 import { serverEnvironment } from "~/state/server";
 import { sourceControlEnvironment } from "~/state/sourceControl";
 import { threadEnvironment } from "~/state/threads";
@@ -1002,6 +1003,76 @@ function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
   );
 }
 
+/** The commit dialog's message and buttons, which wait for a message still being dictated. */
+function CommitDialogBody(props: {
+  readonly environmentId: EnvironmentId;
+  readonly open: boolean;
+  readonly message: string;
+  readonly onMessageChange: (message: string) => void;
+  readonly commitDisabled: boolean;
+  readonly newBranchDisabled: boolean;
+  readonly onCancel: () => void;
+  readonly onCommit: (message: string, featureBranch: boolean) => void;
+  readonly children: ReactNode;
+}) {
+  const gt = useGT();
+  const draftId = useId();
+  const messageRef = useRef<HTMLTextAreaElement>(null);
+  const { speech, submit } = useDictatedField<{ readonly featureBranch: boolean }>({
+    environmentId: props.environmentId,
+    ownerKey: JSON.stringify(["commit-message", props.environmentId, draftId]),
+    text: props.message,
+    textareaRef: messageRef,
+    onTextChange: props.onMessageChange,
+    onSubmit: (message, { featureBranch }) => {
+      if (!(featureBranch ? props.newBranchDisabled : props.commitDisabled))
+        props.onCommit(message, featureBranch);
+    },
+    disabled: !props.open,
+  });
+  return (
+    <>
+      <DialogPanel>
+        {props.children}
+        <div className="space-y-1">
+          <p className="text-sm font-medium">
+            <T>Commit message (optional)</T>
+          </p>
+          <DictatedTextarea
+            speech={speech}
+            textareaRef={messageRef}
+            micAbove
+            value={props.message}
+            onValueChange={props.onMessageChange}
+            placeholder={gt`Leave empty to auto-generate`}
+            size="sm"
+          />
+        </div>
+      </DialogPanel>
+      <DialogFooter variant="bare">
+        <Button variant="outline" size="sm" onClick={props.onCancel}>
+          <T>Cancel</T>
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={props.newBranchDisabled || speech.preparing}
+          onClick={() => submit({ featureBranch: true })}
+        >
+          <T>Commit on new branch</T>
+        </Button>
+        <Button
+          size="sm"
+          disabled={props.commitDisabled || speech.preparing}
+          onClick={() => submit({ featureBranch: false })}
+        >
+          <T context="verb">Commit</T>
+        </Button>
+      </DialogFooter>
+    </>
+  );
+}
+
 // Local state belongs to one checkout; a new key drops it when the target changes.
 export const GitActionsControl = memo(function GitActionsControl(props: GitActionsControlProps) {
   const checkoutKey = JSON.stringify([
@@ -1406,9 +1477,9 @@ function CheckoutGitActionsControl({
     });
   };
 
-  const runDialogAction = async (featureBranch: boolean) => {
+  const runDialogAction = async (message: string, featureBranch: boolean) => {
     if (!isCommitDialogOpen || !hasCurrentCommitFiles || noneSelected) return;
-    const commitMessage = dialogCommitMessage.trim();
+    const commitMessage = message.trim();
 
     setIsCommitDialogOpen(false);
     setDialogCommitMessage("");
@@ -1643,7 +1714,7 @@ function CheckoutGitActionsControl({
     </>
   );
 
-  if (!gitCwd) return null;
+  if (!gitCwd || activeEnvironmentId === null) return null;
 
   return (
     <>
@@ -1914,7 +1985,21 @@ function CheckoutGitActionsControl({
             <DialogTitle>{messages(COMMIT_DIALOG_TITLE)}</DialogTitle>
             <DialogDescription>{messages(COMMIT_DIALOG_DESCRIPTION)}</DialogDescription>
           </DialogHeader>
-          <DialogPanel>
+          <CommitDialogBody
+            environmentId={activeEnvironmentId}
+            open={isCommitDialogOpen}
+            message={dialogCommitMessage}
+            onMessageChange={setDialogCommitMessage}
+            commitDisabled={!canWriteSourceControl || noneSelected}
+            newBranchDisabled={!canCreateFeatureBranch || noneSelected}
+            onCancel={() => {
+              setIsCommitDialogOpen(false);
+              setDialogCommitMessage("");
+              setExcludedFiles(new Set());
+              setIsEditingFiles(false);
+            }}
+            onCommit={(message, featureBranch) => void runDialogAction(message, featureBranch)}
+          >
             <div className="space-y-3 rounded-xl bg-zinc-25 p-3 text-sm ring-1 ring-black/5 dark:bg-white/[0.035] dark:ring-white/5">
               <div className="grid grid-cols-[auto_1fr] items-center gap-x-2 gap-y-1">
                 <span className="text-muted-foreground">
@@ -2102,47 +2187,7 @@ function CheckoutGitActionsControl({
                 )}
               </div>
             </div>
-            <div className="space-y-1">
-              <p className="text-sm font-medium">
-                <T>Commit message (optional)</T>
-              </p>
-              <Textarea
-                value={dialogCommitMessage}
-                onChange={(event) => setDialogCommitMessage(event.target.value)}
-                placeholder={gt`Leave empty to auto-generate`}
-                size="sm"
-              />
-            </div>
-          </DialogPanel>
-          <DialogFooter variant="bare">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                setIsCommitDialogOpen(false);
-                setDialogCommitMessage("");
-                setExcludedFiles(new Set());
-                setIsEditingFiles(false);
-              }}
-            >
-              <T>Cancel</T>
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={!canCreateFeatureBranch || noneSelected}
-              onClick={() => void runDialogAction(true)}
-            >
-              <T>Commit on new branch</T>
-            </Button>
-            <Button
-              size="sm"
-              disabled={!canWriteSourceControl || noneSelected}
-              onClick={() => void runDialogAction(false)}
-            >
-              <T context="verb">Commit</T>
-            </Button>
-          </DialogFooter>
+          </CommitDialogBody>
         </DialogPopup>
       </Dialog>
 

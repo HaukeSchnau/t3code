@@ -16,6 +16,7 @@ import {
   CircleCheckIcon,
   CircleIcon,
 } from "lucide-react";
+import { useNavigate } from "@tanstack/react-router";
 import { type M, msg, T, useGT, plural, part } from "gt-react";
 import { type ReactNode, useRef, useState, useSyncExternalStore } from "react";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
@@ -24,7 +25,7 @@ import { RelativeTime } from "~/components/RelativeTime";
 import { cn } from "~/lib/utils";
 import { markdownProseDirection } from "~/textDirection";
 import {
-  SpeechTextField,
+  DictatedField,
   TextFieldDictationCover,
   TextFieldSpeechControls,
 } from "~/speech/useTextFieldSpeech";
@@ -229,6 +230,30 @@ export function InlineReviewThreads({
   );
 }
 
+/** Shows the conversation's pull request, for a dictation finished after its card left the screen. */
+function useOpenReviewThread(
+  environmentId: EnvironmentId,
+  reference: PullRequestRef,
+  thread: PullRequestReviewThread,
+) {
+  const navigate = useNavigate();
+  const url = thread.comments[0]?.url;
+  return () =>
+    void navigate({
+      to: "/pull-requests",
+      search: {
+        involvement: "all",
+        state: "all",
+        repository: reference.repository,
+        number: reference.number,
+        ...(reference.host === undefined ? {} : { selectedHost: reference.host }),
+        selectedProjectId: reference.projectId,
+        selectedEnvironmentId: environmentId,
+        ...(url ? { selectedUrl: url } : {}),
+      },
+    });
+}
+
 export function ReviewThreadCard({
   thread,
   workspaceRoot,
@@ -297,6 +322,15 @@ export function ReviewThreadCard({
   const editingId = edit?.id ?? null;
   const setEdit = (next: { id: string; text: string } | null) =>
     keepUnsentReply(replyKey, { edit: next });
+  const openThread = useOpenReviewThread(environmentId, reference, thread);
+  const editVoiceDraft = (commentId: string) => ({
+    readStoredText: () => {
+      const stored = unsentReplies.get(replyKey)?.edit;
+      return stored?.id === commentId ? stored.text : null;
+    },
+    commitStoredText: (text: string) => setEdit({ id: commentId, text }),
+    open: openThread,
+  });
   const [savingEdit, setSavingEdit] = useState(false);
   const sendingRef = useRef(false);
   const replyRef = useRef<HTMLTextAreaElement>(null);
@@ -470,6 +504,9 @@ export function ReviewThreadCard({
                     onDraftChange={(text) => setEdit({ id: comment.id, text })}
                     cwd={workspaceRoot}
                     environmentId={environmentId}
+                    projectId={reference.projectId}
+                    ownerKey={JSON.stringify(["pr-thread-comment-edit", replyKey, comment.id])}
+                    persistentDraft={editVoiceDraft(comment.id)}
                     completionScope={completionScope}
                     label={gt`Edit comment`}
                     saving={savingEdit}
@@ -510,16 +547,22 @@ export function ReviewThreadCard({
 
           {canReply ? (
             replying ? (
-              <SpeechTextField
+              <DictatedField
                 environmentId={environmentId}
                 projectId={reference.projectId}
                 ownerKey={JSON.stringify(["pr-reply", environmentId, reference, thread.id])}
+                persistentDraft={{
+                  readStoredText: () => unsentReplies.get(replyKey)?.text ?? "",
+                  commitStoredText: setReply,
+                  open: openThread,
+                }}
                 text={reply}
                 textareaRef={replyRef}
                 onTextChange={setReply}
+                onSubmit={(text) => void send(text)}
                 disabled={pending}
               >
-                {(speech) => (
+                {({ speech, submit }) => (
                   <div className="mt-2">
                     <TextFieldDictationCover speech={speech}>
                       <PullRequestMarkdownTextarea
@@ -536,7 +579,7 @@ export function ReviewThreadCard({
                           value: reply,
                           pending,
                           allowEmpty: speech.blocksSubmission,
-                          onSubmit: () => speech.submitAfterDictation((text) => void send(text)),
+                          onSubmit: () => submit(),
                           onCancel: () =>
                             speech.state.phase === "idle" ? setReplying(false) : speech.cancel(),
                         })}
@@ -554,14 +597,14 @@ export function ReviewThreadCard({
                           pending ||
                           (!speech.blocksSubmission && reply.trim().length === 0)
                         }
-                        onClick={() => speech.submitAfterDictation((text) => void send(text))}
+                        onClick={() => submit()}
                       >
                         <T context="verb, button">Reply</T>
                       </Button>
                     </div>
                   </div>
                 )}
-              </SpeechTextField>
+              </DictatedField>
             ) : (
               <Button size="xs" variant="ghost" className="mt-2" onClick={() => setReplying(true)}>
                 <T context="verb, button">Reply</T>

@@ -132,6 +132,7 @@ import {
 } from "@t3tools/contracts";
 import { resolvePastedPath } from "@t3tools/shared/path";
 import { markdownProseDirection, textDirection } from "~/textDirection";
+import { DictatedTextarea, useDictatedField } from "~/speech/useTextFieldSpeech";
 import { useManagedPolicy } from "~/state/managedPolicy";
 import { ManagedNotice } from "../ManagedPolicy";
 import { readEnvironmentScope } from "~/state/session";
@@ -189,7 +190,6 @@ import {
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
-import { Textarea } from "../ui/textarea";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { useSearchableSetting } from "./settingsSearch";
 import {
@@ -1817,7 +1817,7 @@ function ScheduledTaskEditorForm({
     );
   };
 
-  const submit = async () => {
+  const saveTask = async (prompt: string) => {
     if (
       !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
       submissionPending.current ||
@@ -1831,7 +1831,7 @@ function ScheduledTaskEditorForm({
     const selection = activeSelection;
     if (
       !draft.title.trim() ||
-      !draft.prompt.trim() ||
+      !prompt.trim() ||
       !projects.some((project) => project.id === selectedProjectId) ||
       selection === null
     ) {
@@ -1889,7 +1889,7 @@ function ScheduledTaskEditorForm({
     const input: ScheduledTaskUpsertInput = {
       ...(draft.editingId ? { id: draft.editingId as ScheduledTaskId, requireExisting: true } : {}),
       title: draft.title.trim(),
-      prompt: draft.prompt.trim(),
+      prompt: prompt.trim(),
       enabled: draft.enabled,
       schedule,
       projectId: selectedProjectId as ProjectId,
@@ -1922,6 +1922,19 @@ function ScheduledTaskEditorForm({
     }
     onClose();
   };
+
+  const promptRef = useRef<HTMLTextAreaElement>(null);
+  const setPrompt = (prompt: string) => setDraft((current) => ({ ...current, prompt }));
+  const { speech, submit } = useDictatedField({
+    environmentId,
+    projectId: selectedProject?.id,
+    ownerKey: JSON.stringify(["scheduled-task-prompt", draft.editingId]),
+    text: draft.prompt,
+    textareaRef: promptRef,
+    onTextChange: setPrompt,
+    onSubmit: (prompt) => void saveTask(prompt),
+    disabled: saving,
+  });
 
   return (
     <>
@@ -2188,15 +2201,16 @@ function ScheduledTaskEditorForm({
           ) : null}
 
           <Field label={gt`Prompt`} htmlFor="scheduled-task-prompt">
-            <Textarea
+            <DictatedTextarea
+              speech={speech}
+              textareaRef={promptRef}
+              micAbove
               id="scheduled-task-prompt"
               className="max-h-64 overflow-y-auto"
               placeholder={gt`What should the agent do each time this runs?`}
               dir={markdownProseDirection(draft.prompt)}
               value={draft.prompt}
-              onChange={(event) =>
-                setDraft((current) => ({ ...current, prompt: event.target.value }))
-              }
+              onValueChange={setPrompt}
             />
           </Field>
 
@@ -2653,9 +2667,10 @@ function ScheduledTaskEditorForm({
             !connected ||
             !tasksQuery.data ||
             automaticBaseRefLoading ||
-            (draft.enabled && draft.scheduleMode === "webhook" && webhookDenial !== undefined)
+            (draft.enabled && draft.scheduleMode === "webhook" && webhookDenial !== undefined) ||
+            speech.preparing
           }
-          onClick={() => void submit()}
+          onClick={() => submit()}
         >
           {draft.editingId ? gt`Save task` : gt`Create task`}
         </Button>
