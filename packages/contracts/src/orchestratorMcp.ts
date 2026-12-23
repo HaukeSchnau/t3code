@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 
 import { AuthMcpClientAccess } from "./auth.ts";
+import type { ThreadMove } from "./capsules.ts";
 import {
   ContextTransferId,
   EnvironmentId,
@@ -269,19 +270,34 @@ const OrchestratorMcpThreadMovedTo = Schema.optional(
 
 /** `movedTo` for a list or read result: set only on the copy a finished move left behind. */
 export const orchestratorMcpThreadMovedTo = ({
+  id,
   handoff,
+  move,
 }: {
+  readonly id: ThreadId;
   readonly handoff?: OrchestrationV2ThreadHandoff | null | undefined;
-}): { readonly movedTo?: typeof OrchestratorMcpThreadMovedTo.Type } =>
-  handoff?.state === "departed"
+  readonly move?: ThreadMove | undefined;
+}): { readonly movedTo?: typeof OrchestratorMcpThreadMovedTo.Type } => {
+  if (handoff?.state === "departed") {
+    return {
+      movedTo: {
+        environmentId: handoff.environmentId,
+        label: handoff.label,
+        threadId: handoff.threadId,
+      },
+    };
+  }
+  // Fork (patches/capsules.md): a capsule move keeps the thread's id.
+  return move?.state === "moved" && move.environmentId !== undefined
     ? {
         movedTo: {
-          environmentId: handoff.environmentId,
-          label: handoff.label,
-          threadId: handoff.threadId,
+          environmentId: move.environmentId,
+          label: move.label ?? move.environmentId,
+          threadId: id,
         },
       }
     : {};
+};
 
 // Set only on results for still-running tasks whose completion will wake the parent.
 export const ORCHESTRATOR_MCP_RUNNING_TASK_NEXT =
