@@ -1365,9 +1365,9 @@ const make = Effect.gen(function* () {
     if (input.askId !== undefined) {
       const named = thread.asks?.find((ask) => ask.id === input.askId);
       if (named?.status !== "open") return yield* reject(endedAskProblem(named));
-      if (input.ask !== "" && !isDeclaredAsk(named)) {
+      if (!isDeclaredAsk(named)) {
         return yield* reject(
-          "ask_and_continue can only change an ask it raised. Change a page's ask with html_render_update.",
+          "ask_and_continue can only change or withdraw an ask it raised. For a page's ask, use html_render_update.",
         );
       }
     } else if (input.ask === "") {
@@ -1395,15 +1395,18 @@ const make = Effect.gen(function* () {
     const ended = asks?.find((ask) => ask.id === askId);
     // The user may have answered it, or the turn ended, while the command was on its way.
     if (input.ask === "") {
-      return ended?.status === "withdrawn"
+      // A thread keeps few resolved asks, so an old one is gone once withdrawn.
+      return ended === undefined || ended.status === "withdrawn"
         ? { askId, openAsks }
         : yield* reject(endedAskProblem(ended));
     }
     const standing = openAsks.find(
-      (ask) => ask.id === askId || (input.askId === undefined && ask.text === input.ask),
+      (ask) => ask.text === input.ask && (input.askId === undefined || ask.id === askId),
     );
     if (standing !== undefined) return { askId: standing.id, openAsks };
-    return yield* reject(ended === undefined ? NO_TURN_TO_ASK_FROM : endedAskProblem(ended));
+    return yield* reject(
+      ended === undefined || ended.status === "open" ? NO_TURN_TO_ASK_FROM : endedAskProblem(ended),
+    );
   });
 
   const waitForThread: ThreadManagementServiceShape["waitForThread"] = Effect.fn(

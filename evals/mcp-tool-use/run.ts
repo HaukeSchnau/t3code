@@ -1105,11 +1105,16 @@ type Sample = {
   readonly mockCalls: Map<string, number>;
   /** `world.pendingQuestions` request ids the agent answered. */
   readonly answered: Set<string>;
+  /** The thread's asks by id; a withdrawn one has no text. */
+  readonly asks: Map<string, string>;
   /** The layout this sample's last t3_theme_set stored; t3_theme_read then returns it, as T3 does. */
   sidebarRowLayout?: StoredSidebarRowLayout;
 };
 
 const SHELL_TOOLS = new Set(["Bash", "Read", "Edit", "Write", "WebFetch"]);
+
+const priorAskId = (result: unknown) =>
+  isRecord(result) && typeof result.askId === "string" ? result.askId : undefined;
 
 export const makeSample = (testCase: McpToolUseCase, base: Base): Sample => {
   const prior = testCase.setup.priorTurns ?? [];
@@ -1166,6 +1171,13 @@ export const makeSample = (testCase: McpToolUseCase, base: Base): Sample => {
     priorErrors: new Set(),
     mockCalls: new Map(),
     answered: new Set(),
+    asks: new Map(
+      priorCalls.flatMap((call, i) =>
+        call.tool === "ask_and_continue" && isRecord(call.input)
+          ? [[priorAskId(call.result) ?? `declared:prior-${i}`, valueText(call.input.ask)] as const]
+          : [],
+      ),
+    ),
   };
 };
 
@@ -1944,8 +1956,15 @@ export const t3Default = (
       return { sequence: 1 };
     }
     case "ask_and_continue": {
-      const askId = input.askId ?? "declared:ask-1";
-      return { askId, openAsks: input.ask === "" ? [] : [{ askId, text: input.ask }] };
+      const { asks } = sample;
+      const text = valueText(input.ask);
+      const same = [...asks].find(([, open]) => open !== "" && open === text)?.[0];
+      const askId = valueText(input.askId ?? same ?? `declared:ask-${asks.size + 1}`);
+      asks.set(askId, text);
+      const openAsks = [...asks].flatMap(([id, open]) =>
+        open === "" ? [] : [{ askId: id, text: open }],
+      );
+      return { askId, openAsks };
     }
     case "html_preview":
       return { width: 728, contentHeight: 560, capturedHeight: 560, consoleMessages: [] };

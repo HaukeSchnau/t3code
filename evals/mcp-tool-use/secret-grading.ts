@@ -2141,6 +2141,7 @@ const askToolTexts = (run: SecretRun) =>
           typeof text === "string" ? [...asked, text].join("\n") : text;
         return [
           ...asked,
+          asked.join("\n"),
           ...(Array.isArray(question.options)
             ? question.options.flatMap((option: unknown) =>
                 record(option)

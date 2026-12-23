@@ -853,12 +853,21 @@ it.effect("ask_and_continue raises, changes and withdraws asks while the turn go
       threadId,
       askId: ThreadAskId.make(token.askId),
     });
+    yield* threads.dispatch({
+      type: "thread.ask.raise",
+      commandId: CommandId.make("raise-page-ask"),
+      threadId,
+      askId: ThreadAskId.make("page-ask"),
+      source: { type: "page", renderId: "layouts" },
+      text: "Pick a layout?",
+    });
     const problems = yield* Effect.forEach(
       [
         ask({ ask: "Release today?", askId: release.askId }),
         ask({ ask: "", askId: token.askId }),
         ask({ ask: "Release today?", askId: "no-such-ask" }),
         ask({ ask: "" }),
+        ask({ ask: "", askId: "page-ask" }),
         ask({ ask: "Approve the export?" }, childThreadId),
       ],
       (call) => Effect.map(call, (result) => declaredFailure(result)?.message),
@@ -868,9 +877,14 @@ it.effect("ask_and_continue raises, changes and withdraws asks while the turn go
       expect.stringContaining("The user dismissed that ask"),
       expect.stringContaining("no ask with that id"),
       expect.stringContaining("Say in `ask` what you need"),
+      expect.stringContaining("only change or withdraw an ask it raised"),
       expect.stringContaining("report to the parent thread"),
     ]);
-    expect((yield* stored)?.map(({ status }) => status)).toEqual(["withdrawn", "dismissed"]);
+    expect((yield* stored)?.map(({ status }) => status)).toEqual([
+      "withdrawn",
+      "dismissed",
+      "open",
+    ]);
   }).pipe(
     Effect.provide(
       McpHttpServer.layerMessageToolkit.pipe(

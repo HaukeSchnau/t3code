@@ -99,9 +99,9 @@ clear it.
 
 Notifications follow the same idea. You hear about a thread when it starts needing you, including
 a guest's message, and when a run fails and T3 does not resume it. A finished turn notifies you only when you started it with a message of your own, and
-right away. If it turns out to end on a question, the question takes the finished notification's
-place without a second sound. Turns that a wake, a watcher, another agent or a scheduled task
-started end quietly, unless they end on a question. They leave the thread where it was in the list.
+right away. An agent's question notifies you as soon as it asks; if it still waits when the turn
+ends, you get no separate finished notification. Turns that a wake, a watcher, another agent or a
+scheduled task started end quietly. They leave the thread where it was in the list.
 If you settled the thread, any of them brings it back without a sound, so you see what happened
 next. A snoozed thread notifies you only of what wakes it.
 
