@@ -6,6 +6,7 @@ import {
   needsYouPageFrame,
   needsYouPageFromIndex,
   needsYouEarlierAsk,
+  needsYouDraftTakes,
   needsYouDraftTarget,
   needsYouReplyTarget,
   type NeedsYouDraftAsk,
@@ -21,16 +22,19 @@ import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsi
 import { projectScriptCwd } from "@t3tools/shared/projectScripts";
 import { useNavigate } from "@tanstack/react-router";
 import { AlarmClockIcon, ArrowUpRightIcon, MessageCircleOffIcon, SendIcon } from "lucide-react";
-import { useEffect, useEffectEvent } from "react";
+import { useEffect, useEffectEvent, useRef } from "react";
 import { T, useGT, useMessages } from "gt-react";
 
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { useThreadActions } from "~/hooks/useThreadActions";
+import { DictatedFieldMic, DictatedTextarea, useDictatedField } from "~/speech/useTextFieldSpeech";
 import { useProject, useQuietThreadProjection, useThreadVisibleTurnItems } from "~/state/entities";
 import { useConnectedEnvironmentIds } from "~/state/environments";
 import { htmlRenderEnvironment } from "~/state/htmlRender";
 import { useEnvironmentQuery } from "~/state/query";
-import { threadEnvironment } from "~/state/threads";
+import { appendToThreadDraft } from "~/questionAttachments";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { environmentThreadDetails, threadEnvironment } from "~/state/threads";
 import { useOrchestrationCommand } from "~/state/use-orchestration-command";
 import {
   formatRelativeElapsed,
@@ -43,7 +47,6 @@ import { HtmlRenderFrame } from "../chat/HtmlRenderFrame";
 import { Button } from "../ui/button";
 import { Kbd } from "../ui/kbd";
 import { Skeleton } from "../ui/skeleton";
-import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import { queuePageMessage, replyToAsk } from "./askReply";
 import { isTriageEscape, triageKeyAction, triageKeyTarget, triageReplySends } from "./triageKeys";
@@ -53,6 +56,11 @@ export function TriageCard(props: {
   readonly thread: EnvironmentThreadShell;
   readonly threadRef: ScopedThreadRef;
   readonly draft: string;
+  /** The stored draft, for a dictation that finishes after the card is gone. */
+  readonly readDraft: () => {
+    readonly text: string;
+    readonly target: NeedsYouDraftTarget | undefined;
+  };
   /** The ask the draft was started for; absent while there is no draft. */
   readonly draftTarget: NeedsYouDraftTarget | undefined;
   /** The thread's reply or answer is on its way, also one from before triage or the app closed. */
@@ -148,8 +156,7 @@ export function TriageCard(props: {
     return needsYouAnswerSent(result, (error) => fail("Could not send the answer", error));
   };
 
-  const submitReply = () => {
-    const draft = props.draft;
+  const submitReply = (draft: string) => {
     if (sending || draft.trim().length === 0 || target === null || target.kind === "ended") return;
     void props.send(
       () =>
@@ -157,6 +164,48 @@ export function TriageCard(props: {
       draft,
     );
   };
+  // The draft's target names the dictation, so a transcript lands on the ask it was spoken for
+  // even when a newer one took the card meanwhile.
+  const startTarget = needsYouDraftTarget(replyCard);
+  const dictationTarget = props.draftTarget ?? startTarget;
+  const setDraft = (text: string) => props.onDraftChange(text, startTarget);
+  const takesTranscript = () =>
+    needsYouDraftTakes(
+      dictationTarget,
+      props.readDraft().target,
+      appAtomRegistry.get(environmentThreadDetails.pendingRequestsAtom(threadRef)),
+    );
+  const replyRef = useRef<HTMLTextAreaElement>(null);
+  const reply = useDictatedField({
+    environmentId: threadRef.environmentId,
+    projectId: thread.projectId,
+    ownerKey: JSON.stringify([
+      "triage",
+      threadRef.environmentId,
+      threadRef.threadId,
+      dictationTarget?.kind === "message"
+        ? [dictationTarget.ask.id, dictationTarget.ask.text]
+        : (dictationTarget?.requestId ?? null),
+      // An ended question leaves its recording to the stored draft, which sends it to the thread.
+      dictationTarget?.kind === "question" && target?.kind !== "answer",
+    ]),
+    label: thread.title,
+    persistentDraft: {
+      readStoredText: () => (takesTranscript() ? props.readDraft().text : ""),
+      commitStoredText: (text) => {
+        if (takesTranscript()) props.onDraftChange(text, dictationTarget);
+        else appendToThreadDraft(threadRef.environmentId, threadRef.threadId, text);
+      },
+      open: () => void navigate({ to: "/triage" }),
+    },
+    text: props.draft,
+    textareaRef: replyRef,
+    onTextChange: setDraft,
+    onSubmit: submitReply,
+    presented: target !== null,
+    disabled: target?.kind === "ended",
+  });
+  const optionsDisabled = sending || reply.speech.blocksSubmission;
 
   const pickOption = (option: string) => {
     if (!sending) void props.send(() => answer({ option }));
@@ -235,7 +284,7 @@ export function TriageCard(props: {
                   className="w-full justify-start"
                   size="multiline"
                   variant="secondary"
-                  disabled={sending}
+                  disabled={optionsDisabled}
                   onClick={() => pickAskOption(option)}
                 >
                   <span className="text-start text-body">{option}</span>
@@ -277,7 +326,7 @@ export function TriageCard(props: {
                     className="w-full justify-start"
                     size="multiline"
                     variant="secondary"
-                    disabled={sending}
+                    disabled={optionsDisabled}
                     onClick={() => pickOption(option.value ?? option.label)}
                   >
                     <span className="flex min-w-0 flex-col items-start text-start">
@@ -338,32 +387,42 @@ export function TriageCard(props: {
           ) : null}
           {target !== null ? (
             <div className="flex items-end gap-2">
-              <Textarea
-                aria-label={
-                  target.kind === "answer" ? gt`Your answer` : gt({ context: "noun" })`Reply`
-                }
-                className="flex-1"
-                placeholder={
-                  target.kind === "answer" ? gt`Or type your answer` : gt`Reply to the agent`
-                }
-                rows={2}
-                value={props.draft}
-                onChange={(event) =>
-                  props.onDraftChange(event.target.value, needsYouDraftTarget(replyCard))
-                }
-                onKeyDown={(event) => {
-                  // Esc leaves the box; the next Esc closes triage.
-                  if (isTriageEscape(event.nativeEvent)) event.currentTarget.blur();
-                  if (!triageReplySends(event.nativeEvent)) return;
-                  event.preventDefault();
-                  submitReply();
-                }}
+              <div className="min-w-0 flex-1">
+                <DictatedTextarea
+                  speech={reply.speech}
+                  textareaRef={replyRef}
+                  aria-label={
+                    target.kind === "answer" ? gt`Your answer` : gt({ context: "noun" })`Reply`
+                  }
+                  placeholder={
+                    target.kind === "answer" ? gt`Or type your answer` : gt`Reply to the agent`
+                  }
+                  rows={2}
+                  value={props.draft}
+                  onValueChange={setDraft}
+                  onKeyDown={(event) => {
+                    // Esc leaves the box; the next Esc closes triage.
+                    if (isTriageEscape(event.nativeEvent)) event.currentTarget.blur();
+                    if (!triageReplySends(event.nativeEvent)) return;
+                    event.preventDefault();
+                    reply.submit();
+                  }}
+                />
+              </div>
+              <DictatedFieldMic
+                speech={reply.speech}
+                disabled={sending || target.kind === "ended"}
               />
               <Button
                 aria-label={gt({ context: "verb" })`Send`}
                 size="icon"
-                disabled={sending || props.draft.trim().length === 0 || target.kind === "ended"}
-                onClick={submitReply}
+                disabled={
+                  sending ||
+                  reply.speech.preparing ||
+                  (props.draft.trim().length === 0 && !reply.speech.blocksSubmission) ||
+                  target.kind === "ended"
+                }
+                onClick={() => reply.submit()}
               >
                 <SendIcon />
               </Button>

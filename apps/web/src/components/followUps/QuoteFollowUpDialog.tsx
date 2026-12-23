@@ -10,6 +10,7 @@ import { useId, useRef, useState } from "react";
 
 import { readThreadShell } from "~/state/entities";
 import { followUpEnvironment, followUpHomeOfAtom } from "~/state/followUps";
+import { DictatedTextarea, useDictatedField } from "~/speech/useTextFieldSpeech";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { Button } from "../ui/button";
 import {
@@ -23,7 +24,6 @@ import {
 } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
-import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 
 /** Turns a passage the user selected in an assistant message into a follow-up on the home. */
@@ -45,7 +45,7 @@ export function QuoteFollowUpDialog(props: {
   const [note, setNote] = useState("");
   const [saving, setSaving] = useState(false);
 
-  const submit = async () => {
+  const saveFollowUp = async (body: string) => {
     const trimmed = title.trim();
     if (trimmed === "" || saving) return;
     setSaving(true);
@@ -53,7 +53,7 @@ export function QuoteFollowUpDialog(props: {
       environmentId: home,
       input: {
         title: trimmed,
-        body: note.trim(),
+        body: body.trim(),
         origin: {
           environmentId: threadRef.environmentId,
           threadId: threadRef.threadId,
@@ -91,6 +91,22 @@ export function QuoteFollowUpDialog(props: {
     });
   };
 
+  const noteRef = useRef<HTMLTextAreaElement>(null);
+  const { speech, submit } = useDictatedField({
+    environmentId: threadRef.environmentId,
+    ownerKey: JSON.stringify([
+      "follow-up-note",
+      threadRef.environmentId,
+      threadRef.threadId,
+      props.messageId,
+      props.quote,
+    ]),
+    text: note,
+    textareaRef: noteRef,
+    onTextChange: setNote,
+    onSubmit: (text) => void saveFollowUp(text),
+  });
+
   return (
     <Dialog
       open
@@ -103,7 +119,7 @@ export function QuoteFollowUpDialog(props: {
           className="flex min-h-0 flex-col"
           onSubmit={(event) => {
             event.preventDefault();
-            void submit();
+            submit();
           }}
         >
           <DialogHeader>
@@ -136,11 +152,14 @@ export function QuoteFollowUpDialog(props: {
                 <Label htmlFor={`${id}-note`}>
                   <T>Note (optional)</T>
                 </Label>
-                <Textarea
+                <DictatedTextarea
+                  speech={speech}
+                  textareaRef={noteRef}
+                  micAbove
                   id={`${id}-note`}
                   rows={3}
                   value={note}
-                  onChange={(event) => setNote(event.target.value)}
+                  onValueChange={setNote}
                   onKeyDown={(event) => {
                     if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
                       event.preventDefault();
@@ -155,7 +174,10 @@ export function QuoteFollowUpDialog(props: {
             <Button type="button" variant="secondary" onClick={props.onClose}>
               <T>Cancel</T>
             </Button>
-            <Button type="submit" disabled={!canSave || saving || title.trim() === ""}>
+            <Button
+              type="submit"
+              disabled={!canSave || saving || speech.preparing || title.trim() === ""}
+            >
               {saving ? gt`Saving…` : gt`Save follow-up`}
             </Button>
           </DialogFooter>

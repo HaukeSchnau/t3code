@@ -103,7 +103,7 @@ export function hasActiveVoiceInputForQuestionRequest(
   );
 }
 
-/** Reads the stored custom answer (or seeded initial answer) while the request is still pending. */
+/** Reads the stored custom answer (or seeded initial answer); empty once the request has closed. */
 function readStoredPendingUserInputCustomAnswer(
   environmentId: EnvironmentId,
   threadId: ThreadId,
@@ -111,7 +111,7 @@ function readStoredPendingUserInputCustomAnswer(
   question: Pick<PendingUserInputQuestion, "id" | "allowCustomAnswer" | "initialAnswer">,
 ): string | null {
   if (question.allowCustomAnswer === false) return null;
-  if (!isPendingUserInputRequestLive(environmentId, threadId, requestId)) return null;
+  if (!isPendingUserInputRequestLive(environmentId, threadId, requestId)) return "";
   const requestKey = userInputDraftKey(environmentId, threadId, requestId);
   const stored = usePendingUserInputAnswers.getState()[requestKey];
   if (stored && Object.hasOwn(stored, question.id)) {
@@ -145,7 +145,22 @@ function writeStoredPendingUserInputCustomAnswer(
   return true;
 }
 
-/** Persistent voice-draft adapter for a pending question answer stored in Zustand. */
+/** Adds text to the thread's own draft, where a closed question's typed answers also go. */
+export function appendToThreadDraft(
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  text: string,
+): void {
+  const store = useComposerDraftStore.getState();
+  const target = scopeThreadRef(environmentId, threadId);
+  const prompt = store.getComposerDraft(target)?.prompt ?? "";
+  store.setPrompt(target, carryDisplacedCustomAnswerIntoPrompt(prompt, text));
+}
+
+/**
+ * Persistent voice-draft adapter for a pending question answer stored in Zustand. A transcript
+ * that lands after the request closed goes to the thread's draft instead.
+ */
 export function createPendingUserInputVoicePersistentDraft(input: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
@@ -160,13 +175,19 @@ export function createPendingUserInputVoicePersistentDraft(input: {
     readStoredText: () =>
       readStoredPendingUserInputCustomAnswer(environmentId, threadId, requestId, question),
     commitStoredText: (text: string) => {
-      writeStoredPendingUserInputCustomAnswer(environmentId, threadId, requestId, question, text);
+      if (isPendingUserInputRequestLive(environmentId, threadId, requestId)) {
+        writeStoredPendingUserInputCustomAnswer(environmentId, threadId, requestId, question, text);
+      } else {
+        appendToThreadDraft(environmentId, threadId, text);
+      }
     },
     open: () => {
-      usePendingUserInputQuestionIndex.setState((existing) => ({
-        ...existing,
-        [requestKey]: questionIndex,
-      }));
+      if (isPendingUserInputRequestLive(environmentId, threadId, requestId)) {
+        usePendingUserInputQuestionIndex.setState((existing) => ({
+          ...existing,
+          [requestKey]: questionIndex,
+        }));
+      }
       onOpen();
     },
   };

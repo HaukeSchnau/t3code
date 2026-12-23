@@ -4,6 +4,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import { act, render } from "../../test/render";
 import { ComposerStashMenu } from "../components/chat/ComposerStashMenu";
+import { Dialog, DialogPopup } from "../components/ui/dialog";
 import { OwnerWindowContext } from "../lib/ownerWindow";
 import { useDictationSubmissionShortcut } from "./useDictationSubmissionShortcut";
 import { readDictationShortcutOwner, useDictationShortcut } from "./useDictationShortcut";
@@ -231,6 +232,30 @@ it.each([
     expect(speech.cancel).toHaveBeenCalledOnce();
   },
 );
+
+it("cancels dictation, not the form it is in, on Escape in a dialog over another dialog", async () => {
+  const speech = recording();
+  const promptRef = createRef<HTMLTextAreaElement>();
+  await using screen = await render(
+    <Dialog defaultOpen>
+      <DialogPopup aria-label="Settings">
+        <Dialog defaultOpen>
+          <DialogPopup aria-label="New task">
+            <Probe speech={speech} targetRef={promptRef} />
+            <input aria-label="Name" />
+            <textarea aria-label="Prompt" ref={promptRef} />
+          </DialogPopup>
+        </Dialog>
+      </DialogPopup>
+    </Dialog>,
+  );
+  const name = screen.getByRole("textbox", { name: "Name" });
+  await expect.element(name).toBeInTheDocument();
+  await act(async () => (name.element() as HTMLElement).focus());
+  await userEvent.keyboard("{Escape}");
+  expect(speech.cancel).toHaveBeenCalledOnce();
+  await expect.element(name).toBeInTheDocument();
+});
 
 it("cancels dictation on Escape from a control the open stash drawer does not serve", async () => {
   const speech = recording();

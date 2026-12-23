@@ -8,7 +8,7 @@ import type { PullRequestComment } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { useMessages, useGT, select } from "gt-react-native";
 import { useRef, useState } from "react";
-import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
+import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { composerPullRequests } from "../../state/pull-requests";
 import { useEnvironmentQuery } from "../../state/query";
@@ -18,6 +18,9 @@ import { pullRequestTarget, type PullRequestParams } from "./usePullRequestDiff"
 import { usePullRequestPermissions } from "./usePullRequestPermissions";
 import { PullRequestCompletionSuggestions } from "./PullRequestCompletionSuggestions";
 import { usePullRequestCompletions } from "./usePullRequestCompletions";
+import { DictationField } from "../voice-input/DictationField";
+import { useDictatedSubmit, useFieldDictation } from "../voice-input/useFieldDictation";
+import { pullRequestReviewKey } from "@t3tools/client-runtime/pull-request-review-drafts";
 
 export type PullRequestEditParams = PullRequestParams &
   (
@@ -137,6 +140,22 @@ export function PullRequestEditScreen({ route }: StaticScreenProps<PullRequestEd
       : params.field === "body"
         ? gt`Edit description`
         : gt`Edit comment`;
+  const maxLength = params.field === "title" ? 1024 : 65536;
+  const dictation = useFieldDictation({
+    ownerKey: `pull-request-edit:${pullRequestReviewKey(params)}:${
+      params.field === "comment" ? params.comment.id : params.field
+    }`,
+    environmentId: target.environmentId,
+    label: title,
+    lifetime: "screen",
+    readText: () => value,
+    writeText: setDraft,
+    maxLength,
+    caret: completions.selection,
+    closeSuggestions: completions.onBlur,
+    disabled: busy || original === null || !allowed,
+  });
+  const submission = useDictatedSubmit([dictation.ownerKey], () => void save());
   return (
     <PullRequestSheetContent
       busy={busy}
@@ -148,13 +167,14 @@ export function PullRequestEditScreen({ route }: StaticScreenProps<PullRequestEd
           tone="contrast"
           label={busy ? gt`Saving…` : gt`Save`}
           loading={busy}
-          disabled={!allowed || unchanged || invalid || original === null}
-          onPress={() => void save()}
+          disabled={!allowed || original === null || !submission.canSubmit(!unchanged && !invalid)}
+          onPress={() => submission.submit()}
         />
       }
     >
       <PullRequestCompletionSuggestions completions={completions} />
-      <TextInput
+      <DictationField
+        dictation={dictation}
         multiline={params.field !== "title"}
         selection={completions.selection}
         onSelectionChange={completions.onSelectionChange}
@@ -188,11 +208,11 @@ export function PullRequestEditScreen({ route }: StaticScreenProps<PullRequestEd
             : gt`Write in Markdown…`
         }
         placeholderTextColorClassName="accent-foreground-muted"
-        maxLength={params.field === "title" ? 1024 : 65536}
+        maxLength={maxLength}
         value={value}
         onChangeText={setDraft}
         returnKeyType={params.field === "title" ? "done" : undefined}
-        onSubmitEditing={params.field === "title" ? () => void save() : undefined}
+        onSubmitEditing={params.field === "title" ? () => submission.submit() : undefined}
         className={
           params.field === "title"
             ? "min-h-12 rounded-[20px] bg-grouped-card px-4 text-base text-foreground"

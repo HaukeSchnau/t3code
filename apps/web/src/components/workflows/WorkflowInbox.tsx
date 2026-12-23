@@ -26,6 +26,7 @@ import {
   WorkflowRequestError,
   type WorkflowStep,
 } from "@t3tools/contracts";
+import { useNavigate } from "@tanstack/react-router";
 import { useMessages, part, plural, T, useGT, Var } from "gt-react";
 import {
   ArrowLeftIcon,
@@ -36,7 +37,16 @@ import {
   PanelsTopLeftIcon,
   WorkflowIcon,
 } from "lucide-react";
-import { useContext, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
+import {
+  useContext,
+  useEffect,
+  useEffectEvent,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type ReactNode,
+  type Ref,
+} from "react";
 
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
@@ -49,6 +59,11 @@ import { observeResize } from "../../lib/observeResize";
 import { cn, isMacPlatform } from "../../lib/utils";
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
+import {
+  DictatedFieldMic,
+  DictatedTextarea,
+  useDictatedField,
+} from "../../speech/useTextFieldSpeech";
 import { useEnvironmentQuery } from "../../state/query";
 import { primaryServerKeybindingsAtom, serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -64,7 +79,6 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Skeleton } from "../ui/skeleton";
 import { Spinner } from "../ui/spinner";
-import { Textarea } from "../ui/textarea";
 import type { WorkflowPaneTab } from "./workflowPane.logic";
 import {
   useOpenReferencePage,
@@ -291,6 +305,8 @@ export function WorkflowInbox({
   const root = useRef<HTMLDivElement | null>(null);
   const filterInput = useRef<HTMLInputElement | null>(null);
   const reasonInput = useRef<HTMLTextAreaElement | null>(null);
+  // Every way to answer goes through the preview, which waits for a reason still being dictated.
+  const answerInPreview = useRef<((choice: WorkflowQuestionChoice) => void) | null>(null);
   // The linked item's whole box, and its scrolling body that takes focus to be read.
   const viewerBox = useRef<HTMLDivElement | null>(null);
   const viewerScroll = useRef<HTMLDivElement | null>(null);
@@ -749,7 +765,7 @@ export function WorkflowInbox({
         const choice = ask.view.choices.find((candidate) => candidate.value === armed.choice);
         if (choice !== undefined) {
           event.preventDefault();
-          void submit(selected, choice);
+          answerInPreview.current?.(choice);
         }
       }
       return;
@@ -795,7 +811,7 @@ export function WorkflowInbox({
       const choice = ask.view.choices.find((candidate) => candidate.value === armed.choice);
       if (choice === undefined) return;
       event.preventDefault();
-      void submit(selected, choice);
+      answerInPreview.current?.(choice);
     };
     const navigate = () => {
       if (key === "j" || key === "k") {
@@ -1390,6 +1406,7 @@ export function WorkflowInbox({
               canAnswer={canAnswer}
               environmentId={environmentId}
               reasonRef={reasonInput}
+              answerRef={answerInPreview}
               steps={detail.data?.steps ?? []}
               links={links ?? { inApp: [], external: [] }}
               isShown={(reference) => showsReference(shownTab, reference)}
@@ -1630,6 +1647,7 @@ function InboxPreview({
   canAnswer,
   environmentId,
   reasonRef,
+  answerRef,
   steps,
   links,
   isShown,
@@ -1656,6 +1674,7 @@ function InboxPreview({
   readonly canAnswer: boolean;
   readonly environmentId: EnvironmentId;
   readonly reasonRef: React.RefObject<HTMLTextAreaElement | null>;
+  readonly answerRef: Ref<(choice: WorkflowQuestionChoice) => void>;
   readonly steps: ReadonlyArray<WorkflowStep>;
   readonly links: WorkflowInboxLinks;
   readonly isShown: (reference: WorkflowRunSubject) => boolean;
@@ -1675,7 +1694,10 @@ function InboxPreview({
   readonly runDetail: ReactNode;
 }) {
   const gt = useGT();
-  const reason = useAtomValue(workflowReasonsAtom(environmentId)).get(ask.key) ?? "";
+  const navigate = useNavigate();
+  const registry = useContext(RegistryContext);
+  const reasonsAtom = workflowReasonsAtom(environmentId);
+  const reason = useAtomValue(reasonsAtom).get(ask.key) ?? "";
   const [reasonFocused, setReasonFocused] = useState(false);
   const { view } = ask;
   const { run } = row;
@@ -1683,6 +1705,26 @@ function InboxPreview({
   const needsReason = armedChoice?.requireReason === true && reason.trim() === "";
   const locked = answered !== null || closedElsewhere || pending !== null || !canAnswer;
   if (locked && reasonFocused) setReasonFocused(false);
+  const { speech, submit: answerWith } = useDictatedField<WorkflowQuestionChoice>({
+    environmentId,
+    ownerKey: JSON.stringify(["workflow-reason", environmentId, ask.key]),
+    label: run?.title ?? view.title,
+    persistentDraft: {
+      readStoredText: () => registry.get(reasonsAtom).get(ask.key) ?? "",
+      commitStoredText: onReason,
+      open: () =>
+        void navigate({
+          to: "/workflows",
+          search: { env: environmentId, view: "queue", run: ask.question.runId },
+        }),
+    },
+    text: reason,
+    textareaRef: reasonRef,
+    onTextChange: onReason,
+    onSubmit: (_text, choice) => onSubmit(choice),
+    disabled: locked,
+  });
+  useImperativeHandle(answerRef, () => answerWith);
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {/* The run's own header stands in for this one while the run shows; kept mounted so the
@@ -1805,7 +1847,7 @@ function InboxPreview({
                     key={choice.value}
                     disabled={locked}
                     aria-pressed={isArmed}
-                    onClick={() => onSubmit(choice)}
+                    onClick={() => answerWith(choice)}
                     className="group/choice flex cursor-pointer text-left disabled:cursor-default"
                   >
                     <span
@@ -1833,71 +1875,81 @@ function InboxPreview({
                 );
               })}
             </div>
-            <Textarea
-              ref={reasonRef}
-              size="sm"
-              rows={2}
-              className="mt-2"
-              value={reason}
-              dir={textDirection(reason) ?? "auto"}
-              disabled={locked}
-              aria-label={gt`Reason for ${{ title: view.title }}`}
-              placeholder={gt`Reason (r). Goes with whichever answer you pick.`}
-              onFocus={() => setReasonFocused(true)}
-              onBlur={() => setReasonFocused(false)}
-              onChange={(event) => onReason(event.currentTarget.value)}
-            />
-            <div className="mt-2 flex min-h-5 items-center gap-2 text-meta" aria-live="polite">
-              {pending !== null ? (
-                <span className="text-muted-foreground">
-                  <T>
-                    Sending <Var>{pending}</Var>…
-                  </T>
-                </span>
-              ) : error !== null ? (
-                <span className="text-destructive-foreground">
-                  <T>
-                    Not answered: <Var>{error}</Var>. Nothing changed; try again.
-                  </T>
-                </span>
-              ) : armedChoice !== null ? (
-                <>
-                  <span>
-                    {needsReason ? (
-                      <T>
-                        <Var>{armedChoice.value}</Var> needs a reason. Write it, then press
-                      </T>
+            <div className="mt-2">
+              <DictatedTextarea
+                speech={speech}
+                textareaRef={reasonRef}
+                size="sm"
+                rows={2}
+                value={reason}
+                dir={textDirection(reason) ?? "auto"}
+                disabled={locked}
+                aria-label={gt`Reason for ${{ title: view.title }}`}
+                placeholder={gt`Reason (r). Goes with whichever answer you pick.`}
+                onFocus={() => setReasonFocused(true)}
+                onBlur={() => setReasonFocused(false)}
+                onValueChange={onReason}
+              />
+            </div>
+            <div className="mt-2 flex items-center gap-2">
+              <div
+                className="flex min-h-5 min-w-0 flex-1 items-center gap-2 text-meta"
+                aria-live="polite"
+              >
+                {pending !== null ? (
+                  <span className="text-muted-foreground">
+                    <T>
+                      Sending <Var>{pending}</Var>…
+                    </T>
+                  </span>
+                ) : error !== null ? (
+                  <span className="text-destructive-foreground">
+                    <T>
+                      Not answered: <Var>{error}</Var>. Nothing changed; try again.
+                    </T>
+                  </span>
+                ) : armedChoice !== null ? (
+                  <>
+                    <span>
+                      {needsReason ? (
+                        <T>
+                          <Var>{armedChoice.value}</Var> needs a reason. Write it, then press
+                        </T>
+                      ) : (
+                        <T>
+                          Answer <Var>{armedChoice.value}</Var>? Press
+                        </T>
+                      )}
+                    </span>
+                    <Kbd>
+                      {needsReason || reasonFocused
+                        ? isMacPlatform(navigator.platform)
+                          ? "⌘ Enter"
+                          : "Ctrl Enter"
+                        : "Enter"}
+                    </Kbd>
+                    <Button size="xs" variant="ghost" onClick={() => onArm(null)}>
+                      <T>Cancel</T>
+                      <Kbd>Esc</Kbd>
+                    </Button>
+                  </>
+                ) : !canAnswer ? (
+                  <span className="text-muted-foreground">
+                    <T>You can read this question but not answer it here.</T>
+                  </span>
+                ) : (
+                  <span className="text-muted-foreground">
+                    {keysHere ? (
+                      <T>Pick with a number, then confirm with Enter, or click a choice.</T>
                     ) : (
-                      <T>
-                        Answer <Var>{armedChoice.value}</Var>? Press
-                      </T>
+                      <T>Click a choice, or press Esc and pick with a number.</T>
                     )}
                   </span>
-                  <Kbd>
-                    {needsReason || reasonFocused
-                      ? isMacPlatform(navigator.platform)
-                        ? "⌘ Enter"
-                        : "Ctrl Enter"
-                      : "Enter"}
-                  </Kbd>
-                  <Button size="xs" variant="ghost" onClick={() => onArm(null)}>
-                    <T>Cancel</T>
-                    <Kbd>Esc</Kbd>
-                  </Button>
-                </>
-              ) : !canAnswer ? (
-                <span className="text-muted-foreground">
-                  <T>You can read this question but not answer it here.</T>
-                </span>
-              ) : (
-                <span className="text-muted-foreground">
-                  {keysHere ? (
-                    <T>Pick with a number, then confirm with Enter, or click a choice.</T>
-                  ) : (
-                    <T>Click a choice, or press Esc and pick with a number.</T>
-                  )}
-                </span>
-              )}
+                )}
+              </div>
+              <div className="flex h-5 shrink-0 items-center">
+                <DictatedFieldMic speech={speech} disabled={locked} />
+              </div>
             </div>
           </>
         )}

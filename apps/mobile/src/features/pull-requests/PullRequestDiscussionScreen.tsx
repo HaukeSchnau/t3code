@@ -19,7 +19,7 @@ import { ScrollView, View, type ScrollViewInstance } from "react-native";
 import { KeyboardAvoidingView, useKeyboardState } from "react-native-keyboard-controller";
 import { NativeScrollViewMarker as ScrollViewMarker } from "../../native/NativeScrollViewMarker";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
+import { AppText as Text } from "../../components/ui/AppText";
 import { AppBar } from "../../components/ui/AppBar";
 import { Button } from "../../components/ui/Button";
 import { GlassSurface } from "../../components/ui/GlassSurface";
@@ -36,6 +36,8 @@ import { usePullRequestPermissions } from "./usePullRequestPermissions";
 import { pullRequestReviewKey } from "@t3tools/client-runtime/pull-request-review-drafts";
 import { PullRequestCompletionSuggestions } from "./PullRequestCompletionSuggestions";
 import { usePullRequestCompletions } from "./usePullRequestCompletions";
+import { DictationField, DictationLevels } from "../voice-input/DictationField";
+import { useDictatedSubmit, useFieldDictation } from "../voice-input/useFieldDictation";
 
 export function PullRequestDiscussionScreen({
   route,
@@ -137,6 +139,18 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
       if (AsyncResult.isSuccess(response)) refresh();
       return response;
     });
+  const dictation = useFieldDictation({
+    ownerKey: `pull-request-reply:${pullRequestReviewKey(params)}:${params.discussionId}`,
+    environmentId: target.environmentId,
+    label: gt`Discussion reply`,
+    lifetime: "screen",
+    readText: () => body,
+    writeText: setBody,
+    caret: completions.selection,
+    closeSuggestions: completions.onBlur,
+    disabled: busy,
+  });
+  const submission = useDictatedSubmit([dictation.ownerKey], () => void post());
   const nextCursor = cursor === undefined ? thread?.nextCommentsCursor : cursor;
   const more = () =>
     operation(async () => {
@@ -305,34 +319,40 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
             style={{ paddingBottom: bottomInset }}
           >
             <PullRequestCompletionSuggestions completions={completions} />
-            <GlassSurface
-              chrome="none"
-              onLayout={(event) => setComposerHeight(event.nativeEvent.layout.height)}
-              className="flex-row items-end gap-1 p-1"
-            >
-              <TextInput
-                accessibilityLabel={gt`Discussion reply`}
-                selection={completions.selection}
-                onSelectionChange={completions.onSelectionChange}
-                onBlur={completions.onBlur}
-                multiline
-                maxLength={65536}
-                placeholder={gt`Reply…`}
-                placeholderTextColorClassName="accent-foreground-muted"
-                value={body}
-                onChangeText={setBody}
-                editable={!busy}
-                className="max-h-36 min-h-12 min-w-0 flex-1 rounded-[24px] border-0 bg-transparent px-4 py-3 text-base text-foreground"
-              />
-              <View>
-                <Button
-                  label={busy ? gt`Posting…` : gt({ context: "verb, button" })`Reply`}
-                  tone="contrast"
-                  disabled={busy || !body.trim()}
-                  onPress={() => void post()}
+            <View>
+              <DictationLevels dictation={dictation} />
+              <GlassSurface
+                chrome="none"
+                onLayout={(event) => setComposerHeight(event.nativeEvent.layout.height)}
+                className="flex-row items-end gap-1 p-1"
+              >
+                <DictationField
+                  dictation={dictation}
+                  clipped
+                  accessibilityLabel={gt`Discussion reply`}
+                  selection={completions.selection}
+                  onSelectionChange={completions.onSelectionChange}
+                  onBlur={completions.onBlur}
+                  multiline
+                  maxLength={65536}
+                  placeholder={gt`Reply…`}
+                  placeholderTextColorClassName="accent-foreground-muted"
+                  value={body}
+                  onChangeText={setBody}
+                  editable={!busy}
+                  containerClassName="min-w-0 flex-1"
+                  className="max-h-36 min-h-12 rounded-[24px] border-0 bg-transparent px-4 py-3 text-base text-foreground"
                 />
-              </View>
-            </GlassSurface>
+                <View>
+                  <Button
+                    label={busy ? gt`Posting…` : gt({ context: "verb, button" })`Reply`}
+                    tone="contrast"
+                    disabled={busy || !submission.canSubmit(body.trim() !== "")}
+                    onPress={() => submission.submit()}
+                  />
+                </View>
+              </GlassSurface>
+            </View>
           </View>
         ) : null}
       </KeyboardAvoidingView>

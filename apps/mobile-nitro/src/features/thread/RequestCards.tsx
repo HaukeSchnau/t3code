@@ -9,6 +9,7 @@ import {
   pushHooksApprovalRows,
   type ThreadPendingApproval,
   type ThreadPendingUserInput,
+  type ThreadUserInputQuestion,
 } from "@t3tools/client-runtime/state/thread-requests";
 import { buildPendingUserInputAnswers } from "@t3tools/client-runtime/state/pending-user-input";
 import {
@@ -25,13 +26,16 @@ import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
 import {
   dismissUserInput,
+  readDictatedAnswer,
   respondingRequestsAtom,
   respondToApproval,
   selectUserInputOption,
   setUserInputCustomAnswer,
   submitUserInput,
+  userInputAnswerKey,
   userInputDrafts,
   userInputDraftsAtom,
+  writeDictatedAnswer,
 } from "../../state/threadRequests.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GlassSurface } from "../../ui/GlassSurface.tsx";
@@ -43,6 +47,8 @@ import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { SurfaceFrame } from "../../ui/SurfaceFrame.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
+import { useDictatedSubmit, useDictationField } from "../voice/dictationField.ts";
+import { DictationInput } from "../voice/DictationInput.tsx";
 import { useScreenSize } from "./embedWidth.ts";
 import { MessageMarkdown } from "./MessageMarkdown.tsx";
 
@@ -324,6 +330,54 @@ export function StopOverlay(props: { readonly onStop: () => void }) {
   );
 }
 
+/** The written answer to one question. */
+function CustomAnswerField(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly request: ThreadPendingUserInput;
+  readonly question: ThreadUserInputQuestion;
+  readonly answer: string;
+  readonly disabled: boolean;
+}) {
+  const theme = useTheme();
+  const m = useMessages();
+  const { threadRef, request, question } = props;
+  const dictation = useDictationField({
+    ownerKey: userInputAnswerKey(threadRef, request, question),
+    environmentId: threadRef.environmentId,
+    label: question.header.trim() || question.question,
+    disabled: props.disabled,
+    lifetime: "stored",
+    readText: () => readDictatedAnswer(threadRef, request, question),
+    writeText: (text) => writeDictatedAnswer(threadRef, request, question, text),
+  });
+  return (
+    <DictationInput
+      dictation={dictation}
+      multiline
+      defaultValue={props.answer}
+      placeholder={m(msg("Or type a custom answer"))}
+      onTextChanged={(change) =>
+        setUserInputCustomAnswer(threadRef, request, question, change.text)
+      }
+      layout={{
+        minHeight: 48,
+        maxHeight: 140,
+        height: undefined,
+        paddingLeft: 14,
+        paddingRight: 14,
+        paddingTop: 12,
+        paddingBottom: 12,
+        borderWidth: 1,
+      }}
+      style={{
+        background: theme.inputBackground,
+        cornerRadius: 16,
+        borderColor: theme.inputBorder,
+      }}
+    />
+  );
+}
+
 /**
  * apps/mobile's PendingUserInputCard: the agent's questions with their options and a written
  * answer, collapsible to a bar so the thread stays readable while the user thinks.
@@ -344,6 +398,19 @@ export function PendingUserInputCard(props: {
   const answers = buildPendingUserInputAnswers(request.questions, drafts);
   const canRespond = request.responseCapability !== "not_resumable";
   const disabled = !canRespond || responding;
+  const dictated = useDictatedSubmit(
+    request.questions.map((question) => userInputAnswerKey(props.threadRef, request, question)),
+    () => void submitUserInput(props.threadRef, request),
+  );
+  // The transcript will clear these ticks, which has to be seen before the answer goes out.
+  const replacesTicks = request.questions.some(
+    (question) =>
+      question.multiSelect &&
+      dictated.activeOwner === userInputAnswerKey(props.threadRef, request, question) &&
+      (drafts[question.id]?.selectedOptionValues?.length ?? 0) > 0,
+  );
+  const canSubmit =
+    props.canOperate && !disabled && !replacesTicks && dictated.allows(answers !== null);
   const stop = props.onStop ? (
     <View
       layout={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
@@ -420,6 +487,10 @@ export function PendingUserInputCard(props: {
           {request.questions.map((question) => {
             const draft = drafts[question.id];
             const hint = question.multiSelect ? m(msg("Select all that apply")) : null;
+            // Options and a written answer replace each other, so none is picked mid-dictation.
+            const optionsDisabled =
+              disabled ||
+              dictated.activeOwner === userInputAnswerKey(props.threadRef, request, question);
             return (
               <View key={question.id} layout={{ gap: 8, paddingTop: 4 }}>
                 <MessageMarkdown threadRef={props.threadRef} text={question.question} />
@@ -456,7 +527,7 @@ export function PendingUserInputCard(props: {
                             paddingTop: 12,
                             paddingBottom: 12,
                           }}
-                          style={{ opacity: disabled ? 0.45 : 1 }}
+                          style={{ opacity: optionsDisabled ? 0.45 : 1 }}
                         >
                           <View layout={{ flex: 1, gap: 2 }}>
                             <Text fontSize={16} color={theme.foreground} numberOfLines={0}>
@@ -478,7 +549,7 @@ export function PendingUserInputCard(props: {
                               <Icon name="checkmark" size={18} color={theme.primaryText} />
                             ) : null}
                           </View>
-                          {disabled ? null : (
+                          {optionsDisabled ? null : (
                             <MenuOverlay
                               items={[]}
                               onSelect={NOOP_SELECT}
@@ -499,28 +570,12 @@ export function PendingUserInputCard(props: {
                   })}
                 </GroupedSection>
                 {question.allowCustomAnswer !== false ? (
-                  <TextInput
-                    multiline
-                    defaultValue={draft?.customAnswer ?? ""}
-                    placeholder={m(msg("Or type a custom answer"))}
-                    onTextChanged={(change) =>
-                      setUserInputCustomAnswer(props.threadRef, request, question, change.text)
-                    }
-                    layout={{
-                      minHeight: 48,
-                      maxHeight: 140,
-                      height: undefined,
-                      paddingLeft: 14,
-                      paddingRight: 14,
-                      paddingTop: 12,
-                      paddingBottom: 12,
-                      borderWidth: 1,
-                    }}
-                    style={{
-                      background: theme.inputBackground,
-                      cornerRadius: 16,
-                      borderColor: theme.inputBorder,
-                    }}
+                  <CustomAnswerField
+                    threadRef={props.threadRef}
+                    request={request}
+                    question={question}
+                    answer={draft?.customAnswer ?? ""}
+                    disabled={disabled}
                   />
                 ) : null}
               </View>
@@ -545,9 +600,9 @@ export function PendingUserInputCard(props: {
           <Button
             label={m(msg("Submit answers"))}
             fullWidth
-            tone={answers ? "primary" : "secondary"}
-            disabled={!props.canOperate || disabled || answers === null}
-            onPress={() => void submitUserInput(props.threadRef, request)}
+            tone={answers || canSubmit ? "primary" : "secondary"}
+            disabled={!canSubmit}
+            onPress={() => dictated.submit()}
           />
         </View>
         {stop}

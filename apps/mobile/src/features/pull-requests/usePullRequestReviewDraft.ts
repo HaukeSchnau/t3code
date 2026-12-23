@@ -104,6 +104,7 @@ export function usePullRequestReviewDraft(params: PullRequestParams) {
   };
   return {
     draft: snapshot.drafts[key] ?? EMPTY_REVIEW_DRAFT,
+    read: () => appAtomRegistry.get(state).drafts[key] ?? EMPTY_REVIEW_DRAFT,
     ready: snapshot.ready,
     error: snapshot.error,
     update,

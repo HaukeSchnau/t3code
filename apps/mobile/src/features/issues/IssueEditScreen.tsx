@@ -2,12 +2,14 @@ import { useNavigation, type StaticScreenProps } from "@react-navigation/native"
 import { useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
 
-import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
+import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { issueEnvironment, refreshIssueLists } from "../../state/issues";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { PullRequestSheetContent } from "../pull-requests/PullRequestSheetContent";
+import { DictationField } from "../voice-input/DictationField";
+import { useDictatedSubmit, useFieldDictation } from "../voice-input/useFieldDictation";
 import { issueTarget, type IssueParams } from "./issueParams";
 import { issueCommandError, useIssueAccess } from "./issuePresentation";
 
@@ -54,6 +56,18 @@ export function IssueEditScreen({ route }: StaticScreenProps<IssueEditParams>) {
     refreshIssueLists(target.environmentId);
     navigation.goBack();
   };
+  const maxLength = isTitle ? 1024 : 65536;
+  const dictation = useFieldDictation({
+    ownerKey: `issue-edit:${JSON.stringify([target, params.field])}`,
+    environmentId: target.environmentId,
+    label: isTitle ? gt`Issue title` : gt`Issue description`,
+    lifetime: "screen",
+    readText: () => value,
+    writeText: setDraft,
+    maxLength,
+    disabled: busy || original === null || !allowed,
+  });
+  const submission = useDictatedSubmit([dictation.ownerKey], () => void save());
   return (
     <PullRequestSheetContent
       busy={busy}
@@ -65,23 +79,24 @@ export function IssueEditScreen({ route }: StaticScreenProps<IssueEditParams>) {
           tone="contrast"
           label={busy ? gt`Saving…` : gt`Save`}
           loading={busy}
-          disabled={!allowed || unchanged || invalid || original === null}
-          onPress={() => void save()}
+          disabled={!allowed || original === null || !submission.canSubmit(!unchanged && !invalid)}
+          onPress={() => submission.submit()}
         />
       }
     >
-      <TextInput
+      <DictationField
+        dictation={dictation}
         multiline={!isTitle}
         editable={!busy && original !== null}
         autoFocus
         accessibilityLabel={isTitle ? gt`Issue title` : gt`Issue description`}
         placeholder={isTitle ? gt({ context: "issue title field" })`Title` : gt`Write in Markdown…`}
         placeholderTextColorClassName="accent-foreground-muted"
-        maxLength={isTitle ? 1024 : 65536}
+        maxLength={maxLength}
         value={value}
         onChangeText={setDraft}
         returnKeyType={isTitle ? "done" : undefined}
-        onSubmitEditing={isTitle ? () => void save() : undefined}
+        onSubmitEditing={isTitle ? () => submission.submit() : undefined}
         className={
           isTitle
             ? "min-h-12 rounded-[20px] bg-grouped-card px-4 text-base text-foreground"

@@ -259,6 +259,16 @@ describe("environment voice input", () => {
 });
 
 describe("resolveTranscriptCommit", () => {
+  it("shortens a transcript that passes the field's limit, not the text typed around it", () => {
+    const captured = { ownerKey: "a", text: "Start  end", selection: { start: 6, end: 6 } };
+    // The caret moved to the end while the recording was transcribed.
+    const current = { ...captured, selection: { start: 10, end: 10 }, maxLength: 14 };
+    expect(resolveTranscriptCommit(captured, current, "middle", "en-US")).toMatchObject({
+      kind: "commit",
+      text: "Start midd end",
+    });
+  });
+
   it.each([
     ["Hello", "world", "Hello world"],
     ["Привет", "мир", "Привет мир"],

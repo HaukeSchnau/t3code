@@ -8,7 +8,7 @@ import { msg, plural, part } from "gt-i18n";
 import { useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
-import { Text, TextInput, View } from "nitro-ui-renderer";
+import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
@@ -20,11 +20,14 @@ import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { alert, dismissKeyboard } from "../../ui/uikit.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
+import { useDictatedSubmit, useDictationField } from "../voice/dictationField.ts";
+import { DictationInput } from "../voice/DictationInput.tsx";
 import { PrimaryButton } from "../pull-requests/PullRequestUI.tsx";
 import { createNativeReviewDiffTheme } from "./nativeReviewDiffAdapter.ts";
 import {
   EMPTY_REVIEW_COMMENT_SELECTION,
   reviewCommentSelectionAtom,
+  type ThreadReviewCommentTarget,
 } from "./reviewCommentSelection.ts";
 
 const PREVIEW_MAX_LINES = 8;
@@ -36,12 +39,7 @@ const PREVIEW_MAX_LINES = 8;
 export function ReviewCommentScreen() {
   const m = useMessages();
   const theme = useTheme();
-  const dark = theme.appearance === "dark";
-  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  const params = useRoute().params as DetailRoutes["ThreadReviewComment"];
   const target = useAtomValue(reviewCommentSelectionAtom).target;
-  const [comment, setComment] = useState("");
-  const diffTheme = createNativeReviewDiffTheme(theme, dark);
 
   if (target === null) {
     return (
@@ -56,6 +54,18 @@ export function ReviewCommentScreen() {
     );
   }
 
+  return <ReviewCommentForm target={target} />;
+}
+
+function ReviewCommentForm(props: { readonly target: ThreadReviewCommentTarget }) {
+  const m = useMessages();
+  const theme = useTheme();
+  const dark = theme.appearance === "dark";
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const params = useRoute().params as DetailRoutes["ThreadReviewComment"];
+  const { target } = props;
+  const [comment, setComment] = useState("");
+  const diffTheme = createNativeReviewDiffTheme(theme, dark);
   const lines = getSelectedReviewCommentLines(target);
   const first = lines[0] === undefined ? null : getReviewUnifiedLineNumber(lines[0]);
   const last = lines.at(-1) === undefined ? null : getReviewUnifiedLineNumber(lines.at(-1)!);
@@ -70,7 +80,7 @@ export function ReviewCommentScreen() {
             msg`${plural({ count: lines.length }, { one: part`${{ count: lines.length }} lines selected`, other: part`${{ count: lines.length }} lines selected` })}`,
           );
   const isFileTarget = isFileReviewSectionId(target.sectionId);
-  const canSubmit = comment.trim().length > 0;
+  const hasComment = comment.trim().length > 0;
   const quoteIcon = Platform.OS === "ios" ? "quote.bubble" : "text.bubble";
 
   const commit = (text: string) => {
@@ -86,14 +96,19 @@ export function ReviewCommentScreen() {
     navigation.goBack();
   };
 
-  const submit = () => {
-    if (!canSubmit) return;
-    commit(comment);
-  };
-
-  const quote = () => {
-    commit(comment);
-  };
+  const dictation = useDictationField({
+    ownerKey: `review-comment:${params.environmentId}:${params.threadId}`,
+    environmentId: params.environmentId,
+    label: m(msg("Add comment")),
+    disabled: false,
+    lifetime: "screen",
+    readText: () => comment,
+    writeText: setComment,
+  });
+  // A quote needs no comment of its own.
+  const dictated = useDictatedSubmit<"quote" | "comment">([dictation.ownerKey], (action) => {
+    if (action === "quote" || hasComment) commit(comment);
+  });
 
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
@@ -173,9 +188,10 @@ export function ReviewCommentScreen() {
           style={{ background: theme.groupedCard, cornerRadius: 20 }}
           layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 8, paddingBottom: 8 }}
         >
-          <TextInput
+          <DictationInput
+            dictation={dictation}
             multiline
-            defaultValue=""
+            defaultValue={comment}
             placeholder={m(msg("Leave a comment..."))}
             onTextChanged={(change) => setComment(change.text)}
             layout={{ height: undefined, minHeight: 132, maxHeight: 320 }}
@@ -188,15 +204,16 @@ export function ReviewCommentScreen() {
               icon={quoteIcon}
               tone="secondary"
               fullWidth
-              onPress={quote}
+              disabled={!dictated.allows(true)}
+              onPress={() => dictated.submit("quote")}
             />
           </View>
           <View layout={{ flex: 1 }}>
             <PrimaryButton
               tone="primary"
               label={m(msg({ context: "verb, submit button" })`Comment`)}
-              enabled={canSubmit}
-              onPress={submit}
+              enabled={dictated.allows(hasComment)}
+              onPress={() => dictated.submit("comment")}
             />
           </View>
         </View>

@@ -177,6 +177,11 @@ export function TriagePage() {
             thread={thread}
             threadRef={scopeThreadRef(thread.environmentId, thread.id)}
             draft={session.drafts[needsYouDeckKey(thread)] ?? ""}
+            readDraft={() => {
+              const { drafts, draftTargets } = triageDrafts.getSnapshot();
+              const key = needsYouDeckKey(thread);
+              return { text: drafts[key] ?? "", target: draftTargets[key] };
+            }}
             draftTarget={session.draftTargets[needsYouDeckKey(thread)]}
             sending={sending}
             onDraftChange={(text, start) =>

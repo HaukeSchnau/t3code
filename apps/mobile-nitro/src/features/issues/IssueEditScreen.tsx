@@ -4,7 +4,7 @@ import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
-import { Text, TextInput, type TextInputRef, View } from "nitro-ui-renderer";
+import { Text, type TextInputRef, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
@@ -15,7 +15,9 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { dismissKeyboard } from "../../ui/uikit.ts";
-import { issueTarget, refreshIssueLists, useIssueAccess } from "./issueAccess.ts";
+import { useDictatedSubmit, useDictationField } from "../voice/dictationField.ts";
+import { DictationInput } from "../voice/DictationInput.tsx";
+import { issueParamsKey, issueTarget, refreshIssueLists, useIssueAccess } from "./issueAccess.ts";
 
 // Module-level, so the field is focused when it mounts and not again on each render.
 function focusOnMount(input: TextInputRef | null) {
@@ -43,10 +45,10 @@ export function IssueEditScreen() {
   const allowed = access?.edit === true;
   const unchanged = draft === null || draft === original;
   const invalid = isTitle && value.trim().length === 0;
-  const canSave = allowed && !unchanged && !invalid && original !== null && !busy;
+  const canEdit = allowed && original !== null && !busy;
 
   const save = async () => {
-    if (!canSave || inFlight.current) return;
+    if (!canEdit || unchanged || invalid || inFlight.current) return;
     inFlight.current = true;
     dismissKeyboard();
     setBusy(true);
@@ -71,12 +73,24 @@ export function IssueEditScreen() {
     refreshIssueLists(target.environmentId);
     navigation.goBack();
   };
+  const heading = isTitle ? m(msg("Edit title")) : m(msg("Edit description"));
+  const dictation = useDictationField({
+    ownerKey: `issue-${params.field}:${issueParamsKey(params)}`,
+    environmentId: params.environmentId,
+    label: heading,
+    disabled: !canEdit,
+    lifetime: "screen",
+    readText: () => value,
+    writeText: setDraft,
+  });
+  const dictated = useDictatedSubmit([dictation.ownerKey], () => void save());
+  const canSave = canEdit && dictated.allows(!unchanged && !invalid);
 
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
         title={{
-          text: isTitle ? m(msg("Edit title")) : m(msg("Edit description")),
+          text: heading,
           subtitle: `${detail?.displayKey ?? params.issueKey} · ${params.scope}`,
         }}
       />
@@ -93,7 +107,8 @@ export function IssueEditScreen() {
             layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: isTitle ? 0 : 8 }}
             style={{ background: theme.groupedCard, cornerRadius: 20 }}
           >
-            <TextInput
+            <DictationInput
+              dictation={dictation}
               defaultValue={original}
               multiline={!isTitle}
               placeholder={
@@ -119,7 +134,9 @@ export function IssueEditScreen() {
         ) : null}
         <Pressable
           key="save"
-          onPress={() => void save()}
+          onPress={() => {
+            if (canSave) dictated.submit();
+          }}
           layout={{ height: 50, justifyContent: "center", alignItems: "center" }}
           style={{
             background: canSave ? theme.prominentAction : theme.groupedCard,

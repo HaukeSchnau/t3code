@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
-import { useEffect, useRef, type ReactNode, type RefObject } from "react";
+import { createContext, use, useEffect, useRef, type ReactNode, type RefObject } from "react";
 
 import {
   ComposerDictationLevel,
@@ -8,6 +8,8 @@ import {
   ComposerSpeechButton,
 } from "~/components/chat/ComposerSpeechButton";
 import { VoiceInputSetup } from "~/components/chat/VoiceInputSetup";
+import { Textarea, type TextareaProps } from "~/components/ui/textarea";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { cn } from "~/lib/utils";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { useDictationShortcut } from "./useDictationShortcut";
@@ -16,6 +18,9 @@ import {
   useSpeechUnavailableReason,
   type VoiceInputPersistentDraft,
 } from "./useEnvironmentSpeechInput";
+
+/** False around fields that stay mounted in a hidden pane, so the global indicator shows theirs. */
+export const TextFieldSpeechPresentedContext = createContext(true);
 
 /** Binds dictation to a plain textarea draft; the shortcut targets it only while it has focus. */
 export function useTextFieldSpeech(input: {
@@ -28,7 +33,10 @@ export function useTextFieldSpeech(input: {
   readonly textareaRef: RefObject<HTMLTextAreaElement | null>;
   readonly onTextChange: (text: string) => void;
   readonly disabled?: boolean | undefined;
+  /** False while the owner renders without its field, so the global indicator shows the recording. */
+  readonly presented?: boolean | undefined;
 }) {
+  const panePresented = use(TextFieldSpeechPresentedContext);
   const latest = useRef(input);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes committed field callbacks to the asynchronous recording controller
   useEffect(() => {
@@ -44,6 +52,7 @@ export function useTextFieldSpeech(input: {
     disabled: input.disabled,
     offerSetup: false,
     readsActivity: false,
+    presented: panePresented && input.presented !== false,
     readDraft: () => {
       const field = latest.current.textareaRef.current;
       const cursor = field?.selectionStart ?? latest.current.text.length;
@@ -180,4 +189,91 @@ export function SpeechTextField({
   children: (speech: TextFieldSpeech) => ReactNode;
 }) {
   return children(useTextFieldSpeech(input));
+}
+
+/**
+ * A dictated draft with its submit action. `submit` waits for a pending transcript, then runs the
+ * latest `onSubmit` with the text as it is then, unless the user left the draft meanwhile.
+ * `persistentDraft` is for text in a store that outlives the field; without it, unmounting
+ * discards the recording.
+ */
+export function useDictatedField<Action = void>(
+  input: Parameters<typeof useTextFieldSpeech>[0] & {
+    readonly onSubmit?: ((text: string, action: Action) => void) | undefined;
+  },
+) {
+  const speech = useTextFieldSpeech(input);
+  const presented = use(TextFieldSpeechPresentedContext) && input.presented !== false;
+  const mounted = useRef(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a persistent recording finishes after its field unmounts, and must not submit then
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const finish = useStableCallback((ownerKey: string, text: string, action: Action) => {
+    if (mounted.current && presented && ownerKey === input.ownerKey) input.onSubmit?.(text, action);
+  });
+  const submit = (action: Action) => {
+    const { ownerKey } = input;
+    speech.submitAfterDictation((text) => finish(ownerKey, text, action));
+  };
+  return { speech, submit };
+}
+
+/** Render-prop form of `useDictatedField`, for a field that is only sometimes open. */
+export function DictatedField({
+  children,
+  ...input
+}: Parameters<typeof useDictatedField<void>>[0] & {
+  children: (field: ReturnType<typeof useDictatedField<void>>) => ReactNode;
+}) {
+  return children(useDictatedField<void>(input));
+}
+
+/** The mic of a dictated field. Nothing shows while voice input is off or cannot start here. */
+export function DictatedFieldMic({
+  speech,
+  disabled = false,
+}: {
+  speech: TextFieldSpeech;
+  disabled?: boolean;
+}) {
+  return speech.available || speech.busyElsewhere || speech.state.phase !== "idle" ? (
+    <TextFieldSpeechControls speech={speech} disabled={disabled} />
+  ) : null;
+}
+
+/** A Textarea with dictation. `micAbove` puts the mic in the label's line, where it takes no room. */
+export function DictatedTextarea({
+  speech,
+  textareaRef,
+  onValueChange,
+  micAbove = false,
+  ...props
+}: Omit<TextareaProps, "ref" | "value" | "onChange" | "readOnly"> & {
+  readonly speech: TextFieldSpeech;
+  readonly textareaRef: RefObject<HTMLTextAreaElement | null>;
+  readonly value: string;
+  readonly onValueChange: (text: string) => void;
+  readonly micAbove?: boolean;
+}) {
+  return (
+    <TextFieldDictationCover speech={speech}>
+      <div className="flex">
+        <Textarea
+          {...props}
+          ref={textareaRef}
+          readOnly={speech.freezesEditor}
+          onChange={(event) => onValueChange(event.target.value)}
+        />
+      </div>
+      {micAbove ? (
+        <div className="absolute end-0 bottom-full flex">
+          <DictatedFieldMic speech={speech} disabled={props.disabled ?? false} />
+        </div>
+      ) : null}
+    </TextFieldDictationCover>
+  );
 }

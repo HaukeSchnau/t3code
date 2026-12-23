@@ -1,5 +1,6 @@
 import { Button } from "../../components/ui/Button";
-import { QuestionAttachments } from "./QuestionAttachments";
+import { useDictatedSubmit } from "../voice-input/useFieldDictation";
+import { customAnswerOwnerKey, QuestionAttachments } from "./QuestionAttachments";
 import type { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
 import type { ThreadUserInputQuestion } from "@t3tools/client-runtime/state/thread-requests";
 import {
@@ -11,7 +12,14 @@ import {
 import { useNavigation } from "@react-navigation/native";
 import { T, useGT, plural, part } from "gt-react-native";
 import { useRef } from "react";
-import { Platform, Pressable, ScrollView, View, type LayoutChangeEvent } from "react-native";
+import {
+  Platform,
+  Pressable,
+  ScrollView,
+  View,
+  type LayoutChangeEvent,
+  type ScrollViewInstance,
+} from "react-native";
 import Animated, {
   useAnimatedStyle,
   useSharedValue,
@@ -144,6 +152,24 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
   const canRespond = props.pendingUserInput.responseCapability !== "not_resumable";
   const isResponding = props.respondingUserInputId === props.pendingUserInput.requestId;
   const responseDisabled = !canRespond || isResponding;
+  const answerOwnerKey = (questionId: string) =>
+    customAnswerOwnerKey(
+      props.environmentId,
+      props.threadId,
+      props.pendingUserInput.requestId,
+      questionId,
+    );
+  const submission = useDictatedSubmit(
+    props.pendingUserInput.questions.map((question) => answerOwnerKey(question.id)),
+    () => void props.onSubmit(),
+  );
+  // The transcript will clear these ticks, which has to be seen before the answer goes out.
+  const replacesTicks = props.pendingUserInput.questions.some(
+    (question) =>
+      question.multiSelect &&
+      submission.dictating === answerOwnerKey(question.id) &&
+      (props.drafts[question.id]?.selectedOptionValues?.length ?? 0) > 0,
+  );
   const setDirection = markdownFieldsDirection(
     props.pendingUserInput.questions.flatMap((question) => [
       question.header,
@@ -151,6 +177,21 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
       ...question.options.flatMap((option) => [option.label, option.description ?? ""]),
     ]),
   );
+
+  // iOS scrolls a focused one-line input into view, but not a multiline one, and the keyboard
+  // shrinks this list under it. Each answer ends its question, so its bottom edge is enough.
+  const scrollRef = useRef<ScrollViewInstance>(null);
+  const viewportHeight = useRef(0);
+  const questionBottoms = useRef(new Map<string, number>());
+  const focusedQuestion = useRef<string | null>(null);
+  const revealFocusedAnswer = () => {
+    const bottom = questionBottoms.current.get(focusedQuestion.current ?? "");
+    if (bottom === undefined) return;
+    scrollRef.current?.scrollTo({
+      y: Math.max(0, bottom - viewportHeight.current),
+      animated: false,
+    });
+  };
 
   const { cardCoverage, cardProgress, maxHeight } = props;
   const barHeightRef = useRef(0);
@@ -249,6 +290,11 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
         </Text>
       ) : null}
       <ScrollView
+        ref={scrollRef}
+        onLayout={(event) => {
+          viewportHeight.current = event.nativeEvent.layout.height;
+          revealFocusedAnswer();
+        }}
         bounces={false}
         className="min-h-0"
         contentContainerClassName="gap-2.5 pb-1"
@@ -267,8 +313,18 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
         ) : null}
         {props.pendingUserInput.questions.map((question) => {
           const draft = props.drafts[question.id];
+          // Options and a custom answer replace each other, so none is taken before the transcript.
+          const optionsDisabled =
+            responseDisabled || submission.dictating === answerOwnerKey(question.id);
           return (
-            <View key={question.id} className="gap-2 pt-1">
+            <View
+              key={question.id}
+              className="gap-2 pt-1"
+              onLayout={({ nativeEvent: { layout } }) => {
+                questionBottoms.current.set(question.id, layout.y + layout.height);
+                if (focusedQuestion.current === question.id) revealFocusedAnswer();
+              }}
+            >
               <QuestionText
                 markdown={question.question}
                 environmentId={props.environmentId}
@@ -304,11 +360,11 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
                     >
                       <Pressable
                         accessibilityRole={question.multiSelect ? "checkbox" : "radio"}
-                        accessibilityState={{ checked: selected, disabled: responseDisabled }}
-                        disabled={responseDisabled}
+                        accessibilityState={{ checked: selected, disabled: optionsDisabled }}
+                        disabled={optionsDisabled}
                         className={cn(
                           "min-h-14 flex-row items-center gap-3 px-4 py-3 active:bg-subtle",
-                          responseDisabled && "opacity-45",
+                          optionsDisabled && "opacity-45",
                         )}
                         onPress={() =>
                           props.onSelectOption(
@@ -370,15 +426,25 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
               {question.allowCustomAnswer !== false ? (
                 <QuestionAttachments
                   key={`${props.pendingUserInput.requestId}:${question.id}`}
+                  environmentId={props.environmentId}
+                  threadId={props.threadId}
                   requestId={props.pendingUserInput.requestId}
                   question={question}
                   questions={props.pendingUserInput.questions}
                   disabled={responseDisabled}
+                  collapsed={props.collapsed}
+                  onExpand={props.onToggleCollapsed}
                   value={draft?.customAnswer ?? ""}
                   onChangeText={(value) =>
                     props.onChangeCustomAnswer(props.pendingUserInput.requestId, question.id, value)
                   }
-                  onInputFocusChange={props.onInputFocusChange}
+                  onInputFocusChange={(focused) => {
+                    if (focused) focusedQuestion.current = question.id;
+                    else if (focusedQuestion.current === question.id)
+                      focusedQuestion.current = null;
+                    revealFocusedAnswer();
+                    props.onInputFocusChange?.(focused);
+                  }}
                 />
               ) : null}
             </View>
@@ -404,8 +470,13 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
             label={gt`Submit answers`}
             fullWidth
             tone={props.answers ? "primary" : "secondary"}
-            disabled={!props.canOperateThread || responseDisabled || props.answers === null}
-            onPress={() => void props.onSubmit()}
+            disabled={
+              !props.canOperateThread ||
+              responseDisabled ||
+              replacesTicks ||
+              !submission.canSubmit(props.answers !== null)
+            }
+            onPress={() => submission.submit()}
           />
         </View>
         {stopButton(false)}

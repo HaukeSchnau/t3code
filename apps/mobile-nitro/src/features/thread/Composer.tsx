@@ -80,8 +80,6 @@ import { Platform } from "nitro-ui-core";
 import { LiquidGlassView } from "nitro-ui-glass";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View, type ViewRef } from "nitro-ui-renderer";
-import { t3Platform } from "../../platform/native.ts";
-import { Button } from "../../ui/Button.tsx";
 
 import { useIsSplitExpanded } from "../../navigation/splitView.ts";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
@@ -196,7 +194,14 @@ import {
 } from "./composerLocalCommands.ts";
 import { ComposerFeedback } from "./ComposerFeedback.tsx";
 import { ComposerUsageLimits } from "./ComposerUsageLimits.tsx";
+import { ComposerNotice } from "./ComposerNotice.tsx";
 import { useDictation } from "./dictation.ts";
+import {
+  DictationNotice,
+  needsMicrophoneSettings,
+  openMicrophoneSettings,
+} from "../voice/DictationNotice.tsx";
+import { VoiceLevelBars } from "../voice/VoiceLevelBars.tsx";
 import { globalVoiceSession } from "../voice/voiceSession.ts";
 import {
   type ComposerSendPresentation,
@@ -205,6 +210,7 @@ import {
 } from "./sendPresentation.ts";
 import { resolveComposerSendPresentation } from "./sendPresentation.ts";
 import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
+import { useIsFocused } from "../../lib/screenState.ts";
 import { useThreadContentInsets } from "./embedWidth.ts";
 import { PendingUserInputCard, StopOverlay } from "./RequestCards.tsx";
 import { useBarLineBeside } from "../../ui/bottomInsets.ts";
@@ -402,18 +408,9 @@ const LEVEL_PILL_WIDTH = 160;
 const LEVEL_PILL_HEIGHT = 36;
 // Clears the native scroll-to-latest button: on iOS it is centered in the 50 points above the composer.
 const LEVEL_PILL_GAP = 60;
-const LEVEL_PILL_BAR_HEIGHT = 20;
-const WAVEFORM_BAR_WIDTH = 3;
-const WAVEFORM_BAR_GAP = 2;
-const WAVEFORM_BAR_STEP = WAVEFORM_BAR_WIDTH + WAVEFORM_BAR_GAP;
-const WAVEFORM_BAR_MIN_HEIGHT = 3;
-const LEVEL_PILL_BARS = Math.floor((LEVEL_PILL_WIDTH + WAVEFORM_BAR_GAP) / WAVEFORM_BAR_STEP);
 
 /** Floats above the composer so its height doesn't change the conversation's inset. */
-function DictationLevelPill(props: { readonly levels: ReadonlyArray<number> }) {
-  const theme = useTheme();
-  const barStyle = { background: theme.secondary, cornerRadius: WAVEFORM_BAR_WIDTH / 2 };
-  const maxDelta = LEVEL_PILL_BAR_HEIGHT - WAVEFORM_BAR_MIN_HEIGHT;
+function DictationLevelPill() {
   return (
     <View
       isUserInteractionEnabled={false}
@@ -428,77 +425,16 @@ function DictationLevelPill(props: { readonly levels: ReadonlyArray<number> }) {
       <ComposerSurface radius={LEVEL_PILL_HEIGHT / 2}>
         <View
           layout={{
-            width: LEVEL_PILL_WIDTH,
             height: LEVEL_PILL_HEIGHT,
             marginLeft: 12,
             marginRight: 12,
-            flexDirection: "row",
-            alignItems: "center",
-            justifyContent: "space-between",
+            justifyContent: "center",
           }}
         >
-          {props.levels.slice(-LEVEL_PILL_BARS).map((value, index) => (
-            <View
-              // Bars are positional: index is the slot, its height the level shifting through it.
-              // oxlint-disable-next-line react/no-array-index-key
-              key={index}
-              layout={{
-                width: WAVEFORM_BAR_WIDTH,
-                height: WAVEFORM_BAR_MIN_HEIGHT + value * maxDelta,
-              }}
-              style={barStyle}
-            />
-          ))}
+          <VoiceLevelBars width={LEVEL_PILL_WIDTH} />
         </View>
       </ComposerSurface>
     </View>
-  );
-}
-
-/** A line above the composer, as apps/mobile's floating notices; `onDismiss` adds its close button. */
-function ComposerNotice(props: {
-  readonly icon: string;
-  readonly text: string;
-  readonly detail?: string;
-  readonly tone?: "danger";
-  readonly onDismiss?: () => void;
-}) {
-  const theme = useTheme();
-  const color = props.tone === "danger" ? theme.danger : theme.secondary;
-  return (
-    <SurfaceFrame
-      tokens={theme.surfaceTokens.card}
-      cornerRadius={16}
-      contentLayout={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 8,
-        paddingLeft: 12,
-        paddingRight: props.onDismiss ? 4 : 12,
-        paddingTop: 6,
-        paddingBottom: 6,
-      }}
-    >
-      <Icon name={props.icon} size={13} color={color} />
-      <View layout={{ flex: 1, gap: 2, paddingTop: 2, paddingBottom: 2 }}>
-        <Text fontSize={12} color={color}>
-          {props.text}
-        </Text>
-        {props.detail ? (
-          <Text fontSize={11} color={theme.tertiary} numberOfLines={2}>
-            {props.detail}
-          </Text>
-        ) : null}
-      </View>
-      {props.onDismiss ? (
-        <Pressable
-          onPress={props.onDismiss}
-          layout={{ width: 32, height: 32, justifyContent: "center", alignItems: "center" }}
-        >
-          <Icon name="xmark" size={11} color={theme.secondary} />
-        </Pressable>
-      ) : null}
-    </SurfaceFrame>
   );
 }
 
@@ -986,6 +922,7 @@ export const Composer = memo(function Composer(props: {
   const canEdit = !uploading && !savingEdit && !handingOff;
   const dictation = useDictation({
     disabled: !canEdit,
+    isFocused: useIsFocused(),
     ownerKey: composerKey,
     environmentId,
     recordingHandler:
@@ -1141,14 +1078,7 @@ export const Composer = memo(function Composer(props: {
   const transcribing = phase === "transcribing" || phase === "post-processing";
   const dictating = phase === "preparing" || phase === "recording" || transcribing;
   const dictationBusy = phase === "preparing" || transcribing;
-  const microphoneSettings =
-    phase === "error" &&
-    (dictation.state.errorAction === "settings" ||
-      dictation.state.errorCode === "microphone-blocked");
-  const openMicrophoneSettings = () => {
-    dictation.cancel();
-    t3Platform().openAppSettings();
-  };
+  const microphoneSettings = needsMicrophoneSettings(dictation.state);
   const attachmentBlock = attachmentSendBlockReason(
     environmentId,
     [...keptAttachments.map(({ id }) => ({ id })), ...attachments],
@@ -1801,7 +1731,7 @@ export const Composer = memo(function Composer(props: {
               recording
                 ? dictation.stop
                 : microphoneSettings
-                  ? openMicrophoneSettings
+                  ? () => openMicrophoneSettings(dictation.cancel)
                   : () => void startVoiceInput()
             }
             large={usesLargeControls}
@@ -1905,7 +1835,7 @@ export const Composer = memo(function Composer(props: {
         onExpandSkill={menuExpandSkill}
         onAddSecret={canAddSecret ? addSecret : null}
       />
-      {recording || transcribing ? <DictationLevelPill levels={dictation.levels} /> : null}
+      {recording || transcribing ? <DictationLevelPill /> : null}
       {props.accessory}
       {props.run?.userInput ? (
         <PendingUserInputCard
@@ -2023,35 +1953,7 @@ export const Composer = memo(function Composer(props: {
       )}
       <ComposerFeedback composerKey={composerKey} />
       {dictation.state.error !== null ? (
-        microphoneSettings ? (
-          <SurfaceFrame
-            tokens={theme.surfaceTokens.card}
-            cornerRadius={16}
-            contentLayout={{
-              flexDirection: "row",
-              alignItems: "center",
-              gap: 8,
-              paddingLeft: 12,
-              paddingRight: 8,
-              paddingTop: 6,
-              paddingBottom: 6,
-            }}
-          >
-            <Text fontSize={12} color={theme.secondary} layout={{ flex: 1 }}>
-              {dictation.state.error}
-            </Text>
-            <Button label={m(msg("Settings"))} tone="text" onPress={openMicrophoneSettings} />
-          </SurfaceFrame>
-        ) : dictation.state.errorCode === "no-speech" ? (
-          <ComposerNotice icon="mic" text={dictation.state.error} />
-        ) : (
-          <ComposerNotice
-            icon="exclamationmark.circle"
-            text={dictation.state.error}
-            tone="danger"
-            onDismiss={dictation.cancel}
-          />
-        )
+        <DictationNotice state={dictation.state} onDismiss={dictation.cancel} />
       ) : message === null ? null : (
         <SurfaceFrame
           tokens={theme.surfaceTokens.card}

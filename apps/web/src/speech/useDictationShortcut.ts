@@ -150,6 +150,8 @@ function openLayerOutside(
     (layer) =>
       !layer.contains(own ?? null) &&
       !layer.closest("[inert]") &&
+      // A dialog under the editor's own, such as Settings under a form, is not next to close.
+      !layer.matches("[data-nested-dialog-open]") &&
       (!layer.matches("[data-thread-find-bar]") ||
         (findTakesEscape && layer.closest("[data-side-chat-pane]") === pane)) &&
       (!layer.matches('[data-composer-stash-drawer="true"]') ||

@@ -8,7 +8,6 @@ import { msg } from "gt-i18n";
 import { useEffect, useLayoutEffect, useRef } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
-import { useIsFocused } from "../../lib/screenState.ts";
 import {
   chooseVoiceDestination,
   prewarmVoiceDestination,
@@ -23,13 +22,11 @@ import {
 } from "../voice/voiceSession.ts";
 
 const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: null };
-const EMPTY_LEVELS: ReadonlyArray<number> = [];
 
 export type Dictation = {
   readonly state: VoiceInputState;
   readonly isAvailable: boolean;
   readonly rawAudio: boolean;
-  readonly levels: ReadonlyArray<number>;
   readonly start: () => void;
   readonly stop: () => void;
   readonly cancel: () => void;
@@ -51,11 +48,13 @@ export function useDictation(
   draft: VoiceInputTarget & {
     readonly disabled: boolean;
     readonly environmentId?: EnvironmentId;
+    /** Whether the draft is on screen; elsewhere the floating pill stands in for its mic. */
+    readonly isFocused: boolean;
   },
 ): Dictation {
   const m = useMessages();
   const global = useGlobalVoiceInput();
-  const isFocused = useIsFocused();
+  const { isFocused } = draft;
   const draftRef = useRef(draft);
   useLayoutEffect(() => {
     draftRef.current = draft;
@@ -81,7 +80,6 @@ export function useDictation(
     state,
     isAvailable,
     rawAudio: isOwner && global.rawAudio,
-    levels: isOwner ? global.levels : EMPTY_LEVELS,
     start: () => {
       const captured = draftRef.current;
       const snapshot = globalVoiceSession.getSnapshot();

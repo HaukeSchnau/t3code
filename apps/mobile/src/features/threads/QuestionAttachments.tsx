@@ -3,16 +3,21 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { AsyncResult } from "effect/reactivity";
 import * as Dialog from "../../components/ui/Dialog";
 import { TextInputWrapper } from "expo-paste-input";
-import { AppTextInput as TextInput } from "../../components/ui/AppText";
 import { useNativePaste } from "../../lib/useNativePaste";
 import {
   convertPastedImagesToAttachments,
   type ComposerMediaSource,
 } from "../../lib/composerImages";
 import { loadResizeImageAttachments } from "../../state/preferences";
-import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS, type UserInputQuestion } from "@t3tools/contracts";
+import {
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  type EnvironmentId,
+  type RuntimeRequestId,
+  type ThreadId,
+} from "@t3tools/contracts";
+import type { ThreadUserInputQuestion } from "@t3tools/client-runtime/state/thread-requests";
 import { useAtomValue } from "@effect/atom-react";
-import { View, type TextInputInstance } from "react-native";
+import { View } from "react-native";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { ComposerAttachmentButton } from "./ComposerAttachmentButton";
 import { ComposerAttachmentStrip } from "../../components/ComposerAttachmentStrip";
@@ -31,16 +36,34 @@ import {
   removeComposerDraftAttachment,
 } from "../../state/use-composer-drafts";
 import { questionAttachmentDraftKey } from "../../state/question-attachments";
+import { customAnswerDraft } from "../../state/use-selected-thread-requests";
+import { DictationField } from "../voice-input/DictationField";
+import { useFieldDictation } from "../voice-input/useFieldDictation";
 import {
   pickQuestionAttachments,
   startQuestionImagePreparation,
 } from "../../state/question-attachment-preparation";
 
+/** Names a question's custom answer to dictation. */
+export function customAnswerOwnerKey(
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  requestId: RuntimeRequestId,
+  questionId: string,
+) {
+  return `custom-answer:${JSON.stringify([environmentId, threadId, requestId, questionId])}`;
+}
+
 export function QuestionAttachments(props: {
-  requestId: string;
-  question: UserInputQuestion;
-  questions: ReadonlyArray<UserInputQuestion>;
+  environmentId: EnvironmentId;
+  threadId: ThreadId;
+  requestId: RuntimeRequestId;
+  question: ThreadUserInputQuestion;
+  questions: ReadonlyArray<ThreadUserInputQuestion>;
   disabled: boolean;
+  /** The card is collapsed: a recording goes on under the global pill, whose tap expands it. */
+  collapsed: boolean;
+  onExpand: () => void;
   value: string;
   onChangeText: (value: string) => void;
   onInputFocusChange?: ((focused: boolean) => void) | undefined;
@@ -72,18 +95,27 @@ export function QuestionAttachments(props: {
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases keyboard ownership on unmount, since an unmounted native input never emits blur
   useEffect(() => () => releaseFocus(), []);
-  // A controlled value makes Fabric rebuild the native text on every keystroke, which discards
-  // iOS's pending autocorrection. The input owns its text; the only outside write is an option
-  // selection clearing the draft.
-  const inputRef = useRef<TextInputInstance>(null);
-  const [initialText] = useState(props.value);
-  const nativeText = useRef(props.value);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes an option selection's cleared draft into the uncontrolled native input
-  useEffect(() => {
-    if (props.value !== "" || nativeText.current === "") return;
-    nativeText.current = "";
-    inputRef.current?.clear();
-  }, [props.value]);
+  const dictation = useFieldDictation({
+    ownerKey: customAnswerOwnerKey(
+      props.environmentId,
+      props.threadId,
+      props.requestId,
+      props.question.id,
+    ),
+    environmentId: props.environmentId,
+    label: props.question.header.trim() || props.question.question,
+    lifetime: "stored",
+    ...customAnswerDraft(
+      { environmentId: props.environmentId, threadId: props.threadId },
+      props.requestId,
+      props.question,
+    ),
+    disabled: props.disabled,
+    hidden: props.collapsed,
+    onOpen: () => {
+      if (props.collapsed) props.onExpand();
+    },
+  });
   const append = (
     key: string,
     attachments: Parameters<typeof appendComposerDraftAttachments>[1],
@@ -198,16 +230,15 @@ export function QuestionAttachments(props: {
       <FilePreviewModal source={previewFile} onRequestClose={() => setPreviewFile(null)} />
       <VideoPreviewModal source={previewVideo} onRequestClose={() => setPreviewVideo(null)} />
       <TextInputWrapper onPaste={paste}>
-        <TextInput
-          ref={inputRef}
-          defaultValue={initialText}
-          multiline={props.question.initialAnswer !== undefined}
-          submitBehavior={props.question.initialAnswer !== undefined ? "newline" : undefined}
+        <DictationField
+          dictation={dictation}
+          uncontrolled
+          value={props.value}
+          // Wraps, so a dictated answer can be read before it is sent; Return still closes the keyboard.
+          multiline
+          submitBehavior={props.question.initialAnswer !== undefined ? "newline" : "blurAndSubmit"}
           editable={!props.disabled}
-          onChangeText={(text) => {
-            nativeText.current = text;
-            props.onChangeText(text);
-          }}
+          onChangeText={props.onChangeText}
           onFocus={() => {
             focusedRef.current = true;
             onInputFocusChange?.(true);

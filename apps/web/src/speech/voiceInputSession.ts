@@ -520,6 +520,23 @@ export function hasActiveVoiceInputMatching(predicate: (ownerKey: string) => boo
   return false;
 }
 
+/**
+ * Holds a submission that would leave out another field's pending transcript. True when one was
+ * pending: `submit` then runs once that transcript lands, and never if it fails or is discarded.
+ */
+export function submitAfterVoiceInput(
+  matches: (ownerKey: string) => boolean,
+  submit: () => void,
+): boolean {
+  for (const session of sessions.keys()) {
+    const { ownerKey, state } = session;
+    if (ownerKey === null || !voiceInputBlocksSubmission(state) || !matches(ownerKey)) continue;
+    if (state.phase !== "preparing") session.queueSubmission(ownerKey, submit);
+    return true;
+  }
+  return false;
+}
+
 function sameKey(session: VoiceInputSession, key: SessionKey): boolean {
   return (
     session.key.prepared === key.prepared &&
