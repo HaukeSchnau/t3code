@@ -799,7 +799,7 @@ describe("NeedsYouNotifications", () => {
   );
 
   it.effect(
-    "a run that runs again under its id after it failed alerts, returns and is read at each end",
+    "a run that runs again under its id after it failed alerts and returns at each end",
     () =>
       withDatabase(
         Effect.gen(function* () {
@@ -809,25 +809,19 @@ describe("NeedsYouNotifications", () => {
           yield* Effect.scoped(
             Effect.gen(function* () {
               const server = yield* makeServer(w);
-              const sql = yield* SqlClient.SqlClient;
               yield* userRunEnds(server, "t", "r", "failed");
-              // A failure is not read for an ask.
-              assert.deepEqual(yield* sql`SELECT run_id FROM needs_you_checks`, []);
               // Its workspace preparation failed; the retry runs under the same id and succeeds.
               yield* TestClock.adjust("1 minute");
               yield* server.emit(yield* world.run("t", "r", "running", 1, "run.updated"));
               const end = yield* world.run("t", "r", "completed");
               yield* server.emit(end);
-              // A repeated update of the same end reads nothing again.
+              // A repeated update of the same end does nothing again.
               yield* server.emit(end);
               assert.deepEqual(server.pushes, [
                 "Thread t: Failed: T3 Code",
                 "Thread t: Done: T3 Code",
               ]);
               assert.deepEqual(w.returned, ["r", "r"]);
-              assert.deepEqual(yield* sql`SELECT run_id, ended_at FROM needs_you_checks`, [
-                { run_id: "r", ended_at: iso(local(17, 1)) },
-              ]);
             }),
           );
         }),

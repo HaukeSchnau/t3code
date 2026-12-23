@@ -489,10 +489,6 @@ it.effect("a turn-end ask lands past a cancelled queued reply, an agent's messag
       (yield* projections.getLatestUserReply(threadId, completedAt))?.id,
       "context-only",
     );
-    assert.equal(
-      (yield* projections.getUserReplyAt(threadId, yield* DateTime.now))?.id,
-      "page-send",
-    );
     // One from an app before versions answers every open ask, as before, so it is a reply.
     yield* userMessage("old-app-page-send", { context: pageSendContext });
     assert.equal(

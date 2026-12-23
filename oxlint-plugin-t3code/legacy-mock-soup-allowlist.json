@@ -209,7 +209,6 @@
   "apps/server/src/orchestration-v2/CodexTurnContinuation.test.ts",
   "apps/server/src/orchestration-v2/RestartDelegatedRuns.test.ts",
   "apps/server/src/orchestration-v2/ThreadTitleRefresh.test.ts",
-  "apps/server/src/orchestration-v2/TurnEndAskDetector.test.ts",
   "apps/server/src/orchestration-v2/WorldRepoSync.test.ts",
   "apps/server/src/orchestration-v2/runtimeLayer.test.ts",
   "apps/server/src/placement/LocalPlacement.test.ts",

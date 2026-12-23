@@ -46,7 +46,7 @@ export const ThreadAskStatus = Schema.Literals([
 ]);
 export type ThreadAskStatus = typeof ThreadAskStatus.Type;
 
-export const THREAD_ASK_WHY_MAX_LENGTH = 200;
+const THREAD_ASK_WHY_MAX_LENGTH = 200;
 export const THREAD_ASK_OPTION_MAX_LENGTH = 60;
 export const THREAD_ASK_OPTIONS_MAX = 5;
 export const THREAD_ASK_QUESTION_MAX_LENGTH = 4_000;

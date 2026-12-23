@@ -33,7 +33,6 @@ import {
   ThreadId,
   TurnItemId,
   type OrchestrationMessageContext,
-  type ThreadAsk,
   isLiveSubagentShell,
   isListedThreadLineage,
 } from "@t3tools/contracts";
@@ -15421,129 +15420,6 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
   );
 });
 
-it.effect("reads the open asks of a thread's orchestration: parent, children and siblings", () =>
-  Effect.gen(function* () {
-    const store = yield* ProjectionStore.ProjectionStoreV2;
-    const at = DateTime.makeUnsafe(Date.UTC(2026, 10, 27, 5, 0));
-    const ask = (id: string, status: ThreadAsk["status"] = "open"): ThreadAsk => ({
-      id: ThreadAskId.make(`turn_end:${id}`),
-      source: { type: "turn_end", runId: RunId.make(`run:${id}`) },
-      text: `Ask of ${id}`,
-      raisedAt: DateTime.formatIso(at),
-      status,
-    });
-    const addThread = Effect.fnUntraced(function* (
-      id: string,
-      options: {
-        readonly launchedBy?: string;
-        readonly subagentOf?: string;
-        readonly asks?: ReadonlyArray<ThreadAsk>;
-        readonly archived?: boolean;
-      },
-    ) {
-      const threadId = ThreadId.make(id);
-      yield* store.apply({
-        id: EventId.make(`event:${id}:created`),
-        type: "thread.created",
-        threadId,
-        occurredAt: at,
-        payload: {
-          createdBy: options.launchedBy === undefined ? "user" : "agent",
-          creationSource: options.launchedBy === undefined ? "web" : "mcp",
-          id: threadId,
-          projectId: ProjectId.make("project:orchestration"),
-          title: `Title ${id}`,
-          providerInstanceId,
-          modelSelection,
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          branch: null,
-          worktreePath: null,
-          activeProviderThreadId: null,
-          lineage: {
-            parentThreadId:
-              options.subagentOf === undefined ? null : ThreadId.make(options.subagentOf),
-            relationshipToParent: options.subagentOf === undefined ? null : "subagent",
-            rootThreadId: threadId,
-          },
-          forkedFrom: null,
-          createdAt: at,
-          updatedAt: at,
-          archivedAt: options.archived === true ? at : null,
-          settledOverride: null,
-          settledAt: null,
-          lastVisitedAt: null,
-          deletedAt: null,
-          ...(options.asks === undefined ? {} : { asks: options.asks }),
-        },
-      });
-      yield* store.apply({
-        id: EventId.make(`event:${id}:message`),
-        type: "message.updated",
-        threadId,
-        occurredAt: at,
-        payload: {
-          id: MessageId.make(`message:${id}`),
-          threadId,
-          runId: null,
-          nodeId: null,
-          role: "user",
-          text: "Start",
-          attachments: [],
-          streaming: false,
-          createdBy: options.launchedBy === undefined ? "user" : "agent",
-          creationSource: options.launchedBy === undefined ? "web" : "mcp",
-          ...(options.launchedBy === undefined
-            ? {}
-            : { senderThreadId: ThreadId.make(options.launchedBy) }),
-          createdAt: at,
-          updatedAt: at,
-        },
-      });
-    });
-    yield* addThread("coordinator", { asks: [ask("coordinator")] });
-    yield* addThread("builder", { launchedBy: "coordinator", asks: [ask("builder", "answered")] });
-    yield* addThread("legal", { launchedBy: "coordinator", asks: [ask("legal")] });
-    yield* addThread("designer", { launchedBy: "builder", asks: [ask("designer")] });
-    // Neither a subagent's copies, an archived sibling, nor an unrelated thread count.
-    yield* addThread("subagent", { subagentOf: "builder", asks: [ask("subagent")] });
-    yield* addThread("archived", {
-      launchedBy: "coordinator",
-      archived: true,
-      asks: [ask("archived")],
-    });
-    yield* addThread("elsewhere", { asks: [ask("elsewhere")] });
-
-    const related = (id: string) =>
-      store
-        .getOrchestrationOpenAsks(ThreadId.make(id))
-        .pipe(
-          Effect.map(({ groups }) =>
-            groups
-              .map(
-                (group) =>
-                  `${group.relation}:${group.threadId}:${group.asks.map((entry) => entry.text).join(",")}`,
-              )
-              .toSorted(),
-          ),
-        );
-    assert.deepEqual(yield* related("builder"), [
-      "child:designer:Ask of designer",
-      "parent:coordinator:Ask of coordinator",
-      "sibling:legal:Ask of legal",
-    ]);
-    assert.deepEqual(yield* related("coordinator"), [
-      "child:legal:Ask of legal",
-      "this:coordinator:Ask of coordinator",
-    ]);
-    // Detections serialize on the orchestration's top thread, also from a grandchild.
-    assert.equal(
-      (yield* store.getOrchestrationOpenAsks(ThreadId.make("designer"))).rootThreadId,
-      ThreadId.make("coordinator"),
-    );
-  }).pipe(Effect.provide(layerTest)),
-);
-
 it.effect(
   "keeps a link card waiting past a reply bound to an ask, and ends it on any other reply",
   () =>
@@ -15686,15 +15562,6 @@ it.effect("leaves replies bound to an ask out of the latest reply, so they stop 
       MessageId.make("message:unbound"),
     );
     assert.equal(yield* store.getLatestUserReply(threadId, at(1)), undefined);
-    // What the user last said still counts it, up to the given time.
-    assert.equal(
-      (yield* store.getUserReplyAt(threadId, at(2)))?.id,
-      MessageId.make("message:bound"),
-    );
-    assert.equal(
-      (yield* store.getUserReplyAt(threadId, at(1)))?.id,
-      MessageId.make("message:unbound"),
-    );
   }).pipe(Effect.provide(layerTest)),
 );
 

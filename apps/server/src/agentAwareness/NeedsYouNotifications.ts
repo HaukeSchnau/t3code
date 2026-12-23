@@ -436,7 +436,7 @@ export const make = Effect.gen(function* () {
       })
       .pipe(Effect.asVoid);
 
-  /** The subjects, resolutions and checks one batch of committed events calls for. */
+  /** The subjects and resolutions one batch of committed events calls for. */
   const derive = Effect.fn("NeedsYouNotifications.derive")(function* (
     events: ReadonlyArray<OrchestrationV2StoredEvent>,
     shellOf: (threadId: ThreadId) => ReturnType<typeof readShell>,
@@ -449,7 +449,6 @@ export const make = Effect.gen(function* () {
     // Asks that ended and opened again within this batch, such as an answer and its cancellation.
     const ended = new Set<string>();
     const reopened = new Set<string>();
-    const checks: Array<NeedsYouLedger.NeedsYouCheck & { readonly endedAt: number }> = [];
     const returns: Array<{
       readonly threadId: ThreadId;
       readonly runId: RunId;
@@ -572,7 +571,6 @@ export const make = Effect.gen(function* () {
               : ended.startedByUser && !ended.stopRequested;
           changes.push(() => {
             ends.push(runEnd);
-            if (status === "completed") checks.push({ runId: run.id, threadId, endedAt: at });
             if (!alerts) return;
             add({
               id: status === "completed" ? `run:${run.id}` : failedRunSubjectId(run.id, at),
@@ -677,7 +675,6 @@ export const make = Effect.gen(function* () {
       supersede: [...supersede],
       openSeenAt,
       reopened,
-      checks,
       returns,
       ends,
     };
@@ -792,8 +789,7 @@ export const make = Effect.gen(function* () {
       rearrived.length > 0 ||
       resolve.length > 0 ||
       supersede.length > 0 ||
-      reopen.length > 0 ||
-      derived.checks.length > 0;
+      reopen.length > 0;
     // Streaming text writes nothing; a restart reads those events again, which records nothing.
     if (relevant || eventsSinceCursor >= CURSOR_WRITE_EVERY) {
       yield* ledger.record({
@@ -803,7 +799,6 @@ export const make = Effect.gen(function* () {
         resolve,
         reopen,
         rearrive: rearrived,
-        checks: derived.checks,
       });
       eventsSinceCursor = 0;
       committed = last.sequence;
@@ -864,7 +859,7 @@ export const make = Effect.gen(function* () {
     const decided = yield* Effect.forEach(due, ({ subject, shell }) =>
       decide(subject, shell).pipe(Effect.map((decision) => ({ subject, decision }))),
     );
-    yield* ledger.record({ subjects: decided, resolve: [], checks: [] });
+    yield* ledger.record({ subjects: decided, resolve: [] });
   });
 
   /** Today's digest once it is due, if anything needs the user. */
@@ -903,7 +898,6 @@ export const make = Effect.gen(function* () {
         },
       ],
       resolve: [],
-      checks: [],
     });
   });
 
