@@ -1,4 +1,10 @@
-import { type MessageId } from "@t3tools/contracts";
+import { type MessageId, type ScopedThreadRef } from "@t3tools/contracts";
+import {
+  composerTargetKey,
+  resolveLiveComposerDraftTarget,
+  useComposerDraftStore,
+  type ComposerThreadTarget,
+} from "../../composerDraftStore";
 import { type InlineReplyDraft } from "../../inlineReplyDraft";
 
 export type { InlineReplyDraft } from "../../inlineReplyDraft";
@@ -7,6 +13,8 @@ type Listener = () => void;
 
 export interface InlineReplyDraftStore {
   readonly highlightName: string;
+  /** The composer draft these replies are saved in, or null when they are not saved. */
+  readonly draftTarget: ComposerThreadTarget | null;
   getAll: () => ReadonlyArray<InlineReplyDraft>;
   getForMessage: (messageId: MessageId) => ReadonlyArray<InlineReplyDraft>;
   getForBlock: (messageId: MessageId, blockId: string) => ReadonlyArray<InlineReplyDraft>;
@@ -21,6 +29,27 @@ export interface InlineReplyDraftStore {
   replaceAll: (replies: ReadonlyArray<InlineReplyDraft>) => void;
   setHighlightRanges: (messageId: MessageId, ranges: ReadonlyArray<Range>) => void;
   clearHighlightRanges: (messageId: MessageId) => void;
+}
+
+/** Names an inline reply's dictation session, unique per reply. */
+export function inlineReplyVoiceOwnerKey(
+  thread: ScopedThreadRef,
+  messageId: MessageId,
+  replyId: string,
+): string {
+  return JSON.stringify([
+    "inline-reply",
+    thread.environmentId,
+    thread.threadId,
+    messageId,
+    replyId,
+  ]);
+}
+
+/** Matches the inline replies that a message sent to `thread` takes along. */
+export function inlineReplyVoiceOwnerOf(thread: ScopedThreadRef) {
+  const prefix = `${JSON.stringify(["inline-reply", thread.environmentId, thread.threadId]).slice(0, -1)},`;
+  return (ownerKey: string) => ownerKey.startsWith(prefix);
 }
 
 export function resolveInlineReplySelectionScope({
@@ -62,7 +91,48 @@ export function formatInlineReplyPrompt(
   return replySections.join("\n\n");
 }
 
+const shownStores = new Map<string, InlineReplyDraftStore>();
+
+/** Registers the store on screen for its draft; a chat view makes a new one per thread visit. */
+export function trackShownInlineReplyStore(store: InlineReplyDraftStore): () => void {
+  if (store.draftTarget === null) return () => {};
+  const key = composerTargetKey(store.draftTarget);
+  shownStores.set(key, store);
+  return () => {
+    if (shownStores.get(key) === store) shownStores.delete(key);
+  };
+}
+
+/**
+ * Reads and writes one reply for a dictation that can outlive the store it started in: through
+ * the store on screen, else straight into the saved draft.
+ */
+export function storedInlineReply(target: ComposerThreadTarget, replyId: string) {
+  const shown = () => shownStores.get(composerTargetKey(target));
+  const saved = () => {
+    const live = resolveLiveComposerDraftTarget(target);
+    return live === null
+      ? EMPTY_INLINE_REPLIES
+      : (useComposerDraftStore.getState().getComposerDraft(live)?.inlineReplies ??
+          EMPTY_INLINE_REPLIES);
+  };
+  return {
+    read: () => (shown()?.getAll() ?? saved()).find((reply) => reply.id === replyId)?.text ?? null,
+    write: (text: string) => {
+      const store = shown();
+      if (store) return store.update(replyId, text);
+      const live = resolveLiveComposerDraftTarget(target);
+      if (live === null) return;
+      useComposerDraftStore.getState().setInlineReplies(
+        live,
+        saved().map((reply) => (reply.id === replyId ? { ...reply, text } : reply)),
+      );
+    },
+  };
+}
+
 export function createInlineReplyDraftStore(options?: {
+  readonly draftTarget?: ComposerThreadTarget;
   readonly initialReplies?: ReadonlyArray<InlineReplyDraft>;
   readonly onChange?: (replies: ReadonlyArray<InlineReplyDraft>) => void;
 }): InlineReplyDraftStore {
@@ -154,6 +224,7 @@ export function createInlineReplyDraftStore(options?: {
 
   return {
     highlightName,
+    draftTarget: options?.draftTarget ?? null,
     getAll: () => replies,
     getForMessage: (messageId) => repliesByMessage.get(messageId) ?? EMPTY_INLINE_REPLIES,
     getForBlock: (messageId, blockId) =>

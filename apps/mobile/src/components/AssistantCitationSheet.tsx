@@ -2,10 +2,12 @@ import { ASSISTANT_CITATION_MAX_COMMENT_LENGTH, type AssistantCitation } from "@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { useState } from "react";
 import { T, useGT } from "gt-react-native";
-import { Platform, ScrollView, TextInput, View } from "react-native";
+import { Platform, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useOpenLinkedThread } from "../features/threads/useOpenLinkedThread";
 import { requestThreadMessageJump } from "../features/threads/threadMessageJump";
+import { DictationField, DictationLevels } from "../features/voice-input/DictationField";
+import { useDictatedSubmit, useFieldDictation } from "../features/voice-input/useFieldDictation";
 import { copyTextWithHaptic } from "../lib/copyTextWithHaptic";
 import { AppText as Text } from "./ui/AppText";
 import { ListActionRow } from "./ui/ListActionRow";
@@ -52,10 +54,36 @@ export function AssistantCitationSheet(props: {
     }
     props.onClose();
   };
+  const dictation = useFieldDictation({
+    ownerKey: `quote-comment:${JSON.stringify([
+      citation.environmentId,
+      citation.threadId,
+      citation.messageId,
+      citation.start,
+      citation.end,
+    ])}`,
+    environmentId: citation.environmentId,
+    label: gt`Comment on quote`,
+    lifetime: "screen",
+    readText: () => comment,
+    writeText: setComment,
+    maxLength: ASSISTANT_CITATION_MAX_COMMENT_LENGTH,
+    hidden: !props.onCommentChange,
+  });
+  const submission = useDictatedSubmit<"close" | "jump">([dictation.ownerKey], (action) => {
+    if (commentTooLong) return;
+    close();
+    if (action === "close") return;
+    requestThreadMessageJump(scopedThreadKey(citation), citation.messageId);
+    openLinkedThread(citation);
+  });
+  // Closing saves the comment, so it waits for the words still being transcribed.
+  const closeWaits = submission.dictating !== null && dictation.state.phase !== "preparing";
   return (
     <Sheet
       title={gt({ context: "noun, a quoted passage" })`Quote`}
       onClose={close}
+      onCloseRequest={closeWaits ? () => submission.submit("close") : undefined}
       dismissDisabled={commentTooLong}
     >
       <ScrollView
@@ -78,26 +106,30 @@ export function AssistantCitationSheet(props: {
           </Text>
         </View>
         {props.onCommentChange ? (
-          <ListSection title={gt({ context: "noun" })`Comment`}>
-            <TextInput
-              accessibilityLabel={gt`Comment on quote`}
-              placeholder={gt`Add an optional comment…`}
-              placeholderTextColorClassName="accent-foreground-muted"
-              multiline
-              maxLength={ASSISTANT_CITATION_MAX_COMMENT_LENGTH}
-              value={comment}
-              onChangeText={setComment}
-              className="min-h-24 px-4 py-3 text-base text-foreground"
-              style={{ textAlignVertical: "top" }}
-            />
-            {commentTooLong ? (
-              <Text textRole="body" className="px-4 pb-3 text-foreground-muted">
-                <T>
-                  This comment makes the message too long to send. Shorten it to save and close.
-                </T>
-              </Text>
-            ) : null}
-          </ListSection>
+          <View>
+            <DictationLevels dictation={dictation} />
+            <ListSection title={gt({ context: "noun" })`Comment`}>
+              <DictationField
+                dictation={dictation}
+                clipped
+                accessibilityLabel={gt`Comment on quote`}
+                placeholder={gt`Add an optional comment…`}
+                placeholderTextColorClassName="accent-foreground-muted"
+                multiline
+                value={comment}
+                onChangeText={setComment}
+                className="min-h-24 rounded-none border-0 bg-transparent px-4 py-3"
+                style={{ textAlignVertical: "top" }}
+              />
+              {commentTooLong ? (
+                <Text textRole="body" className="px-4 pb-3 text-foreground-muted">
+                  <T>
+                    This comment makes the message too long to send. Shorten it to save and close.
+                  </T>
+                </Text>
+              ) : null}
+            </ListSection>
+          </View>
         ) : citation.comment ? (
           <ListSection title={gt({ context: "noun" })`Comment`}>
             <Text selectable textRole="body" className="px-4 py-3 text-foreground">
@@ -109,12 +141,7 @@ export function AssistantCitationSheet(props: {
           <ListActionRow
             icon="arrow.up.right"
             label={gt`Go to message`}
-            onPress={() => {
-              if (commentTooLong) return;
-              close();
-              requestThreadMessageJump(scopedThreadKey(citation), citation.messageId);
-              openLinkedThread(citation);
-            }}
+            onPress={() => submission.submit("jump")}
           />
           <ListActionRow
             icon="doc.on.doc"

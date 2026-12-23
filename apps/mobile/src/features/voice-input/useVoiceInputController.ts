@@ -13,7 +13,7 @@ import {
   type VoiceInputState,
 } from "@t3tools/client-runtime/voice-input";
 
-import type { ComposerEditorSelection } from "../../components/ComposerEditor";
+import type { ComposerEditorSelection } from "../../native/T3ComposerEditor.types";
 import * as Dialog from "../../components/ui/Dialog";
 import { rootNavigationRef } from "../../lib/rootNavigation";
 import { isNewTaskDraftKey } from "../../state/new-task-draft-key";
@@ -38,9 +38,14 @@ export function useVoiceInputController(input: {
   readonly readResetGeneration?: () => number;
   readonly selection: ComposerEditorSelection;
   readonly readSelection?: () => ComposerEditorSelection;
+  readonly maxLength?: number | undefined;
   readonly disabled?: boolean;
   readonly hidden?: boolean;
   readonly recordingHandler?: VoiceInputTarget["recordingHandler"];
+  /** Shows the draft again on a route that is still open, such as in a collapsed card. */
+  readonly onOpen?: (() => void) | undefined;
+  /** Reopens the draft's route once it is gone; its own params otherwise. */
+  readonly openParams?: object | undefined;
   readonly onChangeDraftMessage: (value: string, selection: ComposerEditorSelection) => void;
   readonly onChangeSelection: (selection: ComposerEditorSelection) => void;
 }) {
@@ -100,6 +105,7 @@ export function useVoiceInputController(input: {
             }
           },
           () => (ownsDraft() ? latestInput.current : latest).readSelection?.() ?? latest.selection,
+          latest.maxLength,
         ),
         readResetGeneration: latest.readResetGeneration,
         waitForDraft: latest.waitForDraft,
@@ -130,6 +136,7 @@ export function useVoiceInputController(input: {
             );
           });
           if (at !== -1) {
+            (ownsDraft() ? latestInput.current : latest).onOpen?.();
             if (at !== index) rootNavigationRef.dispatch(StackActions.pop(index - at));
             return;
           }
@@ -137,7 +144,7 @@ export function useVoiceInputController(input: {
           const params =
             route.name === "Thread" && isNewTaskDraftKey(ownerKey)
               ? { draft: { draftId: ownerKey } }
-              : route.params;
+              : (latest.openParams ?? route.params);
           rootNavigationRef.dispatch(StackActions.push(route.name, params));
         },
       });

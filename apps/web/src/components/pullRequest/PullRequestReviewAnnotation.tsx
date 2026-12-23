@@ -19,6 +19,7 @@ import {
   CircleIcon,
   CircleCheckIcon,
 } from "lucide-react";
+import { useNavigate } from "@tanstack/react-router";
 import { type M, msg, T, useGT, plural, part } from "gt-react";
 import { type ReactNode, useRef, useState, useSyncExternalStore } from "react";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
@@ -27,9 +28,12 @@ import { RelativeTime } from "~/components/RelativeTime";
 import { cn } from "~/lib/utils";
 import { markdownProseDirection } from "~/textDirection";
 import {
-  SpeechTextField,
+  DictatedField,
+  DictatedFieldMic,
+  DictatedTextarea,
   TextFieldDictationCover,
   TextFieldSpeechControls,
+  useDictatedField,
 } from "~/speech/useTextFieldSpeech";
 
 import { Button, InlineButton } from "../ui/button";
@@ -37,7 +41,6 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { toastManager } from "../ui/toast";
 import { PullRequestEditButton } from "./PullRequestEditButton";
 import { Input } from "../ui/input";
-import { Textarea } from "../ui/textarea";
 import { isCommentSubmitShortcut } from "../diffs/commentSubmitShortcut";
 import { COMMENT_CARD_CLASS, CommentCardHead } from "../diffs/DiffCommentAnnotation";
 import { Badge } from "../ui/badge";
@@ -302,6 +305,99 @@ export function InlineReviewThreads({
   );
 }
 
+/** Shows the conversation's pull request, for a dictation finished after its card left the screen. */
+function useOpenReviewThread(
+  environmentId: EnvironmentId,
+  reference: PullRequestRef,
+  thread: PullRequestReviewThread,
+) {
+  const navigate = useNavigate();
+  const url = thread.comments[0]?.url;
+  return () =>
+    void navigate({
+      to: "/pull-requests",
+      search: {
+        involvement: "all",
+        state: "all",
+        repository: reference.repository,
+        number: reference.number,
+        ...(reference.host === undefined ? {} : { selectedHost: reference.host }),
+        selectedProjectId: reference.projectId,
+        selectedEnvironmentId: environmentId,
+        ...(url ? { selectedUrl: url } : {}),
+      },
+    });
+}
+
+/** The reply box of a conversation read away from the diff, with its actions in the card's row. */
+function StandaloneReply({
+  environmentId,
+  reference,
+  thread,
+  reply,
+  readReply,
+  pending,
+  onReplyChange,
+  onSend,
+}: {
+  environmentId: EnvironmentId;
+  reference: PullRequestRef;
+  thread: PullRequestReviewThread;
+  reply: string;
+  readReply: () => string;
+  pending: boolean;
+  onReplyChange: (text: string) => void;
+  onSend: (text: string) => void;
+}) {
+  const gt = useGT();
+  const openThread = useOpenReviewThread(environmentId, reference, thread);
+  const replyRef = useRef<HTMLTextAreaElement>(null);
+  const { speech, submit } = useDictatedField({
+    environmentId,
+    projectId: reference.projectId,
+    ownerKey: JSON.stringify(["pr-reply", environmentId, reference, thread.id]),
+    label: `${reference.repository}#${reference.number}`,
+    persistentDraft: {
+      readStoredText: readReply,
+      commitStoredText: onReplyChange,
+      open: openThread,
+    },
+    text: reply,
+    textareaRef: replyRef,
+    onTextChange: onReplyChange,
+    onSubmit: onSend,
+  });
+  return (
+    <>
+      <div className="min-w-0 flex-1">
+        <DictatedTextarea
+          speech={speech}
+          textareaRef={replyRef}
+          size="sm"
+          rows={1}
+          value={reply}
+          placeholder={gt({ context: "noun, placeholder" })`Reply...`}
+          aria-label={gt`Reply to this conversation`}
+          onValueChange={onReplyChange}
+          onKeyDown={submitKeys({
+            value: reply,
+            pending: pending || speech.preparing,
+            allowEmpty: speech.blocksSubmission,
+            onSubmit: submit,
+            onCancel: () => (speech.state.phase === "idle" ? onReplyChange("") : speech.cancel()),
+          })}
+        />
+      </div>
+      <DictatedFieldMic speech={speech} disabled={pending} />
+      {reply.trim().length > 0 || speech.blocksSubmission ? (
+        <Button size="sm" disabled={pending || speech.preparing} onClick={() => submit()}>
+          <T context="verb, button">Reply</T>
+        </Button>
+      ) : null}
+    </>
+  );
+}
+
 export function ReviewThreadCard({
   thread,
   standalone = false,
@@ -396,6 +492,15 @@ export function ReviewThreadCard({
   const editingId = edit?.id ?? null;
   const setEdit = (next: { id: string; text: string } | null) =>
     keepUnsentReply(replyKey, { edit: next });
+  const openThread = useOpenReviewThread(environmentId, reference, thread);
+  const editVoiceDraft = (commentId: string) => ({
+    readStoredText: () => {
+      const stored = unsentReplies.get(replyKey)?.edit;
+      return stored?.id === commentId ? stored.text : null;
+    },
+    commitStoredText: (text: string) => setEdit({ id: commentId, text }),
+    open: openThread,
+  });
   const [savingEdit, setSavingEdit] = useState(false);
   const sendingRef = useRef(false);
   const replyRef = useRef<HTMLTextAreaElement>(null);
@@ -529,6 +634,9 @@ export function ReviewThreadCard({
                   onDraftChange={(text) => setEdit({ id: comment.id, text })}
                   cwd={workspaceRoot}
                   environmentId={environmentId}
+                  projectId={reference.projectId}
+                  ownerKey={JSON.stringify(["pr-thread-comment-edit", replyKey, comment.id])}
+                  persistentDraft={editVoiceDraft(comment.id)}
                   completionScope={completionScope}
                   label={gt`Edit comment`}
                   saving={savingEdit}
@@ -582,31 +690,19 @@ export function ReviewThreadCard({
         {canReply || canResolve || onFix ? (
           <div className="mt-3 flex min-w-0 items-start gap-2">
             {canReply ? (
-              <Textarea
-                size="sm"
-                rows={1}
-                className="min-w-0 flex-1"
-                value={reply}
-                placeholder={gt({ context: "noun, placeholder" })`Reply...`}
-                aria-label={gt`Reply to this conversation`}
-                onChange={(event) => setReply(event.target.value)}
-                onKeyDown={(event) =>
-                  submitKeys({
-                    value: reply,
-                    pending,
-                    onSubmit: () => void send(reply),
-                    onCancel: () => setReply(""),
-                  })(event)
-                }
+              <StandaloneReply
+                environmentId={environmentId}
+                reference={reference}
+                thread={thread}
+                reply={reply}
+                readReply={() => unsentReplies.get(replyKey)?.text ?? ""}
+                pending={pending}
+                onReplyChange={setReply}
+                onSend={(text) => void send(text)}
               />
             ) : (
               <span className="flex-1" />
             )}
-            {canReply && reply.trim().length > 0 ? (
-              <Button size="sm" disabled={pending} onClick={() => void send(reply)}>
-                <T context="verb, button">Reply</T>
-              </Button>
-            ) : null}
             {onFix ? (
               <Button size="sm" variant="ghost" disabled={pending || fixPending} onClick={onFix}>
                 <HammerIcon className="size-3.5" />
@@ -728,6 +824,9 @@ export function ReviewThreadCard({
                     onDraftChange={(text) => setEdit({ id: comment.id, text })}
                     cwd={workspaceRoot}
                     environmentId={environmentId}
+                    projectId={reference.projectId}
+                    ownerKey={JSON.stringify(["pr-thread-comment-edit", replyKey, comment.id])}
+                    persistentDraft={editVoiceDraft(comment.id)}
                     completionScope={completionScope}
                     label={gt`Edit comment`}
                     saving={savingEdit}
@@ -780,16 +879,22 @@ export function ReviewThreadCard({
             // A reply field sits under every open conversation, with Resolve beside it. Focusing
             // it opens the full editor; Cancel or Escape folds it back, keeping what was written.
             replying ? (
-              <SpeechTextField
+              <DictatedField
                 environmentId={environmentId}
                 projectId={reference.projectId}
                 ownerKey={JSON.stringify(["pr-reply", environmentId, reference, thread.id])}
+                persistentDraft={{
+                  readStoredText: () => unsentReplies.get(replyKey)?.text ?? "",
+                  commitStoredText: setReply,
+                  open: openThread,
+                }}
                 text={reply}
                 textareaRef={replyRef}
                 onTextChange={setReply}
+                onSubmit={(text) => void send(text)}
                 disabled={pending}
               >
-                {(speech) => (
+                {({ speech, submit }) => (
                   <div className="mt-2 border-t border-border pt-2">
                     <TextFieldDictationCover speech={speech}>
                       <PullRequestMarkdownTextarea
@@ -806,7 +911,7 @@ export function ReviewThreadCard({
                           value: reply,
                           pending,
                           allowEmpty: speech.blocksSubmission,
-                          onSubmit: () => speech.submitAfterDictation((text) => void send(text)),
+                          onSubmit: () => submit(),
                           onCancel: () =>
                             speech.state.phase === "idle" ? setReplying(false) : speech.cancel(),
                         })}
@@ -824,7 +929,7 @@ export function ReviewThreadCard({
                           pending ||
                           (!speech.blocksSubmission && reply.trim().length === 0)
                         }
-                        onClick={() => speech.submitAfterDictation((text) => void send(text))}
+                        onClick={() => submit()}
                       >
                         <T context="verb, button">Reply</T>
                       </Button>
@@ -832,7 +937,7 @@ export function ReviewThreadCard({
                     </div>
                   </div>
                 )}
-              </SpeechTextField>
+              </DictatedField>
             ) : (
               <div className="mt-2 flex items-center gap-1.5 border-t border-border pt-2">
                 <Input

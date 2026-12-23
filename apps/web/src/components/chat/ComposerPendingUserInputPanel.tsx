@@ -48,6 +48,8 @@ interface PendingUserInputPanelProps {
   cwd: string | undefined;
   threadRef: ScopedThreadRef;
   disabled?: boolean;
+  /** The question is being dictated; an option and the coming answer would replace each other. */
+  optionsDisabled?: boolean;
   respondingRequestIds: RuntimeRequestId[];
   answers: Record<string, PendingUserInputDraftAnswer>;
   questionIndex: number;
@@ -72,6 +74,7 @@ export const ComposerPendingUserInputPanel = memo(function ComposerPendingUserIn
   cwd,
   threadRef,
   disabled = false,
+  optionsDisabled = false,
   respondingRequestIds,
   answers,
   questionIndex,
@@ -98,6 +101,7 @@ export const ComposerPendingUserInputPanel = memo(function ComposerPendingUserIn
       cwd={cwd}
       threadRef={threadRef}
       disabled={disabled}
+      optionsDisabled={optionsDisabled}
       isResponding={respondingRequestIds.includes(activePrompt.requestId)}
       answers={answers}
       questionIndex={questionIndex}
@@ -121,6 +125,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
   cwd,
   threadRef,
   disabled,
+  optionsDisabled,
   isResponding,
   answers,
   questionIndex,
@@ -140,6 +145,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
   cwd: string | undefined;
   threadRef: ScopedThreadRef;
   disabled: boolean;
+  optionsDisabled: boolean;
   isResponding: boolean;
   answers: Record<string, PendingUserInputDraftAnswer>;
   questionIndex: number;
@@ -213,7 +219,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
   const ownerDocument = useOwnerWindow().document;
 
   const handleOptionSelection = (questionId: string, optionValue: string) => {
-    if (disabled || isResponding) return;
+    if (disabled || optionsDisabled || isResponding) return;
     if (activeQuestion?.multiSelect) {
       onToggleOption(questionId, optionValue);
       return;
@@ -449,7 +455,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                       selected={isSelected}
                       shortcutKey={index < 9 ? index + 1 : null}
                       shortcutPrefix={shortcutBadgePrefix}
-                      disabled={disabled || isResponding}
+                      disabled={disabled || optionsDisabled || isResponding}
                       onSelect={() => handleOptionSelection(activeQuestion.id, optionValue)}
                     />
                     {option.preview ? (

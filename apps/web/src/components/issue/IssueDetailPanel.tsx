@@ -910,6 +910,8 @@ export function IssueDetailPanel({
                 value={detail.body}
                 cwd={cwd}
                 environmentId={environmentId}
+                projectId={reference.projectId}
+                ownerKey={JSON.stringify(["issue-description", environmentId, reference])}
                 threadRef={threadRef}
                 label={gt`Description`}
                 completionScope={null}
