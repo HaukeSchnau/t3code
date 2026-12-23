@@ -1,4 +1,8 @@
 import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+
+import type { WaitingTurnStart } from "../orchestration-v2/EffectOutbox.ts";
+import { cancelledBeforeStart, neverStarted } from "../orchestration-v2/RestartBackgroundNote.ts";
 
 type GateRecords = Pick<
   OrchestrationV2ThreadProjection,
@@ -8,11 +12,41 @@ type GateRecords = Pick<
 const ACTIVE = new Set(["preparing", "starting", "running", "waiting"]);
 const UNFINISHED_SUBAGENT = new Set(["pending", "running", "waiting"]);
 
+/**
+ * Whether the run can go back to the queue and start on another host: no provider saw its prompt,
+ * and it continues no turn cut off here.
+ */
+export const canStartElsewhere = (run: GateRecords["runs"][number]) =>
+  run.status === "starting" && neverStarted(run) && run.usageLimitContinuationOfRunId === undefined;
+
 // A run still waiting for room on this host never started.
-const activeRun = (records: GateRecords) => {
+const activeRun = (records: GateRecords, unclaimedRunIds?: ReadonlySet<string>) => {
   const waitingForRoom = records.thread.placement?.waitingSince != null;
   return records.runs.find(
-    (run) => ACTIVE.has(run.status) && !(run.status === "preparing" && waitingForRoom),
+    (run) =>
+      ACTIVE.has(run.status) &&
+      !(run.status === "preparing" && waitingForRoom) &&
+      !(unclaimedRunIds?.has(run.id) === true && canStartElsewhere(run)),
+  );
+};
+/**
+ * Whether Stop holds a message in the queue. A moving thread holds new messages too, but those came
+ * after its last turn ended, and Stop holds only what was queued before that.
+ */
+export const queueHeldByUser = (runs: GateRecords["runs"]): boolean => {
+  const lastEnd = Math.max(
+    ...runs.map((run) =>
+      // A message the user took out of the queue ended no turn.
+      run.completedAt === null || cancelledBeforeStart(run)
+        ? -Infinity
+        : DateTime.toEpochMillis(run.completedAt),
+    ),
+  );
+  return runs.some(
+    (run) =>
+      run.status === "queued" &&
+      run.queueHeld === true &&
+      DateTime.toEpochMillis(run.requestedAt) <= lastEnd,
   );
 };
 const waitsForLiveApproval = (records: GateRecords) =>
@@ -66,13 +100,23 @@ export function moveBlocker(
    * thread whose parent is in this set moves alongside its parent instead of blocking the group.
    */
   coMovingThreadIds?: ReadonlySet<string>,
+  /** Starts no worker claimed, whose runs a move takes along; a shelve can't. */
+  unclaimedStarts?: ReadonlyArray<Pick<WaitingTurnStart, "runId" | "holdsWake" | "reportsWait">>,
 ): string | undefined {
   const move = records.thread.move;
   if (move?.state === "moving" && move.moveId !== ownMoveId) return "it is already moving";
   if (move?.state === "moved") return "it moved to another host";
   if (move?.state === "shelved") return "it is shelved until its next message";
   if (records.thread.deletedAt !== null) return "it is deleted";
-  if (activeRun(records) !== undefined) return "a turn is running";
+  // The move stops the process, and the wake's run would find nothing to take in on the new host.
+  if (unclaimedStarts?.some((start) => start.holdsWake)) {
+    return "its agent holds output that no turn has shown yet";
+  }
+  // A report that a task waits can outlast that task, and means nothing on another host.
+  const unclaimedRunIds = new Set<string>(
+    unclaimedStarts?.flatMap((start) => (start.reportsWait ? [] : [start.runId])),
+  );
+  if (activeRun(records, unclaimedRunIds) !== undefined) return "a turn is running";
   if (waitsForLiveApproval(records)) {
     return "it waits for an approval only the running agent can take";
   }
