@@ -311,7 +311,6 @@ import { OrchestratorV2 } from "./orchestration-v2/Orchestrator.ts";
 import * as BackgroundCompactionService from "./orchestration-v2/BackgroundCompactionService.ts";
 import * as ThreadPullRequestService from "./orchestration-v2/ThreadPullRequestService.ts";
 import * as ThreadTitleRefresh from "./orchestration-v2/ThreadTitleRefresh.ts";
-import * as TurnEndAskDetector from "./orchestration-v2/TurnEndAskDetector.ts";
 import * as ThreadIssueService from "./orchestration-v2/ThreadIssueService.ts";
 import * as RunFinalizationService from "./orchestration-v2/RunFinalizationService.ts";
 import * as ProjectionMaintenance from "./orchestration-v2/ProjectionMaintenance.ts";
@@ -877,13 +876,7 @@ const layerServerRestart = Layer.effect(
 const layerRuntimeCoreDependenciesWithoutProviders = Layer.mergeAll(
   AgentAwarenessRelay.layer,
   LocalAgentAwarenessPublisher.layer,
-  // One ledger: the detector reads the completed runs the needs-you service records in it.
-  Layer.mergeAll(
-    NeedsYouNotifications.layer,
-    Layer.effectDiscard(
-      TurnEndAskDetector.make.pipe(Effect.flatMap((service) => service.start())),
-    ).pipe(Layer.provide(ProjectionStoreV2.layer)),
-  ).pipe(Layer.provide(NeedsYouLedger.layer)),
+  NeedsYouNotifications.layer.pipe(Layer.provide(NeedsYouLedger.layer)),
   ProviderHostPathWatcher.layer.pipe(Layer.provide(layerDesktopTelemetryReceiver)),
   HeldHooksWaker.layer,
   layerThreadSettlementWorker,

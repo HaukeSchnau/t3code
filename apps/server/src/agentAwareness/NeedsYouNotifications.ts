@@ -1,5 +1,4 @@
 import {
-  askedRunId,
   CommandId,
   type EnvironmentId,
   isKnownOrchestrationV2EventType,
@@ -44,6 +43,7 @@ import * as NeedsYouLedger from "./NeedsYouLedger.ts";
 import {
   arrivedWith,
   askPushBody,
+  askReplacedDone,
   askReplacedFailure,
   childNeedsYouRequests,
   failedRunSubjectId,
@@ -372,19 +372,16 @@ export const make = Effect.gen(function* () {
     const shell = knownShell === undefined ? yield* readShell(subject.threadId) : knownShell;
     if (shell === null) return { verdict: "drop" as const, shell, superseded: false };
     if (subject.source === "digest") return { verdict: "alert" as const, shell, superseded: false };
-    // An ask for the run, in any state, took the place of its completion; a lost question's ask
-    // took the place of the failure it was raised for.
-    const runId =
-      subject.source === "run" && subject.kind === "completed"
-        ? subject.id.slice("run:".length)
-        : null;
-    const failure = subject.source === "run" && subject.kind === "failed" ? subject.id : null;
+    // An ask took the place of its run's completion; a lost question's ask took the place of the
+    // failure it was raised for.
     const superseded =
-      (runId !== null || failure !== null) &&
+      subject.source === "run" &&
       (subject.superseded === true ||
-        ((yield* threads.getThreadRecords(shell.id, [])).thread.asks ?? []).some((ask) =>
-          runId !== null ? askedRunId(ask) === runId : askReplacedFailure(ask) === failure,
-        ));
+        ((yield* threads.getThreadRecords(shell.id, [])).thread.asks ?? []).some((ask) => {
+          if (subject.kind === "failed") return askReplacedFailure(ask) === subject.id;
+          const done = askReplacedDone(ask);
+          return done?.id === subject.id && subject.at < done.until;
+        }));
     const childWaits =
       subject.sourceThreadId !== shell.id ||
       ((subject.source === "run" || shell.snoozedUntil != null) &&
@@ -436,20 +433,20 @@ export const make = Effect.gen(function* () {
       })
       .pipe(Effect.asVoid);
 
-  /** The subjects, resolutions and checks one batch of committed events calls for. */
+  /** The subjects and resolutions one batch of committed events calls for. */
   const derive = Effect.fn("NeedsYouNotifications.derive")(function* (
     events: ReadonlyArray<OrchestrationV2StoredEvent>,
     shellOf: (threadId: ThreadId) => ReturnType<typeof readShell>,
   ) {
     const subjects = new Map<string, NeedsYouLedger.NewSubject>();
     const resolve = new Set<string>();
-    const supersede = new Set<string>();
+    // What each ask takes the place of as last read, when that ended before `until`.
+    const supersede = new Map<string, { readonly id: string; readonly until: number }>();
     // When each ask in `subjects` was seen open again after it last ended, for one that reopens.
     const openSeenAt = new Map<string, number>();
     // Asks that ended and opened again within this batch, such as an answer and its cancellation.
     const ended = new Set<string>();
     const reopened = new Set<string>();
-    const checks: Array<NeedsYouLedger.NeedsYouCheck & { readonly endedAt: number }> = [];
     const returns: Array<{
       readonly threadId: ThreadId;
       readonly runId: RunId;
@@ -497,11 +494,13 @@ export const make = Effect.gen(function* () {
       arrivedAt: string | null,
     ) {
       const id = `ask:${ask.id}`;
-      const run = askedRunId(ask);
+      const done = askReplacedDone(ask);
       const failure = askReplacedFailure(ask);
       const changes: Array<() => void> = [];
-      if (run !== undefined) changes.push(() => supersede.add(`run:${run}`));
-      if (failure !== undefined) changes.push(() => supersede.add(failure));
+      if (done !== undefined) changes.push(() => supersede.set(`done:${ask.id}`, done));
+      if (failure !== undefined) {
+        changes.push(() => supersede.set(`failure:${ask.id}`, { id: failure, until: Infinity }));
+      }
       if (ask.status !== "open") return [...changes, () => end(id)];
       const subject: NeedsYouLedger.NewSubject = {
         id,
@@ -511,12 +510,7 @@ export const make = Effect.gen(function* () {
         sourceThreadId: threadId,
         at: yield* timeSince(ask.raisedAt, arrivedAt),
         text: ask.text,
-        replaces:
-          ask.lostQuestion !== undefined || ask.failedRun !== undefined
-            ? failure
-            : ask.source.type === "turn_end"
-              ? `run:${ask.source.runId}`
-              : undefined,
+        replaces: failure,
       };
       changes.push(() => {
         add(subject);
@@ -572,7 +566,6 @@ export const make = Effect.gen(function* () {
               : ended.startedByUser && !ended.stopRequested;
           changes.push(() => {
             ends.push(runEnd);
-            if (status === "completed") checks.push({ runId: run.id, threadId, endedAt: at });
             if (!alerts) return;
             add({
               id: status === "completed" ? `run:${run.id}` : failedRunSubjectId(run.id, at),
@@ -674,10 +667,9 @@ export const make = Effect.gen(function* () {
     return {
       subjects: [...subjects.values()],
       resolve: [...resolve],
-      supersede: [...supersede],
+      supersede: [...supersede.values()],
       openSeenAt,
       reopened,
-      checks,
       returns,
       ends,
     };
@@ -737,7 +729,7 @@ export const make = Effect.gen(function* () {
     const known = yield* ledger.known([
       ...derived.subjects.map((subject) => subject.id),
       ...derived.resolve,
-      ...derived.supersede,
+      ...derived.supersede.map(({ id }) => id),
     ]);
     const decided = yield* Effect.forEach(
       derived.subjects.filter((subject) => !known.has(subject.id)),
@@ -767,8 +759,11 @@ export const make = Effect.gen(function* () {
         ),
     );
     const supersede = [
-      ...derived.supersede.filter((id) => known.get(id)?.superseded === false),
-      // A completion whose ask came before it, such as a page's dismissed before the run ended.
+      ...derived.supersede.flatMap(({ id, until }) => {
+        const stored = known.get(id);
+        return stored?.superseded === false && stored.at < until ? [id] : [];
+      }),
+      // A completion whose ask came before it.
       ...decided.flatMap(({ subject, decision }) =>
         decision.state === "dropped" && decision.superseded ? [subject.id] : [],
       ),
@@ -792,8 +787,7 @@ export const make = Effect.gen(function* () {
       rearrived.length > 0 ||
       resolve.length > 0 ||
       supersede.length > 0 ||
-      reopen.length > 0 ||
-      derived.checks.length > 0;
+      reopen.length > 0;
     // Streaming text writes nothing; a restart reads those events again, which records nothing.
     if (relevant || eventsSinceCursor >= CURSOR_WRITE_EVERY) {
       yield* ledger.record({
@@ -803,7 +797,6 @@ export const make = Effect.gen(function* () {
         resolve,
         reopen,
         rearrive: rearrived,
-        checks: derived.checks,
       });
       eventsSinceCursor = 0;
       committed = last.sequence;
@@ -854,7 +847,7 @@ export const make = Effect.gen(function* () {
         at: dueAt,
         text:
           need.source === "ask"
-            ? (need.text ?? "Input")
+            ? (subjectOpenAsk(need.id, shell)?.text ?? need.text ?? "Input")
             : need.source === "guest"
               ? "Guest message"
               : REQUEST_LABELS[need.kind === "approval" ? "approval" : "input"],
@@ -864,7 +857,7 @@ export const make = Effect.gen(function* () {
     const decided = yield* Effect.forEach(due, ({ subject, shell }) =>
       decide(subject, shell).pipe(Effect.map((decision) => ({ subject, decision }))),
     );
-    yield* ledger.record({ subjects: decided, resolve: [], checks: [] });
+    yield* ledger.record({ subjects: decided, resolve: [] });
   });
 
   /** Today's digest once it is due, if anything needs the user. */
@@ -903,7 +896,6 @@ export const make = Effect.gen(function* () {
         },
       ],
       resolve: [],
-      checks: [],
     });
   });
 

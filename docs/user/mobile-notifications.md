@@ -32,17 +32,17 @@ If a switch will not stay on, the server could not accept the phone. Check its A
 
 ## What to expect
 
-You hear about a thread when it starts needing you: an approval, a question, a guest's message, or a
-turn that ends on a question or a decision for you. Failures alert too, even while a question waits. A finished turn
-alerts only when you started it with a message of your own. Turns that a wake, a watcher, another
-agent or a scheduled task started end without an alert, unless they end on a question.
+You hear about a thread when it starts needing you: an approval, a question, a guest's message, or
+something an agent asks you while it keeps working. Failures alert too, even while a question waits.
+A finished turn alerts only when you started it with a message of your own. Turns that a wake, a
+watcher, another agent or a scheduled task started end without an alert.
 
-A finished turn alerts right away. If T3 then finds that it ended on a question, the question
-replaces the "Done" notification on the phone without a second sound. The notification says what
-to decide, the choices the agent offered and why it matters, so you can answer from it without
-opening the thread. If that question had already ended when your answer arrives, for example
-because a newer one replaced it, the answer still goes out, the agent is told which question it
-answers, and the phone tells you it went to an older question. Each thing alerts once, also
+An agent's question alerts as soon as it asks. The notification says what to decide, the choices the
+agent offered and why it matters, so you can answer from it without opening the thread. If the
+question still waits when the turn ends, you get no separate "Done". If that question had already
+ended when your answer arrives, for example because the agent withdrew it, the answer still goes
+out, the agent is told which question it answers, and the phone tells you it went to an older
+question. Each thing alerts once, also
 when the server restarts or you use several devices, and choosing **No reply needed** never brings
 back the "Done".
 

@@ -77,7 +77,7 @@ const syncPageAsk = (
   },
 ) =>
   Effect.fn("HtmlToolkit.syncPageAsk")(function* (reference: { readonly attachmentId: string }) {
-    // The calling run's own ending repeats the page's question, so the detector skips that run.
+    // The page's ask takes the place of the calling run's Done.
     const runId = yield* threads.getThreadShell(input.threadId).pipe(
       Effect.map((shell) => shell?.activeRunId ?? undefined),
       Effect.orElseSucceed(() => undefined),

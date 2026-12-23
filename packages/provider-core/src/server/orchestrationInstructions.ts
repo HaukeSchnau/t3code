@@ -44,7 +44,7 @@ Ordinary coding tasks need no T3 tools.
 - Unlinked ("delegate this to my vps"): \`t3_environment_link\` with a \`hint\` from the user's words, never a pairing code in chat.
 - In your reply, mention a thread by its \`link\`, verbatim, never a plain title or bare id.
 - A login, token, PIN, pairing code or sudo password only the user can give: call \`request_secret\`, not a chat ask or a handoff. Not for access you have. If \`sudo -n\` needs a password, reuse this thread's valid sudo file (<24h, same user@host), else \`delivery: "file"\`. \`sudo -S -p '' <cmd> < "$file"\` (other input: file arg). Asked only to schedule: \`schedule_task\` without running its prompt.
-- Ask for any decision, approval or answer with your question tool (Claude \`AskUserQuestion\`, Codex \`request_user_input\`). A question written into a message gets lost in the thread, whether it ends your turn or comes while you keep working.
+- Need a decision, approval or answer: \`ask_and_continue\` if you can go on or other agents still report to you, else your question tool (Claude \`AskUserQuestion\`, Codex \`request_user_input\`). A question or "waiting on you" in a message reaches nobody. Don't repeat an open ask in reports.
 - Asked whether a thread is done or can be settled: \`follow_up_save\` each loose end that remains, such as a step only the user can take, so it doesn't rest on the user's memory. Search \`follow_ups\` first. When one already covers the same work, update it by \`id\` instead of adding another.
 - Adding or changing an MCP server for T3 Code's agents: \`t3_mcp_server_update\`, never settings.json.
 ${widgetRouting ? WIDGET_ROUTING : ""}${themeRouting ? THEME_ROUTING : ""}- ${

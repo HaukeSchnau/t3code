@@ -339,6 +339,8 @@
   "d3a26798256de86d": [["count", "plural", { "one": ["Intentó renderizar ", ["count"], " página HTML"], "other": ["Intentó renderizar ", ["count"], " páginas HTML"] }]],
   "2fdb19ea67ff5c1b": [["count", "plural", { "one": ["Envió ", ["count"], " mensaje"], "other": ["Envió ", ["count"], " mensajes"] }]],
   "d614e1263207ab30": [["count", "plural", { "one": ["Intentó enviar ", ["count"], " mensaje"], "other": ["Intentó enviar ", ["count"], " mensajes"] }]],
+  "02dd95ad9b6d0de3": [["count", "plural", { "one": ["Hizo ", ["count"], " pregunta"], "other": ["Hizo ", ["count"], " preguntas"] }]],
+  "ee0b7c365ae31ad0": [["count", "plural", { "one": ["Intentó hacer ", ["count"], " pregunta"], "other": ["Intentó hacer ", ["count"], " preguntas"] }]],
   "8c1d2bab52241228": [["count", "plural", { "one": ["Listó hilos ", ["count"], " vez"], "other": ["Listó hilos ", ["count"], " veces"] }]],
   "5939640a1b139c05": [["count", "plural", { "one": ["Intentó listar hilos ", ["count"], " vez"], "other": ["Intentó listar hilos ", ["count"], " veces"] }]],
   "231ec63090e5651e": [["count", "plural", { "one": ["Consultó el estado de tareas ", ["count"], " vez"], "other": ["Consultó el estado de tareas ", ["count"], " veces"] }]],
@@ -2201,6 +2203,7 @@
     ["status", "select", { "completed": "Renderizó una página HTML", "declined": "Se rechazó renderizar una página HTML", "failed": "No se pudo renderizar una página HTML", "inProgress": "Renderizando una página HTML", "other": "Renderizando una página HTML", "stopped": "Se dejó de renderizar una página HTML" }]
   ],
   "cee760b7b971a842": [["status", "select", { "completed": "Envió un mensaje", "declined": "Se rechazó enviar un mensaje", "failed": "No se pudo enviar un mensaje", "inProgress": "Enviando un mensaje", "other": "Enviando un mensaje", "stopped": "Se dejó de enviar un mensaje" }]],
+  "4b0ae30fcfbf0afa": [["status", "select", { "completed": "Hizo una pregunta", "declined": "Se rechazó hacer una pregunta", "failed": "No se pudo hacer una pregunta", "inProgress": "Haciendo una pregunta", "other": "Haciendo una pregunta", "stopped": "Se dejó de hacer una pregunta" }]],
   "946012c2d263ccd3": "Pensando",
   "e9425ec49c42b470": "Razonamiento",
   "547f96861c267f10": "Archivo leído",

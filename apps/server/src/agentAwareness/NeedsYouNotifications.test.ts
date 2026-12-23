@@ -500,7 +500,7 @@ const world = {
     })),
 };
 
-/** The thread with its asks: the turn-end ask of `run` raised now, or ended. */
+/** The thread with its asks: the ask of `run` raised now, or ended. */
 const asks = (
   w: World,
   thread: string,
@@ -623,38 +623,86 @@ describe("needs-you rules", () => {
 });
 
 describe("NeedsYouNotifications", () => {
-  it.effect("an ask replaces its run's Done quietly, and No reply needed sends nothing", () =>
+  it.effect(
+    "an ask that ended while its run went on leaves the run its Done; one open at its end takes it for good",
+    () =>
+      withDatabase(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(local(17));
+          const w = yield* makeWorld;
+          const outcomes = ["answered", "dismissed", "withdrawn", "open"] as const;
+          for (const thread of outcomes) yield* emit(w, world.thread(thread));
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const server = yield* makeServer(w);
+              for (const thread of outcomes) {
+                const asked = yield* asks(w, thread, [{ run: thread }]);
+                yield* server.emit(yield* world.message(thread, thread));
+                yield* server.emit(yield* world.run(thread, thread, "running"));
+                yield* server.emit(asked);
+                yield* TestClock.adjust("1 second");
+                const end = (status: ThreadAsk["status"]) =>
+                  Effect.flatMap(DateTime.now, (now) =>
+                    asks(w, thread, [{ run: thread, status, resolvedAt: DateTime.formatIso(now) }]),
+                  );
+                const ended = thread === "open" ? asked : yield* end(thread);
+                yield* server.emit(ended);
+                yield* TestClock.adjust("1 second");
+                yield* server.emit(yield* world.run(thread, thread, "completed"));
+                yield* TestClock.adjust("1 second");
+                // Every later change of the thread repeats its asks.
+                yield* server.emit(thread === "open" ? yield* end("dismissed") : ended);
+              }
+              assert.deepEqual(server.pushes, [
+                "Thread answered: Pick answered?",
+                "Thread answered: Done: T3 Code",
+                "Thread dismissed: Pick dismissed?",
+                "Thread dismissed: Done: T3 Code",
+                "Thread withdrawn: Pick withdrawn?",
+                "Thread withdrawn: Done: T3 Code",
+                "Thread open: Pick open?",
+              ]);
+              assert.deepEqual(w.returned, [...outcomes]);
+              // Clients that catch up later present the same Dones and no other.
+              assert.deepEqual(
+                (yield* server.subjects)
+                  .filter((subject) => subject.source === "run")
+                  .map(({ id, superseded }) => ({ id, superseded })),
+                [
+                  { id: "run:answered", superseded: false },
+                  { id: "run:dismissed", superseded: false },
+                  { id: "run:withdrawn", superseded: false },
+                ],
+              );
+            }),
+          );
+        }),
+      ),
+  );
+
+  it.effect("two asks of one run alert on their own, neither in the other's place", () =>
     withDatabase(
       Effect.gen(function* () {
         yield* TestClock.setTime(local(17));
         const w = yield* makeWorld;
         yield* emit(w, world.thread("t"));
+        const places: Array<string> = [];
         yield* Effect.scoped(
           Effect.gen(function* () {
-            const server = yield* makeServer(w);
-            yield* userRunEnds(server, "t", "r");
-            yield* server.emit(yield* asks(w, "t", [{ run: "r" }]));
-            yield* server.emit(yield* asks(w, "t", [{ run: "r", status: "dismissed" }]));
-            assert.deepEqual(server.pushes, [
-              "Thread t: Done: T3 Code",
-              "Thread t: Pick r? (silent)",
-            ]);
-            assert.deepEqual(w.returned, ["r"]);
-            // Clients read the same subjects, with the ask's end. The ask took the Done's place
-            // for good, so a client catching up after No reply needed presents neither.
-            const subjects = yield* server.subjects;
-            assert.deepEqual(
-              subjects.map(({ id, replaces, resolved, superseded }) => ({
-                id,
-                replaces,
-                resolved,
-                superseded,
-              })),
-              [
-                { id: "run:r", replaces: undefined, resolved: false, superseded: true },
-                { id: "ask:turn_end:r", replaces: "run:r", resolved: true, superseded: false },
-              ],
-            );
+            const server = yield* makeServer(w, {
+              deliver: (_token, push) => {
+                places.push(push.collapseKey);
+                return "accepted";
+              },
+            });
+            yield* server.emit(yield* world.message("t", "r"));
+            yield* server.emit(yield* world.run("t", "r", "running"));
+            const one = { run: "r", id: ThreadAskId.make("one"), text: "Ship it?" };
+            const two = { run: "r", id: ThreadAskId.make("two"), text: "Rotate the token?" };
+            yield* server.emit(yield* asks(w, "t", [one]));
+            yield* server.emit(yield* asks(w, "t", [one, two]));
+            assert.deepEqual(server.pushes, ["Thread t: Ship it?", "Thread t: Rotate the token?"]);
+            assert.deepEqual(places, ["ask:one", "ask:two"]);
           }),
         );
       }),
@@ -799,7 +847,7 @@ describe("NeedsYouNotifications", () => {
   );
 
   it.effect(
-    "a run that runs again under its id after it failed alerts, returns and is read at each end",
+    "a run that runs again under its id after it failed alerts and returns at each end",
     () =>
       withDatabase(
         Effect.gen(function* () {
@@ -809,25 +857,19 @@ describe("NeedsYouNotifications", () => {
           yield* Effect.scoped(
             Effect.gen(function* () {
               const server = yield* makeServer(w);
-              const sql = yield* SqlClient.SqlClient;
               yield* userRunEnds(server, "t", "r", "failed");
-              // A failure is not read for an ask.
-              assert.deepEqual(yield* sql`SELECT run_id FROM needs_you_checks`, []);
               // Its workspace preparation failed; the retry runs under the same id and succeeds.
               yield* TestClock.adjust("1 minute");
               yield* server.emit(yield* world.run("t", "r", "running", 1, "run.updated"));
               const end = yield* world.run("t", "r", "completed");
               yield* server.emit(end);
-              // A repeated update of the same end reads nothing again.
+              // A repeated update of the same end does nothing again.
               yield* server.emit(end);
               assert.deepEqual(server.pushes, [
                 "Thread t: Failed: T3 Code",
                 "Thread t: Done: T3 Code",
               ]);
               assert.deepEqual(w.returned, ["r", "r"]);
-              assert.deepEqual(yield* sql`SELECT run_id, ended_at FROM needs_you_checks`, [
-                { run_id: "r", ended_at: iso(local(17, 1)) },
-              ]);
             }),
           );
         }),
@@ -835,7 +877,7 @@ describe("NeedsYouNotifications", () => {
   );
 
   it.effect(
-    "checks each delivery right before it goes out: a device still waiting for Done gets only the ask, with a sound",
+    "checks each delivery right before it goes out: a device still waiting for Failed gets only the ask, with a sound",
     () =>
       withDatabase(
         Effect.gen(function* () {
@@ -849,7 +891,7 @@ describe("NeedsYouNotifications", () => {
               const server = yield* makeServer(w, {
                 tokens: ["ipad", "phone"],
                 deliver: (token, push) =>
-                  token === "ipad" && push.body.startsWith("Done")
+                  token === "ipad" && push.body.startsWith("Failed")
                     ? Deferred.succeed(ipadSending, undefined).pipe(
                         Effect.andThen(Deferred.await(release)),
                         Effect.as("accepted" as const),
@@ -858,15 +900,15 @@ describe("NeedsYouNotifications", () => {
               });
               yield* server.emit(yield* world.message("t", "r"));
               yield* server.emit(yield* world.run("t", "r", "running"));
-              yield* emit(w, yield* world.run("t", "r", "completed"));
-              // The iPad's Done is on its way when the run's ask arrives.
+              yield* emit(w, yield* world.run("t", "r", "failed"));
+              // The iPad's Failed is on its way when the ask for the run's lost question arrives.
               yield* Deferred.await(ipadSending);
-              yield* emit(w, yield* asks(w, "t", [{ run: "r" }]));
+              yield* emit(w, yield* asks(w, "t", [yield* lostAsk("r")]));
               yield* server.recorded;
               yield* Deferred.succeed(release, undefined);
               yield* server.settle;
               assert.deepEqual(server.pushes, [
-                "ipad Thread t: Done: T3 Code",
+                "ipad Thread t: Failed: T3 Code",
                 "ipad Thread t: Pick r? (silent)",
                 "phone Thread t: Pick r?",
               ]);
