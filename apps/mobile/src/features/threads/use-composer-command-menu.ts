@@ -445,6 +445,7 @@ export function useComposerCommandMenu({
             query: trigger.query,
             allowEmptyQuery: true,
             now,
+            threadOpens,
           })
         : [];
       const pullRequestItems = pullRequestSearch.entries.map((entry) => ({

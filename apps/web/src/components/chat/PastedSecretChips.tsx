@@ -51,7 +51,7 @@ export function PastedSecretChips(props: PastedSecretChipsProps) {
                 <Button
                   type="button"
                   size="xs"
-                  variant={duplicate ? "warning-outline" : "outline"}
+                  variant={duplicate ? "warning-outline" : "secondary"}
                 />
               }
             >
@@ -93,7 +93,7 @@ function KeyDetails(props: PastedSecretChipsProps & { item: PastedKey; duplicate
     ]) === null;
   if (confirming)
     return (
-      <div className="space-y-2 text-xs">
+      <div className="space-y-2 text-meta">
         <p>
           <T>The full key will appear in your draft and chat history if you send it.</T>
         </p>
@@ -114,7 +114,7 @@ function KeyDetails(props: PastedSecretChipsProps & { item: PastedKey; duplicate
       </div>
     );
   return (
-    <div className="space-y-2 text-xs">
+    <div className="space-y-2 text-meta">
       <div className="flex items-center gap-1">
         <Input
           size="compact"
@@ -189,7 +189,7 @@ function KeyDetails(props: PastedSecretChipsProps & { item: PastedKey; duplicate
         <Button
           type="button"
           size="xs"
-          variant="outline"
+          variant="secondary"
           disabled={busy}
           onClick={() => setConfirming(true)}
         >

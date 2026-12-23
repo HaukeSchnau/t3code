@@ -302,10 +302,6 @@ function HideOption(props: { readonly label: string; readonly onPress: () => voi
   );
 }
 
-const titleGroup = (kind: HostPressureKind) => (kind === "io" ? "cpu" : kind);
-const startsTitleGroup = (kinds: ReadonlyArray<HostPressureKind>, index: number) =>
-  index === 0 || titleGroup(kinds[index]!) !== titleGroup(kinds[index - 1]!);
-
 function compactKindLabel(resolve: MessageResolver, kind: HostPressureKind): string {
   switch (kind) {
     case "memory":
@@ -313,14 +309,15 @@ function compactKindLabel(resolve: MessageResolver, kind: HostPressureKind): str
     case "disk":
       return resolve(msg("Low disk space"));
     case "cpu":
-    case "io":
       return resolve(msg("High load"));
+    case "io":
+      return resolve(msg("Disk I/O waits"));
   }
 }
 
 function compactMachinesLabel(resolve: MessageResolver, strained: ReadonlyArray<Strained>): string {
-  const groups = new Set(strained.map((entry) => titleGroup(entry.kinds[0]!)));
-  if (groups.size > 1) return resolve(msg("System pressure"));
+  const kinds = new Set(strained.map((entry) => entry.kinds[0]!));
+  if (kinds.size > 1) return resolve(msg("System pressure"));
   return compactKindLabel(resolve, strained[0]!.kinds[0]!);
 }
 
@@ -334,9 +331,9 @@ function SingleMachineDetails(props: {
   const { pressure } = props.entry;
   return (
     <>
-      {props.entry.kinds.map((kind, index) => (
+      {props.entry.kinds.map((kind) => (
         <View key={kind} layout={{ gap: 4 }}>
-          {startsTitleGroup(props.entry.kinds, index) ? (
+          {props.entry.kinds.length > 1 ? (
             <Text fontSize={13} fontWeight="medium" color={theme.foreground}>
               {m(hostPressureTitle(kind, props.machineName))}
             </Text>
@@ -362,9 +359,9 @@ function MachinesDetails(props: {
   );
   return (
     <>
-      {kinds.map((kind, index) => (
+      {kinds.map((kind) => (
         <View key={kind} layout={{ gap: 4 }}>
-          {startsTitleGroup(kinds, index) ? (
+          {kinds.length > 1 ? (
             <Text fontSize={13} fontWeight="medium" color={theme.foreground}>
               {m(hostPressureTitle(kind, null))}
             </Text>

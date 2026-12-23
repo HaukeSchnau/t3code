@@ -58,6 +58,7 @@ import { SecretSourceSelect } from "../settings/SecretSourceInput";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { Kbd } from "../ui/kbd";
 import { Text } from "../ui/text";
+import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { WorkLogRow } from "./WorkLog";
 
@@ -317,23 +318,34 @@ function PendingSecretRequestForm(props: {
             {item.label}
           </label>
         )}
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <span
-                tabIndex={0}
-                aria-describedby={privacyId}
-                className="ms-auto flex shrink-0 items-center gap-1 py-0.5 whitespace-nowrap text-meta text-muted-foreground"
-              />
-            }
+        <Popover>
+          <PopoverTrigger
+            type="button"
+            openOnHover
+            aria-describedby={privacyId}
+            className="ms-auto shrink-0"
           >
-            <ShieldCheckIcon className="size-3 shrink-0" aria-hidden />
-            <span className="@max-[30rem]/secret-card:sr-only">
-              {secretRequestPrivacyLabel(item, messages)}
+            <span className="flex min-h-6 cursor-pointer items-center gap-1 whitespace-nowrap text-meta text-muted-foreground hover:text-foreground">
+              <ShieldCheckIcon className="size-3 shrink-0" aria-hidden />
+              <span className="@max-[30rem]/secret-card:sr-only">
+                {secretRequestPrivacyLabel(item, messages)}
+              </span>
             </span>
-          </TooltipTrigger>
-          <TooltipPopup>{secretRequestPrivacyNote(item, messages)}</TooltipPopup>
-        </Tooltip>
+          </PopoverTrigger>
+          <PopoverPopup
+            aria-label={item.label}
+            side="top"
+            align="end"
+            width="sm"
+            padding="compact"
+            touchBackdrop
+          >
+            <p className="text-label wrap-anywhere">{item.label}</p>
+            <p className="text-meta text-muted-foreground">
+              {secretRequestPrivacyNote(item, messages)}
+            </p>
+          </PopoverPopup>
+        </Popover>
       </div>
       <span id={privacyId} className="sr-only">
         {secretRequestPrivacyNote(item, messages)}

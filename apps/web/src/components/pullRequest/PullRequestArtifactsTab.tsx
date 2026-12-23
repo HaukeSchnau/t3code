@@ -17,7 +17,7 @@ import {
 import { useImperativeHandle, useState, type Ref } from "react";
 
 import { useOpenLink } from "~/browser/useOpenLink";
-import { Button } from "~/components/ui/button";
+import { Button, InlineButton } from "~/components/ui/button";
 import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from "~/components/ui/empty";
 import { Spinner } from "~/components/ui/spinner";
 import { Toggle, ToggleGroup } from "~/components/ui/toggle-group";
@@ -43,15 +43,15 @@ function HtmlArtifact({
   const html = data?.html;
   if (html === undefined) {
     return (
-      <div className="p-3 text-sm text-muted-foreground">
+      <div className="p-3 text-body text-muted-foreground">
         {error ?? (data ? gt`Preview unavailable` : <Spinner tone="muted" size="sm" />)}
       </div>
     );
   }
   const preview = approved === html;
   return (
-    <div className="mx-2 overflow-hidden rounded-lg border">
-      <div className="flex items-center justify-between border-b p-1.5">
+    <div className="mx-2 overflow-hidden rounded-card surface-card">
+      <div className="flex items-center justify-between border-b border-divider p-1.5">
         <ToggleGroup
           aria-label={name}
           value={[preview ? "preview" : "source"]}
@@ -68,7 +68,7 @@ function HtmlArtifact({
             <T>Preview</T>
           </Toggle>
         </ToggleGroup>
-        <span className="px-2 font-mono text-xs text-muted-foreground">HTML</span>
+        <span className="px-2 font-mono text-meta text-muted-foreground">HTML</span>
       </div>
       {preview ? (
         <iframe
@@ -79,9 +79,7 @@ function HtmlArtifact({
           className="block h-[60dvh] w-full border-0 bg-white"
         />
       ) : (
-        <pre className="max-h-80 overflow-auto bg-muted/30 p-3 font-mono text-xs leading-relaxed">
-          {html}
-        </pre>
+        <pre className="max-h-80 overflow-auto surface-well p-3 font-mono text-meta">{html}</pre>
       )}
     </div>
   );
@@ -160,22 +158,32 @@ export default function PullRequestArtifactsTab({
           <>
             <Icon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
             <span className="min-w-0 flex-1">
-              <span className="block text-sm font-medium wrap-anywhere">{item.name}</span>
-              <span className="flex items-center gap-2 text-xs text-muted-foreground">
+              <span className="block text-label wrap-anywhere">{item.name}</span>
+              <span className="flex items-center gap-2 text-meta text-muted-foreground">
                 {item.author ? <span className="truncate">@{item.author}</span> : null}
                 {item.commitSha ? <code>{item.commitSha.slice(0, 7)}</code> : null}
               </span>
             </span>
           </>
         );
-        const row =
-          "group flex w-full items-center gap-3 rounded-md px-2 py-2.5 text-left hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset";
+        const link = (
+          <a
+            href={url}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={(event) => {
+              event.preventDefault();
+              void openLink(url, { event }).catch(console.error);
+            }}
+          />
+        );
         return (
-          <section key={item.number} className="border-b border-border/60 py-1">
+          <section key={item.number} className="border-b border-divider py-1">
             {expandable ? (
-              <button
-                type="button"
-                className={row}
+              <Button
+                variant="ghost"
+                size="multiline"
+                className="group w-full justify-start text-start"
                 aria-expanded={open}
                 onClick={() => setExpanded(open ? null : item.number)}
               >
@@ -184,7 +192,7 @@ export default function PullRequestArtifactsTab({
                   aria-hidden
                   className="size-4 shrink-0 text-muted-foreground group-aria-expanded:rotate-90"
                 />
-              </button>
+              </Button>
             ) : null}
             {open && item.markdown !== null ? (
               <PullRequestMarkdown
@@ -202,25 +210,24 @@ export default function PullRequestArtifactsTab({
                 input={{ ...input, html: { number: item.number, updatedAt: item.htmlUpdatedAt } }}
               />
             ) : null}
-            {open || !expandable ? (
-              <a
-                href={url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className={
-                  !expandable
-                    ? row
-                    : "inline-flex items-center gap-1 p-2 text-xs text-muted-foreground hover:text-foreground"
-                }
-                onClick={(event) => {
-                  event.preventDefault();
-                  void openLink(url, { event }).catch(console.error);
-                }}
+            {expandable ? (
+              open ? (
+                <InlineButton tone="muted" className="m-2" render={link}>
+                  {host.openLabel}
+                  <ExternalLinkIcon aria-hidden className="size-3.5 shrink-0" />
+                </InlineButton>
+              ) : null
+            ) : (
+              <Button
+                variant="ghost"
+                size="multiline"
+                className="w-full justify-start text-start"
+                render={link}
               >
-                {expandable ? host.openLabel : label}
+                {label}
                 <ExternalLinkIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-              </a>
-            ) : null}
+              </Button>
+            )}
           </section>
         );
       })}
@@ -228,13 +235,13 @@ export default function PullRequestArtifactsTab({
         <div className="flex justify-between py-3">
           <Button
             size="xs"
-            variant="outline"
+            variant="secondary"
             disabled={page === 1}
             onClick={() => setPage(page - 1)}
           >{gt`Previous`}</Button>
           <Button
             size="xs"
-            variant="outline"
+            variant="secondary"
             disabled={!data?.hasNextPage}
             onClick={() => setPage(page + 1)}
           >{gt`Next`}</Button>

@@ -373,7 +373,9 @@ it("swaps the collapsed composer's send button for Stop while a turn can be stop
 
 it("previews the action the held modifier selects after paste resets shortcut state", async () => {
   const props = setup();
-  await using screen = await render(<ComposerPrimaryActions {...props} hasSendableContent />);
+  await using screen = await render(
+    <ComposerPrimaryActions {...props} compactBeforeSendTokens={null} hasSendableContent />,
+  );
   const send = () => screen.getByRole("button", { name: /(Steer|Queue) message/ }).element();
   const modifier = navigator.platform.toLowerCase().includes("mac") ? "metaKey" : "ctrlKey";
   const key = modifier === "metaKey" ? "Meta" : "Control";

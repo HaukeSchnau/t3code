@@ -173,6 +173,7 @@ export function NoProjectsComposer({
           resumeCompactionTokens={null}
           keepFullHistory={false}
           onToggleKeepFullHistory={() => {}}
+          indirectUploadRoute={null}
           attachmentUploadsCapabilityKnown={serverConfig !== null}
           supportsAttachmentUploads={capabilities?.attachmentUploads === true}
           supportsQuestionAttachments={capabilities?.questionAttachments === true}

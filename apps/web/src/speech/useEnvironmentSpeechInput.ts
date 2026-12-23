@@ -42,7 +42,7 @@ import {
   useClientSettingsHydrated,
 } from "../hooks/useSettings";
 import { useIsClientHostEnvironment } from "../state/clientHostEnvironment";
-import { usePrimaryEnvironmentId } from "../state/environments";
+import { useEnvironment, usePrimaryEnvironmentId } from "../state/environments";
 import { environmentPresentations } from "../state/presentation";
 import { useEnvironmentScope, usePreparedConnection } from "../state/session";
 import { useAppleSpeechLocales } from "./appleSpeech";

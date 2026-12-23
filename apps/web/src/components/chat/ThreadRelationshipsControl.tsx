@@ -1429,7 +1429,10 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
     );
 
   const lineageRunningCount =
-    unlinkedRunningCount + (groups.find((group) => group.id === "active")?.rows.length ?? 0);
+    unlinkedRunningCount +
+    (groups
+      .find((group) => group.id === "active")
+      ?.rows.filter((row) => lineageRowStatus(row) === "running").length ?? 0);
   const lineageItemCount =
     (delegatedFrom === undefined ? 0 : 1) +
     groups.reduce((sum, group) => sum + group.rows.length, 0) +

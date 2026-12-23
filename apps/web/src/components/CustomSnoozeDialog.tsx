@@ -353,7 +353,6 @@ export function CustomSnoozeDialog() {
           </DialogPanel>
           <DialogFooter>
             <Button
-              size="standard"
               type="button"
               size="multiline"
               variant="ghost-muted"

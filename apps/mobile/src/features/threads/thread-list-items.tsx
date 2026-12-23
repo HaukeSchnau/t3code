@@ -1829,7 +1829,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     threadCanChangeProject(thread) &&
     thread.archivedAt === null;
   const navigation = useNavigation();
-  const handleOpenIssues = useCallback(() => {
+  const handleOpenIssues = () => {
     const issues = thread.issues;
     if (!issues || !firstIssue || !issueBadgeLabel) return;
     const openIssue = (issue: ThreadIssueLink) =>
@@ -1852,7 +1852,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         onPress: () => openIssue(issue),
       })),
     );
-  }, [firstIssue, issueBadgeLabel, navigation, thread.environmentId, thread.issues]);
+  };
   const handleRegenerateTitle = useCallback(
     () => onRegenerateThreadTitle(thread),
     [onRegenerateThreadTitle, thread],

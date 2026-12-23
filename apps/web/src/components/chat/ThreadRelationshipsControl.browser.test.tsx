@@ -410,7 +410,10 @@ it("lays a right-to-left title out right to left in the Lineage row tooltip", as
   expect(tooltipTitle.element().getAttribute("dir")).toBe("rtl");
 });
 
-it("shows a queued follow-up to a linked-environment thread in that thread's one row", async () => {
+it.each([
+  { followUp: "running", running: 1 },
+  { followUp: "pending", running: 0 },
+])("shows a linked-environment thread in one row, its follow-up $followUp", async (given) => {
   setup();
   const projection = makeThreadProjectionFixture();
   const remoteChild = {
@@ -445,7 +448,7 @@ it("shows a queued follow-up to a linked-environment thread in that thread's one
     ...projection,
     subagents: [
       task("delegate", "completed", "2026-12-17T12:45:00.000Z", "2026-12-17T13:10:59.000Z"),
-      task("follow-up-1", "running", "2026-12-17T13:11:37.000Z", null),
+      task("follow-up-1", given.followUp, "2026-12-17T13:11:37.000Z", null),
       task("follow-up-2", "pending", "2026-12-17T13:15:09.000Z", null),
     ],
   };
@@ -457,7 +460,8 @@ it("shows a queued follow-up to a linked-environment thread in that thread's one
       showSideChats
     />,
   );
-  await expect.element(screen.getByText("1 running", { exact: true })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: /Remote work/ })).toBeVisible();
+  expect(screen.getByText("1 running", { exact: true }).all()).toHaveLength(given.running);
   // Previous agents stays collapsed, so every visible row is in the active group.
   expect(screen.getByRole("button", { name: /Remote work/ }).all()).toHaveLength(1);
 });

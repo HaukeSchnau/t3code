@@ -258,6 +258,9 @@ function layoutBesideCard(
   width: number,
   cardReserve: number,
 ) {
+  // The chat centers beside a card, but in the whole canvas when the reserve is only its padding.
+  const noCardReserve = measurements.padding - DETAILS_CARD_CLEARANCE;
+  const centerReserve = Math.min(cardReserve, 2 * (cardReserve - noCardReserve));
   return resolveChatCanvasLayout({
     container: { width, height: measurements.height },
     preview: null,
@@ -270,6 +273,7 @@ function layoutBesideCard(
       right: width - cardReserve + measurements.detailsCardWidth,
       bottom: 0,
     },
+    laneWidth: width - centerReserve,
   });
 }
 
@@ -354,6 +358,8 @@ function reserveWaitingCardLane(
   const { width, padding, maxChatWidth } = measurements;
   const lane = waitingCardLane(measurements);
   const { chat, htmlPreview } = lane.layout;
+  const reserve = lane.liveCardReserve;
+  const noCardReserve = padding - DETAILS_CARD_CLEARANCE;
   return {
     layout: {
       ...layout,
@@ -369,9 +375,9 @@ function reserveWaitingCardLane(
       },
     },
     // resolveChatCanvasLayout's end inset beside the stand-in, for the live width: the chat stops
-    // at the card's clearance, a chat at full width is pushed off center by it, and its left edge
-    // stays within maxChatLeft.
-    chatLaneInsetEnd: `max(0px, min(${lane.liveCardReserve} - ${padding - DETAILS_CARD_CLEARANCE}px, 2 * ${lane.liveCardReserve} + ${DETAILS_CARD_CLEARANCE * 2 + maxChatWidth}px - 100%), 100% - ${lane.maxChatLeft * 2 + maxChatWidth}px)`,
+    // at the card's clearance, a chat at full width centers as in layoutBesideCard as far as its
+    // padding allows, and its left edge stays within maxChatLeft.
+    chatLaneInsetEnd: `max(0px, ${reserve} - ${noCardReserve}px, min(${reserve}, 2 * (${reserve} - ${noCardReserve}px), 100% - ${padding * 2 + maxChatWidth}px), 100% - ${lane.maxChatLeft * 2 + maxChatWidth}px)`,
   };
 }
 

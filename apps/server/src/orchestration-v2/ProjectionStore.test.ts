@@ -9368,7 +9368,6 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             pendingRuntimeRequest: null,
             limitRecovery: sqlShell.limitRecovery,
             snoozedUntil: sqlShell.snoozedUntil,
-            providerInstanceId: sqlShell.providerInstanceId,
             modelSelection: sqlShell.modelSelection,
           });
         } else assert.isUndefined(candidate);

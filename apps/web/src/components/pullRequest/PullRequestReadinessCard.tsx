@@ -604,7 +604,7 @@ export function PullRequestReadinessCard({
           </ReadinessRow>
         ) : null}
       </div>
-      {primary ? (
+      {primary || note ? (
         <div className="px-3 pt-1 pb-3">
           <div className="flex min-w-0 items-stretch">
             {primaryMenu ? (
@@ -631,7 +631,9 @@ export function PullRequestReadinessCard({
               primary
             )}
           </div>
-          {note ? <div className="mt-2 text-meta text-muted-foreground">{note}</div> : null}
+          {note ? (
+            <div className={cn("text-meta text-muted-foreground", primary && "mt-2")}>{note}</div>
+          ) : null}
         </div>
       ) : null}
     </div>

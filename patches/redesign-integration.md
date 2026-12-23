@@ -44,20 +44,19 @@ conflicts. Fork UI follows the redesign's design-system lint (type roles, `surfa
 1. Fetch: `jj git fetch --remote origin`, then
    `git fetch upstream 'refs/heads/maria/redesign/*:refs/remotes/upstream/maria/redesign/*'`.
    Note the commit `redesign@origin` points at: the refresh rebuilds that head.
-2. Rebase the merge onto both new heads:
-   `jj rebase -s <merge> -d main@origin -d maria/redesign/6-workspace-panes@upstream --skip-emptied --ignore-immutable`
+2. Copy the stack onto both new heads, in a workspace of its own:
+   `jj duplicate <merge> <commits to keep> --onto main@origin --onto maria/redesign/6-workspace-panes@upstream`
    with `--config ui.conflict-marker-style=git`. Find the merge with
-   `jj log -r 'description(glob:"merge: run Maria*") & ::redesign@origin'`. `trunk()` is
-   `redesign@origin`, so jj treats the whole bookmark as immutable; commands that rewrite it while
-   resolving need `--ignore-immutable` too. jj carries the earlier resolutions, so only new
-   collisions need work.
+   `jj log -r 'description(glob:"merge: run Maria*") & ::redesign@origin'`, and keep each commit above
+   it that `main` lacks. Rebasing the stack itself would also rewrite other workspaces' work built on
+   `redesign`. jj carries the earlier resolutions, so only new collisions need work.
 3. Resolve new conflicts in the merge first (resolutions only), then in the commits above it.
    When manifests changed, run `pnpm run fork:lockfile` and fold the lockfiles into the merge.
-   `--skip-emptied` drops a layer commit only when its replay is empty, as an exact backport
-   leaves it. Read the layer (`jj log -r '<merge>::redesign'`) and abandon commits that `main`
-   now has in adapted form.
-4. Catalog conflicts are derived output: take either side, rerun `gt generate` in `apps/web`, and
-   fold the result into the catalog commit. New fork strings carry their English text in every
+   A dropped backport can take its redesign styling with it. For each file those commits touched,
+   compare what production adds to the old `main` with what the new head adds to the new one.
+4. Merge conflicted catalogs key by key, never by taking one side, which loses translations. Then
+   run `gt generate` in `apps/web` and `apps/mobile`, and fill entries that fell back to English
+   from the old head, `main` and Maria's stack. New fork strings carry their English text in every
    locale.
 5. Prove it the way a sync does (typecheck, `vp run check:changed`, the web suites, a dev server
    pass on seeded data). Tag the head you rebuilt
@@ -135,6 +134,28 @@ A refresh keeps the redesign's file for these, so the next one need not port the
 - The worktree check shows the project in its details (upstream's `check-project` stage): the
   redesign's setup row has no details pane, so it shows only "Checking project and base branch"
   and hides Cancel and Work locally until setup starts.
+- Small changes to markup the redesign rewrote:
+  - A summary under the folded Authorized clients section while it loads (#59866): that section has
+    no summary line.
+  - Larger borderless buttons in the image dialog (#58350): it has its own toolbar.
+  - The split command-notice label (#57355): wake rows already put the outcome first.
+  - Setup errors under a collapsed worktree card (#60807): failed rows open to them.
+  - Account initials on model rows (#57154): rows name the provider. The model picker's sidebar
+    does show them.
+  - Glass behind the composer and banners (#40813): the redesign has no glass.
+  - The tapered voice capsule over the window (#58154): `ComposerSpeechButton` draws the level.
+  - Upstream's startup saving for file icons (#59860): the redesign already loads them lazily.
+  - "Cancelled" above a message (#63018): it stays a caption below the bubble.
+  - Inset focus rings (#57635) and the palette's selection colors (#58336, #61036).
+  - Localized uppercase labels on mobile (#63285): labels are in sentence case.
+  - The pending handoff row in the timeline's footer.
+  - Links on the thread names inside a notice (#62957): `TimelineWakeRow` opens them from its own
+    button or list, so `splitThreadNames` is gone.
+- A click on a filename includes it in a commit (#58558, #61034): the redesign's dialog always shows
+  checkboxes, and the filename opens the file.
+- Hide terminal (#57530): terminals are tabs, so the button appears only in a popped-out thread.
+- Codex compaction sizes: Maria's count accepts only a reading from the same turn, so upstream's
+  second count from the latest usage stays out of `CodexAdapter.ts`.
 
 ## Known gaps
 

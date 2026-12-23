@@ -27,7 +27,7 @@ import {
   SearchXIcon,
   TerminalIcon,
 } from "lucide-react";
-import { msg, mSource as resolveMessage, useGT, useMessages } from "gt-react";
+import { msg, mSource, useGT, useMessages } from "gt-react";
 import {
   Children,
   memo,

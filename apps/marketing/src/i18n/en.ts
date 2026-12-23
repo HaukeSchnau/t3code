@@ -35,16 +35,10 @@ export const en = {
     heroSource: "Steal our code",
     appOfTheYear: "App of the Year",
     sourceLink: "Steal our code (legally)",
-    alsoOnPhone: "Also on your phone:",
     screenshotAlt:
       "T3 Code with the thread list beside an open Claude thread, whose docked details card shows its branch, changes, linked pull request with passing checks, usage limits, context, an automation and a fork",
     endorsementsTitle: "Tolerated by over {users} devs",
-    endorsementsSub: "Some of them even tweeted about it.",
-    endorsementsLabel: "Developer endorsements",
-    readPost: "Read {handle}'s post on X",
     harnessTitle: ["Bring your", "own sub."],
-    harnessBody:
-      "T3 Code doesn't resell tokens. Plug in Claude Code, Codex, Antigravity, OpenCode, Grok Build, or Muse Code with the credentials you already have. We orchestrate them, you keep your plan.",
     googleSignIn: "Google sign-in",
     browserSignIn: "Browser sign-in",
     phoneAlt: "T3 Code on a phone, listing agent threads from three machines",
@@ -67,27 +61,6 @@ export const en = {
       done: "It's built and ready to try.",
     },
     relayDone: "Done",
-    harnessPoints: [
-      "No keys resold. No quota caps.",
-      "Switch models mid-thread.",
-      "More harnesses shipping weekly.",
-    ],
-    gitVisualLabel:
-      "Illustration of the T3 Code Git workflow: review a diff, commit and push changes, and open a pull request.",
-    prReady: "Ready",
-    prCommits: "3 commits",
-    viewDiff: "View diff",
-    openPullRequest: "Open pull request",
-    commitPush: "Commit & push",
-    gitTitle: "One button to commit, push, and make a PR.",
-    gitBody:
-      "Every agent thread writes to its own branch. When it's good, one button opens the PR on GitHub with a generated title, body and changelog. No terminal dance required.",
-    gitPoints: [
-      "Auto-generated PR titles & bodies",
-      "Inline diff review before you push",
-      "Draft PRs, stack PRs, amend PRs",
-      "Works with your existing GitHub auth",
-    ],
     openTitle: "If you don't like something, fork it.",
     openLead: "Every line is open source.",
     openPoints: [
@@ -95,13 +68,7 @@ export const en = {
       { lead: "Add an agent.", rest: "Wire in your own tools, models, and flows." },
       { lead: "Ship your own build.", rest: "Self-host it, or ship it under your own name." },
     ],
-    stars: "{stars} stars",
-    forkOnGithub: "Fork on GitHub",
-    browseSource: "Browse source",
     ctaTitle: ["Your agents deserve", "better than a terminal."],
-    ctaSub:
-      "T3 Code is free, open source and fast. Install it, plug in the harness you already pay for, and let your agents get to work.",
-    otherPlatforms: "Other platforms",
   },
   download: {
     title: "Download T3 Code for macOS, Windows, and Linux | T3 Code",

@@ -391,7 +391,7 @@ function Row(props: {
           </span>
         )}
         {props.subdetail === undefined ? null : (
-          <span className="text-2xs leading-4 text-muted-foreground [overflow-wrap:anywhere]">
+          <span className="text-caption leading-4 text-muted-foreground [overflow-wrap:anywhere]">
             {props.subdetail}
           </span>
         )}

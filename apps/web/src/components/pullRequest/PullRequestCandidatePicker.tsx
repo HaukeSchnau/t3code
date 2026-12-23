@@ -81,7 +81,12 @@ export function PullRequestCandidatePicker<T>({
         {icon}
       </Button>
     ) : (
-      <Button size="xs" variant="ghost-muted" aria-disabled={disabled || undefined}>
+      <Button
+        size="xs"
+        variant="ghost-muted"
+        aria-disabled={disabled || undefined}
+        aria-label={label}
+      >
         {icon}
         {text}
       </Button>

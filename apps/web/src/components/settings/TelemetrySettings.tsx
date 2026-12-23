@@ -27,7 +27,7 @@ import {
   AlertDialogPopup,
   AlertDialogTitle,
 } from "../ui/alert-dialog";
-import { Button } from "../ui/button";
+import { Button, InlineButton } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SettingsRow } from "./settingsLayout";
@@ -80,7 +80,7 @@ function HostList({ hosts }: { readonly hosts: ReadonlyArray<TelemetryHost> }) {
   const m = useMessages();
   const note = useHostNote();
   return (
-    <ul className="w-full text-xs">
+    <ul className="w-full text-meta">
       {hosts.map((host) => (
         <li key={host.environmentId} className="flex items-baseline gap-3 py-0.5">
           <span className="min-w-0 flex-1 truncate text-foreground">{host.label}</span>
@@ -160,10 +160,10 @@ function TelemetryChangeDialog({
             {m(tier === "off" ? OFF_CONFIRMATION : TIER_DESCRIPTIONS[tier])}
           </AlertDialogDescription>
         </AlertDialogHeader>
-        <div className="flex flex-col gap-3 px-6 pb-4 text-sm">
+        <div className="flex flex-col gap-3 px-6 pb-4 text-body">
           {raised.length > 0 ? (
             <fieldset>
-              <legend className="pb-1 text-xs text-muted-foreground">
+              <legend className="pb-1 text-meta text-muted-foreground">
                 <T>Also send more from</T>
               </legend>
               {raised.map((host) => (
@@ -182,18 +182,18 @@ function TelemetryChangeDialog({
                     }}
                   />
                   <span className="min-w-0 flex-1 truncate">{host.label}</span>
-                  <span className="shrink-0 text-xs text-muted-foreground">{note(host)}</span>
+                  <span className="shrink-0 text-meta text-muted-foreground">{note(host)}</span>
                 </label>
               ))}
             </fieldset>
           ) : null}
-          <p className="text-xs text-muted-foreground">
+          <p className="text-meta text-muted-foreground">
             {applied === "" ? null : gt`Applies to: ${{ names: applied }}.`}
             {unchanged === "" ? null : <> {gt`Not changed: ${{ names: unchanged }}.`}</>}
           </p>
         </div>
         <AlertDialogFooter>
-          <AlertDialogClose disabled={saving} render={<Button variant="outline" />}>
+          <AlertDialogClose disabled={saving} render={<Button variant="secondary" />}>
             <T>Cancel</T>
           </AlertDialogClose>
           <Button disabled={saving} onClick={confirm}>
@@ -249,64 +249,64 @@ export function TelemetrySettings() {
     lock === null && tier !== null && telemetryFleet.changeStep(tier) !== "none";
 
   return (
-    <SettingsRow
-      {...setting("telemetry")}
-      description={
-        <>
-          {lock !== null
-            ? `${note(lock)}.`
-            : tier === null
-              ? gt`Loading…`
-              : m(TIER_DESCRIPTIONS[tier])}{" "}
-          <a
-            className="underline underline-offset-2 hover:text-foreground"
-            href={PRIVACY_POLICY_URL}
-            target="_blank"
-            rel="noreferrer noopener"
-          >
-            <T>Learn more</T>
-          </a>
-        </>
-      }
-      control={
-        <div className="w-full sm:w-40">
-          <Select
-            value={tier}
-            disabled={tier === null || lock !== null}
-            onValueChange={(next) => {
-              const chosen = TIERS.find((candidate) => candidate === next);
-              if (chosen !== undefined) choose(chosen);
-            }}
-          >
-            <SelectTrigger size="sm" className="w-full min-w-0" aria-label={gt`Telemetry level`}>
-              <SelectValue>{tier === null ? null : m(TIER_LABELS[tier])}</SelectValue>
-            </SelectTrigger>
-            <SelectPopup align="end" alignItemWithTrigger={false}>
-              {TIERS.map((candidate) => (
-                <SelectItem key={candidate} value={candidate}>
-                  {m(TIER_LABELS[candidate])}
-                </SelectItem>
-              ))}
-            </SelectPopup>
-          </Select>
-        </div>
-      }
-    >
-      {failed.length > 0 || differing.length > 0 || canApplyAgain ? (
-        <div className="flex flex-col items-start gap-1 pb-2">
-          {failed.length > 0 ? (
-            <p role="alert" className="text-xs text-destructive">
-              {gt`Not changed: ${{ names: failed.join(", ") }}.`}
-            </p>
-          ) : null}
-          {differing.length > 0 ? <HostList hosts={differing} /> : null}
-          {canApplyAgain ? (
-            <Button variant="outline" size="xs" onClick={() => choose(tier)}>
-              <T>Apply everywhere</T>
-            </Button>
-          ) : null}
-        </div>
-      ) : null}
+    <>
+      <SettingsRow
+        {...setting("telemetry")}
+        description={
+          <>
+            {lock !== null
+              ? `${note(lock)}.`
+              : tier === null
+                ? gt`Loading…`
+                : m(TIER_DESCRIPTIONS[tier])}{" "}
+            <InlineButton
+              tone="link"
+              render={<a href={PRIVACY_POLICY_URL} target="_blank" rel="noreferrer noopener" />}
+            >
+              <T>Learn more</T>
+            </InlineButton>
+          </>
+        }
+        control={
+          <div className="w-full sm:w-40">
+            <Select
+              value={tier}
+              disabled={tier === null || lock !== null}
+              onValueChange={(next) => {
+                const chosen = TIERS.find((candidate) => candidate === next);
+                if (chosen !== undefined) choose(chosen);
+              }}
+            >
+              <SelectTrigger size="sm" className="w-full min-w-0" aria-label={gt`Telemetry level`}>
+                <SelectValue>{tier === null ? null : m(TIER_LABELS[tier])}</SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
+                {TIERS.map((candidate) => (
+                  <SelectItem key={candidate} value={candidate}>
+                    {m(TIER_LABELS[candidate])}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+          </div>
+        }
+      >
+        {failed.length > 0 || differing.length > 0 || canApplyAgain ? (
+          <div className="flex flex-col items-start gap-1 pb-2">
+            {failed.length > 0 ? (
+              <p role="alert" className="text-meta text-destructive-foreground">
+                {gt`Not changed: ${{ names: failed.join(", ") }}.`}
+              </p>
+            ) : null}
+            {differing.length > 0 ? <HostList hosts={differing} /> : null}
+            {canApplyAgain ? (
+              <Button variant="secondary" size="xs" onClick={() => choose(tier)}>
+                <T>Apply everywhere</T>
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
+      </SettingsRow>
       {confirming === null ? null : (
         <TelemetryChangeDialog
           tier={confirming}
@@ -316,6 +316,6 @@ export function TelemetrySettings() {
           }}
         />
       )}
-    </SettingsRow>
+    </>
   );
 }

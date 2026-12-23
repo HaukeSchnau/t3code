@@ -10,7 +10,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { render } from "../../../test/render";
 import { environmentCatalog } from "../../connection/catalog";
-import { serverEnvironment } from "../../state/server";
+import { providersByEnvironmentIgnoringCheckedAtAtom } from "../../state/server";
 import { ChatGptWelcomeCoordinator } from "./ChatGptWelcomeCoordinator";
 
 const environmentId = EnvironmentId.make("local");
@@ -52,8 +52,8 @@ describe("ChatGptWelcomeCoordinator", () => {
               { skipInitialRun: true },
             ],
             [
-              serverEnvironment.configProjection({ environmentId, input: {} }),
-              AsyncResult.success({ source: "live", config: { providers } }),
+              providersByEnvironmentIgnoringCheckedAtAtom,
+              new Map([[environmentId, providers]]),
               { skipInitialRun: true },
             ],
           ]}

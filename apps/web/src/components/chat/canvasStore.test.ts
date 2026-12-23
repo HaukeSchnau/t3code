@@ -153,7 +153,7 @@ describe("chat canvas model", () => {
 
     it("keeps the chat still while the panel slides past it", () => {
       const opening = transitioning(settled(1116), 576, 936);
-      expect(resolve(opening).chat).toEqual({ left: 56, width: 736, insetStart: 0, insetEnd: 88 });
+      expect(resolve(opening).chat).toEqual({ left: 48, width: 736, insetStart: 0, insetEnd: 104 });
     });
 
     it("carries on from the interrupted frame when a transition is replaced", () => {
@@ -165,7 +165,11 @@ describe("chat canvas model", () => {
       ] as const) {
         const interrupted = transitioning(settled(from), to, interruptedAt);
         const reversed = transitioning(interrupted, from);
-        expect(resolve(reversed)).toEqual(resolve(interrupted));
+        const { liveInsetEnd, ...frame } = resolve(interrupted);
+        expect(resolve(reversed)).toEqual({
+          ...frame,
+          liveInsetEnd: expect.closeTo(liveInsetEnd, 6),
+        });
         expect(resolve({ ...reversed, width: from })).toMatchObject({
           chat: resolve(settled(from)).chat,
         });

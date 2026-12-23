@@ -5485,7 +5485,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         skippedRefresh &&
         entry.additions === 0 &&
         entry.deletions === 0 &&
-        !changedFilesWithoutNumstat.has(entry.path)
+        !changedFileStatuses.has(entry.path)
       ) {
         refreshOnNextRead();
         continue;

@@ -200,7 +200,7 @@ const failedThread = (failedAgoMs: number, resetAgoMs: number) => {
   const failedAt = DateTime.makeUnsafe(nowMs - failedAgoMs);
   const candidate: ProjectionStore.ProjectionLimitRecoveryCandidate = {
     id: ThreadId.make("thread:limited"),
-    providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+    providerInstanceId: ProviderInstanceId.make("claude"),
     status: "failed",
     lastErrorClass: "usage_limit",
     usageLimitResetAt: DateTime.formatIso(DateTime.makeUnsafe(nowMs - resetAgoMs)),
@@ -212,7 +212,6 @@ const failedThread = (failedAgoMs: number, resetAgoMs: number) => {
     pendingRuntimeRequest: null,
     limitRecovery: null,
     snoozedUntil: null,
-    providerInstanceId: ProviderInstanceId.make("claude"),
     modelSelection: { instanceId: ProviderInstanceId.make("claude"), model: "claude-opus-4-7" },
   };
   return candidate;
@@ -514,6 +513,16 @@ describe("limitRecoveryEarlyResume", () => {
 
   it("never wakes a snooze the user set", () => {
     assert.isNull(limitRecoveryEarlyResume(waitingThread("thread:user-snoozed", "user"), nowMs));
+  });
+
+  it("leaves a refused continuation to its spaced retries", () => {
+    const thread = waitingThread("thread:refused", "recovery");
+    assert.isNull(
+      limitRecoveryEarlyResume(
+        { ...thread, refusedContinuationOfRunId: RunId.make("run:source") },
+        nowMs,
+      ),
+    );
   });
 
   it("leaves a thread alone when auto-resume is not armed", () => {

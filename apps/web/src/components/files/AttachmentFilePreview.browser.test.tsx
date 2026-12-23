@@ -720,7 +720,7 @@ for (const event of queued) self.dispatchEvent(new MessageEvent("message", { dat
       );
       await vi.waitFor(() => expect(firstMetaSeen && indexed).toBe(true), { timeout: 10_000 });
       await vi.waitFor(() => expect(screen.container.textContent).toContain("120 lines"));
-      const viewport = screen.container.querySelector<HTMLElement>('[tabindex="0"]')!;
+      const viewport = screen.container.querySelector<HTMLElement>('div[tabindex="0"]')!;
       await act(() => {
         viewport.scrollTop = 32 * 29;
         viewport.dispatchEvent(new Event("scroll", { bubbles: true }));

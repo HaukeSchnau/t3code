@@ -221,7 +221,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("GitWorkflowServi
               ),
             );
             assert.deepStrictEqual(status.workingTree.files, [
-              { path: "asset.txt", insertions: 1, deletions: 1 },
+              { path: "asset.txt", insertions: 1, deletions: 1, status: "modified" },
             ]);
           }
         }).pipe(

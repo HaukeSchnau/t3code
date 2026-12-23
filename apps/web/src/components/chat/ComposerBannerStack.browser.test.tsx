@@ -312,6 +312,7 @@ it("keeps actions on a single line at 420px with an accessible details popover a
             goal,
             driver: null,
             isWorking: false,
+            locale: "en",
             onSendCommand: async () => {},
           })}
         />

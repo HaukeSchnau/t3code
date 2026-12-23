@@ -35,15 +35,10 @@ export const sv: Messages = {
     heroSource: "Sno koden",
     appOfTheYear: "Årets app",
     sourceLink: "Sno koden (lagligt)",
-    alsoOnPhone: "På mobilen:",
-    screenshotAlt: "T3 Code kör subagenter från Claude, Codex, Muse och Gemini i samma tråd",
+    screenshotAlt:
+      "T3 Code med trådlistan bredvid en öppen Claude-tråd, vars dockade detaljkort visar gren, ändringar, länkad pull request med godkända kontroller, användningsgränser, kontext, en automation och en förgrening",
     endorsementsTitle: "Tolererat av över {users} utvecklare",
-    endorsementsSub: "Några har till och med tweetat om det.",
-    endorsementsLabel: "Omdömen från utvecklare",
-    readPost: "Läs inlägget från {handle} på X",
     harnessTitle: ["Ta med eget", "abonnemang."],
-    harnessBody:
-      "T3 Code säljer inte vidare tokens. Anslut Claude Code, Codex, Antigravity, OpenCode, Grok Build eller Muse Code med de inloggningsuppgifter du redan har. Vi orkestrerar dem, du behåller ditt abonnemang.",
     googleSignIn: "Inloggning med Google",
     browserSignIn: "Inloggning i webbläsaren",
     phoneAlt: "T3 Code på en mobil med agenttrådar från tre datorer",
@@ -66,27 +61,6 @@ export const sv: Messages = {
       done: "Redo att testa.",
     },
     relayDone: "Klart",
-    harnessPoints: [
-      "Inga vidaresålda nycklar. Inga kvottak.",
-      "Byt modell mitt i en tråd.",
-      "Nya agenter tillkommer varje vecka.",
-    ],
-    gitVisualLabel:
-      "Illustration av Git-flödet i T3 Code: granska en diff, committa och pusha ändringar och öppna en pull request.",
-    prReady: "Klar",
-    prCommits: "3 commits",
-    viewDiff: "Visa diff",
-    openPullRequest: "Öppna pull request",
-    commitPush: "Commit & push",
-    gitTitle: "En knapp för commit, push och PR.",
-    gitBody:
-      "Varje agenttråd skriver till en egen gren. När allt ser bra ut öppnar en knapp PR:en på GitHub med genererad titel, beskrivning och ändringslogg. Inget krångel i terminalen.",
-    gitPoints: [
-      "Automatiskt genererade PR-titlar och -beskrivningar",
-      "Granska diffen direkt innan du pushar",
-      "Skapa utkast, stapla och ändra PR:er",
-      "Fungerar med din befintliga GitHub-inloggning",
-    ],
     openTitle: "Gillar du inte något? Forka det.",
     openLead: "Varje rad är öppen källkod.",
     openPoints: [
@@ -97,13 +71,7 @@ export const sv: Messages = {
         rest: "Hosta det själv eller släpp det under eget namn.",
       },
     ],
-    stars: "{stars} stjärnor",
-    forkOnGithub: "Forka på GitHub",
-    browseSource: "Visa källkoden",
     ctaTitle: ["Dina agenter förtjänar", "bättre än en terminal."],
-    ctaSub:
-      "T3 Code är gratis, har öppen källkod och är snabbt. Installera det, anslut det abonnemang du redan betalar för och låt dina agenter sätta igång.",
-    otherPlatforms: "Andra plattformar",
   },
   download: {
     title: "Ladda ned T3 Code för macOS, Windows och Linux | T3 Code",

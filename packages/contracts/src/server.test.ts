@@ -16,7 +16,6 @@ import {
   expandProviderModelCapabilities,
   expandSnapshotUnchangedConfig,
   resolveEnvironmentMachineKind,
-  type ServerConfig,
   ServerConfigProviderStatusDeltasPayload,
   ServerConfig,
   ServerConfigStreamEvent,

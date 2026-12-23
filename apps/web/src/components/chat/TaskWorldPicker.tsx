@@ -47,17 +47,16 @@ export function TaskWorldPickerContent(props: {
 
   return (
     <ThreadDetailsSection
-      headingId="thread-details-task-world-picker-heading"
       title={gt({ context: "picking a fresh or existing Task World for a new thread" })`Task World`}
     >
       <ul className="m-0 flex list-none flex-col p-0">
         <li className="flex min-h-9 min-w-0 items-center gap-2.5 ps-2.5 pe-1 py-1.5">
           <PlusIcon aria-hidden className={THREAD_DETAILS_PANEL_ICON_CLASS} />
           <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <span className="truncate text-sm font-medium leading-4 text-foreground/85">
+            <span className="truncate text-label leading-4 text-foreground">
               {gt`New Task World`}
             </span>
-            <span className="text-2xs leading-4 text-muted-foreground">
+            <span className="text-caption leading-4 text-muted-foreground">
               {gt`Fresh directory for this thread`}
             </span>
           </span>
@@ -93,10 +92,8 @@ export function TaskWorldPickerContent(props: {
             >
               <EarthIcon aria-hidden className={THREAD_DETAILS_PANEL_ICON_CLASS} />
               <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                <span className="truncate text-sm font-medium leading-4 text-foreground/85">
-                  {world.slug}
-                </span>
-                <span className="flex flex-wrap items-center gap-x-2 text-2xs leading-4 text-muted-foreground">
+                <span className="truncate text-label leading-4 text-foreground">{world.slug}</span>
+                <span className="flex flex-wrap items-center gap-x-2 text-caption leading-4 text-muted-foreground">
                   <span>{repoLabel}</span>
                   {threadLabel !== null ? <span>{threadLabel}</span> : null}
                 </span>

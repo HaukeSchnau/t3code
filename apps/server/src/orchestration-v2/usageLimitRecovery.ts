@@ -72,6 +72,7 @@ export function limitRecoveryCommand(
 /**
  * The continuation for an armed thread still waiting for its reset, sent once its hub reads room.
  * Its own command id lets a declined early wake leave the resume at the reset to happen.
+ * A refused continuation waits out its few spaced retries: the hub showed room for that one too.
  */
 export function limitRecoveryEarlyResume(
   thread: ProjectionLimitRecoveryCandidate,
@@ -86,6 +87,7 @@ export function limitRecoveryEarlyResume(
     thread.archivedAt !== null ||
     thread.settledOverride === "settled" ||
     thread.pendingRuntimeRequest !== null ||
+    thread.refusedContinuationOfRunId !== undefined ||
     !recovery?.autoResume ||
     recovery.runId !== thread.latestRunId ||
     recovery.resetAt !== thread.usageLimitResetAt ||

@@ -4,6 +4,7 @@ import { ChevronDownIcon, ChevronUpIcon, ServerIcon } from "lucide-react";
 import { useId, useState } from "react";
 
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
+import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 
 export function SidebarEnvironmentFilter(props: {
@@ -24,16 +25,17 @@ export function SidebarEnvironmentFilter(props: {
   const panelId = useId();
 
   return (
-    <div className="shrink-0 border-t border-border/70 p-1">
-      <button
-        type="button"
+    <div className="shrink-0 border-t border-divider p-1">
+      <Button
+        variant="ghost"
+        size="sm"
         aria-expanded={expanded}
         aria-controls={panelId}
         onClick={() => setExpanded((value) => !value)}
-        className="flex min-h-8 w-full cursor-pointer items-center gap-2 rounded-sm px-2 py-1 text-left text-base outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:min-h-7 sm:text-sm"
+        className="w-full justify-start"
       >
         <ServerIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-        <span dir="auto" className="min-w-0 flex-1 truncate">
+        <span dir="auto" className="min-w-0 flex-1 truncate text-start">
           {props.label}
         </span>
         {expanded ? (
@@ -41,7 +43,7 @@ export function SidebarEnvironmentFilter(props: {
         ) : (
           <ChevronDownIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
         )}
-      </button>
+      </Button>
       {expanded ? (
         <div
           id={panelId}
@@ -49,7 +51,7 @@ export function SidebarEnvironmentFilter(props: {
           aria-label={gt`Filter environments`}
           className="max-h-[min(14rem,calc(var(--available-height)-10rem))] overflow-y-auto"
         >
-          <label className="flex min-h-8 cursor-pointer items-center gap-2 rounded-sm px-2 py-1 text-base hover:bg-accent sm:min-h-7 sm:text-sm">
+          <label className="flex min-h-8 cursor-pointer items-center gap-2 rounded-item px-2 py-1 text-body hover:surface-ghost-hover sm:min-h-7">
             <Checkbox
               checked={allSelected}
               indeterminate={!allSelected && props.selectedCount > 0}
@@ -69,7 +71,7 @@ export function SidebarEnvironmentFilter(props: {
           {props.environments.map((environment) => (
             <label
               key={environment.environmentId}
-              className="flex min-h-8 cursor-pointer items-center gap-2 rounded-sm px-2 py-1 text-base hover:bg-accent sm:min-h-7 sm:text-sm"
+              className="flex min-h-8 cursor-pointer items-center gap-2 rounded-item px-2 py-1 text-body hover:surface-ghost-hover sm:min-h-7"
             >
               <Checkbox
                 checked={!props.excludedEnvironmentIds.has(environment.environmentId)}
@@ -89,7 +91,7 @@ export function SidebarEnvironmentFilter(props: {
                 {environment.label}
               </span>
               {environment.environmentId === props.primaryEnvironmentId ? (
-                <span className="text-xs text-muted-foreground">{gt`This machine`}</span>
+                <span className="text-meta text-muted-foreground">{gt`This machine`}</span>
               ) : null}
             </label>
           ))}

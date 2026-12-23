@@ -615,7 +615,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("WSL stat check
 
       assert.isTrue(status.hasWorkingTreeChanges);
       assert.deepStrictEqual(status.workingTree.files, [
-        { path: "asset.txt", insertions: 1, deletions: 1 },
+        { path: "asset.txt", insertions: 1, deletions: 1, status: "modified" },
       ]);
     }).pipe(Effect.provide(layerMountInfoTest(wslMountInfo(mountPoint)))),
   );

@@ -80,6 +80,7 @@ vi.mock(import("~/state/pullRequests"), async (original) => {
   return {
     ...actual,
     usePullRequestList: () => ({
+      awaitingFirstAnswer: false,
       data: null,
       error: null,
       failed: [],

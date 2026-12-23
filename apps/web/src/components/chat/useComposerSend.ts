@@ -1494,7 +1494,10 @@ export function useComposerSend(input: ComposerSendInput) {
     // as it sends, so the live draft may still lack them.
     const draftChangedSinceSend = () => {
       const liveDraft = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
-      const onCurrentThread = isCurrentRouteThread();
+      // Editing a queued message puts another draft into the same thread's composer.
+      const onCurrentThread =
+        isCurrentRouteThread() &&
+        composerRef.current?.getAttachmentTargetKey() === composerTargetKey(composerDraftTarget);
       const sendContext = onCurrentThread ? composerRef.current?.getSendContext() : undefined;
       // The reply is not in the prompt, so cancelling or changing it is checked on its own.
       const liveReply = liveDraft?.replyTo ?? null;

@@ -466,7 +466,7 @@ function TimelineMinimapNavigationIcon({
       aria-hidden="true"
       className={cn(
         NAVIGATION_PLACEMENT[direction],
-        "rounded-sm transition-opacity duration-150",
+        "rounded-control transition-opacity duration-150",
         focusVisible && "ring-2 ring-inset ring-ring",
         hovered || focused ? "opacity-100" : "opacity-0",
       )}

@@ -158,7 +158,7 @@ it("keeps a reply typed while the previous one was sending", async () => {
     />,
   );
   const reply = () => screen.getByRole("textbox", { name: "Reply to this conversation" });
-  await screen.getByRole("button", { name: "Reply", exact: true }).click();
+  await reply().click();
   await reply().fill("First");
   await userEvent.keyboard("{Control>}{Enter}{/Control}");
   await reply().fill("Second");
@@ -168,5 +168,5 @@ it("keeps a reply typed while the previous one was sending", async () => {
   await userEvent.keyboard("{Control>}{Enter}{/Control}");
   await act(() => sends[1]?.(true));
   expect(onReply.mock.calls).toEqual([["First"], ["Second"]]);
-  await expect.element(reply()).not.toBeInTheDocument();
+  await expect.element(reply()).toHaveValue("");
 });

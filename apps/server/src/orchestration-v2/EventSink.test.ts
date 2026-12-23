@@ -2186,5 +2186,5 @@ it.effect.each(["claudeAgent", "codex"])(
       assert.deepEqual(reloaded.providerTurns[1]?.tokenUsage?.breakdown, expected);
       const replayed = yield* events.read({ threadId }).pipe(Stream.runCollect);
       assert.deepEqual(replayed.at(-1)?.event, live);
-    }).pipe(Effect.provide(layer)),
+    }).pipe(Effect.provide(Layer.fresh(layerTest))),
 );

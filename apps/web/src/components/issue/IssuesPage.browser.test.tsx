@@ -12,6 +12,7 @@ import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { Profiler } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
 
 import { act, fakeTimers, render } from "../../../test/render";
 
@@ -226,7 +227,7 @@ describe("IssuesPage selection", () => {
     await expect.element(screen.getByText("Could not load issues")).toBeVisible();
     expect(screen.container.textContent).not.toContain("pull requests");
     expect(
-      screen.container.querySelector('[data-slot="empty-media"] svg.lucide-circle-dot'),
+      screen.container.querySelector('[data-slot="empty"] svg.lucide-circle-dot'),
     ).not.toBeNull();
   });
 
@@ -265,6 +266,8 @@ describe("IssuesPage selection", () => {
   });
 
   it("does not add a history entry for every character typed into the search", async () => {
+    // A narrow page covers the list with the open issue.
+    await page.viewport(1400, 900);
     using setupState = setup();
     setupState.registry.set(answers, [[environmentId, issuePage("7", "Selected issue", "next")]]);
     const ui = () => (

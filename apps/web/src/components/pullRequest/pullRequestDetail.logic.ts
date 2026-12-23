@@ -986,6 +986,7 @@ function markdownExcerpt(
       node.properties.type === "checkbox"
     ) {
       words.push(node.properties.checked ? "[x]" : "[ ]");
+      // oxlint-disable-next-line t3code/no-dot-separated-text -- A tick for reading direction, never shown.
       prose.push(node.properties.checked ? "[·]" : "[ ]");
     }
     const block = node.type === "element" && PREVIEW_BLOCK_TAGS.has(node.tagName);

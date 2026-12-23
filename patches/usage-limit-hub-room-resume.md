@@ -34,9 +34,11 @@ by hand. Upstream resumes only when the reset time passes.
 - The resume at the reset never runs as an early wake. If it reaches the orchestrator before the
   reset, because the clock stepped back between the sweep and the lock, it waits for the reset.
 - A fresh hub reading re-runs the sweep instead of waiting for the old reset.
-- One failure gets at most one early wake. If the pool still refuses, the new failure arms a new
-  recovery, and only a reading taken after it can wake it again, so a stale pool cooldown loops at
-  the poll interval at worst. schnau/fleet#259 makes the pool clear that cooldown itself.
+- One failure gets at most one early wake. If the pool still refuses and names a later reset, the new
+  failure arms a new recovery, and only a reading taken after it can wake it again. If it names none,
+  upstream retries after 2, 5 and 15 minutes and then stops. Room on the hub never shortens those
+  waits: a stale pool cooldown would use them all up within minutes. schnau/fleet#259 makes the pool
+  clear that cooldown itself.
 
 ## Implementation
 

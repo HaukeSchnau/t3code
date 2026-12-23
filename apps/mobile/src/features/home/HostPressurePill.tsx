@@ -214,10 +214,6 @@ function HideOption(props: { readonly label: string; readonly onPress: () => voi
 }
 
 /** Overload covers both CPU and storage stalls, which share one title. */
-const titleGroup = (kind: HostPressureKind) => (kind === "io" ? "cpu" : kind);
-const startsTitleGroup = (kinds: ReadonlyArray<HostPressureKind>, index: number) =>
-  index === 0 || titleGroup(kinds[index]!) !== titleGroup(kinds[index - 1]!);
-
 function compactKindLabel(gt: GT, kind: HostPressureKind): string {
   switch (kind) {
     case "memory":
@@ -225,14 +221,15 @@ function compactKindLabel(gt: GT, kind: HostPressureKind): string {
     case "disk":
       return gt`Low disk space`;
     case "cpu":
-    case "io":
       return gt`High load`;
+    case "io":
+      return gt`Disk I/O waits`;
   }
 }
 
 function compactMachinesLabel(gt: GT, strained: ReadonlyArray<Strained>): string {
-  const groups = new Set(strained.map((entry) => titleGroup(entry.kinds[0]!)));
-  if (groups.size > 1) return gt`System pressure`;
+  const kinds = new Set(strained.map((entry) => entry.kinds[0]!));
+  if (kinds.size > 1) return gt`System pressure`;
   return compactKindLabel(gt, strained[0]!.kinds[0]!);
 }
 
@@ -245,9 +242,9 @@ function SingleMachineDetails(props: {
   const { pressure } = props.entry;
   return (
     <>
-      {props.entry.kinds.map((kind, index) => (
+      {props.entry.kinds.map((kind) => (
         <View key={kind} className="gap-1">
-          {startsTitleGroup(props.entry.kinds, index) ? (
+          {props.entry.kinds.length > 1 ? (
             <AppText textRole="footnote" className="font-t3-medium text-foreground">
               {m(hostPressureTitle(kind, props.machineName))}
             </AppText>
@@ -273,9 +270,9 @@ function MachinesDetails(props: {
   );
   return (
     <>
-      {kinds.map((kind, index) => (
+      {kinds.map((kind) => (
         <View key={kind} className="gap-1">
-          {startsTitleGroup(kinds, index) ? (
+          {kinds.length > 1 ? (
             <AppText textRole="footnote" className="font-t3-medium text-foreground">
               {m(hostPressureTitle(kind, null))}
             </AppText>

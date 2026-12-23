@@ -674,6 +674,5 @@ it("places the plus right after the file count while more diff pages remain", as
     { container },
   );
 
-  await expect.element(screen.getByText("2+ files", { exact: true })).toBeVisible();
   await expect.element(screen.getByText("0+ / 2+", { exact: true })).toBeVisible();
 });

@@ -170,7 +170,7 @@ export function AddSecretDialog(props: {
                 </div>
               </div>
               {referenceError !== null ? (
-                <p role="alert" className="text-sm text-destructive">
+                <p role="alert" className="text-body text-destructive">
                   {referenceError}
                 </p>
               ) : null}
@@ -192,11 +192,11 @@ export function AddSecretDialog(props: {
                 }}
               />
               {problem === "taken" ? (
-                <p className="text-sm text-warning-foreground">
+                <p className="text-body text-warning-foreground">
                   <T>This message already has a key with that name.</T>
                 </p>
               ) : problem === "invalid" ? (
-                <p className="text-sm text-muted-foreground">
+                <p className="text-body text-muted-foreground">
                   <T>Use letters, digits and underscores, starting with a letter or underscore.</T>
                 </p>
               ) : null}
