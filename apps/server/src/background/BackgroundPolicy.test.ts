@@ -133,8 +133,12 @@ describe("BackgroundPolicy", () => {
       yield* report({ visible: true, focused: true, recentlyInteracted: false });
       assert.deepStrictEqual(yield* policy.lastClientUseAt, used);
 
+      yield* report({ visible: false, focused: false, recentlyInteracted: true });
+      const usedInPopout = yield* DateTime.now;
+      assert.deepStrictEqual(yield* policy.lastClientUseAt, usedInPopout);
+
       yield* policy.removeRpcClient(AuthSessionId.make("session-1"), RpcClientId.make(1));
-      assert.deepStrictEqual(yield* policy.lastClientUseAt, used);
+      assert.deepStrictEqual(yield* policy.lastClientUseAt, usedInPopout);
     }).pipe(Effect.provide(layerFor(nominalHostPower))),
   );
 

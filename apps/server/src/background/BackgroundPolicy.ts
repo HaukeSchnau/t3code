@@ -238,8 +238,9 @@ export const make = Effect.fn("background.policy.make")(function* () {
       expiresAt,
     };
     yield* Ref.update(leasesRef, (leases) => upsertClientActivityLease(leases, lease, now));
-    // Not `focused`: a window keeps focus on a computer nobody sits at.
-    if (input.visible && input.recentlyInteracted) yield* Ref.set(lastClientUseAtRef, now);
+    // Not `focused`, which a window keeps on a computer nobody sits at, nor `visible`, which is the
+    // main window's while someone works in a pop-out.
+    if (input.recentlyInteracted) yield* Ref.set(lastClientUseAtRef, now);
   });
 
   const removeRpcClient: BackgroundPolicy["Service"]["removeRpcClient"] = (
