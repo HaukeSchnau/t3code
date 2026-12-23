@@ -6,7 +6,7 @@ import {
   type VoiceInputState,
 } from "@t3tools/client-runtime/voice-input";
 
-import type { ComposerEditorSelection } from "../../components/ComposerEditor";
+import type { ComposerEditorSelection } from "../../native/T3ComposerEditor.types";
 import { rootNavigationRef } from "../../lib/rootNavigation";
 import { isNewTaskDraftKey } from "../../state/new-task-draft-key";
 import { selectedIssueKeyOf } from "../issues/issueParams";
