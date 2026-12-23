@@ -1,10 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
+import { pullRequestReviewKey } from "@t3tools/client-runtime/pull-request-review-drafts";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { AsyncResult } from "effect/reactivity";
 import { msg, select } from "gt-i18n";
 import { useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
-import { Text, TextInput, View } from "nitro-ui-renderer";
+import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
@@ -14,6 +15,8 @@ import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { dismissKeyboard } from "../../ui/uikit.ts";
+import { useDictatedSubmit, useDictationField } from "../voice/dictationField.ts";
+import { DictationInput } from "../voice/DictationInput.tsx";
 import {
   PullRequestCompletionSuggestions,
   usePullRequestCompletions,
@@ -130,6 +133,17 @@ export function PullRequestEditScreen() {
       : params.field === "body"
         ? m(msg("Edit description"))
         : m(msg("Edit comment"));
+  const canEdit = allowed && original !== null && !busy;
+  const dictation = useDictationField({
+    ownerKey: `pull-request-${params.field}:${pullRequestReviewKey(params)}:${params.field === "comment" ? params.comment.id : ""}`,
+    environmentId: params.environmentId,
+    label: title,
+    disabled: !canEdit,
+    lifetime: "screen",
+    readText: () => value,
+    writeText: completions.replaceText,
+  });
+  const dictated = useDictatedSubmit([dictation.ownerKey], save);
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
@@ -153,8 +167,9 @@ export function PullRequestEditScreen() {
             <View layout={{ height: params.field === "title" ? 44 : 192 }} />
           ) : (
             // Keyed so the host's copy fills the field once it loads.
-            <TextInput
+            <DictationInput
               key="loaded"
+              dictation={dictation}
               {...completions.inputProps}
               multiline={params.field !== "title"}
               defaultValue={value}
@@ -174,8 +189,8 @@ export function PullRequestEditScreen() {
         <PrimaryButton
           key="save"
           label={busy ? m(msg("Saving…")) : m(msg("Save"))}
-          enabled={allowed && !unchanged && !invalid && original !== null && !busy}
-          onPress={save}
+          enabled={canEdit && dictated.allows(!unchanged && !invalid)}
+          onPress={() => dictated.submit()}
         />
         {readOnlyReason === null ? null : (
           <Text key="readonly" fontSize={12} color={theme.secondary} numberOfLines={0}>

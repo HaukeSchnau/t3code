@@ -5,7 +5,6 @@ import {
 import { useAtomValue } from "@effect/atom-react";
 import { useEffect, useLayoutEffect, useRef } from "react";
 
-import { useIsFocused } from "../../lib/screenState.ts";
 import { resolvePendingVoiceSend } from "../voice/voiceInputPresentation.ts";
 import { prewarmVoiceDestination, voicePrewarmConnectionAtom } from "../../state/voice.ts";
 import {
@@ -15,13 +14,11 @@ import {
 } from "../voice/voiceSession.ts";
 
 const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: null };
-const EMPTY_LEVELS: ReadonlyArray<number> = [];
 
 export type Dictation = {
   readonly state: VoiceInputState;
   readonly isAvailable: boolean;
   readonly rawAudio: boolean;
-  readonly levels: ReadonlyArray<number>;
   readonly start: () => void;
   readonly stop: () => void;
   readonly cancel: () => void;
@@ -39,9 +36,15 @@ export type Dictation = {
  * transcription keep running if the user navigates away (with GlobalVoiceInputControl showing
  * the floating edge pill).
  */
-export function useDictation(draft: VoiceInputTarget & { readonly disabled: boolean }): Dictation {
+export function useDictation(
+  draft: VoiceInputTarget & {
+    readonly disabled: boolean;
+    /** Whether the draft is on screen; elsewhere the floating pill stands in for its mic. */
+    readonly isFocused: boolean;
+  },
+): Dictation {
   const global = useGlobalVoiceInput();
-  const isFocused = useIsFocused();
+  const { isFocused } = draft;
   const draftRef = useRef(draft);
   useLayoutEffect(() => {
     draftRef.current = draft;
@@ -67,7 +70,6 @@ export function useDictation(draft: VoiceInputTarget & { readonly disabled: bool
     state,
     isAvailable,
     rawAudio: isOwner && global.rawAudio,
-    levels: isOwner ? global.levels : EMPTY_LEVELS,
     start: () => {
       const captured = draftRef.current;
       const snapshot = globalVoiceSession.getSnapshot();

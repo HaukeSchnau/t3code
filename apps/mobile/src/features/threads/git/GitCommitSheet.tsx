@@ -7,10 +7,11 @@ import { useNavigation, type StaticScreenProps } from "@react-navigation/native"
 import { T, useGT, Var } from "gt-react-native";
 import { useState } from "react";
 import { ActivityIndicator, Pressable, View } from "react-native";
+import { EnvironmentId } from "@t3tools/contracts";
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 
 import { SymbolView } from "../../../components/ui/AppSymbol";
-import { AppText as Text, AppTextInput as TextInput } from "../../../components/ui/AppText";
+import { AppText as Text } from "../../../components/ui/AppText";
 import { cn } from "../../../lib/cn";
 import { useEnvironmentQuery } from "../../../state/query";
 import {
@@ -22,6 +23,8 @@ import { useSelectedThreadGitActions } from "../../../state/use-selected-thread-
 import { useSelectedThreadGitState } from "../../../state/use-selected-thread-git-state";
 import { useSelectedThreadWorktree } from "../../../state/use-selected-thread-worktree";
 import { vcsEnvironment } from "../../../state/vcs";
+import { DictationField } from "../../voice-input/DictationField";
+import { useDictatedSubmit, useFieldDictation } from "../../voice-input/useFieldDictation";
 
 type GitCommitSheetProps = StaticScreenProps<
   {
@@ -190,6 +193,20 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
     }
   };
 
+  const { environmentId, threadId } = props.route.params;
+  const dictation = useFieldDictation({
+    ownerKey: `git-commit:${JSON.stringify([environmentId, threadId, selectedThreadCwd])}`,
+    environmentId: EnvironmentId.make(environmentId),
+    label: gt`Commit message`,
+    lifetime: "screen",
+    readText: () => dialogCommitMessage,
+    writeText: setDialogCommitMessage,
+  });
+  const submission = useDictatedSubmit<"commit" | "branch">(
+    [dictation.ownerKey],
+    (action) => void runCommitAction(action === "branch"),
+  );
+
   return (
     <FitSheet
       header={
@@ -219,7 +236,8 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
         <Text className="text-sm font-t3-medium text-foreground">
           <T>Commit message</T>
         </Text>
-        <TextInput
+        <DictationField
+          dictation={dictation}
           multiline
           accessibilityLabel={gt`Commit message`}
           value={dialogCommitMessage}
@@ -362,16 +380,22 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
           icon="checkmark"
           tone="primary"
           fullWidth
-          disabled={!canWriteSourceControl || noneSelected || busy}
-          onPress={() => void runCommitAction(false)}
+          disabled={!submission.canSubmit(true) || !canWriteSourceControl || noneSelected || busy}
+          onPress={() => submission.submit("commit")}
         />
         <Button
           label={gt`Commit on a new branch`}
           icon="arrow.branch"
           tone="text"
           fullWidth
-          disabled={!canWriteSourceControl || !canCreateFeatureBranch || noneSelected || busy}
-          onPress={() => void runCommitAction(true)}
+          disabled={
+            !submission.canSubmit(true) ||
+            !canWriteSourceControl ||
+            !canCreateFeatureBranch ||
+            noneSelected ||
+            busy
+          }
+          onPress={() => submission.submit("branch")}
         />
       </View>
     </FitSheet>

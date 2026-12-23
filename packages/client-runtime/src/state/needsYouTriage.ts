@@ -186,6 +186,33 @@ export function needsYouReplyTarget(
 }
 
 /**
+ * Whether a transcript spoken for `spokenFor` may still join the card's draft: its question is
+ * open, and no draft was started for another ask while it was recorded.
+ */
+export function needsYouDraftTakes(
+  spokenFor: NeedsYouDraftTarget | null,
+  draftTarget: NeedsYouDraftTarget | undefined,
+  pending: PendingThreadRequests | null,
+): boolean {
+  if (spokenFor === null) return true;
+  if (spokenFor.kind === "question") {
+    // Requests that are not loaded count as open.
+    if (pending?.userInputs.some((request) => request.requestId === spokenFor.requestId) === false)
+      return false;
+    return (
+      draftTarget === undefined ||
+      (draftTarget.kind === "question" && draftTarget.requestId === spokenFor.requestId)
+    );
+  }
+  return (
+    draftTarget === undefined ||
+    (draftTarget.kind === "message" &&
+      draftTarget.ask.id === spokenFor.ask.id &&
+      draftTarget.ask.text === spokenFor.ask.text)
+  );
+}
+
+/**
  * The draft's ask when it is an earlier decision than the card shows now: an ask that a newer one
  * replaced, or a page's ask whose line changed since the draft started. Null otherwise.
  */

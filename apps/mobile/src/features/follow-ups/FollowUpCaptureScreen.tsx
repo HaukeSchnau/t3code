@@ -9,17 +9,15 @@ import { captureHome } from "@t3tools/client-runtime/state/follow-ups";
 import type { EnvironmentId, FollowUpOrigin } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import * as Haptics from "expo-haptics";
-import { T, useGT, useMessages, Var } from "gt-react-native";
+import { T, useGT, Var } from "gt-react-native";
 import { useRef, useState } from "react";
 import { ScrollView, View } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 
-import type { ComposerEditorSelection } from "../../components/ComposerEditor";
-import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
+import { AppText as Text } from "../../components/ui/AppText";
 import { Chip } from "../../components/ui/Chip";
 import * as Dialog from "../../components/ui/Dialog";
 import { SheetHeader } from "../../components/ui/SheetHeader";
-import { appAtomRegistry } from "../../state/atom-registry";
 import {
   environmentFollowUpHomeAtom,
   followUpEnvironment,
@@ -28,22 +26,14 @@ import {
 import { connectedEnvironmentIdsAtom } from "../../state/presentation";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useWorkspaceEnvironments } from "../../state/workspace";
-import {
-  ComposerDictationButton,
-  ComposerDictationError,
-  ComposerDictationLevelPill,
-  VoiceWaveform,
-} from "../voice-input/ComposerDictationControl";
-import { useVoiceInputController } from "../voice-input/useVoiceInputController";
-import { resolveVoiceComposerPresentation } from "../voice-input/voiceInputPresentation";
+import { DictationField } from "../voice-input/DictationField";
+import { useDictatedSubmit, useFieldDictation } from "../voice-input/useFieldDictation";
 import {
   captureOriginFromParams,
   followUpCaptureInput,
   type FollowUpCaptureParams,
 } from "./followUpCapture";
 import { failureMessage } from "./useStartFollowUpThread";
-
-const FIRST_LINE_HEIGHT = 24;
 
 /** Writes a follow-up down quickly, by keyboard or voice, or from a quote in a thread. */
 export function FollowUpCaptureRouteScreen({
@@ -66,7 +56,6 @@ const noHomeAtom = Atom.make<EnvironmentId | null>(null).pipe(
 function FollowUpCapture(props: { readonly origin: FollowUpOrigin | null }) {
   const { origin } = props;
   const gt = useGT();
-  const m = useMessages();
   const navigation = useNavigation();
   const routeKey = useRoute().key;
   const environments = useWorkspaceEnvironments();
@@ -92,42 +81,27 @@ function FollowUpCapture(props: { readonly origin: FollowUpOrigin | null }) {
         null);
   const canSave = useAtomValue(followUpEnvironment.save.permissionAtom(destination));
 
-  // An atom, so dictation that finishes after a re-render still reads and writes the live text.
-  const [textAtom] = useState(() => Atom.make(""));
-  const text = useAtomValue(textAtom);
-  const setText = (next: string) => appAtomRegistry.set(textAtom, next);
-  const [editedSelection, setSelection] = useState<ComposerEditorSelection | null>(null);
-  const selection = editedSelection ?? { start: text.length, end: text.length };
+  const [text, setText] = useState("");
   const [saving, setSaving] = useState(false);
   const inFlight = useRef(false);
   const saved = useRef(false);
-  const voice = useVoiceInputController({
+  const dictation = useFieldDictation({
     ownerKey: `follow-up-capture:${routeKey}`,
     label: gt`New follow-up`,
-    readDraftMessage: () => appAtomRegistry.get(textAtom),
-    selection,
-    onChangeDraftMessage: setText,
-    onChangeSelection: setSelection,
+    lifetime: "screen",
+    readText: () => text,
+    writeText: setText,
     disabled: saving,
   });
-  const presentation = resolveVoiceComposerPresentation(voice.state, m);
-  const phase = voice.state.phase;
-  // The bars cover an empty note from the start of recording until the transcript lands. A note
-  // that already had text stays readable, and its level floats above it instead.
-  const dictationCoversDraft =
-    !voice.draftHadText &&
-    (phase === "recording" || phase === "transcribing" || phase === "post-processing");
-  const dictationLevelFloats =
-    voice.draftHadText && (phase === "recording" || phase === "transcribing");
 
   const input = followUpCaptureInput(text, origin);
-  const ready = input !== null && destination !== null && canSave && !voice.blocksSubmission;
+  const savable = destination !== null && canSave;
   const saveCommand = useAtomCommand(followUpEnvironment.save, {
     label: "follow-up capture",
     reportFailure: false,
   });
   const save = async () => {
-    if (!ready || input === null || destination === null || inFlight.current) return;
+    if (!savable || input === null || inFlight.current) return;
     inFlight.current = true;
     setSaving(true);
     const result = await saveCommand({ environmentId: destination, input });
@@ -141,7 +115,9 @@ function FollowUpCapture(props: { readonly origin: FollowUpOrigin | null }) {
     navigation.goBack();
   };
 
-  usePreventRemove(text.trim() !== "" || saving || voice.isBusy, ({ data }) => {
+  const submission = useDictatedSubmit([dictation.ownerKey], () => void save());
+
+  usePreventRemove(text.trim() !== "" || saving || dictation.isBusy, ({ data }) => {
     if (saved.current) {
       navigation.dispatch(data.action);
       return;
@@ -154,7 +130,7 @@ function FollowUpCapture(props: { readonly origin: FollowUpOrigin | null }) {
       cancelText: gt`Keep editing`,
       destructive: true,
       onConfirm: () => {
-        if (voice.isBusy) voice.cancel();
+        if (dictation.isBusy) dictation.cancel();
         navigation.dispatch(data.action);
       },
     });
@@ -187,8 +163,8 @@ function FollowUpCapture(props: { readonly origin: FollowUpOrigin | null }) {
         onCancel={() => navigation.goBack()}
         confirm={{
           label: gt`Save`,
-          onPress: () => void save(),
-          disabled: !ready,
+          onPress: () => submission.submit(),
+          disabled: !savable || !submission.canSubmit(input !== null),
           loading: saving,
         }}
       />
@@ -236,66 +212,20 @@ function FollowUpCapture(props: { readonly origin: FollowUpOrigin | null }) {
                 </View>
               </View>
             ) : null}
-            <View className="gap-2 rounded-[20px] bg-grouped-card px-4 py-3">
-              <View className="flex-row items-start">
-                {dictationLevelFloats ? (
-                  <View pointerEvents="none" className="absolute inset-x-0 bottom-full z-10 pb-1">
-                    <ComposerDictationLevelPill audioLevels={voice.audioLevels} />
-                  </View>
-                ) : null}
-                <View className="min-w-0 flex-1">
-                  {/* Kept mounted at opacity 0 so the note keeps its height, caret, and focus. */}
-                  <TextInput
-                    autoFocus
-                    multiline
-                    scrollEnabled
-                    accessibilityLabel={origin === null ? gt`Follow-up` : gt`Title`}
-                    placeholder={
-                      origin === null ? gt`What's worth doing later?` : gt`Title (optional)`
-                    }
-                    placeholderTextColorClassName="accent-foreground-muted"
-                    value={text}
-                    onChangeText={setText}
-                    selection={selection}
-                    onSelectionChange={({ nativeEvent }) => setSelection(nativeEvent.selection)}
-                    readOnly={saving || voice.freezesEditor}
-                    accessibilityElementsHidden={dictationCoversDraft}
-                    importantForAccessibility={
-                      dictationCoversDraft ? "no-hide-descendants" : "auto"
-                    }
-                    textAlignVertical="top"
-                    className="max-h-64 min-h-28 min-w-0 font-sans text-base text-foreground"
-                    style={{ opacity: dictationCoversDraft ? 0 : 1 }}
-                  />
-                  {dictationCoversDraft ? (
-                    <View
-                      accessibilityElementsHidden
-                      importantForAccessibility="no-hide-descendants"
-                      pointerEvents="none"
-                      className="absolute inset-x-0 top-0 flex-row items-center"
-                      style={{ height: FIRST_LINE_HEIGHT }}
-                    >
-                      <VoiceWaveform audioLevels={voice.audioLevels} height={FIRST_LINE_HEIGHT} />
-                    </View>
-                  ) : null}
-                </View>
-                <ComposerDictationButton
-                  size="large"
-                  state={voice.state}
-                  statusLabel={presentation.statusLabel}
-                  isAvailable={voice.isAvailable}
-                  disabled={saving}
-                  onStart={voice.start}
-                  onStop={voice.stop}
-                  onCancel={voice.cancel}
-                />
-              </View>
-              <ComposerDictationError
-                error={phase === "error" ? voice.state.error : null}
-                code={voice.state.errorCode}
-                onDismiss={voice.cancel}
-              />
-            </View>
+            <DictationField
+              dictation={dictation}
+              autoFocus
+              multiline
+              scrollEnabled
+              accessibilityLabel={origin === null ? gt`Follow-up` : gt`Title`}
+              placeholder={origin === null ? gt`What's worth doing later?` : gt`Title (optional)`}
+              placeholderTextColorClassName="accent-foreground-muted"
+              value={text}
+              onChangeText={setText}
+              editable={!saving}
+              textAlignVertical="top"
+              className="max-h-64 min-h-28 rounded-[20px] border-0 bg-grouped-card px-4 py-3"
+            />
             {(notice ?? destinationNotice) ? (
               <Text textRole="footnote" className="px-1 text-foreground-muted">
                 {notice ?? destinationNotice}

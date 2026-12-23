@@ -92,6 +92,8 @@ export type VoiceDraftSnapshot = {
   readonly ownerKey: string;
   readonly text: string;
   readonly selection: { readonly start: number; readonly end: number };
+  /** The field's length limit. A transcript that passes it is shortened, never the text around it. */
+  readonly maxLength?: number | undefined;
 };
 
 export type VoiceRecorderStatus = {
@@ -270,6 +272,12 @@ export function resolveTranscriptCommit(
       (rightEdge.test(right) || opensQuote.test(right)) &&
       (!left || /\s$/.test(left));
     insertion = `${leftNeedsBoundary ? " " : ""}${replacement}${rightNeedsBoundary ? " " : ""}`;
+  }
+
+  if (current.maxLength !== undefined) {
+    const room = Math.max(0, current.maxLength - (text.length - (end - start)));
+    const splits = room < insertion.length && isHighSurrogate(insertion.charCodeAt(room - 1));
+    insertion = insertion.slice(0, splits ? room - 1 : room);
   }
 
   // A native paste still needs to replace its whole selection. Keep the selected

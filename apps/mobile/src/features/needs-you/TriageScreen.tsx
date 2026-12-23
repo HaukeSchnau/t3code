@@ -12,6 +12,7 @@ import {
   needsYouDeckAt,
   needsYouDeckIndex,
   needsYouEarlierAsk,
+  needsYouDraftTakes,
   needsYouDraftTarget,
   needsYouReplyTarget,
   needsYouDeckKey,
@@ -42,7 +43,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useResolveClassNames } from "uniwind";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
-import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
+import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { EmptyState } from "../../components/ui/EmptyState";
@@ -53,8 +54,10 @@ import { SelectableMarkdownText } from "../../native/SelectableMarkdownText";
 import { useNavigationThreadShells, useProject, useProjects } from "../../state/entities";
 import { htmlRenderEnvironment } from "../../state/htmlRender";
 import { useEnvironmentQuery } from "../../state/query";
+import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { draftWhileOpen } from "../../state/use-selected-thread-requests";
 import { useSavedRemoteConnections } from "../../state/use-remote-environment-registry";
 import { useWorkspaceEnvironments } from "../../state/workspace";
 import { useMarkdownPreviewStyles } from "../files/FileMarkdownPreview";
@@ -64,6 +67,8 @@ import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { ThreadHtmlRender } from "../threads/HtmlRenderWebView";
 import { useThreadListNow } from "../threads/use-thread-list-now";
 import { useWorldFiling } from "../home/worldFiling";
+import { DictationField } from "../voice-input/DictationField";
+import { useDictatedSubmit, useFieldDictation } from "../voice-input/useFieldDictation";
 import { triageDeckThreads, triagePageView, type TriagePageView } from "./triageDeck";
 import { olderAskNoticeBody } from "./AskReplyNotices";
 import { replyToAsk, triageDrafts } from "./triageSession";
@@ -147,6 +152,9 @@ export function TriageScreen({ route }: StaticScreenProps<TriageRouteParams | un
           }
           send={(deliver, text) => triageDrafts.send(needsYouDeckKey(thread), deliver, text)}
           onStep={step}
+          onOpen={() =>
+            setStored(needsYouDeckAt({ environmentId: thread.environmentId, id: thread.id }))
+          }
         />
       )}
     </SettingsScreen>
@@ -166,6 +174,8 @@ function TriageCard(props: {
   /** Sends unless one is on its way; a send that went out with `text` clears that draft. */
   readonly send: (deliver: () => Promise<boolean>, text?: string) => Promise<boolean>;
   readonly onStep: (delta: 1 | -1) => void;
+  /** Brings this card back to the front of the deck. */
+  readonly onOpen: () => void;
 }) {
   const { thread, sending } = props;
   const gt = useGT();
@@ -262,6 +272,36 @@ function TriageCard(props: {
       draft,
     );
   };
+
+  const deckKey = needsYouDeckKey(thread);
+  const spokenFor = props.draftTarget ?? needsYouDraftTarget(replyCard);
+  const threadRef = { environmentId: thread.environmentId, threadId: thread.id };
+  const dictation = useFieldDictation({
+    ownerKey: `triage-reply:${needsYouDeckKey(thread)}`,
+    environmentId: thread.environmentId,
+    label: thread.title,
+    lifetime: "stored",
+    ...draftWhileOpen(
+      threadRef,
+      () =>
+        needsYouDraftTakes(
+          spokenFor,
+          triageDrafts.getSnapshot().draftTargets[deckKey],
+          appAtomRegistry.get(environmentThreadDetails.pendingRequestsAtom(threadRef)),
+        ),
+      {
+        readText: () => triageDrafts.getSnapshot().drafts[deckKey] ?? "",
+        writeText: (text) => props.onDraftChange(text, spokenFor),
+      },
+    ),
+    disabled: sending || target?.kind === "ended",
+    hidden: target === null,
+    onOpen: props.onOpen,
+    openParams: { environmentId: String(thread.environmentId), threadId: String(thread.id) },
+  });
+  const submission = useDictatedSubmit([dictation.ownerKey], submitReply);
+  // An option goes out instead of the reply, so none is taken before the transcript.
+  const optionsDisabled = sending || submission.dictating !== null;
 
   const pickOption = (option: string) => {
     if (!sending) void props.send(() => answer({ option }));
@@ -362,9 +402,9 @@ function TriageCard(props: {
                     key={option}
                     accessibilityRole="button"
                     accessibilityLabel={gt`Answer ${{ option }}`}
-                    disabled={sending}
+                    disabled={optionsDisabled}
                     className="rounded-2xl border border-border bg-card px-4 py-3"
-                    style={({ pressed }) => ({ opacity: pressed || sending ? 0.6 : 1 })}
+                    style={({ pressed }) => ({ opacity: pressed || optionsDisabled ? 0.6 : 1 })}
                     onPress={() => pickAskOption(option)}
                   >
                     <Text className="text-base font-t3-medium text-foreground">{option}</Text>
@@ -414,9 +454,9 @@ function TriageCard(props: {
                     key={option.value ?? option.label}
                     accessibilityRole="button"
                     accessibilityLabel={gt`Answer ${{ option: option.label }}`}
-                    disabled={sending}
+                    disabled={optionsDisabled}
                     className="rounded-2xl border border-border bg-card px-4 py-3"
-                    style={({ pressed }) => ({ opacity: pressed || sending ? 0.6 : 1 })}
+                    style={({ pressed }) => ({ opacity: pressed || optionsDisabled ? 0.6 : 1 })}
                     onPress={() => pickOption(option.value ?? option.label)}
                   >
                     <Text className="text-base font-t3-medium text-foreground">{option.label}</Text>
@@ -472,9 +512,11 @@ function TriageCard(props: {
             ) : null}
             {target !== null ? (
               <View className="flex-row items-end gap-2">
-                <TextInput
+                <DictationField
+                  dictation={dictation}
                   accessibilityLabel={target.kind === "answer" ? gt`Your answer` : gt`Reply`}
-                  className="max-h-32 flex-1"
+                  containerClassName="min-w-0 flex-1"
+                  className="max-h-32"
                   multiline
                   placeholder={
                     target.kind === "answer" ? gt`Or type your answer` : gt`Reply to the agent`
@@ -487,9 +529,13 @@ function TriageCard(props: {
                   icon="arrow.up"
                   tone="primary"
                   size="compact"
-                  disabled={sending || props.draft.trim().length === 0 || target.kind === "ended"}
+                  disabled={
+                    sending ||
+                    target.kind === "ended" ||
+                    !submission.canSubmit(props.draft.trim().length > 0)
+                  }
                   loading={sending}
-                  onPress={submitReply}
+                  onPress={() => submission.submit()}
                 />
               </View>
             ) : null}

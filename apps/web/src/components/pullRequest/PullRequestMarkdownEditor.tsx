@@ -1,12 +1,19 @@
 import { T, useGT } from "gt-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   AuthSourceControlWriteScope,
   type EnvironmentId,
+  type ProjectId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 
 import { cn } from "~/lib/utils";
+import type { VoiceInputPersistentDraft } from "~/speech/useEnvironmentSpeechInput";
+import {
+  DictatedFieldMic,
+  TextFieldDictationCover,
+  useDictatedField,
+} from "~/speech/useTextFieldSpeech";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 
 import { Button } from "../ui/button";
@@ -21,6 +28,9 @@ export function PullRequestMarkdownEditor({
   value,
   cwd,
   environmentId,
+  projectId,
+  ownerKey,
+  persistentDraft,
   completionScope,
   threadRef = null,
   placeholder,
@@ -35,6 +45,11 @@ export function PullRequestMarkdownEditor({
   readonly value: string;
   readonly cwd: string;
   readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId;
+  /** Names the edited text's dictation session; one per body or comment. */
+  readonly ownerKey: string;
+  /** Where `onDraftChange` keeps the text, when that outlives the editor. */
+  readonly persistentDraft?: VoiceInputPersistentDraft | undefined;
   readonly completionScope: PullRequestCompletionScope | null;
   readonly threadRef?: ScopedThreadRef | null;
   readonly placeholder?: string | undefined;
@@ -56,7 +71,36 @@ export function PullRequestMarkdownEditor({
     setDraft(value);
   }
   const empty = draft.trim().length === 0;
-  const saveDisabled = !canWriteSourceControl || saving || (empty && !allowEmpty);
+  const updateDraft = (next: string) => {
+    setDraft(next);
+    onDraftChange?.(next);
+  };
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  // Held here, not beside the textarea: Preview unmounts that, and a recording goes on under it.
+  const { speech, submit } = useDictatedField({
+    environmentId,
+    projectId,
+    ownerKey,
+    label,
+    persistentDraft,
+    text: draft,
+    textareaRef,
+    onTextChange: updateDraft,
+    onSubmit: (text) => {
+      if (
+        !saving &&
+        (allowEmpty || text.trim().length > 0) &&
+        readEnvironmentScope(environmentId, AuthSourceControlWriteScope)
+      )
+        onSave(text);
+    },
+    disabled: saving,
+  });
+  const saveDisabled =
+    !canWriteSourceControl ||
+    saving ||
+    speech.preparing ||
+    (empty && !allowEmpty && !speech.blocksSubmission);
 
   return (
     <div
@@ -71,18 +115,14 @@ export function PullRequestMarkdownEditor({
         ) {
           event.preventDefault();
           event.stopPropagation();
-          if (
-            !saveDisabled &&
-            !event.repeat &&
-            readEnvironmentScope(environmentId, AuthSourceControlWriteScope)
-          )
-            onSave(draft);
+          if (!saveDisabled && !event.repeat) submit();
           return;
         }
         if (event.key !== "Escape" || saving) return;
         event.preventDefault();
         event.stopPropagation();
-        onCancel();
+        if (speech.state.phase !== "idle") speech.cancel();
+        else onCancel();
       }}
     >
       <ToggleGroup
@@ -118,38 +158,27 @@ export function PullRequestMarkdownEditor({
           )}
         </div>
       ) : (
-        <PullRequestMarkdownTextarea
-          autoFocus
-          disabled={saving}
-          completionScope={completionScope}
-          value={draft}
-          rows={6}
-          placeholder={placeholder}
-          aria-label={label}
-          onValueChange={(next) => {
-            setDraft(next);
-            onDraftChange?.(next);
-          }}
-        />
+        <TextFieldDictationCover speech={speech}>
+          <PullRequestMarkdownTextarea
+            ref={textareaRef}
+            autoFocus
+            disabled={saving}
+            readOnly={speech.freezesEditor}
+            completionScope={completionScope}
+            value={draft}
+            rows={6}
+            placeholder={placeholder}
+            aria-label={label}
+            onValueChange={updateDraft}
+          />
+        </TextFieldDictationCover>
       )}
       <div className="flex justify-end gap-2">
+        <DictatedFieldMic speech={speech} disabled={saving} />
         <Button size="xs" variant="ghost" disabled={saving} onClick={onCancel}>
           <T>Cancel</T>
         </Button>
-        <Button
-          size="xs"
-          variant="outline"
-          disabled={!canWriteSourceControl || saving || (empty && !allowEmpty)}
-          onClick={() => {
-            if (
-              !readEnvironmentScope(environmentId, AuthSourceControlWriteScope) ||
-              saving ||
-              (empty && !allowEmpty)
-            )
-              return;
-            onSave(draft);
-          }}
-        >
+        <Button size="xs" variant="outline" disabled={saveDisabled} onClick={() => submit()}>
           {saving ? gt`Saving...` : gt`Save`}
         </Button>
       </div>

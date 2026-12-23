@@ -90,7 +90,16 @@ vi.mock("../../../components/ui/AppText", () => ({
     state.texts.push(props);
     return <span role={props.accessibilityRole}>{props.children}</span>;
   },
-  AppTextInput: (props: InputProps) => {
+}));
+vi.mock("../../voice-input/useFieldDictation", () => ({
+  useFieldDictation: () => ({}),
+  useDictatedSubmit: (_ownerKeys: unknown, submit: (action: string) => void) => ({
+    canSubmit: (ready: boolean) => ready,
+    submit,
+  }),
+}));
+vi.mock("../../voice-input/DictationField", () => ({
+  DictationField: (props: InputProps) => {
     state.inputs.push(props);
     return null;
   },

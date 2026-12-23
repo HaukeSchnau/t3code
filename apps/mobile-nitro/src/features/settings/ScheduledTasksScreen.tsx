@@ -54,7 +54,7 @@ import { msg } from "gt-i18n";
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
-import { Text, TextInput, View } from "nitro-ui-renderer";
+import { Text, TextInput, type TextInputProps, View } from "nitro-ui-renderer";
 
 import { m as mNow, type MessageResolver, useLocale, useMessages } from "../../i18n/messages.ts";
 import type { SettingsRoutes } from "../../routes.ts";
@@ -100,6 +100,12 @@ import {
   type ScheduleDraft,
   toggleWeekday,
 } from "./scheduledTaskForm.ts";
+import {
+  type DictationField,
+  useDictatedSubmit,
+  useDictationField,
+} from "../voice/dictationField.ts";
+import { DictationInput } from "../voice/DictationInput.tsx";
 import {
   useScheduledTaskBranches,
   useScheduledTaskDestinationLabel,
@@ -394,21 +400,27 @@ function FormField(props: {
   readonly placeholder?: string;
   readonly disabled?: boolean;
   readonly multiline?: boolean;
+  readonly dictation?: DictationField;
 }) {
   const theme = useTheme();
+  const input: TextInputProps = {
+    defaultValue: props.defaultValue,
+    placeholder: props.placeholder ?? "",
+    multiline: props.multiline === true,
+    onTextChanged: (change) => props.onChange(change.text),
+    onBeforeTextChange: (edit) => (props.disabled === true ? edit.text : edit.proposedText),
+    layout: props.multiline === true ? { minHeight: 96 } : { minHeight: 32 },
+  };
   return (
     <View layout={{ gap: 6, paddingLeft: 18, paddingRight: 18, paddingTop: 12, paddingBottom: 12 }}>
       <Text fontSize={14} color={theme.secondary}>
         {props.label}
       </Text>
-      <TextInput
-        defaultValue={props.defaultValue}
-        placeholder={props.placeholder ?? ""}
-        multiline={props.multiline === true}
-        onTextChanged={(change) => props.onChange(change.text)}
-        onBeforeTextChange={(edit) => (props.disabled === true ? edit.text : edit.proposedText)}
-        layout={props.multiline === true ? { minHeight: 96 } : { minHeight: 32 }}
-      />
+      {props.dictation === undefined ? (
+        <TextInput {...input} />
+      ) : (
+        <DictationInput {...input} dictation={props.dictation} />
+      )}
     </View>
   );
 }
@@ -813,6 +825,18 @@ function ScheduledTaskEditor(props: {
     navigation.goBack();
   };
 
+  const setPrompt = (prompt: string) => updateDraft((current) => ({ ...current, prompt }));
+  const promptDictation = useDictationField({
+    ownerKey: `scheduled-task-prompt:${sessionKey}`,
+    environmentId,
+    label: m(msg("Prompt")),
+    disabled,
+    lifetime: "screen",
+    readText: () => draft.prompt,
+    writeText: setPrompt,
+  });
+  const dictated = useDictatedSubmit([promptDictation.ownerKey], () => void save());
+
   const scheduleOptions = [
     { value: "fixed_time" as const, label: m(msg("At a time")) },
     // Older servers reject one-time schedules on save.
@@ -906,7 +930,8 @@ function ScheduledTaskEditor(props: {
           defaultValue={draft.prompt}
           disabled={disabled}
           multiline
-          onChange={(prompt) => updateDraft((current) => ({ ...current, prompt }))}
+          dictation={promptDictation}
+          onChange={setPrompt}
         />
       </GroupedSection>
       <GroupedSection title={m(msg({ context: "section heading: project and model" })`Context`)}>
@@ -1411,10 +1436,11 @@ function ScheduledTaskEditor(props: {
           disabled={
             disabled ||
             automaticBaseRefLoading ||
+            !dictated.allows(true) ||
             // The server refuses an enabled webhook task under this policy.
             (draft.enabled && draft.schedule.mode === "webhook" && webhookDenial !== undefined)
           }
-          onPress={() => void save()}
+          onPress={() => dictated.submit()}
         />
       </GroupedSection>
     </SettingsPage>

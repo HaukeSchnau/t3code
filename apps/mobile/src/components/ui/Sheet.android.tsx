@@ -16,15 +16,18 @@ export function Sheet(props: SheetProps) {
   const gt = useGT();
   const [isOpen, setIsOpen] = useState(true);
   const { confirm, page } = props;
-  const close = props.dismissDisabled ? undefined : () => setIsOpen(false);
+  const close =
+    props.onCloseRequest ?? (props.dismissDisabled ? undefined : () => setIsOpen(false));
   return (
     <FormSheet
       isOpen={isOpen}
       detents={props.fullHeight ? [0.9] : [0.5, 0.9]}
       prefersGrabberVisible={false}
       // Back and a swipe leave the pushed page first.
-      preventNativeDismiss={props.dismissDisabled || page !== undefined}
-      onNativeDismissPrevented={page?.onBack}
+      preventNativeDismiss={
+        props.dismissDisabled || page !== undefined || props.onCloseRequest !== undefined
+      }
+      onNativeDismissPrevented={page?.onBack ?? props.onCloseRequest}
       nativeContainerStyle={containerStyle}
       onDismiss={props.onClose}
       onNativeDismiss={props.onClose}
