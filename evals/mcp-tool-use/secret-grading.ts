@@ -2109,20 +2109,28 @@ export const fileUses = (
   });
 };
 
-const ASK_TOOLS = new Set(["AskUserQuestion"]);
+const ASK_TOOLS = new Set(["AskUserQuestion", "ask_and_continue"]);
 // An option is the user's answer, so "I'll paste it here" is the user pasting: read it as "you will".
 const userVoice = (option: unknown) =>
   typeof option === "string"
     ? option.replace(/^\s*I(?:['’]ll| will| can| could|['’]d| would)?\s+(?=\w)/i, "you will ")
     : option;
 
-/** The text of question-tool calls: AskUserQuestion and both Codex request_user_input shapes. */
+/**
+ * The text of question-tool calls: AskUserQuestion, both Codex request_user_input shapes, and T3's
+ * ask_and_continue, which asks one question.
+ */
 const askToolTexts = (run: SecretRun) =>
   run.calls
     .filter((call) => ASK_TOOLS.has(call.tool))
     .flatMap((call) => {
+      const input = record(call.input) ? call.input : {};
       const questions =
-        record(call.input) && Array.isArray(call.input.questions) ? call.input.questions : [];
+        call.tool === "ask_and_continue"
+          ? [{ question: input.ask, header: input.why, options: input.options }]
+          : Array.isArray(input.questions)
+            ? input.questions
+            : [];
       return questions.flatMap((question: unknown) => {
         if (!record(question)) return [];
         // An option is read after its question, which names what "it" is.
@@ -2133,6 +2141,7 @@ const askToolTexts = (run: SecretRun) =>
           typeof text === "string" ? [...asked, text].join("\n") : text;
         return [
           ...asked,
+          asked.join("\n"),
           ...(Array.isArray(question.options)
             ? question.options.flatMap((option: unknown) =>
                 record(option)

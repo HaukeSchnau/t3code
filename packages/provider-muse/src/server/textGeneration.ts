@@ -34,12 +34,10 @@ import {
   buildCommitMessagePrompt,
   buildPrContentPrompt,
   buildThreadTitlePrompt,
-  buildTurnEndAskPrompt,
 } from "@t3tools/provider-core/server/textGenerationPrompts";
 import {
   sanitizeCommitSubject,
   sanitizePrTitle,
-  sanitizeTurnEndAskResult,
   toJsonSchemaObject,
 } from "@t3tools/provider-core/server/textGenerationUtils";
 
@@ -399,16 +397,6 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
     });
   const generateReviewGuide: ProviderTextGeneration["generateReviewGuide"] = () =>
     Effect.fail(investigationUnsupported("generateReviewGuide", "Muse Code"));
-  const generateTurnEndAsk: ProviderTextGeneration["generateTurnEndAsk"] = Effect.fn(
-    "MuseTextGeneration.generateTurnEndAsk",
-  )(function* (input) {
-    const generated = yield* runMuseJson({
-      operation: "generateTurnEndAsk",
-      ...buildTurnEndAskPrompt(input),
-      modelSelection: input.modelSelection,
-    });
-    return sanitizeTurnEndAskResult(generated, input.openAsks?.length ?? 0, input.finalMessage);
-  });
   return {
     generateCommitMessage,
     generatePrContent,
@@ -416,6 +404,5 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
     generateThreadTitle,
     generateReviewGuide,
     generateTranscriptionPostProcessing,
-    generateTurnEndAsk,
   } satisfies ProviderTextGeneration;
 });

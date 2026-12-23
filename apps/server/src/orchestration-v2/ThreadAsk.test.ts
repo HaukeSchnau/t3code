@@ -80,6 +80,11 @@ const pageSendContext: OrchestrationMessageContext = {
   ],
 };
 
+const lostQuestion = {
+  requestId: RuntimeRequestId.make("request:hosts"),
+  question: "Delete them on those four hosts?",
+};
+
 const mentionContext: OrchestrationMessageContext = {
   version: 1,
   records: [
@@ -356,7 +361,7 @@ it.effect("cancelling the reply that answered an ask restamps the queued reply t
   }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("a turn-end ask lands past a cancelled queued reply, an agent's message or a retry", () =>
+it.effect("a lost question lands past a cancelled queued reply, an agent's message or retry", () =>
   Effect.gen(function* () {
     const orchestrator = yield* setup;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -433,6 +438,7 @@ it.effect("a turn-end ask lands past a cancelled queued reply, an agent's messag
         askId: ThreadAskId.make("turn"),
         source: { type: "turn_end", runId: run.id },
         text: "Delete them on those four hosts?",
+        lostQuestion,
       })
       .pipe(
         Effect.provideService(Statement.CurrentTransformer, (statement) => {
@@ -489,10 +495,6 @@ it.effect("a turn-end ask lands past a cancelled queued reply, an agent's messag
       (yield* projections.getLatestUserReply(threadId, completedAt))?.id,
       "context-only",
     );
-    assert.equal(
-      (yield* projections.getUserReplyAt(threadId, yield* DateTime.now))?.id,
-      "page-send",
-    );
     // One from an app before versions answers every open ask, as before, so it is a reply.
     yield* userMessage("old-app-page-send", { context: pageSendContext });
     assert.equal(
@@ -502,7 +504,7 @@ it.effect("a turn-end ask lands past a cancelled queued reply, an agent's messag
   }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("a command the user sent after the run ended lets its turn-end ask land", () =>
+it.effect("a command the user sent after the run ended lets its lost question land", () =>
   Effect.gen(function* () {
     const orchestrator = yield* setup;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -527,6 +529,7 @@ it.effect("a command the user sent after the run ended lets its turn-end ask lan
       askId: ThreadAskId.make("turn"),
       source: { type: "turn_end", runId: run.id },
       text: "Delete them on those four hosts?",
+      lostQuestion,
     });
     assert.deepEqual(yield* openAskIds, ["turn"]);
   }).pipe(Effect.provide(layerTest)),

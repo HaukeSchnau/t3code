@@ -48,15 +48,15 @@ export const NeedsYouSubject = Schema.Struct({
   /** An ask's text, a reminder's need, or the digest's line. */
   text: Schema.optional(Schema.String),
   /**
-   * The subject it takes the place of: a `turn_end` ask replaces its run's completion, a lost
-   * question's ask its run's failure.
+   * The subject it takes the place of: a lost question's or a failed run's ask replaces that run's
+   * failure.
    */
   replaces: Schema.optional(TrimmedNonEmptyString),
   /** The need ended before or after it was presented. */
   resolved: Schema.Boolean,
   /**
-   * A completion whose run has an ask, or a failure a lost question's ask stands in for: the ask
-   * takes its place, so it is never presented.
+   * A completion whose run left an ask open, or a failure a lost question's ask stands in for: the
+   * ask takes its place, so it is never presented.
    */
   superseded: Schema.Boolean,
 });

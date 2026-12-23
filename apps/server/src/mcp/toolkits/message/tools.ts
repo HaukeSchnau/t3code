@@ -1,5 +1,13 @@
-import { OrchestratorMcpFailure } from "@t3tools/contracts";
+import {
+  OrchestratorMcpFailure,
+  THREAD_ASK_OPTION_MAX_LENGTH,
+  THREAD_ASK_OPTIONS_MAX,
+  THREAD_ASK_TEXT_MAX_LENGTH,
+  THREAD_ASK_WHY_MAX_LENGTH,
+  ThreadAskId,
+} from "@t3tools/contracts";
 import { SEND_TO_USER_MAX_LENGTH, SEND_TO_USER_TOOL_NAME } from "@t3tools/shared/toolOutput";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 
@@ -37,4 +45,49 @@ const SendToUserTool = Tool.make(SEND_TO_USER_TOOL_NAME, {
   // Claude Code defers MCP tools behind ToolSearch; Anthropic says to declare this from the first request.
   .annotate(Tool.Meta, { "anthropic/alwaysLoad": true });
 
-export const MessageToolkit = Toolkit.make(SendToUserTool);
+// Like send_to_user, it touches only the caller's thread, so read-only sandboxes and plan mode may ask.
+const AskAndContinueTool = Tool.make("ask_and_continue", {
+  description:
+    "Ask the user for a decision, approval or action without waiting: it shows under Needs you and alerts them, this returns at once, and their reply comes as a message. For when you can go on with other work or wait for other agents. When you can't go on without the answer, use your question tool. Never raise the same thing twice; `openAsks` lists what still waits. Withdraw an ask that became moot.",
+  parameters: Schema.Struct({
+    ask: Schema.String.check(Schema.isMaxLength(THREAD_ASK_TEXT_MAX_LENGTH)).annotate({
+      description:
+        'One line for someone who has not read the thread: what to decide or do. "" with `askId` withdraws that ask.',
+    }),
+    options: Schema.optional(
+      Schema.Array(Schema.String.check(Schema.isMaxLength(THREAD_ASK_OPTION_MAX_LENGTH)))
+        .check(Schema.isMaxLength(THREAD_ASK_OPTIONS_MAX))
+        .annotate({ description: "The choices, each a short reply the user can send." }),
+    ),
+    why: Schema.optional(
+      Schema.String.check(Schema.isMaxLength(THREAD_ASK_WHY_MAX_LENGTH)).annotate({
+        description: "One line: what is blocked or at stake.",
+      }),
+    ),
+    askId: Schema.optional(
+      ThreadAskId.annotate({
+        description: "An open ask to change: replaces its text, options and why.",
+      }),
+    ),
+  }),
+  success: Schema.Struct({
+    askId: ThreadAskId,
+    openAsks: Schema.Array(Schema.Struct({ askId: ThreadAskId, text: Schema.String })),
+  }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: [
+    McpInvocationContext.McpInvocationContext,
+    ThreadManagementService.ThreadManagementService,
+    SecureRandom.SecureRandom,
+  ],
+})
+  .annotate(Tool.Title, "Ask the user and continue")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients)
+  .annotate(Tool.Meta, { "anthropic/alwaysLoad": true });
+
+export const MessageToolkit = Toolkit.make(SendToUserTool, AskAndContinueTool);

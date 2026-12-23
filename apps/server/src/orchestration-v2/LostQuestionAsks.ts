@@ -156,7 +156,7 @@ const make = Effect.gen(function* () {
     runId: RunId,
   ) {
     const shell = yield* projections.getThreadShell(threadId);
-    // As for turn-end asks: subagents and delegated children ask through their parent. An
+    // As for declared asks: subagents and delegated children ask through their parent. An
     // archived thread's question still goes to the decider, which drops it and records the raise,
     // so a restart after unarchiving never brings it back.
     if (

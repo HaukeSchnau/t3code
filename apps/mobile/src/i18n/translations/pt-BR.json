@@ -3219,6 +3219,8 @@
   "d3a26798256de86d": [["count", "plural", { "one": ["Tentou renderizar ", ["count"], " página HTML"], "other": ["Tentou renderizar ", ["count"], " páginas HTML"] }]],
   "2fdb19ea67ff5c1b": [["count", "plural", { "one": ["Enviou ", ["count"], " mensagem"], "other": ["Enviou ", ["count"], " mensagens"] }]],
   "d614e1263207ab30": [["count", "plural", { "one": ["Tentou enviar ", ["count"], " mensagem"], "other": ["Tentou enviar ", ["count"], " mensagens"] }]],
+  "02dd95ad9b6d0de3": [["count", "plural", { "one": ["Fez ", ["count"], " pergunta"], "other": ["Fez ", ["count"], " perguntas"] }]],
+  "ee0b7c365ae31ad0": [["count", "plural", { "one": ["Tentou fazer ", ["count"], " pergunta"], "other": ["Tentou fazer ", ["count"], " perguntas"] }]],
   "8c1d2bab52241228": [["count", "plural", { "one": ["Listou as threads ", ["count"], " vez"], "other": ["Listou as threads ", ["count"], " vezes"] }]],
   "5939640a1b139c05": [["count", "plural", { "one": ["Tentou listar as threads ", ["count"], " vez"], "other": ["Tentou listar as threads ", ["count"], " vezes"] }]],
   "231ec63090e5651e": [["count", "plural", { "one": ["Verificou o status de tarefas ", ["count"], " vez"], "other": ["Verificou o status de tarefas ", ["count"], " vezes"] }]],
@@ -4985,6 +4987,7 @@
     ["status", "select", { "completed": "Renderizou uma página HTML", "declined": "Recusou-se a renderizar uma página HTML", "failed": "Falha ao renderizar uma página HTML", "inProgress": "Renderizando uma página HTML", "other": "Renderizando uma página HTML", "stopped": "Parou de renderizar uma página HTML" }]
   ],
   "cee760b7b971a842": [["status", "select", { "completed": "Enviou uma mensagem", "declined": "Recusou-se a enviar uma mensagem", "failed": "Falha ao enviar uma mensagem", "inProgress": "Enviando uma mensagem", "other": "Enviando uma mensagem", "stopped": "Parou de enviar uma mensagem" }]],
+  "4b0ae30fcfbf0afa": [["status", "select", { "completed": "Fez uma pergunta", "declined": "Recusou-se a fazer uma pergunta", "failed": "Falha ao fazer uma pergunta", "inProgress": "Fazendo uma pergunta", "other": "Fazendo uma pergunta", "stopped": "Parou de fazer uma pergunta" }]],
   "e9425ec49c42b470": "Raciocínio",
   "547f96861c267f10": "Leu o arquivo",
   "7e2c9d593ebbeb07": [["path"], " e mais ", ["count"]],

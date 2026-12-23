@@ -13,13 +13,11 @@ import {
   buildPrContentPrompt,
   buildReviewGuidePrompt,
   buildThreadTitlePrompt,
-  buildTurnEndAskPrompt,
 } from "./textGenerationPrompts.ts";
 import {
   sanitizeCommitSubject,
   sanitizePrTitle,
   sanitizeThreadTitle,
-  sanitizeTurnEndAskResult,
 } from "./textGenerationUtils.ts";
 
 export const TranscriptionPostProcessingOutput = Schema.Struct({ transcription: Schema.String });
@@ -247,18 +245,6 @@ export function fromRunner(
     });
   });
 
-  const generateTurnEndAsk: ProviderTextGeneration["generateTurnEndAsk"] = Effect.fn(
-    `${name}.generateTurnEndAsk`,
-  )(function* (input) {
-    const generated = yield* run({
-      operation: "generateTurnEndAsk",
-      cwd: input.cwd,
-      modelSelection: input.modelSelection,
-      ...buildTurnEndAskPrompt(input),
-    });
-    return sanitizeTurnEndAskResult(generated, input.openAsks?.length ?? 0, input.finalMessage);
-  });
-
   return {
     generateCommitMessage,
     generatePrContent,
@@ -266,6 +252,5 @@ export function fromRunner(
     generateThreadTitle,
     generateReviewGuide,
     generateTranscriptionPostProcessing,
-    generateTurnEndAsk,
   } satisfies ProviderTextGeneration;
 }

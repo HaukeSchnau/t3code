@@ -3341,6 +3341,8 @@
   "d3a26798256de86d": [["count", "plural", { "few": ["Próbowano wyrenderować ", ["count"], " strony HTML"], "many": ["Próbowano wyrenderować ", ["count"], " stron HTML"], "one": ["Próbowano wyrenderować ", ["count"], " stronę HTML"], "other": ["Próbowano wyrenderować ", ["count"], " stron HTML"] }]],
   "2fdb19ea67ff5c1b": [["count", "plural", { "few": ["Wysłano ", ["count"], " wiadomości"], "many": ["Wysłano ", ["count"], " wiadomości"], "one": ["Wysłano ", ["count"], " wiadomość"], "other": ["Wysłano ", ["count"], " wiadomości"] }]],
   "d614e1263207ab30": [["count", "plural", { "few": ["Próbowano wysłać ", ["count"], " wiadomości"], "many": ["Próbowano wysłać ", ["count"], " wiadomości"], "one": ["Próbowano wysłać ", ["count"], " wiadomość"], "other": ["Próbowano wysłać ", ["count"], " wiadomości"] }]],
+  "02dd95ad9b6d0de3": [["count", "plural", { "few": ["Zadano ", ["count"], " pytania"], "many": ["Zadano ", ["count"], " pytań"], "one": ["Zadano ", ["count"], " pytanie"], "other": ["Zadano ", ["count"], " pytania"] }]],
+  "ee0b7c365ae31ad0": [["count", "plural", { "few": ["Próbowano zadać ", ["count"], " pytania"], "many": ["Próbowano zadać ", ["count"], " pytań"], "one": ["Próbowano zadać ", ["count"], " pytanie"], "other": ["Próbowano zadać ", ["count"], " pytania"] }]],
   "8c1d2bab52241228": [["count", "plural", { "few": ["Wypisano wątki ", ["count"], " razy"], "many": ["Wypisano wątki ", ["count"], " razy"], "one": ["Wypisano wątki ", ["count"], " raz"], "other": ["Wypisano wątki ", ["count"], " razy"] }]],
   "5939640a1b139c05": [["count", "plural", { "few": ["Próbowano wypisać wątki ", ["count"], " razy"], "many": ["Próbowano wypisać wątki ", ["count"], " razy"], "one": ["Próbowano wypisać wątki ", ["count"], " raz"], "other": ["Próbowano wypisać wątki ", ["count"], " razy"] }]],
   "231ec63090e5651e": [["count", "plural", { "few": ["Sprawdzono status zadania ", ["count"], " razy"], "many": ["Sprawdzono status zadania ", ["count"], " razy"], "one": ["Sprawdzono status zadania ", ["count"], " raz"], "other": ["Sprawdzono status zadania ", ["count"], " razy"] }]],
@@ -5410,6 +5412,7 @@
     ["status", "select", { "completed": "Wyrenderowano stronę HTML", "declined": "Odmówiono renderowania strony HTML", "failed": "Nie udało się wyrenderować strony HTML", "inProgress": "Renderowanie strony HTML", "other": "Renderowanie strony HTML", "stopped": "Zatrzymano renderowanie strony HTML" }]
   ],
   "cee760b7b971a842": [["status", "select", { "completed": "Wysłano wiadomość", "declined": "Odmówiono wysłania wiadomości", "failed": "Nie udało się wysłać wiadomości", "inProgress": "Wysyłanie wiadomości", "other": "Wysyłanie wiadomości", "stopped": "Zatrzymano wysyłanie wiadomości" }]],
+  "4b0ae30fcfbf0afa": [["status", "select", { "completed": "Zadano pytanie", "declined": "Odrzucono zadanie pytania", "failed": "Nie udało się zadać pytania", "inProgress": "Zadawanie pytania", "other": "Zadawanie pytania", "stopped": "Zatrzymano zadawanie pytania" }]],
   "e9425ec49c42b470": "Myśl",
   "547f96861c267f10": "Przeczytano plik",
   "7e2c9d593ebbeb07": [["path"], " +", ["count"], " więcej"],

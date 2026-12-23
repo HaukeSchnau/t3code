@@ -353,6 +353,8 @@
   "d3a26798256de86d": [["count", "plural", { "other": [["count"], " 件の HTML ページをレンダリングしようとしました"] }]],
   "2fdb19ea67ff5c1b": [["count", "plural", { "other": [["count"], " 件のメッセージを送信しました"] }]],
   "d614e1263207ab30": [["count", "plural", { "other": [["count"], " 件のメッセージを送信しようとしました"] }]],
+  "02dd95ad9b6d0de3": [["count", "plural", { "other": [["count"], " 件の質問をしました"] }]],
+  "ee0b7c365ae31ad0": [["count", "plural", { "other": [["count"], " 件の質問をしようとしました"] }]],
   "8c1d2bab52241228": [["count", "plural", { "other": ["スレッドを ", ["count"], " 回一覧表示しました"] }]],
   "5939640a1b139c05": [["count", "plural", { "other": ["スレッドを ", ["count"], " 回一覧表示しようとしました"] }]],
   "231ec63090e5651e": [["count", "plural", { "other": ["タスクの状態を ", ["count"], " 回確認しました"] }]],
@@ -2270,6 +2272,7 @@
     ]
   ],
   "cee760b7b971a842": [["status", "select", { "completed": "メッセージを送信しました", "declined": "メッセージの送信は拒否されました", "failed": "メッセージを送信できませんでした", "inProgress": "メッセージを送信しています", "other": "メッセージを送信しています", "stopped": "メッセージの送信を中止しました" }]],
+  "4b0ae30fcfbf0afa": [["status", "select", { "completed": "質問しました", "declined": "質問は拒否されました", "failed": "質問できませんでした", "inProgress": "質問しています", "other": "質問しています", "stopped": "質問を中止しました" }]],
   "946012c2d263ccd3": "思考中",
   "e9425ec49c42b470": "思考",
   "547f96861c267f10": "ファイルを読み取りました",
