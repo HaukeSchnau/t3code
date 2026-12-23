@@ -174,6 +174,9 @@ const makeLaunchFixture = (options: LaunchFixtureOptions) => {
             hydrate: () => Effect.die("unused placement hydrate"),
             admitStarts: Effect.succeed([]),
             admittedStarts: Effect.succeed([]),
+            waitingTurns: Effect.succeed({ starts: [], note: "unused" }),
+            admitArrival: () => Effect.die("unused placement arrival"),
+            startArrival: () => Effect.void,
             ...localPlacement,
           }),
         );

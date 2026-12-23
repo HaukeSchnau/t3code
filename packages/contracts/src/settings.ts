@@ -1680,6 +1680,10 @@ export const ServerSettings = Schema.Struct({
   placementAgentLimit: Schema.NullOr(PositiveInt).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
+  // Minutes a turn waits here for memory before its thread moves to a machine with room; null never.
+  moveWaitingTurnsAfterMinutes: Schema.NullOr(PositiveInt).pipe(
+    Schema.withDecodingDefault(Effect.succeed(3)),
+  ),
   // Null means unmigrated; empty is authoritative and must not resurrect cleared preferences.
   favorites: Schema.NullOr(ModelFavorites).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
   providerModelPreferences: Schema.NullOr(ProviderModelPreferences).pipe(
@@ -2505,6 +2509,7 @@ export const ServerSettingsPatch = Schema.Struct({
   ),
   placementWeight: Schema.optionalKey(Schema.NullOr(PlacementWeight)),
   placementAgentLimit: Schema.optionalKey(Schema.NullOr(PositiveInt)),
+  moveWaitingTurnsAfterMinutes: Schema.optionalKey(Schema.NullOr(PositiveInt)),
   favorites: Schema.optionalKey(ModelFavorites),
   providerModelPreferences: Schema.optionalKey(ProviderModelPreferences),
   // Applied under the settings service's write lock, only while still unset.

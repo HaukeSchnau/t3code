@@ -1016,6 +1016,8 @@ it.effect("starts work beside an idle session, whose finished wake needs no room
       yield* Ref.set(host, towerWithIdleSession);
       const heavy = yield* queueStart("thread-heavy", wakeMessage);
       assert.deepEqual(yield* placement.admitStarts, [heavy]);
+      // Admitted here, it is no longer a turn that could move.
+      assert.deepEqual((yield* placement.waitingTurns).starts, []);
       const next = yield* queueStart("thread-next", wakeMessage);
       const buffered = yield* queueStart("thread-idle", bufferedWakeMessage);
       const memoryPressure = { someAvg10: 30, someAvg60: 30 };
@@ -1036,6 +1038,31 @@ it.effect("starts work beside an idle session, whose finished wake needs no room
         WHERE run_id IN (${heavy}, ${buffered})
       `;
       assert.deepEqual(yield* placement.admitStarts, [next]);
+    }),
+  ),
+);
+
+it.effect("takes a turn from another host into the slot beside an idle session, as its own", () =>
+  withPlacement({ placementAgentLimit: null }, (placement, { host }) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* Ref.set(host, towerWithIdleSession);
+      const project = ProjectId.make("project");
+      const offered = sql`
+        INSERT INTO capsule_moves (move_id, role, thread_id, peer_environment_id, peer_label,
+          root, world, state, detail_json, error, created_at, updated_at)
+        VALUES ('arriving', 'target', 'thread-arriving', 'env-there', 'there', '/worlds/arriving',
+          'schnau', 'offered', '{"trigger":"waiting"}', NULL,
+          '1970-01-01T00:00:00.000Z', '1970-01-01T00:00:00.000Z')
+      `.pipe(Effect.orDie, Effect.asVoid);
+      assert.isNull(yield* placement.admitArrival(project, offered));
+      // One slot: neither a second arrival nor a turn sent here meanwhile gets it too.
+      assert.isNotNull(yield* placement.admitArrival(project, Effect.die("it was admitted")));
+      yield* queueStart("thread-here", wakeMessage);
+      assert.deepEqual(yield* placement.admitStarts, []);
+      yield* insertRun("thread-arriving", 1, "queued");
+      yield* placement.startArrival(ThreadId.make("thread-arriving"));
+      assert.deepEqual(yield* placement.admittedStarts, [RunId.make("thread-arriving-run-1")]);
     }),
   ),
 );
@@ -1110,6 +1137,31 @@ const setMoving = (threadId: string, moving: boolean) =>
       WHERE thread_id = ${threadId}
     `;
   });
+
+it.effect("counts a turn on its way here against this host's room until it arrives", () =>
+  withPlacement({}, (placement) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      for (const [moveId, state, trigger] of [
+        ["arriving", "unpacking", "waiting"],
+        ["arrived", "active", "waiting"],
+        ["idle-thread", "unpacking", "rebalance"],
+      ] as const) {
+        yield* sql`
+          INSERT INTO capsule_moves (move_id, role, thread_id, peer_environment_id, peer_label,
+            root, world, state, detail_json, error, created_at, updated_at)
+          VALUES (${moveId}, 'target', ${moveId}, 'env-there', 'there', ${`/worlds/${moveId}`},
+            'schnau', ${state}, json_object('trigger', ${trigger}), NULL,
+            '1970-01-01T00:00:00.000Z', '1970-01-01T00:00:00.000Z')
+        `;
+      }
+      assert.equal((yield* placement.report()).launchesInFlight, 1);
+      // Its source went away for good.
+      yield* TestClock.adjust("2 hours");
+      assert.equal((yield* placement.report()).launchesInFlight, 0);
+    }),
+  ),
+);
 
 it.effect(
   "keeps a moving thread's turn in line, but lets no worker start it until the move ends",

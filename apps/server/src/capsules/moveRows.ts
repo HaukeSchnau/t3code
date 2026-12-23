@@ -42,8 +42,11 @@ export const Detail = Schema.Struct({
   bytes: Schema.optional(Schema.Number),
   /** The runs that waited to start when the move began, which it takes along. */
   waitingRunIds: Schema.optional(Schema.Array(Schema.String)),
-  /** Undone, but no failure: room for that turn opened here first, or the user stopped it. */
-  stays: Schema.optional(Schema.Literals(["room", "stopped"])),
+  /**
+   * Undone, but no failure: room for that turn opened here first, the user stopped it, or the target
+   * filled up before anything stopped here.
+   */
+  stays: Schema.optional(Schema.Literals(["room", "stopped", "full"])),
 });
 export type Detail = typeof Detail.Type;
 const DetailJson = Schema.fromJsonString(Detail);
