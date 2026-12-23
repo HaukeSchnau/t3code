@@ -1781,6 +1781,11 @@ export const ServerIdleStatus = Schema.Struct({
   pendingApprovalCount: Schema.Number,
   pendingUserInputCount: Schema.Number,
   busyThreads: Schema.Array(ServerIdleBusyThread),
+  /**
+   * When someone last used a client of the running server; a connection alone is no use. Absent when
+   * the status was read offline or comes from an older server. tower's sleep check reads it.
+   */
+  lastClientUseAt: Schema.optional(IsoDateTime),
 });
 export type ServerIdleStatus = typeof ServerIdleStatus.Type;
 
