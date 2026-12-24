@@ -143,17 +143,14 @@ export class RemoteDelegation extends Context.Service<
       },
     ) => Effect.Effect<OrchestratorMcpTaskCancelResult, OrchestratorMcpFailure>;
     /**
-     * The status of the task's run there and the room it waits for, or null when it cannot be read:
-     * an unreachable machine reads as no news rather than failing the read here.
+     * The status of the task's run there, or null when it cannot be read: an
+     * unreachable machine reads as no news rather than failing the read here.
      */
-    readonly readRun: (
+    readonly runStatus: (
       scope: ThreadScope,
       task: OrchestrationV2Subagent,
-    ) => Effect.Effect<{
-      readonly status: OrchestratorMcpThreadRun["status"];
-      readonly roomWait?: ThreadRoomWait;
-    } | null>;
-    /** The room each followed task's run waits for there, as its follower last saw it. */
+    ) => Effect.Effect<OrchestratorMcpThreadRun["status"] | null>;
+    /** The room each followed task's turn waits for there, as its follower last saw it. */
     readonly roomWaits: Effect.Effect<ReadonlyMap<string, ThreadRoomWait>>;
     /**
      * Follows every open remote task until it ends, including after a
@@ -842,9 +839,11 @@ const make = Effect.gen(function* () {
     wait: ThreadRoomWait | null,
   ) {
     if (wait === null) {
-      if (roomWaits.get(taskId) === null) return;
-      if (runId !== null) {
-        const messageId = roomWaitMessageId(parentThreadId, runId);
+      const last = roomWaits.get(taskId);
+      if (last === null) return;
+      const waited = last?.runId ?? runId;
+      if (waited !== null) {
+        const messageId = roomWaitMessageId(parentThreadId, waited);
         const { runs } = yield* threads.getThreadRecords(parentThreadId, ["runs"], {
           runForMessageId: messageId,
         });
@@ -1333,7 +1332,7 @@ const make = Effect.gen(function* () {
     },
   );
 
-  const readRun = Effect.fn("RemoteDelegation.readRun")(
+  const runStatus = Effect.fn("RemoteDelegation.runStatus")(
     function* (scope: ThreadScope, task: OrchestrationV2Subagent) {
       const remote = task.remoteChild;
       if (remote?.runId === undefined) return null;
@@ -1342,10 +1341,7 @@ const make = Effect.gen(function* () {
         remote.environmentId,
         { threadId: remote.threadId, limit: 1, runLimit: 50 },
       );
-      const run = read.recentRuns.find((candidate) => candidate.runId === remote.runId);
-      if (run === undefined) return null;
-      const { roomWait } = read.thread;
-      return { status: run.status, ...(roomWait?.runId === run.runId ? { roomWait } : {}) };
+      return read.recentRuns.find((run) => run.runId === remote.runId)?.status ?? null;
     },
     Effect.orElseSucceed(() => null),
   );
@@ -1406,7 +1402,7 @@ const make = Effect.gen(function* () {
     delegate,
     followUp,
     cancel,
-    readRun,
+    runStatus,
     roomWaits: Effect.sync(
       () => new Map([...roomWaits].flatMap(([taskId, wait]) => (wait ? [[taskId, wait]] : []))),
     ),

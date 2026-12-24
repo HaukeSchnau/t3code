@@ -20,10 +20,12 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import {
   ROOM_WAIT_WAKE_AFTER_MS,
+  roomWaitCommandId,
   roomWaitText,
   roomWaitWake,
   shellRoomWait,
 } from "../orchestration-v2/delegatedTaskRoomWait.ts";
+import { delegatedTaskIdOfRun } from "../orchestration-v2/RestartBackgroundNote.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import { forkParked } from "../serverActivation.ts";
@@ -207,13 +209,11 @@ export const make = Effect.gen(function* () {
   /** Tells a parent here once that its task's turn has waited too long for room. */
   const reportRoomWait = Effect.fn("WaitWatchdog.reportRoomWait")(
     function* (child: OrchestrationV2ThreadShell, parentThreadId: ThreadId, wait: ThreadRoomWait) {
-      const {
-        thread: { forkedFrom },
-        runs: [run],
-      } = yield* threads.getThreadRecords(child.id, ["runs"], { runIds: [wait.runId] });
-      // Follow-ups share the child; its first run and its own wakes belong to the task that made it.
-      const taskId =
-        run?.delegatedTaskId ?? (forkedFrom?.type === "node" ? forkedFrom.nodeId : undefined);
+      if (yield* threads.hasReceipt(roomWaitCommandId(parentThreadId, wait.runId))) return;
+      const records = yield* threads.getThreadRecords(child.id, ["runs", "messages"], {
+        messageRoles: ["user"],
+      });
+      const taskId = delegatedTaskIdOfRun(records, wait.runId);
       if (taskId === undefined) return;
       const parent = yield* threads.getThreadRecords(parentThreadId, ["subagents"], {
         subagentIds: [taskId],
@@ -227,15 +227,15 @@ export const make = Effect.gen(function* () {
       ) {
         return;
       }
-      const wake = roomWaitWake({
-        parentThreadId,
-        taskId: task.id,
-        sourceRunId: task.runId,
-        wait,
-        childThreadId: child.id,
-      });
-      if (yield* threads.hasReceipt(wake.commandId)) return;
-      yield* threads.dispatch(wake);
+      yield* threads.dispatch(
+        roomWaitWake({
+          parentThreadId,
+          taskId: task.id,
+          sourceRunId: task.runId,
+          wait,
+          childThreadId: child.id,
+        }),
+      );
     },
     (effect, child) =>
       effect.pipe(

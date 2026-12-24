@@ -2456,7 +2456,19 @@ it.effect("a linked task that waits for room wakes its parent once, until its tu
   Effect.scoped(
     Effect.gen(function* () {
       const { a, started, remoteThreadId } = yield* followUpsBehindEachOther(false, true);
-      const run = (yield* a.orchestrator.getThreadProjection(remoteThreadId)).runs[0]!;
+      const boxThread = yield* a.orchestrator.getThreadProjection(remoteThreadId);
+      const taskRun = boxThread.runs[0]!;
+      const message = boxThread.messages.find(({ id }) => id === taskRun.userMessageId)!;
+      // The task's own run is done; what waits is the wake for a task it delegated in turn.
+      const { delegatedTaskId: _, ...untagged } = taskRun;
+      const run = {
+        ...untagged,
+        id: RunId.make("run:box-delegated-wake"),
+        ordinal: taskRun.ordinal + 1,
+        userMessageId: MessageId.make("message:box-delegated-wake"),
+        rootNodeId: NodeId.make("node:box-delegated-wake"),
+      };
+      const rootNode = boxThread.nodes.find(({ id }) => id === taskRun.rootNodeId)!;
       const now = yield* DateTime.now;
       const since = DateTime.formatIso(DateTime.subtract(now, { minutes: 6 }));
       const roomWait = {
@@ -2490,7 +2502,7 @@ it.effect("a linked task that waits for room wakes its parent once, until its tu
               occurredAt: now,
               payload: {
                 id: RuntimeRequestId.make("request:look-again"),
-                nodeId: run.rootNodeId!,
+                nodeId: run.rootNodeId,
                 providerTurnId: null,
                 nativeRequestRef: null,
                 kind: "user_input",
@@ -2505,15 +2517,60 @@ it.effect("a linked task that waits for room wakes its parent once, until its tu
             },
           ],
         });
-      yield* runBecomes("starting");
+      yield* a.sink.write({
+        events: [
+          {
+            id: EventId.make("event:room-wait:task-run-done"),
+            type: "run.updated",
+            threadId: remoteThreadId,
+            runId: taskRun.id,
+            occurredAt: now,
+            payload: { ...taskRun, status: "completed", startedAt: now, completedAt: now },
+          },
+          {
+            id: EventId.make("event:room-wait:wake-message"),
+            type: "message.updated",
+            threadId: remoteThreadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: {
+              ...message,
+              id: run.userMessageId,
+              runId: run.id,
+              createdBy: "agent",
+              creationSource: "server",
+              delegatedCompletion: {
+                parentRunId: taskRun.id,
+                generation: 1,
+                taskIds: [NodeId.make("node:box-nested-task")],
+              },
+            },
+          },
+          {
+            id: EventId.make("event:room-wait:wake-run"),
+            type: "run.created",
+            threadId: remoteThreadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...run, status: "starting", startedAt: null, completedAt: null },
+          },
+          {
+            id: EventId.make("event:room-wait:wake-node"),
+            type: "node.updated",
+            threadId: remoteThreadId,
+            runId: run.id,
+            nodeId: run.rootNodeId,
+            occurredAt: now,
+            payload: { ...rootNode, id: run.rootNodeId, rootNodeId: run.rootNodeId, runId: run.id },
+          },
+        ],
+      });
       yield* a.orchestrator.dispatch({
         type: "thread.metadata.update",
         commandId: CommandId.make("command:box-room-wait"),
         threadId: remoteThreadId,
         roomWait,
       });
-      const status = yield* a.call("task_status", { taskId: started });
-      expect(status.structuredContent).toMatchObject({ status: "starting", roomWait });
       const read = yield* a.call("t3_thread_read", {
         environmentId: box.environmentId,
         threadId: remoteThreadId,
@@ -2539,6 +2596,8 @@ it.effect("a linked task that waits for room wakes its parent once, until its tu
       expect(wake.text).toContain(started);
       expect(wake.text).toContain(`box since ${since} (has 0.2 GiB free for agents)`);
       expect(wake.notification?.threads).toMatchObject([{ threadId: remoteThreadId }]);
+      const status = yield* a.call("task_status", { taskId: started });
+      expect(status.structuredContent).toMatchObject({ roomWait });
 
       yield* runBecomes("running");
       yield* questionBecomes("resolved");

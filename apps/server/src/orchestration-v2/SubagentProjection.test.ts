@@ -24,6 +24,7 @@ import {
   makeSubagentConversationArtifacts,
   subagentThreadTitle,
 } from "@t3tools/provider-core/server/subagentProjection";
+import { delegatedTaskIdOfRun } from "./RestartBackgroundNote.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
 const parentThreadId = ThreadId.make("thread:subagent-snoozed-parent");
@@ -129,6 +130,34 @@ it("starts a subagent child with none of the parent's issue links", () => {
     creationSource: "mcp",
   });
   assert.deepStrictEqual(child.issues ?? [], []);
+});
+
+it("finds the follow-up a child's untagged wake works for, not the task that made the child", () => {
+  const { projection, run } = taskFixture();
+  const original = NodeId.make("node:original-task");
+  const followUp = NodeId.make("node:follow-up-task");
+  const runs = [
+    run,
+    { ...run, id: RunId.make("run:follow-up"), ordinal: 2, delegatedTaskId: followUp },
+    { ...run, id: RunId.make("run:follow-up-wake"), ordinal: 3 },
+    { ...run, id: RunId.make("run:original-wake"), ordinal: 4 },
+  ];
+  const wakeFor = (parentRunId: RunId, runId: string) => ({
+    runId: RunId.make(runId),
+    delegatedCompletion: { parentRunId, generation: 1, taskIds: [] },
+  });
+  const child = {
+    thread: { forkedFrom: { type: "node" as const, threadId: run.threadId, nodeId: original } },
+    runs,
+    messages: [
+      wakeFor(RunId.make("run:follow-up"), "run:follow-up-wake"),
+      wakeFor(run.id, "run:original-wake"),
+    ],
+  };
+  assert.deepEqual(
+    runs.map(({ id }) => delegatedTaskIdOfRun(child, id)),
+    [original, followUp, followUp, original],
+  );
 });
 
 it("truncates long subagent titles at a grapheme boundary", () => {

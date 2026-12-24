@@ -3322,7 +3322,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                       : { worktreeBase: request.worktreeBase }),
                   },
                 ]).pipe(Effect.as({ taskId })),
-              readRun: () => Effect.succeed(null),
+              runStatus: () => Effect.succeed(null),
               roomWaits: Effect.succeed(new Map()),
             }),
           placement: {
@@ -3721,7 +3721,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                   const parent = yield* orchestrator.getThreadProjection(parentThreadId);
                   return { taskId: parent.subagents[0]!.id };
                 }).pipe(Effect.orDie),
-              readRun: () => Effect.succeed(null),
+              runStatus: () => Effect.succeed(null),
               roomWaits: Effect.succeed(new Map()),
             }),
         });

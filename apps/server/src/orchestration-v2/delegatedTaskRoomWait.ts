@@ -21,6 +21,9 @@ export const ROOM_WAIT_MESSAGE_PREFIX = "message:delegated-task-room-wait:";
 export const roomWaitMessageId = (parentThreadId: ThreadId, runId: RunId) =>
   MessageId.make(`${ROOM_WAIT_MESSAGE_PREFIX}${parentThreadId}:${runId}`);
 
+export const roomWaitCommandId = (parentThreadId: ThreadId, runId: RunId) =>
+  CommandId.make(`server:delegated-task-room-wait:${parentThreadId}:${runId}`);
+
 export const shellRoomWait = (shell: OrchestrationV2ThreadShell) =>
   roomWaitOf(shell, { id: shell.activeRunId, status: shell.activityRunStatus });
 
@@ -39,7 +42,7 @@ export function roomWaitWake(input: {
   const { parentThreadId, taskId, wait } = input;
   return {
     type: "message.dispatch",
-    commandId: CommandId.make(`server:delegated-task-room-wait:${parentThreadId}:${wait.runId}`),
+    commandId: roomWaitCommandId(parentThreadId, wait.runId),
     threadId: parentThreadId,
     messageId: roomWaitMessageId(parentThreadId, wait.runId),
     text: `Delegated task ${taskId} is not running: its turn ${roomWaitText(wait)}. It starts on its own once it fits. If the work can't wait, check with task_status that it still waits, then stop it with task_cancel and delegate it again on a machine with room. Otherwise end your turn.`,
