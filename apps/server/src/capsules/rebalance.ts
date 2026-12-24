@@ -19,6 +19,8 @@ const QUIET_MS = 60 * 60_000;
 const RECENT_MS = 24 * 60 * 60_000;
 // On 5 and 6 Dec one srv-2 thread tried nine moves in 21 hours, each failing the same way.
 export const AFTER_MOVE_MS = 6 * 60 * 60_000;
+/** How long a host that refused a thread for lack of room isn't asked to take it again. */
+export const AFTER_REFUSAL_MS = 10 * 60_000;
 
 export type RebalanceShell = Pick<
   OrchestrationV2ThreadShell,
@@ -33,6 +35,12 @@ export type RebalanceShell = Pick<
   | "archivedAt"
   | "settledAt"
 >;
+
+/** A delegated task or workflow step, which stays with the thread that started it. */
+export const staysWithItsParent = (shell: RebalanceShell) =>
+  shell.lineage.relationshipToParent === "subagent" ||
+  shell.delegatedFrom != null ||
+  shell.workflowRun !== undefined;
 
 /** When the thread's last run ended; undefined for one that never finished a run. */
 const completedMs = (shell: RebalanceShell) =>
@@ -56,13 +64,7 @@ export function rebalanceCandidates<Shell extends RebalanceShell>(
       if (shell.activeRunId !== null || shell.archivedAt !== null || shell.settledAt !== null) {
         return false;
       }
-      if (
-        shell.lineage.relationshipToParent === "subagent" ||
-        shell.delegatedFrom != null ||
-        shell.workflowRun !== undefined
-      ) {
-        return false;
-      }
+      if (staysWithItsParent(shell)) return false;
       const move = shell.move;
       if (move !== undefined) {
         if (move.state !== "arrived" && move.state !== "failed") return false;

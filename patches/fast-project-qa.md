@@ -132,11 +132,12 @@ plus the fork lockfile checks.
   there, add it to the config's list. The server's `shared` project has its own
   `sequence.groupOrder`: Vitest rejects a repo-root run (as in `check:changed`) whose projects share
   a group but not a worker count, and `fileParallelism: false` gives it one worker.
-- A test that reads repository files its imports don't show has a `// calder: always` comment line and
-  runs every time: `apps/server/src/triage/triagePrompt.test.ts` reads the triage playbook,
-  `apps/mobile/src/dependency-graph.test.ts` the whole source tree, and the web and mobile
-  `reactCompilerCoverage.test.ts` compile every source file. Keep the comments when upstream changes
-  those files, and add one to a test that starts reading files by path.
+- A test that reads repository files its imports don't show names them through `new URL(…, import.meta.url)`,
+  which Calder follows, a directory with everything in it: the triage prompt test names the triage playbook,
+  `apps/mobile/src/dependency-graph.test.ts` the mobile source tree, and the web and mobile
+  `reactCompilerCoverage.test.ts` the source trees they compile. Upstream reads these by plain paths, so
+  keep the URLs when it changes those files, and do the same in a test that starts reading files by path.
+  Where no URL can name them, a `// calder: always` comment line makes the test run every time.
 - The web `browser` project runs `*.browser.test.{ts,tsx}` in headless Chromium. Playwright's own
   download does not run on NixOS, so `.#ci` points it at a Nix build of Playwright's headless shell through
   `T3CODE_BROWSER_TEST_CHROMIUM` (see [NixOS CI portability](nixos-ci-portability.md)). It runs as

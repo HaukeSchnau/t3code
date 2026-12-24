@@ -1,16 +1,24 @@
-// calder: always, since it compiles every source file under src, not only its imports.
 import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
 import { describe, expect, it } from "vite-plus/test";
 
-const mobileRoot = NodePath.resolve(__dirname, "..");
+// Calder keys this file by the paths `new URL` and `import()` name, comments included. Here: all of src,
+// and the Metro config with the app around it.
+const sourceRoot = NodeURL.fileURLToPath(new URL(".", import.meta.url));
+const metroConfigPath = NodeURL.fileURLToPath(new URL("../metro.config.js", import.meta.url));
+const mobileRoot = NodePath.dirname(metroConfigPath);
 const requireFromMobile = NodeModule.createRequire(NodePath.join(mobileRoot, "package.json"));
 const babel: {
   transformFileSync: (file: string, options: Record<string, unknown>) => unknown;
 } = requireFromMobile("@babel/core");
+// Loading it bundles import("./features/devices/device-stream.browser.ts") and
+// import("./features/browser/preview-stream.browser.ts"), and writes the license notices from
+// import("../../../scripts/lib/third-party-licenses.ts"), import("../../../third-party-licenses.config.json"),
+// import("../../../third-party-licenses") and import("../../../native/libghostty-vt/LICENSE").
 const metroConfig: Promise<{ transformer: { babelTransformerPath: string } }> =
-  requireFromMobile("./metro.config.js");
+  requireFromMobile(metroConfigPath);
 
 // Remove bailout entries and manual memoization when compilation starts; this check rejects stale entries.
 const KNOWN_BAILOUTS: Record<string, string> = {
@@ -35,7 +43,7 @@ const metroCaller = {
   supportsReactCompiler: true,
 };
 
-const sourceFiles = NodeFS.readdirSync(NodePath.join(mobileRoot, "src"), { recursive: true })
+const sourceFiles = NodeFS.readdirSync(sourceRoot, { recursive: true })
   .map(String)
   .filter((file) => /\.tsx?$/.test(file) && !/\.(test\.tsx?|d\.ts)$/.test(file))
   .map((file) => `src/${file.split(NodePath.sep).join("/")}`)

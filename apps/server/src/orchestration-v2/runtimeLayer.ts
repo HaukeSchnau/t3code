@@ -349,6 +349,7 @@ const layerThreadMovesProvided = ThreadMoves.layer.pipe(
       layerLocalPlacementProvided,
       layerThreadManagementProvided,
       layerProviderSessionManagerProvided,
+      EffectOutbox.layer,
       PeerLinks.layer,
     ).pipe(Layer.provideMerge(layerProjectService)),
   ),
