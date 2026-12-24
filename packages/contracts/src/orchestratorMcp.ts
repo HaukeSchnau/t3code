@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 
 import { AuthMcpClientAccess } from "./auth.ts";
+import type { ThreadMove } from "./capsules.ts";
 import {
   ContextTransferId,
   EnvironmentId,
@@ -29,6 +30,7 @@ import {
   ScheduledTaskPlacement,
   ScheduledTaskUpsertSchedule,
 } from "./scheduledTask.ts";
+import { ThreadRoomWait } from "./placement.ts";
 import { ProviderInteractionMode, ProviderRequestKind, RuntimeMode } from "./providerPolicy.ts";
 import { PullRequestState } from "./pullRequest.ts";
 import {
@@ -269,19 +271,34 @@ const OrchestratorMcpThreadMovedTo = Schema.optional(
 
 /** `movedTo` for a list or read result: set only on the copy a finished move left behind. */
 export const orchestratorMcpThreadMovedTo = ({
+  id,
   handoff,
+  move,
 }: {
+  readonly id: ThreadId;
   readonly handoff?: OrchestrationV2ThreadHandoff | null | undefined;
-}): { readonly movedTo?: typeof OrchestratorMcpThreadMovedTo.Type } =>
-  handoff?.state === "departed"
+  readonly move?: ThreadMove | undefined;
+}): { readonly movedTo?: typeof OrchestratorMcpThreadMovedTo.Type } => {
+  if (handoff?.state === "departed") {
+    return {
+      movedTo: {
+        environmentId: handoff.environmentId,
+        label: handoff.label,
+        threadId: handoff.threadId,
+      },
+    };
+  }
+  // Fork (patches/capsules.md): a capsule move keeps the thread's id.
+  return move?.state === "moved" && move.environmentId !== undefined
     ? {
         movedTo: {
-          environmentId: handoff.environmentId,
-          label: handoff.label,
-          threadId: handoff.threadId,
+          environmentId: move.environmentId,
+          label: move.label ?? move.environmentId,
+          threadId: id,
         },
       }
     : {};
+};
 
 // Set only on results for still-running tasks whose completion will wake the parent.
 export const ORCHESTRATOR_MCP_RUNNING_TASK_NEXT =
@@ -314,6 +331,8 @@ export const OrchestratorMcpDelegateTaskResult = Schema.Struct({
     description:
       "starting means the child's provider has not started its turn yet, so no work has begun.",
   }),
+  /** Why its turn has not started yet, and since when. Absent when it doesn't wait for room. */
+  roomWait: Schema.optional(ThreadRoomWait),
   workState: Schema.Literals(["working", "waiting_for_children", "result_available"]),
   hasPendingChildRuns: Schema.Boolean,
   latestTerminalRunId: Schema.NullOr(RunId),
@@ -580,6 +599,8 @@ export const OrchestratorMcpThreadDetail = Schema.Struct({
   status: OrchestratorMcpThreadStatus,
   latestRunId: Schema.NullOr(RunId),
   activeRunId: Schema.NullOr(RunId),
+  /** Why its turn has not started yet, and since when. Absent when it doesn't wait for room. */
+  roomWait: Schema.optional(ThreadRoomWait),
   providerInstanceId: ProviderInstanceId,
   model: Schema.String,
   runtimeMode: RuntimeMode,
@@ -737,6 +758,8 @@ export const OrchestratorMcpThreadWaitResult = Schema.Struct({
   runId: Schema.NullOr(RunId),
   status: OrchestratorMcpThreadStatus,
   timedOut: Schema.Boolean,
+  /** Why the run has not started yet, and since when. Absent when it doesn't wait for room. */
+  roomWait: Schema.optional(ThreadRoomWait),
   next: Schema.optional(OrchestratorMcpRunningTaskNext),
   /** With untilDelegatedWorkSettled, once settled: the run whose reply is the thread's result. */
   resultRun: Schema.optional(Schema.Struct({ runId: RunId, status: OrchestrationV2RunStatus })),

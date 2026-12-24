@@ -601,7 +601,7 @@ describe("wait watchdog", () => {
           description: "Login fix",
           startedAt: watch.createdAt,
         });
-        const watchdog = yield* WaitWatchdog.make;
+        const watchdog = yield* WaitWatchdog.make(Effect.succeed(new Map()));
         yield* watchdog.sweep;
         assert.lengthOf(yield* notificationMessages(watcherId), 0);
 
@@ -628,7 +628,7 @@ describe("wait watchdog", () => {
           ),
           Stream.runHead,
         );
-        const watchdog = yield* WaitWatchdog.make;
+        const watchdog = yield* WaitWatchdog.make(Effect.succeed(new Map()));
         yield* watchdog.sweep.pipe(later("19 minutes"));
         assert.lengthOf(yield* notificationMessages(targetId), 0);
 

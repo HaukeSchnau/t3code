@@ -4,6 +4,9 @@ import type {
   HostResourcesSnapshot,
   PlacementCandidate,
   PlacementReport,
+  RunId,
+  ThreadPlacement,
+  ThreadRoomWait,
 } from "@t3tools/contracts";
 
 const GiB = 1024 ** 3;
@@ -22,6 +25,8 @@ export interface AgentLoad {
   readonly resources: HostResourcesSnapshot;
   /** Agents the host runs now, when it counts them itself. */
   readonly runningAgents?: number;
+  /** Of those, the ones whose turn waits for the user, who may be away for hours. */
+  readonly agentsAwaitingUser?: number | undefined;
   /** Launches that will start an agent there soon. */
   readonly launchesInFlight?: number;
   readonly agentLimit?: number | null;
@@ -33,6 +38,26 @@ export interface AgentLoad {
    * fit.
    */
   readonly threadMemoryBytes?: number | undefined;
+}
+
+/**
+ * What a thread's active run waits for on its machine, or null: a placed thread whose first run has
+ * not prepared yet, or a run whose agent waits for memory before it starts.
+ */
+export function roomWaitOf(
+  thread: {
+    readonly placement?: ThreadPlacement | null | undefined;
+    readonly roomWait?: ThreadRoomWait | null | undefined;
+  },
+  run: { readonly id: RunId | null; readonly status: string | null | undefined } | undefined,
+): ThreadRoomWait | null {
+  if (run === undefined || run.id === null) return null;
+  const { placement, roomWait } = thread;
+  if (placement?.waitingSince != null && run.status === "preparing") {
+    const { waitingSince: since, label, reason } = placement;
+    return { runId: run.id, since, label, reason };
+  }
+  return roomWait?.runId === run.id && run.status === "starting" ? roomWait : null;
 }
 
 const PORTABLE_CONTEXT_KINDS = new Set(["image", "file", "thread", "environment"]);
@@ -65,7 +90,7 @@ export function referencedContextEnvironments(
 }
 
 /** Why the host is past its memory-pressure limit, where its running agents risk being killed. */
-function memoryPressureNote(resources: HostResourcesSnapshot): string | null {
+export function memoryPressureNote(resources: HostResourcesSnapshot): string | null {
   const { memoryPressure, memoryPressureLevel } = resources;
   const pressure = memoryPressure
     ? Math.max(memoryPressure.someAvg10, memoryPressure.someAvg60)
@@ -109,17 +134,20 @@ function agentMemoryRoom(load: AgentLoad) {
   // Launches on their way are sized by the host's own measure; their projects aren't known here.
   const roomLeft = memoryRoom - (load.launchesInFlight ?? 0) * agentMemory;
   const memorySlots = Math.floor(roomLeft / admitMemory);
-  const runsNothing =
-    (agents?.running ?? 0) === 0 &&
-    (load.runningAgents ?? 0) === 0 &&
-    (load.launchesInFlight ?? 0) === 0;
-  if (memorySlots < 1 && runsNothing) {
+  // Runs decide this where the host counts them, not live agent processes: an idle session's
+  // process can stay for hours, and no turn that ends would free the memory a start waits for.
+  const agentsAtWork =
+    (load.runningAgents ?? agents?.running ?? 0) - (load.agentsAwaitingUser ?? 0);
+  if (memorySlots < 1 && agentsAtWork <= 0 && (load.launchesInFlight ?? 0) === 0) {
+    // What idle agents hold moves to swap as the new one grows.
+    const slotRoom =
+      roomLeft + Math.min(load.resources.swapFreeBytes ?? 0, agents?.swappableBytes ?? 0);
     return {
       memoryRoom,
       threadMemory,
       admitMemory: AGENT_MEMORY_BYTES,
-      roomLeft,
-      memorySlots: roomLeft >= AGENT_MEMORY_BYTES ? 1 : 0,
+      roomLeft: slotRoom,
+      memorySlots: slotRoom >= AGENT_MEMORY_BYTES ? 1 : 0,
     };
   }
   return { memoryRoom, threadMemory, admitMemory, roomLeft, memorySlots };
@@ -316,6 +344,7 @@ export function decidePlacement(
         ? freeAgentSlots({
             resources: report.resources,
             runningAgents: report.runningAgents,
+            agentsAwaitingUser: report.agentsAwaitingUser,
             launchesInFlight: report.launchesInFlight + report.waiting + option.sentLaunches,
             agentLimit: report.agentLimit,
             updating: report.updating,

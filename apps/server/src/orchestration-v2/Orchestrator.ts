@@ -104,6 +104,7 @@ import {
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { threadToolOverridesEqual } from "@t3tools/shared/agentTools";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
+import { roomWaitOf } from "@t3tools/shared/placement";
 import { countProjectMonogramGraphemes } from "@t3tools/shared/projectMonogram";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import { modelSwitchSince } from "./modelSwitch.ts";
@@ -228,6 +229,7 @@ import {
 } from "./ThreadAskDecider.ts";
 import { readRunEnd, threadAfterRunEnded } from "./threadReturn.ts";
 import { readRunEnding } from "./runEnding.ts";
+import { ROOM_WAIT_MESSAGE_PREFIX, roomWaitMessageId } from "./delegatedTaskRoomWait.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import { withCommandMetrics } from "../observability/Metrics.ts";
 import type { OrchestrationEffectRequestV2, PendingOrchestrationEffectV2 } from "./EffectOutbox.ts";
@@ -2989,12 +2991,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // The linked task's follower withdraws its wake when the request closes there.
     if (childThreadId === null) return task.remoteChild === undefined;
     const child = yield* projectionStore
-      .getThreadRecords(childThreadId, ["runtimeRequests"])
+      .getThreadRecords(childThreadId, ["runtimeRequests", "runs"], {
+        runStatuses: ["preparing", "starting"],
+      })
       .pipe(
         Effect.mapError(
           (cause) => new OrchestratorProjectionError({ threadId: childThreadId, cause }),
         ),
       );
+    if (messageId.startsWith(ROOM_WAIT_MESSAGE_PREFIX)) {
+      return !child.runs.some(
+        (run) =>
+          roomWaitOf(child.thread, run) !== null &&
+          messageId === roomWaitMessageId(threadId, run.id),
+      );
+    }
     return !child.runtimeRequests.some(
       (request) =>
         request.kind === "user_input" &&
