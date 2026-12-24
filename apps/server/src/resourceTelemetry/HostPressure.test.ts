@@ -187,9 +187,19 @@ describe("readAgentSlice", () => {
       const agents =
         "user.slice/user-1000.slice/user@1000.service/app.slice/app-t3code-agents.slice";
       write(agents, { "memory.current": `${2 * GiB}\n`, "memory.max": "max\n" });
+      // A slice above may limit what its scopes swap, as tower's app-t3code.slice does.
+      write(`${agents}/t3code-claude-8236af65.scope`, {
+        "memory.swap.max": "max\n",
+        "memory.stat": `anon ${2 * GiB}\n`,
+      });
+      write("user.slice/user-1000.slice/user@1000.service/app.slice", {
+        "memory.swap.max": `${1.25 * GiB}\n`,
+        "memory.swap.current": `${GiB}\n`,
+      });
       expect(yield* readAgentSlice(NodePath.join(root, agents), root)).toEqual({
-        running: 0,
+        running: 1,
         memoryCurrentBytes: 2 * GiB,
+        swappableBytes: 0.25 * GiB,
         budget: { usedBytes: 4.5 * GiB, limitBytes: 5 * GiB },
       });
     }).pipe(Effect.provide(NodeServices.layer)),

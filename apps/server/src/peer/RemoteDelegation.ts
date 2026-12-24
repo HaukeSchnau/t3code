@@ -1354,11 +1354,13 @@ const make = Effect.gen(function* () {
         remote.environmentId,
         { threadId: remote.threadId, limit: 1, runLimit: 50 },
       );
-      // Tasks share the thread there, so its wait is this task's only if the follower said so.
+      // Tasks share the thread there, so a later run's wait is this task's only if the follower
+      // said so.
       const { roomWait } = read.thread;
+      const ownRunIds = [remote.runId, roomWaits.get(task.id)?.runId];
       return {
         status: read.recentRuns.find((run) => run.runId === remote.runId)?.status ?? null,
-        roomWait: roomWait?.runId === roomWaits.get(task.id)?.runId ? (roomWait ?? null) : null,
+        roomWait: roomWait !== undefined && ownRunIds.includes(roomWait.runId) ? roomWait : null,
       };
     },
     Effect.orElseSucceed(() => null),

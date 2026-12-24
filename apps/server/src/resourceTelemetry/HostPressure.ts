@@ -67,12 +67,23 @@ export const readAgentSlice = Effect.fn("HostPressure.readAgentSlice")(function*
   const max = yield* read("memory.max");
   let running = 0;
   let swappableBytes = 0;
+  /** How much more a cgroup may swap by its own limit. */
+  const swapRoom = Effect.fnUntraced(function* (dir: string) {
+    const [max, used] = yield* Effect.forEach(["memory.swap.max", "memory.swap.current"], (file) =>
+      fs.readFileString(path.join(dir, file)).pipe(Effect.orElseSucceed(() => "")),
+    );
+    const limit = Number.parseInt(max ?? "", 10);
+    return Number.isNaN(limit) ? Infinity : Math.max(0, limit - Number(used));
+  });
   // A capped session's scopes set `memory.swap.max` to 0 (AgentScope), so nothing in them can move.
   const addSwappable = Effect.fnUntraced(function* (scope: string) {
     const swapMax = yield* read(path.join(scope, "memory.swap.max"));
     if (swapMax === "" || swapMax === "0") return;
     const anonymous = /^anon (\d+)$/m.exec(yield* read(path.join(scope, "memory.stat")))?.[1];
-    swappableBytes += Number(anonymous ?? 0);
+    swappableBytes += Math.min(
+      Number(anonymous ?? 0),
+      yield* swapRoom(path.join(directory, scope)),
+    );
   });
   const threadPeaks: Array<number> = [];
   for (const entry of yield* list(directory)) {
@@ -92,11 +103,14 @@ export const readAgentSlice = Effect.fn("HostPressure.readAgentSlice")(function*
   }
   // A host may budget agents above T3's slice, as fleet hosts do on user.slice.
   let budget: { usedBytes: number; limitBytes: number } | undefined;
+  // Fleet hosts let T3's slice swap far less than the host has free.
+  swappableBytes = Math.min(swappableBytes, yield* swapRoom(directory));
   for (
     let dir = path.dirname(directory);
     dir.startsWith(`${cgroupRoot}/`);
     dir = path.dirname(dir)
   ) {
+    swappableBytes = Math.min(swappableBytes, yield* swapRoom(dir));
     const read = (file: string) =>
       fs.readFileString(path.join(dir, file)).pipe(Effect.orElseSucceed(() => ""));
     const limit = (yield* read("memory.max")).trim();
