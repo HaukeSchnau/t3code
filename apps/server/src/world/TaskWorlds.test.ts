@@ -707,6 +707,13 @@ describe("TaskWorlds", () => {
       // The user reopened its thread while it was packed.
       yield* shelveIt({ stillDue: no("not settled") }).pipe(Effect.flip);
       expectUntouched();
+      // Something shows up in it only after the comparison.
+      let asked = 0;
+      const second = yield* shelveIt({
+        stillDue: Effect.suspend(() => (++asked === 2 ? no("a process runs in it") : Effect.void)),
+      }).pipe(Effect.flip);
+      expect(second.message).toBe("a process runs in it");
+      expectUntouched();
       expect(seen).toEqual([]);
       yield* shelveIt({ record: () => no("database is locked") }).pipe(Effect.flip);
       expectUntouched();

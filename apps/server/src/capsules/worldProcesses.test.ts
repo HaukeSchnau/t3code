@@ -12,8 +12,17 @@ import { processesIn } from "./worldProcesses.ts";
 const root = "/home/user/worlds/fix-login";
 const aside = "/home/user/worlds/.t3-shelving-fix-login";
 
-const fakeProc = () => {
-  const proc = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-proc-"));
+const fakeProc = Effect.fnUntraced(function* () {
+  const proc = yield* Effect.acquireRelease(
+    Effect.sync(() => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-proc-"))),
+    (dir) =>
+      Effect.sync(() => {
+        for (const pid of NodeFS.readdirSync(dir)) {
+          NodeFS.chmodSync(NodePath.join(dir, pid, "fd"), 0o700);
+        }
+        NodeFS.rmSync(dir, { recursive: true });
+      }),
+  );
   const file = (pid: number, name: string) => NodePath.join(proc, String(pid), name);
   return {
     proc,
@@ -34,7 +43,7 @@ const fakeProc = () => {
       NodeFS.rmSync(NodePath.join(proc, String(pid)), { recursive: true });
     },
   };
-};
+});
 
 /** Looks once, does `meanwhile`, and lets the later looks pass. */
 const search = Effect.fnUntraced(function* (proc: string, meanwhile = () => {}) {
@@ -48,7 +57,7 @@ const search = Effect.fnUntraced(function* (proc: string, meanwhile = () => {}) 
 
 it.effect("finds what works in a world by directory, open file and command, not in a sibling", () =>
   Effect.gen(function* () {
-    const { proc, add, write } = fakeProc();
+    const { proc, add, write } = yield* fakeProc();
     add(90001, "vite", `${root}/app`);
     add(90002, "tail", "/", [`${root}/app/log.txt`]);
     add(90003, `serve --token=secret --dir=${root}`, "/");
@@ -71,7 +80,7 @@ it.effect.skipIf(process.getuid?.() === 0)(
   "waits for a process that hides, and looks at all of them again once it doesn't",
   () =>
     Effect.gen(function* () {
-      const { proc, add, write, hide, show, end } = fakeProc();
+      const { proc, add, write, hide, show, end } = yield* fakeProc();
       // A zombie nobody collects has unreadable files, but holds none.
       add(90001, "defunct", "/");
       write(90001, "status", "Name:\tdefunct\nState:\tZ (zombie)\nThreads:\t1\n");
