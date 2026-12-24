@@ -173,8 +173,10 @@ the project, and never waits for room.
     here too, so it may start beside one preparing thread.
   - "At work" counts runs, not live agent processes, and leaves out turns that wait for the user's
     answer: neither an idle session's process nor a turn someone answers tomorrow frees memory
-    soon. What idle agents whose scopes may swap hold counts as room up to the free swap, since it moves there as the new
-    agent grows. On 24 Dec one idle process on tower turned this slot off for six starts.
+    soon. What idle agents hold counts as room as far as they may still
+    swap it, by the host's free swap and every cgroup limit on them, since it moves there as the new
+    agent grows. Tower gives T3's slice 1.25 GiB of swap. Where idle agents fill both, starting one
+    more could kill one, so a start waits for one of them to end. On 24 Dec one idle process on tower turned this slot off for six starts.
   - The run that takes in a buffered wake (`creationSource: "provider"`) waits only for memory
     pressure. Claude had
     already run that wake in its live process, the process stays until the run reads its output, and
