@@ -4328,6 +4328,8 @@ const OrchestrationV2InternalCommand = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     move: Schema.NullOr(ThreadMove),
+    // A move resumes the thread's queue, so one nobody asked for refuses a queue the user held.
+    unlessQueueHeld: Schema.optional(Schema.Boolean),
   }),
   // The server issues this after checking the value against the run's declared schema.
   Schema.Struct({
