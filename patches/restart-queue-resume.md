@@ -56,7 +56,7 @@ Recovery decides only what ends with the process or the thread:
 - A stopped run, and any in an archived or deleted thread, is cancelled. A settled thread has none:
   T3 settles no thread with a run going, and settling cancels the automatic ones in its queue.
 - After three more starts that a restart cut, a prompt is cancelled. A delegate's result is held in the
-  queue instead, since cancelling it reserves a new wake with new retries. Only a person releases it.
+  queue instead, since cancelling it reserves a new wake with new retries. A later turn that completes doesn't release it. A person does, and so does a restart continuation, which releases the whole queue.
 - Upstream's resend of agents' and scheduled tasks' prompts stays. Where upstream would cancel them,
   such as in a snoozed thread or beside an earlier turn's approval, the queue takes them.
 
