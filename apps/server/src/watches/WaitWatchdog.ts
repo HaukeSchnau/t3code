@@ -144,10 +144,12 @@ export class WaitWatchdog extends Context.Service<
   { readonly sweep: Effect.Effect<void> }
 >()("t3/watches/WaitWatchdog") {}
 
-export const make = Effect.gen(function* () {
+export const make = Effect.fn("WaitWatchdog.make")(function* (
+  /** What tasks on linked hosts wait for, by task id. */
+  remoteRoomWaits: Effect.Effect<ReadonlyMap<string, ThreadRoomWait>>,
+) {
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const sql = yield* SqlClient.SqlClient;
-  const remoteDelegation = yield* RemoteDelegation.RemoteDelegation;
   // In memory: a restart interrupts every running run anyway.
   const forceStopped = new Set<RunId>();
 
@@ -169,7 +171,7 @@ export const make = Effect.gen(function* () {
         LIMIT 1
       `;
       if (held.length > 0) return;
-      const remoteWaits = yield* remoteDelegation.roomWaits;
+      const remoteWaits = yield* remoteRoomWaits;
       const { text, notification } = waitCheckInMessage({
         ...due,
         now,
@@ -373,7 +375,8 @@ export const make = Effect.gen(function* () {
 /** Sweeps once a minute after server activation, so restarts resume from stored state. */
 export const layer = Layer.effect(
   WaitWatchdog,
-  make.pipe(
+  RemoteDelegation.RemoteDelegation.pipe(
+    Effect.flatMap(({ roomWaits }) => make(roomWaits)),
     Effect.tap((watchdog) =>
       forkParked(watchdog.sweep.pipe(Effect.repeat(Schedule.spaced("1 minute")))),
     ),

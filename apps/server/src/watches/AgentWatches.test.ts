@@ -37,7 +37,6 @@ import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterReg
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { layerWithRegistry } from "../../testkit/ProviderReplayHarness.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
-import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as AgentWatches from "./AgentWatches.ts";
@@ -213,7 +212,6 @@ const runtimeLayer = (cwd: string, gates: Map<ThreadId, Deferred.Deferred<void>>
     ProjectStore.layer,
     NodeServices.layer,
     NodeCrypto.layer,
-    Layer.mock(RemoteDelegation.RemoteDelegation)({ roomWaits: Effect.succeed(new Map()) }),
   ).pipe(Layer.provideMerge(SqlitePersistence.layerMemory));
 };
 
@@ -238,7 +236,6 @@ const withRuntime = <A, E>(
     | ThreadManagementService.ThreadManagementService
     | ProjectStore.ProjectStoreV2
     | SqlClient.SqlClient
-    | RemoteDelegation.RemoteDelegation
     | NodeServices.NodeServices
     | SecureRandom.SecureRandom
     | Scope.Scope
@@ -604,7 +601,7 @@ describe("wait watchdog", () => {
           description: "Login fix",
           startedAt: watch.createdAt,
         });
-        const watchdog = yield* WaitWatchdog.make;
+        const watchdog = yield* WaitWatchdog.make(Effect.succeed(new Map()));
         yield* watchdog.sweep;
         assert.lengthOf(yield* notificationMessages(watcherId), 0);
 
@@ -631,7 +628,7 @@ describe("wait watchdog", () => {
           ),
           Stream.runHead,
         );
-        const watchdog = yield* WaitWatchdog.make;
+        const watchdog = yield* WaitWatchdog.make(Effect.succeed(new Map()));
         yield* watchdog.sweep.pipe(later("19 minutes"));
         assert.lengthOf(yield* notificationMessages(targetId), 0);
 

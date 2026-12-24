@@ -4,7 +4,6 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
-import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
@@ -2449,13 +2448,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
             messages.filter((message) => message.text.includes("waits for room")),
           ),
         );
-      const watchdog = yield* WaitWatchdog.make.pipe(
-        Effect.provide(
-          Layer.merge(
-            Layer.mock(RemoteDelegation.RemoteDelegation)({ roomWaits: Effect.succeed(new Map()) }),
-            SqlitePersistence.layerMemory,
-          ),
-        ),
+      const watchdog = yield* WaitWatchdog.make(Effect.succeed(new Map())).pipe(
+        Effect.provide(SqlitePersistence.layerMemory),
       );
       yield* TestClock.adjust("4 minutes");
       yield* watchdog.sweep;

@@ -133,7 +133,7 @@ it("starts a subagent child with none of the parent's issue links", () => {
 });
 
 it("finds the follow-up a child's untagged wake works for, not the task that made the child", () => {
-  const { projection, run } = taskFixture();
+  const { run } = taskFixture();
   const original = NodeId.make("node:original-task");
   const followUp = NodeId.make("node:follow-up-task");
   const runs = [
