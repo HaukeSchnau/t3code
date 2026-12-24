@@ -340,7 +340,8 @@ the project, and never waits for room.
   is the state patches/release-lease.md calls unrecoverable.
 - A turn the user typed that waits for memory when the server stops is held for Resume after the
   restart, as any unstarted message of the user is, unless the release lease stopped it. Other
-  starts wait again after the restart, with the exceptions patches/restart-queue-resume.md lists.
+  starts go back to the head of their queue and wait again after the restart, in their old place in
+  line, if they are still wanted (patches/restart-queue-resume.md).
 - A delegated task placed on a peer works in that machine's checkout, without the parent's
   uncommitted edits, as an explicit remote delegation does. A `worktree` task there gets a worktree
   of the parent's commit, which the peer fetches by id from its primary remote (Git, or `jj git

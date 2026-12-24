@@ -18,6 +18,9 @@ export const make = () => {
       LocalPlacement.LocalPlacement.of({
         admitStarts: starts,
         admittedStarts: starts,
+        waitingTurns: Effect.succeed({ starts: [], note: "has no room" }),
+        admitArrival: () => Effect.succeed("Stories move no threads here"),
+        startArrival: () => Effect.void,
         report: () => Effect.die("Stories don't place threads"),
         drain: () => Effect.void,
         drainingSince: Effect.undefined,

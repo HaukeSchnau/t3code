@@ -1,7 +1,6 @@
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   CommandId,
-  idleCompactionOf,
   isProviderNativeSubagentThread,
   type OrchestrationV2DomainEvent,
   type ProviderThreadId,
@@ -32,7 +31,7 @@ import { residueLabel } from "../capsules/moveNote.ts";
 import type { CapsuleResidue } from "../world/ThreadWorldLauncher.ts";
 import { WorldThreadHooks } from "../world/WorldThreadHooks.ts";
 import { preparesWorktree, runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
-import { restartContinuationRun } from "./RestartContinuation.ts";
+import { restartContinuationBlocked, restartContinuationRun } from "./RestartContinuation.ts";
 import { runStopRequested } from "./runEnding.ts";
 import { isBufferedProviderNotification, isUnreadSteer } from "./NotificationMailbox.ts";
 import { queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
@@ -47,7 +46,6 @@ import {
   mergeRestartCancelledBackgroundWork,
   latestStartedRun,
   neverStarted,
-  restartContinuationBlockReason,
   stoppedWorldWork,
 } from "./RestartBackgroundNote.ts";
 
@@ -360,6 +358,13 @@ export const make = Effect.gen(function* () {
               }),
           ),
         );
+      const recoveryError =
+        (operation: ProviderRuntimeRecoveryError["operation"]) => (cause: unknown) =>
+          new ProviderRuntimeRecoveryError({ operation, threadId: projection.thread.id, cause });
+      const turnStarts = (run: { readonly id: RunId }) =>
+        outbox
+          .listTurnStarts(projection.thread.id, run.id)
+          .pipe(Effect.mapError(recoveryError("reconcile")));
       const events: Array<OrchestrationV2DomainEvent> = [];
       const cancelledBackgroundWork = new Map<
         ProviderThreadId,
@@ -476,36 +481,23 @@ export const make = Effect.gen(function* () {
             pendingRequests.length === 0
           );
         }
-        // Fork: nobody reviews any other prompt, so it is sent again, except the limit worker's
-        // resume, which that worker repeats, and a wake whose output died with its process, whose
-        // work a restart continuation reports. An automatic compaction pays off only before the
-        // prompt cache expires, unless a queued turn reads the whole context anyway.
+        // Nobody reviews a delegated, agent-sent or scheduled prompt.
         return (
           continueAfterRestart &&
-          run.usageLimitContinuationOfRunId === undefined &&
           queuedMessages.some(
             (message) =>
               message.id === run.userMessageId &&
-              !bufferedMessageIds.has(message.id) &&
-              (idleCompactionOf(message) === undefined || queuedRuns.length > 0),
+              message.notification === undefined &&
+              message.delegatedCompletion === undefined &&
+              (message.scheduledTaskId !== undefined || message.creationSource === "mcp"),
           )
         );
       });
       const resentRuns: Array<OrchestrationV2ThreadProjection["runs"][number]> = [];
       const resends: Array<EffectOutbox.PendingOrchestrationEffectV2> = [];
       for (const run of resendCandidates) {
-        const message = queuedMessages.find(({ id }) => id === run.userMessageId);
-        // An automatic wake starts in a snoozed thread, as when it was sent (`dispatchMessage`).
-        const automaticWake =
-          message?.notification !== undefined ||
-          message?.delegatedCompletion !== undefined ||
-          message?.scheduledTaskId !== undefined;
-        const blocked = restartContinuationBlockReason(projection, run, now, false);
         if (
-          (blocked !== undefined &&
-            // A run that never started asked nothing; the request is an earlier turn's.
-            blocked !== "runtime-request" &&
-            !(blocked === "snoozed" && automaticWake)) ||
+          restartContinuationBlocked(projection, run, now, false) ||
           (yield* runStopRequested(projections.getThreadRecords, projection.thread, run).pipe(
             Effect.mapError(
               (cause) =>
@@ -556,7 +548,11 @@ export const make = Effect.gen(function* () {
           id: `effect:restart-resend:${run.id}:${commandId}`,
           commandId: resendCommandId,
           threadId: projection.thread.id,
-          request: { type: "provider-turn.start", runId: run.id },
+          request: {
+            type: "provider-turn.start",
+            runId: run.id,
+            waitsSince: EffectOutbox.turnWaitsSince(yield* turnStarts(run)),
+          },
         });
       }
       for (const run of resentRuns) {
@@ -574,8 +570,52 @@ export const make = Effect.gen(function* () {
       const retryableRuns = unstartedRuns.filter(
         (run) => retryableMessageIds.has(run.userMessageId) && !resentRuns.includes(run),
       );
-      const keptRuns = [...retryableRuns, ...resentRuns];
-      for (const run of keptRuns) {
+      // Fork (patches/restart-queue-resume.md): a restart loses no other unstarted prompt. Startup puts
+      // it back at the head of its queue, where dispatch decides whether it still starts, as for any
+      // queued run. Shutdown leaves it as a crash would.
+      const goesOn =
+        continueAfterRestart &&
+        projection.thread.archivedAt === null &&
+        projection.thread.deletedAt === null;
+      const unattendedRuns: typeof unstartedRuns = [];
+      const requeuedRuns: typeof unstartedRuns = [];
+      for (const run of goesOn ? unstartedRuns : []) {
+        const message = queuedMessages.find(({ id }) => id === run.userMessageId);
+        if (
+          message === undefined ||
+          retryableMessageIds.has(message.id) ||
+          resentRuns.includes(run) ||
+          // The limit worker sends its resume again.
+          run.usageLimitContinuationOfRunId !== undefined ||
+          (yield* runStopRequested(projections.getThreadRecords, projection.thread, run).pipe(
+            Effect.mapError(recoveryError("read-projections")),
+          ))
+        )
+          continue;
+        unattendedRuns.push(run);
+        // A buffered wake's output died with its provider process.
+        if (trigger === "shutdown" || bufferedMessageIds.has(message.id)) continue;
+        const cut = (yield* turnStarts(run)).filter((start) => start.attemptCount > 0);
+        // The first start is no resend.
+        if (cut.length <= MAX_RESENDS) {
+          requeuedRuns.push(run);
+          continue;
+        }
+        yield* Effect.logWarning("Not starting a prompt again that restarts cut too many times", {
+          threadId: projection.thread.id,
+          runId: run.id,
+        });
+        // Cancelling a delegated result would reserve a new wake for it, with new retries.
+        if (message.delegatedCompletion !== undefined)
+          requeuedRuns.push({ ...run, queueHeld: true });
+      }
+      const returnedRuns = [...retryableRuns, ...requeuedRuns];
+      const keptRuns = [
+        ...returnedRuns,
+        ...resentRuns,
+        ...(trigger === "shutdown" ? unattendedRuns : []),
+      ];
+      for (const run of [...returnedRuns, ...resentRuns]) {
         for (const attempt of projection.attempts.filter(
           (candidate) => candidate.id === run.activeAttemptId && candidate.status === "running",
         )) {
@@ -605,13 +645,13 @@ export const make = Effect.gen(function* () {
           });
         }
       }
-      const retryableItems =
-        retryableRuns.length === 0
+      const returnedItems =
+        returnedRuns.length === 0
           ? []
           : (yield* projections
               .getThreadRecords(projection.thread.id, ["turnItems"], {
                 turnItemTypes: ["user_message"],
-                turnItemRunIds: retryableRuns.map((run) => run.id),
+                turnItemRunIds: returnedRuns.map((run) => run.id),
               })
               .pipe(
                 Effect.mapError(
@@ -623,8 +663,12 @@ export const make = Effect.gen(function* () {
                     }),
                 ),
               )).turnItems;
-      for (const item of retryableItems) {
-        if (item.type !== "user_message" || !retryableMessageIds.has(item.messageId)) continue;
+      for (const item of returnedItems) {
+        if (
+          item.type !== "user_message" ||
+          !returnedRuns.some((run) => run.userMessageId === item.messageId)
+        )
+          continue;
         events.push({
           id: yield* allocateEventId(),
           type: "turn-item.updated",
@@ -642,19 +686,22 @@ export const make = Effect.gen(function* () {
         });
       }
       runs = runs.filter((run) => !keptRuns.some((kept) => kept.id === run.id));
-      const heldRuns = [
-        ...retryableRuns,
+      // The queue waits for a person or a continuation behind a turn the restart cut. Behind anything
+      // else it goes on as if nothing happened (patches/restart-queue-resume.md).
+      const queueGoesOn =
+        resentRuns.length > 0 ||
+        (goesOn && retryableRuns.length === 0 && runs.every((run) => unattendedRuns.includes(run)));
+      const queue = [
+        ...returnedRuns,
         ...queuedRunsInDeliveryOrder({ runs: queuedRuns, messages: queuedMessages }),
       ];
-      for (const [index, run] of heldRuns.entries()) {
+      for (const [index, run] of queue.entries()) {
         if (bufferedMessageIds.has(run.userMessageId)) {
           runs.push(run);
           continue;
         }
-        if (run.queueHeld === true && retryableRuns.length === 0) continue;
-        // Fork: the run ahead starts as if nothing happened, and so does the queue behind it
-        // (patches/restart-queue-resume.md).
-        if (run.status === "queued" && resentRuns.length > 0) continue;
+        const queueHeld = run.queueHeld === true || !queueGoesOn;
+        if (returnedRuns.length === 0 && queueHeld === (run.queueHeld === true)) continue;
         events.push({
           id: yield* allocateEventId(),
           type: "run.updated",
@@ -665,8 +712,8 @@ export const make = Effect.gen(function* () {
           payload: {
             ...run,
             status: "queued",
-            queueHeld: true,
-            ...(retryableRuns.length === 0 ? {} : { queuePosition: index + 1 }),
+            queueHeld,
+            ...(returnedRuns.length === 0 ? {} : { queuePosition: index + 1 }),
           },
         });
       }
