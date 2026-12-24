@@ -1,6 +1,7 @@
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   CommandId,
+  idleCompactionOf,
   isProviderNativeSubagentThread,
   type OrchestrationV2DomainEvent,
   type ProviderThreadId,
@@ -31,7 +32,7 @@ import { residueLabel } from "../capsules/moveNote.ts";
 import type { CapsuleResidue } from "../world/ThreadWorldLauncher.ts";
 import { WorldThreadHooks } from "../world/WorldThreadHooks.ts";
 import { preparesWorktree, runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
-import { restartContinuationBlocked, restartContinuationRun } from "./RestartContinuation.ts";
+import { restartContinuationRun } from "./RestartContinuation.ts";
 import { runStopRequested } from "./runEnding.ts";
 import { isBufferedProviderNotification, isUnreadSteer } from "./NotificationMailbox.ts";
 import { queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
@@ -46,6 +47,7 @@ import {
   mergeRestartCancelledBackgroundWork,
   latestStartedRun,
   neverStarted,
+  restartContinuationBlockReason,
   stoppedWorldWork,
 } from "./RestartBackgroundNote.ts";
 
@@ -474,23 +476,36 @@ export const make = Effect.gen(function* () {
             pendingRequests.length === 0
           );
         }
-        // Nobody reviews a delegated, agent-sent or scheduled prompt.
+        // Fork: nobody reviews any other prompt, so it is sent again, except the limit worker's
+        // resume, which that worker repeats, and a wake whose output died with its process, whose
+        // work a restart continuation reports. An automatic compaction pays off only before the
+        // prompt cache expires, unless a queued turn reads the whole context anyway.
         return (
           continueAfterRestart &&
+          run.usageLimitContinuationOfRunId === undefined &&
           queuedMessages.some(
             (message) =>
               message.id === run.userMessageId &&
-              message.notification === undefined &&
-              message.delegatedCompletion === undefined &&
-              (message.scheduledTaskId !== undefined || message.creationSource === "mcp"),
+              !bufferedMessageIds.has(message.id) &&
+              (idleCompactionOf(message) === undefined || queuedRuns.length > 0),
           )
         );
       });
       const resentRuns: Array<OrchestrationV2ThreadProjection["runs"][number]> = [];
       const resends: Array<EffectOutbox.PendingOrchestrationEffectV2> = [];
       for (const run of resendCandidates) {
+        const message = queuedMessages.find(({ id }) => id === run.userMessageId);
+        // An automatic wake starts in a snoozed thread, as when it was sent (`dispatchMessage`).
+        const automaticWake =
+          message?.notification !== undefined ||
+          message?.delegatedCompletion !== undefined ||
+          message?.scheduledTaskId !== undefined;
+        const blocked = restartContinuationBlockReason(projection, run, now, false);
         if (
-          restartContinuationBlocked(projection, run, now, false) ||
+          (blocked !== undefined &&
+            // A run that never started asked nothing; the request is an earlier turn's.
+            blocked !== "runtime-request" &&
+            !(blocked === "snoozed" && automaticWake)) ||
           (yield* runStopRequested(projections.getThreadRecords, projection.thread, run).pipe(
             Effect.mapError(
               (cause) =>
@@ -637,6 +652,9 @@ export const make = Effect.gen(function* () {
           continue;
         }
         if (run.queueHeld === true && retryableRuns.length === 0) continue;
+        // Fork: the run ahead starts as if nothing happened, and so does the queue behind it
+        // (patches/restart-queue-resume.md).
+        if (run.status === "queued" && resentRuns.length > 0) continue;
         events.push({
           id: yield* allocateEventId(),
           type: "run.updated",

@@ -107,7 +107,7 @@ const delegatedTask = (
 interface SendOptions {
   readonly attachments?: ReadonlyArray<ChatAttachment>;
   readonly modelSelection?: ModelSelection;
-  readonly createdBy?: "user" | "agent";
+  readonly createdBy?: "user" | "agent" | "system";
   readonly creationSource?: "web" | "mcp" | "provider" | "server";
   readonly senderThreadId?: ThreadId;
   readonly linkedSender?: OrchestrationV2LinkedSender;
@@ -268,6 +268,19 @@ export const Thread = {
     threadId,
     build: (ctx, tid) =>
       Effect.succeed({ type: "thread.stop", commandId: ctx.nextCommandId("stop"), threadId: tid }),
+  }),
+
+  snooze: (threadId: ThreadId): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: "thread.snooze",
+    threadId,
+    build: (ctx, tid) =>
+      Effect.succeed({
+        type: "thread.snooze",
+        commandId: ctx.nextCommandId("snooze"),
+        threadId: tid,
+        snoozedUntil: "2100-01-01T00:00:00.000Z",
+      }),
   }),
 
   stopSubagent: (parentThreadId: ThreadId, child: ThreadId): CommandBuilder => ({
