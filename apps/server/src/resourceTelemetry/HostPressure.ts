@@ -67,13 +67,17 @@ export const readAgentSlice = Effect.fn("HostPressure.readAgentSlice")(function*
   const max = yield* read("memory.max");
   let running = 0;
   let swappableBytes = 0;
-  /** How much more a cgroup may swap by its own limit. */
+  /** How much more a cgroup may swap by its own limit; none when the limit can't be read. */
   const swapRoom = Effect.fnUntraced(function* (dir: string) {
     const [max, used] = yield* Effect.forEach(["memory.swap.max", "memory.swap.current"], (file) =>
-      fs.readFileString(path.join(dir, file)).pipe(Effect.orElseSucceed(() => "")),
+      fs.readFileString(path.join(dir, file)).pipe(
+        Effect.map((text) => text.trim()),
+        Effect.orElseSucceed(() => ""),
+      ),
     );
-    const limit = Number.parseInt(max ?? "", 10);
-    return Number.isNaN(limit) ? Infinity : Math.max(0, limit - Number(used));
+    if (max === "max") return Infinity;
+    const room = Number.parseInt(max ?? "", 10) - Number.parseInt(used ?? "", 10);
+    return Number.isNaN(room) ? 0 : Math.max(0, room);
   });
   // A capped session's scopes set `memory.swap.max` to 0 (AgentScope), so nothing in them can move.
   const addSwappable = Effect.fnUntraced(function* (scope: string) {
