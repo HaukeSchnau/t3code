@@ -41,6 +41,7 @@ import {
   waitForComposerDraftsLoaded,
 } from "./composerDrafts.ts";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
+import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
 import { isTriagePrompt } from "@t3tools/shared/triagePrompt";
 import { readNewChatSeed, readNewChatWorldSeed, readNextWorldProject } from "./newThreadProject.ts";
 import { readPreferences, savePreferences } from "./preferences.ts";
@@ -97,15 +98,19 @@ export function selectNewChatProject(environmentId: EnvironmentId, projectId: Pr
   updateNewChat({ environmentId, projectId, baseBranch: null, repositories: null });
 }
 
-// A triage draft links files on the machine that prepared it, so its text stays on that machine.
-const isTriageDraft = (draft: NewChatDraft) =>
-  isTriagePrompt(readComposerDraft(`${draft.environmentId}:${draft.threadId}`).text);
+const readDraftText = (draft: NewChatDraft) =>
+  readComposerDraft(`${draft.environmentId}:${draft.threadId}`).text;
+
+// A triage playbook and a pasted secret are files on one machine, so text that links one stays there.
+const linksMachineFiles = (text: string) =>
+  isTriagePrompt(text) || pastedSecretReferenceFiles(text).length > 0;
 
 export function moveNewChatToProject(project: {
   readonly environmentId: EnvironmentId;
   readonly id: ProjectId | null;
 }): boolean {
   const draft = appAtomRegistry.get(newChatDraftAtom);
+  if (draft !== null && sending.has(draft.threadId)) return false;
   const { environmentId } = project;
   const select = () =>
     updateNewChat({ environmentId, projectId: project.id, baseBranch: null, repositories: null });
@@ -113,7 +118,7 @@ export function moveNewChatToProject(project: {
     draft !== null &&
     draft.environmentId !== null &&
     draft.environmentId !== environmentId &&
-    !isTriageDraft(draft)
+    !linksMachineFiles(readDraftText(draft))
   ) {
     const from = { environmentId: draft.environmentId, threadId: draft.threadId };
     const to = { environmentId, threadId: draft.threadId };
@@ -294,10 +299,10 @@ export function beginNewThread(): void {
 
 export function switchNewChatWorld(): boolean {
   const draft = appAtomRegistry.get(newChatDraftAtom);
-  if (draft === null || isTriageDraft(draft)) return false;
+  if (draft === null || isTriagePrompt(readDraftText(draft))) return false;
   const next = readNextWorldProject(draft);
   if (next === null) return false;
-  if (!sending.has(draft.threadId)) moveNewChatToProject(next);
+  moveNewChatToProject(next);
   return true;
 }
 
@@ -432,9 +437,10 @@ export async function startNewChat(input: {
       ? settings.runtimeMode
       : defaultNewThreadRuntimeMode(config, project);
   const canWorktree = input.isGitRepo !== false || input.tracksGitRepositories;
-  const workspaceMode = canWorktree
-    ? (draft.workspaceMode ?? defaultWorkspaceMode(config, project))
-    : "local";
+  const workspaceMode =
+    canWorktree && !draft.taskWorldPath
+      ? (draft.workspaceMode ?? defaultWorkspaceMode(config, project))
+      : "local";
   const branch =
     workspaceMode === "worktree" ? (draft.baseBranch ?? input.currentBranch) : input.currentBranch;
   const startFromOrigin =

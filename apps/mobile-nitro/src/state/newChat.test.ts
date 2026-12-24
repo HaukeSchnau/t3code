@@ -1,3 +1,4 @@
+import { pastedSecretReference } from "@t3tools/client-runtime/secret-request";
 import { pullRequestComposerContext } from "@t3tools/client-runtime/pull-request-agent-tasks";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
@@ -267,4 +268,12 @@ it("takes the draft's text and files along to a world on another machine", () =>
     `tower:${threadId}`,
     "tower",
   );
+
+  const secret = pastedSecretReference("API_KEY", `/home/me/secrets/files/${"0".repeat(32)}`);
+  drafts.setComposerDraftText(`tower:${threadId}`, secret);
+  expect(
+    moveNewChatToProject({ environmentId: EnvironmentId.make("env"), id: ProjectId.make("world") }),
+  ).toBe(true);
+  expect(drafts.readComposerDraft(`tower:${threadId}`).text).toBe(secret);
+  expect(drafts.readComposerDraft(`env:${threadId}`).text).toBe("");
 });

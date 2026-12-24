@@ -54,10 +54,11 @@ project and threads in place.
 
 ## Work in a world
 
-**New thread** (`mod+n`) opens in the world you last started a thread in, or in the world your thread
-list is filtered to. The new-thread screen names your worlds. Press another one to move the draft
-there, or press `mod+n` again to go to the next one. What you wrote, its attachments and the model
-stay. There is no workspace to choose: every thread gets its own world.
+**New thread** (`mod+n`) opens in the world you last started a thread in, or in the world or project
+your thread list is filtered to. The new-thread screen names your worlds. Press another one to move
+the draft there, or press `mod+n` again to go to the next one. What you wrote, its attachments and
+the model stay. On the web, a draft with a pasted secret stays behind when the other world is on
+another machine. There is no workspace to choose: every thread gets its own world.
 
 Open the **•••** menu by the composer to start without a project, pick any other project, or choose
 the machine. For a world whose threads can share a Task World, it also lets you join a running one.
