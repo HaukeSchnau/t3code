@@ -27,6 +27,8 @@ import { randomUUID } from "../platform/native.ts";
 import {
   type DraftAttachment,
   draftAttachmentsAtom,
+  draftImportsPending,
+  moveDraftAttachments,
   readDraftAttachments,
   restoreDraftAttachments,
 } from "./composerAttachments.ts";
@@ -34,14 +36,22 @@ import {
   type ComposerDraft,
   composerDraftsAtom,
   forgetNewChatTarget,
+  moveComposerDraft,
+  readComposerDraft,
   waitForComposerDraftsLoaded,
 } from "./composerDrafts.ts";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
-import { readNewChatSeed } from "./newThreadProject.ts";
+import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
+import { isTriagePrompt } from "@t3tools/shared/triagePrompt";
+import { readNewChatSeed, readNewChatWorldSeed, readNextWorldProject } from "./newThreadProject.ts";
 import { readPreferences, savePreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { serverEnvironment } from "./server.ts";
-import { takeReviewComments, waitForReviewCommentsLoaded } from "./reviewComments.ts";
+import {
+  moveReviewComments,
+  takeReviewComments,
+  waitForReviewCommentsLoaded,
+} from "./reviewComments.ts";
 import {
   enqueueNewChat,
   pendingTasksAtom as queuedTasksAtom,
@@ -69,6 +79,7 @@ export type NewChatDraft = {
   readonly repositories: ReadonlyArray<string> | null;
   /** A pull request the thread starts from, in its own worktree at the PR's head. */
   readonly pullRequestReference?: string;
+  readonly taskWorldPath?: string | null;
 };
 
 const freshDraft = (previous?: NewChatDraft): NewChatDraft => ({
@@ -85,6 +96,50 @@ const freshDraft = (previous?: NewChatDraft): NewChatDraft => ({
 export function selectNewChatProject(environmentId: EnvironmentId, projectId: ProjectId): void {
   if (appAtomRegistry.get(newChatDraftAtom) === null) beginNewChat();
   updateNewChat({ environmentId, projectId, baseBranch: null, repositories: null });
+}
+
+const readDraftText = (draft: NewChatDraft) =>
+  readComposerDraft(`${draft.environmentId}:${draft.threadId}`).text;
+
+// A triage playbook and a pasted secret are files on one machine, so text that links one stays there.
+const linksMachineFiles = (text: string) =>
+  isTriagePrompt(text) || pastedSecretReferenceFiles(text).length > 0;
+
+export function moveNewChatToProject(project: {
+  readonly environmentId: EnvironmentId;
+  readonly id: ProjectId | null;
+}): boolean {
+  const draft = appAtomRegistry.get(newChatDraftAtom);
+  if (draft !== null && sending.has(draft.threadId)) return false;
+  const { environmentId } = project;
+  const select = () =>
+    updateNewChat({ environmentId, projectId: project.id, baseBranch: null, repositories: null });
+  if (
+    draft !== null &&
+    draft.environmentId !== null &&
+    draft.environmentId !== environmentId &&
+    !linksMachineFiles(readDraftText(draft))
+  ) {
+    const from = { environmentId: draft.environmentId, threadId: draft.threadId };
+    const to = { environmentId, threadId: draft.threadId };
+    const fromKey = `${from.environmentId}:${from.threadId}`;
+    const toKey = `${to.environmentId}:${to.threadId}`;
+    if (draftImportsPending(fromKey)) return false;
+    Atom.batch(() => {
+      forgetNewChatTarget(fromKey);
+      moveComposerDraft(fromKey, toKey);
+      moveDraftAttachments(fromKey, toKey, environmentId);
+      moveReviewComments(from, to);
+      appAtomRegistry.set(
+        composerSettingsAtom(to),
+        appAtomRegistry.get(composerSettingsAtom(from)),
+      );
+      select();
+    });
+    return true;
+  }
+  select();
+  return true;
 }
 
 /** Clears a removed project from the draft, unless the draft has since moved to another one. */
@@ -235,6 +290,22 @@ export function beginNewChat(): void {
   });
 }
 
+export function beginNewThread(): void {
+  beginNewChat();
+  if (!readPreferences().useLastProjectForNewThreads) return;
+  const project = readNewChatWorldSeed();
+  if (project !== null) selectNewChatProject(project.environmentId, project.id);
+}
+
+export function switchNewChatWorld(): boolean {
+  const draft = appAtomRegistry.get(newChatDraftAtom);
+  if (draft === null || isTriagePrompt(readDraftText(draft))) return false;
+  const next = readNextWorldProject(draft);
+  if (next === null) return false;
+  moveNewChatToProject(next);
+  return true;
+}
+
 /** Opens a draft on the pull request's project, to run in the PR's worktree. */
 export function beginNewChatFromPullRequest(input: {
   readonly environmentId: EnvironmentId;
@@ -255,14 +326,15 @@ export function beginNewChatFromPullRequest(input: {
 export function updateNewChat(patch: Partial<Omit<NewChatDraft, "threadId">>): void {
   const current = appAtomRegistry.get(newChatDraftAtom);
   if (current === null) return;
-  const { pullRequestReference, ...rest } = current;
-  // A pull request belongs to the project it was opened on.
+  const { pullRequestReference, taskWorldPath, ...rest } = current;
+  // A pull request and a Task World belong to the project they were picked in.
   const sameProject =
     (patch.environmentId === undefined || patch.environmentId === current.environmentId) &&
     (patch.projectId === undefined || patch.projectId === current.projectId);
   appAtomRegistry.set(newChatDraftAtom, {
     ...rest,
     ...(sameProject && pullRequestReference !== undefined ? { pullRequestReference } : {}),
+    ...(sameProject && taskWorldPath !== undefined ? { taskWorldPath } : {}),
     ...patch,
   });
 }
@@ -365,9 +437,10 @@ export async function startNewChat(input: {
       ? settings.runtimeMode
       : defaultNewThreadRuntimeMode(config, project);
   const canWorktree = input.isGitRepo !== false || input.tracksGitRepositories;
-  const workspaceMode = canWorktree
-    ? (draft.workspaceMode ?? defaultWorkspaceMode(config, project))
-    : "local";
+  const workspaceMode =
+    canWorktree && !draft.taskWorldPath
+      ? (draft.workspaceMode ?? defaultWorkspaceMode(config, project))
+      : "local";
   const branch =
     workspaceMode === "worktree" ? (draft.baseBranch ?? input.currentBranch) : input.currentBranch;
   const startFromOrigin =
@@ -403,6 +476,9 @@ export async function startNewChat(input: {
     workspaceMode,
     branch,
     startFromOrigin,
+    ...(workspaceMode === "local" && draft.taskWorldPath
+      ? { taskWorldPath: draft.taskWorldPath }
+      : {}),
     ...(workspaceMode === "worktree" && draft.repositories !== null
       ? { repositories: draft.repositories }
       : {}),

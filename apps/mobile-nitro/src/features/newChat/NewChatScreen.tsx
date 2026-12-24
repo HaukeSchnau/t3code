@@ -6,12 +6,15 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { workspaceLabel } from "@t3tools/client-runtime/state/workspaces";
+import { namesNewThreadMachine } from "@t3tools/client-runtime/state/worlds";
 import {
   AuthFilesystemReadScope,
   type OrchestrationMessageContext,
   resolveEnvironmentMachineKind,
 } from "@t3tools/contracts";
 import { truncate } from "@t3tools/shared/String";
+import { isTriagePrompt } from "@t3tools/shared/triagePrompt";
 import { Atom } from "effect/reactivity";
 import { msg, part, select } from "gt-i18n";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
@@ -60,6 +63,7 @@ import { ENVIRONMENT_MACHINE_SYMBOLS } from "../home/ThreadListRow.tsx";
 import { changeRequestTermKind } from "../pull-requests/pullRequestPresentation.ts";
 import { Composer } from "../thread/Composer.tsx";
 import { useNewChatContext } from "./newChatContext.ts";
+import { NewChatMenu, NewChatPlaces, useNewThreadWorlds } from "./NewChatWorlds.tsx";
 import { ProjectCloneBanner } from "./ProjectCloneBanner.tsx";
 import { useDraftGitMenu } from "./useDraftGitMenu.ts";
 import { useBottomInset } from "../../ui/bottomInsets.ts";
@@ -178,6 +182,12 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   } = context;
   const { branchesResult, branchList, isGitRepo, currentBranch, workspaceMode, baseBranch } =
     context;
+  const allWorlds = useNewThreadWorlds(environmentId);
+  const isTriage = useAtomValue(composerDraftsAtom, (drafts) =>
+    isTriagePrompt(drafts[`${environmentId}:${draft.threadId}`]?.text ?? ""),
+  );
+  const worlds = isTriage ? [] : allWorlds;
+  const defaultWorlds = useNewThreadWorlds(null);
   const canReadFiles = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
   const clone = useAtomValue(projectCloneAtom(environmentId, project?.id ?? null));
   const cloning = clone !== null && clone !== "pending" && clone.phase !== "done";
@@ -304,7 +314,12 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     });
   };
   const openPicker = (
-    screen: "NewChatBranch" | "NewChatEnvironment" | "NewChatProject" | "NewChatRepositories",
+    screen:
+      | "NewChatBranch"
+      | "NewChatEnvironment"
+      | "NewChatProject"
+      | "NewChatRepositories"
+      | "NewChatTaskWorld",
   ) => {
     dismissKeyboard();
     navigation.push(screen, undefined);
@@ -442,16 +457,62 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     </Pressable>
   );
 
+  const machineControl = (
+    <InlineControl
+      icon={machineIcon}
+      label={environmentLabel}
+      onPress={chooseEnvironment}
+      chevron
+      suffix={offlineDot}
+    />
+  );
   const contextControls = (
     <View layout={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
       <InlineControl icon="folder" label={contextProjectLabel} onPress={chooseProject} chevron />
-      <InlineControl
-        icon={machineIcon}
-        label={environmentLabel}
-        onPress={chooseEnvironment}
-        chevron
-        suffix={offlineDot}
+      {machineControl}
+    </View>
+  );
+  const world = project?.world ?? null;
+  const joinsTaskWorlds =
+    world !== null && context.config?.settings.worlds?.[world]?.mode === "task";
+  const showsMachine =
+    world === null ||
+    environmentId === null ||
+    namesNewThreadMachine({
+      environmentId,
+      defaultEnvironmentId: defaultWorlds.find(({ id }) => id === world)?.project.environmentId,
+      connected: target?.connected === true,
+      automatic: false,
+      offersAutomatic: false,
+    });
+  const places = (size: "heading" | "compact") =>
+    project === null ? null : (
+      <NewChatPlaces
+        size={size}
+        worlds={worlds}
+        project={project}
+        outsideLabel={isScratchDraft ? m(msg("No project")) : (projectLabel ?? project.title)}
+        disabled={submitting}
       />
+    );
+  const worldControls = (
+    <View layout={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 2 }}>
+      <NewChatMenu
+        onNoProject={scratchReady && !isScratchDraft ? () => void selectScratch() : undefined}
+        onAllProjects={chooseProject}
+        onMachine={chooseEnvironment}
+        onTaskWorld={joinsTaskWorlds ? () => openPicker("NewChatTaskWorld") : undefined}
+      />
+      {editing ? places("compact") : null}
+      {showsMachine ? machineControl : null}
+      {joinsTaskWorlds && draft.taskWorldPath ? (
+        <InlineControl
+          icon="globe"
+          label={workspaceLabel(draft.taskWorldPath, m)}
+          onPress={() => openPicker("NewChatTaskWorld")}
+          chevron
+        />
+      ) : null}
     </View>
   );
   const workspaceControls = (
@@ -502,8 +563,8 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     project === null ? null : (
       // The composer stacks this 6pt above the bar; apps/mobile leaves 4.
       <View layout={{ paddingLeft: 7, paddingRight: 7, marginBottom: -2 }}>
-        {editing ? contextControls : null}
-        {isScratchDraft ? null : workspaceControls}
+        {worlds.length > 0 ? worldControls : editing ? contextControls : null}
+        {isScratchDraft || (world !== null && worlds.length > 0) ? null : workspaceControls}
       </View>
     );
   const headingText = { fontSize: 24, fontWeight: "medium", color: theme.foreground } as const;
@@ -591,7 +652,18 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
               </View>
             </View>
           )
-        ) : editing ? null : isScratchDraft ? (
+        ) : editing ? null : worlds.length > 0 ? (
+          <View layout={{ alignItems: "center", gap: 6 }}>
+            <Text {...headingText}>
+              {m(
+                msg({
+                  context: "heading above the names of the worlds a new thread can start in",
+                })`What should we build in`,
+              )}
+            </Text>
+            {places("heading")}
+          </View>
+        ) : isScratchDraft ? (
           <View layout={{ alignItems: "center", gap: 8 }}>
             <Text {...headingText}>{m(msg("What should we work on?"))}</Text>
             <View layout={{ flexDirection: "row", alignItems: "center", gap: 4 }}>

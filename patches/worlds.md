@@ -180,12 +180,27 @@ around them:
 - **Lenses.** A world scope key (`worldScopeKey`) stands for every project filed under a world.
   Web's sidebar shows the worlds as a segmented control under search, each with its needs-you
   count; pressing one scopes the inbox, search, drafts and new threads like a chosen project
-  would. A new thread, from the button or its shortcut, starts in the world's own project on
-  any machine, even with an older project's thread open or a machine filter set, and opens the
-  project picker when no machine has one. Mobile shows the worlds as pills (iOS) or filter
+  would. Mobile shows the worlds as pills (iOS) or filter
   entries (Android) that set the same key as the list's project filter. A repository's
   clones can sit in different worlds, so a lens admits a whole repository group and then keeps
   only the clones filed under it; route reveal sees the same narrowed projects.
+- **New threads.** Web has this only on `redesign`, whose new-thread screen `main` lacks; on `main`
+  its New button and shortcut open a world only under that world's lens. The new-thread screen's heading names every world with an open project, and one
+  press moves the draft there with its text. A draft in a single project or in none shows that as
+  one more selected choice. New and its shortcut open that screen without a project picker, in the
+  list's world filter, else the project the list is filtered to, else the last world: the one of
+  the newest thread the user started in a world project (`creationSource` web or mobile, since
+  placement creates a user's thread on another machine as `createdBy: agent`). It is read from the
+  synced thread shells, so every client agrees, and neither viewing another project's thread nor the
+  list's machine filter changes it. The shortcut on an open draft moves it to the next world; the
+  button never does. A triage draft is offered no world, since it links files on the machine that
+  prepared it. A `•••` menu holds the rest: no project, all projects, the machine and, where the world's mode is `task`,
+  joining a running Task World. A world's draft shows its machine and Task World on the screen only
+  when they aren't the default. client-runtime `state/worlds.ts` owns these rules (`newThreadWorlds`,
+  `resolveNewThreadTarget`, `nextNewThreadWorld`, `namesNewThreadMachine`), and placement picks the
+  machine after them. Without a world project every client works as upstream does. Shares, prompt
+  links, thread groups and New thread on a branch keep their own targets, and mobile's **Use last
+  project** turned off still opens the picker.
 - **Rows.** A world thread's card names the repos it checked out instead of its project, with a
   dot on one that holds work no remote has; every thread card filed under a world gets the
   world's color down its edge, dashed (fainter on mobile) for an older project, while settled
@@ -225,12 +240,19 @@ around them:
   `ThreadManagementService.ts` strips the server-only field from client commands; `ws.ts` sends
   `worldNamespaces` in the server config (contracts `server.ts`) and serves `world.keepHomeFile`.
 - web `ThreadDetailsPanel.tsx`, `ChatView.tsx`, `Sidebar.tsx` (the scope expansion, the lens
-  row, a row's world props), `shortcuts/chatRouteCommands.ts` (the lens's New thread),
+  row, a row's world props, the New button), `shortcuts/chatRouteCommands.ts` (`chat.new`),
+  `chat/DraftHeroHeadline.tsx` (the heading's worlds; its moves went to `useDraftProjectMoves.ts`),
+  `BranchToolbar.tsx` (`NewThreadControls` at the strip's start, the machine menu's items split
+  out), `lib/moveDraftToProject.ts` (`moveOpenDraftToProject`),
   `sidebar/SidebarThreadRow.tsx` (first line, stripe, machine); mobile `ThreadGitControls.tsx`,
-  `new-task-flow-provider.tsx`, `HomeScreen.tsx`, `HomeRouteScreen.tsx`,
-  `ThreadNavigationSidebar.tsx`, `thread-list-items.tsx`, `AdaptiveWorkspaceLayout.tsx` and
-  `new-task-project-selection.ts` (the lens's New), `homeThreadList.ts` and every caller of
-  `resolveHomeProjectFilterScope`; client-runtime `state/workspaces.ts`, `state/models.ts`,
+  `new-task-flow-provider.tsx`, `NewTaskDraftScreen.tsx` (hero,
+  controls, the New command), `HomeScreen.tsx`, `HomeRouteScreen.tsx`,
+  `ThreadNavigationSidebar.tsx`, `thread-list-items.tsx`, `AdaptiveWorkspaceLayout.tsx` (New),
+  `homeThreadList.ts` and every caller of `resolveHomeProjectFilterScope`; mobile-nitro
+  `NewChatScreen.tsx`, `state/newChat.ts` (`beginNewThread`, `moveNewChatToProject`),
+  `state/newThreadProject.ts`, `state/threadOutbox.ts` and `state/composerDrafts.ts` (the joined
+  Task World), `HardwareKeyboardCommandProvider.tsx`, `rootNavigation.ts` and `routes.ts`;
+  client-runtime `state/workspaces.ts`, `state/models.ts`,
   `state/projectGrouping.ts` (one key), `state/vcs.ts` (the keep command), and the keep tool's
   rows in `t3ToolSummary.ts`, `work-log/presentation.ts`, `work-log/t3ToolSentences.ts` and
   shared `t3McpToolPresentation*.ts`.
