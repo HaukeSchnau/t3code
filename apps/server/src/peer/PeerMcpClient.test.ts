@@ -75,6 +75,7 @@ const layerFixedPeerLink = (
           url: "https://peer.example",
           token: "fixture",
           capabilities: box.capabilities,
+          build: "T3 Code test",
         }),
       recordOutcome: () => Effect.void,
       recordExpiry: () => Effect.void,

@@ -1726,6 +1726,8 @@ const PullRequestWakeSection = Schema.Struct({
 const MonitorPullRequestStamp = Schema.Struct({
   ...ThreadPullRequestKey.fields,
   watchStartedAt: IsoDateTime,
+  /** Fork: the watch's `heldSince` when it woke the thread. */
+  heldSince: Schema.optional(IsoDateTime),
   /** Null when the wake is not about one head, so a newer push does not outdate it. */
   headSha: Schema.NullOr(TrimmedNonEmptyString),
   watchEnded: Schema.optional(Schema.Boolean),

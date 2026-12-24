@@ -17,6 +17,7 @@ import {
   RuntimeRequestId,
   RunId,
   ThreadId,
+  type ThreadPullRequestLink,
   TurnItemId,
 } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -1009,16 +1010,38 @@ it.effect("waitForThread holds a run for its open watches and answers with the r
       number: 7,
       url: "https://github.com/acme/app/pull/7",
       source: "agent",
+      linkedAt: startedAt,
       snapshot: null,
-      watch: { startedAt, headSha: null, checksPending: true },
-    } as const;
+      stack: null,
+      watch: {
+        startedAt,
+        headSha: null,
+        failedChecks: [],
+        passed: false,
+        passedChecks: [],
+        remarksThrough: startedAt,
+        remarkIds: [],
+        conflicting: false,
+        wakes: 0,
+        checksPending: true,
+      },
+    } satisfies ThreadPullRequestLink;
+    const stamp = {
+      host: watched.host,
+      repository: watched.repository,
+      number: watched.number,
+      watchStartedAt: startedAt,
+      headSha: null,
+    };
     const thread = makeThread(ThreadId.make("thread:watch-wait"), now, {
       pullRequests: [watched],
     });
     const asked = makeRun(thread.id, RunId.make("asked"), now);
     // The caller's next message, a task of its own, runs while the first one still waits.
     const followUp = makeRun(thread.id, RunId.make("follow-up"), later, { ordinal: 2 });
-    const wake = makeRun(thread.id, RunId.make("wake"), later, { ordinal: 3 });
+    const wake = makeRun(thread.id, RunId.make("wake"), DateTime.add(later, { minutes: 1 }), {
+      ordinal: 3,
+    });
     const says = (run: typeof asked, message: Partial<Parameters<typeof makeMessage>[3]> = {}) => [
       runEvent(`run:${run.id}`, "run.created", run),
       messageUpdatedEvent(
@@ -1075,7 +1098,10 @@ it.effect("waitForThread holds a run for its open watches and answers with the r
         },
         ...says(wake, {
           notification: {
-            source: { kind: "monitor" },
+            source: {
+              kind: "monitor",
+              pullRequest: stamp,
+            },
             outcome: "updated",
             summary: "#7: checks passed",
           },
@@ -1090,6 +1116,44 @@ it.effect("waitForThread holds a run for its open watches and answers with the r
       ],
     });
     expect(yield* wait(asked.id)).toBe(wake.id);
+    expect(yield* wait(followUp.id)).toBe(followUp.id);
+
+    // The follow-up pushes to the watched pull request, so the next wait and its wake are its own.
+    const heldSince = DateTime.formatIso(later);
+    const linkOf = (checksPending: boolean) =>
+      ({
+        id: EventId.make(`pushed:${checksPending}`),
+        type: "thread.pull-request-link-updated",
+        threadId: thread.id,
+        occurredAt: later,
+        payload: { ...watched, watch: { ...watched.watch, checksPending, heldSince } },
+      }) as const;
+    yield* sink.write({ events: [linkOf(true)] });
+    expect(yield* wait(followUp.id)).toBeUndefined();
+    expect(yield* wait(asked.id)).toBe(wake.id);
+
+    // Its wake queues behind somebody else's message, with nothing left to watch.
+    const latest = DateTime.add(later, { minutes: 2 });
+    const busy = makeRun(thread.id, RunId.make("busy"), latest, { ordinal: 4, status: "running" });
+    const second = makeRun(thread.id, RunId.make("second-wake"), latest, {
+      ordinal: 5,
+      status: "queued",
+      startedAt: null,
+    });
+    yield* sink.write({
+      events: [
+        linkOf(false),
+        ...says(busy),
+        ...says(second, {
+          notification: {
+            source: { kind: "monitor", pullRequest: { ...stamp, heldSince } },
+            outcome: "updated",
+            summary: "#7: closed",
+          },
+        }),
+      ],
+    });
+    expect(yield* wait(followUp.id)).toBeUndefined();
   }).pipe(Effect.provide(makeLayer())),
 );
 

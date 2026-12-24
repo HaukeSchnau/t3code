@@ -87,6 +87,8 @@ export interface ResolvedPeerLink {
   readonly token: string;
   /** What the peer said it can do when it answered. */
   readonly capabilities: ExecutionEnvironmentCapabilities;
+  /** The T3 Code the peer runs. Fork builds share a version, so the migration tells them apart. */
+  readonly build: string;
 }
 
 /** What a link's session is called in the peer's Connections, before this environment's label. */
@@ -862,6 +864,11 @@ const make = Effect.gen(function* () {
         url,
         token: new TextDecoder().decode(stored.value),
         capabilities: peer.capabilities,
+        build: `T3 Code ${peer.serverVersion}${
+          peer.databaseMigration === undefined
+            ? ""
+            : `, database migration ${peer.databaseMigration}`
+        }`,
       };
     },
   );
