@@ -173,8 +173,10 @@ the project, and never waits for room.
     here too, so it may start beside one preparing thread.
   - "At work" counts runs, not live agent processes, and leaves out turns that wait for the user's
     answer: neither an idle session's process nor a turn someone answers tomorrow frees memory
-    soon. What idle agents whose scopes may swap hold counts as room up to the free swap, since it moves there as the new
-    agent grows. On 24 Dec one idle process on tower turned this slot off for six starts.
+    soon. What idle agents hold counts as room as far as they may still
+    swap it, by the host's free swap and every cgroup limit on them, since it moves there as the new
+    agent grows. Tower gives T3's slice 1.25 GiB of swap. Where idle agents fill both, starting one
+    more could kill one, so a start waits for one of them to end. On 24 Dec one idle process on tower turned this slot off for six starts.
   - The run that takes in a buffered wake (`creationSource: "provider"`) waits only for memory
     pressure. Claude had
     already run that wake in its live process, the process stays until the run reads its output, and
@@ -186,6 +188,9 @@ the project, and never waits for room.
     have left, rewritten at most once a minute), and the composer and thread list show it like a
     placed thread's wait, with Start anyway and Cancel. Start anyway on a placed thread also lets
     its run's start skip the wait.
+  - A thread that is moving to another host keeps its place in line, but no worker claims its start.
+    Room given to it ends the move, and it starts here (patches/capsules.md). A turn that has waited
+    3 minutes moves on its own to a host with room, if its thread may.
   - Order: what the user typed first (`messageUserTyped`: not a schedule's prompt, a notification,
     a delegated completion or a send the server made, as recovery decides), then the longest
     waiting, across turn starts and placed threads waiting to prepare. Once the first in line does
@@ -366,6 +371,32 @@ the placement setting when upstream stores placement on each environment. Remove
 service when upstream places new threads across connected environments on the server.
 
 ## Verification
+
+How long turns wait before they start, over the last week on one host. It counts every wait of a
+minute or more after the previous turn ended, not only those for memory. On 23 Dec, before turns
+moved on their own, tower had 120, p50 3.6 and p90 250 minutes. Those include the 19 to 21 Dec lock
+that a turn's own size ended (above).
+
+```sql
+WITH runs AS (
+  SELECT requested_at, json_extract(payload_json, '$.startedAt') AS started_at,
+    LAG(json_extract(payload_json, '$.completedAt'))
+      OVER (PARTITION BY thread_id ORDER BY ordinal) AS previous_end
+  FROM orchestration_v2_projection_runs
+), waits AS (
+  SELECT (julianday(started_at) - julianday(MAX(requested_at, COALESCE(previous_end, '')))) * 1440
+    AS minutes
+  FROM runs
+  WHERE started_at IS NOT NULL
+    AND requested_at >= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-7 days')
+), ranked AS (
+  SELECT minutes, ROW_NUMBER() OVER (ORDER BY minutes) AS n, COUNT(*) OVER () AS total
+  FROM waits WHERE minutes >= 1
+)
+SELECT total, MAX(CASE WHEN n <= total * 0.5 + 0.5 THEN minutes END) AS p50,
+  MAX(CASE WHEN n <= total * 0.9 + 0.5 THEN minutes END) AS p90
+FROM ranked;
+```
 
 `Placement.test.ts` (bouncing, the wait when nothing has room, attachments sent along, which
 host drains first), `HostPressure.test.ts`, `familyPeaks.test.ts`, shared `placement.test.ts`, the

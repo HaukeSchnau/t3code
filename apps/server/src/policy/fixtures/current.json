@@ -67,6 +67,7 @@
     "localDeviceHostEnabled": { "value": false, "locked": true },
     "mcpGatewayEnabled": { "value": false, "locked": true },
     "mcpServers": { "value": {}, "locked": true },
+    "moveWaitingTurnsAfterMinutes": { "value": 3, "locked": true },
     "newWorktreesStartFromOrigin": { "value": true, "locked": true },
     "offeredSourceControlProviders": { "value": {}, "locked": true },
     "placementAgentLimit": { "value": 2, "locked": true },

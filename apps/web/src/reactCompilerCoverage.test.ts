@@ -1,19 +1,16 @@
 // oxlint-disable effecttsgo/node-builtin-import -- compiles real source files on disk.
-// calder: always, since it compiles every source file under src, not only its imports.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import { transform } from "oxc-transform-react";
 import { describe, expect, it } from "vite-plus/test";
 
-const repoRoot = NodePath.resolve(
-  NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)),
-  "../../..",
-);
+// Calder keys this file by the directory `new URL` names, so it runs when any source file changes.
+// An index.ts in it would take the directory's place in the key.
+const sourceRoot = NodeURL.fileURLToPath(new URL(".", import.meta.url));
+const repoRoot = NodePath.resolve(sourceRoot, "../../..");
 
-const webSourceFiles = NodeFS.readdirSync(NodePath.join(repoRoot, "apps/web/src"), {
-  recursive: true,
-})
+const webSourceFiles = NodeFS.readdirSync(sourceRoot, { recursive: true })
   .map(String)
   .filter((file) => /\.tsx?$/.test(file) && !/\.(test|browser)\.tsx?$/.test(file))
   .filter((file) => !file.endsWith(".gen.ts"))

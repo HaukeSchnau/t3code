@@ -64,7 +64,8 @@
       mkT3CodePackageWith =
         {
           pkgs,
-          preferLocalWebBuild ? false,
+          # `web` and `server` of another package to use instead of building them.
+          bundles ? null,
           pnpmDepsHashes ? {
             web = "sha256-t9gs8MTFAHsSdpESYSnzmqpCiJNBPea5BNNIfT1HfHE=";
             server = "sha256-TwpqBYtNa5JyJlzpWvxX9YqjxhJtSElUdig1XGrhqA0=";
@@ -237,10 +238,9 @@
             pnpm_config_trust_lockfile = "true";
           };
 
-          web = pkgs.stdenv.mkDerivation {
+          ownWeb = pkgs.stdenv.mkDerivation {
             pname = "t3code-web";
             version = packageJson.version;
-            preferLocalBuild = preferLocalWebBuild;
             src = webSource;
             pnpmDeps = webPnpmDeps;
             pnpmWorkspaces = [ "@t3tools/web..." ];
@@ -260,7 +260,7 @@
             '';
           };
 
-          server = pkgs.stdenv.mkDerivation {
+          ownServer = pkgs.stdenv.mkDerivation {
             pname = "t3code-server";
             version = packageJson.version;
             src = serverSource;
@@ -283,6 +283,9 @@
               runHook postInstall
             '';
           };
+
+          web = if bundles == null then ownWeb else bundles.web;
+          server = if bundles == null then ownServer else bundles.server;
 
           runtimeDependencies = pkgs.stdenv.mkDerivation {
             pname = "t3code-runtime-dependencies";
@@ -361,8 +364,8 @@
             passthru = {
               inherit web server runtimeDependencies;
               pnpmDeps = {
-                web = webPnpmDeps;
-                server = serverPnpmDeps;
+                web = web.pnpmDeps;
+                server = server.pnpmDeps;
                 runtime = runtimePnpmDeps;
               };
             };
@@ -388,6 +391,11 @@
 
       mkT3CodePackage = pkgs: mkT3CodePackageWith { inherit pkgs; };
 
+      # The web and server bundles are the same JavaScript on every system, so the flake's packages and
+      # releases share one build of them (patches/nix-flake-packaging.md).
+      bundles = mkT3CodePackage (mkPkgs "x86_64-linux");
+      mkSharedPackage = pkgs: mkT3CodePackageWith { inherit pkgs bundles; };
+
       mkAgentExec =
         pkgs:
         pkgs.callPackage ./nix/agent-exec.nix {
@@ -409,7 +417,7 @@
         system:
         let
           pkgs = mkPkgs system;
-          package = mkT3CodePackage pkgs;
+          package = mkSharedPackage pkgs;
           inherit (pkgs.stdenv.hostPlatform) isLinux;
           agentExec = mkAgentExec pkgs;
           worldfs = mkWorldfs pkgs;
@@ -495,7 +503,7 @@
           pkgs = mkPkgs system;
         in
         rec {
-          t3code = mkT3CodePackage pkgs;
+          t3code = mkSharedPackage pkgs;
           default = t3code;
           worlds = mkWorlds pkgs;
           projectRelease = projectReleases.${system}.package;
