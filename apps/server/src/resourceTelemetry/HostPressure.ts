@@ -92,13 +92,18 @@ export const readAgentSlice = Effect.fn("HostPressure.readAgentSlice")(function*
   }
   // A host may budget agents above T3's slice, as fleet hosts do on user.slice.
   let budget: { usedBytes: number; limitBytes: number } | undefined;
-  for (
-    let dir = path.dirname(directory);
-    dir.startsWith(`${cgroupRoot}/`);
-    dir = path.dirname(dir)
-  ) {
+  for (let dir = directory; dir.startsWith(`${cgroupRoot}/`); dir = path.dirname(dir)) {
     const read = (file: string) =>
       fs.readFileString(path.join(dir, file)).pipe(Effect.orElseSucceed(() => ""));
+    // Fleet hosts cap T3's swap there too, far below what the host has free.
+    const swapLimit = (yield* read("memory.swap.max")).trim();
+    const swapUsed = (yield* read("memory.swap.current")).trim();
+    if (/^\d+$/.test(swapLimit) && /^\d+$/.test(swapUsed)) {
+      const swapLeft = Math.max(0, Number(swapLimit) - Number(swapUsed));
+      swappableBytes = Math.min(swappableBytes, swapLeft);
+    }
+    // The slice's own limit is `memoryMaxBytes`.
+    if (dir === directory) continue;
     const limit = (yield* read("memory.max")).trim();
     const used = (yield* read("memory.current")).trim();
     if (!/^\d+$/.test(limit) || !/^\d+$/.test(used)) continue;

@@ -930,6 +930,7 @@ it.effect("admits a placed thread by the size its decider gave it, when smaller"
     (placement) =>
       Effect.gen(function* () {
         yield* insertRun("thread-busy", 1, "running");
+        yield* insertRun("thread-busy-too", 1, "running");
         const placed = {
           decidedBy: { environmentId: EnvironmentId.make("srv-2"), label: "srv-2" },
           environmentId: EnvironmentId.make("env-here"),
@@ -990,14 +991,28 @@ const budgetOutgrownByIdleWorld = (running: number): HostResourcesSnapshot => ({
   },
 });
 
-it.effect("starts one turn on an idle host its heaviest world outgrew, and holds the next", () =>
+it.effect("holds a burst at two turns on a host its heaviest world outgrew", () =>
   withPlacement({}, (placement, { host }) =>
     Effect.gen(function* () {
       yield* Ref.set(host, budgetOutgrownByIdleWorld(0));
-      const first = yield* queueStart("thread-first", typedMessage);
-      yield* TestClock.adjust("1 second");
-      yield* queueStart("thread-second", typedMessage);
-      assert.deepEqual(yield* placement.admitStarts, [first]);
+      const starts: Array<RunId> = [];
+      for (const thread of ["thread-first", "thread-second", "thread-third"]) {
+        starts.push(yield* queueStart(thread, typedMessage));
+        yield* TestClock.adjust("1 second");
+      }
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const admitNext = Effect.gen(function* () {
+        const admitted = yield* placement.admitStarts;
+        for (const runId of admitted) {
+          yield* outbox.claimNext({ workerId: "test", admittedTurnStarts: [runId] });
+        }
+        yield* TestClock.adjust("1 minute");
+        return admitted;
+      });
+      assert.deepEqual(yield* admitNext, starts.slice(0, 1));
+      yield* Ref.set(host, budgetOutgrownByIdleWorld(1));
+      assert.deepEqual(yield* admitNext, starts.slice(1, 2));
+      assert.deepEqual(yield* admitNext, []);
       assert.equal((yield* placement.report()).waiting, 1);
     }),
   ),
@@ -1089,11 +1104,12 @@ it.effect("starts work while the only running turn waits for the user", () =>
   ),
 );
 
-it.effect("sizes a turn beside a running agent by its own family's peak, not the host's", () =>
+it.effect("sizes a turn beside running agents by its own family's peak, not the host's", () =>
   withPlacement({}, (placement, { host }) =>
     Effect.gen(function* () {
       yield* Ref.set(host, budgetOutgrownByIdleWorld(1));
       yield* insertRun("thread-busy", 1, "running");
+      yield* insertRun("thread-busy-too", 1, "running");
       yield* queueStart("thread-unsized", wakeMessage);
       assert.deepEqual(yield* placement.admitStarts, []);
       yield* insertThread("thread-parent", "project");
@@ -1114,6 +1130,7 @@ it.effect("sizes a turn with no family peak by its project's", () =>
     Effect.gen(function* () {
       yield* Ref.set(host, budgetOutgrownByIdleWorld(1));
       yield* insertRun("thread-busy", 1, "running");
+      yield* insertRun("thread-busy-too", 1, "running");
       yield* insertThread("thread-new", "light");
       const sql = yield* SqlClient.SqlClient;
       for (const family of ["light-1", "light-2", "light-3"]) {

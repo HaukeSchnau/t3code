@@ -192,6 +192,24 @@ describe("readAgentSlice", () => {
         memoryCurrentBytes: 2 * GiB,
         budget: { usedBytes: 4.5 * GiB, limitBytes: 5 * GiB },
       });
+      // tower on 24 Dec: the host had 37.8 GiB of swap free, the slice above T3 0.4 GiB of its 1.25.
+      write(agents, { "memory.swap.max": "max\n", "memory.swap.current": `${GiB}\n` });
+      write(`${agents}/t3code-claude-8236af65.scope`, {
+        "memory.swap.max": "max\n",
+        "memory.stat": `anon ${2 * GiB}\n`,
+      });
+      const swappable = Effect.map(
+        readAgentSlice(NodePath.join(root, agents), root),
+        (slice) => slice?.swappableBytes,
+      );
+      expect(yield* swappable).toBe(2 * GiB);
+      write("user.slice", {
+        "memory.swap.max": `${1.25 * GiB}\n`,
+        "memory.swap.current": `${GiB}\n`,
+      });
+      expect(yield* swappable).toBe(0.25 * GiB);
+      write(agents, { "memory.swap.max": `${1.125 * GiB}\n` });
+      expect(yield* swappable).toBe(0.125 * GiB);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 

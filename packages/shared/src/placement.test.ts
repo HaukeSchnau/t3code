@@ -195,11 +195,11 @@ describe("decidePlacement", () => {
   it("admits a light project's thread where the host's heaviest threads leave no slot", () => {
     // tower on 6 Dec: 3.9 GiB left for agents, whose heaviest threads peaked at 4.5.
     const tower = option("tower", {
-      runningAgents: 1,
+      runningAgents: 2,
       resources: {
         ...idle,
         agents: {
-          running: 1,
+          running: 2,
           memoryCurrentBytes: 1.1 * GiB,
           memoryMaxBytes: 5 * GiB,
           threadPeakBytes: 4.5 * GiB,
@@ -369,9 +369,6 @@ describe("agentMemoryNote", () => {
       runningAgents: 1,
     });
     expect(decidePlacement([tower, roomyBusy], now)?.chosen.label).toBe("roomy");
-    expect(agentMemoryNote({ resources: budgetOutgrownByIdleWorld(1), runningAgents: 1 })).toBe(
-      "has 6.2 GiB free for agents, 7.4 per thread",
-    );
     expect(agentMemoryNote({ resources: budgetOutgrownByIdleWorld(0), launchesInFlight: 1 })).toBe(
       "has 6.2 GiB free for agents, 7.4 per thread",
     );
@@ -380,6 +377,31 @@ describe("agentMemoryNote", () => {
         resources: { ...budgetOutgrownByIdleWorld(0), availableMemoryBytes: 1 * GiB },
       }),
     ).toBe("has 1.0 GiB free for agents, 1.4 per thread");
+  });
+
+  it("starts a turn beside one at work where half the budget is free, however high a thread peaked", () => {
+    // tower on 24 Dec: two threads had peaked at 7.4 GiB of a 7.5 GiB budget, for minutes in a week.
+    const tower = (usedGiB: number): HostResourcesSnapshot => ({
+      ...idle,
+      agents: {
+        running: 1,
+        memoryCurrentBytes: usedGiB * GiB,
+        budget: { limitBytes: 7.5 * GiB, usedBytes: usedGiB * GiB },
+        threadPeakBytes: 7.43 * GiB,
+      },
+    });
+    const note = (usedGiB: number, runningAgents: number, launchesInFlight = 0) =>
+      agentMemoryNote({
+        resources: tower(usedGiB),
+        runningAgents,
+        launchesInFlight,
+        threadMemoryBytes: 7.48 * GiB,
+      });
+    expect(note(1, 1)).toBeNull();
+    expect(note(4.5, 1)).toBe("has 3.0 GiB free for agents, 3.8 per thread");
+    // Seven of them at once would outgrow the budget together, so a burst stops at two.
+    expect(note(1, 2)).toBe("has 6.5 GiB free for agents, 7.4 per thread");
+    expect(note(1, 1, 1)).toBe("has 6.5 GiB free for agents, 7.4 per thread");
   });
 
   it("starts a turn where only idle agents hold the memory, as far as it can move to swap", () => {

@@ -171,10 +171,29 @@ the project, and never waits for room.
     sized by the peaks again and a burst still waits. Memory pressure and the 1.4 GiB floor still
     apply, so a host that CI squeezes starts nothing. A typed turn ignores another thread's setup
     here too, so it may start beside one preparing thread.
+  - Beside one turn at work, with no start in flight, a turn also starts where half the budget is
+    free, however high the peaks: the least of the host's memory, the agents slice's limit and the
+    budget above it, halved. The peaks are real memory, but rare: on 17 Dec a Nix evaluation filled
+    tower's 7.5 GiB, on 22 Dec another thread's Node processes did. The two held more than 4 GiB for
+    17 minutes and for 2 in nine days, and kept every turn of that size from starting beside another. A third turn still needs the peaks' size, so a burst like
+    that of 9 Dec doesn't start whole. Two turns that spike together can still outgrow the budget,
+    and then the kernel kills in the agents' slice, as it did on 23 Dec with one turn: in a replay,
+    tower's seven heaviest turns asked for at once pass it for 1 to 4 minutes, and for 7 with no
+    admission. Refusing the slot to threads known to be heavy would prevent some of that and give
+    back most of what it gains (27 of 33 hours remain).
+  - A replay of the starts of 17 to 24 Dec against the recorded memory chose this rule. Waits of a
+    minute or more on tower fall from 66 to 23, and from 33 to 5 hours; srv-2, dev-hauke and srv-2's
+    night of 9 Dec stay as they were. The budget is passed for one minute in that week, at two moments
+    when the kernel killed there anyway. Counting only memory the kernel can't reclaim left tower at
+    27 hours. Leaving out slices without an agent for 6 hours took srv-2 from 7 to 70, since the
+    slices that stay are the heavy ones. Counting a start in flight for a minute took dev-hauke from
+    8 to 113.
   - "At work" counts runs, not live agent processes, and leaves out turns that wait for the user's
     answer: neither an idle session's process nor a turn someone answers tomorrow frees memory
-    soon. What idle agents whose scopes may swap hold counts as room up to the free swap, since it moves there as the new
-    agent grows. On 24 Dec one idle process on tower turned this slot off for six starts.
+    soon. On an idle host, what agents whose scopes may swap hold counts as room, since it moves to
+    swap as the new agent grows, as far as the host's free swap and the swap limits of the slices
+    around them reach: tower had 38 GiB free on 24 Dec, and T3's slice 0.4 of its 1.25. That day one
+    idle process on tower turned this slot off for six starts.
   - The run that takes in a buffered wake (`creationSource: "provider"`) waits only for memory
     pressure. Claude had
     already run that wake in its live process, the process stays until the run reads its output, and
@@ -405,7 +424,7 @@ waiting case in `ThreadLaunchService.test.ts`, the drain, admission and hidden c
 `PlacementClones.test.ts`, the daemon case in `worldCatalog.test.ts`, and worldfs
 `TestStatsNamesTheCache`. "Fork: Placement Waits Across Restarts" in
 `apps/server/stories/RestartAndRecovery.story.ts` covers a waiting run surviving a restart.
-Admission: the typed-first, wait, Start anyway, idle host, idle session, waiting user and own family
+Admission: the typed-first, wait, Start anyway, burst, idle session, waiting user and own family
 cases in `LocalPlacement.test.ts`, the `agentMemoryNote` cases in shared `placement.test.ts`, the
 admitted starts in `EffectOutbox.test.ts`, and `placementWait.test.ts`. The report to a waiting
 task's parent: the "waits for room" cases in `runtimeLayer.test.ts` and `RemoteDelegation.test.ts`.
