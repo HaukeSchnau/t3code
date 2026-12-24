@@ -205,6 +205,7 @@ import {
   isLaunchCompletion,
   isUnreadSteer,
   isUndeliveredMailboxSteer,
+  returnedPromptItem,
 } from "./NotificationMailbox.ts";
 import { type CaughtUp, EventSinkV2, type ReactorEventStream } from "./EventSink.ts";
 import {
@@ -1393,9 +1394,9 @@ function instanceDisabledForProject(
 }
 
 /**
- * The provider's latest run stopped on its usage limit and nothing ran after it. For automatic
- * starts (`now`), a reported reset still ahead holds the queue though another provider ran since,
- * and one that passed doesn't, unless the limit worker resumes the limited run first.
+ * The provider's latest run stopped on its usage limit and nothing ran after it.
+ * With `now` (automatic starts), a run on another provider since does not lift
+ * a reported reset still in the future; an unknown reset is lifted, as transient 429s are.
  */
 function usageLimitHoldsQueue(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "turnItems" | "providerSessions"> & {
@@ -1403,7 +1404,7 @@ function usageLimitHoldsQueue(
   },
   providerInstanceId: ModelSelection["instanceId"],
   now?: DateTime.Utc,
-  /** The run was starting when a restart cut it, so a limit without a reset time doesn't hold it. */
+  /** A restart cut the run while it was starting, so only a limit still in force holds it. */
   wasStarting = false,
 ): boolean {
   let latestSession: OrchestrationV2ThreadProjection["providerSessions"][number] | undefined;
@@ -1423,16 +1424,17 @@ function usageLimitHoldsQueue(
   );
   if (limited === null) return false;
   const nothingRanSince = latestExecutedRun(projection.runs)?.id === limited.id;
-  if (now === undefined) return nothingRanSince;
+  if (nothingRanSince && !wasStarting) return true;
+  if (now === undefined) return false;
   const isAhead = (at: string) => Date.parse(at) > DateTime.toEpochMillis(now);
   const resetAt = latestRootProviderFailure(limited, projection.turnItems)?.resetAt;
   if (resetAt != null && isAhead(resetAt)) return true;
-  if (!nothingRanSince) return false;
-  const clearsAt = usageLimitRecoveryResetAt(limited, projection.runs, projection.turnItems);
+  // The limit worker's resume of the limited run, or its retry of a refused one, goes first.
   const recovery = projection.thread?.limitRecovery;
   return (
-    (clearsAt === null ? !wasStarting : isAhead(clearsAt)) ||
-    (recovery?.autoResume === true && recovery.runId === limited.id)
+    nothingRanSince &&
+    recovery?.autoResume === true &&
+    (recovery.runId === limited.id || recovery.runId === limited.usageLimitContinuationOfRunId)
   );
 }
 
@@ -4379,7 +4381,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         .map((message) => message.id),
     );
     const now = yield* DateTime.now;
-    const released = held.filter((run) => unattended.has(run.userMessageId));
+    const released = yield* Effect.filter(
+      held.filter((run) => unattended.has(run.userMessageId)),
+      // Fork (patches/restart-queue-resume.md): only a person starts one again that ends the server.
+      (run) =>
+        Effect.map(
+          effectOutbox.listTurnStarts(threadId, run.id),
+          (starts) => !EffectOutbox.startsKeepCrashing(starts),
+        ),
+    );
     if (released.length === 0) return;
     yield* writeSystemEvents(
       released.map((run) => ({
@@ -5608,12 +5618,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         payload: run,
       });
     }
-    const { turnItems } = yield* loadProjectionForCommand(command, ["turnItems"], {
-      turnItemTypes: ["user_message"],
-      turnItemRunIds: [waiting.id],
-    });
+    const { turnItems, messages } = yield* loadProjectionForCommand(
+      command,
+      ["turnItems", "messages"],
+      {
+        turnItemTypes: ["user_message", "notification"],
+        turnItemRunIds: [waiting.id],
+        messageIds: [waiting.userMessageId],
+      },
+    );
     for (const item of turnItems) {
-      if (item.type !== "user_message") continue;
+      const returned = messages[0] && returnedPromptItem(item, messages[0], now);
+      if (returned === undefined) continue;
       yield* emit(
         events,
         command,
@@ -5622,14 +5638,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         threadId: command.threadId,
         runId: waiting.id,
         occurredAt: now,
-        payload: {
-          ...item,
-          inputIntent: "queued_turn",
-          status: "pending",
-          startedAt: null,
-          completedAt: null,
-          updatedAt: now,
-        },
+        payload: returned,
       });
     }
   });

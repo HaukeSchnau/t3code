@@ -594,6 +594,21 @@ describe("Fork: Starts Waiting for Memory Across Restarts", () => {
       notification: { source: { kind: "monitor" }, outcome: "updated", summary: text },
     });
 
+  /** The wakes the transcript shows; one still waits, or was dropped, when it is not among them. */
+  const showsWakes = (threadId: ThreadRef, expected: ReadonlyArray<string>) =>
+    Story.projection(threadId, (p) => {
+      assert.deepEqual(
+        p.visibleTurnItems.flatMap(({ item }) =>
+          item.type === "notification"
+            ? [item.summary]
+            : item.type === "user_message" && item.createdBy === "agent"
+              ? [item.text]
+              : [],
+        ),
+        expected,
+      );
+    });
+
   /** What `DelegatedTaskQuestionReactor` sends a parent while its child waits for an answer. */
   const questionWake = (parent: ThreadRef, requestId: string): CommandBuilder => ({
     _tag: "CommandBuilder",
@@ -683,20 +698,26 @@ describe("Fork: Starts Waiting for Memory Across Restarts", () => {
     );
   });
 
-  it.effect("a wake kept across a restart leaves with its moving thread", () => {
-    const { story } = gatedStory("move-memory-restart");
-    const t1 = Thread.ref("move-memory-restart");
-    return story(
-      Story.when(Thread.create(t1)),
-      Story.when(wake(t1, "#1 merged", "server")),
-      Story.when(wake(t1, "#2 checks failed", "server")),
-      Story.when(Thread.move(t1, "moving")),
-      restart,
-      Story.runs(t1, ["queued", "queued"]),
-      Story.when(Thread.move(t1, "moved")),
-      Story.runs(t1, ["queued", "queued"]),
-    );
-  });
+  it.effect.each(["kept across a restart", "that waits"] as const)(
+    "a wake %s leaves with its moving thread",
+    (kind) => {
+      const name = `move-${kind.replaceAll(" ", "-")}`;
+      const { story } = gatedStory(name);
+      const t1 = Thread.ref(name);
+      const restarted = kind === "kept across a restart";
+      return story(
+        Story.when(Thread.create(t1)),
+        Story.when(wake(t1, "#1 merged", "server")),
+        Story.when(wake(t1, "#2 checks failed", "server")),
+        Story.when(Thread.move(t1, "moving")),
+        ...(restarted ? restart : []),
+        Story.runs(t1, [restarted ? "queued" : "starting", "queued"]),
+        Story.when(Thread.move(t1, "moved")),
+        Story.runs(t1, ["queued", "queued"]),
+        showsWakes(t1, []),
+      );
+    },
+  );
 
   it.effect("tells a parent once of a delegate that finished before the restart", () => {
     const { story, startsOnceAdmitted } = gatedStory("delegate-memory-restart");
@@ -900,6 +921,7 @@ describe("Fork: Starts Waiting for Memory Across Restarts", () => {
         restart,
         startsOnceAdmitted(t1, "then write the summary"),
         Story.projection(t1, (p) => assert.equal(p.runs[1]?.status, "cancelled")),
+        showsWakes(t1, []),
       );
     },
   );
@@ -924,18 +946,45 @@ describe("Fork: Starts Waiting for Memory Across Restarts", () => {
       Story.when(Thread.queue(t1, "then write the summary")),
       Story.runs(t1, ["failed", "starting", "queued"]),
 
+      showsWakes(t1, ["#1 merged"]),
+
       restart,
       Story.runs(t1, ["failed", "queued", "queued"]),
+      showsWakes(t1, []),
       restart,
       Story.runs(t1, ["failed", "queued", "queued"]),
 
       Story.advance("61 minutes"),
       restart,
       startsOnceAdmitted(t1, "#1 merged"),
+      showsWakes(t1, ["#1 merged"]),
       Story.emit(Provider.turnCompleted(t1)),
       startsOnceAdmitted(t1, "then write the summary"),
       Story.emit(Provider.turnCompleted(t1)),
       Story.runs(t1, ["failed", "completed", "completed"]),
+    );
+  });
+
+  // Only the user, or the limit worker, continues the turn it was written for.
+  it.effect("starts no follow-up of a limited turn after the reset", () => {
+    const { story, startsOnceAdmitted } = gatedStory("limit-follow-up");
+    const t1 = Thread.ref("limit-follow-up");
+    return story(
+      Story.when(Thread.create(t1)),
+      Story.when(Thread.send(t1, "fix the bug")),
+      startsOnceAdmitted(t1, "fix the bug"),
+      Story.when(Thread.queue(t1, "commit and push")),
+      Story.emit(
+        Provider.turnFailed(t1, {
+          message: "Usage limit reached",
+          class: "usage_limit",
+          code: "usage_limit",
+          resetInMs: 60 * 60_000,
+        }),
+      ),
+      Story.advance("61 minutes"),
+      restart,
+      Story.runs(t1, ["failed", "queued"]),
     );
   });
 
@@ -998,13 +1047,21 @@ describe("Fork: Starts Waiting for Memory Across Restarts", () => {
               Story.emit(Provider.assistantMessage(child, "RESULT")),
               Story.emit(Provider.turnCompleted(child)),
             ]),
+        Story.advance("1 second"),
+        Story.when(Thread.queue(t1, "then write the summary")),
         ...[1, 2, 3, 4].flatMap(() => [
           ...startsOnceAdmitted(t1, /RESULT/).slice(0, 3),
           Story.advance("1 second"),
           Story.reconcile("startup", { abortInFlightCalls: true }),
         ]),
+        startsOnceAdmitted(t1, "then write the summary"),
+        Story.emit(Provider.turnCompleted(t1)),
         // Cancelling the result would only reserve a new wake for it.
-        Story.runs(t1, ["completed", kind === "a watch's wake" ? "cancelled" : "queued:held"]),
+        Story.runs(t1, [
+          "completed",
+          kind === "a watch's wake" ? "cancelled" : "queued:held",
+          "completed",
+        ]),
       );
     },
   );

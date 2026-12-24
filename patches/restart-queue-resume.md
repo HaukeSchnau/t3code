@@ -40,9 +40,10 @@ a returned run as for any other:
 - A pull request's news that a push, a merge or an unwatch ended is dropped, and so are a child's
   question that closed and a delegate's result the parent already read. A wake of which only a part
   is over says the rest (`refreshQueuedWakes`).
-- Under a usage limit the queue waits, for the limit worker's resume where one is armed, otherwise
-  until the queue is started after the reported reset. A limit that names no reset doesn't hold a run
-  that was already starting.
+- Under a usage limit the queue waits, first of all for the limit worker's resume where one is armed.
+  Without one, a run that was already starting goes on at the first restart after the reported reset,
+  or at once when the limit named none. Everything else waits until the user continues the limited
+  turn, as it does without a restart, since a follow-up was written for that turn's result.
 - An automatic `/compact` starts only with a turn behind it. It pays off before the prompt cache
   expires, or for a turn that reads the whole context anyway.
 - Snooze doesn't hold a run that was already on its way.
@@ -55,9 +56,12 @@ Recovery decides only what ends with the process or the thread:
 - A stopped run, and any in an archived or deleted thread, is cancelled. A settled thread has none:
   T3 settles no thread with a run going, and settling cancels the automatic ones in its queue.
 - After three more starts that a restart cut, a prompt is cancelled. A delegate's result is held in the
-  queue instead, since cancelling it reserves a new wake with new retries.
-- Upstream's resend of agents' and scheduled tasks' prompts stays, except in a snoozed thread, where
-  upstream cancels them and the queue takes them.
+  queue instead, since cancelling it reserves a new wake with new retries. Only a person releases it.
+- Upstream's resend of agents' and scheduled tasks' prompts stays. Where upstream would cancel them,
+  such as in a snoozed thread or beside an earlier turn's approval, the queue takes them.
+
+A returned wake's row waits as a hidden message, as a steer's does that falls back to the queue, so
+the transcript shows a wake only once it starts, and never one that was dropped (`returnedPromptItem`).
 
 All of this needs `continueThreadsAfterServerUpdate`, which is on by default. A queue ahead of which
 the restart cut nothing stays unheld, so a second restart strands nothing the first one returned.

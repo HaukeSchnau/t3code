@@ -33,7 +33,11 @@ import { WorldThreadHooks } from "../world/WorldThreadHooks.ts";
 import { preparesWorktree, runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { restartContinuationBlocked, restartContinuationRun } from "./RestartContinuation.ts";
 import { runStopRequested } from "./runEnding.ts";
-import { isBufferedProviderNotification, isUnreadSteer } from "./NotificationMailbox.ts";
+import {
+  isBufferedProviderNotification,
+  isUnreadSteer,
+  returnedPromptItem,
+} from "./NotificationMailbox.ts";
 import { queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
 import {
   endOrphanedNativeSubagent,
@@ -595,9 +599,7 @@ export const make = Effect.gen(function* () {
         unattendedRuns.push(run);
         // A buffered wake's output died with its provider process.
         if (trigger === "shutdown" || bufferedMessageIds.has(message.id)) continue;
-        const cut = (yield* turnStarts(run)).filter((start) => start.attemptCount > 0);
-        // The first start is no resend.
-        if (cut.length <= MAX_RESENDS) {
+        if (!EffectOutbox.startsKeepCrashing(yield* turnStarts(run))) {
           requeuedRuns.push(run);
           continue;
         }
@@ -650,7 +652,7 @@ export const make = Effect.gen(function* () {
           ? []
           : (yield* projections
               .getThreadRecords(projection.thread.id, ["turnItems"], {
-                turnItemTypes: ["user_message"],
+                turnItemTypes: ["user_message", "notification"],
                 turnItemRunIds: returnedRuns.map((run) => run.id),
               })
               .pipe(
@@ -664,25 +666,17 @@ export const make = Effect.gen(function* () {
                 ),
               )).turnItems;
       for (const item of returnedItems) {
-        if (
-          item.type !== "user_message" ||
-          !returnedRuns.some((run) => run.userMessageId === item.messageId)
-        )
-          continue;
+        const run = returnedRuns.find(({ id }) => id === item.runId);
+        const message = queuedMessages.find(({ id }) => id === run?.userMessageId);
+        const returned = message && returnedPromptItem(item, message, now);
+        if (returned === undefined) continue;
         events.push({
           id: yield* allocateEventId(),
           type: "turn-item.updated",
           threadId: projection.thread.id,
           ...(item.runId === null ? {} : { runId: item.runId }),
           occurredAt: now,
-          payload: {
-            ...item,
-            inputIntent: "queued_turn",
-            status: "pending",
-            startedAt: null,
-            completedAt: null,
-            updatedAt: now,
-          },
+          payload: returned,
         });
       }
       runs = runs.filter((run) => !keptRuns.some((kept) => kept.id === run.id));

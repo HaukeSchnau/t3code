@@ -294,6 +294,13 @@ export class EffectOutboxError extends Schema.TaggedError<EffectOutboxError>()(
 
 const isEffectOutboxError = Schema.is(EffectOutboxError);
 
+const MAX_CUT_STARTS = 4;
+
+/** Restarts cut the run after a worker claimed it so often that the run may be what ends the server. */
+export function startsKeepCrashing(starts: ReadonlyArray<OrchestrationEffectV2>): boolean {
+  return starts.filter((start) => start.attemptCount > 0).length >= MAX_CUT_STARTS;
+}
+
 /** When the run began to wait for a worker, unless one claimed the last of its `starts`. */
 export function turnWaitsSince(starts: ReadonlyArray<OrchestrationEffectV2>): string | undefined {
   const last = starts.at(-1);
@@ -772,7 +779,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           FROM orchestration_v2_effect_outbox
           WHERE thread_id = ${threadId} AND effect_type = 'provider-turn.start'
             AND json_extract(payload_json, '$.runId') = ${runId}
-          ORDER BY created_at ASC, effect_id ASC
+          ORDER BY created_at ASC, rowid ASC
         `.pipe(
           NodeSqliteClient.readOnly,
           Effect.flatMap((rows) => decodeRows("list-turn-starts", rows)),
