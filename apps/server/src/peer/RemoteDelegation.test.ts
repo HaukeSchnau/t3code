@@ -2452,6 +2452,179 @@ it.effect("a linked question wakes its parent once and an answer withdraws the q
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+it.effect("a linked task that waits for room wakes its parent once, until its turn starts", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { a, started, remoteThreadId } = yield* followUpsBehindEachOther(false, true);
+      const boxThread = yield* a.orchestrator.getThreadProjection(remoteThreadId);
+      const taskRun = boxThread.runs[0]!;
+      const message = boxThread.messages.find(({ id }) => id === taskRun.userMessageId)!;
+      // The task's own run is done; what waits is the wake for a task it delegated in turn.
+      const { delegatedTaskId: _, ...untagged } = taskRun;
+      const run = {
+        ...untagged,
+        id: RunId.make("run:box-delegated-wake"),
+        ordinal: taskRun.ordinal + 1,
+        userMessageId: MessageId.make("message:box-delegated-wake"),
+        rootNodeId: NodeId.make("node:box-delegated-wake"),
+      };
+      const rootNode = boxThread.nodes.find(({ id }) => id === taskRun.rootNodeId)!;
+      const now = yield* DateTime.now;
+      const since = DateTime.formatIso(DateTime.subtract(now, { minutes: 6 }));
+      const roomWait = {
+        runId: run.id,
+        since,
+        label: "box",
+        reason: "has 0.2 GiB free for agents",
+      };
+      const runBecomes = (status: "starting" | "running") =>
+        a.sink.write({
+          events: [
+            {
+              id: EventId.make(`event:room-wait:${status}`),
+              type: "run.updated",
+              threadId: remoteThreadId,
+              runId: run.id,
+              occurredAt: now,
+              payload: { ...run, status },
+            },
+          ],
+        });
+      // A question that opens or closes ends the follower's wait slice, so it looks again at once.
+      const questionBecomes = (status: "pending" | "resolved") =>
+        a.sink.write({
+          events: [
+            {
+              id: EventId.make(`event:room-wait-question:${status}`),
+              type: "runtime-request.updated",
+              threadId: remoteThreadId,
+              runId: run.id,
+              occurredAt: now,
+              payload: {
+                id: RuntimeRequestId.make("request:look-again"),
+                nodeId: run.rootNodeId,
+                providerTurnId: null,
+                nativeRequestRef: null,
+                kind: "user_input",
+                status,
+                responseCapability: {
+                  type: "live",
+                  providerSessionId: ProviderSessionId.make("session:box"),
+                },
+                createdAt: now,
+                resolvedAt: status === "pending" ? null : now,
+              },
+            },
+          ],
+        });
+      yield* a.sink.write({
+        events: [
+          {
+            id: EventId.make("event:room-wait:task-run-done"),
+            type: "run.updated",
+            threadId: remoteThreadId,
+            runId: taskRun.id,
+            occurredAt: now,
+            payload: { ...taskRun, status: "completed", startedAt: now, completedAt: now },
+          },
+          {
+            id: EventId.make("event:room-wait:wake-message"),
+            type: "message.updated",
+            threadId: remoteThreadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: {
+              ...message,
+              id: run.userMessageId,
+              runId: run.id,
+              createdBy: "agent",
+              creationSource: "server",
+              delegatedCompletion: {
+                parentRunId: taskRun.id,
+                generation: 1,
+                taskIds: [NodeId.make("node:box-nested-task")],
+              },
+            },
+          },
+          {
+            id: EventId.make("event:room-wait:wake-run"),
+            type: "run.created",
+            threadId: remoteThreadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...run, status: "starting", startedAt: null, completedAt: null },
+          },
+          {
+            id: EventId.make("event:room-wait:wake-node"),
+            type: "node.updated",
+            threadId: remoteThreadId,
+            runId: run.id,
+            nodeId: run.rootNodeId,
+            occurredAt: now,
+            payload: { ...rootNode, id: run.rootNodeId, rootNodeId: run.rootNodeId, runId: run.id },
+          },
+        ],
+      });
+      yield* a.orchestrator.dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make("command:box-room-wait"),
+        threadId: remoteThreadId,
+        roomWait,
+      });
+      const read = yield* a.call("t3_thread_read", {
+        environmentId: box.environmentId,
+        threadId: remoteThreadId,
+      });
+      expect(read.structuredContent).toMatchObject({ thread: { status: "starting", roomWait } });
+
+      yield* questionBecomes("pending");
+      const wake = yield* a.orchestrator
+        .streamStoredEventsFrom({
+          threadId: parentThreadId,
+          afterSequence: 0,
+          eventType: "message.updated",
+        })
+        .pipe(
+          Stream.filterMap(({ event }) =>
+            event.type === "message.updated" && event.payload.text.includes("waits for room")
+              ? Result.succeed(event.payload)
+              : Result.failVoid,
+          ),
+          Stream.runHead,
+          Effect.map(Option.getOrThrow),
+        );
+      expect(wake.text).toContain(started);
+      expect(wake.text).toContain(`box since ${since} (has 0.2 GiB free for agents)`);
+      expect(wake.notification?.threads).toMatchObject([{ threadId: remoteThreadId }]);
+      const status = yield* a.call("task_status", { taskId: started });
+      expect(status.structuredContent).toMatchObject({ roomWait });
+
+      yield* runBecomes("running");
+      // Before the follower looks again: the parent checks this before it cancels the task.
+      const running = yield* a.call("task_status", { taskId: started });
+      expect(running.structuredContent).not.toHaveProperty("roomWait");
+      yield* questionBecomes("resolved");
+      yield* a.orchestrator
+        .streamStoredEventsFrom({
+          threadId: parentThreadId,
+          afterSequence: 0,
+          eventType: "run.updated",
+        })
+        .pipe(
+          Stream.filter(
+            ({ event }) =>
+              event.type === "run.updated" &&
+              event.payload.userMessageId === wake.id &&
+              event.payload.status === "cancelled",
+          ),
+          Stream.runHead,
+        );
+      const parent = yield* a.orchestrator.getThreadProjection(parentThreadId);
+      expect(parent.messages.filter(({ text }) => text.includes("waits for room"))).toHaveLength(1);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
 it.effect(
   "cancelling a queued remote task leaves the rest of the queue unheld after a failed read",
   () =>

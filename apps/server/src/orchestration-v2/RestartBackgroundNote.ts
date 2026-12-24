@@ -516,6 +516,21 @@ export function delegatedTaskRuns(
   return projection.runs.filter((run) => owned.has(run.id));
 }
 
+/** The task a child's run works for: a follow-up of the child, else the task that created it. */
+export function delegatedTaskIdOfRun(
+  child: Parameters<typeof delegatedTaskRuns>[0] & {
+    readonly thread: Pick<OrchestrationV2AppThread, "forkedFrom">;
+  },
+  runId: RunId,
+): NodeId | undefined {
+  const followUps = new Set(child.runs.flatMap((run) => run.delegatedTaskId ?? []));
+  for (const taskId of followUps) {
+    if (delegatedTaskRuns(child, taskId).some((run) => run.id === runId)) return taskId;
+  }
+  const { forkedFrom } = child.thread;
+  return forkedFrom?.type === "node" ? forkedFrom.nodeId : undefined;
+}
+
 /**
  * A follow-up task's runs still owe a subagent they started its result, or still await
  * background work they started, as the original task waits on both.

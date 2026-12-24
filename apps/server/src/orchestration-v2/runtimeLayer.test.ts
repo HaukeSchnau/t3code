@@ -113,6 +113,7 @@ import { layerNoTaskFolders } from "../../testkit/ProviderTurnStartFixtures.ts";
 import * as RuntimeLayer from "./runtimeLayer.ts";
 import { shellStreamItemFromThreadShell } from "./ShellStream.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
+import * as WaitWatchdog from "../watches/WaitWatchdog.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ThreadWorkspaceService from "../project/ThreadWorkspaceService.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
@@ -2365,6 +2366,101 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
       yield* Fiber.join(busyLock);
 
       assert.deepEqual(order, ["idle coordinator woken", "busy coordinator's lock released"]);
+    }),
+  );
+
+  it.effect("tells a coordinator once that its task waits for room, unless the task started", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const parentThreadId = ThreadId.make("runtime-room-wait-parent");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make(`${parentThreadId}:create`),
+        threadId: parentThreadId,
+        projectId: ProjectId.make("runtime-room-wait-project"),
+        title: parentThreadId,
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: process.cwd(),
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make(`${parentThreadId}:first`),
+        threadId: parentThreadId,
+        messageId: MessageId.make(`${parentThreadId}:first`),
+        text: "Delegate the review.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      const parentRun = (yield* orchestrator.getThreadProjection(parentThreadId)).runs[0]!;
+      const delegate = Effect.fnUntraced(function* (key: string) {
+        yield* orchestrator.dispatch({
+          type: "delegated_task.request",
+          createdBy: "agent",
+          creationSource: "mcp",
+          commandId: CommandId.make(`${parentThreadId}:${key}`),
+          parentThreadId,
+          parentRunId: parentRun.id,
+          parentNodeId: parentRun.rootNodeId!,
+          task: `Review the ${key}.`,
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          completionWake: "always",
+        });
+        const task = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents.at(-1)!;
+        const threadId = task.childThreadId!;
+        const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+        const since = DateTime.formatIso(yield* DateTime.now);
+        yield* orchestrator.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make(`${threadId}:room-wait`),
+          threadId,
+          roomWait: { runId: run.id, since, label: "tower", reason: "has 0.2 GiB free for agents" },
+        });
+        return { task, run, threadId, since };
+      });
+      const waiting = yield* delegate("diff");
+      const started = yield* delegate("docs");
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make(`${started.threadId}:running`),
+            type: "run.updated",
+            threadId: started.threadId,
+            runId: started.run.id,
+            occurredAt: yield* DateTime.now,
+            payload: { ...started.run, status: "running" },
+          },
+        ],
+      });
+      const reports = orchestrator
+        .getThreadProjection(parentThreadId)
+        .pipe(
+          Effect.map(({ messages }) =>
+            messages.filter((message) => message.text.includes("waits for room")),
+          ),
+        );
+      const watchdog = yield* WaitWatchdog.make(Effect.succeed(new Map())).pipe(
+        Effect.provide(SqlitePersistence.layerMemory),
+      );
+      yield* TestClock.adjust("4 minutes");
+      yield* watchdog.sweep;
+      assert.lengthOf(yield* reports, 0);
+      yield* TestClock.adjust("2 minutes");
+      yield* watchdog.sweep;
+      yield* watchdog.sweep;
+      const [report, ...more] = yield* reports;
+      assert.lengthOf(more, 0);
+      assert.include(report?.text, waiting.task.id);
+      assert.include(report?.text, `tower since ${waiting.since} (has 0.2 GiB free for agents)`);
     }),
   );
 

@@ -50,6 +50,8 @@ export const PlacementReport = Schema.Struct({
   resources: HostResourcesSnapshot,
   /** Runs that have started their agent and not ended. */
   runningAgents: NonNegativeInt,
+  /** Of those, the ones whose turn waits for the user's answer. Older servers omit it. */
+  agentsAwaitingUser: Schema.optional(NonNegativeInt),
   /** Runs preparing their workspace that will start an agent soon, not counting waiting ones. */
   launchesInFlight: NonNegativeInt,
   /** Threads waiting for room on this host. */

@@ -142,6 +142,7 @@ describe("decidePlacement", () => {
   it("counts room left in the agents slice, sized by the agents already running", () => {
     // Ten agents at 2.6 GiB each leave room for no more in 2 GiB, despite 14 GiB available.
     const sliceNearlyFull = option("srv-2", {
+      runningAgents: 10,
       resources: {
         ...idle,
         availableMemoryBytes: 14 * GiB,
@@ -150,6 +151,7 @@ describe("decidePlacement", () => {
     });
     expect(decidePlacement([sliceNearlyFull], now)?.wait).toBe(true);
     const roomySlice = option("srv-2", {
+      runningAgents: 10,
       resources: {
         ...idle,
         availableMemoryBytes: 14 * GiB,
@@ -163,6 +165,7 @@ describe("decidePlacement", () => {
     // tower on 26 November: seven agents at 1 GiB each while reading, with 4 GiB left.
     const reading = (threadPeakBytes?: number) =>
       option("tower", {
+        runningAgents: 7,
         resources: {
           ...idle,
           availableMemoryBytes: 4 * GiB,
@@ -192,6 +195,7 @@ describe("decidePlacement", () => {
   it("admits a light project's thread where the host's heaviest threads leave no slot", () => {
     // tower on 6 Dec: 3.9 GiB left for agents, whose heaviest threads peaked at 4.5.
     const tower = option("tower", {
+      runningAgents: 1,
       resources: {
         ...idle,
         agents: {
@@ -350,6 +354,12 @@ describe("agentMemoryNote", () => {
     ).toBeNull();
     const tower = option("tower", { resources: budgetOutgrownByIdleWorld(0) });
     expect(decidePlacement([tower], now)).toMatchObject({ wait: false, chosen: { slots: 1 } });
+    const asksUser = option("tower", {
+      resources: budgetOutgrownByIdleWorld(1),
+      runningAgents: 1,
+      agentsAwaitingUser: 1,
+    });
+    expect(decidePlacement([asksUser], now)?.wait).toBe(false);
     const roomyBusy = option("roomy", {
       resources: {
         ...idle,
@@ -370,6 +380,52 @@ describe("agentMemoryNote", () => {
         resources: { ...budgetOutgrownByIdleWorld(0), availableMemoryBytes: 1 * GiB },
       }),
     ).toBe("has 1.0 GiB free for agents, 1.4 per thread");
+  });
+
+  it("starts a turn where only idle agents hold the memory, as far as it can move to swap", () => {
+    const heldByIdleAgents: HostResourcesSnapshot = {
+      ...idle,
+      swapFreeBytes: 8 * GiB,
+      agents: {
+        running: 2,
+        memoryCurrentBytes: 7 * GiB,
+        swappableBytes: 6 * GiB,
+        budget: { limitBytes: 7.5 * GiB, usedBytes: 7 * GiB },
+        threadPeakBytes: 7 * GiB,
+      },
+    };
+    const note = "has 0.5 GiB free for agents, 1.4 per thread";
+    expect(agentMemoryNote({ resources: heldByIdleAgents, runningAgents: 0 })).toBeNull();
+    expect(
+      agentMemoryNote({ resources: { ...heldByIdleAgents, swapFreeBytes: 0 }, runningAgents: 0 }),
+    ).toBe(note);
+    const full = option("full", {
+      resources: {
+        ...heldByIdleAgents,
+        agents: {
+          ...heldByIdleAgents.agents!,
+          budget: { limitBytes: 7 * GiB, usedBytes: 7 * GiB },
+        },
+      },
+    });
+    expect(decidePlacement([full], now, 2 * GiB)?.wait).toBe(false);
+    // What CI holds comes back when it ends, so it still holds a start back.
+    expect(
+      agentMemoryNote({
+        resources: {
+          ...heldByIdleAgents,
+          availableMemoryBytes: 0.5 * GiB,
+          agents: { running: 1, memoryCurrentBytes: 2 * GiB, swappableBytes: 0.2 * GiB },
+        },
+        runningAgents: 0,
+      }),
+    ).toBe(note);
+    expect(
+      agentMemoryNote({
+        resources: { ...heldByIdleAgents, memoryPressure: { someAvg10: 30, someAvg60: 10 } },
+        runningAgents: 0,
+      }),
+    ).toBe("at 30% memory pressure, 0.5 GiB free for agents");
   });
 });
 
