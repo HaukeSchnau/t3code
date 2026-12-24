@@ -212,7 +212,10 @@ func movingCapsuleLeaves(absWorld string, m *Manifest, protectedDirs map[string]
 func shelfCapsuleLeaves(absWorld string, m *Manifest, protectedDirs map[string]bool) leavesOut {
 	installs := map[string]bool{}
 	return func(p, slashRel string, d fs.DirEntry) (bool, error) {
-		if !isRuntimeFile(d) && (isVCSPath(slashRel) || protectedDirs[slashRel]) {
+		if isRuntimeFile(d) {
+			return true, nil
+		}
+		if isVCSPath(slashRel) || protectedDirs[slashRel] {
 			return false, nil
 		}
 		for _, dir := range []string{path.Dir(slashRel), slashRel} {
@@ -366,7 +369,7 @@ func collectProtectedDirs(absWorld string, m *Manifest) (map[string]bool, error)
 				return fmt.Errorf("jj file list in %s: %w", relRoot, err)
 			}
 			for _, line := range strings.Split(out, "\n") {
-				if line = strings.TrimSpace(line); line != "" {
+				if line != "" {
 					markAncestors(path.Join(relRoot, line))
 				}
 			}

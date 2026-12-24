@@ -128,6 +128,8 @@ func Verify(worldDir, sourceDir, capsuleDir, cacheRoot string, asOf int64) (*Ver
 			if live.link, err = os.Readlink(p); err != nil {
 				return err
 			}
+		case !info.Mode().IsRegular():
+			return differs("%s is no file a capsule can carry", slashRel)
 		default:
 			live.kind = tar.TypeReg
 			var size int64

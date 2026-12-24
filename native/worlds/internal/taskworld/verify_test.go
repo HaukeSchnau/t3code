@@ -82,6 +82,9 @@ func workedWorld(t *testing.T) (worldDir, repoDir, cacheRoot string) {
 	run(t, repoDir, "git", "init", "-q", nested)
 	run(t, repoDir, "git", "init", "-q", filepath.Join(repoDir, "own", "node_modules"))
 	write(t, filepath.Join(repoDir, "own", "node_modules", "fixture", "package.json"), "own\n")
+	if err := syscall.Mkfifo(filepath.Join(repoDir, "own", "node_modules", "pipe"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	worker := filepath.Join(worldDir, ".worktrees", "w1", re.Dir)
 	write(t, filepath.Join(worker, "node_modules", ".modules.yaml"), "tracked\n")
 	run(t, worker, "jj", "file", "track", "--include-ignored", "node_modules/.modules.yaml")
@@ -181,8 +184,8 @@ func TestVerifiedCapsuleBringsAllWorkBack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The links to this host's logins are left out too, whichever it has.
-	for name, want := range map[string]int{"node_modules": 2, "metadata": 1, "go-build": 1, "uv": 0, ".world.lock": 0, ".credentials.json": 0} {
+	// Of node_modules a package, the installer's record and a pipe. Links to logins depend on the host.
+	for name, want := range map[string]int{"node_modules": 3, "metadata": 1, "go-build": 1, "uv": 0, ".world.lock": 0, ".credentials.json": 0} {
 		if res.LeftOut[name] != want {
 			t.Fatalf("left out %d of %s, want %d: %v", res.LeftOut[name], name, want, res.LeftOut)
 		}

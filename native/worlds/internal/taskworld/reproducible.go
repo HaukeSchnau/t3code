@@ -25,13 +25,11 @@ var registryAnswer = regexp.MustCompile(`^(pnpm-meta-v\d+ |\{"(etag|modified)":)
 var installRecord = regexp.MustCompile(`^(\.modules\.yaml|\.package-lock\.json|\.yarn-integrity|\.pnpm-workspace-state.*\.json)$`)
 
 // reproducible reports a path that a tool makes again, or that holds nothing: the world's empty lock,
-// a login Unpack links again, a socket, a known cache, installed packages and compiled Python. When
+// a login Unpack links again, a known cache, installed packages and compiled Python. When
 // in doubt it says no, and the capsule carries the path.
 func reproducible(p, slashRel string, d fs.DirEntry) (bool, error) {
 	parent, name := filepath.ToSlash(filepath.Dir(slashRel)), d.Name()
 	switch {
-	case isRuntimeFile(d):
-		return true, nil
 	case slashRel == lockFileName:
 		info, err := d.Info()
 		return err == nil && info.Mode().IsRegular() && info.Size() == 0, err
