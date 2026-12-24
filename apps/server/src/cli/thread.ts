@@ -1,6 +1,7 @@
 import { graphemePrefix } from "@t3tools/shared/graphemes";
 
 import {
+  type EnvironmentId,
   ModelSelection,
   NonNegativeInt,
   OrchestratorMcpFailure,
@@ -32,6 +33,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as References from "effect/References";
 import * as Runtime from "effect/Runtime";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stdio from "effect/Stdio";
 import * as Stream from "effect/Stream";
@@ -54,6 +56,9 @@ import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
  */
 const WAIT_SLICE_MS = 15_000;
 const WAKE_GRACE_MS = 10_000;
+// The new host has a moved thread seconds after the move commits, later when it can't be reached.
+const ARRIVAL_POLL_MS = 3_000;
+const ARRIVAL_POLLS = 40;
 const WAKE_POLL_MS = 500;
 const TERMINAL_RUN_STATUSES = new Set<OrchestratorMcpThreadRun["status"]>([
   "completed",
@@ -747,7 +752,8 @@ type WaitOutcome =
       readonly status: OrchestratorMcpThreadStatus;
       readonly output?: Schema.Json;
     }
-  | { readonly type: "needs_input" };
+  | { readonly type: "needs_input" }
+  | { readonly type: "moved"; readonly environmentId: EnvironmentId };
 
 /**
  * Whether the thread has nothing left to do: no active run and no delegated
@@ -822,6 +828,12 @@ export const waitForRun = Effect.fn("cli.thread.waitForRun")(function* (
       status: waited.status,
       ...(waited.output === undefined ? {} : { output: waited.output }),
     }) satisfies WaitOutcome;
+  // Its runs keep their ids on the new host. A handoff starts a new thread there instead, and the
+  // run asked about ends here.
+  const movedAway = ({ movedTo }: OrchestratorMcpThreadDetail) =>
+    movedTo?.threadId === threadId
+      ? ({ type: "moved", environmentId: movedTo.environmentId } satisfies WaitOutcome)
+      : undefined;
   const ownRun = Effect.gen(function* () {
     while (true) {
       const waited = yield* waitSlice(WAIT_SLICE_MS);
@@ -833,6 +845,8 @@ export const waitForRun = Effect.fn("cli.thread.waitForRun")(function* (
         { threadId, limit: 1, runLimit: 1 },
         OrchestratorMcpThreadReadResult,
       );
+      const moved = movedAway(thread);
+      if (moved !== undefined) return moved;
       if (thread.pendingRequestCount > 0) {
         // The count is thread-wide: if this run ended since the slice, the
         // request belongs to a later run.
@@ -885,9 +899,28 @@ export const waitForRun = Effect.fn("cli.thread.waitForRun")(function* (
       { threadId, limit: 1, runLimit: 1 },
       OrchestratorMcpThreadReadResult,
     );
+    const moved = movedAway(thread);
+    if (moved !== undefined) return moved;
     // Earlier runs have ended, so the request is on a run this one's work woke.
     if (thread.pendingRequestCount > 0) return { type: "needs_input" } satisfies WaitOutcome;
   }
+});
+
+/** The same tools on the linked environment a thread moved to, once the run has arrived there. */
+const toolsAfterMove = Effect.fn("cli.thread.toolsAfterMove")(function* (
+  tools: ThreadTools,
+  threadId: ThreadId,
+  runId: RunId,
+  environmentId: EnvironmentId,
+) {
+  const there: ThreadTools = {
+    call: (tool, args, schema) => tools.call(tool, { ...args, environmentId }, schema),
+  };
+  // Asks for the run: a copy that an earlier move left there answers for the thread, not for it.
+  yield* there
+    .call("t3_thread_wait", { threadId, runId, timeoutMs: 1 }, OrchestratorMcpThreadWaitResult)
+    .pipe(Effect.retry({ schedule: Schedule.spaced(ARRIVAL_POLL_MS), times: ARRIVAL_POLLS }));
+  return there;
 });
 
 /**
@@ -895,7 +928,7 @@ export const waitForRun = Effect.fn("cli.thread.waitForRun")(function* (
  * id even when the run fails.
  */
 const finishRun = Effect.fn("cli.thread.finishRun")(function* (
-  tools: ThreadTools,
+  here: ThreadTools,
   input: {
     readonly threadId: ThreadId;
     readonly runId: RunId;
@@ -903,7 +936,30 @@ const finishRun = Effect.fn("cli.thread.finishRun")(function* (
     readonly followWakes: boolean;
   },
 ) {
-  const outcome = yield* waitForRun(tools, input.threadId, input.runId, input.followWakes);
+  let tools = here;
+  let environmentId: EnvironmentId | undefined;
+  const ids = () => ({
+    threadId: input.threadId,
+    ...(environmentId === undefined ? {} : { environmentId }),
+  });
+  let outcome = yield* waitForRun(tools, input.threadId, input.runId, input.followWakes);
+  while (outcome.type === "moved") {
+    environmentId = outcome.environmentId;
+    tools = yield* toolsAfterMove(here, input.threadId, input.runId, environmentId).pipe(
+      Effect.tapError(({ message }) =>
+        input.json
+          ? printJson({
+              ...ids(),
+              runId: input.runId,
+              status: "queued",
+              reply: null,
+              error: message,
+            })
+          : Effect.void,
+      ),
+    );
+    outcome = yield* waitForRun(tools, input.threadId, input.runId, input.followWakes);
+  }
   const runId = outcome.type === "ended" ? (outcome.runId ?? input.runId) : input.runId;
   const status = outcome.type === "ended" ? outcome.status : "waiting";
   const reply =
@@ -917,7 +973,7 @@ const finishRun = Effect.fn("cli.thread.finishRun")(function* (
   if (input.json) {
     const output = outcome.type === "ended" ? outcome.output : undefined;
     yield* printJson({
-      threadId: input.threadId,
+      ...ids(),
       runId,
       status,
       reply,
