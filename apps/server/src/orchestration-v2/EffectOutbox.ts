@@ -1250,6 +1250,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           DateTime.subtractDuration(yield* DateTime.now, SETTLED_EFFECT_RETENTION),
         );
         // Live continuations retain their preceding intent's cumulative crash budget.
+        // Queued runs retain their starts, which say whether they keep ending the server.
         // Separate batch statements release the write lock between batches.
         const deleteBatch = sql<{ readonly effect_id: string }>`
           DELETE FROM orchestration_v2_effect_outbox
@@ -1266,6 +1267,15 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
                     AND recovery_run.status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
                     AND json_extract(recovery_run.payload_json, '$.restartContinuationOfRunId') =
                       json_extract(orchestration_v2_effect_outbox.payload_json, '$.sourceRunId')
+                )
+              )
+              AND NOT (
+                effect_type = 'provider-turn.start'
+                AND EXISTS (
+                  SELECT 1 FROM orchestration_v2_projection_runs AS queued_run
+                  WHERE queued_run.run_id =
+                      json_extract(orchestration_v2_effect_outbox.payload_json, '$.runId')
+                    AND queued_run.status = 'queued'
                 )
               )
             LIMIT ${PRUNE_BATCH_SIZE}
