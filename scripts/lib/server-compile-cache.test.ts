@@ -254,7 +254,7 @@ it.each(["app"])(
           "-e",
           `import {generatePreparedServerCache} from ${JSON.stringify(helper)}; await generatePreparedServerCache(${JSON.stringify(producer)});`,
         ],
-        { encoding: "utf8" },
+        { encoding: "utf8", env: { ...process.env, NODE_COMPILE_CACHE: undefined } },
       );
       expect(stale.status).not.toBe(0);
       expect(stale.stderr).toContain("Ambiguous bundled CLI entry");

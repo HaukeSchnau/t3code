@@ -34,8 +34,9 @@ describe("PrivateNetworkListener", () => {
       const listener = yield* PrivateNetworkListener.make(server);
       expect(yield* connect(port)).toBe("refused");
 
-      // 192.0.2.1 is reserved for documentation, so this machine never holds it.
-      expect(yield* listener.listen(["127.0.0.1", "192.0.2.1"])).toEqual(new Set(["127.0.0.1"]));
+      // A link-local address without its interface never binds, not even with `ip_nonlocal_bind`,
+      // which lets a host listen on addresses it does not hold.
+      expect(yield* listener.listen(["127.0.0.1", "fe80::1"])).toEqual(new Set(["127.0.0.1"]));
       const socket = yield* connect(port);
       if (socket === "refused") throw new Error("Expected the private address to accept");
       const response = yield* Effect.callback<string>((resume) => {
