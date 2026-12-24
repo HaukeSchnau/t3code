@@ -5,7 +5,19 @@ import * as NodePath from "node:path";
 
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import { TestClock } from "effect/testing";
 import { processesIn } from "./worldProcesses.ts";
+
+/** Starts a search, which looks once, does `meanwhile`, and lets the later looks pass. */
+const search = Effect.fnUntraced(function* (proc: string, meanwhile = () => {}) {
+  const looking = yield* processesIn([root], "linux", proc).pipe(
+    Effect.forkChild({ startImmediately: true }),
+  );
+  meanwhile();
+  yield* TestClock.adjust("10 seconds");
+  return yield* Fiber.join(looking);
+});
 
 const root = "/home/user/worlds/fix-login";
 const aside = "/home/user/worlds/.t3-shelving-fix-login";
@@ -50,15 +62,24 @@ it.effect("finds what works in a world by directory, open file and command, not 
     if (process.getuid?.() !== 0) {
       add(90007, "secretive", "/");
       NodeFS.chmodSync(NodePath.join(proc, "90007", "fd"), 0o000);
-      const hidden = yield* processesIn([root], "linux", proc).pipe(Effect.flip);
+      const hidden = yield* search(proc).pipe(Effect.flip);
       expect(hidden.message).toMatch(/secretive hides where it works/);
       NodeFS.writeFileSync(
         NodePath.join(proc, "90007", "status"),
         "Name:\tsecretive\nState:\tZ (zombie)\nThreads:\t2\n",
       );
-      const leaderless = yield* processesIn([root], "linux", proc).pipe(Effect.flip);
+      const leaderless = yield* search(proc).pipe(Effect.flip);
       expect(leaderless.message).toMatch(/secretive hides where it works/);
       NodeFS.chmodSync(NodePath.join(proc, "90007", "fd"), 0o700);
+    }
+    // One that is about to end hides for a moment, and may turn out to work there.
+    if (process.getuid?.() !== 0) {
+      add(90009, "ending", "/", [`${root}/late.txt`]);
+      NodeFS.chmodSync(NodePath.join(proc, "90009", "fd"), 0o000);
+      const users = yield* search(proc, () =>
+        NodeFS.chmodSync(NodePath.join(proc, "90009", "fd"), 0o700),
+      );
+      expect(users).toContain("ending");
     }
     expect((yield* processesIn([root], "darwin").pipe(Effect.flip)).message).toMatch(/Linux/);
     const unknown = yield* processesIn([root], "linux", NodePath.join(proc, "gone")).pipe(

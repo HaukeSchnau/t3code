@@ -12,6 +12,9 @@ export class WorldProcessesError extends Schema.TaggedError<WorldProcessesError>
 /** Processes of the user that hide where they work, and never work in a world. */
 const HIDDEN_HELPERS = /^(passt|pasta|systemd|\(sd-pam\)|sshd|sshd-session|ssh-agent|gpg-agent)/;
 
+/** How often a process that hides is looked at again, a second apart. */
+const HIDDEN_LOOKS = 5;
+
 const within = (root: string, path: string) => path === root || path.startsWith(`${root}/`);
 
 /** Whether a command line names `root` or a path below it, not a sibling such as `<root>-2`. */
@@ -34,11 +37,16 @@ const orGone = <A>(read: () => A): A | undefined => {
   }
 };
 
-function linuxProcesses(roots: ReadonlyArray<string>, proc: string): ReadonlyArray<string> {
+/** Adds to `found` what works in `roots`, and returns the processes that hide it, by pid. */
+function scan(
+  roots: ReadonlyArray<string>,
+  proc: string,
+  pids: Iterable<string>,
+  found: Set<string>,
+): ReadonlyMap<string, string> {
   const uid = process.getuid?.();
-  const found = new Set<string>();
-  for (const pid of NodeFS.readdirSync(proc)) {
-    if (!/^\d+$/.test(pid) || Number(pid) === process.pid) continue;
+  const hidden = new Map<string, string>();
+  for (const pid of pids) {
     const dir = `${proc}/${pid}`;
     const read = (file: string) => orGone(() => NodeFS.readFileSync(`${dir}/${file}`, "utf8"));
     const owner = orGone(() => NodeFS.statSync(dir).uid);
@@ -64,7 +72,7 @@ function linuxProcesses(roots: ReadonlyArray<string>, proc: string): ReadonlyArr
       ) {
         found.add(name);
       }
-    } catch (error) {
+    } catch {
       // Another user's links may be theirs to see. `world verify` finds what they could still write.
       if (uid !== undefined && owner !== uid) continue;
       // A zombie whose last thread ended holds nothing, however long nobody collects it.
@@ -72,10 +80,10 @@ function linuxProcesses(roots: ReadonlyArray<string>, proc: string): ReadonlyArr
       if (/^State:\s+[ZX]/m.test(status) && /^Threads:\s+[01]$/m.test(status)) continue;
       const comm = read("comm")?.trim();
       if (comm === undefined || HIDDEN_HELPERS.test(comm)) continue;
-      throw new Error(`${comm} hides where it works (${error})`, { cause: error });
+      hidden.set(pid, comm);
     }
   }
-  return [...found];
+  return hidden;
 }
 
 /**
@@ -92,11 +100,33 @@ export const processesIn = Effect.fn("worldProcesses.processesIn")(function* (
       message: "only a Linux host can tell that nothing uses the world",
     });
   }
-  return yield* Effect.try({
-    try: () => linuxProcesses(roots, proc),
-    catch: (cause) =>
-      new WorldProcessesError({
-        message: `the host's processes can't be read: ${cause instanceof Error ? cause.message : String(cause)}`,
-      }),
+  const attempt = <A>(read: () => A) =>
+    Effect.try({
+      try: read,
+      catch: (cause) =>
+        new WorldProcessesError({
+          message: `the host's processes can't be read: ${cause instanceof Error ? cause.message : String(cause)}`,
+        }),
+    });
+  const found = new Set<string>();
+  let hidden = yield* attempt(() => {
+    const pids = NodeFS.readdirSync(proc).filter((pid) => /^\d+$/.test(pid));
+    return scan(
+      roots,
+      proc,
+      pids.filter((pid) => Number(pid) !== process.pid),
+      found,
+    );
   });
+  // A process hides for the moment it ends or its sandbox starts, and a busy host always has one.
+  for (let looks = 0; hidden.size > 0 && looks < HIDDEN_LOOKS; looks++) {
+    yield* Effect.sleep("1 second");
+    const pids = hidden.keys();
+    hidden = yield* attempt(() => scan(roots, proc, pids, found));
+  }
+  const [comm] = hidden.values();
+  if (comm !== undefined) {
+    return yield* new WorldProcessesError({ message: `${comm} hides where it works` });
+  }
+  return [...found];
 });

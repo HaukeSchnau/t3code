@@ -1875,12 +1875,6 @@ const make = Effect.gen(function* () {
     Effect.catchCause((cause) => Effect.logWarning("Capsule move reconcile failed", { cause })),
   );
 
-  // A process can hide for the moment its sandbox starts, so one failure doesn't settle it.
-  const usersOf = (dirs: ReadonlyArray<string>) =>
-    processesIn(dirs, platform).pipe(
-      Effect.retry({ times: 3, schedule: Schedule.spaced("1 second") }),
-    );
-
   const shelveTaskWorld = Effect.fn("ThreadMoves.shelveTaskWorld")(
     function* (slug: string, root: string) {
       yield* settleShelving(config.baseDir, root);
@@ -1912,7 +1906,7 @@ const make = Effect.gen(function* () {
           records,
           terminalBusy,
           projects: inside.map(({ title }) => title),
-          processes: usersOf([root, shelvingAsideDir(root)]),
+          processes: processesIn([root, shelvingAsideDir(root)], platform),
           work,
         });
         return { ids, work: holds };
@@ -2065,7 +2059,7 @@ const make = Effect.gen(function* () {
       yield* settleLeftovers({
         baseDir: config.baseDir,
         worldsRoot,
-        processes: (dir) => usersOf([dir]),
+        processes: (dir) => processesIn([dir], platform),
         onKept: (dir, error) => logKept("What a shelving left stays", dir, error),
       }).pipe(Effect.provide(processContext));
     }
