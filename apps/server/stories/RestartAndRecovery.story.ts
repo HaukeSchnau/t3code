@@ -3,6 +3,7 @@ import { EnvironmentId, MessageId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { WorldThreadHooks } from "../src/world/WorldThreadHooks.ts";
+import * as MemoryGateFixtures from "../testkit/MemoryGateFixtures.ts";
 import * as ReleaseLeaseFixtures from "../testkit/ReleaseLeaseFixtures.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 
@@ -552,6 +553,176 @@ describe("Fork: Placement Waits Across Restarts", () => {
       // It has started nothing, so recovery leaves it to wait for room instead of cancelling it.
       Story.reconcile("startup"),
       Story.runs(t1, ["preparing"]),
+    );
+  });
+});
+
+describe("Fork: Starts Waiting for Memory Across Restarts", () => {
+  type ThreadRef = ReturnType<typeof Thread.ref>;
+
+  const gatedStory = (name: string) => {
+    const gate = MemoryGateFixtures.make();
+    return {
+      story: Story.make({
+        name,
+        continueThreadsAfterServerUpdate: true,
+        services: gate.layer,
+      }),
+      startsOnceAdmitted: (threadId: ThreadRef, text?: string | RegExp) => [
+        Story.projection(threadId, (p) => {
+          for (const run of p.runs) if (run.status === "starting") gate.admit(run.id);
+        }),
+        Story.advance("3 seconds"),
+        ...Story.turnStarts(threadId, text),
+      ],
+    };
+  };
+  const restart = [
+    Story.reconcile("shutdown"),
+    Story.advance("1 second"),
+    Story.reconcile("startup"),
+  ];
+  const wake = (threadId: ThreadRef, text: string, creationSource: "server" | "provider") =>
+    Thread.queue(threadId, text, {
+      createdBy: "agent",
+      creationSource,
+      notification: { source: { kind: "monitor" }, outcome: "updated", summary: text },
+    });
+
+  it.effect("starts a watch's wake after the restart, then the queue behind it", () => {
+    const { story, startsOnceAdmitted } = gatedStory("wake-memory-restart");
+    const t1 = Thread.ref("wake-memory-restart");
+    return story(
+      Story.when(Thread.create(t1)),
+      Story.when(Thread.send(t1, "open two pull requests")),
+      startsOnceAdmitted(t1, "open two pull requests"),
+      Story.emit(Provider.commandItem(t1, { id: "build", command: "make", status: "running" })),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(wake(t1, "#1 merged", "server")),
+      Story.when(wake(t1, "#2 checks failed", "server")),
+      Story.when(Thread.queue(t1, "then write the summary")),
+      Story.runs(t1, ["completed", "starting", "queued", "queued"]),
+
+      restart,
+      Story.runs(t1, ["completed", "starting", "queued", "queued"]),
+      // It also tells the agent of the background work the restart cut.
+      startsOnceAdmitted(t1, /T3 server restarted[^]*make[^]*#1 merged/),
+      Story.emit(Provider.turnCompleted(t1)),
+      startsOnceAdmitted(t1, "#2 checks failed"),
+      Story.emit(Provider.turnCompleted(t1)),
+      startsOnceAdmitted(t1, "then write the summary"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["completed", "completed", "completed", "completed"]),
+    );
+  });
+
+  it.effect.each(["a wake in a snoozed thread", "a workflow step's prompt"] as const)(
+    "starts %s after the restart",
+    (kind) => {
+      const name = kind.replaceAll(/[^a-z]+/g, "-");
+      const { story, startsOnceAdmitted } = gatedStory(name);
+      const t1 = Thread.ref(name);
+      return story(
+        Story.when(Thread.create(t1)),
+        ...(kind === "a workflow step's prompt"
+          ? [
+              Story.when(
+                Thread.send(t1, "go on", { createdBy: "system", creationSource: "server" }),
+              ),
+            ]
+          : [Story.when(wake(t1, "go on", "server")), Story.when(Thread.snooze(t1))]),
+        restart,
+        startsOnceAdmitted(t1, "go on"),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.runs(t1, ["completed"]),
+      );
+    },
+  );
+
+  it.effect("tells a parent once of a delegate that finished before the restart", () => {
+    const { story, startsOnceAdmitted } = gatedStory("delegate-memory-restart");
+    const parent = Thread.ref("delegate-memory-parent");
+    const child = Thread.ref("delegate-memory-child");
+    return story(
+      Story.when(Thread.create(parent)),
+      Story.when(Thread.send(parent, "delegate a review")),
+      startsOnceAdmitted(parent, "delegate a review"),
+      Story.when(Thread.delegate(parent, "child job", { as: child })),
+      startsOnceAdmitted(child, /child job/),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.when(Thread.queue(parent, "then write the summary")),
+      Story.runs(parent, ["completed", "starting", "queued"]),
+
+      restart,
+      startsOnceAdmitted(parent, /^Delegated task/),
+      Story.emit(Provider.turnCompleted(parent)),
+      startsOnceAdmitted(parent, "then write the summary"),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.runs(parent, ["completed", "completed", "completed"]),
+    );
+  });
+
+  it.effect("starts a wake though an earlier turn's background agent waits for an approval", () => {
+    const { story, startsOnceAdmitted } = gatedStory("approval-memory-restart");
+    const t1 = Thread.ref("approval-memory-restart");
+    return story(
+      Story.when(Thread.create(t1)),
+      Story.when(Thread.send(t1, "clean up in the background")),
+      startsOnceAdmitted(t1, "clean up in the background"),
+      Story.emit(Provider.approvalRequest(t1, { id: "background", background: true })),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(wake(t1, "#1 merged", "server")),
+      Story.runs(t1, ["completed", "starting"]),
+
+      restart,
+      startsOnceAdmitted(t1, /#1 merged/),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["completed", "completed"]),
+    );
+  });
+
+  // Alone, it is worth its cost only until the prompt cache expires. A queued turn reads the
+  // whole context anyway, and must not stay stuck behind a cancelled compaction.
+  it.effect.each([
+    ["drops", []],
+    ["keeps", ["queued"]],
+  ] as const)("%s an automatic compaction, by what waits behind it: %j", ([kind, queue]) => {
+    const { story, startsOnceAdmitted } = gatedStory(`compaction-memory-restart-${kind}`);
+    const t1 = Thread.ref(`compaction-memory-restart-${kind}`);
+    return story(
+      Story.when(Thread.create(t1)),
+      Story.when(Thread.send(t1, "first")),
+      startsOnceAdmitted(t1, "first"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(
+        Thread.send(t1, "/compact", {
+          createdBy: "agent",
+          creationSource: "server",
+        }),
+      ),
+      ...queue.map(() => Story.when(wake(t1, "#1 merged", "server"))),
+      restart,
+      Story.runs(t1, ["completed", queue.length === 0 ? "cancelled" : "starting", ...queue]),
+    );
+  });
+
+  it.effect("replaces a wake whose output died with its process by a restart continuation", () => {
+    const { story, startsOnceAdmitted } = gatedStory("buffered-memory-restart");
+    const t1 = Thread.ref("buffered-memory-restart");
+    return story(
+      Story.when(Thread.create(t1)),
+      Story.when(Thread.send(t1, "run the build")),
+      startsOnceAdmitted(t1, "run the build"),
+      Story.emit(Provider.commandItem(t1, { id: "build", command: "make", status: "running" })),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(wake(t1, "build finished", "provider")),
+      Story.runs(t1, ["completed", "starting"]),
+
+      Story.reconcile("startup"),
+      startsOnceAdmitted(t1, /make/),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["completed", "cancelled", "completed"]),
     );
   });
 });
