@@ -27,7 +27,7 @@ import {
 } from "@t3tools/contracts";
 import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { freeAgentSlots } from "@t3tools/shared/placement";
+import { freeAgentSlots, memoryPressureNote } from "@t3tools/shared/placement";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -93,11 +93,11 @@ import {
   readTaskWorldManifest,
   readTaskWorldMoveOwner,
   readTaskWorldWork,
+  type TaskWorldWork,
   removeTaskWorld,
   rewriteTaskWorldPath,
   shelvedTaskWorldMatch,
   unpackTaskWorld,
-  verifyTaskWorldCapsule,
 } from "../world/TaskWorlds.ts";
 import { branchClashRefusal, carriedBranches } from "./branchClash.ts";
 import { type CapsuleRecord, exportThreadRecord, importThreadRecords } from "./CapsuleRecord.ts";
@@ -111,11 +111,23 @@ import {
   rebalanceCandidates,
   sharesWorld,
 } from "./rebalance.ts";
-import { shelvedDirFor, taskWorldShelfDirFor } from "./shelvedDir.ts";
+import {
+  asideWorldRoot,
+  isShelvedCopy,
+  shelvedDirFor,
+  shelvingAsideDir,
+  taskWorldShelfDirFor,
+} from "./shelvedDir.ts";
 import { worldfsRequest, worldfsSocketPath } from "../world/WorldfsClient.ts";
 import { worldfsCannotMove, worldfsStats, worldUsers } from "../world/worldfsRelease.ts";
 import { SETTLED_STATE_KEPT_MS } from "../world/worldTeardown.ts";
-import { decideTaskWorldShelf, lastTouchedMs } from "./taskWorldShelf.ts";
+import {
+  lastTouchedMs,
+  settleShelving,
+  shelvableWork,
+  shelveFolder,
+  stillInUse,
+} from "./taskWorldShelf.ts";
 import { processesIn } from "./worldProcesses.ts";
 import { moveNoteText } from "./moveNote.ts";
 import {
@@ -142,6 +154,10 @@ const RETRY_INTERVAL = "30 seconds";
 // All agent-exec's retire prints when no thread world is registered at the root.
 const UNREGISTERED_ROOT = "agent-exec: No separate environment registered here";
 const SHELVE_SWEEP_INTERVAL = "30 minutes";
+// Packing and comparing a world takes minutes, so one that failed waits this long.
+const FAILED_SHELF_RETRY_MS = 6 * 60 * 60_000;
+// Below this much available memory the sweep leaves the rest of the worlds for later.
+const SHELVE_MIN_MEMORY_BYTES = 2 * 1024 ** 3;
 const MOVE_STATE_SHOWN_MS = 60 * 60_000;
 
 const rowThreadIds = (row: MoveRow): ReadonlyArray<ThreadId> => {
@@ -249,10 +265,10 @@ const make = Effect.gen(function* () {
   const running = new Set<string>();
   // Task World canonical roots currently being shelved, serialized against `prepareMove`.
   const shelvingRoots = new Set<string>();
-  // Why each world stays unpacked, so a sweep logs a reason once.
-  const keptWorlds = new Map<string, string>();
-  // Worlds whose capsule failed, by when a thread last touched them: packing again changes nothing.
-  const failedShelves = new Map<string, number>();
+  // Why each world stayed unpacked so far, so a sweep logs each reason once.
+  const keptWorlds = new Map<string, Set<string>>();
+  // Worlds whose capsule failed, which costs minutes to try again, and until when the sweep waits.
+  const failedShelves = new Map<string, { readonly reason: string; readonly retryAtMs: number }>();
   const capsulesDir = NodePath.join(config.baseDir, "capsules");
   const outgoingDir = (moveId: string) => NodePath.join(capsulesDir, "outgoing", moveId);
   const incomingDir = (moveId: string) => NodePath.join(capsulesDir, "incoming", moveId);
@@ -1856,14 +1872,80 @@ const make = Effect.gen(function* () {
     Effect.catchCause((cause) => Effect.logWarning("Capsule move reconcile failed", { cause })),
   );
 
+  const shelveTaskWorld = Effect.fn("ThreadMoves.shelveTaskWorld")(
+    function* (slug: string, root: string) {
+      yield* settleShelving(config.baseDir, root);
+      const [moving] = yield* sql<{ readonly move_id: string }>`
+      SELECT move_id FROM capsule_moves
+      WHERE root = ${root} AND role = 'source'
+        AND state NOT IN ('done', 'aborted', 'discarding')
+      LIMIT 1
+    `.pipe(Effect.orDie);
+      if (moving !== undefined) return yield* fail("it is already moving");
+      const nowMs = yield* Clock.currentTimeMillis;
+      const earlier = failedShelves.get(root);
+      if (earlier !== undefined && nowMs < earlier.retryAtMs) return yield* fail(earlier.reason);
+      const { packUnpushedTaskWorlds } = yield* settingsService.getSettings;
+      const decide = Effect.fn("ThreadMoves.decideShelf")(function* (
+        work: Effect.Effect<TaskWorldWork, { readonly message: string }>,
+      ) {
+        const { ids, shells } = yield* attachedTaskWorldThreads(root);
+        const holds = yield* shelvableWork<{ readonly message: string }, never>({
+          shells,
+          nowMs,
+          packUnpushedWork: packUnpushedTaskWorlds,
+          records,
+          terminalBusy,
+          processes: processesIn([root, shelvingAsideDir(root)], platform),
+          work,
+        });
+        return { ids, work: holds };
+      });
+      const { ids, work } = yield* decide(
+        readTaskWorldWork(root).pipe(Effect.provide(processContext)),
+      );
+      const moveId = yield* randomUuidV4;
+      const { archiveBytes, leftOut } = yield* shelveFolder({
+        baseDir: config.baseDir,
+        slug,
+        root,
+        stop: Effect.forEach(ids, stopThread, { discard: true }),
+        stillDue: Effect.gen(function* () {
+          const now = yield* decide(Effect.succeed(work));
+          if (now.ids.length !== ids.length || now.ids.some((id) => !ids.includes(id))) {
+            return yield* fail("another thread joined it meanwhile");
+          }
+        }),
+        record: Effect.fn("ThreadMoves.recordShelved")(function* (bytes: number) {
+          const at = yield* now;
+          for (const id of ids) yield* recordMove(id, { state: "shelved", moveId, bytes, at });
+        }),
+        unrecord: Effect.forEach(ids, (id) => recordMove(id, null).pipe(Effect.ignore), {
+          discard: true,
+        }),
+        onCapsuleFailed: (reason) =>
+          failedShelves.set(root, { reason, retryAtMs: nowMs + FAILED_SHELF_RETRY_MS }),
+      }).pipe(Effect.provide(processContext));
+      keptWorlds.delete(root);
+      failedShelves.delete(root);
+      yield* Effect.logInfo("Shelved a Task World", {
+        slug,
+        threadCount: ids.length,
+        root,
+        bytes: archiveBytes,
+        work: work.detail,
+        leftOut,
+      });
+    },
+    Effect.mapError((error) => fail(error.message)),
+  );
+
   const shelve: ThreadMoves["Service"]["shelve"] = Effect.fn("ThreadMoves.shelve")(
     function* (threadId) {
       const { thread } = yield* records(threadId);
       const world = yield* worldOf(thread.worktreePath);
       if (world.kind === "task") {
         const canonicalRoot = canonicalTaskWorldPath(world.root);
-        const dir = taskWorldShelfDirFor(config.baseDir, world.slug, canonicalRoot);
-        const undoPack = removeDir(dir).pipe(Effect.exit, Effect.asVoid);
         // Overlapping removal reservation blocks turn startup in both root and `.worktrees/<worker>`.
         yield* withWorkspaceRemovalReservation(
           fs,
@@ -1871,114 +1953,9 @@ const make = Effect.gen(function* () {
           canonicalRoot,
           withWorkspaceLease(
             canonicalRoot,
-            Effect.gen(function* () {
+            Effect.suspend(() => {
               shelvingRoots.add(canonicalRoot);
-              const [moving] = yield* sql<{ readonly move_id: string }>`
-                SELECT move_id FROM capsule_moves
-                WHERE root = ${canonicalRoot} AND role = 'source'
-                  AND state NOT IN ('done', 'aborted', 'discarding')
-                LIMIT 1
-              `.pipe(Effect.orDie);
-              if (moving !== undefined) {
-                return yield* fail("This Task World is already moving.");
-              }
-              const { ids: threadIds, shells } = yield* attachedTaskWorldThreads(
-                canonicalRoot,
-                threadId,
-              );
-              const processes = processesIn(canonicalRoot, platform).pipe(
-                Effect.provide(processContext),
-              );
-              const { packUnpushedTaskWorlds } = yield* settingsService.getSettings.pipe(
-                Effect.mapError((error) => fail(error.message)),
-              );
-              const decision = yield* decideTaskWorldShelf({
-                shells,
-                nowMs: yield* Clock.currentTimeMillis,
-                packUnpushedWork: packUnpushedTaskWorlds,
-                records,
-                terminalBusy,
-                processes,
-                work: readTaskWorldWork(canonicalRoot).pipe(Effect.provide(processContext)),
-              });
-              if (decision.verdict !== "pack") return yield* fail(decision.reason);
-              const touchedMs = Math.max(...shells.map(lastTouchedMs));
-              if (failedShelves.get(canonicalRoot) === touchedMs) {
-                return yield* fail(keptWorlds.get(canonicalRoot) ?? "its last capsule failed");
-              }
-              const { archiveBytes, leftOut } = yield* Effect.uninterruptibleMask((restore) =>
-                Effect.gen(function* () {
-                  const packed = yield* restore(
-                    Effect.gen(function* () {
-                      for (const tid of threadIds) {
-                        yield* stopThread(tid);
-                      }
-                      yield* removeDir(dir);
-                      yield* makeDir(dir);
-                      const packed = yield* Effect.gen(function* () {
-                        const { archiveBytes } = yield* packTaskWorld({
-                          worldDir: canonicalRoot,
-                          outDir: dir,
-                        });
-                        const { leftOut } = yield* verifyTaskWorldCapsule({
-                          worldDir: canonicalRoot,
-                          capsuleDir: dir,
-                        });
-                        return { archiveBytes, leftOut };
-                      }).pipe(
-                        Effect.provide(processContext),
-                        Effect.mapError((error) => fail(error.message)),
-                        Effect.tapError(() =>
-                          Effect.sync(() => failedShelves.set(canonicalRoot, touchedMs)),
-                        ),
-                      );
-                      const [running] = yield* processes.pipe(
-                        Effect.mapError((error) => fail(error.message)),
-                      );
-                      if (running !== undefined) {
-                        return yield* fail(`a process runs in it: ${running}`);
-                      }
-                      return packed;
-                    }),
-                  ).pipe(Effect.onError(() => undoPack));
-                  const shelvedMoveId = yield* randomUuidV4;
-                  const at = yield* now;
-                  const recordedThreads: Array<ThreadId> = [];
-                  yield* Effect.forEach(threadIds, (tid) =>
-                    recordMove(tid, {
-                      state: "shelved",
-                      moveId: shelvedMoveId,
-                      bytes: packed.archiveBytes,
-                      at,
-                    }).pipe(Effect.tap(() => Effect.sync(() => recordedThreads.push(tid)))),
-                  ).pipe(
-                    Effect.onError(() =>
-                      Effect.forEach(recordedThreads, (tid) =>
-                        recordMove(tid, null).pipe(Effect.ignore),
-                      ).pipe(Effect.andThen(undoPack)),
-                    ),
-                  );
-                  return packed;
-                }),
-              );
-              keptWorlds.delete(canonicalRoot);
-              // From here the shelf is the Task World's newest copy, whatever a failed remove leaves.
-              yield* removeTaskWorldRoot(canonicalRoot).pipe(
-                Effect.catch((error) =>
-                  Effect.logWarning("A shelved Task World goes at its next turn", {
-                    root: canonicalRoot,
-                    reason: error.message,
-                  }),
-                ),
-              );
-              yield* Effect.logInfo("Shelved a Task World", {
-                slug: world.slug,
-                threadCount: threadIds.length,
-                root: canonicalRoot,
-                bytes: archiveBytes,
-                work: decision.work.detail,
-                leftOut,
-              });
+              return shelveTaskWorld(world.slug, canonicalRoot);
             }).pipe(Effect.ensuring(Effect.sync(() => shelvingRoots.delete(canonicalRoot)))),
           ),
         );
@@ -2051,8 +2028,9 @@ const make = Effect.gen(function* () {
   /** Says why a world due for packing stays, once per world and reason. */
   const logKept = (message: string, root: string, error: ThreadMoveError) =>
     Effect.suspend(() => {
-      if (keptWorlds.get(root) === error.message) return Effect.void;
-      keptWorlds.set(root, error.message);
+      const known = keptWorlds.get(root) ?? new Set();
+      if (known.has(error.message)) return Effect.void;
+      keptWorlds.set(root, known.add(error.message));
       return Effect.logInfo(message, { root, reason: error.message });
     });
 
@@ -2061,6 +2039,20 @@ const make = Effect.gen(function* () {
    * unpacks a shelved world before a turn.
    */
   const shelveSweep = Effect.gen(function* () {
+    for (const worldsRoot of yield* configuredTaskWorldsRoots) {
+      const names = yield* Effect.sync(() =>
+        NodeFS.existsSync(worldsRoot) ? NodeFS.readdirSync(worldsRoot) : [],
+      );
+      for (const name of names) {
+        const dir = NodePath.join(worldsRoot, name);
+        if (isShelvedCopy(dir)) yield* removeDir(dir).pipe(Effect.ignoreCause({ log: true }));
+        const root = asideWorldRoot(dir);
+        if (root === undefined) continue;
+        yield* withWorkspaceLease(root, settleShelving(config.baseDir, root)).pipe(
+          Effect.ignoreCause({ log: true }),
+        );
+      }
+    }
     const snapshot = yield* threads.getShellSnapshot();
     const nowMs = yield* Clock.currentTimeMillis;
     const allShells = [...snapshot.threads, ...snapshot.archivedThreads];
@@ -2086,13 +2078,16 @@ const make = Effect.gen(function* () {
               pathInsideRoot(candidate.worktreePath, canonicalRoot),
           );
           // `shelve` decides under the world's lease; this only spares it worlds in use.
-          const due = group.every(
-            (member) =>
-              (member.archivedAt !== null || member.settledAt != null) &&
-              (member.move === undefined || member.move.state === "arrived") &&
-              nowMs - lastTouchedMs(member) >= SETTLED_STATE_KEPT_MS,
-          );
-          if (!due) continue;
+          if (group.some((member) => stillInUse(member, nowMs) !== undefined)) continue;
+          const { resources } = yield* local.report();
+          const pressure = memoryPressureNote(resources);
+          if (pressure !== null || resources.availableMemoryBytes < SHELVE_MIN_MEMORY_BYTES) {
+            yield* Effect.logInfo("The host is short of memory; the sweep packs the rest later", {
+              pressure,
+              availableMemoryBytes: resources.availableMemoryBytes,
+            });
+            return;
+          }
           yield* shelve(shell.id).pipe(
             Effect.catch((error) => logKept("A Task World stays unpacked", canonicalRoot, error)),
           );

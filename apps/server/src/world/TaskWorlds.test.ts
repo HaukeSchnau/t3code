@@ -8,10 +8,13 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest";
 import { buildWorkspaceInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 
 import { taskWorldShelfDirFor } from "../capsules/shelvedDir.ts";
+import { shelveFolder } from "../capsules/taskWorldShelf.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import {
   addTaskWorldRepo,
@@ -499,7 +502,11 @@ describe("TaskWorlds", () => {
         // Pack into a Slim Capsule and unpack into a second target path (simulating Linux -> m1),
         // preserving uncommitted files, jj history, and rebinding alternates to the read-only mirror.
         const capsuleOut = NodePath.join(tmpRoot, "slim-capsule-out");
-        const packed = yield* packTaskWorld({ worldDir: created.path, outDir: capsuleOut });
+        const packed = yield* packTaskWorld({
+          worldDir: created.path,
+          outDir: capsuleOut,
+          shelf: true,
+        });
         expect(packed.slug).toBe("e2e-demo");
         expect(packed.repoCount).toBe(1);
         expect(packed.archiveBytes).toBeGreaterThan(0);
@@ -507,6 +514,7 @@ describe("TaskWorlds", () => {
         // Only a capsule that matches its world may stand in for it.
         const proven = yield* verifyTaskWorldCapsule({
           worldDir: created.path,
+          sourceDir: created.path,
           capsuleDir: capsuleOut,
           cacheDir: cacheRoot,
         });
@@ -516,6 +524,7 @@ describe("TaskWorlds", () => {
         NodeFS.writeFileSync(archivePath, archive.subarray(0, archive.length - 100));
         const damaged = yield* verifyTaskWorldCapsule({
           worldDir: created.path,
+          sourceDir: created.path,
           capsuleDir: capsuleOut,
           cacheDir: cacheRoot,
         }).pipe(Effect.flip);
@@ -638,5 +647,93 @@ describe("TaskWorlds", () => {
           ...(builtWorldBin === undefined ? {} : { T3CODE_WORLD_BINARY: builtWorldBin }),
         }),
       ),
+  );
+
+  it.effect("removes a world's folder only once its capsule stands, whatever step fails", () =>
+    Effect.gen(function* () {
+      if (builtWorldBin === undefined || (yield* HostProcess.Platform) !== "linux") return;
+      const base = NodePath.join(tmpRoot, "shelf-base");
+      const worldsDir = NodePath.join(tmpRoot, "shelf-worlds");
+      const { path: root } = yield* createTaskWorld({ slug: "due", area: "schnau", worldsDir });
+      const work = NodePath.join(root, "findings.md");
+      NodeFS.writeFileSync(work, "a week of findings\n");
+      const shelf = taskWorldShelfDirFor(base, "due", root);
+      const seen: Array<string> = [];
+      const shelveIt = (
+        overrides: Partial<Parameters<typeof shelveFolder<{ message: string }, never>>[0]> = {},
+      ) =>
+        shelveFolder<{ message: string }, never>({
+          baseDir: base,
+          slug: "due",
+          root,
+          stop: Effect.void,
+          stillDue: Effect.void,
+          record: () => Effect.void,
+          unrecord: Effect.sync(() => void seen.push("unrecorded")),
+          onCapsuleFailed: (reason) => void seen.push(reason),
+          ...overrides,
+        });
+      const expectUntouched = () => {
+        expect(NodeFS.readFileSync(work, "utf8")).toBe("a week of findings\n");
+        expect(NodeFS.readdirSync(worldsDir)).toEqual(["due"]);
+        expect(NodeFS.existsSync(shelf)).toBe(false);
+        expect(NodeFS.existsSync(`${shelf}.packing`)).toBe(false);
+      };
+      const no = (message: string) => Effect.fail({ message });
+
+      expect((yield* shelveIt({ stop: no("a turn started") }).pipe(Effect.flip)).message).toBe(
+        "a turn started",
+      );
+      expectUntouched();
+      // The user reopened its thread while it was packed.
+      yield* shelveIt({ stillDue: no("not settled") }).pipe(Effect.flip);
+      expectUntouched();
+      expect(seen).toEqual([]);
+      yield* shelveIt({ record: () => no("database is locked") }).pipe(Effect.flip);
+      expectUntouched();
+      expect(seen.splice(0)).toEqual(["unrecorded"]);
+      // The server stops while the folder is aside.
+      const reached = yield* Deferred.make<void>();
+      const cut = yield* shelveIt({
+        stillDue: Deferred.succeed(reached, undefined).pipe(Effect.andThen(Effect.never)),
+      }).pipe(Effect.forkChild);
+      yield* Deferred.await(reached);
+      expect(NodeFS.existsSync(root)).toBe(false);
+      yield* Fiber.interrupt(cut);
+      expectUntouched();
+      const writer = NodeFS.openSync(work, "r+");
+      const held = yield* shelveIt().pipe(Effect.flip);
+      NodeFS.closeSync(writer);
+      expect(held.message).toContain("findings.md: a process has it open for writing");
+      expect(seen.splice(0)).toEqual([held.message]);
+      expectUntouched();
+
+      const { archiveBytes } = yield* shelveIt({
+        record: () =>
+          Effect.sync(() => {
+            expect(NodeFS.existsSync(NodePath.join(shelf, "capsule.json"))).toBe(true);
+            expect(NodeFS.existsSync(root)).toBe(false);
+          }),
+      });
+      expect(archiveBytes).toBeGreaterThan(0);
+      expect(NodeFS.readdirSync(worldsDir)).toEqual([]);
+
+      // A new world of the same name must not replace the capsule.
+      yield* createTaskWorld({ slug: "due", area: "schnau", worldsDir });
+      const taken = yield* shelveIt().pipe(Effect.flip);
+      expect(taken.message).toContain("an earlier capsule of it is in");
+      NodeFS.rmSync(root, { recursive: true });
+      yield* unpackTaskWorld({ fromDir: shelf, toDir: root });
+      expect(NodeFS.readFileSync(work, "utf8")).toBe("a week of findings\n");
+    }).pipe(
+      Effect.provide(ProcessRunner.layer.pipe(Layer.provide(NodeServices.layer))),
+      Effect.provideServiceEffect(
+        HostProcess.Environment,
+        Effect.sync(() => ({
+          ...process.env,
+          ...(builtWorldBin === undefined ? {} : { T3CODE_WORLD_BINARY: builtWorldBin }),
+        })),
+      ),
+    ),
   );
 });

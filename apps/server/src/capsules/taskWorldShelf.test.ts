@@ -2,9 +2,9 @@ import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
-import { decideTaskWorldShelf } from "./taskWorldShelf.ts";
+import { shelvableWork } from "./taskWorldShelf.ts";
 
-type Input = Parameters<typeof decideTaskWorldShelf<never>>[0];
+type Input = Parameters<typeof shelvableWork<{ readonly message: string }, never>>[0];
 
 const NOW = Date.parse("2026-12-24T12:00:00.000Z");
 const daysAgo = (days: number) => DateTime.makeUnsafe(NOW - days * 24 * 60 * 60_000);
@@ -34,7 +34,7 @@ const records = (thread: Record<string, unknown> = {}, rest: Record<string, unkn
   }) as unknown as Effect.Success<ReturnType<Input["records"]>>;
 
 const decide = (overrides: Partial<Input> = {}) =>
-  decideTaskWorldShelf({
+  shelvableWork<{ readonly message: string }, never>({
     shells: [shell()],
     nowMs: NOW,
     packUnpushedWork: false,
@@ -45,10 +45,16 @@ const decide = (overrides: Partial<Input> = {}) =>
     ...overrides,
   });
 
+const why = (overrides: Partial<Input>) =>
+  decide(overrides).pipe(
+    Effect.flip,
+    Effect.map((error) => error.message),
+  );
+
 const work = (kind: "clean" | "empty" | "unpushed", detail: string = kind) =>
   Effect.succeed({ kind, detail });
 
-describe("decideTaskWorldShelf", () => {
+describe("shelvableWork", () => {
   it.effect("packs the settled world of a delegated thread, started here or on another host", () =>
     Effect.gen(function* () {
       const fromAnotherHost = records({
@@ -56,23 +62,24 @@ describe("decideTaskWorldShelf", () => {
         delegatedFrom: { environmentId: "other-host", threadId: "parent" },
       });
       for (const child of [records(), fromAnotherHost]) {
-        const decision = yield* decide({ records: () => Effect.succeed(child) });
-        expect(decision).toMatchObject({ verdict: "pack" });
+        expect(yield* decide({ records: () => Effect.succeed(child) })).toMatchObject({
+          kind: "clean",
+        });
       }
-      expect(yield* decide({ work: work("empty") })).toMatchObject({ verdict: "pack" });
+      expect(yield* decide({ work: work("empty") })).toMatchObject({ kind: "empty" });
     }),
   );
 
-  it.effect("says nothing about a world still in use", () =>
+  it.effect("keeps a world a thread still needs", () =>
     Effect.gen(function* () {
-      for (const other of [
-        shell({ id: "open", settledAt: null }),
-        shell({ id: "recent", updatedAt: daysAgo(2) }),
-        shell({ id: "shelved", move: { state: "shelved" } }),
-      ]) {
-        expect(yield* decide({ shells: [shell(), other] })).toMatchObject({ verdict: "not-due" });
+      for (const [other, reason] of [
+        [shell({ id: "open", settledAt: null }), /open is not settled/],
+        [shell({ id: "recent", updatedAt: daysAgo(2) }), /recent was touched/],
+        [shell({ id: "shelved", move: { state: "shelved" } }), /shelved is shelved/],
+      ] as const) {
+        expect(yield* why({ shells: [shell(), other] })).toMatch(reason);
       }
-      expect(yield* decide({ shells: [] })).toMatchObject({ verdict: "not-due" });
+      expect(yield* why({ shells: [] })).toMatch(/no thread uses it/);
     }),
   );
 
@@ -91,11 +98,7 @@ describe("decideTaskWorldShelf", () => {
         [{ work: unreadable }, /unreadable/],
       ];
       for (const [overrides, reason] of cases) {
-        const decision = yield* decide({ packUnpushedWork: true, ...overrides });
-        expect(decision).toMatchObject({
-          verdict: "keep",
-          reason: expect.stringMatching(reason),
-        });
+        expect(yield* why({ packUnpushedWork: true, ...overrides })).toMatch(reason);
       }
     }),
   );
@@ -103,12 +106,9 @@ describe("decideTaskWorldShelf", () => {
   it.effect("keeps unpushed work unless the host packs it too", () =>
     Effect.gen(function* () {
       const unpushed = work("unpushed", "t3code: 2 commits");
-      expect(yield* decide({ work: unpushed })).toEqual({
-        verdict: "keep",
-        reason: "it holds unpushed work (t3code: 2 commits)",
-      });
+      expect(yield* why({ work: unpushed })).toBe("it holds unpushed work (t3code: 2 commits)");
       expect(yield* decide({ work: unpushed, packUnpushedWork: true })).toMatchObject({
-        verdict: "pack",
+        kind: "unpushed",
       });
     }),
   );

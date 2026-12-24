@@ -5,13 +5,10 @@ import * as NodePath from "node:path";
 
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
-import * as NodeServices from "@effect/platform-node/NodeServices";
-
-import * as ProcessRunner from "../processRunner.ts";
 import { processesIn } from "./worldProcesses.ts";
 
 const root = "/home/user/worlds/fix-login";
+const aside = "/home/user/worlds/.t3-shelving-fix-login";
 
 it.effect("finds what works in a world by directory, open file and command, not in a sibling", () =>
   Effect.gen(function* () {
@@ -21,6 +18,8 @@ it.effect("finds what works in a world by directory, open file and command, not 
       NodeFS.mkdirSync(NodePath.join(dir, "fd"), { recursive: true });
       NodeFS.writeFileSync(NodePath.join(dir, "cmdline"), command.replaceAll(" ", "\0"));
       NodeFS.symlinkSync(cwd, NodePath.join(dir, "cwd"));
+      NodeFS.symlinkSync("/usr/bin/true", NodePath.join(dir, "exe"));
+      NodeFS.writeFileSync(NodePath.join(dir, "comm"), `${command}\n`);
       files.forEach((file, fd) => NodeFS.symlinkSync(file, NodePath.join(dir, "fd", String(fd))));
     };
     add(90001, "vite", `${root}/app`);
@@ -28,16 +27,31 @@ it.effect("finds what works in a world by directory, open file and command, not 
     add(90003, `serve --dir=${root}`, "/");
     add(90004, `serve ${root}-2`, `${root}-2`);
     add(90005, "bash", "/home/user");
-    expect([...(yield* processesIn(root, "linux", proc))].toSorted()).toEqual([
+    // It closed its file and kept a writable mapping, and the folder was renamed since.
+    add(90006, "indexer", "/");
+    NodeFS.writeFileSync(
+      NodePath.join(proc, "90006", "maps"),
+      `7f00-7f01 rw-s 00000000 fe:00 1 ${aside}/app/index.db\n`,
+    );
+    expect([...(yield* processesIn([root, aside], "linux", proc))].toSorted()).toEqual([
+      "indexer",
       `serve --dir=${root}`,
       "tail",
       "vite",
     ]);
-    // A host that can't tell must not look idle.
-    const unknown = yield* processesIn(root, "linux", NodePath.join(proc, "gone")).pipe(
+    // A process that hides where it works, or a host that can't tell, must not look idle.
+    if (process.getuid?.() !== 0) {
+      add(90007, "secretive", "/");
+      NodeFS.chmodSync(NodePath.join(proc, "90007", "fd"), 0o000);
+      const hidden = yield* processesIn([root], "linux", proc).pipe(Effect.flip);
+      expect(hidden.message).toMatch(/secretive hides where it works/);
+      NodeFS.chmodSync(NodePath.join(proc, "90007", "fd"), 0o700);
+    }
+    expect((yield* processesIn([root], "darwin").pipe(Effect.flip)).message).toMatch(/Linux/);
+    const unknown = yield* processesIn([root], "linux", NodePath.join(proc, "gone")).pipe(
       Effect.flip,
     );
-    expect(unknown.message).toMatch(/Could not read/);
+    expect(unknown.message).toMatch(/can't be read/);
     NodeFS.rmSync(proc, { recursive: true });
-  }).pipe(Effect.provide(ProcessRunner.layer.pipe(Layer.provideMerge(NodeServices.layer)))),
+  }),
 );

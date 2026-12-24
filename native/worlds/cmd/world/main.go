@@ -74,8 +74,8 @@ Usage:
   world status [<slug-or-dir>] [--json]
   world rm <slug-or-dir> [--force]
   world ls [--root <dir>] [--json]
-  world pack <slug-or-dir> --out <dir> [--json]
-  world verify <slug-or-dir> --capsule <dir> [--cache <dir>] [--json]
+  world pack <slug-or-dir> --out <dir> [--shelf] [--reserve-bytes <n>] [--background] [--json]
+  world verify <slug-or-dir> --capsule <dir> [--source <dir>] [--cache <dir>] [--background] [--json]
   world unpack --from <dir> --to <world-dir> [--final-dir <world-dir>] [--cache <dir>] [--json]
 `)
 }
@@ -419,6 +419,9 @@ func cmdPack(args []string) error {
 	fs := flag.NewFlagSet("pack", flag.ContinueOnError)
 	root := fs.String("root", "", "worlds root directory")
 	outDir := fs.String("out", "", "output directory for Slim Capsule")
+	shelf := fs.Bool("shelf", false, "leave out only what a tool can make again, since the world is removed")
+	reserve := fs.Uint64("reserve-bytes", 0, "free space that must remain beside the archive")
+	background := fs.Bool("background", false, "take only the CPU and disk time nothing else wants")
 	asJSON := fs.Bool("json", false, "output JSON")
 	if err := parseInterspersed(fs, args); err != nil {
 		return err
@@ -430,7 +433,12 @@ func cmdPack(args []string) error {
 	if err != nil {
 		return err
 	}
-	res, err := taskworld.Pack(worldDir, *outDir)
+	if *background {
+		if err := taskworld.LowerPriority(); err != nil {
+			return err
+		}
+	}
+	res, err := taskworld.Pack(worldDir, *outDir, taskworld.PackOptions{Shelf: *shelf, ReserveBytes: *reserve})
 	if err != nil {
 		return err
 	}
@@ -445,6 +453,8 @@ func cmdVerify(args []string) error {
 	fs := flag.NewFlagSet("verify", flag.ContinueOnError)
 	root := fs.String("root", "", "worlds root directory")
 	capsuleDir := fs.String("capsule", "", "Slim Capsule directory to check against the world")
+	source := fs.String("source", "", "where the world stood when it was packed (default: where it is)")
+	background := fs.Bool("background", false, "take only the CPU and disk time nothing else wants")
 	cacheDir := fs.String("cache", catalog.DefaultCacheRoot, "host catalog cache root")
 	asJSON := fs.Bool("json", false, "output JSON")
 	if err := parseInterspersed(fs, args); err != nil {
@@ -457,7 +467,15 @@ func cmdVerify(args []string) error {
 	if err != nil {
 		return err
 	}
-	res, err := taskworld.Verify(worldDir, *capsuleDir, *cacheDir)
+	if *source == "" {
+		*source = worldDir
+	}
+	if *background {
+		if err := taskworld.LowerPriority(); err != nil {
+			return err
+		}
+	}
+	res, err := taskworld.Verify(worldDir, *source, *capsuleDir, *cacheDir)
 	if err != nil {
 		return err
 	}

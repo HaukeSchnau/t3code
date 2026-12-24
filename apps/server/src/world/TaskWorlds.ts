@@ -676,7 +676,7 @@ const CliStatusResponse = Schema.decodeEffect(
           dirty: Schema.Number,
           unpushedGit: Schema.Number,
           unpushedJj: Schema.Number,
-          unpushedEmpty: Schema.optional(Schema.Number),
+          unpushedChanges: Schema.optional(Schema.Number),
           worktrees: Schema.optional(List(Schema.String)),
           error: Schema.optional(Schema.String),
           lostOnTeardown: Schema.Boolean,
@@ -813,11 +813,10 @@ export const readTaskWorldWork = Effect.fn("TaskWorlds.work")(function* (worldDi
     return yield* fail("TaskWorlds.work", `Its unpushed work could not be read: ${error}`);
   }
   const parts = repos.flatMap((repo) => {
-    const empty = repo.unpushedEmpty ?? 0;
-    // jj and git see the same commits of a checkout both use.
-    const commits = Math.max(repo.unpushedJj, repo.unpushedGit) - empty;
+    // A `world` from before it told them apart counts every commit as work.
+    const changes = repo.unpushedChanges ?? repo.unpushedJj + repo.unpushedGit;
     return [
-      ...(commits > 0 ? [`${repo.dir}: ${commits} commits`] : []),
+      ...(changes > 0 ? [`${repo.dir}: ${changes} commits`] : []),
       ...(repo.dirty > 0 ? [`${repo.dir}: ${repo.dirty} files`] : []),
     ];
   });
@@ -1445,17 +1444,34 @@ const CliUnpackResponse = Schema.decodeUnknownEffect(
   ),
 );
 
-/** Packs a Task World into a Slim Capsule (`capsule.json` + `world.tar.gz`) via `world pack`. */
+// Free space a shelf leaves on the host's disk beside the largest archive it could write.
+const SHELF_RESERVE_BYTES = 10 * 1024 ** 3;
+
+/**
+ * Packs a Task World into a Slim Capsule (`capsule.json` + `world.tar.gz`) via `world pack`. One for
+ * this host's shelf, whose world then goes, leaves out less and runs at the lowest priority.
+ */
 export const packTaskWorld = Effect.fn("TaskWorlds.pack")(function* (input: {
   readonly worldDir: string;
   readonly outDir: string;
+  readonly shelf?: boolean;
 }) {
   const environment = yield* HostProcess.Environment;
   const bin = resolveWorldBinary(environment);
   const output = yield* runWorkspaceCommandOrFail({
     operation: "TaskWorlds.pack",
     command: bin,
-    args: ["pack", "--out", input.outDir, "--json", "--", input.worldDir],
+    args: [
+      "pack",
+      "--out",
+      input.outDir,
+      ...(input.shelf
+        ? ["--shelf", "--background", "--reserve-bytes", String(SHELF_RESERVE_BYTES)]
+        : []),
+      "--json",
+      "--",
+      input.worldDir,
+    ],
     timeout: "30 minutes",
   });
   return yield* CliPackResponse(output).pipe(
@@ -1475,9 +1491,10 @@ const CliVerifyResponse = Schema.decodeUnknownEffect(
   ),
 );
 
-/** Compares a finished capsule with the world it was packed from; any difference fails. */
+/** Compares a finished shelf capsule with its world, moved since from `sourceDir` to `worldDir`. */
 export const verifyTaskWorldCapsule = Effect.fn("TaskWorlds.verify")(function* (input: {
   readonly worldDir: string;
+  readonly sourceDir: string;
   readonly capsuleDir: string;
   readonly cacheDir?: string | undefined;
 }) {
@@ -1488,6 +1505,9 @@ export const verifyTaskWorldCapsule = Effect.fn("TaskWorlds.verify")(function* (
     command: resolveWorldBinary(environment),
     args: [
       "verify",
+      "--background",
+      "--source",
+      input.sourceDir,
       "--capsule",
       input.capsuleDir,
       ...(cacheDir ? ["--cache", cacheDir] : []),

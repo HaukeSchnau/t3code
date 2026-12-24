@@ -90,15 +90,26 @@ with a card the user accepts, while capsules let an agent move its own world thr
   ever packed, 33 worlds on dev-hauke, and only a debug log said so. A world that stays is now logged
   once per reason. Worlds with unpushed or uncommitted work wait for the server setting
   `packUnpushedTaskWorlds`; a commit without changes is no work.
-- **The world goes only once its capsule has proven itself.** `world verify`
-  (`native/worlds/internal/taskworld/verify.go`) reads the finished archive back and compares every
-  file with the world by type, mode and content, `.git` and `.jj` included, so commits, refs, index and
-  uncommitted files are in it. A world stays when anything differs, also through a write after
-  packing, or when what the capsule leaves out (`node_modules` and other caches, host logins) holds
-  something a person may have written: a `.env` file, a checkout, or a loose file beside the
-  tool's own. A failed capsule is not tried again until a thread touches the world or T3 restarts.
-- **Tags from the clone are not work.** A tag the host's mirror holds at the same object counts as
-  saved in `world status`. It used to count 23 in every t3code world and 35 in every
+- **The world goes only once its capsule has proven itself** (`shelveFolder`). The capsule is packed
+  under a name no turn looks for, the folder is renamed aside, and `world verify`
+  (`native/worlds/internal/taskworld/verify.go`) compares every file of it with the archive by type,
+  mode and content, `.git` and `.jj` included. Renaming comes first because a write by the world's
+  path after its file was compared would be lost. A process already inside is found by its
+  directory, open files and mappings, and one of any user that can still write to a file by the
+  kernel refusing a read lease on it. Then the threads are asked again whether they still rest, the
+  capsule is published, the threads record it, and only then the folder goes. Any end before that
+  puts the folder back; after a crash the next turn or sweep does. Only Linux can tell all this, so
+  other hosts pack nothing.
+- **A shelf capsule leaves out less than a moving one** (`reproducible.go`): installed packages, compiled
+  Python, known package caches in `.env/cache`, host logins and sockets. It carries a folder that
+  only has a cache's name, since someone may keep notes in `target/`. It splits hard links and
+  refuses `user.*` attributes.
+- **The sweep yields to the host.** It packs one world at a time at the lowest CPU and disk priority,
+  stops below 2 GiB of available memory or under memory pressure, and packs nothing that could
+  leave less than 10 GiB of disk. A capsule that failed is tried again after six hours.
+- **Nothing deletes a shelved capsule** but the turn that unpacks it, also when its threads are deleted.
+- **Tags from the clone are not work.** A ref the host's mirror holds at the same object counts as
+  saved in `world status`; a repository inside the world saves nothing. It used to count 23 in every t3code world and 35 in every
   fleet-management world, so `world rm` refused clean worlds too.
 - **worldfs** (`native/worldfs/capsule.go`) writes the bundle itself, because `git bundle create`
   dies on a blobless mirror, and runs one `jj git import` that abandons nothing after an import, so

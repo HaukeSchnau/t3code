@@ -44,12 +44,23 @@ type capsuleMeta struct {
 	SourceDir string `json:"sourceDir"`
 	Slug      string `json:"slug"`
 	Area      string `json:"area"`
+	// LeftOut names every path a shelf capsule doesn't carry, for Verify to judge.
+	LeftOut []string `json:"leftOut,omitempty"`
+}
+
+// PackOptions tells a capsule for this host's shelf, whose world is removed, from one that moves.
+type PackOptions struct {
+	// Shelf leaves out only what a tool can make again, and lists it. A moving capsule leaves out
+	// every folder in ExcludedDirs, since the source keeps its world until the target runs.
+	Shelf bool
+	// ReserveBytes must stay free beside the world's size, which bounds the archive's.
+	ReserveBytes uint64
 }
 
 // Pack archives a Task World into outDir (Slim Capsule format):
 // world.toml, agent-notes/, each repo's private .git delta + .jj + working files (minus caches),
 // .worktrees/, and .env/{claude,codex,tmp} (excluding host auth symlinks and .env/cache).
-func Pack(worldDir, outDir string) (*PackResult, error) {
+func Pack(worldDir, outDir string, opts PackOptions) (*PackResult, error) {
 	m, err := LoadManifest(worldDir)
 	if err != nil {
 		return nil, err
@@ -68,14 +79,6 @@ func Pack(worldDir, outDir string) (*PackResult, error) {
 	if err := os.MkdirAll(absOut, 0o755); err != nil {
 		return nil, err
 	}
-	meta := capsuleMeta{
-		Version:   1,
-		SourceDir: absWorld,
-		Slug:      m.Slug,
-		Area:      m.Area,
-	}
-	metaBytes, _ := json.MarshalIndent(meta, "", "  ")
-
 	protectedDirs, err := collectProtectedDirs(absWorld, m)
 	if err != nil {
 		return nil, fmt.Errorf("inspect tracked files before pack: %w", err)
@@ -95,7 +98,17 @@ func Pack(worldDir, outDir string) (*PackResult, error) {
 	gz := gzip.NewWriter(tmpTar)
 	tw := tar.NewWriter(gz)
 
-	walkErr := walkCapsuleFiles(absWorld, m, protectedDirs, nil, func(p, slashRel string, info fs.FileInfo) error {
+	leaves := movingCapsuleLeaves(absWorld, m, protectedDirs)
+	if opts.Shelf {
+		leaves = shelfCapsuleLeaves(absWorld, m, protectedDirs)
+	}
+	if opts.ReserveBytes > 0 {
+		if err := checkRoom(absWorld, absOut, leaves, opts.ReserveBytes); err != nil {
+			return nil, err
+		}
+	}
+	var leftOut []string
+	walkErr := walkCapsuleFiles(absWorld, leaves, func(slashRel string) { leftOut = append(leftOut, slashRel) }, func(p, slashRel string, info fs.FileInfo) error {
 		var err error
 		var link string
 		if info.Mode()&os.ModeSymlink != 0 {
@@ -135,6 +148,11 @@ func Pack(worldDir, outDir string) (*PackResult, error) {
 		return nil, err
 	}
 	cleanupTar = false
+	meta := capsuleMeta{Version: 1, SourceDir: absWorld, Slug: m.Slug, Area: m.Area}
+	if opts.Shelf {
+		meta.LeftOut = leftOut
+	}
+	metaBytes, _ := json.MarshalIndent(meta, "", "  ")
 	metaTmp, err := os.CreateTemp(absOut, "capsule.json.*.tmp")
 	if err != nil {
 		return nil, err
@@ -169,12 +187,44 @@ func syncDir(dir string) error {
 	return cmp.Or(f.Sync(), f.Close())
 }
 
-// walkCapsuleFiles visits what a capsule carries, and reports to leftOut what it doesn't.
+// leavesOut says whether a capsule leaves a path out.
+type leavesOut func(p, slashRel string, d fs.DirEntry) (bool, error)
+
+// movingCapsuleLeaves leaves out disposable build and dependency directories no repo tracks, the
+// agents' cache, and host logins, which Unpack links again on the target host.
+func movingCapsuleLeaves(absWorld string, m *Manifest, protectedDirs map[string]bool) leavesOut {
+	return func(p, slashRel string, d fs.DirEntry) (bool, error) {
+		return slashRel == lockFileName || slashRel == ".env/cache" ||
+			(d.IsDir() && ExcludedDirs[d.Name()] && !isVCSPath(slashRel) && !protectedDirs[slashRel] &&
+				shouldExcludeCacheDir(absWorld, m, slashRel)) ||
+			isHostEnvAuthEntry(slashRel, d.Type()&os.ModeSymlink != 0) || isRuntimeFile(d), nil
+	}
+}
+
+// shelfCapsuleLeaves leaves out only what `reproducible` recognizes. A folder that merely has a
+// cache's name is carried, since a person may keep something in it.
+func shelfCapsuleLeaves(absWorld string, m *Manifest, protectedDirs map[string]bool) leavesOut {
+	return func(p, slashRel string, d fs.DirEntry) (bool, error) {
+		if d.IsDir() && (isVCSPath(slashRel) || protectedDirs[slashRel]) {
+			return false, nil
+		}
+		if d.IsDir() && d.Name() == "node_modules" && !shouldExcludeCacheDir(absWorld, m, slashRel) {
+			return false, nil
+		}
+		return reproducible(p, slashRel, d)
+	}
+}
+
+// isRuntimeFile reports a socket or named pipe, which hold nothing once no process uses them.
+func isRuntimeFile(d fs.DirEntry) bool {
+	return d.Type()&(os.ModeSocket|os.ModeNamedPipe) != 0
+}
+
+// walkCapsuleFiles visits what a capsule carries, and names what it leaves out.
 func walkCapsuleFiles(
 	absWorld string,
-	m *Manifest,
-	protectedDirs map[string]bool,
-	leftOut func(p, slashRel string, d fs.DirEntry) error,
+	leaves leavesOut,
+	leftOut func(slashRel string),
 	visit func(p, slashRel string, info fs.FileInfo) error,
 ) error {
 	return filepath.WalkDir(absWorld, func(p string, d fs.DirEntry, err error) error {
@@ -189,34 +239,48 @@ func walkCapsuleFiles(
 			return err
 		}
 		slashRel := filepath.ToSlash(rel)
-		// The flock file, .env/cache and untracked disposable build directories; host-auth symlinks
-		// and credential files inside .env/{claude,codex} whatever their type (a token refresh or the
-		// macOS Keychain fallback writes regular ones), which Unpack links again on the target host.
-		skip := slashRel == lockFileName || slashRel == ".env/cache" ||
-			(d.IsDir() && ExcludedDirs[d.Name()] && !isVCSPath(slashRel) && !protectedDirs[slashRel] &&
-				shouldExcludeCacheDir(absWorld, m, slashRel)) ||
-			isHostEnvAuthEntry(slashRel, d.Type()&os.ModeSymlink != 0)
-		var info fs.FileInfo
-		if !skip {
-			if info, err = os.Lstat(p); err != nil {
-				return err
-			}
-			// Stray runtime sockets, such as in .env/tmp.
-			skip = info.Mode()&(os.ModeSocket|os.ModeNamedPipe|os.ModeDevice) != 0
+		skip, err := leaves(p, slashRel, d)
+		if err != nil {
+			return err
 		}
 		if skip {
-			if leftOut != nil {
-				if err := leftOut(p, slashRel, d); err != nil {
-					return err
-				}
-			}
+			leftOut(slashRel)
 			if d.IsDir() {
 				return filepath.SkipDir
 			}
 			return nil
 		}
+		info, err := os.Lstat(p)
+		if err != nil {
+			return err
+		}
+		if info.Mode()&(os.ModeDevice|os.ModeIrregular) != 0 {
+			return fmt.Errorf("%s is a device file, which a capsule can't carry", slashRel)
+		}
 		return visit(p, slashRel, info)
 	})
+}
+
+// checkRoom fails when the archive could take the host below the reserve.
+func checkRoom(absWorld, outDir string, leaves leavesOut, reserve uint64) error {
+	var size uint64
+	err := walkCapsuleFiles(absWorld, leaves, func(string) {}, func(_, _ string, info fs.FileInfo) error {
+		if info.Mode().IsRegular() {
+			size += uint64(info.Size())
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	free, err := freeBytes(outDir)
+	if err != nil {
+		return err
+	}
+	if free < size+reserve {
+		return fmt.Errorf("the disk is short of room for its capsule: %d MiB free, up to %d MiB needed", free>>20, (size+reserve)>>20)
+	}
+	return nil
 }
 
 func resolveRealPath(p string) (string, error) {
@@ -616,7 +680,7 @@ func extractTarGz(tarPath, targetDir string) error {
 			return err
 		}
 		rel := filepath.Clean(filepath.FromSlash(hdr.Name))
-		if rel == "." || strings.HasPrefix(rel, "..") || filepath.IsAbs(rel) {
+		if rel == "." || !filepath.IsLocal(rel) {
 			return fmt.Errorf("invalid archive path %q", hdr.Name)
 		}
 		mode := os.FileMode(hdr.Mode) & 0o777
@@ -625,9 +689,7 @@ func extractTarGz(tarPath, targetDir string) error {
 			if err := root.MkdirAll(rel, mode|0o700); err != nil {
 				return err
 			}
-			if mode&0o700 != 0o700 {
-				deferredDirModes = append(deferredDirModes, dirMode{rel: rel, mode: mode})
-			}
+			deferredDirModes = append(deferredDirModes, dirMode{rel: rel, mode: mode})
 		case tar.TypeReg:
 			if dir := filepath.Dir(rel); dir != "." {
 				if err := root.MkdirAll(dir, 0o755); err != nil {
@@ -640,8 +702,8 @@ func extractTarGz(tarPath, targetDir string) error {
 				return err
 			}
 			_, copyErr := io.Copy(out, tr)
-			closeErr := out.Close()
-			if err := cmp.Or(copyErr, closeErr); err != nil {
+			// The umask narrowed the mode OpenFile was given.
+			if err := cmp.Or(copyErr, out.Chmod(mode), out.Close()); err != nil {
 				return err
 			}
 		case tar.TypeSymlink:

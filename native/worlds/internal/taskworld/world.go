@@ -434,11 +434,12 @@ type RepoStatus struct {
 	Dirty       int    `json:"dirty"`
 	UnpushedGit int    `json:"unpushedGit"`
 	UnpushedJJ  int    `json:"unpushedJj"`
-	// UnpushedEmpty counts those of UnpushedJJ that change no file.
-	UnpushedEmpty  int      `json:"unpushedEmpty"`
-	Worktrees      []string `json:"worktrees,omitempty"`
-	Error          string   `json:"error,omitempty"`
-	LostOnTeardown bool     `json:"lostOnTeardown"`
+	// UnpushedChanges counts the commits and refs of both that hold something: not a commit that
+	// changes no file, unless it merges.
+	UnpushedChanges int      `json:"unpushedChanges"`
+	Worktrees       []string `json:"worktrees,omitempty"`
+	Error           string   `json:"error,omitempty"`
+	LostOnTeardown  bool     `json:"lostOnTeardown"`
 }
 
 // WorldStatus summarizes a Task World's state across its repos, notes, and loose files.
@@ -531,11 +532,19 @@ func inspectPrivateRepo(re RepoEntry, dir, worldDir string) RepoStatus {
 	// Snapshot colocated jj workspaces first so jj and the colocated git index are synchronized
 	// before git status / rev-list and jj log run.
 	var syncedRemoteTags map[string]bool
-	tags, tagErr := listTags(dir)
-	if tagErr != nil {
-		errs = append(errs, tagErr.Error())
+	refs, refErr := listRefs(dir)
+	if refErr != nil {
+		errs = append(errs, refErr.Error())
 	}
-	savedTags := tagsSavedElsewhere(dir, tags)
+	// What came with the clone, a ref the host's mirror holds at the same object, is not work here.
+	mirrored := mirrorRefs(dir, worldDir)
+	savedTags := map[string]bool{}
+	for _, ref := range refs {
+		if tag, isTag := strings.CutPrefix(ref.name, "refs/tags/"); isTag {
+			savedTags[tag] = mirrored[ref.name] == ref.oid
+		}
+	}
+	unpushedIDs, emptyIDs := map[string]bool{}, map[string]bool{}
 	if _, jjErr := os.Stat(filepath.Join(dir, ".jj", "repo")); jjErr == nil {
 		for _, wsDir := range append([]string{dir}, wtDirs...) {
 			untracked, refused, err := snapshotJJWorkspace(wsDir)
@@ -563,22 +572,23 @@ func inspectPrivateRepo(re RepoEntry, dir, worldDir string) RepoStatus {
 		}
 		unpushed := jjUnpushedRevset
 		var fromClone []string
-		for _, tag := range tags {
-			if savedTags[tag.name] && !syncedRemoteTags[tag.name] {
-				fromClone = append(fromClone, "tags(exact:"+strconv.Quote(tag.name)+")")
+		for tag, saved := range savedTags {
+			if saved && !syncedRemoteTags[tag] {
+				fromClone = append(fromClone, "tags(exact:"+strconv.Quote(tag)+")")
 			}
 		}
 		if len(fromClone) > 0 {
 			unpushed = fmt.Sprintf("(%s) ~ ::(%s)", unpushed, strings.Join(fromClone, " | "))
 		}
-		if out, err := runCmd(dir, gitNoPromptEnv(), jjBin(), "--no-pager", "log", "--ignore-working-copy", "--no-graph", "--color=never", "-r", unpushed, "-T", `if(empty, "empty", "changes") ++ "\n"`); err != nil {
+		if out, err := runCmd(dir, gitNoPromptEnv(), jjBin(), "--no-pager", "log", "--ignore-working-copy", "--no-graph", "--color=never", "-r", unpushed, "-T", `commit_id ++ if(empty && parents.len() < 2, " empty") ++ "\n"`); err != nil {
 			errs = append(errs, err.Error())
 		} else {
 			for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
-				if line = strings.TrimSpace(line); line != "" {
+				if id, kind, _ := strings.Cut(strings.TrimSpace(line), " "); id != "" {
 					rs.UnpushedJJ++
-					if line == "empty" {
-						rs.UnpushedEmpty++
+					unpushedIDs[id] = true
+					if kind == "empty" {
+						emptyIDs[id] = true
 					}
 				}
 			}
@@ -589,7 +599,7 @@ func inspectPrivateRepo(re RepoEntry, dir, worldDir string) RepoStatus {
 		errs = append(errs, "worker worktrees exist without colocated .jj/repo")
 	}
 
-	if out, err := runCmd(dir, append(gitNoPromptEnv(), "GIT_OPTIONAL_LOCKS=0"), gitBin(), "status", "--porcelain=v1", "-z"); err != nil {
+	if out, err := runCmd(dir, append(gitNoPromptEnv(), "GIT_OPTIONAL_LOCKS=0"), gitBin(), "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none"); err != nil {
 		errs = append(errs, err.Error())
 	} else {
 		recs := bytes.Split([]byte(out), []byte{0})
@@ -609,30 +619,36 @@ func inspectPrivateRepo(re RepoEntry, dir, worldDir string) RepoStatus {
 			rs.Dirty++
 		}
 	}
-	// A tag the mirror holds came with the clone, along with the commits only it reaches.
-	revs := []string{"HEAD", "--branches", "--glob=refs/stas[h]"}
-	saved := []string{"--not", "--remotes"}
-	for _, tag := range tags {
-		if savedTags[tag.name] {
-			saved = append(saved, "refs/tags/"+tag.name)
-		} else {
-			revs = append(revs, "refs/tags/"+tag.name)
+	revs, saved := []string{"HEAD"}, []string{"--not", "--remotes"}
+	for _, ref := range refs {
+		tag, isTag := strings.CutPrefix(ref.name, "refs/tags/")
+		switch {
+		case strings.HasPrefix(ref.name, "refs/remotes/") || strings.HasPrefix(ref.name, "refs/jj/"):
+			continue
+		case mirrored[ref.name] == ref.oid:
+			saved = append(saved, ref.name)
+			continue
+		case strings.HasPrefix(ref.name, "refs/heads/") || ref.name == "refs/stash":
+		// jj compares a lightweight tag's commit itself; an annotated one's object it doesn't see.
+		case isTag && syncedRemoteTags[tag] && ref.objectType != "tag":
+		default:
+			// A tag, a note or another ref only this repository has is work even on a pushed commit.
+			rs.UnpushedGit++
+			rs.UnpushedChanges++
 		}
+		revs = append(revs, ref.name)
 	}
-	if out, err := runCmd(dir, gitNoPromptEnv(), gitBin(), append(append([]string{"rev-list", "--count"}, revs...), saved...)...); err != nil {
+	if out, err := runCmd(dir, gitNoPromptEnv(), gitBin(), append(append([]string{"rev-list"}, revs...), saved...)...); err != nil {
 		errs = append(errs, err.Error())
 	} else {
-		n, perr := strconv.Atoi(strings.TrimSpace(out))
-		if perr != nil {
-			errs = append(errs, fmt.Sprintf("parse git rev-list count %q: %v", out, perr))
-		} else {
-			rs.UnpushedGit = n
+		for _, id := range strings.Fields(out) {
+			rs.UnpushedGit++
+			unpushedIDs[id] = true
 		}
 	}
-	for _, tag := range tags {
-		// jj compares a lightweight tag's commit itself; an annotated one's object it doesn't see.
-		if !savedTags[tag.name] && !(syncedRemoteTags[tag.name] && tag.objectType != "tag") {
-			rs.UnpushedGit++
+	for id := range unpushedIDs {
+		if !emptyIDs[id] {
+			rs.UnpushedChanges++
 		}
 	}
 
@@ -699,107 +715,56 @@ func inspectJJTags(dir string) (localPresent, syncedRemote map[string]bool, err 
 	return localPresent, syncedRemote, nil
 }
 
-type gitTag struct{ name, objectType, oid string }
+type gitRef struct{ name, objectType, oid string }
 
-// listTags lists the tags of a git dir or of a checkout's repository.
-func listTags(dir string, gitArgs ...string) ([]gitTag, error) {
-	out, err := runCmd(dir, gitNoPromptEnv(), gitBin(), append(gitArgs, "for-each-ref", "--format=%(refname:strip=2)\t%(objecttype)\t%(objectname)", "refs/tags")...)
+func listRefs(dir string, gitArgs ...string) ([]gitRef, error) {
+	out, err := runCmd(dir, gitNoPromptEnv(), gitBin(), append(gitArgs, "for-each-ref", "--format=%(refname)\t%(objecttype)\t%(objectname)")...)
 	if err != nil {
 		return nil, err
 	}
-	var tags []gitTag
+	var refs []gitRef
 	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
 		if fields := strings.Split(line, "\t"); len(fields) == 3 {
-			tags = append(tags, gitTag{fields[0], fields[1], fields[2]})
+			refs = append(refs, gitRef{fields[0], fields[1], fields[2]})
 		}
 	}
-	return tags, nil
+	return refs, nil
 }
 
-// tagsSavedElsewhere names the tags that the mirror or a local remote holds at the same object.
-func tagsSavedElsewhere(dir string, tags []gitTag) map[string]bool {
-	saved := make(map[string]bool)
-	if len(tags) == 0 {
+// mirrorRefs reads the object of every ref in the mirror a checkout borrows from. A repository
+// inside the world goes with the world, so it saves nothing.
+func mirrorRefs(dir, worldDir string) map[string]string {
+	saved := map[string]string{}
+	objectsDir := filepath.Join(dir, ".git", "objects")
+	raw, err := os.ReadFile(filepath.Join(objectsDir, "info", "alternates"))
+	if err != nil {
 		return saved
 	}
-	elsewhere := lookupLocalRemoteTagOIDs(dir)
-	for _, tag := range tags {
-		saved[tag.name] = elsewhere[tag.name][tag.oid]
+	root, err := resolveRealPath(worldDir)
+	if err != nil {
+		return saved
 	}
-	return saved
-}
-
-// lookupLocalRemoteTagOIDs inspects locally reachable upstream git dirs (object alternates
-// and local filesystem remote URLs) to collect the object each tag points at, without network I/O.
-func lookupLocalRemoteTagOIDs(dir string) map[string]map[string]bool {
-	candidates := make([]string, 0, 4)
-	seen := make(map[string]bool)
-	addCandidate := func(p string) {
-		p = filepath.Clean(p)
-		if p == "" || seen[p] {
-			return
+	for _, line := range strings.Split(string(raw), "\n") {
+		alt := strings.TrimSpace(line)
+		if alt == "" || strings.HasPrefix(alt, "#") {
+			continue
 		}
-		fi, err := os.Stat(p)
-		if err != nil || !fi.IsDir() {
-			return
+		if !filepath.IsAbs(alt) {
+			alt = filepath.Join(objectsDir, alt)
 		}
-		seen[p] = true
-		candidates = append(candidates, p)
-	}
-
-	objectsDir := filepath.Join(dir, ".git", "objects")
-	if raw, err := os.ReadFile(filepath.Join(objectsDir, "info", "alternates")); err == nil {
-		for _, line := range strings.Split(string(raw), "\n") {
-			alt := strings.TrimSpace(line)
-			if alt == "" || strings.HasPrefix(alt, "#") {
-				continue
-			}
-			if !filepath.IsAbs(alt) {
-				alt = filepath.Join(objectsDir, alt)
-			}
-			alt = filepath.Clean(alt)
-			if filepath.Base(alt) == "objects" {
-				addCandidate(filepath.Dir(alt))
-			}
+		mirror, err := filepath.EvalSymlinks(filepath.Dir(alt))
+		if err != nil || mirror == root || strings.HasPrefix(mirror, root+string(os.PathSeparator)) {
+			continue
 		}
-	}
-	if out, err := runCmd(dir, gitNoPromptEnv(), gitBin(), "config", "--get-regexp", `^remote\..*\.url$`); err == nil {
-		for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
-			fields := strings.SplitN(strings.TrimSpace(line), " ", 2)
-			if len(fields) != 2 {
-				continue
-			}
-			u := strings.TrimSpace(fields[1])
-			if strings.HasPrefix(u, "file://") {
-				u = strings.TrimPrefix(u, "file://")
-			} else if strings.Contains(u, "://") {
-				continue
-			}
-			if !filepath.IsAbs(u) {
-				continue
-			}
-			if fi, err := os.Stat(filepath.Join(u, ".git")); err == nil && fi.IsDir() {
-				addCandidate(filepath.Join(u, ".git"))
-			} else {
-				addCandidate(u)
-			}
-		}
-	}
-
-	verified := make(map[string]map[string]bool)
-	for _, cand := range candidates {
-		tags, err := listTags("", "--git-dir="+cand)
+		refs, err := listRefs("", "--git-dir="+mirror)
 		if err != nil {
 			continue
 		}
-		for _, tag := range tags {
-			if verified[tag.name] == nil {
-				verified[tag.name] = make(map[string]bool)
-			}
-			verified[tag.name][tag.oid] = true
+		for _, ref := range refs {
+			saved[ref.name] = ref.oid
 		}
 	}
-	return verified
+	return saved
 }
 
 func inspectNotes(notesDir string) (dirty, ahead int, err error) {

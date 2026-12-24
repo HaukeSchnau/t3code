@@ -36,3 +36,48 @@ export function readShelvedTaskWorldSourceDir(capsuleMetaPath: string): string |
     return undefined;
   }
 }
+
+/** Where a Task World waits while its finished capsule is compared with it. */
+export const shelvingAsideDir = (worldRoot: string) =>
+  NodePath.join(NodePath.dirname(worldRoot), `.t3-shelving-${NodePath.basename(worldRoot)}`);
+
+/** The world root an aside directory belongs to, or undefined for any other name. */
+export function asideWorldRoot(dir: string): string | undefined {
+  const slug = /^\.t3-shelving-(.+)$/.exec(NodePath.basename(dir))?.[1];
+  return slug === undefined ? undefined : NodePath.join(NodePath.dirname(dir), slug);
+}
+
+// A world whose capsule is proven and published. Only this name may be deleted.
+const SHELVED_COPY = /^\.t3-shelved-/;
+
+export const isShelvedCopy = (dir: string) => SHELVED_COPY.test(NodePath.basename(dir));
+
+/**
+ * Settles what a shelving left aside, whether it ended or a crash cut it off. Until its capsule is
+ * published the folder is the world, so it goes back, and what appeared in its place is kept beside
+ * it. Afterwards it is a copy: it gets a name that is never put back, for the caller to delete,
+ * before a turn can take the capsule off the shelf.
+ */
+export function recoverShelving(
+  baseDir: string,
+  worldRoot: string,
+): { readonly stray?: string; readonly shelvedCopy?: string } {
+  const aside = shelvingAsideDir(worldRoot);
+  if (!NodeFS.existsSync(aside)) return {};
+  const id = NodeCrypto.randomUUID().slice(0, 8);
+  const slug = NodePath.basename(worldRoot);
+  const shelf = taskWorldShelfDirFor(baseDir, slug, worldRoot);
+  if (NodeFS.existsSync(NodePath.join(shelf, "capsule.json"))) {
+    const shelvedCopy = NodePath.join(NodePath.dirname(worldRoot), `.t3-shelved-${slug}-${id}`);
+    NodeFS.renameSync(aside, shelvedCopy);
+    return { shelvedCopy };
+  }
+  if (!NodeFS.existsSync(worldRoot)) {
+    NodeFS.renameSync(aside, worldRoot);
+    return {};
+  }
+  const stray = `${worldRoot}.stray-${id}`;
+  NodeFS.renameSync(worldRoot, stray);
+  NodeFS.renameSync(aside, worldRoot);
+  return { stray };
+}

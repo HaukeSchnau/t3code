@@ -169,7 +169,7 @@ func TestTaskWorldLifecycleAgainstReadOnlyMirror(t *testing.T) {
 	}
 
 	capsuleDir := filepath.Join(t.TempDir(), "capsule")
-	packRes, err := taskworld.Pack(worldDir, capsuleDir)
+	packRes, err := taskworld.Pack(worldDir, capsuleDir, taskworld.PackOptions{})
 	if err != nil {
 		t.Fatalf("pack: %v", err)
 	}
@@ -314,7 +314,7 @@ func TestPackRejectsOutputInsideWorldAndUnpackBlocksSymlinkSlip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	if _, err := taskworld.Pack(worldDir, filepath.Join(worldDir, "sub-out")); err == nil {
+	if _, err := taskworld.Pack(worldDir, filepath.Join(worldDir, "sub-out"), taskworld.PackOptions{}); err == nil {
 		t.Fatalf("expected Pack to reject output dir inside worldDir")
 	}
 
@@ -519,7 +519,7 @@ func TestOversizedWorkerFileNotesStashAndSymlinkPack(t *testing.T) {
 		t.Fatal(err)
 	}
 	capDir := filepath.Join(t.TempDir(), "cap")
-	if _, err := taskworld.Pack(linkDir, capDir); err != nil {
+	if _, err := taskworld.Pack(linkDir, capDir, taskworld.PackOptions{}); err != nil {
 		t.Fatalf("pack via symlink: %v", err)
 	}
 	unpackedDir := filepath.Join(t.TempDir(), "unpacked-from-link")
@@ -710,7 +710,7 @@ func TestAddCleanWithTagsCRLFAndPackLooseGuards(t *testing.T) {
 	}
 
 	capDir := t.TempDir()
-	if _, err := taskworld.Pack(worldDir, capDir); err != nil {
+	if _, err := taskworld.Pack(worldDir, capDir, taskworld.PackOptions{}); err != nil {
 		t.Fatalf("Pack: %v", err)
 	}
 	unpackedDir := filepath.Join(t.TempDir(), "unpacked")
@@ -743,7 +743,7 @@ func TestAddCleanWithTagsCRLFAndPackLooseGuards(t *testing.T) {
 		t.Fatal(err)
 	}
 	capNoIgnore := t.TempDir()
-	if _, err := taskworld.Pack(worldDir, capNoIgnore); err != nil {
+	if _, err := taskworld.Pack(worldDir, capNoIgnore, taskworld.PackOptions{}); err != nil {
 		t.Fatalf("Pack without root .gitignore: %v", err)
 	}
 	unpackedNoIgnore := filepath.Join(t.TempDir(), "unpacked-no-ignore")

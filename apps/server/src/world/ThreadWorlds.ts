@@ -38,8 +38,10 @@ import * as Stream from "effect/Stream";
 import {
   readShelvedTaskWorldSourceDir,
   shelvedDirFor,
+  shelvingAsideDir,
   taskWorldShelfDirFor,
 } from "../capsules/shelvedDir.ts";
+import { settleShelving } from "../capsules/taskWorldShelf.ts";
 import type * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -714,6 +716,18 @@ const make = Effect.gen(function* () {
           shelvedMatch.worldRoot,
         );
         const capsuleMetaPath = NodePath.join(shelved, "capsule.json");
+        // A crash while this world was shelved may have left it aside.
+        const settleAside = settleShelving(config.baseDir, shelvedMatch.worldRoot).pipe(
+          Effect.mapError((error) => `The Task World could not be put back: ${error.message}`),
+        );
+        if (
+          !NodeFS.existsSync(capsuleMetaPath) &&
+          NodeFS.existsSync(shelvingAsideDir(shelvedMatch.worldRoot))
+        ) {
+          yield* NodePath.resolve(input.cwd) === shelvedMatch.worldRoot
+            ? settleAside
+            : withWorkspaceLease(shelvedMatch.worldRoot, settleAside);
+        }
         if (NodeFS.existsSync(capsuleMetaPath)) {
           // Only unshelve when the shelf belongs to this exact worldRoot or the thread is shelved.
           const shell = yield* threads
@@ -726,6 +740,7 @@ const make = Effect.gen(function* () {
               canonicalTaskWorldPath(shelfSourceDir) === shelvedMatch.worldRoot);
           if (shelfMatchesRoot) {
             const unshelveTaskWorld = Effect.gen(function* () {
+              yield* settleAside;
               if (!NodeFS.existsSync(capsuleMetaPath)) {
                 if (findTaskWorld(shelvedMatch.worldRoot) !== undefined) {
                   yield* Effect.try({
@@ -796,13 +811,10 @@ const make = Effect.gen(function* () {
                 );
               }
               if (backupDir !== undefined) {
-                yield* removeWorkspaceDirectory(backupDir).pipe(
-                  Effect.catchCause((cause) =>
-                    Effect.logWarning("Could not remove unshelve backup directory", {
-                      backupDir,
-                      cause,
-                    }),
-                  ),
+                // Shelving takes the folder away before the shelf counts, so this came later.
+                yield* Effect.logWarning(
+                  "A folder stood where a shelved Task World belongs; it is kept beside it",
+                  { root: shelvedMatch.worldRoot, backupDir },
                 );
               }
               yield* Effect.sync(() => NodeFS.rmSync(shelved, { recursive: true, force: true }));

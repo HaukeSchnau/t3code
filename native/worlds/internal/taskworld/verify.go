@@ -10,8 +10,8 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"worlds/internal/catalog"
@@ -35,11 +35,12 @@ type capsuleEntry struct {
 	sum  [sha256.Size]byte
 }
 
-// Verify reads a finished capsule back and compares it with the world it was packed from. Every
-// file the capsule should carry must be in it with the same type, mode and content, .git and .jj
-// included, so its commits, refs, index and uncommitted files are too. What the capsule leaves out
-// must be something a tool can make again. Any difference fails, also one from a write after packing.
-func Verify(worldDir, capsuleDir, cacheRoot string) (*VerifyResult, error) {
+// Verify reads a finished shelf capsule back and compares it with the world it was packed from,
+// which its caller has moved from sourceDir to worldDir so that nothing finds it by its path. Every
+// path must be in the capsule with the same type, mode and content, .git and .jj included, so
+// commits, refs, index and uncommitted files are too, or be one it lists as left out that a tool can
+// make again. Any difference fails, and so does a file some process can still write to.
+func Verify(worldDir, sourceDir, capsuleDir, cacheRoot string) (*VerifyResult, error) {
 	differs := func(format string, args ...any) error {
 		return fmt.Errorf("%w: %s", ErrCapsuleDiffers, fmt.Sprintf(format, args...))
 	}
@@ -59,7 +60,7 @@ func Verify(worldDir, capsuleDir, cacheRoot string) (*VerifyResult, error) {
 	if err := json.Unmarshal(metaBytes, &meta); err != nil {
 		return nil, differs("capsule.json: %v", err)
 	}
-	if meta.SourceDir != absWorld || meta.Slug != m.Slug || meta.Area != m.Area {
+	if meta.SourceDir != filepath.Clean(sourceDir) || meta.Slug != m.Slug || meta.Area != m.Area {
 		return nil, differs("it was packed from %s", meta.SourceDir)
 	}
 	if err := verifyAlternates(absWorld, m, cacheRoot, differs); err != nil {
@@ -69,27 +70,36 @@ func Verify(worldDir, capsuleDir, cacheRoot string) (*VerifyResult, error) {
 	if err != nil {
 		return nil, differs("world.tar.gz: %v", err)
 	}
-	protectedDirs, err := collectProtectedDirs(absWorld, m)
-	if err != nil {
-		return nil, err
+	listed := make(map[string]bool, len(meta.LeftOut))
+	for _, rel := range meta.LeftOut {
+		listed[rel] = true
 	}
 	res := &VerifyResult{LeftOut: map[string]int{}}
-	err = walkCapsuleFiles(absWorld, m, protectedDirs, func(p, slashRel string, d fs.DirEntry) error {
-		res.LeftOut[d.Name()]++
-		if reason, err := handWritten(p, slashRel, d); err != nil {
-			return err
-		} else if reason != "" {
-			return differs("it leaves out %s", reason)
+	leaves := func(p, slashRel string, d fs.DirEntry) (bool, error) {
+		if !listed[slashRel] {
+			return false, nil
 		}
-		return nil
-	}, func(p, slashRel string, info fs.FileInfo) error {
+		again, err := reproducible(p, slashRel, d)
+		if err == nil && !again {
+			err = differs("it leaves out %s, which a person may have written in", slashRel)
+		}
+		return true, err
+	}
+	leftOut := func(slashRel string) { res.LeftOut[path.Base(slashRel)]++ }
+	err = walkCapsuleFiles(absWorld, leaves, leftOut, func(p, slashRel string, info fs.FileInfo) error {
 		entry, ok := packed[slashRel]
 		if !ok {
 			return differs("%s is missing", slashRel)
 		}
 		delete(packed, slashRel)
-		var live capsuleEntry
-		live.mode = info.Mode().Perm()
+		attributes, err := userAttributes(p)
+		if err != nil {
+			return err
+		}
+		if attributes != "" {
+			return differs("%s has attributes it can't carry: %s", slashRel, attributes)
+		}
+		live := capsuleEntry{mode: info.Mode().Perm()}
 		switch {
 		case info.IsDir():
 			live.kind = tar.TypeDir
@@ -100,18 +110,12 @@ func Verify(worldDir, capsuleDir, cacheRoot string) (*VerifyResult, error) {
 			}
 		default:
 			live.kind = tar.TypeReg
-			f, err := os.Open(p)
-			if err != nil {
-				return err
+			var size int64
+			if size, live.sum, err = readSettled(p); err != nil {
+				return differs("%s: %v", slashRel, err)
 			}
-			n, sum, err := hash(f)
-			_ = f.Close()
-			if err != nil {
-				return err
-			}
-			live.sum = sum
 			res.Files++
-			res.Bytes += n
+			res.Bytes += size
 		}
 		if entry != live {
 			return differs("%s has changed or is damaged", slashRel)
@@ -125,6 +129,19 @@ func Verify(worldDir, capsuleDir, cacheRoot string) (*VerifyResult, error) {
 		return nil, differs("%s is no longer in the world", rel)
 	}
 	return res, nil
+}
+
+// readSettled hashes a file once no process can write to it any more.
+func readSettled(p string) (int64, [sha256.Size]byte, error) {
+	f, err := os.Open(p)
+	if err != nil {
+		return 0, [sha256.Size]byte{}, err
+	}
+	defer f.Close()
+	if err := noWriter(f); err != nil {
+		return 0, [sha256.Size]byte{}, err
+	}
+	return hash(f)
 }
 
 func hash(r io.Reader) (int64, [sha256.Size]byte, error) {
@@ -155,6 +172,9 @@ func readCapsuleEntries(tarPath string) (map[string]capsuleEntry, error) {
 			return nil, err
 		}
 		rel := strings.TrimSuffix(hdr.Name, "/")
+		if !filepath.IsLocal(filepath.FromSlash(rel)) {
+			return nil, fmt.Errorf("unpacking would refuse the path %q", hdr.Name)
+		}
 		if _, twice := entries[rel]; twice {
 			return nil, fmt.Errorf("%s is in it twice", rel)
 		}
@@ -198,47 +218,4 @@ func verifyAlternates(absWorld string, m *Manifest, cacheRoot string, differs fu
 		}
 	}
 	return nil
-}
-
-// Files that tools write directly into a disposable directory.
-var toolFiles = map[string]bool{"CACHEDIR.TAG": true, "pyvenv.cfg": true}
-
-// Directories one tool owns and writes plain files into, where only notes look like a person's.
-var toolDirs = map[string]bool{".turbo": true, ".direnv": true, ".devenv": true, ".gradle": true}
-
-// handWritten names something in a left-out path that a person may have written, or returns "".
-func handWritten(p, slashRel string, d fs.DirEntry) (string, error) {
-	switch {
-	case slashRel == lockFileName || d.Type()&(os.ModeSocket|os.ModeNamedPipe|os.ModeDevice) != 0:
-		return "", nil
-	case strings.HasPrefix(slashRel, ".env/claude/") || strings.HasPrefix(slashRel, ".env/codex/"):
-		names := claudeHostAuthNames
-		if strings.HasPrefix(slashRel, ".env/codex/") {
-			names = codexHostAuthNames
-		}
-		if slices.Contains(names, strings.SplitN(slashRel, "/", 3)[2]) {
-			return "", nil
-		}
-		return slashRel, nil
-	case !d.IsDir():
-		return slashRel, nil
-	}
-	found := ""
-	err := filepath.WalkDir(p, func(q string, e fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		name := e.Name()
-		topLevel := filepath.Dir(q) == p && e.Type().IsRegular() && !strings.HasPrefix(name, ".") &&
-			!toolFiles[name] && !strings.HasSuffix(name, ".pyc") &&
-			(!toolDirs[d.Name()] || strings.HasSuffix(name, ".md"))
-		if name == ".git" || name == ".jj" || topLevel ||
-			(!e.IsDir() && (name == ".env" || strings.HasPrefix(name, ".env."))) {
-			rel, _ := filepath.Rel(p, q)
-			found = slashRel + "/" + filepath.ToSlash(rel)
-			return filepath.SkipAll
-		}
-		return nil
-	})
-	return found, err
 }

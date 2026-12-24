@@ -4,12 +4,13 @@ import * as NodeFS from "node:fs";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import { runWorkspaceCommandOrFail } from "../workspace/WorkspaceCommand.ts";
-
 export class WorldProcessesError extends Schema.TaggedError<WorldProcessesError>()(
   "WorldProcessesError",
   { message: Schema.String },
 ) {}
+
+/** Processes of the user that hide where they work, and never work in a world. */
+const HIDDEN_HELPERS = /^(passt|pasta|systemd|\(sd-pam\)|sshd|sshd-session|ssh-agent|gpg-agent)/;
 
 const within = (root: string, path: string) => path === root || path.startsWith(`${root}/`);
 
@@ -22,82 +23,77 @@ function commandNames(root: string, command: string): boolean {
   return false;
 }
 
-const readLink = (path: string) => {
+/** Undefined for a process that ended or, like a kernel thread, has no such file. */
+const orGone = <A>(read: () => A): A | undefined => {
   try {
-    return NodeFS.readlinkSync(path);
-  } catch {
-    return "";
+    return read();
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ESRCH") return undefined;
+    throw error;
   }
 };
 
-/** This user's processes that work in `root`, by directory, open file or command line. */
-function linuxProcesses(root: string, proc: string): ReadonlyArray<string> {
+function linuxProcesses(roots: ReadonlyArray<string>, proc: string): ReadonlyArray<string> {
   const uid = process.getuid?.();
-  const found: Array<string> = [];
+  const found = new Set<string>();
   for (const pid of NodeFS.readdirSync(proc)) {
     if (!/^\d+$/.test(pid) || Number(pid) === process.pid) continue;
     const dir = `${proc}/${pid}`;
+    const read = (file: string) => orGone(() => NodeFS.readFileSync(`${dir}/${file}`, "utf8"));
+    const owner = orGone(() => NodeFS.statSync(dir).uid);
+    const command = read("cmdline")?.replaceAll("\0", " ").trim();
+    if (owner === undefined || command === undefined) continue;
+    const name = command.slice(0, 80);
+    if (roots.some((root) => commandNames(root, command))) found.add(name);
+    // Another user's links are theirs to see. `world verify` finds what they could still write.
+    if (uid !== undefined && owner !== uid) continue;
     try {
-      if (uid !== undefined && NodeFS.statSync(dir).uid !== uid) continue;
-      const command = NodeFS.readFileSync(`${dir}/cmdline`, "utf8").replaceAll("\0", " ").trim();
-      // A process that hides its links, such as ssh-agent, still shows its command line.
-      const openFiles = (() => {
-        try {
-          return NodeFS.readdirSync(`${dir}/fd`).map((fd) => readLink(`${dir}/fd/${fd}`));
-        } catch {
-          return [];
-        }
-      })();
+      const links = [
+        orGone(() => NodeFS.readlinkSync(`${dir}/cwd`)),
+        orGone(() => NodeFS.readlinkSync(`${dir}/exe`)),
+        ...(orGone(() => NodeFS.readdirSync(`${dir}/fd`)) ?? []).map((fd) =>
+          orGone(() => NodeFS.readlinkSync(`${dir}/fd/${fd}`)),
+        ),
+      ];
+      const maps = read("maps") ?? "";
       if (
-        commandNames(root, command) ||
-        [readLink(`${dir}/cwd`), readLink(`${dir}/exe`), ...openFiles].some((path) =>
-          within(root, path),
+        roots.some(
+          (root) =>
+            links.some((path) => path !== undefined && within(root, path)) ||
+            maps.includes(` ${root}/`),
         )
       ) {
-        found.push(command.slice(0, 80));
+        found.add(name);
       }
-    } catch {
-      // It ended while it was read.
-    }
-  }
-  return found;
-}
-
-/** Fails when the host can't tell, so a caller about to remove the world keeps it. */
-export const processesIn = Effect.fn("worldProcesses.processesIn")(function* (
-  root: string,
-  platform: NodeJS.Platform,
-  proc = "/proc",
-) {
-  if (platform === "linux") {
-    return yield* Effect.try({
-      try: () => linuxProcesses(root, proc),
-      catch: (cause) =>
-        new WorldProcessesError({ message: `Could not read the host's processes: ${cause}` }),
-    });
-  }
-  const output = yield* runWorkspaceCommandOrFail({
-    operation: "worldProcesses.lsof",
-    command: "lsof",
-    args: ["-nP", "-u", String(process.getuid?.() ?? ""), "-Fpcn"],
-    timeout: "30 seconds",
-  }).pipe(
-    Effect.mapError(
-      (error) =>
-        new WorldProcessesError({
-          message: `Could not read the host's processes: ${error.message}`,
-        }),
-    ),
-  );
-  const found = new Set<string>();
-  let pid = "";
-  let command = "";
-  for (const line of output.split("\n")) {
-    if (line.startsWith("p")) pid = line.slice(1);
-    else if (line.startsWith("c")) command = line.slice(1);
-    else if (line.startsWith("n") && within(root, line.slice(1)) && Number(pid) !== process.pid) {
-      found.add(command);
+    } catch (error) {
+      const comm = read("comm")?.trim();
+      if (comm === undefined || HIDDEN_HELPERS.test(comm)) continue;
+      throw new Error(`${comm} hides where it works (${error})`, { cause: error });
     }
   }
   return [...found];
+}
+
+/**
+ * The processes that work in any of `roots`, by directory, program, open file, mapping or command
+ * line. Fails when the host can't tell, so a caller about to remove a world keeps it.
+ */
+export const processesIn = Effect.fn("worldProcesses.processesIn")(function* (
+  roots: ReadonlyArray<string>,
+  platform: NodeJS.Platform,
+  proc = "/proc",
+) {
+  if (platform !== "linux") {
+    return yield* new WorldProcessesError({
+      message: "only a Linux host can tell that nothing uses the world",
+    });
+  }
+  return yield* Effect.try({
+    try: () => linuxProcesses(roots, proc),
+    catch: (cause) =>
+      new WorldProcessesError({
+        message: `the host's processes can't be read: ${cause instanceof Error ? cause.message : String(cause)}`,
+      }),
+  });
 });
