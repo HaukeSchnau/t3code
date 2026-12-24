@@ -11,11 +11,7 @@ import type {
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 
-import {
-  useComposerDraftStore,
-  type ComposerThreadTarget,
-  type DraftId,
-} from "../../composerDraftStore";
+import { type ComposerThreadTarget, type DraftId } from "../../composerDraftStore";
 import { useT3ProjectFileState } from "../../hooks/useT3ProjectFileScripts";
 import { type EnvMode, type EnvironmentOption } from "../BranchToolbar.logic";
 import { BranchToolbar, type BranchToolbarHandle } from "../BranchToolbar";
@@ -37,6 +33,7 @@ import {
   selectThreadPanelOpen,
   useRightPanelStore,
 } from "../../rightPanelStore";
+import { joinTaskWorld } from "../../lib/joinTaskWorld";
 import { requestWorkspaceFocus } from "../../lib/workspaceFocus";
 import { ThreadDetailsCard } from "./ThreadDetailsCard";
 import { OpenInPicker } from "./OpenInPicker";
@@ -538,18 +535,9 @@ export function ThreadDetailsPanel({ ref, ...props }: ThreadDetailsPanelProps) {
             area={project.world}
             selectedWorktreePath={props.worktreePath}
             disabled={props.envLocked}
-            onSelectWorktreePath={(worktreePath) => {
-              const store = useComposerDraftStore.getState();
-              const priorSelection = store.getDraftThread(
-                props.composerDraftTarget,
-              )?.environmentSelection;
-              store.setDraftThreadContext(props.composerDraftTarget, {
-                worktreePath,
-                branch: null,
-                envMode: "local",
-                environmentSelection: priorSelection ?? "auto",
-              });
-            }}
+            onSelectWorktreePath={(worktreePath) =>
+              joinTaskWorld(props.composerDraftTarget, worktreePath)
+            }
           />
         ) : null}
 
