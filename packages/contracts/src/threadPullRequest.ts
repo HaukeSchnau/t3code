@@ -120,6 +120,8 @@ export const ThreadPullRequestWatch = Schema.Struct({
    * none did. Null once either happened; absent on watches saved before it existed.
    */
   checksAwaitedSince: Schema.optional(Schema.NullOr(IsoDateTime)),
+  /** Since when only required checks that nothing reported are missing, while that holds. */
+  checksUnreportedSince: Schema.optional(IsoDateTime),
   /**
    * Whether the host was still running checks on the head at the last read. Only then does the
    * watch keep its thread waiting; absent on watches not read since it existed.

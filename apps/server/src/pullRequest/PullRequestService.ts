@@ -2587,6 +2587,12 @@ const make = Effect.gen(function* () {
             ...(changeRequest.mergeQueueRemoval === undefined
               ? {}
               : { mergeQueueRemoval: changeRequest.mergeQueueRemoval }),
+            ...(changeRequest.baseMergeOf === undefined
+              ? {}
+              : { baseMergeOf: changeRequest.baseMergeOf }),
+            ...(changeRequest.checkReporters === undefined
+              ? {}
+              : { checkReporters: changeRequest.checkReporters }),
             ...(changeRequest.reviewDecision === undefined
               ? {}
               : { reviewDecision: changeRequest.reviewDecision }),
