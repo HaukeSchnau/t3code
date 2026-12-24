@@ -676,6 +676,7 @@ const CliStatusResponse = Schema.decodeEffect(
           dirty: Schema.Number,
           unpushedGit: Schema.Number,
           unpushedJj: Schema.Number,
+          unpushedEmpty: Schema.optional(Schema.Number),
           worktrees: Schema.optional(List(Schema.String)),
           error: Schema.optional(Schema.String),
           lostOnTeardown: Schema.Boolean,
@@ -684,6 +685,7 @@ const CliStatusResponse = Schema.decodeEffect(
       notesDirty: Schema.Number,
       notesAhead: Schema.Number,
       notesError: Schema.optional(Schema.String),
+      looseFiles: Schema.optional(List(Schema.String)),
       lostOnTeardown: Schema.Boolean,
     }),
   ),
@@ -780,7 +782,7 @@ export const addTaskWorldRepo = Effect.fn("TaskWorlds.add")(function* (input: {
   };
 });
 
-export const readTaskWorldStatus = Effect.fn("TaskWorlds.status")(function* (worldDir: string) {
+const runTaskWorldStatus = Effect.fn("TaskWorlds.runStatus")(function* (worldDir: string) {
   const environment = yield* HostProcess.Environment;
   const bin = resolveWorldBinary(environment);
   const output = yield* runWorkspaceCommandOrFail({
@@ -794,6 +796,44 @@ export const readTaskWorldStatus = Effect.fn("TaskWorlds.status")(function* (wor
       fail("TaskWorlds.status", "world status returned unreadable JSON.", cause),
     ),
   );
+  return parsed;
+});
+
+/** What a Task World holds that no remote has. `empty` is commits that change no file. */
+export interface TaskWorldWork {
+  readonly kind: "clean" | "empty" | "unpushed";
+  readonly detail: string;
+}
+
+export const readTaskWorldWork = Effect.fn("TaskWorlds.work")(function* (worldDir: string) {
+  const status = yield* runTaskWorldStatus(worldDir);
+  const repos = status.repos ?? [];
+  const error = repos.find((repo) => repo.error !== undefined)?.error ?? status.notesError;
+  if (error !== undefined) {
+    return yield* fail("TaskWorlds.work", `Its unpushed work could not be read: ${error}`);
+  }
+  const parts = repos.flatMap((repo) => {
+    const empty = repo.unpushedEmpty ?? 0;
+    // jj and git see the same commits of a checkout both use.
+    const commits = Math.max(repo.unpushedJj, repo.unpushedGit) - empty;
+    return [
+      ...(commits > 0 ? [`${repo.dir}: ${commits} commits`] : []),
+      ...(repo.dirty > 0 ? [`${repo.dir}: ${repo.dirty} files`] : []),
+    ];
+  });
+  if (status.notesDirty > 0 || status.notesAhead > 0) {
+    parts.push(`agent-notes: ${status.notesAhead} commits, ${status.notesDirty} files`);
+  }
+  const loose = status.looseFiles ?? [];
+  if (loose.length > 0) parts.push(`${loose.length} loose files`);
+  if (parts.length > 0) return { kind: "unpushed", detail: parts.join(", ") } as const;
+  return repos.some((repo) => repo.unpushedJj > 0 || repo.unpushedGit > 0)
+    ? ({ kind: "empty", detail: "only commits without changes" } as const)
+    : ({ kind: "clean", detail: "nothing unpushed" } as const);
+});
+
+export const readTaskWorldStatus = Effect.fn("TaskWorlds.status")(function* (worldDir: string) {
+  const parsed = yield* runTaskWorldStatus(worldDir);
   const manifest = readTaskWorldManifest(worldDir);
   const repos: Array<WorldThreadRepo> = [];
   if (
@@ -1421,6 +1461,45 @@ export const packTaskWorld = Effect.fn("TaskWorlds.pack")(function* (input: {
   return yield* CliPackResponse(output).pipe(
     Effect.mapError((cause) =>
       fail("TaskWorlds.pack", "world pack returned unreadable JSON.", cause),
+    ),
+  );
+});
+
+const CliVerifyResponse = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      files: Schema.Number,
+      bytes: Schema.Number,
+      leftOut: Schema.Record(Schema.String, Schema.Number),
+    }),
+  ),
+);
+
+/** Compares a finished capsule with the world it was packed from; any difference fails. */
+export const verifyTaskWorldCapsule = Effect.fn("TaskWorlds.verify")(function* (input: {
+  readonly worldDir: string;
+  readonly capsuleDir: string;
+  readonly cacheDir?: string | undefined;
+}) {
+  const environment = yield* HostProcess.Environment;
+  const cacheDir = input.cacheDir ?? environment.WORLDS_CACHE_ROOT;
+  const output = yield* runWorkspaceCommandOrFail({
+    operation: "TaskWorlds.verify",
+    command: resolveWorldBinary(environment),
+    args: [
+      "verify",
+      "--capsule",
+      input.capsuleDir,
+      ...(cacheDir ? ["--cache", cacheDir] : []),
+      "--json",
+      "--",
+      input.worldDir,
+    ],
+    timeout: "30 minutes",
+  });
+  return yield* CliVerifyResponse(output).pipe(
+    Effect.mapError((cause) =>
+      fail("TaskWorlds.verify", "world verify returned unreadable JSON.", cause),
     ),
   );
 });

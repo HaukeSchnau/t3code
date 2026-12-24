@@ -1680,6 +1680,8 @@ export const ServerSettings = Schema.Struct({
   placementAgentLimit: Schema.NullOr(PositiveInt).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
+  // Whether the sweep also packs settled Task Worlds that hold unpushed or uncommitted work.
+  packUnpushedTaskWorlds: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   // Null means unmigrated; empty is authoritative and must not resurrect cleared preferences.
   favorites: Schema.NullOr(ModelFavorites).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
   providerModelPreferences: Schema.NullOr(ProviderModelPreferences).pipe(
@@ -2505,6 +2507,7 @@ export const ServerSettingsPatch = Schema.Struct({
   ),
   placementWeight: Schema.optionalKey(Schema.NullOr(PlacementWeight)),
   placementAgentLimit: Schema.optionalKey(Schema.NullOr(PositiveInt)),
+  packUnpushedTaskWorlds: Schema.optionalKey(Schema.Boolean),
   favorites: Schema.optionalKey(ModelFavorites),
   providerModelPreferences: Schema.optionalKey(ProviderModelPreferences),
   // Applied under the settings service's write lock, only while still unset.

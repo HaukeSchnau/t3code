@@ -618,6 +618,20 @@ func TestAddCleanWithTagsCRLFAndPackLooseGuards(t *testing.T) {
 		t.Fatalf("expected 0 local heads after Add, got %q", heads)
 	}
 
+	// Old release tags came with the clone too, some reaching commits no branch has. jj links none of
+	// these to origin, as in every fleet-management world.
+	for _, tag := range []string{"v0.1.0", "v0.2.0"} {
+		commit := strings.TrimSpace(testutil.Git(t, work, "commit-tree", "HEAD^{tree}", "-m", tag))
+		if tag == "v0.1.0" {
+			testutil.Git(t, work, "tag", tag, commit)
+		} else {
+			testutil.Git(t, work, "tag", "-a", "-m", tag, tag, commit)
+		}
+		testutil.Git(t, work, "push", "-q", mirror, tag)
+		oid := strings.TrimSpace(testutil.Git(t, mirror, "rev-parse", "refs/tags/"+tag))
+		testutil.Git(t, repoDir, "update-ref", "refs/tags/"+tag, oid)
+	}
+
 	// Untouched checkout with tag-only mirror commits and eol=crlf must be clean in both git and jj.
 	st, err := taskworld.Status(worldDir)
 	if err != nil {

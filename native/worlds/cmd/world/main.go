@@ -53,6 +53,8 @@ func run(args []string) error {
 		return cmdList(args[1:])
 	case "pack":
 		return cmdPack(args[1:])
+	case "verify":
+		return cmdVerify(args[1:])
 	case "unpack":
 		return cmdUnpack(args[1:])
 	default:
@@ -73,6 +75,7 @@ Usage:
   world rm <slug-or-dir> [--force]
   world ls [--root <dir>] [--json]
   world pack <slug-or-dir> --out <dir> [--json]
+  world verify <slug-or-dir> --capsule <dir> [--cache <dir>] [--json]
   world unpack --from <dir> --to <world-dir> [--final-dir <world-dir>] [--cache <dir>] [--json]
 `)
 }
@@ -435,6 +438,33 @@ func cmdPack(args []string) error {
 		return printJSON(res)
 	}
 	fmt.Printf("packed %s (%d repos, %d bytes) -> %s\n", res.Slug, res.RepoCount, res.ArchiveBytes, *outDir)
+	return nil
+}
+
+func cmdVerify(args []string) error {
+	fs := flag.NewFlagSet("verify", flag.ContinueOnError)
+	root := fs.String("root", "", "worlds root directory")
+	capsuleDir := fs.String("capsule", "", "Slim Capsule directory to check against the world")
+	cacheDir := fs.String("cache", catalog.DefaultCacheRoot, "host catalog cache root")
+	asJSON := fs.Bool("json", false, "output JSON")
+	if err := parseInterspersed(fs, args); err != nil {
+		return err
+	}
+	if fs.NArg() != 1 || *capsuleDir == "" {
+		return fmt.Errorf("usage: world verify <slug-or-dir> --capsule <dir>")
+	}
+	worldDir, err := resolveWorldDir(fs.Arg(0), *root)
+	if err != nil {
+		return err
+	}
+	res, err := taskworld.Verify(worldDir, *capsuleDir, *cacheDir)
+	if err != nil {
+		return err
+	}
+	if *asJSON {
+		return printJSON(res)
+	}
+	fmt.Printf("%s holds all %d files of %s\n", *capsuleDir, res.Files, worldDir)
 	return nil
 }
 

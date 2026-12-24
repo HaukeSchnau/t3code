@@ -1,6 +1,6 @@
 import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts";
 
-type GateRecords = Pick<
+export type GateRecords = Pick<
   OrchestrationV2ThreadProjection,
   "thread" | "runs" | "runtimeRequests" | "providerThreads" | "subagents"
 >;
@@ -53,20 +53,12 @@ export function transferBlocker(records: GateRecords): string | undefined {
 }
 
 /**
- * Why the thread can't stop for a move or a shelve now, or undefined when it can: only between
- * turns, with nothing running inside its provider that would die with the process
- * (patches/capsules.md). A run still waiting for room on this host never started, so it moves.
+ * Why the thread can't be packed on its own host, or undefined when it can: something runs or waits
+ * in it that would end with its processes. The rules about leaving the host don't count. A delegated
+ * task's thread still reports to its parent through this store, and an Antigravity session stays in
+ * the profile outside the world.
  */
-export function moveBlocker(
-  records: GateRecords,
-  /** The move asking, which its own `moving` state must not block. */
-  ownMoveId?: string,
-  /**
-   * All threads moving atomically together with this Task World. A finished delegated or subagent
-   * thread whose parent is in this set moves alongside its parent instead of blocking the group.
-   */
-  coMovingThreadIds?: ReadonlySet<string>,
-): string | undefined {
+export function shelveBlocker(records: GateRecords, ownMoveId?: string): string | undefined {
   const move = records.thread.move;
   if (move?.state === "moving" && move.moveId !== ownMoveId) return "it is already moving";
   if (move?.state === "moved") return "it moved to another host";
@@ -83,8 +75,6 @@ export function moveBlocker(
       .map((task) => task.description ?? task.kind)
       .join(", ")})`;
   }
-  // Completions of delegated tasks are delivered within one host's store today, so neither side
-  // of an unfinished delegation moves until following a moved thread exists (decision 6).
   if (
     records.subagents.some(
       (subagent) => subagent.origin === "app_owned" && UNFINISHED_SUBAGENT.has(subagent.status),
@@ -92,26 +82,44 @@ export function moveBlocker(
   ) {
     return "a task it delegated is still running";
   }
-  if (records.thread.workflowRun !== undefined) {
-    return "it is a delegated task or workflow step, which stays with the thread that started it";
-  }
-  const delegatedParentId = records.thread.delegatedFrom?.threadId;
-  const subagentParentId =
-    records.thread.lineage.relationshipToParent === "subagent"
-      ? records.thread.lineage.parentThreadId
-      : null;
-  if (
-    (delegatedParentId !== undefined && !coMovingThreadIds?.has(delegatedParentId)) ||
-    (records.thread.lineage.relationshipToParent === "subagent" &&
-      (subagentParentId == null || !coMovingThreadIds?.has(subagentParentId)))
-  ) {
-    return "it is a delegated task or workflow step, which stays with the thread that started it";
-  }
   const native = unfinishedNative(records);
   if (native.length > 0) {
     return native.some((subagent) => subagent.workflow !== undefined)
       ? "a workflow is running"
       : "a subagent is running";
+  }
+  return undefined;
+}
+
+/**
+ * Why the thread can't stop for a move now, or undefined when it can: only between turns, with
+ * nothing running inside its provider that would die with the process (patches/capsules.md). A run
+ * still waiting for room on this host never started, so it moves.
+ */
+export function moveBlocker(
+  records: GateRecords,
+  /** The move asking, which its own `moving` state must not block. */
+  ownMoveId?: string,
+  /**
+   * All threads moving atomically together with this Task World. A finished delegated or subagent
+   * thread whose parent is in this set moves alongside its parent instead of blocking the group.
+   */
+  coMovingThreadIds?: ReadonlySet<string>,
+): string | undefined {
+  const blocked = shelveBlocker(records, ownMoveId);
+  if (blocked !== undefined) return blocked;
+  // Completions of delegated tasks are delivered within one host's store today, so neither side
+  // of a delegation moves until following a moved thread exists (decision 6).
+  const { delegatedFrom, lineage, workflowRun } = records.thread;
+  const isSubagent = lineage.relationshipToParent === "subagent";
+  const coMoves = (parentId: string | null) =>
+    parentId !== null && coMovingThreadIds?.has(parentId) === true;
+  if (
+    workflowRun !== undefined ||
+    (delegatedFrom !== undefined && !coMoves(delegatedFrom.threadId)) ||
+    (isSubagent && !coMoves(lineage.parentThreadId))
+  ) {
+    return "it is a delegated task or workflow step, which stays with the thread that started it";
   }
   return undefined;
 }

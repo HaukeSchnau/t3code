@@ -92,10 +92,12 @@ import {
   packTaskWorld,
   readTaskWorldManifest,
   readTaskWorldMoveOwner,
+  readTaskWorldWork,
   removeTaskWorld,
   rewriteTaskWorldPath,
   shelvedTaskWorldMatch,
   unpackTaskWorld,
+  verifyTaskWorldCapsule,
 } from "../world/TaskWorlds.ts";
 import { branchClashRefusal, carriedBranches } from "./branchClash.ts";
 import { type CapsuleRecord, exportThreadRecord, importThreadRecords } from "./CapsuleRecord.ts";
@@ -113,6 +115,8 @@ import { shelvedDirFor, taskWorldShelfDirFor } from "./shelvedDir.ts";
 import { worldfsRequest, worldfsSocketPath } from "../world/WorldfsClient.ts";
 import { worldfsCannotMove, worldfsStats, worldUsers } from "../world/worldfsRelease.ts";
 import { SETTLED_STATE_KEPT_MS } from "../world/worldTeardown.ts";
+import { decideTaskWorldShelf, lastTouchedMs } from "./taskWorldShelf.ts";
+import { processesIn } from "./worldProcesses.ts";
 import { moveNoteText } from "./moveNote.ts";
 import {
   type MoveRow,
@@ -238,12 +242,17 @@ const make = Effect.gen(function* () {
   const httpClient = yield* HttpClient.HttpClient;
   const processContext = yield* Effect.context<ProcessRunner.ProcessRunner>();
   const layerScope = yield* Effect.scope;
+  const platform = yield* HostProcess.Platform;
   const sqlContext = yield* Effect.context<SqlClient.SqlClient>();
 
   // Moves this process is still running, so the reconcile loop leaves them alone.
   const running = new Set<string>();
   // Task World canonical roots currently being shelved, serialized against `prepareMove`.
   const shelvingRoots = new Set<string>();
+  // Why each world stays unpacked, so a sweep logs a reason once.
+  const keptWorlds = new Map<string, string>();
+  // Worlds whose capsule failed, by when a thread last touched them: packing again changes nothing.
+  const failedShelves = new Map<string, number>();
   const capsulesDir = NodePath.join(config.baseDir, "capsules");
   const outgoingDir = (moveId: string) => NodePath.join(capsulesDir, "outgoing", moveId);
   const incomingDir = (moveId: string) => NodePath.join(capsulesDir, "incoming", moveId);
@@ -390,6 +399,10 @@ const make = Effect.gen(function* () {
       ),
       Effect.orElseSucceed(() => "the thread could not be read"),
     );
+
+  /** Whether the thread's terminal runs a program; one that can't be read counts as busy. */
+  const terminalBusy = (threadId: ThreadId) =>
+    terminals.hasActiveSubprocess({ threadId }).pipe(Effect.orElseSucceed(() => true));
 
   const groupBlocker = Effect.fn("ThreadMoves.groupBlocker")(function* (
     threadIds: ReadonlyArray<ThreadId>,
@@ -1869,12 +1882,31 @@ const make = Effect.gen(function* () {
               if (moving !== undefined) {
                 return yield* fail("This Task World is already moving.");
               }
-              const { ids: threadIds } = yield* attachedTaskWorldThreads(canonicalRoot, threadId);
-              const blocked = yield* groupBlocker(threadIds);
-              if (blocked !== undefined) {
-                return yield* fail(`The Task World can't be shelved now: ${blocked}.`);
+              const { ids: threadIds, shells } = yield* attachedTaskWorldThreads(
+                canonicalRoot,
+                threadId,
+              );
+              const processes = processesIn(canonicalRoot, platform).pipe(
+                Effect.provide(processContext),
+              );
+              const { packUnpushedTaskWorlds } = yield* settingsService.getSettings.pipe(
+                Effect.mapError((error) => fail(error.message)),
+              );
+              const decision = yield* decideTaskWorldShelf({
+                shells,
+                nowMs: yield* Clock.currentTimeMillis,
+                packUnpushedWork: packUnpushedTaskWorlds,
+                records,
+                terminalBusy,
+                processes,
+                work: readTaskWorldWork(canonicalRoot).pipe(Effect.provide(processContext)),
+              });
+              if (decision.verdict !== "pack") return yield* fail(decision.reason);
+              const touchedMs = Math.max(...shells.map(lastTouchedMs));
+              if (failedShelves.get(canonicalRoot) === touchedMs) {
+                return yield* fail(keptWorlds.get(canonicalRoot) ?? "its last capsule failed");
               }
-              const bytes = yield* Effect.uninterruptibleMask((restore) =>
+              const { archiveBytes, leftOut } = yield* Effect.uninterruptibleMask((restore) =>
                 Effect.gen(function* () {
                   const packed = yield* restore(
                     Effect.gen(function* () {
@@ -1883,10 +1915,30 @@ const make = Effect.gen(function* () {
                       }
                       yield* removeDir(dir);
                       yield* makeDir(dir);
-                      return yield* packTaskWorld({ worldDir: canonicalRoot, outDir: dir }).pipe(
+                      const packed = yield* Effect.gen(function* () {
+                        const { archiveBytes } = yield* packTaskWorld({
+                          worldDir: canonicalRoot,
+                          outDir: dir,
+                        });
+                        const { leftOut } = yield* verifyTaskWorldCapsule({
+                          worldDir: canonicalRoot,
+                          capsuleDir: dir,
+                        });
+                        return { archiveBytes, leftOut };
+                      }).pipe(
                         Effect.provide(processContext),
                         Effect.mapError((error) => fail(error.message)),
+                        Effect.tapError(() =>
+                          Effect.sync(() => failedShelves.set(canonicalRoot, touchedMs)),
+                        ),
                       );
+                      const [running] = yield* processes.pipe(
+                        Effect.mapError((error) => fail(error.message)),
+                      );
+                      if (running !== undefined) {
+                        return yield* fail(`a process runs in it: ${running}`);
+                      }
+                      return packed;
                     }),
                   ).pipe(Effect.onError(() => undoPack));
                   const shelvedMoveId = yield* randomUuidV4;
@@ -1906,9 +1958,10 @@ const make = Effect.gen(function* () {
                       ).pipe(Effect.andThen(undoPack)),
                     ),
                   );
-                  return packed.archiveBytes;
+                  return packed;
                 }),
               );
+              keptWorlds.delete(canonicalRoot);
               // From here the shelf is the Task World's newest copy, whatever a failed remove leaves.
               yield* removeTaskWorldRoot(canonicalRoot).pipe(
                 Effect.catch((error) =>
@@ -1922,7 +1975,9 @@ const make = Effect.gen(function* () {
                 slug: world.slug,
                 threadCount: threadIds.length,
                 root: canonicalRoot,
-                bytes,
+                bytes: archiveBytes,
+                work: decision.work.detail,
+                leftOut,
               });
             }).pipe(Effect.ensuring(Effect.sync(() => shelvingRoots.delete(canonicalRoot)))),
           ),
@@ -1993,6 +2048,14 @@ const make = Effect.gen(function* () {
     },
   );
 
+  /** Says why a world due for packing stays, once per world and reason. */
+  const logKept = (message: string, root: string, error: ThreadMoveError) =>
+    Effect.suspend(() => {
+      if (keptWorlds.get(root) === error.message) return Effect.void;
+      keptWorlds.set(root, error.message);
+      return Effect.logInfo(message, { root, reason: error.message });
+    });
+
   /**
    * Packs settled and archived threads' worlds that sat untouched for days. `ThreadWorlds.ensure`
    * unpacks a shelved world before a turn.
@@ -2002,12 +2065,6 @@ const make = Effect.gen(function* () {
     const nowMs = yield* Clock.currentTimeMillis;
     const allShells = [...snapshot.threads, ...snapshot.archivedThreads];
     const visitedTaskWorlds = new Set<string>();
-    const lastTouchedMs = (shell: (typeof allShells)[number]) =>
-      Math.max(
-        ...[shell.updatedAt, shell.settledAt, shell.archivedAt, shell.latestRunCompletedAt]
-          .filter((value) => value != null)
-          .map((value) => DateTime.toEpochMillis(value)),
-      );
     for (const shell of allShells) {
       if (
         shell.worktreePath === null ||
@@ -2028,34 +2085,16 @@ const make = Effect.gen(function* () {
               candidate.move?.state !== "moved" &&
               pathInsideRoot(candidate.worktreePath, canonicalRoot),
           );
-          let eligible = group.length > 0;
-          for (const member of group) {
-            const memberSettled = member.archivedAt !== null || member.settledAt != null;
-            if (
-              !memberSettled ||
-              (member.move !== undefined && member.move.state !== "arrived") ||
-              nowMs - lastTouchedMs(member) < SETTLED_STATE_KEPT_MS
-            ) {
-              eligible = false;
-              break;
-            }
-            const memberBusy = yield* terminals
-              .hasActiveSubprocess({ threadId: member.id })
-              .pipe(Effect.orElseSucceed(() => true));
-            if (memberBusy) {
-              eligible = false;
-              break;
-            }
-          }
-          if (!eligible) continue;
+          // `shelve` decides under the world's lease; this only spares it worlds in use.
+          const due = group.every(
+            (member) =>
+              (member.archivedAt !== null || member.settledAt != null) &&
+              (member.move === undefined || member.move.state === "arrived") &&
+              nowMs - lastTouchedMs(member) >= SETTLED_STATE_KEPT_MS,
+          );
+          if (!due) continue;
           yield* shelve(shell.id).pipe(
-            Effect.catch((error) =>
-              Effect.logDebug("A Task World stays unshelved", {
-                threadId: shell.id,
-                root: foundTask.root,
-                reason: error.message,
-              }),
-            ),
+            Effect.catch((error) => logKept("A Task World stays unpacked", canonicalRoot, error)),
           );
           continue;
         }
@@ -2064,16 +2103,10 @@ const make = Effect.gen(function* () {
       if (!settled || !NodeFS.existsSync(shell.worktreePath)) continue;
       if (nowMs - lastTouchedMs(shell) < SETTLED_STATE_KEPT_MS) continue;
       // A process the user left running in the thread's terminal keeps the world.
-      const terminalBusy = yield* terminals
-        .hasActiveSubprocess({ threadId: shell.id })
-        .pipe(Effect.orElseSucceed(() => true));
-      if (terminalBusy) continue;
-      yield* shelve(shell.id).pipe(
+      const busy = yield* terminalBusy(shell.id);
+      yield* (busy ? Effect.fail(fail("its terminal runs a program")) : shelve(shell.id)).pipe(
         Effect.catch((error) =>
-          Effect.logDebug("A thread world stays unshelved", {
-            threadId: shell.id,
-            reason: error.message,
-          }),
+          logKept("A thread world stays unpacked", shell.worktreePath ?? shell.id, error),
         ),
       );
     }

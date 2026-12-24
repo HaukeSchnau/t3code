@@ -95,53 +95,8 @@ func Pack(worldDir, outDir string) (*PackResult, error) {
 	gz := gzip.NewWriter(tmpTar)
 	tw := tar.NewWriter(gz)
 
-	walkErr := filepath.WalkDir(absWorld, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if p == absWorld {
-			return nil
-		}
-		rel, err := filepath.Rel(absWorld, p)
-		if err != nil {
-			return err
-		}
-		slashRel := filepath.ToSlash(rel)
-
-		// Skip flock file, .env/cache, and untracked disposable build directories.
-		if slashRel == lockFileName {
-			return nil
-		}
-		if slashRel == ".env/cache" || strings.HasPrefix(slashRel, ".env/cache/") {
-			if d.IsDir() {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if d.IsDir() && ExcludedDirs[d.Name()] && !isVCSPath(slashRel) && !protectedDirs[slashRel] {
-			if shouldExcludeCacheDir(absWorld, m, slashRel) {
-				return filepath.SkipDir
-			}
-		}
-
-		// Skip host-auth symlinks and credential files inside .env/{claude,codex} regardless of
-		// file type (e.g. regular files written by token refresh or macOS Keychain fallback);
-		// Unpack recreates host links on the target host.
-		if isHostEnvAuthEntry(slashRel, d.Type()&os.ModeSymlink != 0) {
-			if d.IsDir() {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-
-		info, err := os.Lstat(p)
-		if err != nil {
-			return err
-		}
-		// Skip Unix sockets or FIFOs (e.g. stray runtime sockets in .env/tmp).
-		if info.Mode()&(os.ModeSocket|os.ModeNamedPipe|os.ModeDevice) != 0 {
-			return nil
-		}
+	walkErr := walkCapsuleFiles(absWorld, m, protectedDirs, nil, func(p, slashRel string, info fs.FileInfo) error {
+		var err error
 		var link string
 		if info.Mode()&os.ModeSymlink != 0 {
 			link, err = os.Readlink(p)
@@ -171,7 +126,8 @@ func Pack(worldDir, outDir string) (*PackResult, error) {
 		return nil
 	})
 
-	if err := cmp.Or(walkErr, tw.Close(), gz.Close(), tmpTar.Close()); err != nil {
+	// The world is removed once its capsule stands, so the capsule must outlive a power cut.
+	if err := cmp.Or(walkErr, tw.Close(), gz.Close(), tmpTar.Sync(), tmpTar.Close()); err != nil {
 		return nil, err
 	}
 	tarPath := filepath.Join(absOut, "world.tar.gz")
@@ -189,7 +145,7 @@ func Pack(worldDir, outDir string) (*PackResult, error) {
 		_ = os.Remove(metaTmpPath)
 		return nil, err
 	}
-	if err := cmp.Or(metaTmp.Chmod(0o644), metaTmp.Close(), os.Rename(metaTmpPath, filepath.Join(absOut, "capsule.json"))); err != nil {
+	if err := cmp.Or(metaTmp.Chmod(0o644), metaTmp.Sync(), metaTmp.Close(), os.Rename(metaTmpPath, filepath.Join(absOut, "capsule.json")), syncDir(absOut), syncDir(filepath.Dir(absOut))); err != nil {
 		_ = os.Remove(metaTmpPath)
 		return nil, err
 	}
@@ -203,6 +159,64 @@ func Pack(worldDir, outDir string) (*PackResult, error) {
 		ArchiveBytes: st.Size(),
 		RepoCount:    len(m.Repos),
 	}, nil
+}
+
+func syncDir(dir string) error {
+	f, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	return cmp.Or(f.Sync(), f.Close())
+}
+
+// walkCapsuleFiles visits what a capsule carries, and reports to leftOut what it doesn't.
+func walkCapsuleFiles(
+	absWorld string,
+	m *Manifest,
+	protectedDirs map[string]bool,
+	leftOut func(p, slashRel string, d fs.DirEntry) error,
+	visit func(p, slashRel string, info fs.FileInfo) error,
+) error {
+	return filepath.WalkDir(absWorld, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if p == absWorld {
+			return nil
+		}
+		rel, err := filepath.Rel(absWorld, p)
+		if err != nil {
+			return err
+		}
+		slashRel := filepath.ToSlash(rel)
+		// The flock file, .env/cache and untracked disposable build directories; host-auth symlinks
+		// and credential files inside .env/{claude,codex} whatever their type (a token refresh or the
+		// macOS Keychain fallback writes regular ones), which Unpack links again on the target host.
+		skip := slashRel == lockFileName || slashRel == ".env/cache" ||
+			(d.IsDir() && ExcludedDirs[d.Name()] && !isVCSPath(slashRel) && !protectedDirs[slashRel] &&
+				shouldExcludeCacheDir(absWorld, m, slashRel)) ||
+			isHostEnvAuthEntry(slashRel, d.Type()&os.ModeSymlink != 0)
+		var info fs.FileInfo
+		if !skip {
+			if info, err = os.Lstat(p); err != nil {
+				return err
+			}
+			// Stray runtime sockets, such as in .env/tmp.
+			skip = info.Mode()&(os.ModeSocket|os.ModeNamedPipe|os.ModeDevice) != 0
+		}
+		if skip {
+			if leftOut != nil {
+				if err := leftOut(p, slashRel, d); err != nil {
+					return err
+				}
+			}
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		return visit(p, slashRel, info)
+	})
 }
 
 func resolveRealPath(p string) (string, error) {
@@ -444,11 +458,7 @@ func UnpackWithFinalDir(archiveDir, targetDir, finalDir, cacheRoot string) (*Man
 	// Rebind alternates for every repo to the target host's read-only mirror via targetRoot
 	// so crafted symlinks in the archive can never redirect writes outside absTarget.
 	for _, re := range m.Repos {
-		mirror := filepath.Join(cacheRoot, m.Area, "mirrors", filepath.FromSlash(re.Name)+".git")
-		if r := store.Repo(m.Area, re.Name); r != nil {
-			mirror = r.Mirror
-		}
-		mirrorObjects := filepath.Join(mirror, "objects")
+		mirrorObjects := mirrorObjectsDir(store, cacheRoot, m, re)
 		if _, err := os.Stat(mirrorObjects); err != nil {
 			_ = os.RemoveAll(absTarget)
 			return nil, fmt.Errorf("target host lacks mirror objects at %s: %w", mirrorObjects, err)
@@ -494,6 +504,14 @@ func UnpackWithFinalDir(archiveDir, targetDir, finalDir, cacheRoot string) (*Man
 		return nil, err
 	}
 	return m, nil
+}
+
+func mirrorObjectsDir(store *catalog.Store, cacheRoot string, m *Manifest, re RepoEntry) string {
+	mirror := filepath.Join(cacheRoot, m.Area, "mirrors", filepath.FromSlash(re.Name)+".git")
+	if r := store.Repo(m.Area, re.Name); r != nil {
+		mirror = r.Mirror
+	}
+	return filepath.Join(mirror, "objects")
 }
 
 // rewritePathFiles updates stored absolute paths in regular VCS pointer files (.git pointers,

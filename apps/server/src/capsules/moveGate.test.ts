@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 
-import { moveBlocker, threadRunsWork, transferBlocker } from "./moveGate.ts";
+import { moveBlocker, shelveBlocker, threadRunsWork, transferBlocker } from "./moveGate.ts";
 
 type Records = Parameters<typeof moveBlocker>[0];
 
@@ -128,5 +128,19 @@ describe("threadRunsWork", () => {
     expect(
       threadRunsWork(records({ thread: { ...thread, move: { state: "moving", moveId: "m1" } } })),
     ).toBe(true);
+  });
+});
+
+describe("shelveBlocker", () => {
+  it("packs a finished delegated task's thread on its own host, which it can't leave", () => {
+    for (const delegated of [
+      { lineage: { parentThreadId: "parent", relationshipToParent: "subagent" } },
+      { delegatedFrom: { environmentId: "other-host", threadId: "parent" } },
+      { workflowRun: { runId: "run" } },
+    ]) {
+      const current = records({ thread: { ...thread, ...delegated } });
+      expect(moveBlocker(current)).toMatch(/stays with the thread that started it/);
+      expect(shelveBlocker(current)).toBeUndefined();
+    }
   });
 });

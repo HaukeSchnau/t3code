@@ -42,6 +42,7 @@ import {
   taskWorldLooseFiles,
   taskWorldWorkerAt,
   unpackTaskWorld,
+  verifyTaskWorldCapsule,
 } from "./TaskWorlds.ts";
 
 function runSync(command: string, args: ReadonlyArray<string>, cwd?: string) {
@@ -502,6 +503,24 @@ describe("TaskWorlds", () => {
         expect(packed.slug).toBe("e2e-demo");
         expect(packed.repoCount).toBe(1);
         expect(packed.archiveBytes).toBeGreaterThan(0);
+
+        // Only a capsule that matches its world may stand in for it.
+        const proven = yield* verifyTaskWorldCapsule({
+          worldDir: created.path,
+          capsuleDir: capsuleOut,
+          cacheDir: cacheRoot,
+        });
+        expect(proven.files).toBeGreaterThan(0);
+        const archivePath = NodePath.join(capsuleOut, "world.tar.gz");
+        const archive = NodeFS.readFileSync(archivePath);
+        NodeFS.writeFileSync(archivePath, archive.subarray(0, archive.length - 100));
+        const damaged = yield* verifyTaskWorldCapsule({
+          worldDir: created.path,
+          capsuleDir: capsuleOut,
+          cacheDir: cacheRoot,
+        }).pipe(Effect.flip);
+        expect(damaged.message).toContain("world.tar.gz");
+        NodeFS.writeFileSync(archivePath, archive);
 
         const unpackedDir = NodePath.join(tmpRoot, "m1-worlds", "e2e-demo");
         const unpacked = yield* unpackTaskWorld({

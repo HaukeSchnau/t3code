@@ -82,6 +82,24 @@ with a card the user accepts, while capsules let an agent move its own world thr
   `ThreadWorlds.ensure` unpacks it before the next turn's provider starts. Shelving holds the
   workspace lease turn startup takes, and once the shelf is recorded it wins over whatever a failed
   removal left of the world.
+- **What the sweep packs** (`capsules/taskWorldShelf.ts`): a Task World T3 made whose threads are all
+  settled or archived and quiet for three days, where no turn, terminal program or other process of
+  the user runs. Shelving stays on the host, so it asks `shelveBlocker`, not `moveBlocker`: a
+  delegated task's thread still reports through this store, and an Antigravity session lives in the
+  profile outside the world. Until 24 Dec it asked `moveBlocker`, so no delegated thread's world was
+  ever packed, 33 worlds on dev-hauke, and only a debug log said so. A world that stays is now logged
+  once per reason. Worlds with unpushed or uncommitted work wait for the server setting
+  `packUnpushedTaskWorlds`; a commit without changes is no work.
+- **The world goes only once its capsule has proven itself.** `world verify`
+  (`native/worlds/internal/taskworld/verify.go`) reads the finished archive back and compares every
+  file with the world by type, mode and content, `.git` and `.jj` included, so commits, refs, index and
+  uncommitted files are in it. A world stays when anything differs, also through a write after
+  packing, or when what the capsule leaves out (`node_modules` and other caches, host logins) holds
+  something a person may have written: a `.env` file, a checkout, or a loose file beside the
+  tool's own. A failed capsule is not tried again until a thread touches the world or T3 restarts.
+- **Tags from the clone are not work.** A tag the host's mirror holds at the same object counts as
+  saved in `world status`. It used to count 23 in every t3code world and 35 in every
+  fleet-management world, so `world rm` refused clean worlds too.
 - **worldfs** (`native/worldfs/capsule.go`) writes the bundle itself, because `git bundle create`
   dies on a blobless mirror, and runs one `jj git import` that abandons nothing after an import, so
   jj doesn't drop the base of the thread's work when the target's branches differ. **agent-exec**

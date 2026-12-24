@@ -429,11 +429,13 @@ func findManifestRepo(m *Manifest, spec string) (*RepoEntry, error) {
 
 // RepoStatus summarizes local/unpushed work in one private Task World repo.
 type RepoStatus struct {
-	Name           string   `json:"name"`
-	Dir            string   `json:"dir"`
-	Dirty          int      `json:"dirty"`
-	UnpushedGit    int      `json:"unpushedGit"`
-	UnpushedJJ     int      `json:"unpushedJj"`
+	Name        string `json:"name"`
+	Dir         string `json:"dir"`
+	Dirty       int    `json:"dirty"`
+	UnpushedGit int    `json:"unpushedGit"`
+	UnpushedJJ  int    `json:"unpushedJj"`
+	// UnpushedEmpty counts those of UnpushedJJ that change no file.
+	UnpushedEmpty  int      `json:"unpushedEmpty"`
 	Worktrees      []string `json:"worktrees,omitempty"`
 	Error          string   `json:"error,omitempty"`
 	LostOnTeardown bool     `json:"lostOnTeardown"`
@@ -529,6 +531,11 @@ func inspectPrivateRepo(re RepoEntry, dir, worldDir string) RepoStatus {
 	// Snapshot colocated jj workspaces first so jj and the colocated git index are synchronized
 	// before git status / rev-list and jj log run.
 	var syncedRemoteTags map[string]bool
+	tags, tagErr := listTags(dir)
+	if tagErr != nil {
+		errs = append(errs, tagErr.Error())
+	}
+	savedTags := tagsSavedElsewhere(dir, tags)
 	if _, jjErr := os.Stat(filepath.Join(dir, ".jj", "repo")); jjErr == nil {
 		for _, wsDir := range append([]string{dir}, wtDirs...) {
 			untracked, refused, err := snapshotJJWorkspace(wsDir)
@@ -544,22 +551,35 @@ func inspectPrivateRepo(re RepoEntry, dir, worldDir string) RepoStatus {
 				rs.Dirty++
 			}
 		}
-		if out, err := runCmd(dir, gitNoPromptEnv(), jjBin(), "--no-pager", "log", "--ignore-working-copy", "--no-graph", "--color=never", "-r", jjUnpushedRevset, "-T", `commit_id ++ "\n"`); err != nil {
-			errs = append(errs, err.Error())
-		} else {
-			for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
-				if strings.TrimSpace(line) != "" {
-					rs.UnpushedJJ++
-				}
-			}
-		}
 		if localJJTags, syncedTags, tagErr := inspectJJTags(dir); tagErr != nil {
 			errs = append(errs, tagErr.Error())
 		} else {
 			syncedRemoteTags = syncedTags
 			for name := range localJJTags {
-				if !syncedRemoteTags[name] {
+				if !syncedRemoteTags[name] && !savedTags[name] {
 					rs.UnpushedJJ++
+				}
+			}
+		}
+		unpushed := jjUnpushedRevset
+		var fromClone []string
+		for _, tag := range tags {
+			if savedTags[tag.name] && !syncedRemoteTags[tag.name] {
+				fromClone = append(fromClone, "tags(exact:"+strconv.Quote(tag.name)+")")
+			}
+		}
+		if len(fromClone) > 0 {
+			unpushed = fmt.Sprintf("(%s) ~ ::(%s)", unpushed, strings.Join(fromClone, " | "))
+		}
+		if out, err := runCmd(dir, gitNoPromptEnv(), jjBin(), "--no-pager", "log", "--ignore-working-copy", "--no-graph", "--color=never", "-r", unpushed, "-T", `if(empty, "empty", "changes") ++ "\n"`); err != nil {
+			errs = append(errs, err.Error())
+		} else {
+			for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+				if line = strings.TrimSpace(line); line != "" {
+					rs.UnpushedJJ++
+					if line == "empty" {
+						rs.UnpushedEmpty++
+					}
 				}
 			}
 		}
@@ -589,7 +609,17 @@ func inspectPrivateRepo(re RepoEntry, dir, worldDir string) RepoStatus {
 			rs.Dirty++
 		}
 	}
-	if out, err := runCmd(dir, gitNoPromptEnv(), gitBin(), "rev-list", "--count", "HEAD", "--branches", "--tags", "--glob=refs/stas[h]", "--not", "--remotes"); err != nil {
+	// A tag the mirror holds came with the clone, along with the commits only it reaches.
+	revs := []string{"HEAD", "--branches", "--glob=refs/stas[h]"}
+	saved := []string{"--not", "--remotes"}
+	for _, tag := range tags {
+		if savedTags[tag.name] {
+			saved = append(saved, "refs/tags/"+tag.name)
+		} else {
+			revs = append(revs, "refs/tags/"+tag.name)
+		}
+	}
+	if out, err := runCmd(dir, gitNoPromptEnv(), gitBin(), append(append([]string{"rev-list", "--count"}, revs...), saved...)...); err != nil {
 		errs = append(errs, err.Error())
 	} else {
 		n, perr := strconv.Atoi(strings.TrimSpace(out))
@@ -599,34 +629,10 @@ func inspectPrivateRepo(re RepoEntry, dir, worldDir string) RepoStatus {
 			rs.UnpushedGit = n
 		}
 	}
-	if out, err := runCmd(dir, gitNoPromptEnv(), gitBin(), "for-each-ref", "--format=%(refname:strip=2)\t%(objecttype)\t%(objectname)", "refs/tags"); err != nil {
-		errs = append(errs, err.Error())
-	} else {
-		var syncedAnnotated [][2]string
-		for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
-			if line == "" {
-				continue
-			}
-			fields := strings.Split(line, "\t")
-			if len(fields) != 3 {
-				continue
-			}
-			name, objType, oid := fields[0], fields[1], fields[2]
-			if !syncedRemoteTags[name] {
-				rs.UnpushedGit++
-				continue
-			}
-			if objType == "tag" {
-				syncedAnnotated = append(syncedAnnotated, [2]string{name, oid})
-			}
-		}
-		if len(syncedAnnotated) > 0 {
-			verifiedTagOIDs := lookupLocalRemoteTagOIDs(dir)
-			for _, pair := range syncedAnnotated {
-				if !verifiedTagOIDs[pair[0]][pair[1]] {
-					rs.UnpushedGit++
-				}
-			}
+	for _, tag := range tags {
+		// jj compares a lightweight tag's commit itself; an annotated one's object it doesn't see.
+		if !savedTags[tag.name] && !(syncedRemoteTags[tag.name] && tag.objectType != "tag") {
+			rs.UnpushedGit++
 		}
 	}
 
@@ -693,8 +699,38 @@ func inspectJJTags(dir string) (localPresent, syncedRemote map[string]bool, err 
 	return localPresent, syncedRemote, nil
 }
 
+type gitTag struct{ name, objectType, oid string }
+
+// listTags lists the tags of a git dir or of a checkout's repository.
+func listTags(dir string, gitArgs ...string) ([]gitTag, error) {
+	out, err := runCmd(dir, gitNoPromptEnv(), gitBin(), append(gitArgs, "for-each-ref", "--format=%(refname:strip=2)\t%(objecttype)\t%(objectname)", "refs/tags")...)
+	if err != nil {
+		return nil, err
+	}
+	var tags []gitTag
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		if fields := strings.Split(line, "\t"); len(fields) == 3 {
+			tags = append(tags, gitTag{fields[0], fields[1], fields[2]})
+		}
+	}
+	return tags, nil
+}
+
+// tagsSavedElsewhere names the tags that the mirror or a local remote holds at the same object.
+func tagsSavedElsewhere(dir string, tags []gitTag) map[string]bool {
+	saved := make(map[string]bool)
+	if len(tags) == 0 {
+		return saved
+	}
+	elsewhere := lookupLocalRemoteTagOIDs(dir)
+	for _, tag := range tags {
+		saved[tag.name] = elsewhere[tag.name][tag.oid]
+	}
+	return saved
+}
+
 // lookupLocalRemoteTagOIDs inspects locally reachable upstream git dirs (object alternates
-// and local filesystem remote URLs) to collect known annotated tag object IDs without network I/O.
+// and local filesystem remote URLs) to collect the object each tag points at, without network I/O.
 func lookupLocalRemoteTagOIDs(dir string) map[string]map[string]bool {
 	candidates := make([]string, 0, 4)
 	seen := make(map[string]bool)
@@ -752,22 +788,15 @@ func lookupLocalRemoteTagOIDs(dir string) map[string]map[string]bool {
 
 	verified := make(map[string]map[string]bool)
 	for _, cand := range candidates {
-		out, err := runCmd("", gitNoPromptEnv(), gitBin(), "--git-dir="+cand, "for-each-ref", "--format=%(refname:strip=2)\t%(objecttype)\t%(objectname)", "refs/tags")
+		tags, err := listTags("", "--git-dir="+cand)
 		if err != nil {
 			continue
 		}
-		for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
-			if line == "" {
-				continue
+		for _, tag := range tags {
+			if verified[tag.name] == nil {
+				verified[tag.name] = make(map[string]bool)
 			}
-			fields := strings.Split(line, "\t")
-			if len(fields) != 3 || fields[1] != "tag" {
-				continue
-			}
-			if verified[fields[0]] == nil {
-				verified[fields[0]] = make(map[string]bool)
-			}
-			verified[fields[0]][fields[2]] = true
+			verified[tag.name][tag.oid] = true
 		}
 	}
 	return verified
