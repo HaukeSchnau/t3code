@@ -138,16 +138,27 @@ function agentMemoryRoom(load: AgentLoad) {
   // process can stay for hours, and no turn that ends would free the memory a start waits for.
   const agentsAtWork =
     (load.runningAgents ?? agents?.running ?? 0) - (load.agentsAwaitingUser ?? 0);
-  if (memorySlots < 1 && agentsAtWork <= 0 && (load.launchesInFlight ?? 0) === 0) {
+  if (memorySlots < 1 && agentsAtWork <= 1 && (load.launchesInFlight ?? 0) === 0) {
+    const idle = agentsAtWork <= 0;
+    const budget = Math.min(
+      load.resources.totalMemoryBytes,
+      agents?.memoryMaxBytes ?? Number.POSITIVE_INFINITY,
+      agents?.budget?.limitBytes ?? Number.POSITIVE_INFINITY,
+    );
+    // A thread that once filled the budget would otherwise have the host to itself for days. Beside
+    // one turn, half of it is enough: two rarely spike together, while a burst of them would.
+    const slotMemory = idle
+      ? AGENT_MEMORY_BYTES
+      : Math.min(admitMemory, Math.max(AGENT_MEMORY_BYTES, budget / 2));
     // What idle agents hold moves to swap as the new one grows.
-    const slotRoom =
-      roomLeft + Math.min(load.resources.swapFreeBytes ?? 0, agents?.swappableBytes ?? 0);
+    const swappable = Math.min(load.resources.swapFreeBytes ?? 0, agents?.swappableBytes ?? 0);
+    const slotRoom = roomLeft + (idle ? swappable : 0);
     return {
       memoryRoom,
       threadMemory,
-      admitMemory: AGENT_MEMORY_BYTES,
+      admitMemory: slotMemory,
       roomLeft: slotRoom,
-      memorySlots: slotRoom >= AGENT_MEMORY_BYTES ? 1 : 0,
+      memorySlots: slotRoom >= slotMemory ? 1 : 0,
     };
   }
   return { memoryRoom, threadMemory, admitMemory, roomLeft, memorySlots };
