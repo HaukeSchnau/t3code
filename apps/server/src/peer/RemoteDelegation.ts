@@ -49,6 +49,7 @@ import {
 } from "../mcp/delegatedTaskModes.ts";
 import { followUpOwnerRun } from "../orchestration-v2/CommandPolicy.ts";
 import {
+  ROOM_WAIT_MESSAGE_PREFIX,
   ROOM_WAIT_WAKE_AFTER_MS,
   roomWaitMessageId,
   roomWaitWake,
@@ -834,38 +835,47 @@ const make = Effect.gen(function* () {
   // wake queued before a restart is still withdrawn.
   const roomWaits = new Map<NodeId, ThreadRoomWait | null>();
 
+  /** Withdraws the task's queued wakes, except the one for `current`. */
+  const withdrawRoomWaitWakes = Effect.fn("RemoteDelegation.withdrawRoomWaitWakes")(function* (
+    parentThreadId: ThreadId,
+    taskId: NodeId,
+    current: ThreadRoomWait | null,
+  ) {
+    const queued = (yield* threads.getThreadRecords(parentThreadId, ["runs"], {
+      runStatuses: ["queued"],
+    })).runs.filter(
+      ({ userMessageId }) =>
+        userMessageId.startsWith(ROOM_WAIT_MESSAGE_PREFIX) &&
+        (current === null || userMessageId !== roomWaitMessageId(parentThreadId, current.runId)),
+    );
+    if (queued.length === 0) return;
+    const { messages } = yield* threads.getThreadRecords(parentThreadId, ["messages"], {
+      messageIds: queued.map((run) => run.userMessageId),
+    });
+    for (const run of queued) {
+      const source = messages.find(({ id }) => id === run.userMessageId)?.notification?.source;
+      if (source?.kind !== "delegated_task" || !source.taskIds.includes(taskId)) continue;
+      yield* threads.dispatch({
+        type: "queued-run.cancel",
+        commandId: CommandId.make(`cancel:${run.userMessageId}`),
+        threadId: parentThreadId,
+        runId: run.id,
+      });
+    }
+  });
+
   /** Wakes the parent once a run there has waited too long for room, and withdraws a late wake. */
   const syncRoomWait = Effect.fn("RemoteDelegation.syncRoomWait")(function* (
     parentThreadId: ThreadId,
     taskId: NodeId,
-    runId: RunId | null,
     wait: ThreadRoomWait | null,
   ) {
-    if (wait === null) {
-      const last = roomWaits.get(taskId);
-      if (last === null) return;
-      const waited = last?.runId ?? runId;
-      if (waited !== null) {
-        const messageId = roomWaitMessageId(parentThreadId, waited);
-        const { runs } = yield* threads.getThreadRecords(parentThreadId, ["runs"], {
-          runForMessageId: messageId,
-        });
-        const queued = runs.find(
-          (run) => run.status === "queued" && run.userMessageId === messageId,
-        );
-        if (queued !== undefined) {
-          yield* threads.dispatch({
-            type: "queued-run.cancel",
-            commandId: CommandId.make(`cancel:${messageId}`),
-            threadId: parentThreadId,
-            runId: queued.id,
-          });
-        }
-      }
-      roomWaits.set(taskId, null);
-      return;
+    const last = roomWaits.get(taskId);
+    if (last === undefined || (last !== null && last.runId !== wait?.runId)) {
+      yield* withdrawRoomWaitWakes(parentThreadId, taskId, wait);
     }
     roomWaits.set(taskId, wait);
+    if (wait === null) return;
     const now = yield* DateTime.now;
     if (DateTime.toEpochMillis(now) - Date.parse(wait.since) < ROOM_WAIT_WAKE_AFTER_MS) return;
     const { thread, task } = yield* readTask(parentThreadId, taskId);
@@ -1110,7 +1120,7 @@ const make = Effect.gen(function* () {
     if (waited.pendingQuestionRequestIds !== undefined) {
       yield* syncQuestions(parentThreadId, taskId, questions, waited.pendingQuestionRequestIds);
     }
-    yield* syncRoomWait(parentThreadId, taskId, waited.runId, waited.roomWait ?? null);
+    yield* syncRoomWait(parentThreadId, taskId, waited.roomWait ?? null);
     if (waited.timedOut || waited.pendingQuestionRequestIds !== undefined) {
       if (pending && waited.status !== "queued") {
         yield* threads

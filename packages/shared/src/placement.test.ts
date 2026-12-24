@@ -354,6 +354,12 @@ describe("agentMemoryNote", () => {
     ).toBeNull();
     const tower = option("tower", { resources: budgetOutgrownByIdleWorld(0) });
     expect(decidePlacement([tower], now)).toMatchObject({ wait: false, chosen: { slots: 1 } });
+    const asksUser = option("tower", {
+      resources: budgetOutgrownByIdleWorld(1),
+      runningAgents: 1,
+      agentsAwaitingUser: 1,
+    });
+    expect(decidePlacement([asksUser], now)?.wait).toBe(false);
     const roomyBusy = option("roomy", {
       resources: {
         ...idle,
@@ -383,7 +389,7 @@ describe("agentMemoryNote", () => {
       agents: {
         running: 2,
         memoryCurrentBytes: 7 * GiB,
-        anonymousBytes: 6 * GiB,
+        swappableBytes: 6 * GiB,
         budget: { limitBytes: 7.5 * GiB, usedBytes: 7 * GiB },
         threadPeakBytes: 7 * GiB,
       },
@@ -409,7 +415,7 @@ describe("agentMemoryNote", () => {
         resources: {
           ...heldByIdleAgents,
           availableMemoryBytes: 0.5 * GiB,
-          agents: { running: 1, memoryCurrentBytes: 2 * GiB, anonymousBytes: 0.2 * GiB },
+          agents: { running: 1, memoryCurrentBytes: 2 * GiB, swappableBytes: 0.2 * GiB },
         },
         runningAgents: 0,
       }),

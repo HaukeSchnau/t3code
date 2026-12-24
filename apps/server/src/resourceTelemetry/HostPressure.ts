@@ -65,13 +65,25 @@ export const readAgentSlice = Effect.fn("HostPressure.readAgentSlice")(function*
   const current = yield* read("memory.current");
   if (!/^\d+$/.test(current)) return undefined;
   const max = yield* read("memory.max");
-  const anonymous = /^anon (\d+)$/m.exec(yield* read("memory.stat"))?.[1];
   let running = 0;
+  let swappableBytes = 0;
+  // A capped session's scopes set `memory.swap.max` to 0 (AgentScope), so nothing in them can move.
+  const addSwappable = Effect.fnUntraced(function* (scope: string) {
+    const swapMax = yield* read(path.join(scope, "memory.swap.max"));
+    if (swapMax === "" || swapMax === "0") return;
+    const anonymous = /^anon (\d+)$/m.exec(yield* read(path.join(scope, "memory.stat")))?.[1];
+    swappableBytes += Number(anonymous ?? 0);
+  });
   const threadPeaks: Array<number> = [];
   for (const entry of yield* list(directory)) {
+    if (entry.endsWith(".scope")) yield* addSwappable(entry);
     if (isAgentScope(entry)) running++;
     else if (entry.endsWith(".slice")) {
-      running += (yield* list(path.join(directory, entry))).filter(isAgentScope).length;
+      const children = yield* list(path.join(directory, entry));
+      running += children.filter(isAgentScope).length;
+      for (const child of children) {
+        if (child.endsWith(".scope")) yield* addSwappable(path.join(entry, child));
+      }
       if (THREAD_SLICE.test(entry)) {
         const peak = yield* read(path.join(entry, "memory.peak"));
         if (/^\d+$/.test(peak)) threadPeaks.push(Number(peak));
@@ -105,7 +117,7 @@ export const readAgentSlice = Effect.fn("HostPressure.readAgentSlice")(function*
   return {
     running,
     memoryCurrentBytes: Number(current),
-    ...(anonymous === undefined ? {} : { anonymousBytes: Number(anonymous) }),
+    ...(swappableBytes === 0 ? {} : { swappableBytes }),
     ...(/^\d+$/.test(max) ? { memoryMaxBytes: Number(max) } : {}),
     ...(budget === undefined ? {} : { budget }),
     ...(threadPeak === undefined ? {} : { threadPeakBytes: threadPeak }),

@@ -468,6 +468,7 @@ const make = Effect.gen(function* () {
       agentLimit: settings.placementAgentLimit,
       resources: yield* hostResources.read,
       runningAgents: running.length,
+      agentsAwaitingUser: running.filter((run) => run.awaits_user === 1).length,
       // Waiting threads hold a preparing or starting run, but start no agent until admitted.
       launchesInFlight: preparing + starting + (yield* Ref.get(admitted)),
       waiting: queued.size + startsQueued.size,
@@ -490,11 +491,7 @@ const make = Effect.gen(function* () {
       ...(projectId === undefined ? {} : { projectId }),
       ...(peak === undefined ? {} : { projectPeakBytes: peak }),
     } satisfies PlacementReport;
-    return {
-      report,
-      preparing,
-      agentsAwaitingUser: running.filter((run) => run.awaits_user === 1).length,
-    };
+    return { report, preparing };
   });
 
   const report: LocalPlacement["Service"]["report"] = (match) =>
@@ -554,7 +551,6 @@ const make = Effect.gen(function* () {
     if (Option.isNone(load)) return "could not read its load";
     const room = freeAgentSlots({
       ...load.value.report,
-      agentsAwaitingUser: load.value.agentsAwaitingUser,
       launchesInFlight: load.value.report.launchesInFlight + (yield* Ref.get(waitingStarts)).length,
       threadMemoryBytes,
     });
@@ -637,7 +633,6 @@ const make = Effect.gen(function* () {
         // work still leaves the room a preparing thread was admitted for.
         note = agentMemoryNote({
           ...load.value.report,
-          agentsAwaitingUser: load.value.agentsAwaitingUser,
           launchesInFlight:
             load.value.report.launchesInFlight - (entry.start.typed ? load.value.preparing : 0),
           threadMemoryBytes: yield* familyPeakBytes(entry.start.threadId),
@@ -647,11 +642,7 @@ const make = Effect.gen(function* () {
         admittedStarts.add(entry.start.runId);
         continue;
       }
-      const sized = {
-        ...load.value.report,
-        agentsAwaitingUser: load.value.agentsAwaitingUser,
-        threadMemoryBytes: entry.waiter.threadMemoryBytes,
-      };
+      const sized = { ...load.value.report, threadMemoryBytes: entry.waiter.threadMemoryBytes };
       note = agentMemoryNote(sized);
       if (note !== null) break;
       if (freeAgentSlots(sized).slots < 1) continue;

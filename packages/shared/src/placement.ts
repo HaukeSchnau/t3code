@@ -26,7 +26,7 @@ export interface AgentLoad {
   /** Agents the host runs now, when it counts them itself. */
   readonly runningAgents?: number;
   /** Of those, the ones whose turn waits for the user, who may be away for hours. */
-  readonly agentsAwaitingUser?: number;
+  readonly agentsAwaitingUser?: number | undefined;
   /** Launches that will start an agent there soon. */
   readonly launchesInFlight?: number;
   readonly agentLimit?: number | null;
@@ -141,7 +141,7 @@ function agentMemoryRoom(load: AgentLoad) {
   if (memorySlots < 1 && agentsAtWork <= 0 && (load.launchesInFlight ?? 0) === 0) {
     // What idle agents hold moves to swap as the new one grows.
     const slotRoom =
-      roomLeft + Math.min(load.resources.swapFreeBytes ?? 0, agents?.anonymousBytes ?? 0);
+      roomLeft + Math.min(load.resources.swapFreeBytes ?? 0, agents?.swappableBytes ?? 0);
     return {
       memoryRoom,
       threadMemory,
@@ -344,6 +344,7 @@ export function decidePlacement(
         ? freeAgentSlots({
             resources: report.resources,
             runningAgents: report.runningAgents,
+            agentsAwaitingUser: report.agentsAwaitingUser,
             launchesInFlight: report.launchesInFlight + report.waiting + option.sentLaunches,
             agentLimit: report.agentLimit,
             updating: report.updating,
