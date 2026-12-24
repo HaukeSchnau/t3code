@@ -2732,9 +2732,10 @@ const make = Effect.gen(function* () {
     waitTimedOut: boolean,
     acknowledgeTerminal: boolean,
   ): Effect.fn.Return<OrchestratorMcpDelegateTaskResult, OrchestratorMcpFailure> {
+    const remoteRun = task.result === null ? yield* remoteDelegation.readRun(scope, task) : null;
     const status: OrchestratorMcpDelegateTaskResult["status"] =
       task.result === null
-        ? (yield* remoteDelegation.runStatus(scope, task)) === "starting"
+        ? remoteRun?.status === "starting"
           ? "starting"
           : "running"
         : task.status === "completed" ||
@@ -2744,7 +2745,6 @@ const make = Effect.gen(function* () {
           ? task.status
           : "completed";
     const terminal = isTerminalTaskStatus(status);
-    const roomWait = (yield* remoteDelegation.roomWaits).get(task.id);
     if (
       acknowledgeTerminal &&
       terminal &&
@@ -2790,7 +2790,7 @@ const make = Effect.gen(function* () {
       childRunId: null,
       childNodeId: task.id,
       status,
-      ...(terminal || roomWait === undefined ? {} : { roomWait }),
+      ...(remoteRun?.roomWait ? { roomWait: remoteRun.roomWait } : {}),
       workState: terminal ? "result_available" : "working",
       hasPendingChildRuns: false,
       providerInstanceId: task.providerInstanceId,

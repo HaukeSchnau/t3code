@@ -2600,6 +2600,9 @@ it.effect("a linked task that waits for room wakes its parent once, until its tu
       expect(status.structuredContent).toMatchObject({ roomWait });
 
       yield* runBecomes("running");
+      // Before the follower looks again: the parent checks this before it cancels the task.
+      const running = yield* a.call("task_status", { taskId: started });
+      expect(running.structuredContent).not.toHaveProperty("roomWait");
       yield* questionBecomes("resolved");
       yield* a.orchestrator
         .streamStoredEventsFrom({
