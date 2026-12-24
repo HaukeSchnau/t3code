@@ -1897,12 +1897,12 @@ const make = Effect.gen(function* () {
           .pipe(
             Effect.mapError((cause) => fail(`the projects can't be read: ${String(cause)}`)),
           )).filter(({ workspaceRoot }) => pathInsideRoot(workspaceRoot, root));
-        const { packUnpushedTaskWorlds } = yield* settingsService.getSettings;
+        const { packTaskWorlds } = yield* settingsService.getSettings;
         const { ids, shells } = yield* attachedTaskWorldThreads(root);
         const holds = yield* shelvableWork<{ readonly message: string }, never>({
           shells,
           nowMs,
-          packUnpushedWork: packUnpushedTaskWorlds,
+          pack: packTaskWorlds,
           records,
           terminalBusy,
           projects: inside.map(({ title }) => title),
@@ -2055,10 +2055,12 @@ const make = Effect.gen(function* () {
    * unpacks a shelved world before a turn.
    */
   const shelveSweep = Effect.gen(function* () {
+    const { packTaskWorlds } = yield* settingsService.getSettings;
     for (const worldsRoot of yield* configuredTaskWorldsRoots) {
       yield* settleLeftovers({
         baseDir: config.baseDir,
         worldsRoot,
+        deleteCopies: packTaskWorlds !== "never",
         processes: (dir) => processesIn([dir], platform),
         onKept: (dir, error) => logKept("What a shelving left stays", dir, error),
       }).pipe(Effect.provide(processContext));

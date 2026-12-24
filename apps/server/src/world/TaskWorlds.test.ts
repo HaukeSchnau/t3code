@@ -779,12 +779,20 @@ describe("TaskWorlds", () => {
       const linked = NodePath.join(tmpRoot, "linked-worlds");
       NodeFS.symlinkSync(worldsDir, linked);
       const kept: Array<string> = [];
-      yield* settleLeftovers({
-        baseDir: base,
-        worldsRoot: linked,
-        processes: (dir) => Effect.succeed(dir.startsWith(worldsDir) ? [] : ["wrong path"]),
-        onKept: (_, error) => Effect.sync(() => void kept.push(error.message)),
-      });
+      const settle = (deleteCopies: boolean) =>
+        settleLeftovers({
+          baseDir: base,
+          worldsRoot: linked,
+          deleteCopies,
+          processes: (dir) => Effect.succeed(dir.startsWith(worldsDir) ? [] : ["wrong path"]),
+          onKept: (_, error) => Effect.sync(() => void kept.push(error.message)),
+        });
+      // A host told to pack nothing deletes nothing either.
+      yield* settle(false);
+      expect(NodeFS.readdirSync(worldsDir)).toEqual([
+        expect.stringMatching(/^\.t3-shelved-due-[0-9a-f]{8}$/),
+      ]);
+      yield* settle(true);
       expect(kept).toEqual([]);
       expect(NodeFS.readdirSync(worldsDir)).toEqual([]);
       expect(NodeFS.existsSync(NodePath.join(shelf, "capsule.json"))).toBe(true);

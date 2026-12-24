@@ -88,8 +88,10 @@ with a card the user accepts, while capsules let an agent move its own world thr
   delegated task's thread still reports through this store, and an Antigravity session lives in the
   profile outside the world. Until 24 Dec it asked `moveBlocker`, so no delegated thread's world was
   ever packed, 33 worlds on dev-hauke, and only a debug log said so. A world that stays is now logged
-  once per reason. Worlds with unpushed or uncommitted work wait for the server setting
-  `packUnpushedTaskWorlds`; a commit without changes is no work.
+  once per reason. The server setting `packTaskWorlds` decides which go: `saved` (the default) those
+  without unpushed or uncommitted work, where a commit without changes is no work, `all` those too,
+  `never` none. `never` is the switch that stops the sweep without a restart. It is read again after
+  the comparison, so a world being packed goes back, and nothing an earlier sweep left is deleted.
 - **The world goes only once its capsule has proven itself** (`shelveFolder`). Every check looks at
   the same moment of the world:
   1. `world status --as-of` reads what it holds, and says from when on a later change shows.

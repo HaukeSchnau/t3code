@@ -1671,6 +1671,11 @@ export function codexMcpToolApprovalKey(approval: CodexMcpToolApproval): string 
   return JSON.stringify([approval.projectId, approval.instanceId, approval.server, approval.tool]);
 }
 
+// Which settled Task Worlds the sweep packs and removes from the disk: none, those whose work is all
+// pushed, or also those with unpushed or uncommitted work.
+export const PackTaskWorlds = Schema.Literals(["never", "saved", "all"]);
+export type PackTaskWorlds = typeof PackTaskWorlds.Type;
+
 export const ServerSettings = Schema.Struct({
   // Null until a client sets it or migrates its browser's Auto balance settings.
   placementWeight: Schema.NullOr(PlacementWeight).pipe(
@@ -1680,8 +1685,7 @@ export const ServerSettings = Schema.Struct({
   placementAgentLimit: Schema.NullOr(PositiveInt).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
-  // Whether the sweep also packs settled Task Worlds that hold unpushed or uncommitted work.
-  packUnpushedTaskWorlds: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  packTaskWorlds: PackTaskWorlds.pipe(Schema.withDecodingDefault(Effect.succeed("saved" as const))),
   // Null means unmigrated; empty is authoritative and must not resurrect cleared preferences.
   favorites: Schema.NullOr(ModelFavorites).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
   providerModelPreferences: Schema.NullOr(ProviderModelPreferences).pipe(
@@ -2507,7 +2511,7 @@ export const ServerSettingsPatch = Schema.Struct({
   ),
   placementWeight: Schema.optionalKey(Schema.NullOr(PlacementWeight)),
   placementAgentLimit: Schema.optionalKey(Schema.NullOr(PositiveInt)),
-  packUnpushedTaskWorlds: Schema.optionalKey(Schema.Boolean),
+  packTaskWorlds: Schema.optionalKey(PackTaskWorlds),
   favorites: Schema.optionalKey(ModelFavorites),
   providerModelPreferences: Schema.optionalKey(ProviderModelPreferences),
   // Applied under the settings service's write lock, only while still unset.

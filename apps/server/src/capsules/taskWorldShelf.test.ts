@@ -37,7 +37,7 @@ const decide = (overrides: Partial<Input> = {}) =>
   shelvableWork<{ readonly message: string }, never>({
     shells: [shell()],
     nowMs: NOW,
-    packUnpushedWork: false,
+    pack: "saved",
     records: () => Effect.succeed(records()),
     terminalBusy: () => Effect.succeed(false),
     processes: Effect.succeed([]),
@@ -85,6 +85,7 @@ describe("shelvableWork", () => {
         expect(yield* why({ shells: [shell(), other] })).toMatch(reason);
       }
       expect(yield* why({ shells: [] })).toMatch(/no thread uses it/);
+      expect(yield* why({ pack: "never" })).toMatch(/packs no Task Worlds/);
     }),
   );
 
@@ -104,7 +105,7 @@ describe("shelvableWork", () => {
         [{ work: unreadable }, /unreadable/],
       ];
       for (const [overrides, reason] of cases) {
-        expect(yield* why({ packUnpushedWork: true, ...overrides })).toMatch(reason);
+        expect(yield* why({ pack: "all", ...overrides })).toMatch(reason);
       }
     }),
   );
@@ -113,7 +114,7 @@ describe("shelvableWork", () => {
     Effect.gen(function* () {
       const unpushed = work("unpushed", "t3code: 2 commits");
       expect(yield* why({ work: unpushed })).toBe("it holds unpushed work (t3code: 2 commits)");
-      expect(yield* decide({ work: unpushed, packUnpushedWork: true })).toMatchObject({
+      expect(yield* decide({ work: unpushed, pack: "all" })).toMatchObject({
         kind: "unpushed",
       });
     }),
