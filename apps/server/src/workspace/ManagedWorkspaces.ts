@@ -25,7 +25,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { taskWorldShelfDirFor } from "../capsules/shelvedDir.ts";
+import { taskWorldHeld } from "../capsules/shelvedDir.ts";
 import * as ServerConfig from "../config.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -424,10 +424,8 @@ const make = Effect.gen(function* () {
       const candidate = suffix === 1 ? base : `${base.slice(0, 58)}-${suffix}`;
       const fullPath = NodePath.resolve(NodePath.join(input.worldsDir, candidate));
       if (
-        !NodeFS.existsSync(fullPath) &&
         !input.unavailablePaths.has(fullPath) &&
-        // A turn in the new world would unpack the old one from the shelf over it.
-        !NodeFS.existsSync(taskWorldShelfDirFor(config.baseDir, candidate, fullPath))
+        taskWorldHeld(config.baseDir, fullPath) === undefined
       ) {
         candidates.push(candidate);
       }

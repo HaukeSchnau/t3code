@@ -67,6 +67,9 @@ describe("shelvableWork", () => {
           kind: "clean",
         });
       }
+      // It stayed here when its move failed.
+      const stayed = shell({ move: { state: "failed" } });
+      expect(yield* decide({ shells: [stayed] })).toMatchObject({ kind: "clean" });
       expect(yield* decide({ work: work("empty") })).toMatchObject({ kind: "empty" });
     }),
   );
@@ -77,6 +80,7 @@ describe("shelvableWork", () => {
         [shell({ id: "open", settledAt: null }), /open is not settled/],
         [shell({ id: "recent", updatedAt: daysAgo(2) }), /recent was touched/],
         [shell({ id: "shelved", move: { state: "shelved" } }), /shelved is shelved/],
+        [shell({ id: "leaving", move: { state: "moving" } }), /leaving is moving/],
       ] as const) {
         expect(yield* why({ shells: [shell(), other] })).toMatch(reason);
       }

@@ -76,6 +76,17 @@ export function renameDurably(from: string, to: string): void {
   for (const dir of new Set([NodePath.dirname(to), NodePath.dirname(from)])) syncPath(dir);
 }
 
+/** What this host already holds of a Task World's place: the world, one aside, or its capsule. */
+export const taskWorldHeld = (baseDir: string, worldRoot: string): string | undefined =>
+  [
+    worldRoot,
+    shelvingAsideDir(worldRoot),
+    NodePath.join(
+      taskWorldShelfDirFor(baseDir, NodePath.basename(worldRoot), worldRoot),
+      "capsule.json",
+    ),
+  ].find((path) => NodeFS.existsSync(path));
+
 /** Moves a world to its place. What stands there is kept beside it, and its new path returned. */
 export function putInPlace(from: string, worldRoot: string): string | undefined {
   const stray = NodeFS.existsSync(worldRoot)

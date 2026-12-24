@@ -13,8 +13,13 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 
-import { provenCopyMark, taskWorldShelfDirFor } from "../capsules/shelvedDir.ts";
-import { clearShelvedCopy, shelveFolder } from "../capsules/taskWorldShelf.ts";
+import { provenCopyMark, shelvingAsideDir, taskWorldShelfDirFor } from "../capsules/shelvedDir.ts";
+import {
+  clearShelvedCopy,
+  settleLeftovers,
+  shelveFolder,
+  unshelveFolder,
+} from "../capsules/taskWorldShelf.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import {
   addTaskWorldRepo,
@@ -754,14 +759,44 @@ describe("TaskWorlds", () => {
       expect(NodeFS.readdirSync(worldsDir)).toEqual([]);
       expect(NodeFS.existsSync(mark)).toBe(false);
       NodeFS.renameSync(`${shelf}.unpacked`, shelf);
+      // A crash right after the capsule was published, seen through a link to the worlds folder.
+      yield* unpackTaskWorld({ fromDir: shelf, toDir: shelvingAsideDir(root), finalDir: root });
+      const linked = NodePath.join(tmpRoot, "linked-worlds");
+      NodeFS.symlinkSync(worldsDir, linked);
+      const kept: Array<string> = [];
+      yield* settleLeftovers({
+        baseDir: base,
+        worldsRoot: linked,
+        processes: (dir) => Effect.succeed(dir.startsWith(worldsDir) ? [] : ["wrong path"]),
+        onKept: (_, error) => Effect.sync(() => void kept.push(error.message)),
+      });
+      expect(kept).toEqual([]);
+      expect(NodeFS.readdirSync(worldsDir)).toEqual([]);
+      expect(NodeFS.existsSync(NodePath.join(shelf, "capsule.json"))).toBe(true);
 
       // A new world of the same name must not replace the capsule.
       yield* createTaskWorld({ slug: "due", area: "schnau", worldsDir });
       const taken = yield* shelveIt().pipe(Effect.flip);
       expect(taken.message).toContain("an earlier capsule of it is in");
-      NodeFS.rmSync(root, { recursive: true });
-      yield* unpackTaskWorld({ fromDir: shelf, toDir: root });
+      NodeFS.writeFileSync(NodePath.join(root, "new.md"), "in the new world\n");
+      // An earlier unpacking was cut off halfway.
+      const staging = NodePath.join(worldsDir, ".t3-unshelving-due");
+      NodeFS.mkdirSync(NodePath.join(staging, "half"), { recursive: true });
+      // A damaged capsule leaves everything as it is.
+      const archive = NodePath.join(shelf, "world.tar.gz");
+      const intact = NodeFS.readFileSync(archive);
+      NodeFS.truncateSync(archive, intact.length - 20);
+      yield* unshelveFolder({ baseDir: base, root }).pipe(Effect.flip);
+      expect(NodeFS.readdirSync(worldsDir)).toEqual(["due"]);
+      expect(NodeFS.existsSync(archive)).toBe(true);
+      NodeFS.writeFileSync(archive, intact);
+      const stray = yield* unshelveFolder({ baseDir: base, root });
       expect(NodeFS.readFileSync(work, "utf8")).toBe("a week of findings\n");
+      expect(NodeFS.readFileSync(NodePath.join(stray!, "new.md"), "utf8")).toBe(
+        "in the new world\n",
+      );
+      expect(NodeFS.readdirSync(worldsDir).toSorted()).toEqual(["due", NodePath.basename(stray!)]);
+      expect(NodeFS.readdirSync(NodePath.dirname(shelf))).toEqual([]);
     }).pipe(
       Effect.provide(ProcessRunner.layer.pipe(Layer.provide(NodeServices.layer))),
       Effect.provideServiceEffect(

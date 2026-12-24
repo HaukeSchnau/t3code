@@ -108,13 +108,17 @@ with a card the user accepts, while capsules let an agent move its own world thr
 - **A crash never makes a folder deletable.** One left aside after step 6 becomes `.t3-shelved-*`, and
   the sweep compares it with its capsule again before it deletes it. It skips that only for a copy
   T3 marked under `capsules/proven` before it started deleting. What it can't prove stays.
-- **A world is unpacked beside its place** and renamed into it, so a failed unpack touches no folder
-  it didn't make. What stands in the place is kept as `<slug>.stray-*`.
+- **A world is unpacked beside its place** (`unshelveFolder`) and renamed into it, so a failed unpack
+  touches no folder it didn't make. What stands in the place is kept as `<slug>.stray-*`. The capsule
+  is renamed in the same step, so no later turn unpacks it over newer work.
+- **A place is taken while anything of it is left** (`taskWorldHeld`): the world, one aside, or its
+  capsule. No new or arriving world gets that name.
 - **A shelf capsule leaves out less than a moving one** (`reproducible.go`): the packages in a
-  `node_modules`, compiled Python, pnpm's registry metadata and Go's build cache where every file has
-  the form these tools write, host logins, sockets, and the empty lock. Anything else in these
-  folders is carried, and so is a folder that only has a cache's name, since someone may keep notes
-  in `target/`. It splits hard links and refuses `user.*` attributes.
+  `node_modules` and compiled Python where a repository of the world ignores them, pnpm's registry
+  metadata and Go's build cache where every file has the form these tools write, host logins,
+  sockets, and the empty lock. Anything else in these folders is carried, and so is a folder that
+  only has a cache's name, since someone may keep notes in `target/`. It splits hard links and
+  refuses `user.*` attributes.
 - **The sweep yields to the host.** It packs one world at a time at the lowest CPU and disk priority,
   stops below 2 GiB of available memory or under memory pressure, and packs nothing that could
   leave less than 10 GiB of disk. A capsule that failed is tried again after six hours.

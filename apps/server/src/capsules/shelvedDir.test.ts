@@ -10,6 +10,7 @@ import {
   recoverShelving,
   shelvedCopyRoot,
   shelvingAsideDir,
+  taskWorldHeld,
   taskWorldShelfDirFor,
 } from "./shelvedDir.ts";
 
@@ -31,6 +32,7 @@ it("puts a world back that a crash left aside before its capsule was published",
   const { base, root, aside, shelf, write, read } = setup();
   expect(recoverShelving(base, root)).toBeUndefined();
   write(aside, "the world");
+  expect(taskWorldHeld(base, root)).toBe(aside);
   NodeFS.mkdirSync(`${shelf}.packing`, { recursive: true });
   NodeFS.writeFileSync(NodePath.join(`${shelf}.packing`, "capsule.json"), "{}");
   expect(asideWorldRoot(aside)).toBe(root);
@@ -57,8 +59,10 @@ it("never puts a copy back once its capsule is on the shelf, also after a turn e
   const [copy] = NodeFS.readdirSync(NodePath.dirname(root));
   expect(shelvedCopyRoot(NodePath.join(NodePath.dirname(root), copy!))).toBe(root);
   expect(read(NodePath.join(NodePath.dirname(root), copy!))).toBe("the shelved copy");
+  expect(taskWorldHeld(base, root)).toBe(NodePath.join(shelf, "capsule.json"));
   // The turn unpacks the world, clears the shelf and works on.
   NodeFS.rmSync(shelf, { recursive: true });
+  expect(taskWorldHeld(base, root)).toBeUndefined();
   write(root, "newer work");
   expect(recoverShelving(base, root)).toBeUndefined();
   expect(read(root)).toBe("newer work");

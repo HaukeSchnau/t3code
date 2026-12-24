@@ -106,10 +106,15 @@ func installed(p string, d fs.DirEntry) (bool, error) {
 		return onlyInstalledPackages(p)
 	}
 	if d.Type()&os.ModeSymlink != 0 {
-		target, err := os.Readlink(p)
-		return err == nil && !filepath.IsAbs(target), err
+		return relativeLink(p)
 	}
 	return d.Type().IsRegular() && installRecord.MatchString(d.Name()), nil
+}
+
+// relativeLink reports a link as package managers make them. A person's points anywhere.
+func relativeLink(p string) (bool, error) {
+	target, err := os.Readlink(p)
+	return err == nil && !filepath.IsAbs(target), err
 }
 
 // onlyInstalledPackages reports a folder where every file belongs to a package, with no secrets
@@ -129,6 +134,9 @@ func onlyInstalledPackages(dir string) (bool, error) {
 			_, err := os.Lstat(filepath.Join(q, "package.json"))
 			packages[q] = inPackage || err == nil
 		case e.Type()&os.ModeSymlink != 0:
+			if only, err = relativeLink(q); err != nil {
+				return err
+			}
 		default:
 			only = inPackage || q == filepath.Join(dir, "lock.yaml") && filepath.Base(dir) == ".pnpm"
 		}

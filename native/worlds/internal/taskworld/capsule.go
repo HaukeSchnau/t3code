@@ -210,16 +210,19 @@ func movingCapsuleLeaves(absWorld string, m *Manifest, protectedDirs map[string]
 // shelfCapsuleLeaves leaves out only what `reproducible` recognizes. A folder that merely has a
 // cache's name is carried, since a person may keep something in it.
 func shelfCapsuleLeaves(absWorld string, m *Manifest, protectedDirs map[string]bool) leavesOut {
-	ignored := map[string]bool{}
+	installs := map[string]bool{}
 	return func(p, slashRel string, d fs.DirEntry) (bool, error) {
 		if d.IsDir() && (isVCSPath(slashRel) || protectedDirs[slashRel]) {
 			return false, nil
 		}
-		if parent := path.Dir(slashRel); path.Base(parent) == "node_modules" {
-			if _, asked := ignored[parent]; !asked {
-				ignored[parent] = shouldExcludeCacheDir(absWorld, m, parent)
+		for _, dir := range []string{path.Dir(slashRel), slashRel} {
+			if name := path.Base(dir); name != "node_modules" && name != "__pycache__" {
+				continue
 			}
-			if !ignored[parent] {
+			if _, asked := installs[dir]; !asked {
+				installs[dir] = ignoredByItsRepo(absWorld, m, dir)
+			}
+			if !installs[dir] {
 				return false, nil
 			}
 		}
@@ -451,6 +454,23 @@ func shouldExcludeCacheDir(absWorld string, m *Manifest, slashRel string) bool {
 	gitDir, workTree, relInRepo, inRepo := owningRepoForPath(absWorld, m, slashRel)
 	if !inRepo {
 		return true
+	}
+	return isGitIgnored(gitDir, workTree, relInRepo)
+}
+
+// ignoredByItsRepo reports a folder that a repository of the world ignores. One in a loose folder, or
+// in a checkout someone made inside a repository, may be the only copy of what it holds.
+func ignoredByItsRepo(absWorld string, m *Manifest, slashRel string) bool {
+	gitDir, workTree, relInRepo, inRepo := owningRepoForPath(absWorld, m, slashRel)
+	if !inRepo {
+		return false
+	}
+	for dir := path.Dir(relInRepo); dir != "."; dir = path.Dir(dir) {
+		for _, vcs := range []string{".git", ".jj"} {
+			if _, err := os.Lstat(filepath.Join(workTree, filepath.FromSlash(dir), vcs)); err == nil {
+				return false
+			}
+		}
 	}
 	return isGitIgnored(gitDir, workTree, relInRepo)
 }

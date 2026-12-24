@@ -7,15 +7,24 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import { packTaskWorld, type TaskWorldWork, verifyTaskWorldCapsule } from "../world/TaskWorlds.ts";
+import {
+  packTaskWorld,
+  type TaskWorldWork,
+  unpackTaskWorld,
+  verifyTaskWorldCapsule,
+} from "../world/TaskWorlds.ts";
+import { withWorkspaceLease } from "../workspace/workspaceLease.ts";
 import { removeWorkspaceDirectory as removeDir } from "../workspace/WorkspaceCommand.ts";
 import { SETTLED_STATE_KEPT_MS } from "../world/worldTeardown.ts";
 import { type GateRecords, shelveBlocker } from "./moveGate.ts";
 import {
+  asideWorldRoot,
   provenCopyMark,
+  putInPlace,
   recoverShelving,
   renameDurably,
   retireAside,
+  shelvedCopyRoot,
   shelvingAsideDir,
   syncPath,
   taskWorldShelfDirFor,
@@ -37,13 +46,17 @@ class ShelveError extends Schema.TaggedError<ShelveError>()("ShelveError", {
   message: Schema.String,
 }) {}
 
+/** Whether the thread is on this host for good: "arrived" and "failed" only tell how it went. */
+export const moveEnded = ({ move }: Pick<ShelfShell, "move">) =>
+  move === undefined || move.state === "arrived" || move.state === "failed";
+
 /** Why a thread still needs its world on the disk, or undefined once it rested for days. */
 export function stillInUse(shell: ShelfShell, nowMs: number): string | undefined {
   if (shell.archivedAt === null && shell.settledAt == null) {
     return `thread ${shell.id} is not settled`;
   }
-  if (shell.move !== undefined && shell.move.state !== "arrived") {
-    return `thread ${shell.id} is ${shell.move.state}`;
+  if (!moveEnded(shell)) {
+    return `thread ${shell.id} is ${shell.move?.state}`;
   }
   return nowMs - lastTouchedMs(shell) < SETTLED_STATE_KEPT_MS
     ? `thread ${shell.id} was touched less than three days ago`
@@ -164,6 +177,81 @@ export const clearShelvedCopy = Effect.fn("clearShelvedCopy")(function* <
     yield* markProven(mark);
   }
   yield* deleteProvenCopy(mark, copy);
+});
+
+/** Settles every world an interrupted shelving left in a worlds folder, each under its lease. */
+export const settleLeftovers = Effect.fn("settleLeftovers")(function* <
+  E extends { message: string },
+  R,
+>(input: {
+  readonly baseDir: string;
+  readonly worldsRoot: string;
+  readonly processes: (dir: string) => Effect.Effect<ReadonlyArray<string>, E, R>;
+  readonly onKept: (dir: string, error: { readonly message: string }) => Effect.Effect<void>;
+  readonly cacheDir?: string;
+}) {
+  const { baseDir } = input;
+  if (!NodeFS.existsSync(input.worldsRoot)) return;
+  const worldsRoot = NodeFS.realpathSync(input.worldsRoot);
+  for (const name of NodeFS.readdirSync(worldsRoot)) {
+    const dir = NodePath.join(worldsRoot, name);
+    const root = asideWorldRoot(dir);
+    if (root !== undefined) {
+      yield* withWorkspaceLease(root, settleShelving(baseDir, root)).pipe(
+        Effect.catch((error) => input.onKept(dir, error)),
+      );
+    }
+  }
+  // Also the copies the loop above just named.
+  for (const name of NodeFS.readdirSync(worldsRoot)) {
+    const copy = NodePath.join(worldsRoot, name);
+    const root = shelvedCopyRoot(copy);
+    if (root !== undefined) {
+      yield* withWorkspaceLease(
+        root,
+        clearShelvedCopy({
+          baseDir,
+          copy,
+          root,
+          processes: input.processes(copy),
+          ...(input.cacheDir === undefined ? {} : { cacheDir: input.cacheDir }),
+        }),
+      ).pipe(Effect.catch((error) => input.onKept(copy, error)));
+    }
+  }
+});
+
+/**
+ * Brings a Task World back from the shelf, under its lease, and returns where a folder went that
+ * stood in its place. It is unpacked beside its place, where only this uses the folder.
+ */
+export const unshelveFolder = Effect.fn("unshelveFolder")(function* (input: {
+  readonly baseDir: string;
+  readonly root: string;
+  readonly cacheDir?: string;
+}) {
+  const { baseDir, root } = input;
+  const slug = NodePath.basename(root);
+  const shelf = taskWorldShelfDirFor(baseDir, slug, root);
+  const staging = NodePath.join(NodePath.dirname(root), `.t3-unshelving-${slug}`);
+  const unpacked = `${shelf}.unpacked`;
+  yield* removeDir(staging);
+  yield* removeDir(unpacked);
+  yield* unpackTaskWorld({
+    fromDir: shelf,
+    toDir: staging,
+    finalDir: root,
+    cacheDir: input.cacheDir,
+  }).pipe(Effect.tapError(() => removeDir(staging).pipe(Effect.ignoreCause({ log: true }))));
+  // One step for the fiber: a turn stopped between the two would unpack the old capsule again, over
+  // what was written since. Its new name does the same for a deletion that stops halfway.
+  const stray = yield* attempt("the unpacked world can't take its place", () => {
+    const kept = putInPlace(staging, root);
+    renameDurably(shelf, unpacked);
+    return kept;
+  });
+  yield* removeDir(unpacked).pipe(Effect.ignoreCause({ log: true }));
+  return stray;
 });
 
 /**

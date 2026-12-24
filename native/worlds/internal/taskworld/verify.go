@@ -12,6 +12,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"worlds/internal/catalog"
@@ -61,7 +62,11 @@ func Verify(worldDir, sourceDir, capsuleDir, cacheRoot string, asOf int64) (*Ver
 	if err := json.Unmarshal(metaBytes, &meta); err != nil {
 		return nil, differs("capsule.json: %v", err)
 	}
-	if meta.SourceDir != filepath.Clean(sourceDir) || meta.Slug != m.Slug || meta.Area != m.Area {
+	source, err := resolveRealPath(sourceDir)
+	if err != nil {
+		return nil, err
+	}
+	if meta.SourceDir != source || meta.Slug != m.Slug || meta.Area != m.Area {
 		return nil, differs("it was packed from %s", meta.SourceDir)
 	}
 	if err := verifyRoot(absWorld, meta, asOf, differs); err != nil {
@@ -130,8 +135,8 @@ func Verify(worldDir, sourceDir, capsuleDir, cacheRoot string, asOf int64) (*Ver
 		if entry != live {
 			return differs("%s has changed or is damaged", slashRel)
 		}
-		// Reading the status locks git's and jj's folders, which changes their time but no file's.
-		if asOf != 0 && changeTime(info) >= asOf*1e6 && !(info.IsDir() && isVCSPath(slashRel)) {
+		// Reading the status locks jj's folders, which changes their time but no file's.
+		if asOf != 0 && changeTime(info) >= asOf*1e6 && !(info.IsDir() && slices.Contains(strings.Split(slashRel, "/"), ".jj")) {
 			return differs("%s was written after the world's work was read", slashRel)
 		}
 		return nil

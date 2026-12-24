@@ -114,18 +114,18 @@ import {
   sharesWorld,
 } from "./rebalance.ts";
 import {
-  asideWorldRoot,
-  shelvedCopyRoot,
   shelvedDirFor,
   shelvingAsideDir,
+  taskWorldHeld,
   taskWorldShelfDirFor,
 } from "./shelvedDir.ts";
 import { worldfsRequest, worldfsSocketPath } from "../world/WorldfsClient.ts";
 import { worldfsCannotMove, worldfsStats, worldUsers } from "../world/worldfsRelease.ts";
 import { SETTLED_STATE_KEPT_MS } from "../world/worldTeardown.ts";
 import {
-  clearShelvedCopy,
   lastTouchedMs,
+  moveEnded,
+  settleLeftovers,
   settleShelving,
   shelvableWork,
   shelveFolder,
@@ -1237,12 +1237,8 @@ const make = Effect.gen(function* () {
         return refuse("invalid Task World slug");
       }
       targetRoot = canonicalTaskWorldPath(NodePath.join(configuredWorldsDir(world), input.slug));
-      if (NodeFS.existsSync(targetRoot)) {
+      if (taskWorldHeld(config.baseDir, targetRoot) !== undefined) {
         return refuse(`${environmentLabel} already has a Task World named ${input.slug}`);
-      }
-      const existingShelf = taskWorldShelfDirFor(config.baseDir, input.slug, targetRoot);
-      if (NodeFS.existsSync(NodePath.join(existingShelf, "capsule.json"))) {
-        return refuse(`${environmentLabel} already holds a shelved Task World named ${input.slug}`);
       }
       const [conflicting] = yield* sql<{ readonly move_id: string }>`
         SELECT move_id FROM capsule_moves
@@ -1466,6 +1462,10 @@ const make = Effect.gen(function* () {
                       if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
                         throw error;
                       }
+                    }
+                    const held = taskWorldHeld(config.baseDir, row.root);
+                    if (held !== undefined) {
+                      throw new Error(`This host still holds a Task World of that name: ${held}`);
                     }
                     NodeFS.renameSync(stageDir, row.root);
                     published = true;
@@ -2062,41 +2062,23 @@ const make = Effect.gen(function* () {
    */
   const shelveSweep = Effect.gen(function* () {
     for (const worldsRoot of yield* configuredTaskWorldsRoots) {
-      const names = yield* Effect.sync(() =>
-        NodeFS.existsSync(worldsRoot) ? NodeFS.readdirSync(worldsRoot) : [],
-      );
-      for (const name of names) {
-        const dir = NodePath.join(worldsRoot, name);
-        const copied = shelvedCopyRoot(dir);
-        if (copied !== undefined) {
-          yield* withWorkspaceLease(
-            copied,
-            clearShelvedCopy({
-              baseDir: config.baseDir,
-              copy: dir,
-              root: copied,
-              processes: usersOf([dir]),
-            }),
-          ).pipe(
-            Effect.provide(processContext),
-            Effect.catch((error) => logKept("A shelved Task World's copy stays", dir, error)),
-          );
-        }
-        const root = asideWorldRoot(dir);
-        if (root === undefined) continue;
-        yield* withWorkspaceLease(root, settleShelving(config.baseDir, root)).pipe(
-          Effect.ignoreCause({ log: true }),
-        );
-      }
+      yield* settleLeftovers({
+        baseDir: config.baseDir,
+        worldsRoot,
+        processes: (dir) => usersOf([dir]),
+        onKept: (dir, error) => logKept("What a shelving left stays", dir, error),
+      }).pipe(Effect.provide(processContext));
     }
     const snapshot = yield* threads.getShellSnapshot();
     const nowMs = yield* Clock.currentTimeMillis;
     const allShells = [...snapshot.threads, ...snapshot.archivedThreads];
     const visitedTaskWorlds = new Set<string>();
     for (const shell of allShells) {
+      // The folder of these two is gone.
       if (
         shell.worktreePath === null ||
-        (shell.move !== undefined && shell.move.state !== "arrived")
+        shell.move?.state === "moved" ||
+        shell.move?.state === "shelved"
       ) {
         continue;
       }
@@ -2144,7 +2126,7 @@ const make = Effect.gen(function* () {
         }
       }
       const settled = shell.archivedAt !== null || shell.settledAt != null;
-      if (!settled || !NodeFS.existsSync(shell.worktreePath)) continue;
+      if (!settled || !moveEnded(shell) || !NodeFS.existsSync(shell.worktreePath)) continue;
       if (nowMs - lastTouchedMs(shell) < SETTLED_STATE_KEPT_MS) continue;
       // A process the user left running in the thread's terminal keeps the world.
       const busy = yield* terminalBusy(shell.id);

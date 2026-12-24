@@ -75,12 +75,26 @@ func workedWorld(t *testing.T) (worldDir, repoDir, cacheRoot string) {
 	write(t, filepath.Join(repoDir, "sub", "node_modules", "fork", ".env"), "KEY=1\n")
 	write(t, filepath.Join(worldDir, ".env", "cache", "mine", "draft.txt"), "draft\n")
 	write(t, filepath.Join(repoDir, "..draft"), "two dots\n")
+	// Only the repository's own node_modules is known to come back.
+	nested := filepath.Join(repoDir, "target", "clone")
+	write(t, filepath.Join(nested, "node_modules", "fixture", "package.json"), "{}\n")
+	write(t, filepath.Join(nested, "node_modules", "fixture", "index.js"), "tracked there\n")
+	run(t, repoDir, "git", "init", "-q", nested)
+	write(t, filepath.Join(worldDir, "scratch", "node_modules", "fixture", "package.json"), "mine\n")
+	write(t, filepath.Join(repoDir, "node_modules", "linked", "package.json"), "{}\n")
+	if err := os.Symlink("/etc/hosts", filepath.Join(repoDir, "node_modules", "linked", "mine")); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Chmod(filepath.Join(repoDir, "..draft"), 0o666); err != nil {
 		t.Fatal(err)
 	}
 	write(t, filepath.Join(worldDir, "agent-notes", "plan.md"), "plan\n")
 	run(t, filepath.Join(worldDir, "agent-notes"), "git", "init", "-q")
 	return worldDir, repoDir, cacheRoot
+}
+
+func nestedPackage(repoDir string) string {
+	return filepath.Join(repoDir, "target", "clone", "node_modules", "fixture")
 }
 
 func cleanWorld(t *testing.T) (worldDir, repoDir string) {
@@ -190,6 +204,8 @@ func TestVerifiedCapsuleBringsAllWorkBack(t *testing.T) {
 		filepath.Join(repoDir, "target", ".notes"):                                                     "hidden\n",
 		filepath.Join(repoDir, ".direnv", "secrets.sh"):                                                "export KEY=1\n",
 		filepath.Join(repoDir, "sub", "node_modules", "fork", ".env"):                                  "KEY=1\n",
+		filepath.Join(nestedPackage(repoDir), "index.js"):                                              "tracked there\n",
+		filepath.Join(worldDir, "scratch", "node_modules", "fixture", "package.json"):                  "mine\n",
 		filepath.Join(repoDir, "..draft"):                                                              "two dots\n",
 		filepath.Join(worldDir, ".env", "cache", "mine", "draft.txt"):                                  "draft\n",
 		filepath.Join(worldDir, ".env", "cache", "pnpm", "v11", "metadata", "registry", "notes.jsonl"): "in pnpm\n",
@@ -204,6 +220,9 @@ func TestVerifiedCapsuleBringsAllWorkBack(t *testing.T) {
 		if got, err := os.ReadFile(path); err != nil || string(got) != want {
 			t.Fatalf("%s = %q, %v; want %q", path, got, err, want)
 		}
+	}
+	if target, err := os.Readlink(filepath.Join(repoDir, "node_modules", "linked", "mine")); target != "/etc/hosts" {
+		t.Fatalf("a link someone made = %q, %v", target, err)
 	}
 	for path, want := range map[string]os.FileMode{filepath.Join(repoDir, "..draft"): 0o666, manifest: 0o600, worldDir: 0o700} {
 		if info, err := os.Stat(path); err != nil || info.Mode().Perm() != want {
@@ -258,6 +277,28 @@ func TestVerifyRefusesACapsuleThatCannotReplaceItsWorld(t *testing.T) {
 		}
 	}
 
+	changed := filepath.Join(repo, "untracked.txt")
+	info, err := os.Stat(changed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(changed, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	refuses("a new mode", archive, "untracked.txt has changed")
+	if err := os.Chmod(changed, info.Mode()); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{changed, aside} {
+		if err := syscall.Setxattr(path, "user.mine", []byte("note"), 0); err != nil {
+			t.Fatal(err)
+		}
+		refuses("an attribute", archive, "user.mine")
+		if err := syscall.Removexattr(path, "user.mine"); err != nil {
+			t.Fatal(err)
+		}
+	}
+
 	// A process that can still write could do so after its file was compared.
 	open, err := os.OpenFile(filepath.Join(repo, "untracked.txt"), os.O_RDWR, 0)
 	if err != nil {
@@ -284,8 +325,12 @@ func TestVerifyRefusesWorkTheStatusDidNotSee(t *testing.T) {
 		"something appeared in the world's folder": func(t *testing.T, worldDir, _ string) {
 			write(t, filepath.Join(worldDir, "loose.txt"), "new\n")
 		},
-		"refs/notes": func(t *testing.T, _, repoDir string) {
+		"app/.git/logs/refs was": func(t *testing.T, _, repoDir string) {
 			run(t, repoDir, "git", "notes", "add", "-m", "remember", "HEAD")
+		},
+		"app/.git was": func(t *testing.T, _, repoDir string) {
+			// What was pushed there counted as saved.
+			run(t, repoDir, "git", "update-ref", "-d", "refs/remotes/fork/topic")
 		},
 		"app was written after": func(t *testing.T, _, repoDir string) {
 			// The files keep the change time they had elsewhere.
@@ -297,6 +342,7 @@ func TestVerifyRefusesWorkTheStatusDidNotSee(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			worldDir, repoDir, cacheRoot := workedWorld(t)
 			write(t, filepath.Join(filepath.Dir(worldDir), "older", "plan.md"), "older\n")
+			run(t, repoDir, "git", "update-ref", "refs/remotes/fork/topic", "HEAD")
 			st, err := taskworld.AsOfStatus(worldDir)
 			if err != nil {
 				t.Fatal(err)

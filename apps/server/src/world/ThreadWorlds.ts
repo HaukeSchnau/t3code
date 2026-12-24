@@ -36,13 +36,12 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import {
-  putInPlace,
   readShelvedTaskWorldSourceDir,
   shelvedDirFor,
   shelvingAsideDir,
   taskWorldShelfDirFor,
 } from "../capsules/shelvedDir.ts";
-import { settleShelving } from "../capsules/taskWorldShelf.ts";
+import { settleShelving, unshelveFolder } from "../capsules/taskWorldShelf.ts";
 import type * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -61,7 +60,6 @@ import {
   runWorkspaceCommand,
   runWorkspaceCommandOrFail,
 } from "../workspace/WorkspaceCommand.ts";
-import { removeWorkspaceDirectory } from "../workspace/WorkspaceCommand.ts";
 import {
   withWorkspaceLease,
   withWorkspaceRemovalReservation,
@@ -89,7 +87,6 @@ import {
   taskWorldLooseFiles,
   taskWorldWorkerAt,
   taskWorldWorkerAtCanonical,
-  unpackTaskWorld,
 } from "./TaskWorlds.ts";
 import { looseFiles, removeEmptyTree } from "./looseFiles.ts";
 import {
@@ -761,31 +758,15 @@ const make = Effect.gen(function* () {
                 slug: shelvedMatch.slug,
                 root: shelvedMatch.worldRoot,
               });
-              // Nothing but this turn, under the world's lease, uses the folder beside its place.
-              const staging = NodePath.join(
-                NodePath.dirname(shelvedMatch.worldRoot),
-                `.t3-unshelving-${shelvedMatch.slug}`,
-              );
-              const clearStaging = removeWorkspaceDirectory(staging).pipe(
-                Effect.mapError((error) => error.message),
-              );
-              if (NodeFS.existsSync(staging)) yield* clearStaging;
-              yield* unpackTaskWorld({
-                fromDir: shelved,
-                toDir: staging,
-                finalDir: shelvedMatch.worldRoot,
+              const kept = yield* unshelveFolder({
+                baseDir: config.baseDir,
+                root: shelvedMatch.worldRoot,
               }).pipe(
                 Effect.provide(context),
-                Effect.tapError(() => clearStaging.pipe(Effect.ignoreCause({ log: true }))),
                 Effect.mapError(
                   (error) => `The shelved Task World could not be unpacked: ${error.message}`,
                 ),
               );
-              const kept = yield* Effect.try({
-                try: () => putInPlace(staging, shelvedMatch.worldRoot),
-                catch: (cause) =>
-                  `The unpacked Task World waits in ${staging}: ${cause instanceof Error ? cause.message : String(cause)}`,
-              });
               if (kept !== undefined) {
                 // Shelving takes the folder away before the shelf counts, so this came later.
                 yield* Effect.logWarning(
@@ -793,7 +774,6 @@ const make = Effect.gen(function* () {
                   { root: shelvedMatch.worldRoot, kept },
                 );
               }
-              yield* Effect.sync(() => NodeFS.rmSync(shelved, { recursive: true, force: true }));
               yield* Effect.try({
                 try: () => ensureTaskWorldEnvDirs(shelvedMatch.worldRoot),
                 catch: (cause) =>
