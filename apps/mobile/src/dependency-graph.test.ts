@@ -1,11 +1,13 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
 import { describe, expect, it } from "vite-plus/test";
 
 /** Dynamic imports cannot create Metro initialization cycles: they resolve after both modules initialize. */
 
-// calder: always, since it reads every source file under this directory, not only its imports.
-const SOURCE_ROOT = __dirname;
+// Calder keys this file by the directory `new URL` names, so it runs when any source file changes.
+// An index.ts in it would take the directory's place in the key.
+const SOURCE_ROOT = NodePath.resolve(NodeURL.fileURLToPath(new URL(".", import.meta.url)));
 
 const PLATFORM_EXTENSION_ORDER = {
   android: [".android.ts", ".android.tsx", ".native.ts", ".native.tsx", ".ts", ".tsx"],
