@@ -1,6 +1,7 @@
 package taskworld
 
 import (
+	"io"
 	"io/fs"
 	"os"
 	"path"
@@ -17,18 +18,11 @@ var (
 	cacheFile   = regexp.MustCompile(`^\.env/cache/(pnpm/v\d+/metadata[a-z-]*/.+\.jsonl?|go-build/(README|trim\.txt|[0-9a-f]{2}/[0-9a-f]{64}-(a|d|d/[^/]+)))$`)
 )
 
-// Entries of node_modules that belong to no package.
-var packageManagerEntries = map[string]bool{
-	".bin":               true,
-	".cache":             true,
-	".modules.yaml":      true,
-	".package-lock.json": true,
-	".pnpm":              true,
-	".vite":              true,
-	".vite-temp":         true,
-	".vitest-cache":      true,
-	".yarn-integrity":    true,
-}
+// How a file of pnpm's metadata starts. A person's notes beside them don't.
+var registryAnswer = regexp.MustCompile(`^(pnpm-meta-v\d+ |\{"(etag|modified)":)`)
+
+// What package managers write directly in node_modules, beside the packages.
+var installRecord = regexp.MustCompile(`^(\.modules\.yaml|\.package-lock\.json|\.yarn-integrity|\.pnpm-workspace-state.*\.json)$`)
 
 // reproducible reports a path that a tool makes again, or that holds nothing: the world's empty lock,
 // a login Unpack links again, a socket, a known cache, installed packages and compiled Python. When
@@ -45,12 +39,12 @@ func reproducible(p, slashRel string, d fs.DirEntry) (bool, error) {
 		return slices.Contains(claudeHostAuthNames, name) && isLogin(name, d), nil
 	case parent == ".env/codex":
 		return slices.Contains(codexHostAuthNames, name) && isLogin(name, d), nil
+	case path.Base(parent) == "node_modules":
+		return installed(p, d)
 	case !d.IsDir():
 		return false, nil
 	case cacheFolder.MatchString(slashRel):
 		return onlyCacheFiles(p, slashRel)
-	case name == "node_modules":
-		return onlyInstalledPackages(p)
 	case name == "__pycache__":
 		return onlyCompiledPython(p)
 	}
@@ -69,8 +63,14 @@ func onlyCacheFiles(dir, slashDir string) (bool, error) {
 			return err
 		}
 		rel, err := filepath.Rel(dir, q)
-		if err == nil && !(e.Type().IsRegular() && cacheFile.MatchString(path.Join(slashDir, filepath.ToSlash(rel)))) {
-			only = false
+		if err != nil {
+			return err
+		}
+		only = e.Type().IsRegular() && cacheFile.MatchString(path.Join(slashDir, filepath.ToSlash(rel)))
+		if only && path.Base(slashDir) != "go-build" {
+			only, err = startsLike(q, registryAnswer)
+		}
+		if !only && err == nil {
 			return filepath.SkipAll
 		}
 		return err
@@ -85,31 +85,54 @@ func onlyCompiledPython(dir string) (bool, error) {
 	}), err
 }
 
-// onlyInstalledPackages reports a node_modules where every file belongs to a package or to the
-// package manager, with no secrets file or checkout in it.
+func startsLike(p string, form *regexp.Regexp) (bool, error) {
+	f, err := os.Open(p)
+	if err != nil {
+		return false, err
+	}
+	defer f.Close()
+	head := make([]byte, 64)
+	n, err := io.ReadFull(f, head)
+	if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
+		return false, err
+	}
+	return form.Match(head[:n]), nil
+}
+
+// installed reports an entry of node_modules that installing brings back: a package or a scope or
+// store of them, a link to one, or the package manager's record.
+func installed(p string, d fs.DirEntry) (bool, error) {
+	if d.IsDir() {
+		return onlyInstalledPackages(p)
+	}
+	if d.Type()&os.ModeSymlink != 0 {
+		target, err := os.Readlink(p)
+		return err == nil && !filepath.IsAbs(target), err
+	}
+	return d.Type().IsRegular() && installRecord.MatchString(d.Name()), nil
+}
+
+// onlyInstalledPackages reports a folder where every file belongs to a package, with no secrets
+// file or checkout in it.
 func onlyInstalledPackages(dir string) (bool, error) {
 	only := true
 	packages := map[string]bool{}
 	err := filepath.WalkDir(dir, func(q string, e fs.DirEntry, err error) error {
-		if err != nil || q == dir {
+		if err != nil {
 			return err
 		}
-		name, parent := e.Name(), filepath.Dir(q)
-		if name == ".git" || name == ".jj" || (!e.IsDir() && (name == ".env" || strings.HasPrefix(name, ".env."))) {
+		name, inPackage := e.Name(), packages[filepath.Dir(q)]
+		switch {
+		case name == ".git" || name == ".jj" || (!e.IsDir() && (name == ".env" || strings.HasPrefix(name, ".env."))):
 			only = false
-			return filepath.SkipAll
+		case e.IsDir():
+			_, err := os.Lstat(filepath.Join(q, "package.json"))
+			packages[q] = inPackage || err == nil
+		case e.Type()&os.ModeSymlink != 0:
+		default:
+			only = inPackage || q == filepath.Join(dir, "lock.yaml") && filepath.Base(dir) == ".pnpm"
 		}
-		rel, _ := filepath.Rel(dir, q)
-		top := strings.SplitN(filepath.ToSlash(rel), "/", 2)[0]
-		managed := packageManagerEntries[top] || strings.HasPrefix(top, ".pnpm-workspace-state")
-		if e.IsDir() {
-			if _, err := os.Lstat(filepath.Join(q, "package.json")); packages[parent] || err == nil {
-				packages[q] = true
-			}
-			return nil
-		}
-		if e.Type()&os.ModeSymlink == 0 && !managed && !packages[parent] {
-			only = false
+		if !only {
 			return filepath.SkipAll
 		}
 		return nil

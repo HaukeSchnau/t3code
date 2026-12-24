@@ -55,10 +55,11 @@ func workedWorld(t *testing.T) (worldDir, repoDir, cacheRoot string) {
 	write(t, filepath.Join(repoDir, "node_modules", "left-pad", "index.js"), "module\n")
 	write(t, filepath.Join(repoDir, "node_modules", ".modules.yaml"), "pnpm\n")
 	cache := filepath.Join(worldDir, ".env", "cache")
-	write(t, filepath.Join(cache, "pnpm", "v12", "metadata", "registry", "left-pad.jsonl"), "{}\n")
+	write(t, filepath.Join(cache, "pnpm", "v12", "metadata", "registry", "left-pad.jsonl"), `{"etag":"1"}`+"\n")
 	write(t, filepath.Join(cache, "go-build", "0a", "0a"+strings.Repeat("b", 62)+"-d"), "compiled\n")
 	// What a person or tool put where only a cache, a lock or a login is expected.
-	write(t, filepath.Join(cache, "pnpm", "v11", "metadata", "notes.md"), "in pnpm\n")
+	write(t, filepath.Join(cache, "pnpm", "v11", "metadata", "registry", "notes.jsonl"), "in pnpm\n")
+	write(t, filepath.Join(repoDir, "node_modules", ".cache", "notes.md"), "in a cache\n")
 	run(t, worldDir, "git", "init", "-q", filepath.Join(cache, "uv", "git-v0", "checkouts", "fork"))
 	write(t, filepath.Join(cache, "uv", "git-v0", "checkouts", "fork", "patch.py"), "patched\n")
 	write(t, filepath.Join(worldDir, ".world.lock"), "why it is locked\n")
@@ -161,7 +162,7 @@ func TestVerifiedCapsuleBringsAllWorkBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The links to this host's logins are left out too, whichever it has.
-	for name, want := range map[string]int{"node_modules": 1, "metadata": 1, "go-build": 1, "uv": 0, ".world.lock": 0, ".credentials.json": 0} {
+	for name, want := range map[string]int{"node_modules": 2, "metadata": 1, "go-build": 1, "uv": 0, ".world.lock": 0, ".credentials.json": 0} {
 		if res.LeftOut[name] != want {
 			t.Fatalf("left out %d of %s, want %d: %v", res.LeftOut[name], name, want, res.LeftOut)
 		}
@@ -169,7 +170,12 @@ func TestVerifiedCapsuleBringsAllWorkBack(t *testing.T) {
 	if err := os.RemoveAll(aside); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := taskworld.Unpack(capsule, worldDir, cacheRoot); err != nil {
+	// Its worlds folder may be named through a link.
+	linked := filepath.Join(t.TempDir(), "worlds")
+	if err := os.Symlink(filepath.Dir(worldDir), linked); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := taskworld.Unpack(capsule, filepath.Join(linked, filepath.Base(worldDir)), cacheRoot); err != nil {
 		t.Fatal(err)
 	}
 	if after := state(); after != before {
@@ -177,19 +183,20 @@ func TestVerifiedCapsuleBringsAllWorkBack(t *testing.T) {
 	}
 	run(t, repoDir, "git", "fsck", "--connectivity-only")
 	for path, want := range map[string]string{
-		filepath.Join(repoDir, "a.txt"):                                                           "uncommitted\n",
-		filepath.Join(repoDir, "untracked.txt"):                                                   "untracked\n",
-		filepath.Join(repoDir, ".env"):                                                            "SECRET=1\n",
-		filepath.Join(repoDir, "target", "notes", "plan.md"):                                      "in target\n",
-		filepath.Join(repoDir, "target", ".notes"):                                                "hidden\n",
-		filepath.Join(repoDir, ".direnv", "secrets.sh"):                                           "export KEY=1\n",
-		filepath.Join(repoDir, "sub", "node_modules", "fork", ".env"):                             "KEY=1\n",
-		filepath.Join(repoDir, "..draft"):                                                         "two dots\n",
-		filepath.Join(worldDir, ".env", "cache", "mine", "draft.txt"):                             "draft\n",
-		filepath.Join(worldDir, ".env", "cache", "pnpm", "v11", "metadata", "notes.md"):           "in pnpm\n",
-		filepath.Join(worldDir, ".env", "cache", "uv", "git-v0", "checkouts", "fork", "patch.py"): "patched\n",
-		filepath.Join(worldDir, ".world.lock"):                                                    "why it is locked\n",
-		filepath.Join(worldDir, ".env", "claude", ".credentials.json", "mine.txt"):                "a folder\n",
+		filepath.Join(repoDir, "a.txt"):                                                                "uncommitted\n",
+		filepath.Join(repoDir, "untracked.txt"):                                                        "untracked\n",
+		filepath.Join(repoDir, ".env"):                                                                 "SECRET=1\n",
+		filepath.Join(repoDir, "target", "notes", "plan.md"):                                           "in target\n",
+		filepath.Join(repoDir, "target", ".notes"):                                                     "hidden\n",
+		filepath.Join(repoDir, ".direnv", "secrets.sh"):                                                "export KEY=1\n",
+		filepath.Join(repoDir, "sub", "node_modules", "fork", ".env"):                                  "KEY=1\n",
+		filepath.Join(repoDir, "..draft"):                                                              "two dots\n",
+		filepath.Join(worldDir, ".env", "cache", "mine", "draft.txt"):                                  "draft\n",
+		filepath.Join(worldDir, ".env", "cache", "pnpm", "v11", "metadata", "registry", "notes.jsonl"): "in pnpm\n",
+		filepath.Join(worldDir, ".env", "cache", "uv", "git-v0", "checkouts", "fork", "patch.py"):      "patched\n",
+		filepath.Join(worldDir, ".world.lock"):                                                         "why it is locked\n",
+		filepath.Join(worldDir, ".env", "claude", ".credentials.json", "mine.txt"):                     "a folder\n",
+		filepath.Join(repoDir, "node_modules", ".cache", "notes.md"):                                   "in a cache\n",
 		manifest: edited,
 		filepath.Join(worldDir, "agent-notes", "plan.md"):                                 "plan\n",
 		filepath.Join(worldDir, ".worktrees", "w1", filepath.Base(repoDir), "worker.txt"): "worker\n",
@@ -237,8 +244,8 @@ func TestVerifyRefusesACapsuleThatCannotReplaceItsWorld(t *testing.T) {
 		{"an edited file", "a.txt", "later\n", "a.txt has changed"},
 		{"a new file", "new.txt", "later\n", "new.txt is missing"},
 		{"a new ref", ".git/refs/heads/late", run(t, repo, "git", "rev-parse", "HEAD") + "\n", "refs/heads/late is missing"},
-		{"a secret beside packages", "node_modules/left-pad/.env", "KEY=1\n", "node_modules, which a person may have written in"},
-		{"a file beside packages", "node_modules/todo.txt", "mine\n", "node_modules, which a person may have written in"},
+		{"a secret beside packages", "node_modules/left-pad/.env", "KEY=1\n", "node_modules/left-pad, which a person may have written in"},
+		{"a file beside packages", "node_modules/todo.txt", "mine\n", "node_modules/todo.txt is missing"},
 	} {
 		path := filepath.Join(repo, filepath.FromSlash(change.path))
 		before, readErr := os.ReadFile(path)

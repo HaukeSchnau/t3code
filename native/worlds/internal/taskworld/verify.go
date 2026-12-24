@@ -24,7 +24,7 @@ var ErrCapsuleDiffers = errors.New("the capsule doesn't match its world")
 type VerifyResult struct {
 	Files int   `json:"files"`
 	Bytes int64 `json:"bytes"`
-	// LeftOut counts what the capsule leaves out, by the last part of its path.
+	// LeftOut counts what the capsule leaves out, by the last part of its path, or as node_modules.
 	LeftOut map[string]int `json:"leftOut"`
 }
 
@@ -89,7 +89,13 @@ func Verify(worldDir, sourceDir, capsuleDir, cacheRoot string, asOf int64) (*Ver
 		}
 		return true, err
 	}
-	leftOut := func(slashRel string) { res.LeftOut[path.Base(slashRel)]++ }
+	leftOut := func(slashRel string) {
+		name := path.Base(slashRel)
+		if path.Base(path.Dir(slashRel)) == "node_modules" {
+			name = "node_modules"
+		}
+		res.LeftOut[name]++
+	}
 	err = walkCapsuleFiles(absWorld, leaves, leftOut, func(p, slashRel string, info fs.FileInfo) error {
 		entry, ok := packed[slashRel]
 		if !ok {

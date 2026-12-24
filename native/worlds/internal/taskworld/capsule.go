@@ -210,12 +210,18 @@ func movingCapsuleLeaves(absWorld string, m *Manifest, protectedDirs map[string]
 // shelfCapsuleLeaves leaves out only what `reproducible` recognizes. A folder that merely has a
 // cache's name is carried, since a person may keep something in it.
 func shelfCapsuleLeaves(absWorld string, m *Manifest, protectedDirs map[string]bool) leavesOut {
+	ignored := map[string]bool{}
 	return func(p, slashRel string, d fs.DirEntry) (bool, error) {
 		if d.IsDir() && (isVCSPath(slashRel) || protectedDirs[slashRel]) {
 			return false, nil
 		}
-		if d.IsDir() && d.Name() == "node_modules" && !shouldExcludeCacheDir(absWorld, m, slashRel) {
-			return false, nil
+		if parent := path.Dir(slashRel); path.Base(parent) == "node_modules" {
+			if _, asked := ignored[parent]; !asked {
+				ignored[parent] = shouldExcludeCacheDir(absWorld, m, parent)
+			}
+			if !ignored[parent] {
+				return false, nil
+			}
 		}
 		return reproducible(p, slashRel, d)
 	}
@@ -482,9 +488,13 @@ func UnpackWithFinalDir(archiveDir, targetDir, finalDir, cacheRoot string) (*Man
 	if err != nil {
 		return nil, err
 	}
-	absFinal := absTarget
+	absFinal, err := resolveRealPath(absTarget)
+	if err != nil {
+		return nil, err
+	}
 	if finalDir != "" {
-		absFinal, err = filepath.Abs(finalDir)
+		// Pack recorded the real path, so one through a link is still the same place.
+		absFinal, err = resolveRealPath(finalDir)
 		if err != nil {
 			return nil, err
 		}
@@ -572,7 +582,7 @@ func UnpackWithFinalDir(archiveDir, targetDir, finalDir, cacheRoot string) (*Man
 		return nil, err
 	}
 	// A world that comes back to its place keeps world.toml as a person may have edited it.
-	if m.OriginDir != absFinal {
+	if origin, err := resolveRealPath(m.OriginDir); err != nil || origin != absFinal {
 		m.OriginDir = absFinal
 		if err := SaveManifest(absTarget, m); err != nil {
 			_ = os.RemoveAll(absTarget)
