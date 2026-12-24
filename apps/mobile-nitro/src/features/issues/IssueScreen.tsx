@@ -61,6 +61,7 @@ import {
   refreshIssueLists,
   useIssueAccess,
   useIssueConnected,
+  issueParamsKey,
 } from "./issueAccess.ts";
 import { issueStatus, issueTimeline } from "./issuePresentation.ts";
 import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout.tsx";
@@ -1049,6 +1050,8 @@ function IssueRoute(props: { readonly params: IssueParams }) {
             <KeyboardInset layout={{ flex: 1 }}>
               {list}
               <CommentComposer
+                environmentId={params.environmentId}
+                draftKey={`issue:${issueParamsKey(params)}`}
                 placeholder={
                   access?.comment === true
                     ? m(msg("Leave a comment"))

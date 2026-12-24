@@ -4363,9 +4363,9 @@ const OrchestrationV2InternalCommand = Schema.Union([
     attachments: Schema.optional(Schema.Array(ChatAttachment)),
   }),
   /**
-   * A `turn_end` ask lands only while no user-authored message came after its run, so a slow
-   * detector cannot raise what the user already answered. A page ask replaces the text and run
-   * of the open ask for the same render, which keeps waiting since it was first raised.
+   * A `turn_end` ask lands while its run is active; one for a lost question or failure lands after
+   * its run, while no user-authored message came since. A raise that names an open ask by its id,
+   * or a page ask by its render, changes that ask, which keeps waiting since it was first raised.
    */
   Schema.Struct({
     type: Schema.Literal("thread.ask.raise"),
@@ -4383,7 +4383,7 @@ const OrchestrationV2InternalCommand = Schema.Union([
     type: Schema.Literal("thread.ask.withdraw"),
     commandId: CommandId,
     threadId: ThreadId,
-    renderId: TrimmedNonEmptyString,
+    askId: ThreadAskId,
   }),
   /**
    * A page published a version (`attachmentId`) and, before anyone can see it, its ask: `ask` the

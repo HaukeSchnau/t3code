@@ -1,4 +1,5 @@
 import type { JjStackRow } from "@t3tools/client-runtime/state/vcs";
+import { EnvironmentId } from "@t3tools/contracts";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { useMemo, useState } from "react";
 import { T, useGT, useMessages } from "gt-react-native";
@@ -6,7 +7,7 @@ import { Platform, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppBar } from "../../../components/ui/AppBar";
-import { AppText as Text, AppTextInput as TextInput } from "../../../components/ui/AppText";
+import { AppText as Text } from "../../../components/ui/AppText";
 import { RefreshControl } from "../../../components/ui/RefreshControl";
 import { ScreenContent } from "../../../components/ui/ScreenContent";
 import { cn } from "../../../lib/cn";
@@ -17,6 +18,8 @@ import { useSelectedThreadWorktree } from "../../../state/use-selected-thread-wo
 import { useThreadSelection } from "../../../state/use-thread-selection";
 import { useVcsActionState } from "../../../state/use-vcs-action-state";
 import { vcsEnvironment } from "../../../state/vcs";
+import { DictationField } from "../../voice-input/DictationField";
+import { useDictatedSubmit, useFieldDictation } from "../../voice-input/useFieldDictation";
 import { SheetActionButton } from "./gitSheetComponents";
 import { jjBreadcrumb, jjPushState, jjStackViewFromStatus } from "./jj-stack-presentation";
 
@@ -59,10 +62,21 @@ export function JjStackSheet(props: JjStackSheetProps) {
   const [commitMessage, setCommitMessage] = useState("");
   // Actions report through the thread's progress banner, so the sheet closes first.
   const commit = () => {
+    if (!canCommit) return;
     const message = commitMessage.trim();
     navigation.goBack();
     void jjActions.commit(message);
   };
+  const { environmentId, threadId } = props.route.params;
+  const dictation = useFieldDictation({
+    ownerKey: `jj-commit:${environmentId}:${threadId}`,
+    environmentId: EnvironmentId.make(environmentId),
+    label: gt`Commit message`,
+    lifetime: "screen",
+    readText: () => commitMessage,
+    writeText: setCommitMessage,
+  });
+  const submission = useDictatedSubmit([dictation.ownerKey], commit);
   const push = (createPr: boolean) => {
     if (pushTarget === null) return;
     navigation.goBack();
@@ -111,7 +125,8 @@ export function JjStackSheet(props: JjStackSheetProps) {
         <Text className="text-foreground android:text-base android:font-t3-medium ios:text-sm ios:font-t3-bold">
           <T>Commit message</T>
         </Text>
-        <TextInput
+        <DictationField
+          dictation={dictation}
           multiline
           accessibilityLabel={gt`Commit message`}
           value={commitMessage}
@@ -125,8 +140,8 @@ export function JjStackSheet(props: JjStackSheetProps) {
             icon="checkmark.circle"
             label={gt({ context: "verb, git action" })`Commit`}
             tone="primary"
-            disabled={!canCommit}
-            onPress={commit}
+            disabled={!canCommit || !submission.canSubmit(true)}
+            onPress={() => submission.submit()}
           />
         </View>
       </View>

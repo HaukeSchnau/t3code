@@ -5,10 +5,8 @@ import {
   findProviderHandoffAtRewindBoundary,
   applyOrchestrationV2ThreadVisit,
   pendingGuestMessageCount,
-  ThreadAsk as ThreadAskSchema,
   threadOpenAsks,
   type ThreadAsk,
-  type ThreadOpenAsk,
   ProviderRequestKind,
 } from "@t3tools/contracts";
 import { isUserTurn } from "./userTurn.ts";
@@ -1341,18 +1339,6 @@ export interface ProjectionStoreV2Shape {
     runId: RunId,
   ) => Effect.Effect<OrchestrationV2Run | undefined, ProjectionStoreV2Error>;
   /**
-   * The open asks of the thread's orchestration: its own, its parent's, its children's and its
-   * siblings'. Only listed threads count, since only their asks reach the user.
-   */
-  readonly getOrchestrationOpenAsks: (threadId: ThreadId) => Effect.Effect<
-    {
-      /** The orchestration's top thread, which detections of its threads serialize on. */
-      readonly rootThreadId: ThreadId;
-      readonly groups: ReadonlyArray<OrchestrationOpenAsks>;
-    },
-    ProjectionStoreV2Error
-  >;
-  /**
    * Every question a provider failure closed (`closedByFailure`), with its thread and run, and the
    * sequence they were read at, so a stream from there misses nothing.
    */
@@ -1377,14 +1363,6 @@ export interface ProjectionStoreV2Shape {
     threadId: ThreadId,
     after?: DateTime.Utc,
     skip?: { readonly queued: "skip" },
-  ) => Effect.Effect<OrchestrationV2ConversationMessage | undefined, ProjectionStoreV2Error>;
-  /**
-   * What the user had last said by `at`: the newest `isUserReply` message that arrived by then,
-   * replies bound to an ask included, skipping queued sends cancelled before they ran.
-   */
-  readonly getUserReplyAt: (
-    threadId: ThreadId,
-    at: DateTime.Utc,
   ) => Effect.Effect<OrchestrationV2ConversationMessage | undefined, ProjectionStoreV2Error>;
   /**
    * One snapshot: the `windowSize` runs that ended last, unfinished runs, the runs of `taskIds` and
@@ -1884,17 +1862,6 @@ export function applyToProjection(
 type PayloadRow = {
   readonly payload_json: string;
 };
-
-export interface OrchestrationOpenAsks {
-  readonly threadId: ThreadId;
-  readonly title: string;
-  readonly relation: "this" | "parent" | "child" | "sibling";
-  readonly asks: ReadonlyArray<ThreadOpenAsk>;
-}
-
-const decodeStoredAsks = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(Schema.Array(ThreadAskSchema)),
-);
 
 type ShellAgentWatchRow = {
   readonly watch_id: string;
@@ -9941,21 +9908,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         AND json_type(record.value, '$.versionId') IS NOT NULL
       )
     )`;
-    // Mirrors `isUserReply` (userTurn.ts) for stored messages; keep the two in step. With
-    // `answers`, the newest that answers asks (`isAskAnswer`): it binds no ask and is no command.
-    const latestUserReply = (
-      threadId: ThreadId,
-      window: { readonly after?: DateTime.Utc; readonly at?: DateTime.Utc },
-      want: "answers" | "replies",
-      queued: "skip" | "include" = "include",
+    // Mirrors `isAskAnswer` (`isUserReply` in userTurn.ts, no command) for stored messages that bind
+    // no ask; keep them in step.
+    const getLatestUserReply: ProjectionStoreV2Shape["getLatestUserReply"] = (
+      threadId,
+      after,
+      skip,
     ) => {
       const page = (offset: number) =>
         sql<PayloadRow>`
         SELECT message.payload_json FROM orchestration_v2_projection_messages AS message
         LEFT JOIN orchestration_v2_projection_runs AS run ON run.run_id = message.run_id
         WHERE message.thread_id = ${threadId}
-          ${window.after === undefined ? sql`` : sql`AND message.created_at > ${DateTime.formatIso(window.after)}`}
-          ${window.at === undefined ? sql`` : sql`AND message.created_at <= ${DateTime.formatIso(window.at)}`}
+          ${after === undefined ? sql`` : sql`AND message.created_at > ${DateTime.formatIso(after)}`}
           AND message.role = 'user'
           AND json_extract(message.payload_json, '$.createdBy') = 'user'
           AND json_extract(message.payload_json, '$.creationSource') IS NOT 'provider'
@@ -9968,162 +9933,25 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             AND coalesce(json_array_length(message.payload_json, '$.context.records'), 0) = 0
           )
           AND NOT (run.status IS 'cancelled' AND json_extract(run.payload_json, '$.startedAt') IS NULL)
-          ${queued === "skip" ? sql`AND run.status IS NOT 'queued'` : sql``}
-          ${
-            want === "replies"
-              ? sql``
-              : sql`AND NOT EXISTS (
+          ${skip?.queued === "skip" ? sql`AND run.status IS NOT 'queued'` : sql``}
+          AND NOT EXISTS (
             SELECT 1 FROM json_each(message.payload_json, '$.context.records') AS record
             WHERE ${isBindingRecord}
-          )`
-          }
+          )
         ORDER BY message.created_at DESC, message.message_id DESC
-        LIMIT ${want === "replies" ? 1 : LATEST_REPLY_PAGE} OFFSET ${offset}`;
+        LIMIT ${LATEST_REPLY_PAGE} OFFSET ${offset}`;
       // SQLite cannot read text as `isSlashCommand` does, so commands are passed over here.
       return Effect.gen(function* () {
         for (let offset = 0; ; offset += LATEST_REPLY_PAGE) {
           const rows = yield* page(offset);
           for (const row of rows) {
             const message = yield* decodeMessagePayload(row.payload_json);
-            if (want === "replies" || !isSlashCommand(message)) return message;
+            if (!isSlashCommand(message)) return message;
           }
           if (rows.length < LATEST_REPLY_PAGE) return undefined;
         }
       }).pipe(Effect.mapError(controlReadError(threadId)));
     };
-    const getLatestUserReply: ProjectionStoreV2Shape["getLatestUserReply"] = (
-      threadId,
-      after,
-      skip,
-    ) => latestUserReply(threadId, after === undefined ? {} : { after }, "answers", skip?.queued);
-    const getUserReplyAt: ProjectionStoreV2Shape["getUserReplyAt"] = (threadId, at) =>
-      latestUserReply(threadId, { at }, "replies");
-
-    // Up the parents (lineage, else launch) to the top; a loop or a deep chain stops early.
-    const orchestrationRoot = Effect.fnUntraced(function* (
-      threadId: ThreadId,
-      parent: string | null,
-    ) {
-      const seen = new Set<string>([threadId]);
-      let root: string = threadId;
-      let next = parent;
-      while (next !== null && !seen.has(next) && seen.size < 32) {
-        seen.add(next);
-        root = next;
-        const [row] = yield* sql<{ readonly parent_thread_id: string | null }>`
-          SELECT coalesce(
-            json_extract(thread.payload_json, '$.lineage.parentThreadId'),
-            (
-              SELECT json_extract(message.payload_json, '$.senderThreadId')
-              FROM orchestration_v2_projection_messages AS message
-              WHERE message.thread_id = thread.thread_id AND message.role = 'user'
-              ORDER BY message.created_at, message.message_id
-              LIMIT 1
-            )
-          ) AS parent_thread_id
-          FROM orchestration_v2_projection_threads AS thread
-          WHERE thread.thread_id = ${next}`;
-        next = row?.parent_thread_id ?? null;
-      }
-      return ThreadId.make(root);
-    });
-
-    // A thread's parent is its lineage parent, else the thread whose agent launched it: the sender
-    // of its first message. Only threads that ask are read, so siblings need no index.
-    const getOrchestrationOpenAsks: ProjectionStoreV2Shape["getOrchestrationOpenAsks"] = (
-      threadId,
-    ) =>
-      sql<{
-        readonly thread_id: string;
-        readonly title: string;
-        readonly parent_thread_id: string | null;
-        readonly listed: number;
-        readonly asks_json: string | null;
-      }>`
-        SELECT
-          thread.thread_id,
-          thread.title,
-          coalesce(
-            json_extract(thread.payload_json, '$.lineage.parentThreadId'),
-            (
-              SELECT json_extract(message.payload_json, '$.senderThreadId')
-              FROM orchestration_v2_projection_messages AS message
-              WHERE message.thread_id = thread.thread_id AND message.role = 'user'
-              ORDER BY message.created_at, message.message_id
-              LIMIT 1
-            )
-          ) AS parent_thread_id,
-          (
-            coalesce(json_extract(thread.payload_json, '$.lineage.relationshipToParent'), '') <> 'subagent'
-            AND coalesce(json_extract(thread.payload_json, '$.lineage.sideChat'), 0) = 0
-            AND coalesce(json_extract(thread.payload_json, '$.lineage.workflowStep'), 0) = 0
-          ) AS listed,
-          json_extract(thread.payload_json, '$.asks') AS asks_json
-        FROM (
-          SELECT ${threadId} AS thread_id
-          UNION
-          -- Threads with an open ask. The text match can only widen the set; the JSON check below
-          -- decides. A partial index on this predicate comes with main's migration 175.
-          SELECT thread_id FROM orchestration_v2_projection_threads
-          WHERE deleted_at IS NULL
-            AND archived_at IS NULL
-            AND instr(payload_json, '"status":"open"') > 0
-        ) AS candidate
-        JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = candidate.thread_id
-        WHERE thread.deleted_at IS NULL
-          AND thread.archived_at IS NULL
-          AND (
-            thread.thread_id = ${threadId}
-            OR EXISTS (
-              SELECT 1 FROM json_each(thread.payload_json, '$.asks') AS ask
-              WHERE json_extract(ask.value, '$.status') = 'open'
-            )
-          )`.pipe(
-        Effect.flatMap((rows) => {
-          const own = rows.find((row) => row.thread_id === threadId);
-          if (own === undefined) return Effect.succeed({ rootThreadId: threadId, groups: [] });
-          const parent = own.parent_thread_id;
-          const relation = (row: (typeof rows)[number]): OrchestrationOpenAsks["relation"] | null =>
-            row.thread_id === threadId
-              ? "this"
-              : row.thread_id === parent
-                ? "parent"
-                : row.parent_thread_id === threadId
-                  ? "child"
-                  : parent !== null && row.parent_thread_id === parent
-                    ? "sibling"
-                    : null;
-          return Effect.forEach(rows, (row) => {
-            const related = relation(row);
-            if (related === null || row.listed !== 1 || row.asks_json === null) {
-              return Effect.succeed([]);
-            }
-            return decodeStoredAsks(row.asks_json).pipe(
-              Effect.map((asks) => {
-                const open = threadOpenAsks(asks);
-                return open.length === 0
-                  ? []
-                  : [
-                      {
-                        threadId: ThreadId.make(row.thread_id),
-                        title: row.title,
-                        relation: related,
-                        asks: open,
-                      },
-                    ];
-              }),
-              // One thread's unreadable asks must not hide the others'.
-              Effect.orElseSucceed(() => []),
-            );
-          }).pipe(
-            Effect.zipWith(orchestrationRoot(threadId, parent), (groups, rootThreadId) => ({
-              rootThreadId,
-              groups: groups.flat(),
-            })),
-          );
-        }),
-        Effect.mapError(controlReadError(threadId)),
-      );
 
     const getFailureClosedQuestions = Effect.fn("ProjectionStore.getFailureClosedQuestions")(
       function* () {
@@ -15426,8 +15254,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getDelegatedChildControls: readOnReader(getDelegatedChildControls),
       getRun: readOnReader(getRun),
       getLatestUserReply: readOnReader(getLatestUserReply),
-      getUserReplyAt: readOnReader(getUserReplyAt),
-      getOrchestrationOpenAsks: readOnReader(getOrchestrationOpenAsks),
       getFailureClosedQuestions: readOnReader(getFailureClosedQuestions),
       canStartQueuedRun: readOnReader(canStartQueuedRun),
       getHeldQueuedRuns: readOnReader(getHeldQueuedRuns),

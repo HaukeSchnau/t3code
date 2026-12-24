@@ -7,7 +7,7 @@ import { ScrollView, View, useWindowDimensions } from "react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
 
-import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
+import { AppText as Text } from "../../components/ui/AppText";
 import { KeyboardSheetBody } from "../../components/ui/KeyboardSheetBody";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { ComposerAttachmentStrip } from "../../components/ComposerAttachmentStrip";
@@ -30,6 +30,8 @@ import {
 } from "./reviewCommentSelection";
 import { useAppearanceCodeSurface } from "../settings/appearance/useAppearanceCodeSurface";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
+import { DictationField, DictationLevels } from "../voice-input/DictationField";
+import { useDictatedSubmit, useFieldDictation } from "../voice-input/useFieldDictation";
 import { changeTone, DiffTokenText, ReviewChangeBar } from "./reviewDiffRendering";
 import { highlightReviewSelectedLines } from "./highlightReviewSelectedLines";
 import type { ReviewRenderableLineRow } from "./reviewModel";
@@ -194,6 +196,18 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
     commitReviewComment(commentText);
   };
 
+  const dictation = useFieldDictation({
+    ownerKey: `diff-comment:${environmentId}:${threadId}`,
+    environmentId,
+    label: gt`Add Comment`,
+    lifetime: "screen",
+    readText: () => commentText,
+    writeText: setCommentText,
+  });
+  const submission = useDictatedSubmit<"quote" | "comment">([dictation.ownerKey], (kind) =>
+    kind === "quote" ? handleQuote() : handleSubmit(),
+  );
+
   return (
     <View className="flex-1 bg-sheet">
       <SheetHeader title={gt`Add Comment`} onClose={dismissComposer} />
@@ -215,16 +229,16 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
                 })`Quote`}
                 icon="quote.bubble"
                 label={gt({ context: "verb, quotes selected code into the prompt" })`Quote`}
-                disabled={!canQuote}
-                onPress={handleQuote}
+                disabled={!submission.canSubmit(canQuote)}
+                onPress={() => submission.submit("quote")}
               />
               <ControlPill
                 accessibilityLabel={gt({ context: "verb, submit button" })`Comment`}
                 icon="arrow.up"
                 label={gt({ context: "verb, submit button" })`Comment`}
                 variant="primary"
-                disabled={!canSubmit}
-                onPress={handleSubmit}
+                disabled={!submission.canSubmit(canSubmit)}
+                onPress={() => submission.submit("comment")}
               />
             </>
           ) : undefined
@@ -301,13 +315,18 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
             </View>
 
             <View className="min-h-0 flex-1 gap-2">
+              <DictationLevels dictation={dictation} />
               <Text className="text-sm font-t3-bold text-foreground">
                 <T context="noun, field label">Comment</T>
               </Text>
               <View className="min-h-[132px] flex-1 overflow-hidden rounded-[20px] border border-border bg-card">
                 <View className="min-h-0 flex-1 px-4 pt-3.5">
                   <TextInputWrapper onPaste={handleNativePaste} style={{ flex: 1, minHeight: 0 }}>
-                    <TextInput
+                    <DictationField
+                      dictation={dictation}
+                      fill
+                      clipped
+                      containerClassName="min-h-0 flex-1"
                       autoFocus
                       multiline
                       scrollEnabled

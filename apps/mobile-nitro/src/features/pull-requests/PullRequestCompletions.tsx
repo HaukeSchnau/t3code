@@ -95,6 +95,12 @@ export function usePullRequestCompletions(input: {
         : { text: change.text, at: range.start },
     );
   };
+  const changeText = (change: Parameters<typeof track>[0]) => {
+    input.onChangeText(change.text);
+    // Compared by text because the native input may echo `setText` back as a change.
+    setClosed((current) => (current?.text === change.text ? current : null));
+    track(change);
+  };
   return {
     kind: trigger?.kind ?? null,
     candidates,
@@ -102,14 +108,12 @@ export function usePullRequestCompletions(input: {
     failed: result._tag === "Failure",
     inputProps: {
       ref,
-      onTextChanged: (change: Parameters<typeof track>[0]) => {
-        input.onChangeText(change.text);
-        // Compared by text because the native input may echo `setText` back as a change.
-        setClosed((current) => (current?.text === change.text ? current : null));
-        track(change);
-      },
+      onTextChanged: changeText,
       onSelectionChanged: track,
     },
+    /** For a write the native input does not report, so a suggestion never completes older text. */
+    replaceText: (text: string, selection: { readonly start: number; readonly end: number }) =>
+      changeText({ text, selectedTextRange: selection }),
     select: (completion: PullRequestCompletion) => {
       if (trigger === null || caret === null) return;
       const next = insertPullRequestCompletion(caret.text, trigger, completion.token);

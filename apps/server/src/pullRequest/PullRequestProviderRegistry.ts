@@ -28,9 +28,10 @@ export function fromProviders(
 export const make = Effect.gen(function* () {
   const drivers = yield* BuiltInDrivers.SourceControlDrivers;
   return PullRequestProviderRegistry.of({
-    get: Effect.fn("PullRequestProviderRegistry.get")((kind) =>
-      drivers.get(kind).pipe(Effect.map((instance) => instance?.pullRequests ?? null)),
-    ),
+    // Untraced, like the driver lookup it wraps.
+    get: Effect.fnUntraced(function* (kind) {
+      return (yield* drivers.get(kind))?.pullRequests ?? null;
+    }),
     loaded: () => drivers.loaded().flatMap((instance) => instance.pullRequests ?? []),
   });
 });

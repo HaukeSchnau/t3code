@@ -40,6 +40,14 @@ import {
 
 type ThreadRef = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
 
+/** Adds answers that will not be sent to the thread's composer: they are the user's own words. */
+function keepInComposer(ref: ThreadRef, answers: ReadonlyArray<string>) {
+  void waitForComposerDraftsLoaded().then(() => {
+    const text = readComposerDraft(`${ref.environmentId}:${ref.threadId}`).text;
+    queueComposerDraft(ref, appendUnsentAnswers(text, answers), "append");
+  });
+}
+
 /** Edited answers per request; suggested answers show until the user changes them. */
 export const userInputDraftsAtom = Atom.make<
   Record<string, Record<string, PendingUserInputDraftAnswer>>
@@ -55,16 +63,7 @@ export const respondingRequestsAtom = Atom.make<Readonly<Record<string, true>>>(
 onThreadRequestsResolved(({ environmentId, threadId, pendingRequestIds, unansweredRequestIds }) => {
   const drafts = appAtomRegistry.get(userInputDraftsAtom);
   const unsentAnswers = unsentCustomAnswers(drafts, environmentId, threadId, unansweredRequestIds);
-  if (unsentAnswers.length > 0) {
-    void waitForComposerDraftsLoaded().then(() => {
-      const text = readComposerDraft(`${environmentId}:${threadId}`).text;
-      queueComposerDraft(
-        { environmentId, threadId },
-        appendUnsentAnswers(text, unsentAnswers),
-        "append",
-      );
-    });
-  }
+  if (unsentAnswers.length > 0) keepInComposer({ environmentId, threadId }, unsentAnswers);
   const pruned = pruneResolvedUserInputDrafts(drafts, environmentId, threadId, pendingRequestIds);
   if (pruned !== drafts) appAtomRegistry.set(userInputDraftsAtom, pruned);
 });
@@ -108,13 +107,7 @@ export function selectUserInputOption(
     displaced = displacedCustomAnswer(draft, next);
     return next;
   });
-  // The typed text is the user's own words: keep it in the thread's composer, not nowhere.
-  if (displaced) {
-    void waitForComposerDraftsLoaded().then(() => {
-      const text = readComposerDraft(`${ref.environmentId}:${ref.threadId}`).text;
-      queueComposerDraft(ref, appendUnsentAnswers(text, [displaced]), "append");
-    });
-  }
+  if (displaced) keepInComposer(ref, [displaced]);
 }
 
 export function setUserInputCustomAnswer(
@@ -126,6 +119,47 @@ export function setUserInputCustomAnswer(
   updateDraft(ref, request, question, (draft) =>
     setPendingUserInputCustomAnswer(question, draft, text),
   );
+}
+
+export function userInputAnswerKey(
+  ref: ThreadRef,
+  request: ThreadPendingUserInput,
+  question: ThreadUserInputQuestion,
+): string {
+  return JSON.stringify([
+    userInputDraftKey(ref.environmentId, ref.threadId, request.requestId),
+    question.id,
+  ]);
+}
+
+/** Whether the request still takes answers, as far as this device knows. */
+function userInputPending(ref: ThreadRef, request: ThreadPendingUserInput): boolean {
+  const pending = appAtomRegistry.get(environmentThreadDetails.pendingRequestsAtom(ref));
+  return (
+    pending === null || pending.userInputs.some((entry) => entry.requestId === request.requestId)
+  );
+}
+
+/** The written answer a dictation adds to; empty once the request closed and its draft moved on. */
+export function readDictatedAnswer(
+  ref: ThreadRef,
+  request: ThreadPendingUserInput,
+  question: ThreadUserInputQuestion,
+): string {
+  if (!userInputPending(ref, request)) return "";
+  const drafts = userInputDrafts(appAtomRegistry.get(userInputDraftsAtom), ref, request);
+  return drafts[question.id]?.customAnswer ?? "";
+}
+
+/** Keeps a dictated answer, in the thread's composer when the request closed while recording. */
+export function writeDictatedAnswer(
+  ref: ThreadRef,
+  request: ThreadPendingUserInput,
+  question: ThreadUserInputQuestion,
+  text: string,
+) {
+  if (userInputPending(ref, request)) setUserInputCustomAnswer(ref, request, question, text);
+  else keepInComposer(ref, [text]);
 }
 
 async function whileResponding<A>(requestId: RuntimeRequestId, run: () => Promise<A>) {

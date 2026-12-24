@@ -47,15 +47,12 @@ Threads don't require a project. Pick **No project** (or press `mod+alt+n` on we
 Threads that wait on you sit under **Needs you** at the top of the sidebar, above your pins, with
 the one waiting longest first. A thread is there while its agent waits for an approval, an answer,
 a secret or a sign-in, or while a subagent or a guest's message waits on you. It is also there when
-an agent ends its turn on a question or a decision it needs from you, or shows a
+an agent asks you for something while it keeps working or waits for other agents, or shows a
 [page that waits for you](html-renders.md#pages-that-wait-for-you). The decision shows under the
 thread's title; hover the row on web and desktop to see why it matters and the choices the agent
-offered. T3 Code spots these with the model in **Settings → Threads → Text generation model**, so
-each finished turn costs one short request to it. It leans toward not asking: a turn that waits on
-another thread or service, says it will ask you later, or repeats your own question is not one, and
-neither is a decision that a related thread already asks you. A thread its agent started, the
-thread that started it and the other threads that one started count as related, so one problem asks
-you once.
+offered. A thread can hold several asks, and each waits until you answer or dismiss it, or the agent
+withdraws it. Agents raise these themselves: a question an agent only writes into a message does not
+put its thread here.
 
 When an agent offered choices, the line at the end of the thread and the triage card show them as
 buttons, and picking one sends it as your answer to that ask. On iOS and Android, tap the ask above
@@ -63,7 +60,7 @@ the composer to open its card with the choices and a reply box. A reply sent thi
 triage card or from a notification names the ask it answers, and answers only that one: another
 open ask keeps waiting. A reply you started typing on a triage card stays with the ask that was on
 the card when you started, also when a newer ask takes its place, and the card says so. If that ask
-had already ended, because a newer one replaced it or you answered it elsewhere, the reply still
+had already ended, because you answered it elsewhere or the agent withdrew it, the reply still
 goes out, the agent is told it answers the older ask, and the message shows **Older ask**. The same
 happens when a page changed what it asks after you saw it: your reply answers what you saw, and the
 page's new question keeps waiting.
@@ -102,9 +99,9 @@ clear it.
 
 Notifications follow the same idea. You hear about a thread when it starts needing you, including
 a guest's message, and when a run fails and T3 does not resume it. A finished turn notifies you only when you started it with a message of your own, and
-right away. If it turns out to end on a question, the question takes the finished notification's
-place without a second sound. Turns that a wake, a watcher, another agent or a scheduled task
-started end quietly, unless they end on a question. They leave the thread where it was in the list.
+right away. An agent's question notifies you as soon as it asks; if it still waits when the turn
+ends, you get no separate finished notification. Turns that a wake, a watcher, another agent or a
+scheduled task started end quietly. They leave the thread where it was in the list.
 If you settled the thread, any of them brings it back without a sound, so you see what happened
 next. A snoozed thread notifies you only of what wakes it.
 

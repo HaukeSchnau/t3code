@@ -10,6 +10,7 @@ import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environ
 import {
   EMPTY_NEEDS_YOU_DECK,
   makeNeedsYouDraftStore,
+  needsYouDeckAt,
   needsYouDeckIndex,
   needsYouDeckKey,
   needsYouDeckThreads,
@@ -174,9 +175,17 @@ export function TriagePage() {
             // Each thread gets its own card, so its reply box and page never carry over.
             key={needsYouDeckKey(thread)}
             onStep={step}
+            onOpen={() =>
+              setStored(needsYouDeckAt({ environmentId: thread.environmentId, id: thread.id }))
+            }
             thread={thread}
             threadRef={scopeThreadRef(thread.environmentId, thread.id)}
             draft={session.drafts[needsYouDeckKey(thread)] ?? ""}
+            readDraft={() => {
+              const { drafts, draftTargets } = triageDrafts.getSnapshot();
+              const key = needsYouDeckKey(thread);
+              return { text: drafts[key] ?? "", target: draftTargets[key] };
+            }}
             draftTarget={session.draftTargets[needsYouDeckKey(thread)]}
             sending={sending}
             onDraftChange={(text, start) =>

@@ -74,7 +74,12 @@ const run = (id: string, ordinal: number, completedMinute: number) => ({
   status: "completed" as const,
   completedAt: at(completedMinute),
 });
-const runs = [run("run-1", 1, 10), run("run-2", 2, 20), run("run-3", 3, 25)];
+const runs = [
+  run("run-1", 1, 10),
+  run("run-2", 2, 20),
+  run("run-3", 3, 25),
+  { id: RunId.make("run-now"), completedAt: null },
+];
 
 const open = (id: string, source: ThreadAsk["source"], minute: number): ThreadAsk => ({
   id: ThreadAskId.make(id),
@@ -125,44 +130,33 @@ const statuses = (decided: OrchestrationV2AppThread) =>
   (decided.asks ?? []).map((ask) => `${ask.id}:${ask.status}`);
 
 describe("decideThreadAskCommand", () => {
-  it("raises a turn-end ask and lets a later run's ask replace it", () => {
-    const first = decide(thread(), raise("a", turnEnd("run-2")));
+  it("raises an agent's asks while its run goes on, side by side and once per text", () => {
+    const first = decide(thread(), raise("a", turnEnd("run-now"), "Approve the release?"));
     expect(statuses(first)).toEqual(["a:open"]);
-    expect(first.asks?.[0]).not.toHaveProperty("options");
-    const second = decide(first, raise("b", turnEnd("run-3")));
-    expect(statuses(second)).toEqual(["a:replaced", "b:open"]);
-    expect(second.asks?.[0]?.resolvedAt).toBe(DateTime.formatIso(now));
-  });
-
-  it("drops a turn-end ask the user replied to after the run ended, not before", () => {
-    const current = thread();
-    expect(decide(current, raise("a", turnEnd("run-2")), at(21))).toBe(current);
-    expect(statuses(decide(current, raise("a", turnEnd("run-2")), at(15)))).toEqual(["a:open"]);
-  });
-
-  it("follows completion and arrival order when queued runs finish out of order", () => {
-    // run-2 was queued first but ended last; the reply that started run-3 came before that.
-    const reordered = [run("run-2", 2, 27), run("run-3", 3, 25)];
-    const current = thread({ asks: [open("b", turnEnd("run-3"), 26)] });
-    expect(statuses(decide(current, raise("a", turnEnd("run-2")), at(15), reordered))).toEqual([
-      "b:replaced",
-      "a:open",
-    ]);
-  });
-
-  it.each(["open", "answered", "dismissed", "replaced"] as const)(
-    "drops an older run's late ask under a newer run's %s ask",
-    (status) => {
-      const current = thread({ asks: [{ ...open("b", turnEnd("run-3"), 26), status }] });
-      expect(decide(current, raise("a", turnEnd("run-2")))).toBe(current);
-    },
-  );
-
-  it("raises a run's ask only once, even after it was answered", () => {
-    const current = thread({
-      asks: [{ ...open("a", turnEnd("run-2"), 21), status: "answered" }],
+    const second = decide(first, raise("b", turnEnd("run-now"), "Rotate the token?"));
+    expect(statuses(second)).toEqual(["a:open", "b:open"]);
+    expect(decide(second, raise("c", turnEnd("run-now"), "Approve the release?"))).toBe(second);
+    expect(decide(second, raise("d", turnEnd("run-3"), "Too late?"))).toBe(second);
+    // Once it ended, the same line is a new ask.
+    const dismissed = decide(second, {
+      type: "thread.ask.dismiss",
+      commandId: CommandId.make("dismiss:a"),
+      threadId,
+      askId: ThreadAskId.make("a"),
     });
-    expect(decide(current, raise("again", turnEnd("run-2")))).toBe(current);
+    expect(
+      statuses(decide(dismissed, raise("c", turnEnd("run-now"), "Approve the release?"))),
+    ).toEqual(["a:dismissed", "b:open", "c:open"]);
+  });
+
+  it("changes an open ask of the agent in place, and never one that ended", () => {
+    const asked = open("a", turnEnd("run-2"), 11);
+    const current = thread({ asks: [{ ...asked, options: ["Yes", "No"], why: "Blocked." }] });
+    const changed = decide(current, raise("a", turnEnd("run-now"), "Ship on Monday?"));
+    expect(changed.asks).toEqual([{ ...asked, text: "Ship on Monday?" }]);
+    expect(changed.returnedAt).toBe(current.returnedAt);
+    const answered = thread({ asks: [{ ...asked, status: "answered" }] });
+    expect(decide(answered, raise("a", turnEnd("run-now"), "Ship on Monday?"))).toBe(answered);
   });
 
   it("raises a lost question's ask once its run ended, unless the user wrote after", () => {
@@ -174,14 +168,6 @@ describe("decideThreadAskCommand", () => {
     expect(statuses(raised)).toEqual(["a:open"]);
     expect(raised.asks?.[0]?.lostQuestion).toEqual(lostQuestion);
     expect(decide(raised, raiseLost("a", "run-2"), null, failed)).toBe(raised);
-  });
-
-  it("keeps a lost question beside the detector's asks: neither replaces the other", () => {
-    const lost = decide(thread(), raiseLost("lost", "run-1"));
-    const detected = decide(lost, raise("t", turnEnd("run-2")));
-    expect(statuses(detected)).toEqual(["lost:open", "t:open"]);
-    const later = decide(detected, raise("t2", turnEnd("run-3")));
-    expect(statuses(later)).toEqual(["lost:open", "t:replaced", "t2:open"]);
   });
 
   it("keeps one ask per page, whose line a later version changes", () => {
@@ -238,7 +224,7 @@ describe("decideThreadAskCommand", () => {
     );
   });
 
-  it("withdraws only the open ask of the named page", () => {
+  it("withdraws only the named ask", () => {
     const current = thread({
       asks: [open("p1", page("render-1"), 1), open("p2", page("render-2"), 2)],
     });
@@ -246,7 +232,7 @@ describe("decideThreadAskCommand", () => {
       type: "thread.ask.withdraw",
       commandId: CommandId.make("withdraw"),
       threadId,
-      renderId: "render-1",
+      askId: ThreadAskId.make("p1"),
     };
     expect(statuses(decide(current, withdraw))).toEqual(["p1:withdrawn", "p2:open"]);
   });
@@ -379,12 +365,6 @@ describe("failed-run asks", () => {
     expect(cancel(newer)).toEqual(["old:answered", "new:open"]);
   });
 
-  it("neither replaces a detected turn-end ask nor is replaced by one", () => {
-    const failed = decide(thread(), raiseFailed("f", "run-1"), null, failedRuns);
-    const detected = decide(failed, raise("detected", turnEnd("run-2")));
-    expect(statuses(detected)).toEqual(["f:open", "detected:open"]);
-  });
-
   it("ends when a run that started after the failure completed", () => {
     const failed = decide(thread(), raiseFailed("f", "run-2"), null, failedRuns);
     const asks = failed.asks ?? [];
@@ -447,7 +427,7 @@ describe("user replies", () => {
   });
 
   it.each(["open", "dismissed"] as const)(
-    "leaves an answered ask closed when a newer %s ask took its place",
+    "leaves an answered page ask closed when a newer %s ask took its place",
     (status) => {
       const answered = threadAfterUserReply(
         thread({ asks: [open("t", turnEnd("run-1"), 11), open("p", page("render-1"), 12)] }),
@@ -458,13 +438,14 @@ describe("user replies", () => {
         ...answered,
         asks: [
           ...(answered.asks ?? []),
-          { ...open("t2", turnEnd("run-2"), 21), status },
+          { ...open("t2", turnEnd("run-1"), 21), status },
           { ...open("p2", page("render-1"), 22), status },
         ],
       };
-      expect(threadAfterCancelledReply(newer, replyId, now, { messages: [], runs: [] })).toBe(
-        newer,
-      );
+      // Asks the agent raises itself take no place, so that one opens again.
+      expect(
+        statuses(threadAfterCancelledReply(newer, replyId, now, { messages: [], runs: [] })),
+      ).toEqual(["t:open", "p:answered", `t2:${status}`, `p2:${status}`]);
     },
   );
 

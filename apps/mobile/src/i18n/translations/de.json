@@ -3247,6 +3247,8 @@
   "d3a26798256de86d": [["count", "plural", { "one": ["Versucht, ", ["count"], " HTML-Seite zu rendern"], "other": ["Versucht, ", ["count"], " HTML-Seiten zu rendern"] }]],
   "2fdb19ea67ff5c1b": [["count", "plural", { "one": [["count"], " Nachricht gesendet"], "other": [["count"], " Nachrichten gesendet"] }]],
   "d614e1263207ab30": [["count", "plural", { "one": ["Versucht, ", ["count"], " Nachricht zu senden"], "other": ["Versucht, ", ["count"], " Nachrichten zu senden"] }]],
+  "02dd95ad9b6d0de3": [["count", "plural", { "one": [["count"], " Frage gestellt"], "other": [["count"], " Fragen gestellt"] }]],
+  "ee0b7c365ae31ad0": [["count", "plural", { "one": ["Versucht, ", ["count"], " Frage zu stellen"], "other": ["Versucht, ", ["count"], " Fragen zu stellen"] }]],
   "8c1d2bab52241228": [["count", "plural", { "one": ["Threads ", ["count"], "-mal aufgelistet"], "other": ["Threads ", ["count"], "-mal aufgelistet"] }]],
   "5939640a1b139c05": [["count", "plural", { "one": ["Versucht, Threads ", ["count"], "-mal aufzulisten"], "other": ["Versucht, Threads ", ["count"], "-mal aufzulisten"] }]],
   "231ec63090e5651e": [["count", "plural", { "one": ["Aufgabenstatus ", ["count"], "-mal geprüft"], "other": ["Aufgabenstatus ", ["count"], "-mal geprüft"] }]],
@@ -5161,6 +5163,7 @@
     ["status", "select", { "completed": "HTML-Seite gerendert", "declined": "Rendern einer HTML-Seite abgelehnt", "failed": "HTML-Seite konnte nicht gerendert werden", "inProgress": "HTML-Seite wird gerendert", "other": "HTML-Seite wird gerendert", "stopped": "Rendern einer HTML-Seite abgebrochen" }]
   ],
   "cee760b7b971a842": [["status", "select", { "completed": "Nachricht gesendet", "declined": "Senden einer Nachricht abgelehnt", "failed": "Nachricht konnte nicht gesendet werden", "inProgress": "Nachricht wird gesendet", "other": "Nachricht wird gesendet", "stopped": "Senden einer Nachricht abgebrochen" }]],
+  "4b0ae30fcfbf0afa": [["status", "select", { "completed": "Frage gestellt", "declined": "Stellen einer Frage abgelehnt", "failed": "Frage konnte nicht gestellt werden", "inProgress": "Frage wird gestellt", "other": "Frage wird gestellt", "stopped": "Stellen einer Frage abgebrochen" }]],
   "e9425ec49c42b470": "Gedanke",
   "547f96861c267f10": "Datei gelesen",
   "7e2c9d593ebbeb07": [["path"], " +", ["count"], " weitere"],

@@ -103,7 +103,8 @@ export const make = Effect.gen(function* () {
 
   return SourceControlDrivers.of({
     kinds,
-    get: Effect.fn("SourceControlDrivers.get")(function* (kind) {
+    // Untraced: a project read looks a driver up for every folder. `build` traces the one that loads.
+    get: Effect.fnUntraced(function* (kind) {
       const driver = drivers.get(kind);
       return driver === undefined ? null : yield* Cache.get(builds, driver);
     }),

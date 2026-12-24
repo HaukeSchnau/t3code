@@ -247,7 +247,7 @@ export interface SubjectState {
   readonly shell: Shell | null;
   /** The need (or a reminder's need) is still open where it lives; true for runs. */
   readonly needOpen: boolean;
-  /** A completion whose run has an ask, or a failure a lost question's ask took the place of. */
+  /** A completion whose run left an ask open, or a failure a lost question's ask took the place of. */
   readonly superseded: boolean;
   /** The thread waits on a child thread's request, which also wakes a snoozed thread. */
   readonly childWaits: boolean;
@@ -257,8 +257,22 @@ export interface SubjectState {
 export const failedRunSubjectId = (runId: string, endedAtMs: number) => `run:${runId}@${endedAtMs}`;
 
 /**
- * The failure alert a lost question's or a failed run's ask takes the place of, as a turn-end ask
- * takes its run's Done. Only the exit it was raised for: a run that failed again has another subject.
+ * The Done an ask takes the place of, when its run ended before `until`. An agent asks while its
+ * run goes on, so an ask that ended before its run did leaves the run its Done; one still open then
+ * takes the Done's place for good. A page's ask always does, unless the agent withdrew it.
+ */
+export const askReplacedDone = (ask: Pick<ThreadAsk, "source" | "status" | "resolvedAt">) => {
+  if (ask.source.runId === undefined) return undefined;
+  const id = `run:${ask.source.runId}`;
+  if (ask.source.type === "page") {
+    return ask.status === "withdrawn" ? undefined : { id, until: Infinity };
+  }
+  return { id, until: millis(ask.status === "open" ? null : ask.resolvedAt) ?? Infinity };
+};
+
+/**
+ * The failure alert a lost question's or a failed run's ask takes the place of. Only the exit it
+ * was raised for: a run that failed again has another subject.
  */
 export const askReplacedFailure = (
   ask: Pick<ThreadAsk, "source" | "lostQuestion" | "failedRun">,

@@ -17,7 +17,7 @@ import { T3UIKit } from "app-t3uikit";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useMemo, useState } from "react";
-import { MaskedView, renderRoot, Text, TextInput, View, ViewController } from "nitro-ui-renderer";
+import { MaskedView, renderRoot, Text, View, ViewController } from "nitro-ui-renderer";
 
 import monoFont from "../../assets/fonts/MesloLGS-NF-Regular.ttf";
 import { currentFormattingLocale, m as mNow, useMessages } from "../../i18n/messages.ts";
@@ -31,6 +31,8 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { alert, copyText } from "../../ui/uikit.ts";
+import { useDictatedSubmit, useSheetDictationField } from "../voice/dictationField.ts";
+import { DictationInput } from "../voice/DictationInput.tsx";
 import {
   assistantCitationDraftWithinLimit,
   extractQuotablePassages,
@@ -340,6 +342,23 @@ function AssistantCitationSheetContent(props: {
     }
     props.onClose();
   };
+  const editComment = (text: string) =>
+    setComment(text.slice(0, ASSISTANT_CITATION_MAX_COMMENT_LENGTH));
+  const dictation = useSheetDictationField({
+    ownerKey: `quote-comment:${citation.environmentId}:${citation.threadId}:${citation.messageId}`,
+    environmentId: citation.environmentId,
+    label: m(msg({ context: "noun" })`Comment`),
+    disabled: false,
+    lifetime: "screen",
+    readText: () => comment,
+    writeText: editComment,
+    maxLength: ASSISTANT_CITATION_MAX_COMMENT_LENGTH,
+  });
+  const dictated = useDictatedSubmit<"save" | "open-thread">([dictation.ownerKey], (action) => {
+    if (commentTooLong) return;
+    saveAndClose();
+    if (action === "open-thread") props.onOpenThread?.(citation);
+  });
 
   return (
     <ScrollPage
@@ -375,13 +394,12 @@ function AssistantCitationSheetContent(props: {
       {props.onCommentChange ? (
         <GroupedSection title={m(msg({ context: "noun" })`Comment`)}>
           <View layout={{ padding: 12, gap: 8 }}>
-            <TextInput
+            <DictationInput
+              dictation={dictation}
               multiline
               defaultValue={comment}
               placeholder={m(msg("Add an optional comment…"))}
-              onTextChanged={(change) =>
-                setComment(change.text.slice(0, ASSISTANT_CITATION_MAX_COMMENT_LENGTH))
-              }
+              onTextChanged={(change) => editComment(change.text)}
               layout={{ minHeight: 84, height: undefined }}
             />
             {commentTooLong ? (
@@ -393,13 +411,13 @@ function AssistantCitationSheetContent(props: {
                 )}
               </Text>
             ) : null}
-            {commentChanged ? (
+            {commentChanged || dictated.activeOwner !== null ? (
               <Button
                 label={m(msg("Save comment"))}
                 tone="primary"
                 compact
-                disabled={commentTooLong}
-                onPress={saveAndClose}
+                disabled={!dictated.allows(!commentTooLong)}
+                onPress={() => dictated.submit("save")}
               />
             ) : null}
           </View>
@@ -422,11 +440,7 @@ function AssistantCitationSheetContent(props: {
                   key="go"
                   icon="arrow.up.right"
                   label={m(msg("Go to message"))}
-                  onPress={() => {
-                    if (commentTooLong) return;
-                    saveAndClose();
-                    props.onOpenThread?.(citation);
-                  }}
+                  onPress={() => dictated.submit("open-thread")}
                 />,
               ]
             : []),
@@ -519,6 +533,19 @@ function QuoteAssistantMessageContent(props: {
     const trimmedComment = comment.trim();
     props.onCite(trimmedComment ? withAssistantCitationComment(base, trimmedComment) : base);
   };
+  const editComment = (text: string) =>
+    setComment(text.slice(0, ASSISTANT_CITATION_MAX_COMMENT_LENGTH));
+  const dictation = useSheetDictationField({
+    ownerKey: `quote-comment:${props.environmentId}:${props.threadId}:${props.messageId}`,
+    environmentId: props.environmentId,
+    label: m(msg({ context: "noun" })`Comment`),
+    disabled: false,
+    lifetime: "screen",
+    readText: () => comment,
+    writeText: editComment,
+    maxLength: ASSISTANT_CITATION_MAX_COMMENT_LENGTH,
+  });
+  const dictated = useDictatedSubmit([dictation.ownerKey], confirmQuote);
 
   return (
     <ScrollPage
@@ -571,13 +598,12 @@ function QuoteAssistantMessageContent(props: {
       )}
       <GroupedSection title={m(msg({ context: "noun" })`Comment`)}>
         <View layout={{ padding: 12 }}>
-          <TextInput
+          <DictationInput
+            dictation={dictation}
             multiline
-            defaultValue=""
+            defaultValue={comment}
             placeholder={m(msg("Add an optional comment…"))}
-            onTextChanged={(change) =>
-              setComment(change.text.slice(0, ASSISTANT_CITATION_MAX_COMMENT_LENGTH))
-            }
+            onTextChanged={(change) => editComment(change.text)}
             layout={{ minHeight: 68, height: undefined }}
           />
         </View>
@@ -586,8 +612,8 @@ function QuoteAssistantMessageContent(props: {
         label={m(msg("Quote in reply"))}
         tone="primary"
         fullWidth
-        disabled={chosen === null}
-        onPress={confirmQuote}
+        disabled={chosen === null || !dictated.allows(true)}
+        onPress={() => dictated.submit()}
       />
     </ScrollPage>
   );

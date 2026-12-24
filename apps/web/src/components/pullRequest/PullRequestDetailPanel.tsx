@@ -129,6 +129,7 @@ import { PullRequestPrivateBadge } from "./PullRequestDetailLayout";
 import { PullRequestDetailGhost, PullRequestTimelineGhost } from "./PullRequestGhosts";
 import { PullRequestCopyableCode } from "./PullRequestCopyableCode";
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { TextFieldSpeechPresentedContext } from "~/speech/useTextFieldSpeech";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { PullRequestActivityUnavailableState } from "./PullRequestActivityUnavailableState";
 import { SourceControlAppAccessNotice } from "../SourceControlAppAccessNotice";
@@ -2539,24 +2540,26 @@ export function PullRequestDetailPanel({
             ) : null}
             {mountedTabs.has("summary") ? (
               <div {...tabPaneProps("summary")}>
-                <PullRequestSummaryTab
-                  scrollerRef={scrollerRefs.summary}
-                  readiness={readinessCard}
-                  revealUrl={tab === "summary" ? revealUrl : undefined}
-                  onRevealSettled={settleRevealStable}
-                  environmentId={environmentId}
-                  threadRef={threadRef}
-                  reference={reference}
-                  detail={detail}
-                  observedAt={observedAt}
-                  activityPending={activityPending}
-                  activityError={activityError}
-                  pendingFinding={handoff}
-                  fixFindingLabel={handoffLabels.fixFinding}
-                  {...(canFixFindings ? { onFixFinding: startFixFindingStable } : {})}
-                  {...(attachTarget === null ? {} : { onAddToChat: addCommentToChatStable })}
-                  onRefresh={refreshDetail}
-                />
+                <TextFieldSpeechPresentedContext value={tab === "summary"}>
+                  <PullRequestSummaryTab
+                    scrollerRef={scrollerRefs.summary}
+                    readiness={readinessCard}
+                    revealUrl={tab === "summary" ? revealUrl : undefined}
+                    onRevealSettled={settleRevealStable}
+                    environmentId={environmentId}
+                    threadRef={threadRef}
+                    reference={reference}
+                    detail={detail}
+                    observedAt={observedAt}
+                    activityPending={activityPending}
+                    activityError={activityError}
+                    pendingFinding={handoff}
+                    fixFindingLabel={handoffLabels.fixFinding}
+                    {...(canFixFindings ? { onFixFinding: startFixFindingStable } : {})}
+                    {...(attachTarget === null ? {} : { onAddToChat: addCommentToChatStable })}
+                    onRefresh={refreshDetail}
+                  />
+                </TextFieldSpeechPresentedContext>
               </div>
             ) : null}
             {mountedTabs.has("guide") ? (
@@ -2621,45 +2624,51 @@ export function PullRequestDetailPanel({
             ) : null}
             {mountedTabs.has("code") ? (
               <div {...tabPaneProps("code")}>
-                <Suspense
-                  fallback={
-                    // Loading placeholders hold panel focus until the tab's scroller replaces them.
-                    <div tabIndex={-1} data-workspace-focus-default className="h-full outline-none">
-                      <DiffPanelLoadingState
-                        label={gt`Loading ${select(
-                          { term: changeRequestTermKind(terminology) },
-                          {
-                            mr: "merge request",
-                            cr: "change request",
-                            other: "pull request",
-                          },
-                        )} diff...`}
-                      />
-                    </div>
-                  }
-                >
-                  <PullRequestCodeTab
-                    scrollerRef={scrollerRefs.code}
-                    toolbarContainer={codeToolbarContainer}
-                    onAddToAgentSelection={addSelectionToAgent}
-                    environmentId={environmentId}
-                    threadRef={threadRef}
-                    reference={reference}
-                    detail={detail}
-                    selectedCommitOid={selectedCodeCommitOid}
-                    onSelectedCommitChange={selectCodeCommit}
-                    pendingFinding={handoff}
-                    fixFindingLabel={handoffLabels.fixFinding}
-                    {...(canFixFindings ? { onFixFinding: startFixFinding } : {})}
-                    {...(attachTarget === null ? {} : { onAddToChat: addCommentToChat })}
-                    onRefresh={refreshDetail}
-                    refreshToken={refreshToken}
-                    backgroundRefreshToken={turnRefresh ?? 0}
-                    revealRequest={codeRevealRequest}
-                    revealUrl={tab === "code" ? revealUrl : undefined}
-                    onRevealSettled={settleReveal}
-                  />
-                </Suspense>
+                <TextFieldSpeechPresentedContext value={tab === "code"}>
+                  <Suspense
+                    fallback={
+                      // Loading placeholders hold panel focus until the tab's scroller replaces them.
+                      <div
+                        tabIndex={-1}
+                        data-workspace-focus-default
+                        className="h-full outline-none"
+                      >
+                        <DiffPanelLoadingState
+                          label={gt`Loading ${select(
+                            { term: changeRequestTermKind(terminology) },
+                            {
+                              mr: "merge request",
+                              cr: "change request",
+                              other: "pull request",
+                            },
+                          )} diff...`}
+                        />
+                      </div>
+                    }
+                  >
+                    <PullRequestCodeTab
+                      scrollerRef={scrollerRefs.code}
+                      toolbarContainer={codeToolbarContainer}
+                      onAddToAgentSelection={addSelectionToAgent}
+                      environmentId={environmentId}
+                      threadRef={threadRef}
+                      reference={reference}
+                      detail={detail}
+                      selectedCommitOid={selectedCodeCommitOid}
+                      onSelectedCommitChange={selectCodeCommit}
+                      pendingFinding={handoff}
+                      fixFindingLabel={handoffLabels.fixFinding}
+                      {...(canFixFindings ? { onFixFinding: startFixFinding } : {})}
+                      {...(attachTarget === null ? {} : { onAddToChat: addCommentToChat })}
+                      onRefresh={refreshDetail}
+                      refreshToken={refreshToken}
+                      backgroundRefreshToken={turnRefresh ?? 0}
+                      revealRequest={codeRevealRequest}
+                      revealUrl={tab === "code" ? revealUrl : undefined}
+                      onRevealSettled={settleReveal}
+                    />
+                  </Suspense>
+                </TextFieldSpeechPresentedContext>
               </div>
             ) : null}
           </PullRequestMarkdownContext>

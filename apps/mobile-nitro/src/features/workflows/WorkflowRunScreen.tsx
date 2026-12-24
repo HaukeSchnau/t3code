@@ -21,9 +21,9 @@ import {
 import type { EnvironmentId, WorkflowQuestion } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
-import { Text, TextInput, type TextInputRef, View } from "nitro-ui-renderer";
+import { Text, type TextInputRef, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { openUrl } from "../../platform/native.ts";
@@ -36,6 +36,9 @@ import { useSafeArea } from "../../ui/safeArea.ts";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { showAlert } from "../../ui/uikit.ts";
+import { useDictatedSubmit, useDictationField } from "../voice/dictationField.ts";
+import { DictationInput } from "../voice/DictationInput.tsx";
+import { globalVoiceSession } from "../voice/voiceSession.ts";
 import {
   Card,
   Facts,
@@ -63,6 +66,8 @@ function focusOnMount(input: TextInputRef | null) {
 // Opened by a choice the server refuses without a reason; it goes with the answer sent next.
 type QuestionReason = { readonly for: string; readonly text: string };
 
+let runBodies = 0;
+
 function QuestionCard(props: {
   readonly environmentId: EnvironmentId;
   readonly question: WorkflowQuestion;
@@ -73,7 +78,10 @@ function QuestionCard(props: {
   readonly inline?: boolean;
   /** Held by the run: the card is made again under its step once the steps load. */
   readonly reason: QuestionReason | null;
+  readonly readReason: () => QuestionReason | null;
   readonly onReason: (reason: QuestionReason) => void;
+  /** Names the reason's draft among everything dictated into. */
+  readonly reasonOwner: string;
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -105,6 +113,23 @@ function QuestionCard(props: {
     setBusy(null);
     reportFailure(mNow(msg("Could not send the answer")), result);
   };
+  const dictation = useDictationField({
+    ownerKey: props.reasonOwner,
+    environmentId: props.environmentId,
+    label: view.title,
+    disabled: !props.canAnswer || busy !== null,
+    // The run holds the text and discards the recording; this card comes and goes under it.
+    lifetime: "stored",
+    readText: () => props.readReason()?.text ?? "",
+    writeText: (text) => {
+      const current = props.readReason();
+      if (current !== null) setReason({ for: current.for, text });
+    },
+  });
+  const dictated = useDictatedSubmit<WorkflowQuestionChoice>(
+    [dictation.ownerKey],
+    (choice) => void choose(choice),
+  );
   return (
     <Card tone="input">
       {props.inline === true ? null : (
@@ -140,8 +165,8 @@ function QuestionCard(props: {
               label={choice.value}
               tone={index === 0 ? "primary" : "secondary"}
               fullWidth
-              disabled={!props.canAnswer || busy !== null}
-              onPress={() => void choose(choice)}
+              disabled={!props.canAnswer || busy !== null || !dictated.allows(true)}
+              onPress={() => dictated.submit(choice)}
             />
             {choice.description === null ? null : (
               <Text fontSize={12} color={theme.muted}>
@@ -160,7 +185,8 @@ function QuestionCard(props: {
                 cornerRadius: 12,
               }}
             >
-              <TextInput
+              <DictationInput
+                dictation={dictation}
                 ref={focusOnMount}
                 defaultValue={reason.text}
                 placeholder={m(msg("Why, in a sentence. It goes with whichever answer you pick."))}
@@ -209,6 +235,20 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
   );
   const [busy, setBusy] = useState(false);
   const [reasons, setReasons] = useState<Readonly<Record<string, QuestionReason>>>({});
+  // Read by a dictation that outlives the card it started in.
+  const latestReasons = useRef(reasons);
+  const editReason = (key: string, next: QuestionReason) => {
+    latestReasons.current = { ...latestReasons.current, [key]: next };
+    setReasons(latestReasons.current);
+  };
+  const [reasonOwners] = useState(() => `workflow-reason:${run.runId}#${++runBodies}:`);
+  useEffect(
+    () => () => {
+      const owner = globalVoiceSession.getSnapshot().ownerKey;
+      if (owner?.startsWith(reasonOwners)) globalVoiceSession.cancel(owner);
+    },
+    [reasonOwners],
+  );
   // Taken in the handler itself: a second tap can land before the busy state renders.
   const acting = useRef(false);
   const act = async (work: () => Promise<void>) => {
@@ -278,7 +318,9 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
           thread === null ? null : () => openThread(thread, readWorkflowQuestion(asked).title)
         }
         reason={reasons[reasonKey] ?? null}
-        onReason={(next) => setReasons((current) => ({ ...current, [reasonKey]: next }))}
+        readReason={() => latestReasons.current[reasonKey] ?? null}
+        onReason={(next) => editReason(reasonKey, next)}
+        reasonOwner={`${reasonOwners}${reasonKey}`}
       />
     );
   };

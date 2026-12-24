@@ -135,7 +135,12 @@ import {
   multipleModelSendBlock,
   sendPlacesThread,
 } from "./composerSend.logic";
-import { formatInlineReplyPrompt, type InlineReplyDraftStore } from "./inlineReplies";
+import {
+  formatInlineReplyPrompt,
+  inlineReplyVoiceOwnerOf,
+  type InlineReplyDraftStore,
+} from "./inlineReplies";
+import { hasActiveVoiceInputMatching } from "../../speech/voiceInputSession";
 import { managedWorkspaceBootstrap } from "../../lib/managedWorkspaces";
 import {
   enqueueComposerSend,
@@ -616,7 +621,12 @@ export function useComposerSend(input: ComposerSendInput) {
       !clientSettingsHydrated ||
       threadDetailLoading ||
       readPendingEnvironmentChange() !== null ||
-      feedbackUploadsInFlightRef.current.has(routeThreadKey)
+      feedbackUploadsInFlightRef.current.has(routeThreadKey) ||
+      // A send clears the inline replies, and with them one still being dictated.
+      (!queuedRunEdit.isEditing &&
+        hasActiveVoiceInputMatching(
+          inlineReplyVoiceOwnerOf(scopeThreadRef(environmentId, activeThread.id)),
+        ))
     ) {
       notifyDirectAnnotationAttached();
       return;
