@@ -253,6 +253,22 @@ it.effect.each([
     [{ name: "CI", status: "pending", placeholder: true }],
   ],
   [
+    "a workflow's name is its first line, so the watch can tell checks apart",
+    {
+      "org.tangled.ci.queryPipelines": () => ({
+        pipelines: [
+          {
+            trigger: {},
+            workflows: [
+              { id: "x", name: "build\nlint", status: "success", definition: { source: {} } },
+            ],
+          },
+        ],
+      }),
+    },
+    [{ name: "build", status: "success" }],
+  ],
+  [
     "a repository its CI doesn't know has no checks",
     { "org.tangled.ci.queryPipelines": () => ({ refusal: "RepoNotFound" }) },
     [],

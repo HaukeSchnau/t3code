@@ -57,7 +57,7 @@ function checkStatus(status: string): PullRequestCheckStatus {
 }
 
 const workflowCheck = (workflow: Workflow): ProviderCheck => ({
-  name: workflow.name ?? workflow.id,
+  name: (workflow.name ?? workflow.id).split("\n")[0]!,
   status: checkStatus(workflow.status),
   description: workflow.error?.split("\n")[0] ?? null,
   url: workflow.definition.source.link ?? null,
@@ -321,7 +321,7 @@ export const make = Effect.gen(function* () {
         target,
         mergeability,
         ...checks.flatMap(Object.values),
-        // No field holds a line break, so two different checks never read the same.
+        // `workflowCheck` leaves no line break in a field, so two different checks never read the same.
       ].join("\n"),
       remarks: comments.join(" "),
       coversDetail: !checks.some(({ placeholder }) => placeholder),
