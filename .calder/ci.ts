@@ -277,11 +277,15 @@ const testMobile = Vitest.files({
   name: "test-mobile",
   dir: "apps/mobile",
   tests: ["**/*.test.ts", "**/*.test.tsx"],
-  // The config loads babel.config.js through `require`, which `Files.imports` doesn't follow.
+  // The Vitest config is listed as a file: following it would count all of apps/mobile/src, which it
+  // names in a URL. It loads babel.config.js through `require`, which `Files.imports` doesn't follow.
   inputs: Files.union(
-    Files.of("apps/mobile/babel.config.js"),
-    Files.imports(["apps/mobile/vitest.config.ts", ...setupFiles, aliases["expo-crypto"]]),
+    Files.of("apps/mobile/babel.config.js", "apps/mobile/vitest.config.ts"),
+    Files.imports([...setupFiles, "apps/mobile/src/i18n/testing.ts", aliases["expo-crypto"]]),
   ),
+  // Calder splits by duration, so reactCompilerCoverage.test.ts, which takes minutes, gets a job of its
+  // own. In one job with the rest it ran into the time limit on a busy host.
+  shards: 3,
   args: ["--config", "vitest.config.ts", "--project", "unit", "--project", "react", ...workers],
 }).pipe(Step.timeout("20 minutes"));
 
