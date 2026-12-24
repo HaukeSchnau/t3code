@@ -132,11 +132,12 @@ plus the fork lockfile checks.
   `apps/server/vitest.config.ts` takes the root config's `include` out and gives each project its own:
   Vitest appends a project's `include` to an inherited one, so when the 15 Dec sync set one in the
   root config, `isolated` ran the whole server suite a second time.
-- A test that reads repository files its imports don't show has a `// calder: always` comment line and
-  runs every time: `apps/server/src/triage/triagePrompt.test.ts` reads the triage playbook,
-  `apps/mobile/src/dependency-graph.test.ts` the whole source tree, and the web and mobile
-  `reactCompilerCoverage.test.ts` compile every source file. Keep the comments when upstream changes
-  those files, and add one to a test that starts reading files by path.
+- A test that reads repository files its imports don't show names them through `new URL(…, import.meta.url)`,
+  which Calder follows, a directory with everything in it: the triage prompt test names the triage playbook,
+  `apps/mobile/src/dependency-graph.test.ts` the mobile source tree, and the web and mobile
+  `reactCompilerCoverage.test.ts` the source trees they compile. Upstream reads these by plain paths, so
+  keep the URLs when it changes those files, and do the same in a test that starts reading files by path.
+  Where no URL can name them, a `// calder: always` comment line makes the test run every time.
 - `test-mobile` names `apps/mobile/vitest.config.ts` as a file instead of following its imports. The
   config holds `new URL("./src", import.meta.url)`, which Calder counts as the whole folder, so every
   mobile change ran all 296 test files.

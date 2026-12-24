@@ -27,6 +27,11 @@ const deps = ["web", "server", "runtime"].map((part) =>
   Nix.build(Flake.select(flake.packages.t3code, `pnpmDeps.${part}`), { name: `deps-${part}` }),
 );
 
+/** The bundles every system's release shares, built once on x86_64-linux (flake.nix). */
+const bundles = ["web", "server"].map((part) =>
+  Nix.build(Flake.select(flake.packages.t3code, part), { name: `bundle-${part}` }),
+);
+
 /** A command line of several steps. */
 const sh = (script: string, ...args: ReadonlyArray<string>) => cmd`bash -c ${script} sh ${args}`;
 
@@ -597,11 +602,12 @@ export default Project.standard({
   // main runs nothing. Back to main, here and in fleet's legacy/hosts/srv-2/calder.nix, once upstream
   // lands the redesign.
   defaultBranch: "redesign",
-  // Every fleet host gets the Release built for its system: srv-1 and srv-2, dev-hauke and the
-  // tower, and m1.
-  releaseSystems: ["aarch64-linux", "x86_64-linux", "aarch64-darwin"],
+  // Every fleet host gets the Release built for its system: dev-hauke and the tower, and m1. `release`
+  // is srv-1's and srv-2's, the controller's system.
+  releaseSystems: ["x86_64-linux", "aarch64-darwin"],
   checks: [
     ...deps,
+    ...bundles,
     check,
     lintChatView,
     knip,
