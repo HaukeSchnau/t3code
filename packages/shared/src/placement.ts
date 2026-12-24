@@ -90,7 +90,7 @@ export function referencedContextEnvironments(
 }
 
 /** Why the host is past its memory-pressure limit, where its running agents risk being killed. */
-function memoryPressureNote(resources: HostResourcesSnapshot): string | null {
+export function memoryPressureNote(resources: HostResourcesSnapshot): string | null {
   const { memoryPressure, memoryPressureLevel } = resources;
   const pressure = memoryPressure
     ? Math.max(memoryPressure.someAvg10, memoryPressure.someAvg60)
@@ -140,13 +140,14 @@ function agentMemoryRoom(load: AgentLoad) {
     (load.runningAgents ?? agents?.running ?? 0) - (load.agentsAwaitingUser ?? 0);
   if (memorySlots < 1 && agentsAtWork <= 0 && (load.launchesInFlight ?? 0) === 0) {
     // What idle agents hold moves to swap as the new one grows.
-    const swappable = Math.min(load.resources.swapFreeBytes ?? 0, agents?.memoryCurrentBytes ?? 0);
+    const slotRoom =
+      roomLeft + Math.min(load.resources.swapFreeBytes ?? 0, agents?.anonymousBytes ?? 0);
     return {
       memoryRoom,
       threadMemory,
       admitMemory: AGENT_MEMORY_BYTES,
-      roomLeft,
-      memorySlots: roomLeft + swappable >= AGENT_MEMORY_BYTES ? 1 : 0,
+      roomLeft: slotRoom,
+      memorySlots: slotRoom >= AGENT_MEMORY_BYTES ? 1 : 0,
     };
   }
   return { memoryRoom, threadMemory, admitMemory, roomLeft, memorySlots };

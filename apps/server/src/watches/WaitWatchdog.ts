@@ -207,17 +207,26 @@ export const make = Effect.gen(function* () {
   /** Tells a parent here once that its task's turn has waited too long for room. */
   const reportRoomWait = Effect.fn("WaitWatchdog.reportRoomWait")(
     function* (child: OrchestrationV2ThreadShell, parentThreadId: ThreadId, wait: ThreadRoomWait) {
+      const {
+        thread: { forkedFrom },
+        runs: [run],
+      } = yield* threads.getThreadRecords(child.id, ["runs"], { runIds: [wait.runId] });
+      // Follow-ups share the child; its first run and its own wakes belong to the task that made it.
+      const taskId =
+        run?.delegatedTaskId ?? (forkedFrom?.type === "node" ? forkedFrom.nodeId : undefined);
+      if (taskId === undefined) return;
       const parent = yield* threads.getThreadRecords(parentThreadId, ["subagents"], {
-        subagentStatuses: ["idle", "pending", "running", "waiting"],
+        subagentIds: [taskId],
       });
       if (parent.thread.archivedAt !== null || parent.thread.deletedAt !== null) return;
-      const task = parent.subagents.findLast(
-        (candidate) =>
-          candidate.origin === "app_owned" &&
-          candidate.childThreadId === child.id &&
-          candidate.completionDelivery?.state !== "disposed",
-      );
-      if (task === undefined) return;
+      const task = parent.subagents.find((candidate) => candidate.origin === "app_owned");
+      if (
+        task === undefined ||
+        task.result !== null ||
+        task.completionDelivery?.state === "disposed"
+      ) {
+        return;
+      }
       const wake = roomWaitWake({
         parentThreadId,
         taskId: task.id,

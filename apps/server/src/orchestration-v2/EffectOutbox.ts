@@ -306,7 +306,7 @@ export interface WaitingTurnStart {
   readonly runId: RunId;
   /** The user typed the message the run answers. */
   readonly typed: boolean;
-  /** The run takes in a wake its live agent process already ran, so it starts no agent. */
+  /** The run takes in a wake its agent process already ran, so it starts no agent. */
   readonly buffered: boolean;
   /** The run tells a parent that its task waits for room, so it can move the task. */
   readonly reportsWait: boolean;

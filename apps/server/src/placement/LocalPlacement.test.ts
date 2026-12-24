@@ -1018,6 +1018,10 @@ it.effect("starts work beside an idle session, whose finished wake needs no room
       assert.deepEqual(yield* placement.admitStarts, [heavy]);
       const next = yield* queueStart("thread-next", wakeMessage);
       const buffered = yield* queueStart("thread-idle", bufferedWakeMessage);
+      const memoryPressure = { someAvg10: 30, someAvg60: 30 };
+      yield* Ref.set(host, { ...towerWithIdleSession, memoryPressure });
+      assert.deepEqual(yield* placement.admitStarts, [heavy]);
+      yield* Ref.set(host, towerWithIdleSession);
       assert.deepEqual(yield* placement.admitStarts, [heavy, buffered]);
       const outbox = yield* EffectOutbox.EffectOutboxV2;
       for (const admitted of [heavy, buffered]) {

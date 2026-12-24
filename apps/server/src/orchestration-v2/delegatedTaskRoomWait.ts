@@ -42,7 +42,7 @@ export function roomWaitWake(input: {
     commandId: CommandId.make(`server:delegated-task-room-wait:${parentThreadId}:${wait.runId}`),
     threadId: parentThreadId,
     messageId: roomWaitMessageId(parentThreadId, wait.runId),
-    text: `Delegated task ${taskId} is not running: its turn ${roomWaitText(wait)}. It starts on its own once it fits. If the work can't wait and another machine has room, stop it with task_cancel and delegate it again there. Otherwise end your turn.`,
+    text: `Delegated task ${taskId} is not running: its turn ${roomWaitText(wait)}. It starts on its own once it fits. If the work can't wait, check with task_status that it still waits, then stop it with task_cancel and delegate it again on a machine with room. Otherwise end your turn.`,
     notification: {
       source: {
         kind: "delegated_task",

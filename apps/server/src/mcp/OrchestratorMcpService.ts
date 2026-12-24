@@ -2570,7 +2570,10 @@ const make = Effect.gen(function* () {
         model: task.model,
       };
     const waitingRun = childControls.runs.find(
-      (run) => run.status === "preparing" || run.status === "starting",
+      (run) =>
+        (run.status === "preparing" || run.status === "starting") &&
+        // Follow-ups share the child, so another task's run may be the one that waits.
+        (run.delegatedTaskId === undefined || run.delegatedTaskId === task.id),
     );
     const roomWait = isTerminalTaskStatus(status)
       ? null

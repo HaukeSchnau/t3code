@@ -175,7 +175,8 @@ the project, and never waits for room.
     answer: neither an idle session's process nor a turn someone answers tomorrow frees memory
     soon. What idle agents hold counts as room up to the free swap, since it moves there as the new
     agent grows. On 24 Dec one idle process on tower turned this slot off for six starts.
-  - The run that takes in a buffered wake (`creationSource: "provider"`) never waits. Claude had
+  - The run that takes in a buffered wake (`creationSource: "provider"`) waits only for memory
+    pressure. Claude had
     already run that wake in its live process, the process stays until the run reads its output, and
     so a run held for memory held that memory itself. That was the idle process of 24 Dec, and it
     kept tower idle for the eight hours before 04:31 that day as well.

@@ -383,6 +383,7 @@ describe("agentMemoryNote", () => {
       agents: {
         running: 2,
         memoryCurrentBytes: 7 * GiB,
+        anonymousBytes: 6 * GiB,
         budget: { limitBytes: 7.5 * GiB, usedBytes: 7 * GiB },
         threadPeakBytes: 7 * GiB,
       },
@@ -392,13 +393,23 @@ describe("agentMemoryNote", () => {
     expect(
       agentMemoryNote({ resources: { ...heldByIdleAgents, swapFreeBytes: 0 }, runningAgents: 0 }),
     ).toBe(note);
+    const full = option("full", {
+      resources: {
+        ...heldByIdleAgents,
+        agents: {
+          ...heldByIdleAgents.agents!,
+          budget: { limitBytes: 7 * GiB, usedBytes: 7 * GiB },
+        },
+      },
+    });
+    expect(decidePlacement([full], now, 2 * GiB)?.wait).toBe(false);
     // What CI holds comes back when it ends, so it still holds a start back.
     expect(
       agentMemoryNote({
         resources: {
           ...heldByIdleAgents,
           availableMemoryBytes: 0.5 * GiB,
-          agents: { running: 1, memoryCurrentBytes: 0.2 * GiB },
+          agents: { running: 1, memoryCurrentBytes: 2 * GiB, anonymousBytes: 0.2 * GiB },
         },
         runningAgents: 0,
       }),

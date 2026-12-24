@@ -65,6 +65,7 @@ export const readAgentSlice = Effect.fn("HostPressure.readAgentSlice")(function*
   const current = yield* read("memory.current");
   if (!/^\d+$/.test(current)) return undefined;
   const max = yield* read("memory.max");
+  const anonymous = /^anon (\d+)$/m.exec(yield* read("memory.stat"))?.[1];
   let running = 0;
   const threadPeaks: Array<number> = [];
   for (const entry of yield* list(directory)) {
@@ -104,6 +105,7 @@ export const readAgentSlice = Effect.fn("HostPressure.readAgentSlice")(function*
   return {
     running,
     memoryCurrentBytes: Number(current),
+    ...(anonymous === undefined ? {} : { anonymousBytes: Number(anonymous) }),
     ...(/^\d+$/.test(max) ? { memoryMaxBytes: Number(max) } : {}),
     ...(budget === undefined ? {} : { budget }),
     ...(threadPeak === undefined ? {} : { threadPeakBytes: threadPeak }),

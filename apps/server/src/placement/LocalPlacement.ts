@@ -23,7 +23,7 @@ import {
 } from "@t3tools/contracts";
 import { cloneUrlProtocol } from "@t3tools/shared/cloneUrl";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { agentMemoryNote, freeAgentSlots } from "@t3tools/shared/placement";
+import { agentMemoryNote, freeAgentSlots, memoryPressureNote } from "@t3tools/shared/placement";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -594,11 +594,15 @@ const make = Effect.gen(function* () {
         ),
     );
     const forced = yield* Ref.get(forcedStarts);
+    const relaxed =
+      starts.some((start) => start.buffered) &&
+      Option.exists(yield* readLoad, ({ report }) => memoryPressureNote(report.resources) === null);
     const admittedStarts = new Set<RunId>();
     for (const start of starts) {
-      // A buffered wake pins its session until its run takes it in, so holding that run for memory
-      // would keep the session's process, and what it holds, for good.
-      if (!forced.has(start.runId) && !start.buffered) continue;
+      // A buffered wake pins its session until its run takes it in, so holding that run for size
+      // would keep the session's process, and what it holds, for good. Pressure still holds it: a
+      // CLI that crashed meanwhile is opened again.
+      if (!forced.has(start.runId) && !(start.buffered && relaxed)) continue;
       yield* reserveStart(start.runId, now);
       admittedStarts.add(start.runId);
     }

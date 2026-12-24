@@ -159,6 +159,8 @@ export const HostResourcesSnapshot = Schema.Struct({
     Schema.Struct({
       running: NonNegativeInt,
       memoryCurrentBytes: NonNegativeInt,
+      /** What of it is not page cache, so it leaves memory only for swap. */
+      anonymousBytes: Schema.optionalKey(NonNegativeInt),
       /** Absent when the slice has no limit. */
       memoryMaxBytes: Schema.optionalKey(NonNegativeInt),
       /**
