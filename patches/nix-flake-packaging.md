@@ -56,6 +56,14 @@ refreshes the three fixed-output Nix hashes, and verifies `projectReleaseGate`. 
 generated files together. The scripts require the pnpm version the root `packageManager` pins and restore temporary edits even
 when pnpm fails.
 
+The web and server bundles contain no native code and no store paths, and every system builds the same
+JavaScript, so `packages` and `projectRelease` of all systems share one x86_64-linux build of each. Only the
+runtime dependencies and the wrapper are built per system. Building the package of another system therefore
+needs an x86_64-linux builder or the binary cache; `lib.mkT3CodePackage` builds everything for the system of
+the `pkgs` it gets. The web bundle's `third-party-licenses.json` lists the native packages of the system that
+built it, so every release names the x86_64-linux ones. Production web builds skip compressed-size reporting,
+which only fills the terminal summary.
+
 The three derivations deliberately have separate source filters. Web-only edits do not invalidate the server
 bundle or runtime dependencies; server-only edits do not invalidate the web bundle; documentation changes do
 not invalidate dependency fetches. Lockfile and manifest changes remain shared inputs because they can change
