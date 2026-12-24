@@ -2122,8 +2122,8 @@ const make = Effect.gen(function* () {
           yield* shelve(shell.id).pipe(
             Effect.catch((error) => logKept("A Task World stays unpacked", canonicalRoot, error)),
           );
-          continue;
         }
+        continue;
       }
       const settled = shell.archivedAt !== null || shell.settledAt != null;
       if (!settled || !moveEnded(shell) || !NodeFS.existsSync(shell.worktreePath)) continue;

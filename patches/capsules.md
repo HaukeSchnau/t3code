@@ -118,7 +118,8 @@ with a card the user accepts, while capsules let an agent move its own world thr
   metadata and Go's build cache where every file has the form these tools write, host logins,
   sockets, and the empty lock. Anything else in these folders is carried, and so is a folder that
   only has a cache's name, since someone may keep notes in `target/`. It splits hard links and
-  refuses `user.*` attributes.
+  refuses `user.*` attributes. It leaves out nothing git or jj tracks, and `world verify` judges the
+  list by the same rule instead of trusting the capsule.
 - **The sweep yields to the host.** It packs one world at a time at the lowest CPU and disk priority,
   stops below 2 GiB of available memory or under memory pressure, and packs nothing that could
   leave less than 10 GiB of disk. A capsule that failed is tried again after six hours.

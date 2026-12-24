@@ -212,7 +212,7 @@ func movingCapsuleLeaves(absWorld string, m *Manifest, protectedDirs map[string]
 func shelfCapsuleLeaves(absWorld string, m *Manifest, protectedDirs map[string]bool) leavesOut {
 	installs := map[string]bool{}
 	return func(p, slashRel string, d fs.DirEntry) (bool, error) {
-		if d.IsDir() && (isVCSPath(slashRel) || protectedDirs[slashRel]) {
+		if !isRuntimeFile(d) && (isVCSPath(slashRel) || protectedDirs[slashRel]) {
 			return false, nil
 		}
 		for _, dir := range []string{path.Dir(slashRel), slashRel} {
@@ -332,8 +332,8 @@ func isVCSPath(slashRel string) bool {
 }
 
 // collectProtectedDirs returns slash-normalized relative paths under absWorld that must not be
-// excluded as disposable caches: every repo/worktree/notes root, their ancestors, and every
-// directory containing tracked files in git or jj.
+// excluded as disposable caches: every repo/worktree/notes root, every file tracked in git or jj,
+// and their ancestors.
 func collectProtectedDirs(absWorld string, m *Manifest) (map[string]bool, error) {
 	protected := map[string]bool{}
 	markAncestors := func(rel string) {
@@ -354,7 +354,7 @@ func collectProtectedDirs(absWorld string, m *Manifest) (map[string]bool, error)
 				if len(rec) == 0 {
 					continue
 				}
-				markAncestors(path.Dir(path.Join(relRoot, string(rec))))
+				markAncestors(path.Join(relRoot, string(rec)))
 			}
 		} else if !os.IsNotExist(err) {
 			return err
@@ -367,7 +367,7 @@ func collectProtectedDirs(absWorld string, m *Manifest) (map[string]bool, error)
 			}
 			for _, line := range strings.Split(out, "\n") {
 				if line = strings.TrimSpace(line); line != "" {
-					markAncestors(path.Dir(path.Join(relRoot, line)))
+					markAncestors(path.Join(relRoot, line))
 				}
 			}
 		} else if !os.IsNotExist(err) {
@@ -465,7 +465,7 @@ func ignoredByItsRepo(absWorld string, m *Manifest, slashRel string) bool {
 	if !inRepo {
 		return false
 	}
-	for dir := path.Dir(relInRepo); dir != "."; dir = path.Dir(dir) {
+	for dir := relInRepo; dir != "."; dir = path.Dir(dir) {
 		for _, vcs := range []string{".git", ".jj"} {
 			if _, err := os.Lstat(filepath.Join(workTree, filepath.FromSlash(dir), vcs)); err == nil {
 				return false

@@ -42,7 +42,7 @@ func workedWorld(t *testing.T) (worldDir, repoDir, cacheRoot string) {
 	write(t, filepath.Join(repoDir, "committed.txt"), "committed\n")
 	run(t, repoDir, "jj", "commit", "-m", "unpushed work")
 	run(t, repoDir, "jj", "bookmark", "create", "topic", "-r", "@-")
-	if _, err := taskworld.WorktreeAdd(worldDir, "w1", "app", "@"); err != nil {
+	if _, err := taskworld.WorktreeAdd(worldDir, "w1", "app", "@-"); err != nil {
 		t.Fatal(err)
 	}
 	write(t, filepath.Join(worldDir, ".worktrees", "w1", re.Dir, "worker.txt"), "worker\n")
@@ -80,6 +80,12 @@ func workedWorld(t *testing.T) (worldDir, repoDir, cacheRoot string) {
 	write(t, filepath.Join(nested, "node_modules", "fixture", "package.json"), "{}\n")
 	write(t, filepath.Join(nested, "node_modules", "fixture", "index.js"), "tracked there\n")
 	run(t, repoDir, "git", "init", "-q", nested)
+	run(t, repoDir, "git", "init", "-q", filepath.Join(repoDir, "own", "node_modules"))
+	write(t, filepath.Join(repoDir, "own", "node_modules", "fixture", "package.json"), "own\n")
+	worker := filepath.Join(worldDir, ".worktrees", "w1", re.Dir)
+	write(t, filepath.Join(worker, "node_modules", ".modules.yaml"), "tracked\n")
+	run(t, worker, "jj", "file", "track", "--include-ignored", "node_modules/.modules.yaml")
+	run(t, worker, "jj", "status")
 	write(t, filepath.Join(worldDir, "scratch", "node_modules", "fixture", "package.json"), "mine\n")
 	write(t, filepath.Join(repoDir, "node_modules", "linked", "package.json"), "{}\n")
 	if err := os.Symlink("/etc/hosts", filepath.Join(repoDir, "node_modules", "linked", "mine")); err != nil {
@@ -167,8 +173,8 @@ func TestVerifiedCapsuleBringsAllWorkBack(t *testing.T) {
 	}
 	before := state()
 	st, err := taskworld.AsOfStatus(worldDir)
-	if err != nil {
-		t.Fatal(err)
+	if err != nil || st.Repos[0].Error != "" {
+		t.Fatal(st, err)
 	}
 	aside, capsule := shelve(t, worldDir)
 	res, err := taskworld.Verify(aside, worldDir, capsule, cacheRoot, st.AsOf)
@@ -197,22 +203,24 @@ func TestVerifiedCapsuleBringsAllWorkBack(t *testing.T) {
 	}
 	run(t, repoDir, "git", "fsck", "--connectivity-only")
 	for path, want := range map[string]string{
-		filepath.Join(repoDir, "a.txt"):                                                                "uncommitted\n",
-		filepath.Join(repoDir, "untracked.txt"):                                                        "untracked\n",
-		filepath.Join(repoDir, ".env"):                                                                 "SECRET=1\n",
-		filepath.Join(repoDir, "target", "notes", "plan.md"):                                           "in target\n",
-		filepath.Join(repoDir, "target", ".notes"):                                                     "hidden\n",
-		filepath.Join(repoDir, ".direnv", "secrets.sh"):                                                "export KEY=1\n",
-		filepath.Join(repoDir, "sub", "node_modules", "fork", ".env"):                                  "KEY=1\n",
-		filepath.Join(nestedPackage(repoDir), "index.js"):                                              "tracked there\n",
-		filepath.Join(worldDir, "scratch", "node_modules", "fixture", "package.json"):                  "mine\n",
-		filepath.Join(repoDir, "..draft"):                                                              "two dots\n",
-		filepath.Join(worldDir, ".env", "cache", "mine", "draft.txt"):                                  "draft\n",
-		filepath.Join(worldDir, ".env", "cache", "pnpm", "v11", "metadata", "registry", "notes.jsonl"): "in pnpm\n",
-		filepath.Join(worldDir, ".env", "cache", "uv", "git-v0", "checkouts", "fork", "patch.py"):      "patched\n",
-		filepath.Join(worldDir, ".world.lock"):                                                         "why it is locked\n",
-		filepath.Join(worldDir, ".env", "claude", ".credentials.json", "mine.txt"):                     "a folder\n",
-		filepath.Join(repoDir, "node_modules", ".cache", "notes.md"):                                   "in a cache\n",
+		filepath.Join(repoDir, "a.txt"):                                                                      "uncommitted\n",
+		filepath.Join(repoDir, "untracked.txt"):                                                              "untracked\n",
+		filepath.Join(repoDir, ".env"):                                                                       "SECRET=1\n",
+		filepath.Join(repoDir, "target", "notes", "plan.md"):                                                 "in target\n",
+		filepath.Join(repoDir, "target", ".notes"):                                                           "hidden\n",
+		filepath.Join(repoDir, ".direnv", "secrets.sh"):                                                      "export KEY=1\n",
+		filepath.Join(repoDir, "sub", "node_modules", "fork", ".env"):                                        "KEY=1\n",
+		filepath.Join(nestedPackage(repoDir), "index.js"):                                                    "tracked there\n",
+		filepath.Join(worldDir, "scratch", "node_modules", "fixture", "package.json"):                        "mine\n",
+		filepath.Join(repoDir, "own", "node_modules", "fixture", "package.json"):                             "own\n",
+		filepath.Join(worldDir, ".worktrees", "w1", filepath.Base(repoDir), "node_modules", ".modules.yaml"): "tracked\n",
+		filepath.Join(repoDir, "..draft"):                                                                    "two dots\n",
+		filepath.Join(worldDir, ".env", "cache", "mine", "draft.txt"):                                        "draft\n",
+		filepath.Join(worldDir, ".env", "cache", "pnpm", "v11", "metadata", "registry", "notes.jsonl"):       "in pnpm\n",
+		filepath.Join(worldDir, ".env", "cache", "uv", "git-v0", "checkouts", "fork", "patch.py"):            "patched\n",
+		filepath.Join(worldDir, ".world.lock"):                                                               "why it is locked\n",
+		filepath.Join(worldDir, ".env", "claude", ".credentials.json", "mine.txt"):                           "a folder\n",
+		filepath.Join(repoDir, "node_modules", ".cache", "notes.md"):                                         "in a cache\n",
 		manifest: edited,
 		filepath.Join(worldDir, "agent-notes", "plan.md"):                                 "plan\n",
 		filepath.Join(worldDir, ".worktrees", "w1", filepath.Base(repoDir), "worker.txt"): "worker\n",
@@ -257,6 +265,14 @@ func TestVerifyRefusesACapsuleThatCannotReplaceItsWorld(t *testing.T) {
 	flipped[len(flipped)/2] ^= 0xff
 	refuses("a flipped byte", flipped, "world.tar.gz")
 	refuses("a cut end", archive[:len(archive)-4], "world.tar.gz")
+
+	// A capsule may not decide by itself what it leaves out.
+	honest := meta
+	for _, path := range []string{"scratch/node_modules/fixture", "app/target/clone/node_modules/fixture", "app/own/node_modules/fixture", ".worktrees/w1/app/node_modules/.modules.yaml"} {
+		meta = []byte(strings.Replace(string(honest), `"leftOut": [`, `"leftOut": ["`+path+`",`, 1))
+		refuses("a wrong list", archive, "it leaves out "+path)
+	}
+	meta = honest
 
 	// Each write after packing would be lost with the world.
 	for _, change := range []struct{ name, path, content, reason string }{

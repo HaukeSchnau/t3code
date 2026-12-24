@@ -84,11 +84,16 @@ func Verify(worldDir, sourceDir, capsuleDir, cacheRoot string, asOf int64) (*Ver
 		listed[rel] = true
 	}
 	res := &VerifyResult{LeftOut: map[string]int{}}
+	protectedDirs, err := collectProtectedDirs(absWorld, m)
+	if err != nil {
+		return nil, err
+	}
+	mayLeave := shelfCapsuleLeaves(absWorld, m, protectedDirs)
 	leaves := func(p, slashRel string, d fs.DirEntry) (bool, error) {
 		if !listed[slashRel] {
 			return false, nil
 		}
-		again, err := reproducible(p, slashRel, d)
+		again, err := mayLeave(p, slashRel, d)
 		if err == nil && !again {
 			err = differs("it leaves out %s, which a person may have written in", slashRel)
 		}
