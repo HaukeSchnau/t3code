@@ -89,7 +89,8 @@ describe("readAgentSlice", () => {
 
   it.effect("counts agent scopes in the slice and its per-server slices", () =>
     Effect.gen(function* () {
-      const root = withSlice({ "memory.current": "12530712576\n", "memory.max": "29280190464\n" }, [
+      const limits = { "memory.max": "29280190464\n", "memory.swap.max": "max\n" };
+      const root = withSlice({ "memory.current": "12530712576\n", ...limits }, [
         "t3code-claude-8236af65.scope",
         "app-t3code-agents-7726cddc2d66.slice/t3code-codex-5f367bdd.scope",
         "app-t3code-agents-7726cddc2d66.slice/t3code-claude-e396511f.scope",
@@ -179,14 +180,21 @@ describe("readAgentSlice", () => {
         "memory.max": `${5 * GiB}\n`,
         "memory.current": `${4.75 * GiB}\n`,
         "memory.stat": `anon ${3 * GiB}\ninactive_file ${GiB / 4}\n`,
+        "memory.swap.max": "max\n",
       });
       write("user.slice/user-1000.slice", {
         "memory.max": `${12 * GiB}\n`,
         "memory.current": `${4.75 * GiB}\n`,
+        "memory.swap.max": "max\n",
       });
+      write("user.slice/user-1000.slice/user@1000.service", { "memory.swap.max": "max\n" });
       const agents =
         "user.slice/user-1000.slice/user@1000.service/app.slice/app-t3code-agents.slice";
-      write(agents, { "memory.current": `${2 * GiB}\n`, "memory.max": "max\n" });
+      write(agents, {
+        "memory.current": `${2 * GiB}\n`,
+        "memory.max": "max\n",
+        "memory.swap.max": "max\n",
+      });
       // A slice above may limit what its scopes swap, as tower's app-t3code.slice does.
       write(`${agents}/t3code-claude-8236af65.scope`, {
         "memory.swap.max": "max\n",
@@ -202,6 +210,12 @@ describe("readAgentSlice", () => {
         swappableBytes: 0.25 * GiB,
         budget: { usedBytes: 4.5 * GiB, limitBytes: 5 * GiB },
       });
+      // A limit or use nobody can read is no room.
+      for (const file of ["memory.swap.current", "memory.swap.max"]) {
+        NodeFS.rmSync(NodePath.join(root, NodePath.dirname(agents), file));
+        const slice = yield* readAgentSlice(NodePath.join(root, agents), root);
+        expect(slice).not.toHaveProperty("swappableBytes");
+      }
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
