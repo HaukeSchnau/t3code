@@ -13,6 +13,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -43,7 +44,10 @@ const layerTest = Layer.mergeAll(
 const threadId = ThreadId.make("thread:move-dispatch");
 const roomy = EnvironmentId.make("env:roomy");
 
-const send = (id: string, dispatchMode: "defer_start" | "start_immediately") =>
+const send = (
+  id: string,
+  dispatchMode: "defer_start" | "start_immediately" | "queue_after_active",
+) =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     return yield* orchestrator.dispatch({
@@ -124,5 +128,89 @@ it.effect("a moving thread holds a message, and a moved one refuses it", () =>
     const refused = yield* send("after-move", "start_immediately").pipe(Effect.flip);
     assert.include(String(refused.cause), "This thread moved to srv-2. Send the message there.");
     assert.deepEqual(yield* runStatuses, ["completed", "queued"]);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("a turn that waits to start moves back to the head of the queue with its thread", () =>
+  Effect.gen(function* () {
+    yield* setup;
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const setMove = (state: "moving" | "moved", unlessQueueHeld = false) =>
+      DateTime.now.pipe(
+        Effect.flatMap((now) =>
+          orchestrator.dispatch({
+            type: "thread.move.set",
+            commandId: CommandId.make(`move:${state}:${unlessQueueHeld}`),
+            threadId,
+            move: {
+              state,
+              moveId: "move-1",
+              environmentId: roomy,
+              label: "srv-2",
+              at: DateTime.formatIso(now),
+            },
+            unlessQueueHeld,
+          }),
+        ),
+      );
+    const starts = sql<{ readonly status: string }>`
+      SELECT status FROM orchestration_v2_effect_outbox
+      WHERE effect_type = 'provider-turn.start' ORDER BY rowid
+    `.pipe(Effect.map((rows) => rows.map((row) => row.status)));
+
+    yield* send("waits", "start_immediately");
+    yield* send("behind", "queue_after_active");
+    yield* setMove("moving");
+    yield* send("while-moving", "queue_after_active");
+    assert.deepEqual(yield* runStatuses, ["completed", "starting", "queued", "queued"]);
+    assert.strictEqual((yield* starts).at(-1), "pending");
+
+    yield* setMove("moved");
+    assert.strictEqual((yield* starts).at(-1), "cancelled");
+    const { runs } = yield* projections.getThreadProjection(threadId);
+    assert.deepEqual(
+      runs.map((run) => run.status),
+      ["completed", "queued", "queued", "queued"],
+    );
+    assert.deepEqual(
+      runs
+        .filter((run) => run.status === "queued" && run.queueHeld !== true)
+        .toSorted((left, right) => (left.queuePosition ?? 0) - (right.queuePosition ?? 0))
+        .map((run) => run.userMessageId),
+      ["waits", "behind", "while-moving"],
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("a move nobody asked for leaves a thread whose queue the user held", () =>
+  Effect.gen(function* () {
+    yield* setup;
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    yield* send("active", "start_immediately");
+    yield* send("held", "queue_after_active");
+    const held = (yield* projections.getThreadProjection(threadId)).runs.at(-1);
+    assert.isDefined(held);
+    yield* projections.apply({
+      id: EventId.make("event:held"),
+      type: "run.updated",
+      threadId,
+      runId: held.id,
+      occurredAt: yield* DateTime.now,
+      payload: { ...held, queueHeld: true },
+    });
+    const refused = yield* orchestrator
+      .dispatch({
+        type: "thread.move.set",
+        commandId: CommandId.make("move:automatic"),
+        threadId,
+        move: { state: "moving", moveId: "move-1", at: DateTime.formatIso(yield* DateTime.now) },
+        unlessQueueHeld: true,
+      })
+      .pipe(Effect.flip);
+    assert.include(String(refused.cause), "The user holds its queue.");
+    assert.isUndefined((yield* projections.getThreadProjection(threadId)).thread.move);
   }).pipe(Effect.provide(layerTest)),
 );

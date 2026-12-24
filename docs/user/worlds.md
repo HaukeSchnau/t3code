@@ -85,7 +85,8 @@ to with full access, with a note on each that can't take the thread now.
 The thread keeps its files, commits, jj changes and home changes at the same paths. Running
 processes, dev servers and open terminals stop, and `node_modules` and build output stay behind,
 so the agent reinstalls before it builds. Its next turn starts with a note that lists what stopped.
-A thread can't move while a turn, a workflow or background work runs. The thread's header shows
+A thread can't move while a turn, a workflow or background work runs. A turn that still waits for
+room goes along and starts on the new host, unless room opens on the old one first. The thread's header shows
 each step, messages you send meanwhile go along, and an open thread follows the move to its new
 host. A host that stays full may also move a thread that has been quiet for an hour to a host with
 room, and the thread says why. It leaves a thread alone while its terminal runs a program or

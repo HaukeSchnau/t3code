@@ -283,6 +283,23 @@ export const Thread = {
       }),
   }),
 
+  /** Records a step of the thread's move to another host, or null once the move is undone. */
+  move: (threadId: ThreadId, state: "moving" | "moved" | null): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: `thread.move.set (${state ?? "undone"})`,
+    threadId,
+    build: (ctx, tid) =>
+      Effect.succeed({
+        type: "thread.move.set",
+        commandId: ctx.nextCommandId("move"),
+        threadId: tid,
+        move:
+          state === null
+            ? null
+            : { state, moveId: "move-1", label: "elsewhere", at: "2026-12-24T12:00:00.000Z" },
+      }),
+  }),
+
   stopSubagent: (parentThreadId: ThreadId, child: ThreadId): CommandBuilder => ({
     _tag: "CommandBuilder",
     label: `subagent.stop (${child})`,

@@ -41,8 +41,8 @@ with a card the user accepts, while capsules let an agent move its own world thr
   the state the first error came in, and `bytes` the capsule's size. On 16 Dec a branch clash
   undid a 16-minute move, and the later states cleared the reason; only the journal, which rotates
   within days, still had it. The target's row has the `trigger` the offer carried and the bytes it
-  received. The source counts each move once in `t3_capsule_moves_total` (`outcome` done or
-  aborted, `failedStep`, `trigger` user, agent or rebalance), when it is done or when its first
+  received. The source counts each move once in `t3_capsule_moves_total` (`outcome` done, aborted or
+  stayed, `failedStep`, `trigger` user, agent or rebalance), when it is done or when its first
   error decides it won't land, so a target that never confirms the discard doesn't hide a failure.
   It counts once the write that decides the outcome commits (`sql.afterCommit`), so a rollback or a
   failed COMMIT counts nothing, and no later write, such as a stale undo, counts it again. A process
@@ -54,6 +54,22 @@ with a card the user accepts, while capsules let an agent move its own world thr
 - **Orchestration** (`Orchestrator.ts`): while `moving`, a new message queues held behind the last
   run and travels in the rows; `moved` refuses messages; `startNextQueuedRun` starts nothing for
   either. `thread.move.set` / `thread.move-updated` carry every step to clients.
+- **A turn that waits for room moves along.** On 16 Dec an agent had to interrupt a turn that waited
+  for memory on tower before its thread could move, because its run counted as running. A start no
+  worker has claimed is not a running turn. It stays in the outbox while the thread is `moving`, at
+  its place in admission's line, but no worker claims it, so an undone move starts it when its turn
+  comes, as if it had stayed. The write that sets `moved` cancels the start and puts the run back at
+  the head of its queue (`requeueWaitingRun`), so the rows carry a queued message, which any older
+  target starts through its own admission. A run that continues a turn cut off here stays. So does a
+  thread whose process holds a wake that a waiting or queued run takes in (`holdsWake`): the move
+  stops that process, and the run would find nothing to show on the new host.
+  The session's release checks this again. A turn that only reports a delegated task's wait stays too.
+- **A move gives way to its waiting turn** (`checkStays`, every 3 seconds until the flip). Once
+  admission gives that turn room here, or the user picks Start anyway, the move is undone and the
+  turn starts here, so moving never makes a turn wait longer than staying would. Once the user stops
+  that turn, the move is undone too. Any undo leaves a queue the user's Stop held as it is, and
+  resumes one that only the move held (`queueHeldByUser`). Neither end leaves an error on
+  the thread, and both count as `stayed`. This holds for any move, one the user asked for too.
 - **What can't move** is listed in the note the first turn on the new host reads
   (`moveNote.ts`, read at turn start next to the restart note). A move waits while a turn,
   approval, provider background task, workflow or subagent runs, and while either side of a
@@ -72,7 +88,7 @@ with a card the user accepts, while capsules let an agent move its own world thr
   a full-access link, then counts again. It takes the most recently active thread that went quiet
   at least an hour ago and ran within a day, has finished a run (a message waits for a move only
   behind one), is neither settled, archived, a delegated task nor a workflow step, has no queued run (a move resumes the queue, which would start runs the user held
-  with Stop), and hasn't moved in the last six hours (by its `capsule_moves` rows, which outlast the thread's
+  with Stop, so the write that sets `moving` refuses a held queue again under the thread's lock), and hasn't moved in the last six hours (by its `capsule_moves` rows, which outlast the thread's
   move record). It also skips a thread whose terminal still runs a program, or whose world another
   thread shares, such as a side chat and its parent: the move stops both. A message that arrives
   meanwhile goes along, as with any move. Until 7 Dec placement moved a thread at turn start

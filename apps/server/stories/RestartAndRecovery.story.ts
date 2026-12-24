@@ -639,6 +639,22 @@ describe("Fork: Starts Waiting for Memory Across Restarts", () => {
     },
   );
 
+  it.effect("a wake kept across a restart leaves with its moving thread", () => {
+    const { story } = gatedStory("move-memory-restart");
+    const t1 = Thread.ref("move-memory-restart");
+    return story(
+      Story.when(Thread.create(t1)),
+      Story.when(wake(t1, "#1 merged", "server")),
+      Story.when(wake(t1, "#2 checks failed", "server")),
+      Story.when(Thread.move(t1, "moving")),
+      restart,
+      Story.runs(t1, ["starting", "queued"]),
+      // Refused while the start is one a worker has tried (patches/capsules.md).
+      Story.when(Thread.move(t1, "moved")),
+      Story.runs(t1, ["queued", "queued"]),
+    );
+  });
+
   it.effect("tells a parent once of a delegate that finished before the restart", () => {
     const { story, startsOnceAdmitted } = gatedStory("delegate-memory-restart");
     const parent = Thread.ref("delegate-memory-parent");

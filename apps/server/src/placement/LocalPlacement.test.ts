@@ -1101,6 +1101,84 @@ it.effect("sizes a turn with no family peak by its project's", () =>
   ),
 );
 
+const setMoving = (threadId: string, moving: boolean) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`
+      UPDATE orchestration_v2_projection_threads
+      SET payload_json = json_set(payload_json, '$.move', json(${moving ? '{"state":"moving"}' : "null"}))
+      WHERE thread_id = ${threadId}
+    `;
+  });
+
+it.effect(
+  "keeps a moving thread's turn in line, but lets no worker start it until the move ends",
+  () =>
+    withPlacement({}, (placement, { host }) =>
+      Effect.gen(function* () {
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        yield* Ref.set(host, memoryFor(0));
+        yield* insertThread("thread-moving", "project");
+        const first = yield* queueStart("thread-moving", typedMessage);
+        yield* TestClock.adjust("1 second");
+        yield* queueStart("thread-later", typedMessage);
+        yield* setMoving("thread-moving", true);
+        assert.deepEqual(yield* placement.admitStarts, []);
+        assert.equal((yield* placement.report()).runningAgents, 0);
+
+        // The room that opens is the moving thread's, which gives up its move; the later turn waits.
+        yield* Ref.set(host, memoryFor(1));
+        const claim = placement.admitStarts.pipe(
+          Effect.flatMap((admittedTurnStarts) =>
+            outbox.claimNext({ workerId: "test", admittedTurnStarts }),
+          ),
+        );
+        assert.isTrue(Option.isNone(yield* claim));
+        yield* TestClock.adjust("1 minute");
+        assert.deepEqual(yield* placement.admittedStarts, [first]);
+        yield* setMoving("thread-moving", false);
+        assert.equal(Option.getOrUndefined(yield* claim)?.threadId, "thread-moving");
+      }),
+    ),
+);
+
+it.effect("tells which waiting turns sit in front of a wake their process holds", () =>
+  withPlacement({}, () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* queueStart("thread-plain", typedMessage);
+      yield* queueStart("thread-wake", bufferedWakeMessage);
+      yield* queueStart("thread-before-wake", typedMessage);
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_runs
+          (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
+        VALUES ('queued-wake', 'thread-before-wake', 2, 'claude', 'queued',
+          '2026-12-14T12:00:01.000Z', '{"userMessageId":"queued-wake-message"}')
+      `;
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_messages
+          (message_id, thread_id, run_id, role, streaming, created_at, updated_at, payload_json)
+        VALUES ('queued-wake-message', 'thread-before-wake', 'queued-wake', 'user', 0,
+          '2026-12-14T12:00:01.000Z', '2026-12-14T12:00:01.000Z',
+          ${JSON.stringify(bufferedWakeMessage)})
+      `;
+      const holding = Effect.gen(function* () {
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        return (yield* outbox.waitingTurnStarts)
+          .filter((start) => start.holdsWake)
+          .map((start) => String(start.threadId))
+          .toSorted();
+      });
+      assert.deepEqual(yield* holding, ["thread-before-wake", "thread-wake"]);
+      yield* sql`
+        UPDATE orchestration_v2_projection_runs SET status = 'cancelled'
+        WHERE run_id = 'queued-wake'
+      `;
+      assert.deepEqual(yield* holding, ["thread-wake"]);
+    }),
+  ),
+);
+
 it.effect("lets one placed thread prepare on an idle host its heaviest world outgrew", () =>
   withPlacement(
     { resources: [budgetOutgrownByIdleWorld(0)], placementAgentLimit: null },

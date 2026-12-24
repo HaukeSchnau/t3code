@@ -186,6 +186,8 @@ the project, and never waits for room.
     have left, rewritten at most once a minute), and the composer and thread list show it like a
     placed thread's wait, with Start anyway and Cancel. Start anyway on a placed thread also lets
     its run's start skip the wait.
+  - A thread that is moving to another host keeps its place in line, but no worker claims its start.
+    Room given to it ends the move, and it starts here (patches/capsules.md).
   - Order: what the user typed first (`messageUserTyped`: not a schedule's prompt, a notification,
     a delegated completion or a send the server made, as recovery decides), then the longest
     waiting, across turn starts and placed threads waiting to prepare. Once the first in line does
