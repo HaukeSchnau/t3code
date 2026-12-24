@@ -264,9 +264,14 @@ const make = Effect.gen(function* () {
     readonly run_id: RunId;
     readonly thread_id: ThreadId;
     readonly status: string;
+    readonly awaits_user: number;
   }>`
-    SELECT run_id, thread_id, status
-    FROM orchestration_v2_projection_runs
+    SELECT run_id, thread_id, status,
+      EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_runtime_requests AS request
+        WHERE request.thread_id = run.thread_id AND request.status = 'pending'
+      ) AS awaits_user
+    FROM orchestration_v2_projection_runs AS run
     WHERE status IN ('preparing', 'starting', 'running', 'waiting')
   `;
 
@@ -431,7 +436,7 @@ const make = Effect.gen(function* () {
         run.status !== "preparing" &&
         !startsQueued.has(run.run_id) &&
         !reservations.has(run.run_id),
-    ).length;
+    );
     const preparing = runs.filter(
       (run) => run.status === "preparing" && !queued.has(run.thread_id),
     ).length;
@@ -460,7 +465,7 @@ const make = Effect.gen(function* () {
       weight: settings.placementWeight,
       agentLimit: settings.placementAgentLimit,
       resources: yield* hostResources.read,
-      runningAgents: running,
+      runningAgents: running.length,
       // Waiting threads hold a preparing or starting run, but start no agent until admitted.
       launchesInFlight: preparing + starting + (yield* Ref.get(admitted)),
       waiting: queued.size + startsQueued.size,
@@ -483,7 +488,11 @@ const make = Effect.gen(function* () {
       ...(projectId === undefined ? {} : { projectId }),
       ...(peak === undefined ? {} : { projectPeakBytes: peak }),
     } satisfies PlacementReport;
-    return { report, preparing };
+    return {
+      report,
+      preparing,
+      agentsAwaitingUser: running.filter((run) => run.awaits_user === 1).length,
+    };
   });
 
   const report: LocalPlacement["Service"]["report"] = (match) =>
@@ -529,7 +538,7 @@ const make = Effect.gen(function* () {
     Effect.asSome,
     Effect.catchDefect((defect) =>
       Effect.logWarning("Placement could not read this host's load", defect).pipe(
-        Effect.as(Option.none<{ readonly report: PlacementReport; readonly preparing: number }>()),
+        Effect.as(Option.none<Effect.Success<ReturnType<typeof measure>>>()),
       ),
     ),
   );
@@ -543,6 +552,7 @@ const make = Effect.gen(function* () {
     if (Option.isNone(load)) return "could not read its load";
     const room = freeAgentSlots({
       ...load.value.report,
+      agentsAwaitingUser: load.value.agentsAwaitingUser,
       launchesInFlight: load.value.report.launchesInFlight + (yield* Ref.get(waitingStarts)).length,
       threadMemoryBytes,
     });
@@ -584,7 +594,9 @@ const make = Effect.gen(function* () {
     const forced = yield* Ref.get(forcedStarts);
     const admittedStarts = new Set<RunId>();
     for (const start of starts) {
-      if (!forced.has(start.runId)) continue;
+      // A buffered wake pins its session until its run takes it in, so holding that run for memory
+      // would keep the session's process, and what it holds, for good.
+      if (!forced.has(start.runId) && !start.buffered) continue;
       yield* reserveStart(start.runId, now);
       admittedStarts.add(start.runId);
     }
@@ -618,6 +630,7 @@ const make = Effect.gen(function* () {
         // work still leaves the room a preparing thread was admitted for.
         note = agentMemoryNote({
           ...load.value.report,
+          agentsAwaitingUser: load.value.agentsAwaitingUser,
           launchesInFlight:
             load.value.report.launchesInFlight - (entry.start.typed ? load.value.preparing : 0),
           threadMemoryBytes: yield* familyPeakBytes(entry.start.threadId),
@@ -627,7 +640,11 @@ const make = Effect.gen(function* () {
         admittedStarts.add(entry.start.runId);
         continue;
       }
-      const sized = { ...load.value.report, threadMemoryBytes: entry.waiter.threadMemoryBytes };
+      const sized = {
+        ...load.value.report,
+        agentsAwaitingUser: load.value.agentsAwaitingUser,
+        threadMemoryBytes: entry.waiter.threadMemoryBytes,
+      };
       note = agentMemoryNote(sized);
       if (note !== null) break;
       if (freeAgentSlots(sized).slots < 1) continue;

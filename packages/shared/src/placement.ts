@@ -22,6 +22,8 @@ export interface AgentLoad {
   readonly resources: HostResourcesSnapshot;
   /** Agents the host runs now, when it counts them itself. */
   readonly runningAgents?: number;
+  /** Of those, the ones whose turn waits for the user, who may be away for hours. */
+  readonly agentsAwaitingUser?: number;
   /** Launches that will start an agent there soon. */
   readonly launchesInFlight?: number;
   readonly agentLimit?: number | null;
@@ -109,17 +111,22 @@ function agentMemoryRoom(load: AgentLoad) {
   // Launches on their way are sized by the host's own measure; their projects aren't known here.
   const roomLeft = memoryRoom - (load.launchesInFlight ?? 0) * agentMemory;
   const memorySlots = Math.floor(roomLeft / admitMemory);
-  const runsNothing =
-    (agents?.running ?? 0) === 0 &&
-    (load.runningAgents ?? 0) === 0 &&
-    (load.launchesInFlight ?? 0) === 0;
-  if (memorySlots < 1 && runsNothing) {
+  // Runs decide this where the host counts them, not live agent processes: an idle session's
+  // process can stay for hours, and no turn that ends would free the memory a start waits for.
+  const agentsAtWork =
+    (load.runningAgents ?? agents?.running ?? 0) - (load.agentsAwaitingUser ?? 0);
+  if (memorySlots < 1 && agentsAtWork <= 0 && (load.launchesInFlight ?? 0) === 0) {
+    // What idle agents hold moves to swap as the new one grows.
+    const swappable = Math.min(
+      load.resources.swapFreeBytes ?? 0,
+      agents?.memoryCurrentBytes ?? 0,
+    );
     return {
       memoryRoom,
       threadMemory,
       admitMemory: AGENT_MEMORY_BYTES,
       roomLeft,
-      memorySlots: roomLeft >= AGENT_MEMORY_BYTES ? 1 : 0,
+      memorySlots: roomLeft + swappable >= AGENT_MEMORY_BYTES ? 1 : 0,
     };
   }
   return { memoryRoom, threadMemory, admitMemory, roomLeft, memorySlots };

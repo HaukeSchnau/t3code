@@ -254,6 +254,7 @@ const queueStart = (thread: string, message: Record<string, unknown>) =>
 
 const typedMessage = { createdBy: "user", creationSource: "web" };
 const wakeMessage = { createdBy: "agent", creationSource: "mcp" };
+const bufferedWakeMessage = { createdBy: "agent", creationSource: "provider" };
 
 const memoryFor = (agents: number): HostResourcesSnapshot => ({
   ...idle,
@@ -891,6 +892,7 @@ it.effect("starts threads in a hidden clone, until its files are removed for roo
 it.effect("admits a placed thread by the size its decider gave it, when smaller", () =>
   withPlacement(
     {
+      placementAgentLimit: null,
       resources: [
         {
           ...idle,
@@ -905,6 +907,7 @@ it.effect("admits a placed thread by the size its decider gave it, when smaller"
     },
     (placement) =>
       Effect.gen(function* () {
+        yield* insertRun("thread-busy", 1, "running");
         const placed = {
           decidedBy: { environmentId: EnvironmentId.make("srv-2"), label: "srv-2" },
           environmentId: EnvironmentId.make("env-here"),
@@ -974,6 +977,59 @@ it.effect("starts one turn on an idle host its heaviest world outgrew, and holds
       yield* queueStart("thread-second", typedMessage);
       assert.deepEqual(yield* placement.admitStarts, [first]);
       assert.equal((yield* placement.report()).waiting, 1);
+    }),
+  ),
+);
+
+// Tower on 24 Dec: no turn ran, one idle session's process lived on, and six starts waited for good.
+const towerWithIdleSession: HostResourcesSnapshot = {
+  ...idle,
+  availableMemoryBytes: 6.9 * GiB,
+  agents: { running: 1, memoryCurrentBytes: 458_702_848, threadPeakBytes: 8_037_322_752 },
+};
+
+it.effect("starts work beside an idle session, whose finished wake needs no room", () =>
+  withPlacement({}, (placement, { host }) =>
+    Effect.gen(function* () {
+      yield* Ref.set(host, towerWithIdleSession);
+      const heavy = yield* queueStart("thread-heavy", wakeMessage);
+      yield* TestClock.adjust("1 second");
+      const next = yield* queueStart("thread-next", wakeMessage);
+      yield* TestClock.adjust("1 second");
+      const buffered = yield* queueStart("thread-idle", bufferedWakeMessage);
+      assert.deepEqual([...(yield* placement.admitStarts)].toSorted(), [heavy, buffered].toSorted());
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      for (const admitted of [heavy, buffered]) {
+        yield* outbox.claimNext({ workerId: "test", admittedTurnStarts: [admitted] });
+      }
+      // The burst still waits: an agent runs now.
+      yield* TestClock.adjust("1 minute");
+      assert.deepEqual(yield* placement.admitStarts, []);
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`
+        UPDATE orchestration_v2_projection_runs SET status = 'completed'
+        WHERE run_id IN (${heavy}, ${buffered})
+      `;
+      assert.deepEqual(yield* placement.admitStarts, [next]);
+    }),
+  ),
+);
+
+it.effect("starts work while the only running turn waits for the user", () =>
+  withPlacement({}, (placement, { host }) =>
+    Effect.gen(function* () {
+      yield* Ref.set(host, towerWithIdleSession);
+      yield* insertRun("thread-asks", 1, "running");
+      const start = yield* queueStart("thread-heavy", wakeMessage);
+      assert.deepEqual(yield* placement.admitStarts, []);
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_runtime_requests
+          (runtime_request_id, thread_id, node_id, kind, status, created_at, payload_json)
+        VALUES ('question', 'thread-asks', 'node', 'user_input', 'pending',
+          '2026-12-14T12:00:00.000Z', '{}')
+      `;
+      assert.deepEqual(yield* placement.admitStarts, [start]);
     }),
   ),
 );
