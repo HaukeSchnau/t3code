@@ -165,9 +165,10 @@ export function useNewChatContext(draft: NewChatDraft) {
   const repositories = useWorktreeRepositoryChoices(isScratchDraft ? null : project);
   // A non-Git project folder can still start a worktree of each tracked repository.
   const canWorktree = !isScratchDraft && (isGitRepo || repositories.tracksGitRepositories);
-  const workspaceMode = canWorktree
-    ? (draft.workspaceMode ?? defaultWorkspaceMode(config, project))
-    : "local";
+  const workspaceMode =
+    canWorktree && !draft.taskWorldPath
+      ? (draft.workspaceMode ?? defaultWorkspaceMode(config, project))
+      : "local";
   // A new worktree starts from the default branch, as apps/mobile's fillNewTaskWorkspaceBranch.
   const baseBranch = draft.baseBranch ?? defaultBranch ?? currentBranch;
   const startFromOrigin =

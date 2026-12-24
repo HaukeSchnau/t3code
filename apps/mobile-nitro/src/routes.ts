@@ -60,11 +60,12 @@ export type AddProjectRoutes = {
 export type DetailRoutes = AddProjectRoutes & {
   /** A new-thread draft (`state/newChat.ts`); its first message creates the thread. */
   NewChat: undefined;
-  /** The draft's pickers: branch, the worktree's repository checklist, project and environment. */
+  /** The draft's pickers: branch, the worktree's repository checklist, project, environment, Task World. */
   NewChatBranch: undefined;
   NewChatRepositories: undefined;
   NewChatProject: undefined;
   NewChatEnvironment: undefined;
+  NewChatTaskWorld: undefined;
   Thread: {
     readonly environmentId: EnvironmentId;
     readonly threadId: ThreadId;

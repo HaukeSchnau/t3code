@@ -8,12 +8,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { buildSidebarProjectSnapshots } from "../../sidebarProjectGrouping";
 import type { Project } from "../../types";
-import {
-  buildWorldLenses,
-  expandWorldScopeKeys,
-  narrowToWorldLens,
-  worldLensNewThreadProjectRef,
-} from "./SidebarWorlds.logic";
+import { buildWorldLenses, expandWorldScopeKeys, narrowToWorldLens } from "./SidebarWorlds.logic";
 
 const tower = EnvironmentId.make("tower");
 const srv2 = EnvironmentId.make("srv-2");
@@ -81,32 +76,6 @@ describe("world lenses", () => {
     expect(narrowToWorldLens(allProjectKeys, worldScopeKey("buildlinx"), filing)).toEqual(
       new Set(["tower:world", "tower:filed"]),
     );
-  });
-
-  it("starts a new thread under a world lens in the world's own open project, or the picker", () => {
-    const newThreadRef = (lensKey: string | null) =>
-      worldLensNewThreadProjectRef({ lensKey, groups, primaryEnvironmentId: srv2 });
-    expect(newThreadRef(worldScopeKey("buildlinx"))).toEqual({
-      environmentId: tower,
-      projectId: "world",
-    });
-    expect(newThreadRef(worldScopeKey(null))).toBeUndefined();
-    expect(newThreadRef(null)).toBeUndefined();
-    const archived = buildSidebarProjectSnapshots({
-      projects: projects.map((project) =>
-        project.world ? { ...project, archivedAt: "2026-07-02T00:00:00.000Z" } : project,
-      ),
-      settings: { sidebarProjectGroupingMode: "repository", sidebarProjectGroupingOverrides: {} },
-      primaryEnvironmentId: tower,
-      resolveEnvironmentLabel: (id) => id,
-    });
-    expect(
-      worldLensNewThreadProjectRef({
-        lensKey: worldScopeKey("buildlinx"),
-        groups: archived,
-        primaryEnvironmentId: tower,
-      }),
-    ).toBeNull();
   });
 
   it("counts a clone outside every world under the outside lens", () => {

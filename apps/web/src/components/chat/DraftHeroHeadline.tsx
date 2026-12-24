@@ -1,7 +1,7 @@
 import type { DraftId } from "~/composerDraftStore";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { resolveEnvironmentMachineKind, type ScopedProjectRef } from "@t3tools/contracts";
-import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { scopedProjectKey } from "@t3tools/client-runtime/environment";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { useGT, useMessages } from "gt-react";
 import {
@@ -13,14 +13,13 @@ import {
   PinOffIcon,
 } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
-import { type ComponentProps, type KeyboardEventHandler, type ReactNode, useRef } from "react";
+import type { ComponentProps, KeyboardEventHandler, ReactNode } from "react";
 
 import { openCommandPalette } from "~/commandPaletteBus";
 import { shortcutLabelForCommand } from "~/keybindings";
 import { primaryServerKeybindingsAtom } from "~/state/server";
-import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
-import { moveDraftToProject } from "~/lib/moveDraftToProject";
 import { readNewThreadProject } from "~/lib/newThreadProject";
+import { useNewThreadWorlds } from "~/lib/newThreadWorlds";
 import { useProjectPin } from "~/hooks/useProjectGroupUpdate";
 import { useScratchProject } from "~/hooks/useScratchProject";
 import { useClientSettings } from "~/hooks/useSettings";
@@ -35,18 +34,23 @@ import {
   buildSidebarProjectPickerEntries,
   projectGroupsSpanEnvironments,
 } from "~/sidebarProjectGrouping";
+import { cn } from "~/lib/utils";
+import { projectIconColorClassName } from "~/projectIconColors";
 import { useProjects } from "~/state/entities";
 import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
 import { ProjectEnvironmentBadge } from "../ProjectEnvironmentBadge";
 import { isProjectPinShortcut } from "../ProjectPinButton";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { useSortedProjectGroups } from "../CommandPaletteLookups";
+import { worldColor } from "../sidebar/SidebarWorlds.logic";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { Button } from "../ui/button";
 import { Kbd } from "../ui/kbd";
 import { MiddleTruncate } from "../ui/middle-truncate";
+import { Text } from "../ui/text";
 import { DraftProjectName } from "./DraftProjectName";
 import { TriageDraftHero } from "./TriageDraftHero";
+import { useDraftProjectMoves } from "./useDraftProjectMoves";
 
 interface DraftHeroHeadlineProps {
   readonly draftId: DraftId | null;
@@ -306,7 +310,8 @@ export function DraftHeroHeadline({
   const gt = useGT();
   const model = useProjectPickerModel(activeProjectRef, draftId);
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
-  const { projects, environments, activeProjectKey, scratchTargetEnvironmentId } = model;
+  const { projects, environments, activeProjectKey } = model;
+  const worlds = useNewThreadWorlds(activeProjectRef?.environmentId ?? model.primaryEnvironmentId);
   // A boolean, so typing in a draft does not re-render the hero.
   const isTriageDraftPrompt = useComposerDraftStore((store) =>
     draftId ? isTriagePrompt(store.getComposerDraft(draftId)?.prompt ?? "") : false,
@@ -318,61 +323,14 @@ export function DraftHeroHeadline({
   const sendsToGroup =
     environments.find((entry) => entry.environmentId === activeProjectRef?.environmentId)
       ?.serverConfig?.settings.threadGroupsEnabled === true;
-  const { openScratchProject, scratchWorkspaceRootFor } = useScratchProject();
-  const openProjectDraft = useNewThreadHandler();
+  const { activeProject, isScratchDraft, selectProject, startScratch } = useDraftProjectMoves(
+    draftId,
+    activeProjectRef,
+  );
   const hasResolvedProject = activeProjectTitle !== null;
-  const activeProject =
-    activeProjectRef === null
-      ? null
-      : (projects.find(
-          (project) =>
-            project.environmentId === activeProjectRef.environmentId &&
-            project.id === activeProjectRef.projectId,
-        ) ?? null);
   const resolvedProjectTitle = activeProject
     ? resolveProjectDisplayTitle(activeProject, projects, projectGroupingSettings)
     : activeProjectTitle;
-  const isScratchDraft =
-    activeProject !== null &&
-    isScratchProject(activeProject, scratchWorkspaceRootFor(activeProject.environmentId));
-
-  // The picker can change the draft's target while the no-project home is
-  // still being opened; a stale continuation must not retarget it again. Picking
-  // a project clears the pending request, and the draft session is compared
-  // against the store when the scratch project arrives.
-  const pendingScratchRef = useRef<symbol | null>(null);
-  const draftTargetKey = () => {
-    const session = draftId ? useComposerDraftStore.getState().getDraftSession(draftId) : null;
-    return session
-      ? `${session.environmentId}:${session.projectId}:${session.logicalProjectKey}`
-      : null;
-  };
-  const selectProject = (project: (typeof projects)[number]) => {
-    if (!draftId) {
-      return;
-    }
-    pendingScratchRef.current = null;
-    if (!moveDraftToProject(draftId, project)) {
-      const projectRef = scopeProjectRef(project.environmentId, project.id);
-      const group = useComposerDraftStore.getState().getDraftSession(draftId)?.group;
-      return group ? openProjectDraft(projectRef, { group }) : openProjectDraft(projectRef);
-    }
-  };
-  const startScratch = async (): Promise<boolean> => {
-    if (scratchTargetEnvironmentId === null || isScratchDraft) {
-      return false;
-    }
-    const request = Symbol("scratch");
-    pendingScratchRef.current = request;
-    const requestedTarget = draftTargetKey();
-    const project = await openScratchProject(scratchTargetEnvironmentId);
-    if (!project || pendingScratchRef.current !== request || draftTargetKey() !== requestedTarget) {
-      return false;
-    }
-    pendingScratchRef.current = null;
-    await selectProject(project);
-    return true;
-  };
   const chooseEntry = (entry: ProjectPickerEntry) => {
     if (entry.group.projectKey === activeProjectKey && !isScratchDraft) return;
     void selectProject(readNewThreadProject(entry.targetProject));
@@ -387,7 +345,7 @@ export function DraftHeroHeadline({
         ? gt`Choose a project to start`
         : gt`Add a project to start`;
 
-  if (isScratchDraft && isTriageDraftPrompt) {
+  if (activeProject !== null && isScratchDraft && isTriageDraftPrompt) {
     const environment = environments.find(
       (entry) => entry.environmentId === activeProject.environmentId,
     );
@@ -396,6 +354,55 @@ export function DraftHeroHeadline({
         machineLabel={environment?.label ?? null}
         serverVersion={environment?.serverConfig?.environment.serverVersion ?? null}
       />
+    );
+  }
+
+  const groupLine =
+    groupName === null || !sendsToGroup ? null : (
+      <p className="mt-2 flex max-w-full items-center justify-center gap-1.5 text-meta text-muted-foreground">
+        <ListTreeIcon aria-hidden className="size-4 shrink-0" />
+        <span className="min-w-0 truncate">{gt`In group ${{ name: groupName }}`}</span>
+      </p>
+    );
+
+  if (worlds.length > 0 && activeProject !== null) {
+    const world = worlds.find(({ id }) => id === activeProject.world);
+    return (
+      <div
+        data-new-thread-worlds
+        className="mx-auto flex w-full max-w-110 flex-col items-center gap-2 text-center"
+      >
+        <Text variant="title" render={<h1 />}>
+          {gt({
+            context: "heading above the names of the worlds a new thread can start in",
+          })`What should we build in`}
+        </Text>
+        <div
+          role="group"
+          aria-label={gt`Where this thread starts`}
+          className="flex max-w-full flex-wrap justify-center gap-x-5"
+        >
+          {worlds.map((choice) => (
+            <NewThreadPlace
+              key={choice.id}
+              label={choice.label}
+              selected={choice === world}
+              colorClassName={projectIconColorClassName(worldColor(choice.title))}
+              onSelect={() => void selectProject(readNewThreadProject(choice.project))}
+            />
+          ))}
+          {world ? null : (
+            <NewThreadPlace
+              label={
+                isScratchDraft ? gt`No project` : (resolvedProjectTitle ?? activeProject.title)
+              }
+              selected
+              colorClassName="text-foreground"
+            />
+          )}
+        </div>
+        {groupLine}
+      </div>
     );
   }
 
@@ -428,13 +435,45 @@ export function DraftHeroHeadline({
           }
         />
       </div>
-      {groupName === null || !sendsToGroup ? null : (
-        <p className="mt-2 flex max-w-full items-center justify-center gap-1.5 text-meta text-muted-foreground">
-          <ListTreeIcon aria-hidden className="size-4 shrink-0" />
-          <span className="min-w-0 truncate">{gt`In group ${{ name: groupName }}`}</span>
-        </p>
-      )}
+      {groupLine}
     </div>
+  );
+}
+
+function NewThreadPlace(props: {
+  readonly label: string;
+  readonly selected: boolean;
+  readonly colorClassName: string;
+  readonly onSelect?: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={props.selected}
+      className="group/place relative flex h-11 min-w-0 max-w-full cursor-pointer items-center outline-none"
+      onClick={props.selected ? undefined : props.onSelect}
+    >
+      <span
+        className={cn(
+          "min-w-0 truncate rounded-control px-0.5 group-focus-visible/place:ring-2 group-focus-visible/place:ring-inset group-focus-visible/place:ring-ring",
+          props.selected
+            ? props.colorClassName
+            : "text-muted-foreground group-hover/place:text-foreground",
+        )}
+      >
+        <Text variant="title" tone="inherit">
+          {props.label}
+        </Text>
+      </span>
+      <span
+        aria-hidden
+        className={cn(
+          "absolute inset-x-0.5 bottom-0.5 h-0.5",
+          props.selected && props.colorClassName,
+          props.selected && "bg-current",
+        )}
+      />
+    </button>
   );
 }
 
