@@ -99,10 +99,19 @@ describe("readAgentSlice", () => {
         "app-t3code-agents-cb94db26343b.slice/t3code-preview-browser-0a1b2c3d.scope",
         "app-t3code-agents-cb94db26343b.slice/t3code-codex-75242413.scope",
       ]);
+      const holds = (scope: string, swapMax: string) => {
+        NodeFS.writeFileSync(NodePath.join(root, scope, "memory.swap.max"), `${swapMax}\n`);
+        NodeFS.writeFileSync(NodePath.join(root, scope, "memory.stat"), "anon 300\nfile 500\n");
+      };
+      holds("t3code-claude-8236af65.scope", "max");
+      holds("app-t3code-agents-7726cddc2d66.slice/t3code-codex-5f367bdd.scope", "max");
+      // A capped session may not swap.
+      holds("app-t3code-agents-cb94db26343b.slice/t3code-codex-75242413.scope", "0");
       expect(yield* readAgentSlice(root)).toEqual({
         running: 4,
         memoryCurrentBytes: 12530712576,
         memoryMaxBytes: 29280190464,
+        swappableBytes: 600,
       });
     }).pipe(Effect.provide(NodeServices.layer)),
   );

@@ -6,6 +6,8 @@ import {
   type OrchestrationV2PendingBackgroundTask,
   type OrchestrationV2ThreadShell,
   type RunId,
+  type ThreadId,
+  type ThreadRoomWait,
 } from "@t3tools/contracts";
 import { threadWaitCheckIn } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Cause from "effect/Cause";
@@ -16,7 +18,16 @@ import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import {
+  ROOM_WAIT_WAKE_AFTER_MS,
+  roomWaitCommandId,
+  roomWaitText,
+  roomWaitWake,
+  shellRoomWait,
+} from "../orchestration-v2/delegatedTaskRoomWait.ts";
+import { delegatedTaskIdOfRun } from "../orchestration-v2/RestartBackgroundNote.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import { forkParked } from "../serverActivation.ts";
 
 /** A running turn with nothing open and no update for this long is treated as hung. */
@@ -54,7 +65,12 @@ function waitLabel(task: OrchestrationV2PendingBackgroundTask): string {
   return description && description.length > 0 ? description : `a ${task.kind}`;
 }
 
-function waitCheckInMessage(input: DueWaitCheckIn & { readonly now: DateTime.Utc }): {
+function waitCheckInMessage(
+  input: DueWaitCheckIn & {
+    readonly now: DateTime.Utc;
+    readonly roomWaitFor: (task: OrchestrationV2PendingBackgroundTask) => ThreadRoomWait | null;
+  },
+): {
   readonly text: string;
   readonly notification: OrchestrationV2Notification;
 } {
@@ -62,9 +78,11 @@ function waitCheckInMessage(input: DueWaitCheckIn & { readonly now: DateTime.Utc
     DateTime.toEpochMillis(input.now) - DateTime.toEpochMillis(input.quietSince),
   );
   const lines = input.waits.map((task) => {
+    const roomWait = input.roomWaitFor(task);
     const parts = [
       task.startedAt === undefined ? null : `since ${task.startedAt}`,
       task.expectedBy === undefined ? null : `expected by ${task.expectedBy}`,
+      roomWait === null ? null : `not running: it ${roomWaitText(roomWait)}`,
     ].filter((part) => part !== null);
     return `- ${waitLabel(task)}${parts.length === 0 ? "" : ` (${parts.join(", ")})`}`;
   });
@@ -126,14 +144,22 @@ export class WaitWatchdog extends Context.Service<
   { readonly sweep: Effect.Effect<void> }
 >()("t3/watches/WaitWatchdog") {}
 
-export const make = Effect.gen(function* () {
+export const make = Effect.fn("WaitWatchdog.make")(function* (
+  /** What tasks on linked hosts wait for, by task id. */
+  remoteRoomWaits: Effect.Effect<ReadonlyMap<string, ThreadRoomWait>>,
+) {
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const sql = yield* SqlClient.SqlClient;
   // In memory: a restart interrupts every running run anyway.
   const forceStopped = new Set<RunId>();
 
   const checkIn = Effect.fn("WaitWatchdog.checkIn")(
-    function* (thread: OrchestrationV2ThreadShell, due: DueWaitCheckIn, now: DateTime.Utc) {
+    function* (
+      thread: OrchestrationV2ThreadShell,
+      due: DueWaitCheckIn,
+      now: DateTime.Utc,
+      shells: ReadonlyMap<ThreadId, OrchestrationV2ThreadShell>,
+    ) {
       const key = `${thread.id}:${DateTime.toEpochMillis(due.quietSince)}`;
       const commandId = CommandId.make(`command:wait-check-in:${key}`);
       if (yield* threads.hasReceipt(commandId)) return;
@@ -145,7 +171,18 @@ export const make = Effect.gen(function* () {
         LIMIT 1
       `;
       if (held.length > 0) return;
-      const { text, notification } = waitCheckInMessage({ ...due, now });
+      const remoteWaits = yield* remoteRoomWaits;
+      const { text, notification } = waitCheckInMessage({
+        ...due,
+        now,
+        roomWaitFor: (task) => {
+          if (task.kind !== "subagent") return null;
+          const child = task.childThreadId == null ? undefined : shells.get(task.childThreadId);
+          return child === undefined
+            ? (remoteWaits.get(task.taskId) ?? null)
+            : shellRoomWait(child);
+        },
+      });
       yield* threads.dispatch({
         type: "message.dispatch",
         commandId,
@@ -167,6 +204,47 @@ export const make = Effect.gen(function* () {
       effect.pipe(
         Effect.catchCause(
           logUnlessInterrupted("Could not check in on a thread", { threadId: thread.id }),
+        ),
+      ),
+  );
+
+  /** Tells a parent here once that its task's turn has waited too long for room. */
+  const reportRoomWait = Effect.fn("WaitWatchdog.reportRoomWait")(
+    function* (child: OrchestrationV2ThreadShell, parentThreadId: ThreadId, wait: ThreadRoomWait) {
+      if (yield* threads.hasReceipt(roomWaitCommandId(parentThreadId, wait.runId))) return;
+      const records = yield* threads.getThreadRecords(child.id, ["runs", "messages"], {
+        messageRoles: ["user"],
+      });
+      const taskId = delegatedTaskIdOfRun(records, wait.runId);
+      if (taskId === undefined) return;
+      const parent = yield* threads.getThreadRecords(parentThreadId, ["subagents"], {
+        subagentIds: [taskId],
+      });
+      if (parent.thread.archivedAt !== null || parent.thread.deletedAt !== null) return;
+      const task = parent.subagents.find((candidate) => candidate.origin === "app_owned");
+      if (
+        task === undefined ||
+        task.result !== null ||
+        task.completionDelivery?.state === "disposed"
+      ) {
+        return;
+      }
+      yield* threads.dispatch(
+        roomWaitWake({
+          parentThreadId,
+          taskId: task.id,
+          sourceRunId: task.runId,
+          wait,
+          childThreadId: child.id,
+        }),
+      );
+    },
+    (effect, child) =>
+      effect.pipe(
+        Effect.catchCause(
+          logUnlessInterrupted("Could not report a task that waits for room", {
+            threadId: child.id,
+          }),
         ),
       ),
   );
@@ -261,11 +339,22 @@ export const make = Effect.gen(function* () {
     function* () {
       const now = yield* DateTime.now;
       const { threads: shells } = yield* threads.getShellSnapshot({ unsettledOnly: true });
+      const shellsById = new Map(shells.map((shell) => [shell.id, shell]));
       yield* Effect.forEach(
         shells,
         (thread) => {
           const due = dueWaitCheckIn(thread, now);
-          if (due !== null) return checkIn(thread, due, now);
+          if (due !== null) return checkIn(thread, due, now, shellsById);
+          const { parentThreadId, relationshipToParent } = thread.lineage;
+          const roomWait = shellRoomWait(thread);
+          if (
+            roomWait !== null &&
+            parentThreadId !== null &&
+            relationshipToParent === "subagent" &&
+            DateTime.toEpochMillis(now) - Date.parse(roomWait.since) >= ROOM_WAIT_WAKE_AFTER_MS
+          ) {
+            return reportRoomWait(thread, parentThreadId, roomWait);
+          }
           return thread.activeRunId !== null &&
             thread.activityRunStatus === "running" &&
             thread.pendingRuntimeRequest === null &&
@@ -286,7 +375,8 @@ export const make = Effect.gen(function* () {
 /** Sweeps once a minute after server activation, so restarts resume from stored state. */
 export const layer = Layer.effect(
   WaitWatchdog,
-  make.pipe(
+  RemoteDelegation.RemoteDelegation.pipe(
+    Effect.flatMap(({ roomWaits }) => make(roomWaits)),
     Effect.tap((watchdog) =>
       forkParked(watchdog.sweep.pipe(Effect.repeat(Schedule.spaced("1 minute")))),
     ),
