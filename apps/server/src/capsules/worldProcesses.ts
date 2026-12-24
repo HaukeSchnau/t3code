@@ -52,7 +52,8 @@ function scan(
     const owner = orGone(() => NodeFS.statSync(dir).uid);
     const command = read("cmdline")?.replaceAll("\0", " ").trim();
     if (owner === undefined || command === undefined) continue;
-    const name = command.slice(0, 80);
+    // Its arguments may hold a secret, and callers log what they get.
+    const name = `${read("comm")?.trim()} (${pid})`;
     if (roots.some((root) => commandNames(root, command))) found.add(name);
     try {
       const links = [

@@ -31,12 +31,12 @@ it.effect("finds what works in a world by directory, open file and command, not 
       NodeFS.writeFileSync(NodePath.join(dir, "cmdline"), command.replaceAll(" ", "\0"));
       NodeFS.symlinkSync(cwd, NodePath.join(dir, "cwd"));
       NodeFS.symlinkSync("/usr/bin/true", NodePath.join(dir, "exe"));
-      NodeFS.writeFileSync(NodePath.join(dir, "comm"), `${command}\n`);
+      NodeFS.writeFileSync(NodePath.join(dir, "comm"), `${command.split(" ")[0]}\n`);
       files.forEach((file, fd) => NodeFS.symlinkSync(file, NodePath.join(dir, "fd", String(fd))));
     };
     add(90001, "vite", `${root}/app`);
     add(90002, "tail", "/", [`${root}/app/log.txt`]);
-    add(90003, `serve --dir=${root}`, "/");
+    add(90003, `serve --token=secret --dir=${root}`, "/");
     add(90004, `serve ${root}-2`, `${root}-2`);
     add(90005, "bash", "/home/user");
     // It closed its file and kept a writable mapping, and the folder was renamed since.
@@ -53,10 +53,10 @@ it.effect("finds what works in a world by directory, open file and command, not 
     );
     NodeFS.chmodSync(NodePath.join(proc, "90008", "fd"), 0o000);
     expect([...(yield* processesIn([root, aside], "linux", proc))].toSorted()).toEqual([
-      "indexer",
-      `serve --dir=${root}`,
-      "tail",
-      "vite",
+      "indexer (90006)",
+      "serve (90003)",
+      "tail (90002)",
+      "vite (90001)",
     ]);
     // A process that hides where it works, or a host that can't tell, must not look idle.
     if (process.getuid?.() !== 0) {
@@ -79,7 +79,7 @@ it.effect("finds what works in a world by directory, open file and command, not 
       const users = yield* search(proc, () =>
         NodeFS.chmodSync(NodePath.join(proc, "90009", "fd"), 0o700),
       );
-      expect(users).toContain("ending");
+      expect(users).toContain("ending (90009)");
     }
     expect((yield* processesIn([root], "darwin").pipe(Effect.flip)).message).toMatch(/Linux/);
     const unknown = yield* processesIn([root], "linux", NodePath.join(proc, "gone")).pipe(

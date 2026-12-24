@@ -818,9 +818,11 @@ export const readTaskWorldWork = Effect.fn("TaskWorlds.work")(function* (worldDi
     return yield* fail("TaskWorlds.work", "This host's world command is older than T3.");
   }
   const repos = status.repos ?? [];
-  const error = repos.find((repo) => repo.error !== undefined)?.error ?? status.notesError;
+  const unread = repos.find((repo) => repo.error !== undefined);
+  const error = unread?.error ?? status.notesError;
   if (error !== undefined) {
-    return yield* fail("TaskWorlds.work", `Its unpushed work could not be read: ${error}`);
+    const dir = unread?.dir ?? "agent-notes";
+    return yield* fail("TaskWorlds.work", `The unpushed work of ${dir} can't be read.`, error);
   }
   const parts = repos.flatMap((repo) => {
     const changes = repo.unpushedChanges ?? 0;
