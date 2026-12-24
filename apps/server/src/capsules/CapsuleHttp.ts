@@ -60,6 +60,7 @@ const decodeActivate = Schema.decodeUnknownEffect(
     record: CapsuleRecord,
     records: Schema.optional(Schema.Array(CapsuleRecord)),
     closedTerminals: Schema.optional(Schema.Number),
+    marksMoveHolds: Schema.optional(Schema.Boolean),
     attachments: Schema.optional(Schema.Array(CapsuleAttachment)),
   }),
 );
