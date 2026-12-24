@@ -1,4 +1,4 @@
-import { Files, Flake, Nix, Secret, Setup, Step, Task, cmd } from "@calder-ci/core";
+import { type Calder, Files, Flake, Nix, Secret, Setup, Step, Task, cmd } from "@calder-ci/core";
 import { Pnpm, Project, Vitest } from "@calder-ci/std";
 import { flake } from "./flake.ts";
 
@@ -586,12 +586,12 @@ const apps = (promote: Step.Any) => {
   return [desktopPublish, testflight, nativeClients];
 };
 
-export default Project.standard({
+const pipeline = Project.standard({
   flake,
   // Production runs the redesign bookmark: main plus Maria's redesign stack, refreshed by the weekly
-  // upstream sync (.agents/skills/upstream-sync). Pull requests to main keep their checks; a push to
-  // main runs nothing. Back to main, here and in fleet's legacy/hosts/srv-2/calder.nix, once upstream
-  // lands the redesign.
+  // upstream sync (.agents/skills/upstream-sync). Pull requests to main keep the checks no release
+  // needs (`forRelease`); a push to main runs nothing. Back to main, here and in fleet's
+  // legacy/hosts/srv-2/calder.nix, once upstream lands the redesign.
   defaultBranch: "redesign",
   // Every fleet host gets the Release built for its system: srv-1 and srv-2, dev-hauke and the
   // tower, and m1.
@@ -636,3 +636,22 @@ export default Project.standard({
   // Runs every check from scratch, which also shows whether a test file's key misses something it reads.
   nightly: "0 3 * * *",
 });
+
+/**
+ * What only a release needs: every Nix build, and the packaged app's launch on m1, whose Linux twin
+ * stays. Nothing deploys main, so pull requests into it skip these. Fleet requires on main what this
+ * pipeline runs for them (its stacks/gitea.ts).
+ */
+const forRelease = (step: Step.Any) => step.kind === "build" || step === desktopLaunch;
+
+export default {
+  ...pipeline,
+  rules: pipeline.rules.flatMap((rule) =>
+    rule.trigger._tag === "PullRequest"
+      ? [
+          { ...rule, trigger: { ...rule.trigger, notInto: "main" } },
+          { ...rule, targets: rule.targets.filter((step) => !forRelease(step)) },
+        ]
+      : [rule],
+  ),
+} satisfies Calder.Project;
