@@ -13,7 +13,7 @@ export class WorldProcessesError extends Schema.TaggedError<WorldProcessesError>
 const HIDDEN_HELPERS = /^(passt|pasta|systemd|\(sd-pam\)|sshd|sshd-session|ssh-agent|gpg-agent)/;
 
 /** How often a process that hides is looked at again, a second apart. */
-const HIDDEN_LOOKS = 5;
+const HIDDEN_LOOKS = 10;
 
 const within = (root: string, path: string) => path === root || path.startsWith(`${root}/`);
 
@@ -51,9 +51,10 @@ function scan(
     const read = (file: string) => orGone(() => NodeFS.readFileSync(`${dir}/${file}`, "utf8"));
     const owner = orGone(() => NodeFS.statSync(dir).uid);
     const command = read("cmdline")?.replaceAll("\0", " ").trim();
-    if (owner === undefined || command === undefined) continue;
+    const comm = read("comm")?.trim();
+    if (owner === undefined || command === undefined || comm === undefined) continue;
     // Its arguments may hold a secret, and callers log what they get.
-    const name = `${read("comm")?.trim()} (${pid})`;
+    const name = `${comm} (${pid})`;
     if (roots.some((root) => commandNames(root, command))) found.add(name);
     try {
       const links = [
@@ -79,8 +80,7 @@ function scan(
       // A zombie whose last thread ended holds nothing, however long nobody collects it.
       const status = read("status") ?? "";
       if (/^State:\s+[ZX]/m.test(status) && /^Threads:\s+[01]$/m.test(status)) continue;
-      const comm = read("comm")?.trim();
-      if (comm === undefined || HIDDEN_HELPERS.test(comm)) continue;
+      if (HIDDEN_HELPERS.test(comm)) continue;
       hidden.set(pid, comm);
     }
   }
@@ -110,24 +110,23 @@ export const processesIn = Effect.fn("worldProcesses.processesIn")(function* (
         }),
     });
   const found = new Set<string>();
-  let hidden = yield* attempt(() => {
-    const pids = NodeFS.readdirSync(proc).filter((pid) => /^\d+$/.test(pid));
-    return scan(
-      roots,
-      proc,
-      pids.filter((pid) => Number(pid) !== process.pid),
-      found,
-    );
-  });
-  // A process hides for the moment it ends or its sandbox starts, and a busy host always has one.
-  for (let looks = 0; hidden.size > 0 && looks < HIDDEN_LOOKS; looks++) {
+  const everyPid = () =>
+    NodeFS.readdirSync(proc).filter((pid) => /^\d+$/.test(pid) && Number(pid) !== process.pid);
+  // A process hides for the moment it ends or its sandbox starts, and a busy host often has one.
+  // Only those are looked at again until none hides. Then every process is, since one that hid may
+  // have started another in the world. Nothing works there only once such a full look found nothing.
+  let hidden = yield* attempt(() => scan(roots, proc, everyPid(), found));
+  for (let looks = 0; found.size === 0 && hidden.size > 0; looks++) {
+    const [comm] = hidden.values();
+    if (looks === HIDDEN_LOOKS) {
+      return yield* new WorldProcessesError({ message: `${comm} hides where it works` });
+    }
     yield* Effect.sleep("1 second");
     const pids = hidden.keys();
-    hidden = yield* attempt(() => scan(roots, proc, pids, found));
-  }
-  const [comm] = hidden.values();
-  if (comm !== undefined) {
-    return yield* new WorldProcessesError({ message: `${comm} hides where it works` });
+    hidden = yield* attempt(() => {
+      const still = scan(roots, proc, pids, found);
+      return still.size > 0 ? still : scan(roots, proc, everyPid(), found);
+    });
   }
   return [...found];
 });

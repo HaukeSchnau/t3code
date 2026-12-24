@@ -269,7 +269,10 @@ export const shelveFolder = Effect.fn("shelveFolder")(function* <
   /** When `readTaskWorldWork` read what the world holds. */
   readonly asOf: number;
   readonly stop: Effect.Effect<void, E, R>;
-  /** Asked again with the folder aside: may the world still go, and does nothing run in it? */
+  /**
+   * May the world still go, and does nothing run in it? Asked with the folder aside, before it is
+   * compared and again after.
+   */
   readonly stillDue: Effect.Effect<void, E, R>;
   readonly record: (archiveBytes: number) => Effect.Effect<void, E, R>;
   readonly unrecord: Effect.Effect<void, never, R>;
@@ -311,6 +314,8 @@ export const shelveFolder = Effect.fn("shelveFolder")(function* <
           yield* attempt("it can't be moved aside", () => renameDurably(root, aside));
           yield* input.stillDue;
           const { leftOut } = yield* verify;
+          // Whatever the first look missed had to stay hidden through the whole comparison.
+          yield* input.stillDue;
           return { archiveBytes, leftOut };
         }),
       );

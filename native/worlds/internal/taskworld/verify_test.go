@@ -318,6 +318,18 @@ func TestVerifyRefusesACapsuleThatCannotReplaceItsWorld(t *testing.T) {
 		}
 	}
 
+	text, err := os.ReadFile(changed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmp.Or(os.Remove(changed), syscall.Mkfifo(changed, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	refuses("a pipe in a file's place", archive, "untracked.txt")
+	if err := cmp.Or(os.Remove(changed), os.WriteFile(changed, text, info.Mode()), os.Chmod(changed, info.Mode())); err != nil {
+		t.Fatal(err)
+	}
+
 	// A process that can still write could do so after its file was compared.
 	open, err := os.OpenFile(filepath.Join(repo, "untracked.txt"), os.O_RDWR, 0)
 	if err != nil {

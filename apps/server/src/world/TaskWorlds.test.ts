@@ -664,6 +664,14 @@ describe("TaskWorlds", () => {
       const work = NodePath.join(root, "findings.md");
       NodeFS.writeFileSync(work, "a week of findings\n");
       const shelf = taskWorldShelfDirFor(base, "due", root);
+      // What git says about it may hold anything, so only the cause carries it.
+      const notes = NodePath.join(root, "agent-notes");
+      NodeFS.mkdirSync(notes);
+      const unread = yield* readTaskWorldWork(root).pipe(Effect.flip);
+      expect(unread.message).toContain("The unpushed work of agent-notes can't be read.");
+      expect(unread.message).not.toContain("git");
+      expect(unread.cause).toContain("git");
+      NodeFS.rmdirSync(notes);
       const seen: Array<string> = [];
       const shelveIt = (
         overrides: Partial<Parameters<typeof shelveFolder<{ message: string }, never>>[0]> = {},

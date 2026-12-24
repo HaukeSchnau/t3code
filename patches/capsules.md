@@ -96,16 +96,18 @@ with a card the user accepts, while capsules let an agent move its own world thr
   2. `world pack --shelf` writes the capsule under a name no turn looks for.
   3. The folder is renamed aside, so nothing reaches it by its path any more.
   4. The threads are asked again whether they rest, and `/proc` whether a process still has it by
-     its directory, open files or mappings. Only Linux can tell, so other hosts pack nothing.
+     its directory, open files or mappings (`processesIn`). Only a full look with no process hidden
+     says that nothing does. Only Linux can tell, so other hosts pack nothing.
   5. `world verify` (`native/worlds/internal/taskworld/verify.go`) compares every path with the
      archive by type, mode and content, `.git` and `.jj` included. It refuses a file changed since
      step 1, and one any user's process can still write to, by asking the kernel for a read lease.
-  6. The capsule is published, the threads record it, and the folder goes.
+  6. Step 4 runs once more, for whatever stayed hidden from it.
+  7. The capsule is published, the threads record it, and the folder goes.
 
-  Any end before step 6 puts the folder back; after a crash the next turn or sweep does. Each rename
+  Any end before step 7 puts the folder back; after a crash the next turn or sweep does. Each rename
   is synced before the next step, and an unpacked world before its capsule goes.
 
-- **A crash never makes a folder deletable.** One left aside after step 6 becomes `.t3-shelved-*`, and
+- **A crash never makes a folder deletable.** One left aside after step 7 becomes `.t3-shelved-*`, and
   the sweep compares it with its capsule again before it deletes it. It skips that only for a copy
   T3 marked under `capsules/proven` before it started deleting. What it can't prove stays.
 - **A world is unpacked beside its place** (`unshelveFolder`) and renamed into it, so a failed unpack
