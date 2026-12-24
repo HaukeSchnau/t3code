@@ -4,7 +4,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { ProjectId, RunId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -846,6 +846,28 @@ it.effect(
         status: "completed",
       });
     }),
+);
+
+it.effect("--wait says where a thread moved instead of waiting for the run on the old host", () =>
+  Effect.gen(function* () {
+    const environmentId = EnvironmentId.make("env-roomy");
+    const { tools } = scriptedTools({
+      t3_thread_wait: [{ threadId, runId, status: "queued", timedOut: true }],
+      t3_thread_read: [
+        {
+          thread: {
+            pendingRequestCount: 0,
+            movedTo: { environmentId, label: "dev-hauke", threadId },
+          },
+        },
+      ],
+    });
+
+    assert.deepStrictEqual(yield* waitForRun(tools, threadId, runId), {
+      type: "moved",
+      environmentId,
+    });
+  }),
 );
 
 it.effect("--wait stops when the thread waits for an answer instead of polling forever", () =>
