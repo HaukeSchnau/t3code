@@ -132,6 +132,7 @@ func daemon(args []string) {
 				log.Printf("catalog %s: %d repos moved", w, len(names))
 				m.advance(w, names)
 			}
+			m.forgetRemoved()
 			m.followRelease(vouch{})
 			m.periodic.Unlock()
 		}

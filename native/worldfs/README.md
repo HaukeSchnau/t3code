@@ -57,6 +57,12 @@ to `info/exclude`, and neither should cost a worktree per repo and thread.
   a checkout pins the version, also after an idle close. When the catalog moves, the daemon
   advances a follower's HEAD and index under git's `index.lock` and swaps the bind with
   `MOVE_MOUNT_BENEATH` (Linux 6.5), so no lookup sees an empty directory in between.
+- **Repos that leave the catalog.** A thread that never used one loses its view and its empty
+  directory at the next poll; one that did keeps its version. Fleet's sync removes the mirror once
+  the repo is deleted on its forge and no work on the host needs it. The daemon then drops the
+  repo from every thread, `state.json` and the views, but never a checkout's files. It trusts a
+  missing mirror only under the sync's lock (`<cache>/<world>/lock`) with nothing in `aside/`,
+  where the sync keeps a mirror while it checks whether it may go.
 
 ## Control socket
 

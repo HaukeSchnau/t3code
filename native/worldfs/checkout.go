@@ -666,6 +666,7 @@ func (m *machine) advanceThread(t *thread, names []string) {
 		}
 	}
 	m.sync(t, names...)
+	m.sweepDirs(t, names)
 }
 
 // advanceOne moves one follower's HEAD and index under git's own index

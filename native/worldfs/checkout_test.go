@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -258,6 +259,205 @@ func TestRefreshFollowsOnlyUntouchedThreads(t *testing.T) {
 	m.mu.Unlock()
 	if !allowedV1 {
 		t.Fatal("the old version disappeared while threads hold it")
+	}
+}
+
+// namesLeft lists every place that still names a repo: the threads' host
+// directories, the saved state and the views mount.
+func namesLeft(t *testing.T, m *machine, base string) []string {
+	t.Helper()
+	var left []string
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, th := range m.threads {
+		_ = filepath.WalkDir(th.Root, func(p string, d os.DirEntry, err error) error {
+			if err == nil && strings.Contains(p, base) {
+				left = append(left, p)
+			}
+			return nil
+		})
+	}
+	if b, err := os.ReadFile(m.statePath()); err != nil || strings.Contains(string(b), base) {
+		left = append(left, "state.json")
+	}
+	for _, w := range m.worlds {
+		for _, n := range w.names {
+			if strings.Contains(n, base) {
+				left = append(left, "views/"+n)
+			}
+		}
+	}
+	return left
+}
+
+func TestDeletedRepoLeavesNoTrace(t *testing.T) {
+	const kept = "example.com/x/kept"
+	for i, c := range []struct {
+		gone    string
+		restart bool
+	}{
+		{"example.com/gone-owner/gone", false},
+		{"example.com/gone-owner/gone", true},
+		{"gone.example/x/gone", true}, // the last repo of its forge
+	} {
+		gone, restart := c.gone, c.restart
+		// The test's name is part of every path, so it can't hold the repo's.
+		t.Run(fmt.Sprintf("case %d", i), func(t *testing.T) {
+			w := newTestWorld(t, kept, gone)
+			m, ns := newTestMachine(t, w, defaultPolicy)
+			registerThread(t, m, "untouched", 21)
+			looked := registerThread(t, m, "looked", 22)
+			if _, err := m.ensureAdmin(looked, m.repo("w", gone)); err != nil {
+				t.Fatal(err)
+			}
+			poll := func() {
+				m.worlds["w"].mtime = time.Time{}
+				for world, names := range m.refreshCatalogs() {
+					m.advance(world, names)
+				}
+				m.forgetRemoved()
+			}
+
+			// The sync drops it from the catalog, but keeps its mirror.
+			src := w.src[gone]
+			delete(w.src, gone)
+			w.writeCatalog(t)
+			poll()
+			if looked.Repos[gone] == nil {
+				t.Fatal("a thread lost the version it looked at while the mirror exists")
+			}
+			late := registerThread(t, m, "late", 23)
+			if _, err := os.Stat(late.hostDir(gone)); !os.IsNotExist(err) {
+				t.Fatalf("a new thread got a directory for a repo that left the catalog: %v", err)
+			}
+
+			// While it checks whether the mirror may go, the mirror is aside.
+			aside := filepath.Join(w.cache, "w", "aside", "gone")
+			if err := os.MkdirAll(filepath.Dir(aside), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(w.mirror(gone), aside); err != nil {
+				t.Fatal(err)
+			}
+			poll()
+			lock, err := os.Open(filepath.Join(w.cache, "w", "lock"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(aside, filepath.Join(w.cache, "w", "trash")); err != nil {
+				t.Fatal(err)
+			}
+			poll()
+			if looked.Repos[gone] == nil {
+				t.Fatal("a thread lost a repo whose mirror may still come back")
+			}
+			// Then it removes the mirror.
+			if err := errors.Join(lock.Close(), os.RemoveAll(filepath.Join(w.cache, "w", "trash"))); err != nil {
+				t.Fatal(err)
+			}
+			// Left from a repo that went while the daemon was down.
+			if err := os.MkdirAll(late.hostDir("example.com/other-owner/gone-before"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			mine := late.hostDir("example.com/x/my-gone-clone/file")
+			write(t, mine, "mine")
+			if restart {
+				state := m.state
+				m = newMachine(w.cache, state, m.socket, defaultPolicy, ns)
+				if err := m.load(); err != nil {
+					t.Fatal(err)
+				}
+				m.refreshCatalogs()
+				m.recover()
+				m.catchUp()
+			}
+			poll()
+			m.sweepDirs(m.threads["late"], nil)
+			if _, err := os.Stat(mine); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.RemoveAll(filepath.Dir(mine)); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(looked.hostDir(gone)); !os.IsNotExist(err) {
+				t.Fatalf("the directory stayed: %v", err)
+			}
+			if left := namesLeft(t, m, "gone"); len(left) != 0 {
+				t.Fatalf("still named by %v", left)
+			}
+			var unmounted bool
+			for _, c := range ns.calls {
+				if v, ok := c["/home/u/W/"+gone]; ok {
+					unmounted = v == ""
+				}
+			}
+			if !unmounted {
+				t.Fatal("the view stayed in the thread's namespaces")
+			}
+			for _, th := range m.threads {
+				if _, err := os.Stat(th.hostDir(kept)); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			// A new repo of the same name shows up like any other.
+			w.src[gone] = src
+			w.addMirror(t, gone)
+			w.writeCatalog(t)
+			poll()
+			if _, err := os.Stat(m.threads["late"].hostDir(gone)); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestRemovedMirrorKeepsCheckoutsAndAnOfflineCacheKeepsAll(t *testing.T) {
+	const name = "example.com/x/gone"
+	w := newTestWorld(t, "example.com/x/kept", name)
+	m, _ := newTestMachine(t, w, defaultPolicy)
+	worker := registerThread(t, m, "worker", 31)
+	checkedOut(t, m, worker, name)
+	write(t, filepath.Join(worker.hostDir(name), "work.txt"), "mine\n")
+	looked := registerThread(t, m, "looked", 32)
+	if _, err := m.ensureAdmin(looked, m.repo("w", name)); err != nil {
+		t.Fatal(err)
+	}
+	delete(w.src, name)
+	w.writeCatalog(t)
+	m.worlds["w"].mtime = time.Time{}
+	for world, names := range m.refreshCatalogs() {
+		m.advance(world, names)
+	}
+
+	// Without the cache, every mirror is missing, and that proves nothing.
+	mirrors := filepath.Join(w.cache, "w", "mirrors")
+	if err := os.Rename(mirrors, mirrors+".offline"); err != nil {
+		t.Fatal(err)
+	}
+	m.forgetRemoved()
+	if looked.Repos[name] == nil {
+		t.Fatal("a cache that is away made a thread forget its repo")
+	}
+	if err := os.Rename(mirrors+".offline", mirrors); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.RemoveAll(w.mirror(name)); err != nil {
+		t.Fatal(err)
+	}
+	m.forgetRemoved()
+	if looked.Repos[name] != nil {
+		t.Fatal("a view of a removed mirror stayed")
+	}
+	if tr := worker.Repos[name]; tr == nil || tr.Phase != phaseOut {
+		t.Fatalf("the checkout was forgotten: %+v", tr)
+	}
+	if b, err := os.ReadFile(filepath.Join(worker.hostDir(name), "work.txt")); err != nil || string(b) != "mine\n" {
+		t.Fatalf("work is gone: %q, %v", b, err)
 	}
 }
 

@@ -65,6 +65,7 @@ type testWorld struct {
 func newTestWorld(t *testing.T, names ...string) *testWorld {
 	t.Helper()
 	w := &testWorld{cache: t.TempDir(), src: map[string]string{}}
+	write(t, filepath.Join(w.cache, "w", "lock"), "") // the sync's
 	for _, n := range names {
 		w.addRepo(t, n)
 	}

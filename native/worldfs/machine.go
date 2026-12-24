@@ -2,12 +2,14 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -329,6 +331,210 @@ func (r *repo) tree(commit string) (*tree, error) {
 	return t, nil
 }
 
+// forgetRemoved drops the repos whose mirrors the machine cache removed. Its
+// sync does that once a repo is deleted on its forge and no work on this
+// host needs the mirror. A checkout stays, whatever became of its mirror.
+func (m *machine) forgetRemoved() {
+	m.mu.Lock()
+	missing := map[string]map[string]string{} // world -> repo name -> mirror
+	note := func(world, name, mirror string) {
+		if _, err := os.Stat(mirror); os.IsNotExist(err) {
+			if missing[world] == nil {
+				missing[world] = map[string]string{}
+			}
+			missing[world][name] = mirror
+		}
+	}
+	for _, w := range m.worlds {
+		for n, r := range w.repos {
+			if r.latest == "" {
+				note(w.name, n, r.mirror)
+			}
+		}
+	}
+	for _, t := range m.threads {
+		// After a restart, only the threads that used a repo still know it.
+		for n, tr := range t.Repos {
+			if w := m.worlds[t.World]; w != nil && w.repos[n] == nil && tr.Admin != "" {
+				note(t.World, n, mirrorOf(tr.Admin))
+			}
+		}
+	}
+	m.mu.Unlock()
+	for world, mirrors := range missing {
+		m.forgetIn(world, mirrors)
+	}
+}
+
+func (m *machine) forgetIn(worldName string, mirrors map[string]string) {
+	unlock, ok := m.lockCache(worldName)
+	if !ok {
+		return // a later poll looks again
+	}
+	defer unlock()
+	names := map[string]bool{}
+	for n, mirror := range mirrors {
+		if _, err := os.Stat(mirror); os.IsNotExist(err) {
+			names[n] = true
+		}
+	}
+	m.mu.Lock()
+	w := m.worlds[worldName]
+	var threads []*thread
+	for _, t := range m.threads {
+		if t.World == worldName {
+			threads = append(threads, t)
+		}
+	}
+	m.mu.Unlock()
+	for _, t := range threads {
+		m.forgetInThread(t, names)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for n := range names {
+		used := false
+		for _, t := range m.threads {
+			used = used || (t.World == worldName && t.Repos[n] != nil)
+		}
+		if r := w.repos[n]; r != nil && r.latest == "" && !used {
+			r.cats.reapIdle(0)
+			delete(w.repos, n)
+			log.Printf("catalog %s: forgot %s, its mirror was removed", worldName, n)
+		}
+	}
+	w.names = slices.DeleteFunc(w.names, func(n string) bool { return w.repos[n] == nil })
+}
+
+// lockCache keeps the sync from changing a world's mirrors, and reports
+// whether a missing one is gone for good. The sync holds its lock while it
+// works, and moves a mirror to aside/ while it checks whether it may go.
+func (m *machine) lockCache(world string) (func(), bool) {
+	dir := filepath.Join(m.cache, world)
+	f, err := os.Open(filepath.Join(dir, "lock"))
+	if err != nil {
+		return nil, false
+	}
+	unlock := func() { _ = f.Close() }
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB); err != nil {
+		unlock()
+		return nil, false
+	}
+	aside, err := os.ReadDir(filepath.Join(dir, "aside"))
+	_, there := os.Stat(filepath.Join(dir, "mirrors"))
+	if len(aside) > 0 || (err != nil && !os.IsNotExist(err)) || there != nil {
+		unlock()
+		return nil, false
+	}
+	return unlock, true
+}
+
+// forgetInThread takes removed repos out of one thread. A held thread keeps
+// them until a later poll.
+func (m *machine) forgetInThread(t *thread, names map[string]bool) {
+	// Exclusively, so no checkout or refresh of one of them is in flight.
+	leave, err := m.exclusive(t)
+	if err != nil {
+		return
+	}
+	var forgotten []string
+	m.mu.Lock()
+	for n := range names {
+		if tr := t.Repos[n]; tr != nil && tr.Phase == phaseView && !t.Held {
+			// Below a view lies only the link into the mirror that is gone. It
+			// goes first, so a daemon that stops here still knows the repo.
+			_ = os.Remove(filepath.Join(t.hostDir(n), ".git"))
+			delete(t.Repos, n)
+			forgotten = append(forgotten, n)
+		}
+	}
+	if len(forgotten) > 0 {
+		_ = m.save()
+	}
+	m.mu.Unlock()
+	leave()
+	if len(forgotten) == 0 {
+		return
+	}
+	if leave, err = m.enter(t); err != nil {
+		return
+	}
+	defer leave()
+	m.sync(t, forgotten...)
+	m.sweepDirs(t, forgotten)
+}
+
+// sweepDirs removes the empty directories of repos the thread no longer
+// sees: of the named ones, and of others beside repos it does see, which
+// left while the daemon was down.
+func (m *machine) sweepDirs(t *thread, names []string) {
+	keep, above := map[string]bool{}, map[string]bool{}
+	m.mu.Lock()
+	w := m.worlds[t.World]
+	if w == nil {
+		m.mu.Unlock()
+		return
+	}
+	add := func(name string, seen bool) {
+		d := dirFor(t.Layout, name)
+		keep[d] = keep[d] || seen
+		for p := filepath.Dir(d); p != "."; p = filepath.Dir(p) {
+			above[p] = true
+		}
+	}
+	for n, r := range w.repos {
+		add(n, t.versionOf(r) != "")
+	}
+	for n := range t.Repos {
+		add(n, true)
+	}
+	m.mu.Unlock()
+	for _, n := range names {
+		if !keep[dirFor(t.Layout, n)] {
+			removeEmptyUp(t.hostDir(n), t.Root)
+		}
+	}
+	var sweep func(dir string)
+	sweep = func(dir string) {
+		entries, _ := os.ReadDir(filepath.Join(t.Root, dir))
+		for _, e := range entries {
+			d := filepath.Join(dir, e.Name())
+			switch {
+			case !e.IsDir() || keep[d]:
+			case above[d]:
+				sweep(d)
+				_ = os.Remove(filepath.Join(t.Root, d)) // fails unless it is empty now
+			default:
+				removeEmptyTree(filepath.Join(t.Root, d))
+			}
+		}
+	}
+	for d := range above {
+		if filepath.Dir(d) == "." {
+			sweep(d)
+			_ = os.Remove(filepath.Join(t.Root, d))
+		}
+	}
+}
+
+// removeEmptyTree removes a directory that holds nothing but directories.
+func removeEmptyTree(root string) {
+	var dirs []string
+	err := filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			err = errors.New("not empty")
+		}
+		dirs = append(dirs, p)
+		return err
+	})
+	if err != nil {
+		return
+	}
+	for _, d := range slices.Backward(dirs) {
+		_ = os.Remove(d)
+	}
+}
+
 // dropUnused forgets trees no thread or catalog uses. The kernel's open
 // inodes keep their own references.
 func (m *machine) dropUnused() {
@@ -364,10 +570,7 @@ func (m *machine) want(t *thread, names []string) map[string]string {
 		return out
 	}
 	for _, n := range names {
-		r := w.repos[n]
-		if r == nil {
-			continue
-		}
+		r := w.repoOrStub(n)
 		v := t.versionOf(r)
 		tr := t.Repos[n]
 		// A checkout in progress keeps its view until its files are complete.
@@ -485,6 +688,9 @@ func (m *machine) register(req registerReq) (*thread, error) {
 	dirs := make([]string, 0, len(w.names))
 	seen := map[string]string{}
 	for _, n := range w.names {
+		if w.repos[n].latest == "" {
+			continue // a thread that never used it has nothing to see there
+		}
 		d := dirFor(req.Layout, n)
 		if other, dup := seen[d]; dup {
 			m.mu.Unlock()
