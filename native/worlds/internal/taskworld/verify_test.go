@@ -309,7 +309,12 @@ func TestVerifyRefusesACapsuleThatCannotReplaceItsWorld(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, path := range []string{changed, aside} {
-		if err := syscall.Setxattr(path, "user.mine", []byte("note"), 0); err != nil {
+		err := syscall.Setxattr(path, "user.mine", []byte("note"), 0)
+		if errors.Is(err, syscall.ENOTSUP) {
+			t.Log("not checked: Nix's build sandbox sets no attributes")
+			break
+		}
+		if err != nil {
 			t.Fatal(err)
 		}
 		refuses("an attribute", archive, "user.mine")
