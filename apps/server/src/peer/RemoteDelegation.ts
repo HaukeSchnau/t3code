@@ -995,7 +995,12 @@ const make = Effect.gen(function* () {
             yield* complete(parentThreadId, taskId, "failed", reason, "stopped", stopCount);
           }),
         }),
-        Effect.tapError(() => noDefect),
+        Effect.tapError(() =>
+          noDefect.pipe(
+            // It may have started while nobody could look, so the wait isn't known any more.
+            Effect.andThen(Effect.sync(() => roomWaits.delete(taskId))),
+          ),
+        ),
         Effect.tapDefect(() =>
           Effect.sync(() => {
             defects += 1;
@@ -1105,8 +1110,8 @@ const make = Effect.gen(function* () {
         {
           threadId: remote.threadId,
           ...(remote.runId === undefined ? {} : { runId: remote.runId }),
-          // A queued run is looked at again soon to see it start.
-          timeoutMs: pending ? PENDING_WAIT_MS : FOLLOW_WAIT_MS,
+          // A run that hasn't started is looked at again soon to see it start.
+          timeoutMs: pending || roomWaits.get(taskId) ? PENDING_WAIT_MS : FOLLOW_WAIT_MS,
           // A thread there whose run ended may still be waiting on its own
           // tasks to wake it for the answer, which a task here waits for too.
           // An older peer ignores this and reports the run alone.
@@ -1354,11 +1359,13 @@ const make = Effect.gen(function* () {
         remote.environmentId,
         { threadId: remote.threadId, limit: 1, runLimit: 50 },
       );
-      // Tasks share the thread there, so its wait is this task's only if the follower said so.
+      // Tasks share the thread there, so a later run's wait is this task's only if the follower
+      // said so.
       const { roomWait } = read.thread;
+      const ownRunIds = [remote.runId, roomWaits.get(task.id)?.runId];
       return {
         status: read.recentRuns.find((run) => run.runId === remote.runId)?.status ?? null,
-        roomWait: roomWait?.runId === roomWaits.get(task.id)?.runId ? (roomWait ?? null) : null,
+        roomWait: roomWait !== undefined && ownRunIds.includes(roomWait.runId) ? roomWait : null,
       };
     },
     Effect.orElseSucceed(() => null),
