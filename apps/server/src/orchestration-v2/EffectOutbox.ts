@@ -310,8 +310,12 @@ export interface WaitingTurnStart {
   readonly buffered: boolean;
   /** The run tells a parent that its task waits for room, so it can move the task. */
   readonly reportsWait: boolean;
+  /** This run or one queued behind it takes in a wake that only the thread's live process holds. */
+  readonly holdsWake: boolean;
   /** When the start was queued. */
   readonly since: DateTime.Utc;
+  /** No worker ever claimed it, so nothing of the turn exists yet. */
+  readonly untried: boolean;
 }
 
 export interface ClaimOptions {
@@ -388,7 +392,8 @@ export interface EffectOutboxV2Shape {
   }) => Effect.Effect<void, EffectOutboxError>;
   /**
    * Fork (patches/fleet-placement.md): turn starts a worker could claim now, ignoring memory
-   * admission, with a turn the user typed first and then the oldest.
+   * admission, with a turn the user typed first and then the oldest. A moving thread's start keeps
+   * its place among them, though no worker claims it until the move is undone (patches/capsules.md).
    */
   readonly waitingTurnStarts: Effect.Effect<ReadonlyArray<WaitingTurnStart>, EffectOutboxError>;
   readonly succeed: (input: {
@@ -609,6 +614,15 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
                 )`
         }
       `;
+
+    const ofMovingThread = sql`(
+      candidate.effect_type = 'provider-turn.start'
+      AND EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_threads AS moving
+        WHERE moving.thread_id = candidate.thread_id
+          AND json_extract(moving.payload_json, '$.move.state') = 'moving'
+      )
+    )`;
 
     const cancellationSignal = (effectId: string) => {
       const existing = cancellationSignals.get(effectId);
@@ -894,6 +908,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               admittedTurnStarts,
             )}
               AND ${excludeRestartContinuations ? sql`candidate.effect_type != 'provider-runtime.continue'` : sql`1 = 1`}
+              AND NOT ${ofMovingThread}
           `;
           const first = sql`ORDER BY candidate.available_at, candidate.created_at, candidate.effect_id LIMIT 1`;
           const demoteDeletedThreadCleanup = lane === undefined || lane === "housekeeping";
@@ -983,6 +998,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               excludeTurnStarts,
               admittedTurnStarts,
             )}
+              AND NOT ${ofMovingThread}
             ORDER BY candidate.available_at, candidate.created_at, candidate.effect_id
             LIMIT 1
           `.pipe(NodeSqliteClient.readOnly, Effect.withTracerEnabled(false));
@@ -1031,7 +1047,9 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           readonly typed: number;
           readonly buffered: number;
           readonly reports_wait: number;
+          readonly holds_wake: number;
           readonly created_at: string;
+          readonly attempt_count: number;
         }>`
           SELECT
             candidate.thread_id,
@@ -1059,7 +1077,18 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
                 AND json_extract(run.payload_json, '$.userMessageId')
                   LIKE ${`${ROOM_WAIT_MESSAGE_PREFIX}%`}
             ) AS reports_wait,
-            candidate.created_at
+            EXISTS (
+              SELECT 1
+              FROM orchestration_v2_projection_runs AS run
+              JOIN orchestration_v2_projection_messages AS message
+                ON message.message_id = json_extract(run.payload_json, '$.userMessageId')
+              WHERE run.thread_id = candidate.thread_id
+                AND run.status IN ('queued', 'starting')
+                AND json_extract(message.payload_json, '$.createdBy') = 'agent'
+                AND json_extract(message.payload_json, '$.creationSource') = 'provider'
+            ) AS holds_wake,
+            candidate.created_at,
+            candidate.attempt_count
           FROM orchestration_v2_effect_outbox AS candidate
           WHERE ${claimableCandidatePredicate(nowIso)}
             AND candidate.effect_type = 'provider-turn.start'
@@ -1071,7 +1100,9 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           typed: row.typed === 1,
           buffered: row.buffered === 1,
           reportsWait: row.reports_wait === 1,
+          holdsWake: row.holds_wake === 1,
           since: DateTime.makeUnsafe(row.created_at),
+          untried: row.attempt_count === 0,
         }));
       }).pipe(
         Effect.mapError(

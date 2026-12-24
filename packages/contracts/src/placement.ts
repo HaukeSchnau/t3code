@@ -81,6 +81,8 @@ export const PlacementReport = Schema.Struct({
   projectPeakBytes: Schema.optional(NonNegativeInt),
   /** Takes threads that move here from another host (patches/capsules.md). Older servers omit it. */
   capsules: Schema.optional(Schema.Boolean),
+  /** Keeps room for a turn that moves here because it waited (`needsRoom`). Older servers omit it. */
+  keepsRoomForArrivals: Schema.optional(Schema.Boolean),
   /** Linked environments this host can reach. Older servers omit it. */
   linkedEnvironments: Schema.optional(Schema.Array(EnvironmentId)),
 });
