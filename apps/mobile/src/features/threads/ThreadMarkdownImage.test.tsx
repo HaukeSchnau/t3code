@@ -101,6 +101,8 @@ vi.mock("../../state/mediaActions", () => ({ useMediaActions: () => ({ actions: 
 vi.mock("../../state/assets", () => ({ useImageAssetUrlState: vi.fn() }));
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { parse, type JsxAST, type XmlAST } from "react-native-svg";
+// The view loads it on demand, within the second the stylesheet test waits. A busy host took longer.
+import "react-native-svg/css";
 
 import { FilePreviewGallery } from "../../components/ui/FilePreviewGallery";
 import { filePreviewSourceIdentifier } from "../../lib/filePreviewGallery";
