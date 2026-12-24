@@ -73,7 +73,8 @@ export const shelvableWork = Effect.fn("shelvableWork")(function* <
 >(input: {
   readonly shells: ReadonlyArray<ShelfShell>;
   readonly nowMs: number;
-  readonly pack: PackTaskWorlds;
+  /** Read first and last, so a host told to stop is heard whatever took long in between. */
+  readonly pack: Effect.Effect<PackTaskWorlds, E, R>;
   readonly records: (threadId: ThreadId) => Effect.Effect<GateRecords, E, R>;
   readonly terminalBusy: (threadId: ThreadId) => Effect.Effect<boolean, never, R>;
   /** Projects whose own folder is in the world: their threads run there without a world. */
@@ -82,7 +83,8 @@ export const shelvableWork = Effect.fn("shelvableWork")(function* <
   readonly work: Effect.Effect<TaskWorldWork, E, R>;
 }) {
   const keep = (message: string) => new ShelveError({ message });
-  if (input.pack === "never") return yield* keep("this host packs no Task Worlds");
+  const stopped = "this host packs no Task Worlds";
+  if ((yield* input.pack) === "never") return yield* keep(stopped);
   if (input.shells.length === 0) return yield* keep("no thread uses it");
   for (const shell of input.shells) {
     const inUse = stillInUse(shell, input.nowMs);
@@ -101,7 +103,9 @@ export const shelvableWork = Effect.fn("shelvableWork")(function* <
   const processes = yield* input.processes;
   if (processes.length > 0) return yield* keep(`a process runs in it: ${processes[0]}`);
   const work = yield* input.work;
-  if (work.kind === "unpushed" && input.pack !== "all") {
+  const pack = yield* input.pack;
+  if (pack === "never") return yield* keep(stopped);
+  if (work.kind === "unpushed" && pack !== "all") {
     return yield* keep(`it holds unpushed work (${work.detail})`);
   }
   return work;
@@ -156,9 +160,11 @@ export const clearShelvedCopy = Effect.fn("clearShelvedCopy")(function* <
   readonly copy: string;
   readonly root: string;
   readonly processes: Effect.Effect<ReadonlyArray<string>, E, R>;
+  readonly mayDelete: Effect.Effect<void, E, R>;
   readonly cacheDir?: string;
 }) {
   const { baseDir, copy, root } = input;
+  yield* input.mayDelete;
   const mark = provenCopyMark(baseDir, copy);
   if (!NodeFS.existsSync(mark)) {
     const capsuleDir = taskWorldShelfDirFor(baseDir, NodePath.basename(root), root);
@@ -175,6 +181,8 @@ export const clearShelvedCopy = Effect.fn("clearShelvedCopy")(function* <
       capsuleDir,
       cacheDir: input.cacheDir,
     });
+    // Asked again after the minutes that takes, and before the mark that lets a later sweep skip it.
+    yield* input.mayDelete;
     yield* markProven(mark);
   }
   yield* deleteProvenCopy(mark, copy);
@@ -187,8 +195,8 @@ export const settleLeftovers = Effect.fn("settleLeftovers")(function* <
 >(input: {
   readonly baseDir: string;
   readonly worldsRoot: string;
-  /** Whether copies whose capsule is on the shelf may go. Worlds left aside go back either way. */
-  readonly deleteCopies: boolean;
+  /** Fails when copies whose capsule is on the shelf must stay. Worlds left aside go back anyway. */
+  readonly mayDelete: Effect.Effect<void, E, R>;
   readonly processes: (dir: string) => Effect.Effect<ReadonlyArray<string>, E, R>;
   readonly onKept: (dir: string, error: { readonly message: string }) => Effect.Effect<void>;
   readonly cacheDir?: string;
@@ -205,7 +213,6 @@ export const settleLeftovers = Effect.fn("settleLeftovers")(function* <
       );
     }
   }
-  if (!input.deleteCopies) return;
   // Also the copies the loop above just named.
   for (const name of NodeFS.readdirSync(worldsRoot)) {
     const copy = NodePath.join(worldsRoot, name);
@@ -218,6 +225,7 @@ export const settleLeftovers = Effect.fn("settleLeftovers")(function* <
           copy,
           root,
           processes: input.processes(copy),
+          mayDelete: input.mayDelete,
           ...(input.cacheDir === undefined ? {} : { cacheDir: input.cacheDir }),
         }),
       ).pipe(Effect.catch((error) => input.onKept(copy, error)));

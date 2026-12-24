@@ -1875,6 +1875,10 @@ const make = Effect.gen(function* () {
     Effect.catchCause((cause) => Effect.logWarning("Capsule move reconcile failed", { cause })),
   );
 
+  const packTaskWorlds = settingsService.getSettings.pipe(
+    Effect.map((settings) => settings.packTaskWorlds),
+  );
+
   const shelveTaskWorld = Effect.fn("ThreadMoves.shelveTaskWorld")(
     function* (slug: string, root: string) {
       yield* settleShelving(config.baseDir, root);
@@ -1897,7 +1901,6 @@ const make = Effect.gen(function* () {
           .pipe(
             Effect.mapError((cause) => fail(`the projects can't be read: ${String(cause)}`)),
           )).filter(({ workspaceRoot }) => pathInsideRoot(workspaceRoot, root));
-        const { packTaskWorlds } = yield* settingsService.getSettings;
         const { ids, shells } = yield* attachedTaskWorldThreads(root);
         const holds = yield* shelvableWork<{ readonly message: string }, never>({
           shells,
@@ -2055,12 +2058,17 @@ const make = Effect.gen(function* () {
    * unpacks a shelved world before a turn.
    */
   const shelveSweep = Effect.gen(function* () {
-    const { packTaskWorlds } = yield* settingsService.getSettings;
     for (const worldsRoot of yield* configuredTaskWorldsRoots) {
-      yield* settleLeftovers({
+      yield* settleLeftovers<{ readonly message: string }, never>({
         baseDir: config.baseDir,
         worldsRoot,
-        deleteCopies: packTaskWorlds !== "never",
+        mayDelete: packTaskWorlds.pipe(
+          Effect.filterOrFail(
+            (pack) => pack !== "never",
+            () => fail("this host packs no Task Worlds"),
+          ),
+          Effect.asVoid,
+        ),
         processes: (dir) => processesIn([dir], platform),
         onKept: (dir, error) => logKept("What a shelving left stays", dir, error),
       }).pipe(Effect.provide(processContext));

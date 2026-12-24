@@ -755,7 +755,13 @@ describe("TaskWorlds", () => {
 
       // A crash left a copy beside the capsule: it goes only once it was compared again.
       const copy = NodePath.join(worldsDir, ".t3-shelved-due-0123abcd");
-      const clear = clearShelvedCopy({ baseDir: base, copy, root, processes: Effect.succeed([]) });
+      const clear = clearShelvedCopy({
+        baseDir: base,
+        copy,
+        root,
+        processes: Effect.succeed([]),
+        mayDelete: Effect.void,
+      });
       const restore = unpackTaskWorld({ fromDir: shelf, toDir: copy, finalDir: root });
       yield* restore;
       yield* clear;
@@ -779,20 +785,25 @@ describe("TaskWorlds", () => {
       const linked = NodePath.join(tmpRoot, "linked-worlds");
       NodeFS.symlinkSync(worldsDir, linked);
       const kept: Array<string> = [];
-      const settle = (deleteCopies: boolean) =>
+      const settle = (mayDelete: Effect.Effect<void, { message: string }>) =>
         settleLeftovers({
           baseDir: base,
           worldsRoot: linked,
-          deleteCopies,
+          mayDelete,
           processes: (dir) => Effect.succeed(dir.startsWith(worldsDir) ? [] : ["wrong path"]),
           onKept: (_, error) => Effect.sync(() => void kept.push(error.message)),
         });
       // A host told to pack nothing deletes nothing either.
-      yield* settle(false);
+      yield* settle(no("stopped"));
+      let deletes = 0;
+      yield* settle(
+        Effect.suspend(() => (++deletes === 1 ? Effect.void : no("stopped meanwhile"))),
+      );
+      expect(kept.splice(0)).toEqual(["stopped", "stopped meanwhile"]);
       expect(NodeFS.readdirSync(worldsDir)).toEqual([
         expect.stringMatching(/^\.t3-shelved-due-[0-9a-f]{8}$/),
       ]);
-      yield* settle(true);
+      yield* settle(Effect.void);
       expect(kept).toEqual([]);
       expect(NodeFS.readdirSync(worldsDir)).toEqual([]);
       expect(NodeFS.existsSync(NodePath.join(shelf, "capsule.json"))).toBe(true);

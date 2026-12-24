@@ -90,8 +90,9 @@ with a card the user accepts, while capsules let an agent move its own world thr
   ever packed, 33 worlds on dev-hauke, and only a debug log said so. A world that stays is now logged
   once per reason. The server setting `packTaskWorlds` decides which go: `saved` (the default) those
   without unpushed or uncommitted work, where a commit without changes is no work, `all` those too,
-  `never` none. `never` is the switch that stops the sweep without a restart. It is read again after
-  the comparison, so a world being packed goes back, and nothing an earlier sweep left is deleted.
+  `never` none. `never` is the switch that stops the sweep without a restart, and what a settings file
+  that can't be read falls back to. It is read again right before a capsule is published, so a world
+  being packed goes back, and before anything an earlier sweep left is deleted.
 - **The world goes only once its capsule has proven itself** (`shelveFolder`). Every check looks at
   the same moment of the world:
   1. `world status --as-of` reads what it holds, and says from when on a later change shows.
