@@ -24,6 +24,7 @@ import { afterEach, beforeEach, vi } from "vite-plus/test";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import { roomWaitMessageId } from "../orchestration-v2/delegatedTaskRoomWait.ts";
 import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
@@ -224,11 +225,14 @@ const insertRun = (threadId: string, ordinal: number, status: string) =>
   });
 
 /** A run waiting to start, answering a message with that provenance. */
-const queueStart = (thread: string, message: Record<string, unknown>) =>
+const queueStart = (
+  thread: string,
+  message: Record<string, unknown>,
+  messageId = `${thread}-message`,
+) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const runId = RunId.make(`${thread}-run`);
-    const messageId = `${thread}-message`;
     yield* sql`
       INSERT INTO orchestration_v2_projection_runs
         (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
@@ -284,6 +288,24 @@ it.effect("starts the turn the user typed before an agent's wake, once memory fr
       // Its agent had time to show what it holds; the next fits by what the host measures.
       yield* TestClock.adjust("1 minute");
       assert.deepEqual(yield* placement.admitStarts, [wake]);
+    }),
+  ),
+);
+
+it.effect("starts a parent told that its task waits before the task itself", () =>
+  withPlacement({}, (placement, { host }) =>
+    Effect.gen(function* () {
+      yield* Ref.set(host, memoryFor(0));
+      const task = yield* queueStart("thread-task", wakeMessage);
+      yield* TestClock.adjust("1 second");
+      const parent = yield* queueStart(
+        "thread-parent",
+        wakeMessage,
+        roomWaitMessageId(ThreadId.make("thread-parent"), task),
+      );
+      assert.deepEqual(yield* placement.admitStarts, []);
+      yield* Ref.set(host, memoryFor(1));
+      assert.deepEqual(yield* placement.admitStarts, [parent]);
     }),
   ),
 );
@@ -993,11 +1015,10 @@ it.effect("starts work beside an idle session, whose finished wake needs no room
     Effect.gen(function* () {
       yield* Ref.set(host, towerWithIdleSession);
       const heavy = yield* queueStart("thread-heavy", wakeMessage);
-      yield* TestClock.adjust("1 second");
+      assert.deepEqual(yield* placement.admitStarts, [heavy]);
       const next = yield* queueStart("thread-next", wakeMessage);
-      yield* TestClock.adjust("1 second");
       const buffered = yield* queueStart("thread-idle", bufferedWakeMessage);
-      assert.deepEqual([...(yield* placement.admitStarts)].toSorted(), [heavy, buffered].toSorted());
+      assert.deepEqual(yield* placement.admitStarts, [heavy, buffered]);
       const outbox = yield* EffectOutbox.EffectOutboxV2;
       for (const admitted of [heavy, buffered]) {
         yield* outbox.claimNext({ workerId: "test", admittedTurnStarts: [admitted] });
@@ -1023,12 +1044,15 @@ it.effect("starts work while the only running turn waits for the user", () =>
       const start = yield* queueStart("thread-heavy", wakeMessage);
       assert.deepEqual(yield* placement.admitStarts, []);
       const sql = yield* SqlClient.SqlClient;
-      yield* sql`
+      const ask = (type: "live" | "message") => sql`
         INSERT INTO orchestration_v2_projection_runtime_requests
           (runtime_request_id, thread_id, node_id, kind, status, created_at, payload_json)
-        VALUES ('question', 'thread-asks', 'node', 'user_input', 'pending',
-          '2026-12-14T12:00:00.000Z', '{}')
+        VALUES (${type}, 'thread-asks', 'node', 'user_input', 'pending',
+          '2026-12-14T12:00:00.000Z', ${JSON.stringify({ responseCapability: { type } })})
       `;
+      yield* ask("message");
+      assert.deepEqual(yield* placement.admitStarts, []);
+      yield* ask("live");
       assert.deepEqual(yield* placement.admitStarts, [start]);
     }),
   ),

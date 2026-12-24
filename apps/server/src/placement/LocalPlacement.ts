@@ -270,6 +270,8 @@ const make = Effect.gen(function* () {
       EXISTS (
         SELECT 1 FROM orchestration_v2_projection_runtime_requests AS request
         WHERE request.thread_id = run.thread_id AND request.status = 'pending'
+          -- A turn goes on working after a question that a later message answers.
+          AND json_extract(request.payload_json, '$.responseCapability.type') = 'live'
       ) AS awaits_user
     FROM orchestration_v2_projection_runs AS run
     WHERE status IN ('preparing', 'starting', 'running', 'waiting')
@@ -606,17 +608,18 @@ const make = Effect.gen(function* () {
     yield* Ref.set(waitingStarts, unreserved);
     const queue = [
       ...unreserved.map((start) => ({
-        typed: start.typed,
+        // Behind its own task, a report could only arrive once there is nothing left to move.
+        first: start.typed || start.reportsWait,
         since: DateTime.toEpochMillis(start.since),
         start,
       })),
       ...[...(yield* Ref.get(waiters))].map(([threadId, waiter]) => ({
-        typed: waiter.typed,
+        first: waiter.typed,
         since: waiter.since,
         waiter: { threadId, threadMemoryBytes: waiter.threadMemoryBytes },
       })),
     ].toSorted(
-      (left, right) => Number(right.typed) - Number(left.typed) || left.since - right.since,
+      (left, right) => Number(right.first) - Number(left.first) || left.since - right.since,
     );
     let note: string | null = null;
     for (const entry of queue) {

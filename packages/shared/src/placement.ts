@@ -4,6 +4,9 @@ import type {
   HostResourcesSnapshot,
   PlacementCandidate,
   PlacementReport,
+  RunId,
+  ThreadPlacement,
+  ThreadRoomWait,
 } from "@t3tools/contracts";
 
 const GiB = 1024 ** 3;
@@ -35,6 +38,26 @@ export interface AgentLoad {
    * fit.
    */
   readonly threadMemoryBytes?: number | undefined;
+}
+
+/**
+ * What a thread's active run waits for on its machine, or null: a placed thread whose first run has
+ * not prepared yet, or a run whose agent waits for memory before it starts.
+ */
+export function roomWaitOf(
+  thread: {
+    readonly placement?: ThreadPlacement | null | undefined;
+    readonly roomWait?: ThreadRoomWait | null | undefined;
+  },
+  run: { readonly id: RunId | null; readonly status: string | null | undefined } | undefined,
+): ThreadRoomWait | null {
+  if (run === undefined || run.id === null) return null;
+  const { placement, roomWait } = thread;
+  if (placement?.waitingSince != null && run.status === "preparing") {
+    const { waitingSince: since, label, reason } = placement;
+    return { runId: run.id, since, label, reason };
+  }
+  return roomWait?.runId === run.id && run.status === "starting" ? roomWait : null;
 }
 
 const PORTABLE_CONTEXT_KINDS = new Set(["image", "file", "thread", "environment"]);
@@ -117,10 +140,7 @@ function agentMemoryRoom(load: AgentLoad) {
     (load.runningAgents ?? agents?.running ?? 0) - (load.agentsAwaitingUser ?? 0);
   if (memorySlots < 1 && agentsAtWork <= 0 && (load.launchesInFlight ?? 0) === 0) {
     // What idle agents hold moves to swap as the new one grows.
-    const swappable = Math.min(
-      load.resources.swapFreeBytes ?? 0,
-      agents?.memoryCurrentBytes ?? 0,
-    );
+    const swappable = Math.min(load.resources.swapFreeBytes ?? 0, agents?.memoryCurrentBytes ?? 0);
     return {
       memoryRoom,
       threadMemory,

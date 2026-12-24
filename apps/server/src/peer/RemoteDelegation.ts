@@ -21,6 +21,7 @@ import {
   ProviderDriverKind,
   type RunId,
   type ThreadId,
+  type ThreadRoomWait,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -47,6 +48,11 @@ import {
   withoutAgentModePicks,
 } from "../mcp/delegatedTaskModes.ts";
 import { followUpOwnerRun } from "../orchestration-v2/CommandPolicy.ts";
+import {
+  ROOM_WAIT_WAKE_AFTER_MS,
+  roomWaitMessageId,
+  roomWaitWake,
+} from "../orchestration-v2/delegatedTaskRoomWait.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -137,13 +143,18 @@ export class RemoteDelegation extends Context.Service<
       },
     ) => Effect.Effect<OrchestratorMcpTaskCancelResult, OrchestratorMcpFailure>;
     /**
-     * The status of the task's run there, or null when it cannot be read: an
-     * unreachable machine reads as no news rather than failing the read here.
+     * The status of the task's run there and the room it waits for, or null when it cannot be read:
+     * an unreachable machine reads as no news rather than failing the read here.
      */
-    readonly runStatus: (
+    readonly readRun: (
       scope: ThreadScope,
       task: OrchestrationV2Subagent,
-    ) => Effect.Effect<OrchestratorMcpThreadRun["status"] | null>;
+    ) => Effect.Effect<{
+      readonly status: OrchestratorMcpThreadRun["status"];
+      readonly roomWait?: ThreadRoomWait;
+    } | null>;
+    /** The room each followed task's run waits for there, as its follower last saw it. */
+    readonly roomWaits: Effect.Effect<ReadonlyMap<string, ThreadRoomWait>>;
     /**
      * Follows every open remote task until it ends, including after a
      * restart, and a finished one again when a Stop here owes it a stop there.
@@ -819,6 +830,67 @@ const make = Effect.gen(function* () {
   /** A task's thread there that ended without a reply. */
   const noReply = "(The thread in the linked environment ended without a reply.)";
 
+  // Null once a look found no wait; a task its follower has not looked at yet has no entry, so a
+  // wake queued before a restart is still withdrawn.
+  const roomWaits = new Map<NodeId, ThreadRoomWait | null>();
+
+  /** Wakes the parent once a run there has waited too long for room, and withdraws a late wake. */
+  const syncRoomWait = Effect.fn("RemoteDelegation.syncRoomWait")(function* (
+    parentThreadId: ThreadId,
+    taskId: NodeId,
+    runId: RunId | null,
+    wait: ThreadRoomWait | null,
+  ) {
+    if (wait === null) {
+      if (roomWaits.get(taskId) === null) return;
+      if (runId !== null) {
+        const messageId = roomWaitMessageId(parentThreadId, runId);
+        const { runs } = yield* threads.getThreadRecords(parentThreadId, ["runs"], {
+          runForMessageId: messageId,
+        });
+        const queued = runs.find(
+          (run) => run.status === "queued" && run.userMessageId === messageId,
+        );
+        if (queued !== undefined) {
+          yield* threads.dispatch({
+            type: "queued-run.cancel",
+            commandId: CommandId.make(`cancel:${messageId}`),
+            threadId: parentThreadId,
+            runId: queued.id,
+          });
+        }
+      }
+      roomWaits.set(taskId, null);
+      return;
+    }
+    roomWaits.set(taskId, wait);
+    const now = yield* DateTime.now;
+    if (DateTime.toEpochMillis(now) - Date.parse(wait.since) < ROOM_WAIT_WAKE_AFTER_MS) return;
+    const { thread, task } = yield* readTask(parentThreadId, taskId);
+    const remote = task?.remoteChild;
+    if (
+      remote === undefined ||
+      task?.result !== null ||
+      thread.archivedAt !== null ||
+      thread.deletedAt !== null
+    ) {
+      return;
+    }
+    const wake = roomWaitWake({
+      parentThreadId,
+      taskId,
+      sourceRunId: task.runId,
+      wait,
+      remoteChild: {
+        environmentId: remote.environmentId,
+        threadId: remote.threadId,
+        ...(remote.title === undefined ? {} : { title: remote.title }),
+      },
+    });
+    if (yield* threads.hasReceipt(wake.commandId)) return;
+    yield* threads.dispatch(wake);
+  });
+
   const syncQuestions = Effect.fn("RemoteDelegation.syncQuestions")(function* (
     parentThreadId: ThreadId,
     taskId: NodeId,
@@ -1036,6 +1108,7 @@ const make = Effect.gen(function* () {
     if (waited.pendingQuestionRequestIds !== undefined) {
       yield* syncQuestions(parentThreadId, taskId, questions, waited.pendingQuestionRequestIds);
     }
+    yield* syncRoomWait(parentThreadId, taskId, waited.runId, waited.roomWait ?? null);
     if (waited.timedOut || waited.pendingQuestionRequestIds !== undefined) {
       if (pending && waited.status !== "queued") {
         yield* threads
@@ -1175,6 +1248,7 @@ const make = Effect.gen(function* () {
               return true;
             }
             following.delete(taskId);
+            roomWaits.delete(taskId);
             return false;
           },
         }),
@@ -1259,7 +1333,7 @@ const make = Effect.gen(function* () {
     },
   );
 
-  const runStatus = Effect.fn("RemoteDelegation.runStatus")(
+  const readRun = Effect.fn("RemoteDelegation.readRun")(
     function* (scope: ThreadScope, task: OrchestrationV2Subagent) {
       const remote = task.remoteChild;
       if (remote?.runId === undefined) return null;
@@ -1268,7 +1342,10 @@ const make = Effect.gen(function* () {
         remote.environmentId,
         { threadId: remote.threadId, limit: 1, runLimit: 50 },
       );
-      return read.recentRuns.find((run) => run.runId === remote.runId)?.status ?? null;
+      const run = read.recentRuns.find((candidate) => candidate.runId === remote.runId);
+      if (run === undefined) return null;
+      const { roomWait } = read.thread;
+      return { status: run.status, ...(roomWait?.runId === run.runId ? { roomWait } : {}) };
     },
     Effect.orElseSucceed(() => null),
   );
@@ -1325,7 +1402,16 @@ const make = Effect.gen(function* () {
       }).pipe(Effect.ignoreCause({ log: true })),
     );
 
-  return RemoteDelegation.of({ delegate, followUp, cancel, runStatus, start });
+  return RemoteDelegation.of({
+    delegate,
+    followUp,
+    cancel,
+    readRun,
+    roomWaits: Effect.sync(
+      () => new Map([...roomWaits].flatMap(([taskId, wait]) => (wait ? [[taskId, wait]] : []))),
+    ),
+    start,
+  });
 });
 
 /** A defect, logged, as a failure, so a retry covers it. */
