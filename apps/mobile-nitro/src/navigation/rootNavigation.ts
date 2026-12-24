@@ -27,7 +27,7 @@ import { t3Platform } from "../platform/native.ts";
 import { selectForgeList } from "../features/forge/forgeList.tsx";
 import type { TabRoutes } from "../routes.ts";
 import { environmentCatalog, environmentPresentations } from "../state/environments.ts";
-import { beginNewChat } from "../state/newChat.ts";
+import { beginNewChat, beginNewThread } from "../state/newChat.ts";
 import { appAtomRegistry } from "../state/registry.ts";
 import { environmentProjects, environmentThreadShells } from "../state/threads.ts";
 import { setComposeTabHidden } from "../ui/uikit.ts";
@@ -444,9 +444,11 @@ export function openAppLink(link: AppLink): void {
       return;
     }
     case "new-chat":
-      beginNewChat();
       if (link.promptSearch) {
+        beginNewChat();
         takeNewTaskPromptLink(link.promptSearch);
+      } else {
+        beginNewThread();
       }
       openNewChatWithDraft();
       if (link.promptSearch) {

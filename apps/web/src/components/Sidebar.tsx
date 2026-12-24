@@ -180,6 +180,7 @@ import { registerAdvanceToNextThread } from "../advanceToNextThread";
 import { registerSettleAndAdvance, registerSnoozeAndAdvance } from "../settleAndAdvance";
 import { resolveThreadActionProjectRef, startNewThreadFromContext } from "../lib/chatThreadActions";
 import { readNewThreadProjectRef } from "../lib/newThreadProject";
+import { readNewThreadTarget } from "../lib/newThreadWorlds";
 import { useClientSettings } from "../hooks/useSettings";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { useLocalStorage } from "../hooks/useLocalStorage";
@@ -341,7 +342,6 @@ import {
   worldColor,
   worldLensKeyOf,
 } from "./sidebar/SidebarWorlds.logic";
-import { readWorldLensNewThreadProjectRef } from "./sidebar/readWorldLensProject";
 import { SidebarWorldLenses } from "./sidebar/SidebarWorlds";
 import {
   SidebarProjectFolderHeader,
@@ -4156,16 +4156,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const viewed = newThreadContext.activeThread ?? newThreadContext.activeDraftThread;
   const hasEnvironmentFilter = excludedEnvironmentIds.size > 0;
   const handleNewThreadClick = (event?: ReactMouseEvent) => {
-    const worldProjectRef =
-      boringSidebarEnabled || event?.shiftKey
-        ? undefined
-        : readWorldLensNewThreadProjectRef(worldLensKey, messages);
-    if (worldProjectRef !== undefined) {
-      if (isMobile) setOpenMobile(false);
-      if (worldProjectRef === null) openCommandPalette({ open: "new-thread-in" });
-      else void handleNewThread(readNewThreadProjectRef(worldProjectRef));
-      return;
-    }
     const scopedProjectRef = resolveScopedNewThreadProjectRef({
       shiftKey: event?.shiftKey ?? false,
       scopedProjectGroups:
@@ -4176,9 +4166,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             : scopedProjectGroups,
       viewed,
     });
-    if (scopedProjectRef) {
+    const target = event?.shiftKey
+      ? null
+      : readNewThreadTarget({
+          worldLensKey: boringSidebarEnabled ? null : worldLensKey,
+          project: scopedProjectRef,
+        });
+    if (target !== null) {
       if (isMobile) setOpenMobile(false);
-      void handleNewThread(readNewThreadProjectRef(scopedProjectRef));
+      if (target === "pick") openCommandPalette({ open: "new-thread-in" });
+      else void handleNewThread(readNewThreadProjectRef(target));
       return;
     }
     // The filter hides environments an automatic target could land in, so ask.

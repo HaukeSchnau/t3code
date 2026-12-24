@@ -9,11 +9,14 @@ import * as storage from "../hooks/useLocalStorage";
 import * as threadActions from "../lib/chatThreadActions";
 import * as entities from "../state/entities";
 import * as projectsState from "../state/projects";
+import { useLayoutStore } from "../layout/layoutStore";
 import { useUiStateStore } from "../uiStateStore";
 import { Atom } from "effect/reactivity";
 import type { Project } from "../types";
 import { buildSidebarProjectSnapshots } from "../sidebarProjectGrouping";
 import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
+import { DraftId, useComposerDraftStore } from "../composerDraftStore";
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { installChatRouteCommands } from "./chatRouteCommands";
 import * as dispatcher from "./dispatcher";
 
@@ -91,7 +94,9 @@ describe("new thread commands", () => {
       .spyOn(newThread, "createNewThreadHandler")
       .mockReturnValue(handleNewThread as never);
     using register = vi.spyOn(dispatcher, "registerCommands").mockReturnValue(() => {});
-    const router = { state: { matches: [] } } as unknown as AnyRouter;
+    const router = {
+      state: { matches: [], location: { pathname: "/", href: "/" } },
+    } as unknown as AnyRouter;
     using stack = new DisposableStack();
     stack.defer(installChatRouteCommands(router));
     const idleKey = buildSidebarProjectSnapshots({
@@ -126,5 +131,73 @@ describe("new thread commands", () => {
       environmentId: "studio",
       projectId: "remote",
     });
+  });
+
+  it("opens the last world, then moves the open draft to the next one with its text", async () => {
+    using _settings = vi
+      .spyOn(settings, "getClientSettings")
+      .mockReturnValue(DEFAULT_CLIENT_SETTINGS);
+    const world = (id: string) => ({ ...project(id), title: `${id} World`, world: id });
+    const projects = [project("legacy"), world("buildlinx"), world("schnau")];
+    using _projects = vi.spyOn(entities, "readProjects").mockReturnValue(projects);
+    using _project = vi
+      .spyOn(entities, "readProject")
+      .mockImplementation((ref) => projects.find(({ id }) => id === ref.projectId) ?? null);
+    using _threads = vi.spyOn(entities, "readThreadShells").mockReturnValue([
+      {
+        environmentId: EnvironmentId.make("local"),
+        projectId: ProjectId.make("schnau"),
+        createdAt: "2026-01-02T00:00:00.000Z",
+        delegatedFrom: null,
+        lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: "thread" },
+        source: { creationSource: "mobile" },
+      },
+    ] as never);
+    using openPicker = vi.spyOn(commandPalette, "openCommandPalette").mockImplementation(() => {});
+    const handleNewThread = vi.fn(async () => null);
+    using _handler = vi
+      .spyOn(newThread, "createNewThreadHandler")
+      .mockReturnValue(handleNewThread as never);
+    using register = vi.spyOn(dispatcher, "registerCommands").mockReturnValue(() => {});
+    const draftId = DraftId.make("draft-world");
+    using stack = new DisposableStack();
+    const router = {
+      state: {
+        matches: [] as Array<{ params: { draftId: string } }>,
+        location: { pathname: "/follow-ups", href: "/follow-ups" },
+      },
+    };
+    stack.defer(installChatRouteCommands(router as unknown as AnyRouter));
+    const { layout } = useLayoutStore.getState();
+    stack.defer(() => useLayoutStore.setState({ layout }));
+    const drafts = useComposerDraftStore.getState();
+    stack.defer(() => useComposerDraftStore.setState(drafts, true));
+    const press = () =>
+      register.mock.calls[0]![0]["chat.new"]!({
+        preventDefault: vi.fn(),
+        stopPropagation: vi.fn(),
+      } as unknown as KeyboardEvent);
+
+    press();
+    expect(openPicker).not.toHaveBeenCalled();
+    expect(handleNewThread).toHaveBeenCalledWith({ environmentId: "local", projectId: "schnau" });
+
+    handleNewThread.mockClear();
+    drafts.setProjectDraftThreadId(
+      scopeProjectRef(EnvironmentId.make("local"), ProjectId.make("schnau")),
+      draftId,
+    );
+    drafts.setPrompt(draftId, "Bookings overlap");
+    useLayoutStore.getState().openTab({ kind: "chat", target: { kind: "draft", draftId } });
+    press();
+    expect(handleNewThread).toHaveBeenCalledOnce();
+    expect(drafts.getDraftSession(draftId)?.projectId).toBe("schnau");
+
+    handleNewThread.mockClear();
+    router.state.matches = [{ params: { draftId } }];
+    press();
+    expect(handleNewThread).not.toHaveBeenCalled();
+    expect(drafts.getDraftSession(draftId)?.projectId).toBe("buildlinx");
+    expect(drafts.getComposerDraft(draftId)?.prompt).toBe("Bookings overlap");
   });
 });

@@ -20,6 +20,7 @@ import { NewChatEnvironmentScreen } from "../features/newChat/NewChatEnvironment
 import { NewChatProjectScreen } from "../features/newChat/NewChatProjectScreen.tsx";
 import { NewChatRepositoriesScreen } from "../features/newChat/NewChatRepositoriesScreen.tsx";
 import { NewChatScreen } from "../features/newChat/NewChatScreen.tsx";
+import { NewChatTaskWorldScreen } from "../features/newChat/NewChatTaskWorldScreen.tsx";
 import { ThreadWorkspaceFolderScreen } from "../features/projects/AddProjectScreens.tsx";
 import { addProjectScreens } from "../features/projects/addProjectStack.tsx";
 import { PullRequestDiffScreen } from "../features/pull-requests/PullRequestDiffScreen.tsx";
@@ -95,6 +96,11 @@ export function detailScreens(m: MessageResolver) {
         name="NewChatEnvironment"
         component={NewChatEnvironmentScreen}
         options={{ title: m(msg("Environment")) }}
+      />
+      <DetailStack.Screen
+        name="NewChatTaskWorld"
+        component={NewChatTaskWorldScreen}
+        options={{ title: m(msg("Task World")) }}
       />
       {addProjectScreens(m)}
       <DetailStack.Screen
