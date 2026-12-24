@@ -686,6 +686,7 @@ const CliStatusResponse = Schema.decodeEffect(
       notesAhead: Schema.Number,
       notesError: Schema.optional(Schema.String),
       looseFiles: Schema.optional(List(Schema.String)),
+      asOf: Schema.optional(Schema.Number),
       lostOnTeardown: Schema.Boolean,
     }),
   ),
@@ -782,14 +783,17 @@ export const addTaskWorldRepo = Effect.fn("TaskWorlds.add")(function* (input: {
   };
 });
 
-const runTaskWorldStatus = Effect.fn("TaskWorlds.runStatus")(function* (worldDir: string) {
+const runTaskWorldStatus = Effect.fn("TaskWorlds.runStatus")(function* (
+  worldDir: string,
+  asOf = false,
+) {
   const environment = yield* HostProcess.Environment;
   const bin = resolveWorldBinary(environment);
   const output = yield* runWorkspaceCommandOrFail({
     operation: "TaskWorlds.status",
     command: bin,
-    args: ["status", "--json", "--", worldDir],
-    timeout: "30 seconds",
+    args: ["status", ...(asOf ? ["--as-of"] : []), "--json", "--", worldDir],
+    timeout: asOf ? "5 minutes" : "30 seconds",
   });
   const parsed = yield* CliStatusResponse(output).pipe(
     Effect.mapError((cause) =>
@@ -803,18 +807,23 @@ const runTaskWorldStatus = Effect.fn("TaskWorlds.runStatus")(function* (worldDir
 export interface TaskWorldWork {
   readonly kind: "clean" | "empty" | "unpushed";
   readonly detail: string;
+  /** From when on `verifyTaskWorldCapsule` sees a change this doesn't account for. */
+  readonly asOf: number;
 }
 
 export const readTaskWorldWork = Effect.fn("TaskWorlds.work")(function* (worldDir: string) {
-  const status = yield* runTaskWorldStatus(worldDir);
+  const status = yield* runTaskWorldStatus(worldDir, true);
+  const { asOf } = status;
+  if (asOf === undefined) {
+    return yield* fail("TaskWorlds.work", "This host's world command is older than T3.");
+  }
   const repos = status.repos ?? [];
   const error = repos.find((repo) => repo.error !== undefined)?.error ?? status.notesError;
   if (error !== undefined) {
     return yield* fail("TaskWorlds.work", `Its unpushed work could not be read: ${error}`);
   }
   const parts = repos.flatMap((repo) => {
-    // A `world` from before it told them apart counts every commit as work.
-    const changes = repo.unpushedChanges ?? repo.unpushedJj + repo.unpushedGit;
+    const changes = repo.unpushedChanges ?? 0;
     return [
       ...(changes > 0 ? [`${repo.dir}: ${changes} commits`] : []),
       ...(repo.dirty > 0 ? [`${repo.dir}: ${repo.dirty} files`] : []),
@@ -825,10 +834,10 @@ export const readTaskWorldWork = Effect.fn("TaskWorlds.work")(function* (worldDi
   }
   const loose = status.looseFiles ?? [];
   if (loose.length > 0) parts.push(`${loose.length} loose files`);
-  if (parts.length > 0) return { kind: "unpushed", detail: parts.join(", ") } as const;
+  if (parts.length > 0) return { kind: "unpushed", detail: parts.join(", "), asOf } as const;
   return repos.some((repo) => repo.unpushedJj > 0 || repo.unpushedGit > 0)
-    ? ({ kind: "empty", detail: "only commits without changes" } as const)
-    : ({ kind: "clean", detail: "nothing unpushed" } as const);
+    ? ({ kind: "empty", detail: "only commits without changes", asOf } as const)
+    : ({ kind: "clean", detail: "nothing unpushed", asOf } as const);
 });
 
 export const readTaskWorldStatus = Effect.fn("TaskWorlds.status")(function* (worldDir: string) {
@@ -1445,7 +1454,7 @@ const CliUnpackResponse = Schema.decodeUnknownEffect(
 );
 
 // Free space a shelf leaves on the host's disk beside the largest archive it could write.
-const SHELF_RESERVE_BYTES = 10 * 1024 ** 3;
+export const SHELF_RESERVE_BYTES = 10 * 1024 ** 3;
 
 /**
  * Packs a Task World into a Slim Capsule (`capsule.json` + `world.tar.gz`) via `world pack`. One for
@@ -1496,6 +1505,8 @@ export const verifyTaskWorldCapsule = Effect.fn("TaskWorlds.verify")(function* (
   readonly worldDir: string;
   readonly sourceDir: string;
   readonly capsuleDir: string;
+  /** Refuses what changed since `readTaskWorldWork` read the world. */
+  readonly asOf?: number;
   readonly cacheDir?: string | undefined;
 }) {
   const environment = yield* HostProcess.Environment;
@@ -1510,6 +1521,7 @@ export const verifyTaskWorldCapsule = Effect.fn("TaskWorlds.verify")(function* (
       input.sourceDir,
       "--capsule",
       input.capsuleDir,
+      ...(input.asOf === undefined ? [] : ["--as-of", String(input.asOf)]),
       ...(cacheDir ? ["--cache", cacheDir] : []),
       "--json",
       "--",

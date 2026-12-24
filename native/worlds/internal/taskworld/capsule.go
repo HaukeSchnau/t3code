@@ -46,6 +46,8 @@ type capsuleMeta struct {
 	Area      string `json:"area"`
 	// LeftOut names every path a shelf capsule doesn't carry, for Verify to judge.
 	LeftOut []string `json:"leftOut,omitempty"`
+	// RootMode is the world folder's own mode, which the archive has no entry for.
+	RootMode fs.FileMode `json:"rootMode,omitempty"`
 }
 
 // PackOptions tells a capsule for this host's shelf, whose world is removed, from one that moves.
@@ -150,7 +152,11 @@ func Pack(worldDir, outDir string, opts PackOptions) (*PackResult, error) {
 	cleanupTar = false
 	meta := capsuleMeta{Version: 1, SourceDir: absWorld, Slug: m.Slug, Area: m.Area}
 	if opts.Shelf {
-		meta.LeftOut = leftOut
+		info, err := os.Stat(absWorld)
+		if err != nil {
+			return nil, err
+		}
+		meta.LeftOut, meta.RootMode = leftOut, info.Mode().Perm()
 	}
 	metaBytes, _ := json.MarshalIndent(meta, "", "  ")
 	metaTmp, err := os.CreateTemp(absOut, "capsule.json.*.tmp")
@@ -532,6 +538,9 @@ func UnpackWithFinalDir(archiveDir, targetDir, finalDir, cacheRoot string) (*Man
 			_ = os.RemoveAll(absTarget)
 			return nil, err
 		}
+		if now, err := targetRoot.ReadFile(altRel); err == nil && string(now) == mirrorObjects+"\n" {
+			continue
+		}
 		_ = targetRoot.Remove(altRel)
 		af, err := targetRoot.OpenFile(altRel, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
 		if err != nil {
@@ -543,18 +552,18 @@ func UnpackWithFinalDir(archiveDir, targetDir, finalDir, cacheRoot string) (*Man
 			_ = os.RemoveAll(absTarget)
 			return nil, err
 		}
+	}
+	if meta.SourceDir != "" && meta.SourceDir != absFinal {
 		// Translate worktree gitdir/jj paths when moving across different home prefixes (e.g. Linux <-> m1).
-		if meta.SourceDir != "" && meta.SourceDir != absFinal {
-			if err := rewritePathFiles(absTarget, filepath.Join(absTarget, filepath.FromSlash(re.Dir)), meta.SourceDir, absFinal); err != nil {
+		dirs := []string{".worktrees"}
+		for _, re := range m.Repos {
+			dirs = append(dirs, filepath.FromSlash(re.Dir))
+		}
+		for _, dir := range dirs {
+			if err := rewritePathFiles(absTarget, filepath.Join(absTarget, dir), meta.SourceDir, absFinal); err != nil {
 				_ = os.RemoveAll(absTarget)
 				return nil, err
 			}
-		}
-	}
-	if meta.SourceDir != "" && meta.SourceDir != absFinal {
-		if err := rewritePathFiles(absTarget, filepath.Join(absTarget, ".worktrees"), meta.SourceDir, absFinal); err != nil {
-			_ = os.RemoveAll(absTarget)
-			return nil, err
 		}
 	}
 
@@ -562,8 +571,22 @@ func UnpackWithFinalDir(archiveDir, targetDir, finalDir, cacheRoot string) (*Man
 		_ = os.RemoveAll(absTarget)
 		return nil, err
 	}
-	m.OriginDir = absFinal
-	if err := SaveManifest(absTarget, m); err != nil {
+	// A world that comes back to its place keeps world.toml as a person may have edited it.
+	if m.OriginDir != absFinal {
+		m.OriginDir = absFinal
+		if err := SaveManifest(absTarget, m); err != nil {
+			_ = os.RemoveAll(absTarget)
+			return nil, err
+		}
+	}
+	if meta.RootMode != 0 {
+		if err := os.Chmod(absTarget, meta.RootMode.Perm()); err != nil {
+			_ = os.RemoveAll(absTarget)
+			return nil, err
+		}
+	}
+	// The caller deletes the capsule next.
+	if err := syncTree(absTarget); err != nil {
 		_ = os.RemoveAll(absTarget)
 		return nil, err
 	}

@@ -3,28 +3,19 @@ package taskworld
 import (
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 )
 
-// Folders package managers, compilers and agents keep in a world's XDG cache.
-var agentCaches = map[string]bool{
-	"bun":               true,
-	"claude-cli-nodejs": true,
-	"codex":             true,
-	"electron":          true,
-	"fontconfig":        true,
-	"go-build":          true,
-	"goimports":         true,
-	"golangci-lint":     true,
-	"nix":               true,
-	"node":              true,
-	"node-gyp":          true,
-	"pip":               true,
-	"pnpm":              true,
-	"uv":                true,
-}
+// What the two big caches in a world's XDG cache hold, by the path below .env/cache: the registry's
+// answers pnpm keeps, and what Go compiled, named by its hash. A file of another form is carried.
+var (
+	cacheFolder = regexp.MustCompile(`^\.env/cache/(pnpm/v\d+/metadata[a-z-]*|go-build)$`)
+	cacheFile   = regexp.MustCompile(`^\.env/cache/(pnpm/v\d+/metadata[a-z-]*/.+\.jsonl?|go-build/(README|trim\.txt|[0-9a-f]{2}/[0-9a-f]{64}-(a|d|d/[^/]+)))$`)
+)
 
 // Entries of node_modules that belong to no package.
 var packageManagerEntries = map[string]bool{
@@ -39,22 +30,25 @@ var packageManagerEntries = map[string]bool{
 	".yarn-integrity":    true,
 }
 
-// reproducible reports a path that a tool makes again, or that holds nothing: the world's lock, a
-// login Unpack links again, a socket, a known cache, installed packages and compiled Python. When in
-// doubt it says no, and the capsule carries the path.
+// reproducible reports a path that a tool makes again, or that holds nothing: the world's empty lock,
+// a login Unpack links again, a socket, a known cache, installed packages and compiled Python. When
+// in doubt it says no, and the capsule carries the path.
 func reproducible(p, slashRel string, d fs.DirEntry) (bool, error) {
 	parent, name := filepath.ToSlash(filepath.Dir(slashRel)), d.Name()
 	switch {
-	case slashRel == lockFileName || isRuntimeFile(d):
+	case isRuntimeFile(d):
 		return true, nil
+	case slashRel == lockFileName:
+		info, err := d.Info()
+		return err == nil && info.Mode().IsRegular() && info.Size() == 0, err
 	case parent == ".env/claude":
 		return slices.Contains(claudeHostAuthNames, name) && isLogin(name, d), nil
 	case parent == ".env/codex":
 		return slices.Contains(codexHostAuthNames, name) && isLogin(name, d), nil
 	case !d.IsDir():
 		return false, nil
-	case parent == ".env/cache":
-		return agentCaches[name], nil
+	case cacheFolder.MatchString(slashRel):
+		return onlyCacheFiles(p, slashRel)
 	case name == "node_modules":
 		return onlyInstalledPackages(p)
 	case name == "__pycache__":
@@ -65,7 +59,23 @@ func reproducible(p, slashRel string, d fs.DirEntry) (bool, error) {
 
 // isLogin reports a link to the host's login, or the login itself where a token refresh wrote it.
 func isLogin(name string, d fs.DirEntry) bool {
-	return d.Type()&os.ModeSymlink != 0 || name == ".credentials.json" || name == "auth.json"
+	return d.Type()&os.ModeSymlink != 0 || (d.Type().IsRegular() && (name == ".credentials.json" || name == "auth.json"))
+}
+
+func onlyCacheFiles(dir, slashDir string) (bool, error) {
+	only := true
+	err := filepath.WalkDir(dir, func(q string, e fs.DirEntry, err error) error {
+		if err != nil || e.IsDir() {
+			return err
+		}
+		rel, err := filepath.Rel(dir, q)
+		if err == nil && !(e.Type().IsRegular() && cacheFile.MatchString(path.Join(slashDir, filepath.ToSlash(rel)))) {
+			only = false
+			return filepath.SkipAll
+		}
+		return err
+	})
+	return only, err
 }
 
 func onlyCompiledPython(dir string) (bool, error) {

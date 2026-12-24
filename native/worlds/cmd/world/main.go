@@ -71,11 +71,11 @@ Usage:
   world worktree add <worker> <repo> [--world <slug-or-dir>] [--rev <rev>] [--json]
   world worktree rm <worker> <repo> [--world <slug-or-dir>]
   world enter <slug-or-dir> [--pnpm-store <dir>] [-- <command...>]
-  world status [<slug-or-dir>] [--json]
+  world status [<slug-or-dir>] [--as-of] [--json]
   world rm <slug-or-dir> [--force]
   world ls [--root <dir>] [--json]
   world pack <slug-or-dir> --out <dir> [--shelf] [--reserve-bytes <n>] [--background] [--json]
-  world verify <slug-or-dir> --capsule <dir> [--source <dir>] [--cache <dir>] [--background] [--json]
+  world verify <slug-or-dir> --capsule <dir> [--source <dir>] [--as-of <ms>] [--cache <dir>] [--background] [--json]
   world unpack --from <dir> --to <world-dir> [--final-dir <world-dir>] [--cache <dir>] [--json]
 `)
 }
@@ -341,6 +341,7 @@ func mergeEnv(base, overrides []string) []string {
 
 func cmdStatus(args []string) error {
 	fs := flag.NewFlagSet("status", flag.ContinueOnError)
+	asOf := fs.Bool("as-of", false, "also say from when on a later change shows, for verify --as-of")
 	root := fs.String("root", "", "worlds root directory")
 	asJSON := fs.Bool("json", false, "output JSON")
 	if err := parseInterspersed(fs, args); err != nil {
@@ -350,7 +351,11 @@ func cmdStatus(args []string) error {
 	if err != nil {
 		return err
 	}
-	st, err := taskworld.Status(worldDir)
+	read := taskworld.Status
+	if *asOf {
+		read = taskworld.AsOfStatus
+	}
+	st, err := read(worldDir)
 	if err != nil {
 		return err
 	}
@@ -453,6 +458,7 @@ func cmdVerify(args []string) error {
 	fs := flag.NewFlagSet("verify", flag.ContinueOnError)
 	root := fs.String("root", "", "worlds root directory")
 	capsuleDir := fs.String("capsule", "", "Slim Capsule directory to check against the world")
+	asOf := fs.Int64("as-of", 0, "refuse what changed since this time in Unix milliseconds, from status --as-of")
 	source := fs.String("source", "", "where the world stood when it was packed (default: where it is)")
 	background := fs.Bool("background", false, "take only the CPU and disk time nothing else wants")
 	cacheDir := fs.String("cache", catalog.DefaultCacheRoot, "host catalog cache root")
@@ -475,7 +481,7 @@ func cmdVerify(args []string) error {
 			return err
 		}
 	}
-	res, err := taskworld.Verify(worldDir, *source, *capsuleDir, *cacheDir)
+	res, err := taskworld.Verify(worldDir, *source, *capsuleDir, *cacheDir, *asOf)
 	if err != nil {
 		return err
 	}

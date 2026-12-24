@@ -38,6 +38,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
+import * as Predicate from "effect/Predicate";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -90,6 +91,7 @@ import {
   isValidTaskWorldSlug,
   markTaskWorldMoveOwner,
   packTaskWorld,
+  SHELF_RESERVE_BYTES,
   readTaskWorldManifest,
   readTaskWorldMoveOwner,
   readTaskWorldWork,
@@ -113,7 +115,7 @@ import {
 } from "./rebalance.ts";
 import {
   asideWorldRoot,
-  isShelvedCopy,
+  shelvedCopyRoot,
   shelvedDirFor,
   shelvingAsideDir,
   taskWorldShelfDirFor,
@@ -122,6 +124,7 @@ import { worldfsRequest, worldfsSocketPath } from "../world/WorldfsClient.ts";
 import { worldfsCannotMove, worldfsStats, worldUsers } from "../world/worldfsRelease.ts";
 import { SETTLED_STATE_KEPT_MS } from "../world/worldTeardown.ts";
 import {
+  clearShelvedCopy,
   lastTouchedMs,
   settleShelving,
   shelvableWork,
@@ -1872,6 +1875,12 @@ const make = Effect.gen(function* () {
     Effect.catchCause((cause) => Effect.logWarning("Capsule move reconcile failed", { cause })),
   );
 
+  // A process can hide for the moment its sandbox starts, so one failure doesn't settle it.
+  const usersOf = (dirs: ReadonlyArray<string>) =>
+    processesIn(dirs, platform).pipe(
+      Effect.retry({ times: 3, schedule: Schedule.spaced("1 second") }),
+    );
+
   const shelveTaskWorld = Effect.fn("ThreadMoves.shelveTaskWorld")(
     function* (slug: string, root: string) {
       yield* settleShelving(config.baseDir, root);
@@ -1885,10 +1894,16 @@ const make = Effect.gen(function* () {
       const nowMs = yield* Clock.currentTimeMillis;
       const earlier = failedShelves.get(root);
       if (earlier !== undefined && nowMs < earlier.retryAtMs) return yield* fail(earlier.reason);
-      const { packUnpushedTaskWorlds } = yield* settingsService.getSettings;
       const decide = Effect.fn("ThreadMoves.decideShelf")(function* (
         work: Effect.Effect<TaskWorldWork, { readonly message: string }>,
       ) {
+        // A thread that has no world of its own runs in its project's folder.
+        const inside = (yield* projects
+          .listShells()
+          .pipe(
+            Effect.mapError((cause) => fail(`the projects can't be read: ${String(cause)}`)),
+          )).filter(({ workspaceRoot }) => pathInsideRoot(workspaceRoot, root));
+        const { packUnpushedTaskWorlds } = yield* settingsService.getSettings;
         const { ids, shells } = yield* attachedTaskWorldThreads(root);
         const holds = yield* shelvableWork<{ readonly message: string }, never>({
           shells,
@@ -1896,7 +1911,8 @@ const make = Effect.gen(function* () {
           packUnpushedWork: packUnpushedTaskWorlds,
           records,
           terminalBusy,
-          processes: processesIn([root, shelvingAsideDir(root)], platform),
+          projects: inside.map(({ title }) => title),
+          processes: usersOf([root, shelvingAsideDir(root)]),
           work,
         });
         return { ids, work: holds };
@@ -1909,6 +1925,7 @@ const make = Effect.gen(function* () {
         baseDir: config.baseDir,
         slug,
         root,
+        asOf: work.asOf,
         stop: Effect.forEach(ids, stopThread, { discard: true }),
         stillDue: Effect.gen(function* () {
           const now = yield* decide(Effect.succeed(work));
@@ -2025,8 +2042,13 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const freeDiskBytes = Effect.sync(() => {
+    const { bavail, bsize } = NodeFS.statfsSync(config.baseDir);
+    return bavail * bsize;
+  });
+
   /** Says why a world due for packing stays, once per world and reason. */
-  const logKept = (message: string, root: string, error: ThreadMoveError) =>
+  const logKept = (message: string, root: string, error: { readonly message: string }) =>
     Effect.suspend(() => {
       const known = keptWorlds.get(root) ?? new Set();
       if (known.has(error.message)) return Effect.void;
@@ -2045,7 +2067,21 @@ const make = Effect.gen(function* () {
       );
       for (const name of names) {
         const dir = NodePath.join(worldsRoot, name);
-        if (isShelvedCopy(dir)) yield* removeDir(dir).pipe(Effect.ignoreCause({ log: true }));
+        const copied = shelvedCopyRoot(dir);
+        if (copied !== undefined) {
+          yield* withWorkspaceLease(
+            copied,
+            clearShelvedCopy({
+              baseDir: config.baseDir,
+              copy: dir,
+              root: copied,
+              processes: usersOf([dir]),
+            }),
+          ).pipe(
+            Effect.provide(processContext),
+            Effect.catch((error) => logKept("A shelved Task World's copy stays", dir, error)),
+          );
+        }
         const root = asideWorldRoot(dir);
         if (root === undefined) continue;
         yield* withWorkspaceLease(root, settleShelving(config.baseDir, root)).pipe(
@@ -2078,7 +2114,20 @@ const make = Effect.gen(function* () {
               pathInsideRoot(candidate.worktreePath, canonicalRoot),
           );
           // `shelve` decides under the world's lease; this only spares it worlds in use.
-          if (group.some((member) => stillInUse(member, nowMs) !== undefined)) continue;
+          const inUse = group
+            .map((member) => stillInUse(member, nowMs))
+            .find(Predicate.isNotUndefined);
+          if (inUse !== undefined) {
+            yield* logKept("A Task World stays unpacked", canonicalRoot, { message: inUse });
+            continue;
+          }
+          const freeBytes = yield* freeDiskBytes;
+          if (freeBytes < SHELF_RESERVE_BYTES) {
+            yield* Effect.logInfo("The host is short of disk; the sweep packs the rest later", {
+              freeBytes,
+            });
+            return;
+          }
           const { resources } = yield* local.report();
           const pressure = memoryPressureNote(resources);
           if (pressure !== null || resources.availableMemoryBytes < SHELVE_MIN_MEMORY_BYTES) {

@@ -1,8 +1,10 @@
 package taskworld
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"strconv"
 	"strings"
@@ -17,6 +19,20 @@ func freeBytes(dir string) (uint64, error) {
 		return 0, err
 	}
 	return st.Bavail * uint64(st.Bsize), nil
+}
+
+// changeTime is when the file's content, mode or place last changed. No program can set it.
+func changeTime(info fs.FileInfo) int64 {
+	return info.Sys().(*syscall.Stat_t).Ctim.Nano()
+}
+
+// syncTree waits until everything written so far to the folder's file system is on the disk.
+func syncTree(dir string) error {
+	f, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	return cmp.Or(unix.Syncfs(int(f.Fd())), f.Close())
 }
 
 // noWriter fails while any process, whoever runs it, can still write to the file: by an open

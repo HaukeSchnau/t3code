@@ -1,5 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- a world and its capsule are host directories.
 import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
 
 import type { OrchestrationV2ThreadShell, ThreadId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -7,9 +8,18 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import { packTaskWorld, type TaskWorldWork, verifyTaskWorldCapsule } from "../world/TaskWorlds.ts";
+import { removeWorkspaceDirectory as removeDir } from "../workspace/WorkspaceCommand.ts";
 import { SETTLED_STATE_KEPT_MS } from "../world/worldTeardown.ts";
 import { type GateRecords, shelveBlocker } from "./moveGate.ts";
-import { recoverShelving, shelvingAsideDir, taskWorldShelfDirFor } from "./shelvedDir.ts";
+import {
+  provenCopyMark,
+  recoverShelving,
+  renameDurably,
+  retireAside,
+  shelvingAsideDir,
+  syncPath,
+  taskWorldShelfDirFor,
+} from "./shelvedDir.ts";
 
 type ShelfShell = Pick<
   OrchestrationV2ThreadShell,
@@ -53,6 +63,8 @@ export const shelvableWork = Effect.fn("shelvableWork")(function* <
   readonly packUnpushedWork: boolean;
   readonly records: (threadId: ThreadId) => Effect.Effect<GateRecords, E, R>;
   readonly terminalBusy: (threadId: ThreadId) => Effect.Effect<boolean, never, R>;
+  /** Projects whose own folder is in the world: their threads run there without a world. */
+  readonly projects: ReadonlyArray<string>;
   readonly processes: Effect.Effect<ReadonlyArray<string>, E, R>;
   readonly work: Effect.Effect<TaskWorldWork, E, R>;
 }) {
@@ -61,6 +73,9 @@ export const shelvableWork = Effect.fn("shelvableWork")(function* <
   for (const shell of input.shells) {
     const inUse = stillInUse(shell, input.nowMs);
     if (inUse !== undefined) return yield* keep(inUse);
+  }
+  if (input.projects[0] !== undefined) {
+    return yield* keep(`the project ${input.projects[0]} has its folder in it`);
   }
   for (const { id } of input.shells) {
     const blocked = shelveBlocker(yield* input.records(id));
@@ -78,24 +93,18 @@ export const shelvableWork = Effect.fn("shelvableWork")(function* <
   return work;
 });
 
-const attempt = (what: string, run: () => void) =>
+const attempt = <A>(what: string, run: () => A) =>
   Effect.try({
     try: run,
     catch: (cause) => new ShelveError({ message: `${what}: ${String(cause)}` }),
   });
 
-const removeDir = (dir: string) =>
-  attempt(`${dir} can't be removed`, () => NodeFS.rmSync(dir, { recursive: true, force: true }));
-
-/**
- * Settles what an earlier shelving of the world left aside: puts the world back, or deletes the copy
- * whose capsule is on the shelf.
- */
+/** Settles what an earlier shelving of the world left aside (`recoverShelving`). */
 export const settleShelving = Effect.fn("settleShelving")(function* (
   baseDir: string,
   root: string,
 ) {
-  const { shelvedCopy, stray } = yield* Effect.try({
+  const stray = yield* Effect.try({
     try: () => recoverShelving(baseDir, root),
     catch: (cause) =>
       new ShelveError({
@@ -108,15 +117,59 @@ export const settleShelving = Effect.fn("settleShelving")(function* (
       { root, stray },
     );
   }
-  // The shelf holds the world, so what a failed delete leaves is the next sweep's to delete.
-  if (shelvedCopy !== undefined) {
-    yield* removeDir(shelvedCopy).pipe(Effect.ignoreCause({ log: true }));
+});
+
+/** Deletes a copy T3 has marked as proven, and then the mark. */
+const deleteProvenCopy = (mark: string, copy: string) =>
+  removeDir(copy).pipe(Effect.andThen(removeDir(mark)));
+
+const markProven = (mark: string) =>
+  attempt("its proof can't be recorded", () => {
+    NodeFS.mkdirSync(NodePath.dirname(mark), { recursive: true });
+    NodeFS.writeFileSync(mark, "");
+    syncPath(NodePath.dirname(mark));
+  });
+
+/**
+ * Deletes a copy an interrupted shelving left. Without T3's mark it is compared with its capsule
+ * first, and stays when it differs or the capsule is gone.
+ */
+export const clearShelvedCopy = Effect.fn("clearShelvedCopy")(function* <
+  E extends { message: string },
+  R,
+>(input: {
+  readonly baseDir: string;
+  readonly copy: string;
+  readonly root: string;
+  readonly processes: Effect.Effect<ReadonlyArray<string>, E, R>;
+  readonly cacheDir?: string;
+}) {
+  const { baseDir, copy, root } = input;
+  const mark = provenCopyMark(baseDir, copy);
+  if (!NodeFS.existsSync(mark)) {
+    const capsuleDir = taskWorldShelfDirFor(baseDir, NodePath.basename(root), root);
+    if (!NodeFS.existsSync(NodePath.join(capsuleDir, "capsule.json"))) {
+      return yield* new ShelveError({ message: "no capsule is left to compare it with" });
+    }
+    const [process] = yield* input.processes;
+    if (process !== undefined) {
+      return yield* new ShelveError({ message: `a process runs in it: ${process}` });
+    }
+    yield* verifyTaskWorldCapsule({
+      worldDir: copy,
+      sourceDir: root,
+      capsuleDir,
+      cacheDir: input.cacheDir,
+    });
+    yield* markProven(mark);
   }
+  yield* deleteProvenCopy(mark, copy);
 });
 
 /**
- * Moves a Task World to the shelf, under its lease. The folder is renamed first, so nothing finds it
- * while its capsule is compared with it. Any end before the capsule is published puts it back.
+ * Moves a Task World to the shelf, under its lease. The folder is renamed before `stillDue` looks
+ * for processes and before it is compared with its capsule, so whatever could still write to it is
+ * either found or no longer reaches it. Any end before the capsule is published puts it back.
  */
 export const shelveFolder = Effect.fn("shelveFolder")(function* <
   E extends { message: string },
@@ -125,8 +178,10 @@ export const shelveFolder = Effect.fn("shelveFolder")(function* <
   readonly baseDir: string;
   readonly slug: string;
   readonly root: string;
+  /** When `readTaskWorldWork` read what the world holds. */
+  readonly asOf: number;
   readonly stop: Effect.Effect<void, E, R>;
-  /** Asked again after the minutes packing takes: may the world still go? */
+  /** Asked again with the folder aside: may the world still go, and does nothing run in it? */
   readonly stillDue: Effect.Effect<void, E, R>;
   readonly record: (archiveBytes: number) => Effect.Effect<void, E, R>;
   readonly unrecord: Effect.Effect<void, never, R>;
@@ -142,38 +197,44 @@ export const shelveFolder = Effect.fn("shelveFolder")(function* <
     return yield* new ShelveError({ message: `an earlier capsule of it is in ${shelf}` });
   }
   const aside = shelvingAsideDir(root);
-  const capsule = Effect.gen(function* () {
+  const failed = <A, F extends { message: string }, S>(step: Effect.Effect<A, F, S>) =>
+    step.pipe(Effect.tapError((error) => Effect.sync(() => input.onCapsuleFailed(error.message))));
+  const pack = Effect.gen(function* () {
     yield* removeDir(packing);
     yield* attempt("its capsule has no place", () =>
       NodeFS.mkdirSync(packing, { recursive: true }),
     );
-    const { archiveBytes } = yield* packTaskWorld({ worldDir: root, outDir: packing, shelf: true });
-    yield* attempt("it can't be moved aside", () => NodeFS.renameSync(root, aside));
-    const { leftOut } = yield* verifyTaskWorldCapsule({
-      worldDir: aside,
-      sourceDir: root,
-      capsuleDir: packing,
-      cacheDir: input.cacheDir,
-    });
-    return { archiveBytes, leftOut };
-  }).pipe(Effect.tapError((error) => Effect.sync(() => input.onCapsuleFailed(error.message))));
+    return yield* packTaskWorld({ worldDir: root, outDir: packing, shelf: true });
+  }).pipe(failed);
+  const verify = verifyTaskWorldCapsule({
+    worldDir: aside,
+    sourceDir: root,
+    capsuleDir: packing,
+    asOf: input.asOf,
+    cacheDir: input.cacheDir,
+  }).pipe(failed);
 
   const proven = yield* Effect.uninterruptibleMask((restore) =>
     Effect.gen(function* () {
       const proven = yield* restore(
-        input.stop.pipe(
-          Effect.andThen(capsule),
-          Effect.tap(() => input.stillDue),
-        ),
+        Effect.gen(function* () {
+          yield* input.stop;
+          const { archiveBytes } = yield* pack;
+          yield* attempt("it can't be moved aside", () => renameDurably(root, aside));
+          yield* input.stillDue;
+          const { leftOut } = yield* verify;
+          return { archiveBytes, leftOut };
+        }),
       );
-      yield* attempt("its capsule can't go on the shelf", () => NodeFS.renameSync(packing, shelf));
+      yield* attempt("its capsule can't go on the shelf", () => renameDurably(packing, shelf));
       yield* input
         .record(proven.archiveBytes)
         .pipe(
           Effect.onError(() =>
-            attempt("its capsule can't leave the shelf", () =>
-              NodeFS.renameSync(shelf, packing),
-            ).pipe(Effect.andThen(input.unrecord), Effect.ignoreCause({ log: true })),
+            attempt("its capsule can't leave the shelf", () => renameDurably(shelf, packing)).pipe(
+              Effect.andThen(input.unrecord),
+              Effect.ignoreCause({ log: true }),
+            ),
           ),
         );
       return proven;
@@ -186,6 +247,12 @@ export const shelveFolder = Effect.fn("shelveFolder")(function* <
       ),
     ),
   );
-  yield* settleShelving(baseDir, root).pipe(Effect.ignoreCause({ log: true }));
+  // The shelf holds the world, so what a failure leaves here is the next sweep's to delete.
+  yield* Effect.gen(function* () {
+    const copy = yield* attempt("it can't be retired", () => retireAside(root));
+    const mark = provenCopyMark(baseDir, copy);
+    yield* markProven(mark);
+    yield* deleteProvenCopy(mark, copy);
+  }).pipe(Effect.ignoreCause({ log: true }));
   return proven;
 });

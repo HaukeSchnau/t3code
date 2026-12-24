@@ -3,6 +3,7 @@
 package taskworld_test
 
 import (
+	"cmp"
 	"errors"
 	"os"
 	"path/filepath"
@@ -53,7 +54,19 @@ func workedWorld(t *testing.T) (worldDir, repoDir, cacheRoot string) {
 	write(t, filepath.Join(repoDir, "node_modules", "left-pad", "package.json"), "{}\n")
 	write(t, filepath.Join(repoDir, "node_modules", "left-pad", "index.js"), "module\n")
 	write(t, filepath.Join(repoDir, "node_modules", ".modules.yaml"), "pnpm\n")
-	write(t, filepath.Join(worldDir, ".env", "cache", "pnpm", "lockfile-verified.jsonl"), "{}\n")
+	cache := filepath.Join(worldDir, ".env", "cache")
+	write(t, filepath.Join(cache, "pnpm", "v12", "metadata", "registry", "left-pad.jsonl"), "{}\n")
+	write(t, filepath.Join(cache, "go-build", "0a", "0a"+strings.Repeat("b", 62)+"-d"), "compiled\n")
+	// What a person or tool put where only a cache, a lock or a login is expected.
+	write(t, filepath.Join(cache, "pnpm", "v11", "metadata", "notes.md"), "in pnpm\n")
+	run(t, worldDir, "git", "init", "-q", filepath.Join(cache, "uv", "git-v0", "checkouts", "fork"))
+	write(t, filepath.Join(cache, "uv", "git-v0", "checkouts", "fork", "patch.py"), "patched\n")
+	write(t, filepath.Join(worldDir, ".world.lock"), "why it is locked\n")
+	login := filepath.Join(worldDir, ".env", "claude", ".credentials.json")
+	if err := os.RemoveAll(login); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(login, "mine.txt"), "a folder\n")
 	// Folders a cache's name gives away, but not what a person put in them.
 	write(t, filepath.Join(repoDir, "target", "notes", "plan.md"), "in target\n")
 	write(t, filepath.Join(repoDir, "target", ".notes"), "hidden\n")
@@ -124,14 +137,34 @@ func TestVerifiedCapsuleBringsAllWorkBack(t *testing.T) {
 			run(t, repoDir, "jj", "--ignore-working-copy", "log", "--no-graph", "-r", "all()", "-T", `commit_id ++ " " ++ bookmarks ++ "\n"`),
 		}, "\n--\n")
 	}
-	before := state()
-	aside, capsule := shelve(t, worldDir)
-	res, err := taskworld.Verify(aside, worldDir, capsule, cacheRoot)
+	manifest := filepath.Join(worldDir, "world.toml")
+	text, err := os.ReadFile(manifest)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.LeftOut["node_modules"] != 1 || res.LeftOut["pnpm"] != 1 {
-		t.Fatalf("left out = %v, want only the installed packages and the package cache", res.LeftOut)
+	edited := "# why this world exists\n" + string(text)
+	if err := cmp.Or(os.WriteFile(manifest, []byte(edited), 0o600), os.Chmod(manifest, 0o600), os.Chmod(worldDir, 0o700)); err != nil {
+		t.Fatal(err)
+	}
+	// The first status makes jj record the files; reading the state refreshes git's index.
+	if _, err := taskworld.Status(worldDir); err != nil {
+		t.Fatal(err)
+	}
+	before := state()
+	st, err := taskworld.AsOfStatus(worldDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	aside, capsule := shelve(t, worldDir)
+	res, err := taskworld.Verify(aside, worldDir, capsule, cacheRoot, st.AsOf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The links to this host's logins are left out too, whichever it has.
+	for name, want := range map[string]int{"node_modules": 1, "metadata": 1, "go-build": 1, "uv": 0, ".world.lock": 0, ".credentials.json": 0} {
+		if res.LeftOut[name] != want {
+			t.Fatalf("left out %d of %s, want %d: %v", res.LeftOut[name], name, want, res.LeftOut)
+		}
 	}
 	if err := os.RemoveAll(aside); err != nil {
 		t.Fatal(err)
@@ -144,15 +177,20 @@ func TestVerifiedCapsuleBringsAllWorkBack(t *testing.T) {
 	}
 	run(t, repoDir, "git", "fsck", "--connectivity-only")
 	for path, want := range map[string]string{
-		filepath.Join(repoDir, "a.txt"):                                                   "uncommitted\n",
-		filepath.Join(repoDir, "untracked.txt"):                                           "untracked\n",
-		filepath.Join(repoDir, ".env"):                                                    "SECRET=1\n",
-		filepath.Join(repoDir, "target", "notes", "plan.md"):                              "in target\n",
-		filepath.Join(repoDir, "target", ".notes"):                                        "hidden\n",
-		filepath.Join(repoDir, ".direnv", "secrets.sh"):                                   "export KEY=1\n",
-		filepath.Join(repoDir, "sub", "node_modules", "fork", ".env"):                     "KEY=1\n",
-		filepath.Join(repoDir, "..draft"):                                                 "two dots\n",
-		filepath.Join(worldDir, ".env", "cache", "mine", "draft.txt"):                     "draft\n",
+		filepath.Join(repoDir, "a.txt"):                                                           "uncommitted\n",
+		filepath.Join(repoDir, "untracked.txt"):                                                   "untracked\n",
+		filepath.Join(repoDir, ".env"):                                                            "SECRET=1\n",
+		filepath.Join(repoDir, "target", "notes", "plan.md"):                                      "in target\n",
+		filepath.Join(repoDir, "target", ".notes"):                                                "hidden\n",
+		filepath.Join(repoDir, ".direnv", "secrets.sh"):                                           "export KEY=1\n",
+		filepath.Join(repoDir, "sub", "node_modules", "fork", ".env"):                             "KEY=1\n",
+		filepath.Join(repoDir, "..draft"):                                                         "two dots\n",
+		filepath.Join(worldDir, ".env", "cache", "mine", "draft.txt"):                             "draft\n",
+		filepath.Join(worldDir, ".env", "cache", "pnpm", "v11", "metadata", "notes.md"):           "in pnpm\n",
+		filepath.Join(worldDir, ".env", "cache", "uv", "git-v0", "checkouts", "fork", "patch.py"): "patched\n",
+		filepath.Join(worldDir, ".world.lock"):                                                    "why it is locked\n",
+		filepath.Join(worldDir, ".env", "claude", ".credentials.json", "mine.txt"):                "a folder\n",
+		manifest: edited,
 		filepath.Join(worldDir, "agent-notes", "plan.md"):                                 "plan\n",
 		filepath.Join(worldDir, ".worktrees", "w1", filepath.Base(repoDir), "worker.txt"): "worker\n",
 	} {
@@ -160,8 +198,10 @@ func TestVerifiedCapsuleBringsAllWorkBack(t *testing.T) {
 			t.Fatalf("%s = %q, %v; want %q", path, got, err, want)
 		}
 	}
-	if info, err := os.Stat(filepath.Join(repoDir, "..draft")); err != nil || info.Mode().Perm() != 0o666 {
-		t.Fatalf("mode = %v, %v; want 0666 whatever the umask", info.Mode(), err)
+	for path, want := range map[string]os.FileMode{filepath.Join(repoDir, "..draft"): 0o666, manifest: 0o600, worldDir: 0o700} {
+		if info, err := os.Stat(path); err != nil || info.Mode().Perm() != want {
+			t.Fatalf("mode of %s = %v, %v; want %v whatever the umask", path, info.Mode(), err, want)
+		}
 	}
 }
 
@@ -182,7 +222,7 @@ func TestVerifyRefusesACapsuleThatCannotReplaceItsWorld(t *testing.T) {
 		dir := filepath.Join(t.TempDir(), "capsule")
 		write(t, filepath.Join(dir, "capsule.json"), string(meta))
 		write(t, filepath.Join(dir, "world.tar.gz"), string(archive))
-		_, err := taskworld.Verify(aside, worldDir, dir, cacheRoot)
+		_, err := taskworld.Verify(aside, worldDir, dir, cacheRoot, 0)
 		if !errors.Is(err, taskworld.ErrCapsuleDiffers) || !strings.Contains(err.Error(), reason) {
 			t.Fatalf("%s: %v, want a refusal that names %q", name, err, reason)
 		}
@@ -226,8 +266,41 @@ func TestVerifyRefusesACapsuleThatCannotReplaceItsWorld(t *testing.T) {
 	if err := syscall.Munmap(mapped); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := taskworld.Verify(aside, worldDir, good, cacheRoot); err != nil {
+	if _, err := taskworld.Verify(aside, worldDir, good, cacheRoot, 0); err != nil {
 		t.Fatalf("the undamaged capsule must still pass: %v", err)
+	}
+}
+
+func TestVerifyRefusesWorkTheStatusDidNotSee(t *testing.T) {
+	for name, change := range map[string]func(t *testing.T, worldDir, repoDir string){
+		"": func(*testing.T, string, string) {},
+		"something appeared in the world's folder": func(t *testing.T, worldDir, _ string) {
+			write(t, filepath.Join(worldDir, "loose.txt"), "new\n")
+		},
+		"refs/notes": func(t *testing.T, _, repoDir string) {
+			run(t, repoDir, "git", "notes", "add", "-m", "remember", "HEAD")
+		},
+		"app was written after": func(t *testing.T, _, repoDir string) {
+			// The files keep the change time they had elsewhere.
+			if err := os.Rename(filepath.Join(filepath.Dir(filepath.Dir(repoDir)), "older"), filepath.Join(repoDir, "moved")); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			worldDir, repoDir, cacheRoot := workedWorld(t)
+			write(t, filepath.Join(filepath.Dir(worldDir), "older", "plan.md"), "older\n")
+			st, err := taskworld.AsOfStatus(worldDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			change(t, worldDir, repoDir)
+			aside, capsule := shelve(t, worldDir)
+			_, err = taskworld.Verify(aside, worldDir, capsule, cacheRoot, st.AsOf)
+			if (name == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), name)) {
+				t.Fatalf("Verify = %v, want a refusal that names %q", err, name)
+			}
+		})
 	}
 }
 
@@ -238,6 +311,32 @@ func TestPackKeepsTheReserveFree(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "short of room") {
 		t.Fatalf("Pack = %v, want a refusal for room", err)
 	}
+}
+
+func TestStatusSeesWorkThatHidesInTheNotes(t *testing.T) {
+	worldDir, _ := cleanWorld(t)
+	notes := filepath.Join(worldDir, "agent-notes")
+	write(t, filepath.Join(notes, "plan.md"), "plan\n")
+	origin := filepath.Join(t.TempDir(), "notes.git")
+	run(t, notes, "git", "init", "-q")
+	run(t, notes, "git", "init", "-q", "--bare", origin)
+	run(t, notes, "git", "add", ".")
+	run(t, notes, "git", "commit", "-q", "-m", "notes")
+	run(t, notes, "git", "remote", "add", "origin", origin)
+	run(t, notes, "git", "push", "-q", "origin", "HEAD")
+	expect := func(dirty, ahead int) {
+		t.Helper()
+		st, err := taskworld.Status(worldDir)
+		if err != nil || st.NotesError != "" || st.NotesDirty != dirty || st.NotesAhead != ahead {
+			t.Fatalf("status = %+v, %v; want %d dirty and %d ahead", st, err, dirty, ahead)
+		}
+	}
+	expect(0, 0)
+	run(t, notes, "git", "config", "status.showUntrackedFiles", "no")
+	write(t, filepath.Join(notes, "draft.md"), "draft\n")
+	expect(1, 0)
+	run(t, notes, "git", "notes", "add", "-m", "remember", "HEAD")
+	expect(1, 2)
 }
 
 func TestStatusSeesWorkThatHidesFromIt(t *testing.T) {
@@ -254,6 +353,23 @@ func TestStatusSeesWorkThatHidesFromIt(t *testing.T) {
 			run(t, repoDir, "git", "tag", "draft", commit)
 			run(t, repoDir, "git", "remote", "add", "draft", draft)
 			run(t, repoDir, "git", "push", "-q", "draft", "draft")
+		}},
+		{"a branch only pushed to a repository inside the world", 1, false, func(t *testing.T, worldDir, repoDir string) {
+			draft := filepath.Join(worldDir, ".env", "tmp", "draft.git")
+			run(t, worldDir, "git", "init", "-q", "--bare", draft)
+			write(t, filepath.Join(repoDir, "draft.txt"), "draft\n")
+			run(t, repoDir, "jj", "commit", "-m", "draft")
+			run(t, repoDir, "jj", "bookmark", "create", "draft", "-r", "@-")
+			run(t, repoDir, "git", "remote", "add", "draft", draft)
+			run(t, repoDir, "git", "push", "-q", "draft", "draft")
+		}},
+		{"a merge jj just started", 1, false, func(t *testing.T, _, repoDir string) {
+			run(t, repoDir, "jj", "new", "-m", "one side")
+			run(t, repoDir, "jj", "new", "@", "main@origin")
+		}},
+		{"T3's record of a turn", 0, false, func(t *testing.T, _, repoDir string) {
+			commit := run(t, repoDir, "git", "commit-tree", "HEAD^{tree}", "-m", "turn")
+			run(t, repoDir, "git", "update-ref", "refs/t3/orchestration-v2/checkpoints/a/ordinal/0", commit)
 		}},
 		{"a stash beside empty commits", 2, false, func(t *testing.T, _, repoDir string) {
 			write(t, filepath.Join(repoDir, "a.txt"), "stashed\n")

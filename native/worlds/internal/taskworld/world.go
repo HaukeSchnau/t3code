@@ -453,9 +453,26 @@ type WorldStatus struct {
 	NotesError     string       `json:"notesError,omitempty"`
 	LooseFiles     []string     `json:"looseFiles,omitempty"`
 	LostOnTeardown bool         `json:"lostOnTeardown"`
+	// AsOf is the time in Unix milliseconds the status holds for, when AsOfStatus read it.
+	AsOf int64 `json:"asOf,omitempty"`
 }
 
-const jjUnpushedRevset = `((::visible_heads() ~ ::remote_bookmarks()) ~ ::remote_tags()) ~ (working_copies() & empty() & description(exact:""))`
+// AsOfStatus reads the status twice, since the first read makes jj record the files. The second
+// writes no file, so anything a person or tool changes from AsOf on carries a later change time.
+func AsOfStatus(worldDir string) (*WorldStatus, error) {
+	if _, err := Status(worldDir); err != nil {
+		return nil, err
+	}
+	// Change times come from a clock that ticks every few milliseconds.
+	time.Sleep(100 * time.Millisecond)
+	asOf := time.Now().Add(-50 * time.Millisecond).UnixMilli()
+	ws, err := Status(worldDir)
+	if err != nil {
+		return nil, err
+	}
+	ws.AsOf = asOf
+	return ws, nil
+}
 
 // Status inspects only this Task World's private repos and agent-notes (fast, zero shared-mirror scans).
 func Status(worldDir string) (*WorldStatus, error) {
@@ -483,7 +500,7 @@ func Status(worldDir string) (*WorldStatus, error) {
 			ws.NotesError = fmt.Sprintf("stat agent-notes: %v", notesStatErr)
 			ws.LostOnTeardown = true
 		} else {
-			dirty, ahead, nerr := inspectNotes(notesDir)
+			dirty, ahead, nerr := inspectNotes(notesDir, worldDir)
 			ws.NotesDirty = dirty
 			ws.NotesAhead = ahead
 			if nerr != nil {
@@ -532,16 +549,14 @@ func inspectPrivateRepo(re RepoEntry, dir, worldDir string) RepoStatus {
 	// Snapshot colocated jj workspaces first so jj and the colocated git index are synchronized
 	// before git status / rev-list and jj log run.
 	var syncedRemoteTags map[string]bool
-	refs, refErr := listRefs(dir)
-	if refErr != nil {
-		errs = append(errs, refErr.Error())
+	saved, savedErr := readSavedRefs(dir, worldDir)
+	if savedErr != nil {
+		errs = append(errs, savedErr.Error())
 	}
-	// What came with the clone, a ref the host's mirror holds at the same object, is not work here.
-	mirrored := mirrorRefs(dir, worldDir)
 	savedTags := map[string]bool{}
-	for _, ref := range refs {
+	for _, ref := range saved.refs {
 		if tag, isTag := strings.CutPrefix(ref.name, "refs/tags/"); isTag {
-			savedTags[tag] = mirrored[ref.name] == ref.oid
+			savedTags[tag] = saved.mirrored[ref.name] == ref.oid
 		}
 	}
 	unpushedIDs, emptyIDs := map[string]bool{}, map[string]bool{}
@@ -560,7 +575,7 @@ func inspectPrivateRepo(re RepoEntry, dir, worldDir string) RepoStatus {
 				rs.Dirty++
 			}
 		}
-		if localJJTags, syncedTags, tagErr := inspectJJTags(dir); tagErr != nil {
+		if localJJTags, syncedTags, tagErr := inspectJJTags(dir, saved.remotes); tagErr != nil {
 			errs = append(errs, tagErr.Error())
 		} else {
 			syncedRemoteTags = syncedTags
@@ -570,16 +585,17 @@ func inspectPrivateRepo(re RepoEntry, dir, worldDir string) RepoStatus {
 				}
 			}
 		}
-		unpushed := jjUnpushedRevset
-		var fromClone []string
+		fromClone := []string{"none()"}
+		for _, remote := range saved.remotes {
+			remote = "remote=exact:" + strconv.Quote(remote)
+			fromClone = append(fromClone, "remote_bookmarks("+remote+")", "remote_tags("+remote+")")
+		}
 		for tag, saved := range savedTags {
 			if saved && !syncedRemoteTags[tag] {
 				fromClone = append(fromClone, "tags(exact:"+strconv.Quote(tag)+")")
 			}
 		}
-		if len(fromClone) > 0 {
-			unpushed = fmt.Sprintf("(%s) ~ ::(%s)", unpushed, strings.Join(fromClone, " | "))
-		}
+		unpushed := fmt.Sprintf(`(::visible_heads() ~ ::(%s)) ~ (working_copies() & empty() & description(exact:"") ~ merges())`, strings.Join(fromClone, " | "))
 		if out, err := runCmd(dir, gitNoPromptEnv(), jjBin(), "--no-pager", "log", "--ignore-working-copy", "--no-graph", "--color=never", "-r", unpushed, "-T", `commit_id ++ if(empty && parents.len() < 2, " empty") ++ "\n"`); err != nil {
 			errs = append(errs, err.Error())
 		} else {
@@ -599,52 +615,19 @@ func inspectPrivateRepo(re RepoEntry, dir, worldDir string) RepoStatus {
 		errs = append(errs, "worker worktrees exist without colocated .jj/repo")
 	}
 
-	if out, err := runCmd(dir, append(gitNoPromptEnv(), "GIT_OPTIONAL_LOCKS=0"), gitBin(), "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none"); err != nil {
+	dirty, err := gitDirty(dir)
+	if err != nil {
 		errs = append(errs, err.Error())
-	} else {
-		recs := bytes.Split([]byte(out), []byte{0})
-		for i := 0; i < len(recs); i++ {
-			rec := recs[i]
-			if len(rec) < 4 {
-				continue
-			}
-			// Porcelain v1 -z emits a second NUL record with the source path for renames/copies.
-			if rec[0] == 'R' || rec[0] == 'C' || rec[1] == 'R' || rec[1] == 'C' {
-				i++
-			}
-			p := string(rec[3:])
-			if strings.HasPrefix(p, ".jj/") {
-				continue
-			}
-			rs.Dirty++
-		}
 	}
-	revs, saved := []string{"HEAD"}, []string{"--not", "--remotes"}
-	for _, ref := range refs {
-		tag, isTag := strings.CutPrefix(ref.name, "refs/tags/")
-		switch {
-		case strings.HasPrefix(ref.name, "refs/remotes/") || strings.HasPrefix(ref.name, "refs/jj/"):
-			continue
-		case mirrored[ref.name] == ref.oid:
-			saved = append(saved, ref.name)
-			continue
-		case strings.HasPrefix(ref.name, "refs/heads/") || ref.name == "refs/stash":
-		// jj compares a lightweight tag's commit itself; an annotated one's object it doesn't see.
-		case isTag && syncedRemoteTags[tag] && ref.objectType != "tag":
-		default:
-			// A tag, a note or another ref only this repository has is work even on a pushed commit.
-			rs.UnpushedGit++
-			rs.UnpushedChanges++
-		}
-		revs = append(revs, ref.name)
-	}
-	if out, err := runCmd(dir, gitNoPromptEnv(), gitBin(), append(append([]string{"rev-list"}, revs...), saved...)...); err != nil {
+	rs.Dirty += dirty
+	ids, refsOnly, err := saved.unpushed(dir, syncedRemoteTags)
+	if err != nil {
 		errs = append(errs, err.Error())
-	} else {
-		for _, id := range strings.Fields(out) {
-			rs.UnpushedGit++
-			unpushedIDs[id] = true
-		}
+	}
+	rs.UnpushedGit = len(ids) + refsOnly
+	rs.UnpushedChanges = refsOnly
+	for _, id := range ids {
+		unpushedIDs[id] = true
 	}
 	for id := range unpushedIDs {
 		if !emptyIDs[id] {
@@ -657,6 +640,116 @@ func inspectPrivateRepo(re RepoEntry, dir, worldDir string) RepoStatus {
 	}
 	rs.LostOnTeardown = rs.Dirty > 0 || rs.UnpushedGit > 0 || rs.UnpushedJJ > 0 || rs.Error != ""
 	return rs
+}
+
+// gitDirty counts the staged, changed and untracked files of a checkout.
+func gitDirty(dir string) (int, error) {
+	out, err := runCmd(dir, append(gitNoPromptEnv(), "GIT_OPTIONAL_LOCKS=0"), gitBin(), "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none")
+	if err != nil {
+		return 0, err
+	}
+	dirty := 0
+	recs := bytes.Split([]byte(out), []byte{0})
+	for i := 0; i < len(recs); i++ {
+		rec := recs[i]
+		if len(rec) < 4 {
+			continue
+		}
+		// Porcelain v1 -z emits a second NUL record with the source path for renames/copies.
+		if rec[0] == 'R' || rec[0] == 'C' || rec[1] == 'R' || rec[1] == 'C' {
+			i++
+		}
+		if !strings.HasPrefix(string(rec[3:]), ".jj/") {
+			dirty++
+		}
+	}
+	return dirty, nil
+}
+
+// savedRefs tells what of a checkout's refs exists outside its world too.
+type savedRefs struct {
+	refs []gitRef
+	// mirrored holds the refs of the host's mirror, by name: what came with the clone.
+	mirrored map[string]string
+	// remotes are the remotes that keep what was pushed to them when the world goes.
+	remotes []string
+}
+
+func readSavedRefs(dir, worldDir string) (savedRefs, error) {
+	root, err := resolveRealPath(worldDir)
+	if err != nil {
+		return savedRefs{}, err
+	}
+	refs, err := listRefs(dir)
+	if err != nil {
+		return savedRefs{}, err
+	}
+	saved := savedRefs{refs: refs, mirrored: mirrorRefs(dir, root)}
+	out, err := runCmd(dir, gitNoPromptEnv(), gitBin(), "remote", "-v")
+	if err != nil {
+		return savedRefs{}, err
+	}
+	goesToo := map[string]bool{}
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		name, url, ok := strings.Cut(line, "\t")
+		if !ok {
+			continue
+		}
+		if end := strings.LastIndex(url, " ("); end >= 0 {
+			url = url[:end]
+		}
+		if _, seen := goesToo[name]; !seen {
+			saved.remotes = append(saved.remotes, name)
+		}
+		goesToo[name] = goesToo[name] || goesWithWorld(root, dir, url)
+	}
+	saved.remotes = slices.DeleteFunc(saved.remotes, func(name string) bool { return goesToo[name] })
+	return saved, nil
+}
+
+// goesWithWorld reports a remote that is a folder inside the world, or one that isn't there.
+func goesWithWorld(root, dir, url string) bool {
+	path, isFile := strings.CutPrefix(url, "file://")
+	if !isFile {
+		host, _, scp := strings.Cut(url, ":")
+		if strings.Contains(url, "://") || (scp && !strings.Contains(host, "/")) {
+			return false
+		}
+	}
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(dir, path)
+	}
+	real, err := filepath.EvalSymlinks(path)
+	return err != nil || real == root || strings.HasPrefix(real, root+string(os.PathSeparator))
+}
+
+// unpushed lists the commits only this checkout has, and counts the refs that are work by
+// themselves even on a pushed commit: a tag, a note or any other ref nobody else has.
+func (s savedRefs) unpushed(dir string, syncedTags map[string]bool) (ids []string, refsOnly int, err error) {
+	args := []string{"rev-list", "HEAD"}
+	not := []string{"--not"}
+	for _, remote := range s.remotes {
+		not = append(not, "--remotes="+remote)
+	}
+	for _, ref := range s.refs {
+		tag, isTag := strings.CutPrefix(ref.name, "refs/tags/")
+		switch {
+		// jj's record of every commit it saw, and T3's of every turn, are history rather than work.
+		case strings.HasPrefix(ref.name, "refs/jj/") || strings.HasPrefix(ref.name, "refs/t3/"):
+			continue
+		case s.mirrored[ref.name] == ref.oid:
+			not = append(not, ref.name)
+			continue
+		case strings.HasPrefix(ref.name, "refs/heads/") || strings.HasPrefix(ref.name, "refs/remotes/") || ref.name == "refs/stash":
+		// jj compares a lightweight tag's commit itself; an annotated one's object it doesn't see.
+		case isTag && syncedTags[tag] && ref.objectType != "tag":
+		default:
+			refsOnly++
+		}
+		args = append(args, ref.name)
+	}
+	out, err := runCmd(dir, gitNoPromptEnv(), gitBin(), append(args, not...)...)
+	return strings.Fields(out), refsOnly, err
 }
 
 func snapshotJJWorkspace(wsDir string) (untracked int, refused bool, err error) {
@@ -674,9 +767,9 @@ func snapshotJJWorkspace(wsDir string) (untracked int, refused bool, err error) 
 }
 
 // inspectJJTags returns tag names present locally in jj and tag names synced with
-// at least one non-git remote so local-only or repointed tags on already-pushed
+// at least one of remotes so local-only or repointed tags on already-pushed
 // commits still block safe teardown.
-func inspectJJTags(dir string) (localPresent, syncedRemote map[string]bool, err error) {
+func inspectJJTags(dir string, remotes []string) (localPresent, syncedRemote map[string]bool, err error) {
 	out, err := runCmd(
 		dir,
 		gitNoPromptEnv(),
@@ -708,7 +801,7 @@ func inspectJJTags(dir string) (localPresent, syncedRemote map[string]bool, err 
 			if present {
 				localPresent[name] = true
 			}
-		} else if remote != "git" && present && synced {
+		} else if slices.Contains(remotes, remote) && present && synced {
 			syncedRemote[name] = true
 		}
 	}
@@ -733,14 +826,10 @@ func listRefs(dir string, gitArgs ...string) ([]gitRef, error) {
 
 // mirrorRefs reads the object of every ref in the mirror a checkout borrows from. A repository
 // inside the world goes with the world, so it saves nothing.
-func mirrorRefs(dir, worldDir string) map[string]string {
+func mirrorRefs(dir, root string) map[string]string {
 	saved := map[string]string{}
 	objectsDir := filepath.Join(dir, ".git", "objects")
 	raw, err := os.ReadFile(filepath.Join(objectsDir, "info", "alternates"))
-	if err != nil {
-		return saved
-	}
-	root, err := resolveRealPath(worldDir)
 	if err != nil {
 		return saved
 	}
@@ -767,23 +856,16 @@ func mirrorRefs(dir, worldDir string) map[string]string {
 	return saved
 }
 
-func inspectNotes(notesDir string) (dirty, ahead int, err error) {
-	out, err := runCmd(notesDir, gitNoPromptEnv(), gitBin(), "status", "--porcelain")
-	if err != nil {
+func inspectNotes(notesDir, worldDir string) (dirty, ahead int, err error) {
+	if dirty, err = gitDirty(notesDir); err != nil {
 		return 0, 0, err
 	}
-	if trimmed := strings.TrimSpace(out); trimmed != "" {
-		dirty = len(strings.Split(trimmed, "\n"))
-	}
-	aheadOut, err := runCmd(notesDir, gitNoPromptEnv(), gitBin(), "rev-list", "--count", "HEAD", "--branches", "--tags", "--glob=refs/stas[h]", "--not", "--remotes=origin")
+	saved, err := readSavedRefs(notesDir, worldDir)
 	if err != nil {
 		return dirty, 0, err
 	}
-	ahead, err = strconv.Atoi(strings.TrimSpace(aheadOut))
-	if err != nil {
-		return dirty, 0, fmt.Errorf("parse notes rev-list count %q: %w", aheadOut, err)
-	}
-	return dirty, ahead, nil
+	ids, refsOnly, err := saved.unpushed(notesDir, nil)
+	return dirty, len(ids) + refsOnly, err
 }
 
 // ErrUnpushedWork is returned by Remove when local work would be lost without force.

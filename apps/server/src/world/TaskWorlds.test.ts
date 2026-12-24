@@ -13,8 +13,8 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 
-import { taskWorldShelfDirFor } from "../capsules/shelvedDir.ts";
-import { shelveFolder } from "../capsules/taskWorldShelf.ts";
+import { provenCopyMark, taskWorldShelfDirFor } from "../capsules/shelvedDir.ts";
+import { clearShelvedCopy, shelveFolder } from "../capsules/taskWorldShelf.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import {
   addTaskWorldRepo,
@@ -34,6 +34,7 @@ import {
   readTaskWorldManifest,
   readTaskWorldMoveOwner,
   readTaskWorldStatus,
+  readTaskWorldWork,
   removeTaskWorld,
   removeTaskWorldWorker,
   rewriteTaskWorldPath,
@@ -662,17 +663,22 @@ describe("TaskWorlds", () => {
       const shelveIt = (
         overrides: Partial<Parameters<typeof shelveFolder<{ message: string }, never>>[0]> = {},
       ) =>
-        shelveFolder<{ message: string }, never>({
-          baseDir: base,
-          slug: "due",
-          root,
-          stop: Effect.void,
-          stillDue: Effect.void,
-          record: () => Effect.void,
-          unrecord: Effect.sync(() => void seen.push("unrecorded")),
-          onCapsuleFailed: (reason) => void seen.push(reason),
-          ...overrides,
-        });
+        readTaskWorldWork(root).pipe(
+          Effect.flatMap(({ asOf }) =>
+            shelveFolder<{ message: string }, never>({
+              baseDir: base,
+              slug: "due",
+              root,
+              asOf,
+              stop: Effect.void,
+              stillDue: Effect.void,
+              record: () => Effect.void,
+              unrecord: Effect.sync(() => void seen.push("unrecorded")),
+              onCapsuleFailed: (reason) => void seen.push(reason),
+              ...overrides,
+            }),
+          ),
+        );
       const expectUntouched = () => {
         expect(NodeFS.readFileSync(work, "utf8")).toBe("a week of findings\n");
         expect(NodeFS.readdirSync(worldsDir)).toEqual(["due"]);
@@ -707,6 +713,15 @@ describe("TaskWorlds", () => {
       expect(held.message).toContain("findings.md: a process has it open for writing");
       expect(seen.splice(0)).toEqual([held.message]);
       expectUntouched();
+      // It is in the capsule, but nobody asked whether the host packs a world with such work.
+      const late = NodePath.join(root, "late.md");
+      const unseen = yield* shelveIt({
+        stop: Effect.sync(() => NodeFS.writeFileSync(late, "written after the work was read\n")),
+      }).pipe(Effect.flip);
+      expect(unseen.message).toContain("after its work was read");
+      NodeFS.rmSync(late);
+      seen.length = 0;
+      expectUntouched();
 
       const { archiveBytes } = yield* shelveIt({
         record: () =>
@@ -717,6 +732,28 @@ describe("TaskWorlds", () => {
       });
       expect(archiveBytes).toBeGreaterThan(0);
       expect(NodeFS.readdirSync(worldsDir)).toEqual([]);
+
+      // A crash left a copy beside the capsule: it goes only once it was compared again.
+      const copy = NodePath.join(worldsDir, ".t3-shelved-due-0123abcd");
+      const clear = clearShelvedCopy({ baseDir: base, copy, root, processes: Effect.succeed([]) });
+      const restore = unpackTaskWorld({ fromDir: shelf, toDir: copy, finalDir: root });
+      yield* restore;
+      yield* clear;
+      expect(NodeFS.readdirSync(worldsDir)).toEqual([]);
+      yield* restore;
+      NodeFS.writeFileSync(NodePath.join(copy, "findings.md"), "written since the crash\n");
+      expect((yield* clear.pipe(Effect.flip)).message).toContain("findings.md has changed");
+      NodeFS.renameSync(shelf, `${shelf}.unpacked`);
+      expect((yield* clear.pipe(Effect.flip)).message).toContain("no capsule is left");
+      expect(NodeFS.readdirSync(worldsDir)).toEqual([NodePath.basename(copy)]);
+      // The same crash while T3 deleted a copy it had compared.
+      const mark = provenCopyMark(base, copy);
+      NodeFS.mkdirSync(NodePath.dirname(mark), { recursive: true });
+      NodeFS.writeFileSync(mark, "");
+      yield* clear;
+      expect(NodeFS.readdirSync(worldsDir)).toEqual([]);
+      expect(NodeFS.existsSync(mark)).toBe(false);
+      NodeFS.renameSync(`${shelf}.unpacked`, shelf);
 
       // A new world of the same name must not replace the capsule.
       yield* createTaskWorld({ slug: "due", area: "schnau", worldsDir });

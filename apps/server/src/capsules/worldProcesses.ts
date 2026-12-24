@@ -46,8 +46,6 @@ function linuxProcesses(roots: ReadonlyArray<string>, proc: string): ReadonlyArr
     if (owner === undefined || command === undefined) continue;
     const name = command.slice(0, 80);
     if (roots.some((root) => commandNames(root, command))) found.add(name);
-    // Another user's links are theirs to see. `world verify` finds what they could still write.
-    if (uid !== undefined && owner !== uid) continue;
     try {
       const links = [
         orGone(() => NodeFS.readlinkSync(`${dir}/cwd`)),
@@ -67,6 +65,11 @@ function linuxProcesses(roots: ReadonlyArray<string>, proc: string): ReadonlyArr
         found.add(name);
       }
     } catch (error) {
+      // Another user's links may be theirs to see. `world verify` finds what they could still write.
+      if (uid !== undefined && owner !== uid) continue;
+      // A zombie whose last thread ended holds nothing, however long nobody collects it.
+      const status = read("status") ?? "";
+      if (/^State:\s+[ZX]/m.test(status) && /^Threads:\s+[01]$/m.test(status)) continue;
       const comm = read("comm")?.trim();
       if (comm === undefined || HIDDEN_HELPERS.test(comm)) continue;
       throw new Error(`${comm} hides where it works (${error})`, { cause: error });

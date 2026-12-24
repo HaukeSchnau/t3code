@@ -47,37 +47,66 @@ export function asideWorldRoot(dir: string): string | undefined {
   return slug === undefined ? undefined : NodePath.join(NodePath.dirname(dir), slug);
 }
 
-// A world whose capsule is proven and published. Only this name may be deleted.
-const SHELVED_COPY = /^\.t3-shelved-/;
+/** A former world whose capsule was published. It never goes back to its place. */
+const SHELVED_COPY = /^\.t3-shelved-(.+)-[0-9a-f]{8}$/;
 
-export const isShelvedCopy = (dir: string) => SHELVED_COPY.test(NodePath.basename(dir));
+/** The world root a shelved copy came from, or undefined for any other name. */
+export function shelvedCopyRoot(dir: string): string | undefined {
+  const slug = SHELVED_COPY.exec(NodePath.basename(dir))?.[1];
+  return slug === undefined ? undefined : NodePath.join(NodePath.dirname(dir), slug);
+}
+
+/** T3's own record that it compared a copy with its capsule and only the deletion is left. */
+export const provenCopyMark = (baseDir: string, copy: string) =>
+  NodePath.join(baseDir, "capsules", "proven", NodePath.basename(copy));
+
+/** Makes a file, or a folder's list of names, outlive a power cut. */
+export function syncPath(path: string): void {
+  const fd = NodeFS.openSync(path, "r");
+  try {
+    NodeFS.fsyncSync(fd);
+  } finally {
+    NodeFS.closeSync(fd);
+  }
+}
+
+/** Renames within a folder or between two, and returns once that outlives a power cut. */
+export function renameDurably(from: string, to: string): void {
+  NodeFS.renameSync(from, to);
+  for (const dir of new Set([NodePath.dirname(to), NodePath.dirname(from)])) syncPath(dir);
+}
+
+/** Moves a world to its place. What stands there is kept beside it, and its new path returned. */
+export function putInPlace(from: string, worldRoot: string): string | undefined {
+  const stray = NodeFS.existsSync(worldRoot)
+    ? `${worldRoot}.stray-${NodeCrypto.randomUUID().slice(0, 8)}`
+    : undefined;
+  if (stray !== undefined) renameDurably(worldRoot, stray);
+  renameDurably(from, worldRoot);
+  return stray;
+}
+
+/** Gives the folder aside a name that is never put back, once its capsule is on the shelf. */
+export function retireAside(worldRoot: string): string {
+  const name = `.t3-shelved-${NodePath.basename(worldRoot)}-${NodeCrypto.randomUUID().slice(0, 8)}`;
+  const copy = NodePath.join(NodePath.dirname(worldRoot), name);
+  renameDurably(shelvingAsideDir(worldRoot), copy);
+  return copy;
+}
 
 /**
  * Settles what a shelving left aside, whether it ended or a crash cut it off. Until its capsule is
  * published the folder is the world, so it goes back, and what appeared in its place is kept beside
- * it. Afterwards it is a copy: it gets a name that is never put back, for the caller to delete,
- * before a turn can take the capsule off the shelf.
+ * it, at the returned path. Afterwards it is a copy, which the sweep deletes once it compared it again: nobody knows what
+ * happened to it since the crash.
  */
-export function recoverShelving(
-  baseDir: string,
-  worldRoot: string,
-): { readonly stray?: string; readonly shelvedCopy?: string } {
+export function recoverShelving(baseDir: string, worldRoot: string): string | undefined {
   const aside = shelvingAsideDir(worldRoot);
-  if (!NodeFS.existsSync(aside)) return {};
-  const id = NodeCrypto.randomUUID().slice(0, 8);
-  const slug = NodePath.basename(worldRoot);
-  const shelf = taskWorldShelfDirFor(baseDir, slug, worldRoot);
+  if (!NodeFS.existsSync(aside)) return undefined;
+  const shelf = taskWorldShelfDirFor(baseDir, NodePath.basename(worldRoot), worldRoot);
   if (NodeFS.existsSync(NodePath.join(shelf, "capsule.json"))) {
-    const shelvedCopy = NodePath.join(NodePath.dirname(worldRoot), `.t3-shelved-${slug}-${id}`);
-    NodeFS.renameSync(aside, shelvedCopy);
-    return { shelvedCopy };
+    retireAside(worldRoot);
+    return undefined;
   }
-  if (!NodeFS.existsSync(worldRoot)) {
-    NodeFS.renameSync(aside, worldRoot);
-    return {};
-  }
-  const stray = `${worldRoot}.stray-${id}`;
-  NodeFS.renameSync(worldRoot, stray);
-  NodeFS.renameSync(aside, worldRoot);
-  return { stray };
+  return putInPlace(aside, worldRoot);
 }

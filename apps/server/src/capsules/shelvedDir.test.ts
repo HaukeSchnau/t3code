@@ -7,8 +7,8 @@ import { expect, it } from "@effect/vitest";
 
 import {
   asideWorldRoot,
-  isShelvedCopy,
   recoverShelving,
+  shelvedCopyRoot,
   shelvingAsideDir,
   taskWorldShelfDirFor,
 } from "./shelvedDir.ts";
@@ -29,12 +29,12 @@ const setup = () => {
 
 it("puts a world back that a crash left aside before its capsule was published", () => {
   const { base, root, aside, shelf, write, read } = setup();
-  expect(recoverShelving(base, root)).toEqual({});
+  expect(recoverShelving(base, root)).toBeUndefined();
   write(aside, "the world");
   NodeFS.mkdirSync(`${shelf}.packing`, { recursive: true });
   NodeFS.writeFileSync(NodePath.join(`${shelf}.packing`, "capsule.json"), "{}");
   expect(asideWorldRoot(aside)).toBe(root);
-  expect(recoverShelving(base, root)).toEqual({});
+  expect(recoverShelving(base, root)).toBeUndefined();
   expect(read(root)).toBe("the world");
   expect(NodeFS.existsSync(aside)).toBe(false);
 });
@@ -43,7 +43,7 @@ it("keeps what appeared at the world's path beside the world", () => {
   const { base, root, aside, write, read } = setup();
   write(aside, "the world");
   write(root, "written meanwhile");
-  const { stray } = recoverShelving(base, root);
+  const stray = recoverShelving(base, root);
   expect(read(root)).toBe("the world");
   expect(read(stray!)).toBe("written meanwhile");
 });
@@ -53,11 +53,13 @@ it("never puts a copy back once its capsule is on the shelf, also after a turn e
   write(aside, "the shelved copy");
   NodeFS.mkdirSync(shelf, { recursive: true });
   NodeFS.writeFileSync(NodePath.join(shelf, "capsule.json"), "{}");
-  const { shelvedCopy } = recoverShelving(base, root);
-  expect(isShelvedCopy(shelvedCopy!)).toBe(true);
+  expect(recoverShelving(base, root)).toBeUndefined();
+  const [copy] = NodeFS.readdirSync(NodePath.dirname(root));
+  expect(shelvedCopyRoot(NodePath.join(NodePath.dirname(root), copy!))).toBe(root);
+  expect(read(NodePath.join(NodePath.dirname(root), copy!))).toBe("the shelved copy");
   // The turn unpacks the world, clears the shelf and works on.
   NodeFS.rmSync(shelf, { recursive: true });
   write(root, "newer work");
-  expect(recoverShelving(base, root)).toEqual({});
+  expect(recoverShelving(base, root)).toBeUndefined();
   expect(read(root)).toBe("newer work");
 });

@@ -39,8 +39,9 @@ type capsuleEntry struct {
 // which its caller has moved from sourceDir to worldDir so that nothing finds it by its path. Every
 // path must be in the capsule with the same type, mode and content, .git and .jj included, so
 // commits, refs, index and uncommitted files are too, or be one it lists as left out that a tool can
-// make again. Any difference fails, and so does a file some process can still write to.
-func Verify(worldDir, sourceDir, capsuleDir, cacheRoot string) (*VerifyResult, error) {
+// make again. Any difference fails, and so does a file some process can still write to, or one that
+// changed since asOf, the time in Unix milliseconds its status holds for (0: it wasn't read).
+func Verify(worldDir, sourceDir, capsuleDir, cacheRoot string, asOf int64) (*VerifyResult, error) {
 	differs := func(format string, args ...any) error {
 		return fmt.Errorf("%w: %s", ErrCapsuleDiffers, fmt.Sprintf(format, args...))
 	}
@@ -62,6 +63,9 @@ func Verify(worldDir, sourceDir, capsuleDir, cacheRoot string) (*VerifyResult, e
 	}
 	if meta.SourceDir != filepath.Clean(sourceDir) || meta.Slug != m.Slug || meta.Area != m.Area {
 		return nil, differs("it was packed from %s", meta.SourceDir)
+	}
+	if err := verifyRoot(absWorld, meta, asOf, differs); err != nil {
+		return nil, err
 	}
 	if err := verifyAlternates(absWorld, m, cacheRoot, differs); err != nil {
 		return nil, err
@@ -120,6 +124,10 @@ func Verify(worldDir, sourceDir, capsuleDir, cacheRoot string) (*VerifyResult, e
 		if entry != live {
 			return differs("%s has changed or is damaged", slashRel)
 		}
+		// Reading the status locks git's and jj's folders, which changes their time but no file's.
+		if asOf != 0 && changeTime(info) >= asOf*1e6 && !(info.IsDir() && isVCSPath(slashRel)) {
+			return differs("%s was written after the world's work was read", slashRel)
+		}
 		return nil
 	})
 	if err != nil {
@@ -129,6 +137,26 @@ func Verify(worldDir, sourceDir, capsuleDir, cacheRoot string) (*VerifyResult, e
 		return nil, differs("%s is no longer in the world", rel)
 	}
 	return res, nil
+}
+
+// verifyRoot checks the world folder itself, which has no entry in the archive.
+func verifyRoot(absWorld string, meta capsuleMeta, asOf int64, differs func(string, ...any) error) error {
+	info, err := os.Stat(absWorld)
+	if err != nil {
+		return err
+	}
+	attributes, err := userAttributes(absWorld)
+	if err != nil {
+		return err
+	}
+	if attributes != "" || info.Mode().Perm() != meta.RootMode {
+		return differs("the world's folder has mode %v and attributes %q it can't restore", info.Mode().Perm(), attributes)
+	}
+	// Moving the folder changes its change time, but not when its list of files changed.
+	if asOf != 0 && info.ModTime().UnixMilli() >= asOf {
+		return differs("something appeared in the world's folder after its work was read")
+	}
+	return nil
 }
 
 // readSettled hashes a file once no process can write to it any more.

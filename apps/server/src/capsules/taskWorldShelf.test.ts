@@ -41,7 +41,8 @@ const decide = (overrides: Partial<Input> = {}) =>
     records: () => Effect.succeed(records()),
     terminalBusy: () => Effect.succeed(false),
     processes: Effect.succeed([]),
-    work: Effect.succeed({ kind: "clean", detail: "nothing unpushed" }),
+    projects: [],
+    work: Effect.succeed({ kind: "clean", detail: "nothing unpushed", asOf: 1 }),
     ...overrides,
   });
 
@@ -52,7 +53,7 @@ const why = (overrides: Partial<Input>) =>
   );
 
 const work = (kind: "clean" | "empty" | "unpushed", detail: string = kind) =>
-  Effect.succeed({ kind, detail });
+  Effect.succeed({ kind, detail, asOf: 1 });
 
 describe("shelvableWork", () => {
   it.effect("packs the settled world of a delegated thread, started here or on another host", () =>
@@ -92,6 +93,7 @@ describe("shelvableWork", () => {
           /a turn is running/,
         ],
         [{ terminalBusy: () => Effect.succeed(true) }, /terminal runs a program/],
+        [{ projects: ["Findings"] }, /project Findings has its folder in it/],
         [{ processes: Effect.succeed(["vite --port 5173"]) }, /a process runs in it: vite/],
         [{ records: () => unreadable }, /unreadable/],
         [{ processes: unreadable }, /unreadable/],

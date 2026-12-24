@@ -33,6 +33,13 @@ it.effect("finds what works in a world by directory, open file and command, not 
       NodePath.join(proc, "90006", "maps"),
       `7f00-7f01 rw-s 00000000 fe:00 1 ${aside}/app/index.db\n`,
     );
+    // A zombie nobody collects has unreadable files, but holds none.
+    add(90008, "defunct", "/");
+    NodeFS.writeFileSync(
+      NodePath.join(proc, "90008", "status"),
+      "Name:\tdefunct\nState:\tZ (zombie)\nThreads:\t1\n",
+    );
+    NodeFS.chmodSync(NodePath.join(proc, "90008", "fd"), 0o000);
     expect([...(yield* processesIn([root, aside], "linux", proc))].toSorted()).toEqual([
       "indexer",
       `serve --dir=${root}`,
@@ -45,6 +52,12 @@ it.effect("finds what works in a world by directory, open file and command, not 
       NodeFS.chmodSync(NodePath.join(proc, "90007", "fd"), 0o000);
       const hidden = yield* processesIn([root], "linux", proc).pipe(Effect.flip);
       expect(hidden.message).toMatch(/secretive hides where it works/);
+      NodeFS.writeFileSync(
+        NodePath.join(proc, "90007", "status"),
+        "Name:\tsecretive\nState:\tZ (zombie)\nThreads:\t2\n",
+      );
+      const leaderless = yield* processesIn([root], "linux", proc).pipe(Effect.flip);
+      expect(leaderless.message).toMatch(/secretive hides where it works/);
       NodeFS.chmodSync(NodePath.join(proc, "90007", "fd"), 0o700);
     }
     expect((yield* processesIn([root], "darwin").pipe(Effect.flip)).message).toMatch(/Linux/);
@@ -52,6 +65,7 @@ it.effect("finds what works in a world by directory, open file and command, not 
       Effect.flip,
     );
     expect(unknown.message).toMatch(/can't be read/);
+    NodeFS.chmodSync(NodePath.join(proc, "90008", "fd"), 0o700);
     NodeFS.rmSync(proc, { recursive: true });
   }),
 );
