@@ -447,8 +447,8 @@ export const make = Effect.gen(function* () {
       Effect.flatMap(
         (closedAt) => sql`
           UPDATE agent_watches
-          SET state = 'closed', close_reason = ${reason}, closed_at = ${closedAt}
-          WHERE watch_id = ${watchId} AND state = 'open'
+          SET state = 'closed', close_reason = ${reason}, closed_at = ${closedAt}, final_json = NULL
+          WHERE watch_id = ${watchId} AND state <> 'closed'
         `,
       ),
       Effect.mapError(unavailable("close the watch")),
@@ -851,7 +851,7 @@ export const make = Effect.gen(function* () {
   const closeWatchesOf = (threadId: ThreadId) =>
     sql<{ readonly watch_id: WatchId }>`
       SELECT watch_id FROM agent_watches
-      WHERE watcher_thread_id = ${threadId} AND state = 'open'
+      WHERE watcher_thread_id = ${threadId} AND state <> 'closed'
     `.pipe(
       Effect.flatMap((rows) =>
         Effect.forEach(rows, (row) => stopWatch(row.watch_id, "watcher_closed"), {
