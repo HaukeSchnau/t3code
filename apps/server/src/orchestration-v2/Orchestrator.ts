@@ -193,6 +193,7 @@ import {
   carriesAwaitedWorkOf,
   delegatedDeliveryStartRetry,
   delegatedTaskAwaitsWork,
+  delegatedTaskIdOfRun,
   delegatedTaskResultRun,
   delegatedTaskRuns,
   isAwaitedWork,
@@ -12638,31 +12639,31 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     let latestFollowupId: NodeId | undefined;
     if (command.notification !== undefined) {
       const records = yield* projectionStore
-        .getThreadRecords(command.threadId, ["runs", "providerThreads"])
+        .getThreadRecords(command.threadId, ["runs", "messages", "providerThreads"], {
+          messageRoles: ["user"],
+          delegatedTaskMessagesOnly: true,
+        })
         .pipe(mapDispatchError(command));
-      const watchOwners = watchWakeOwners(
+      const [watchOwner] = watchWakeOwners(
         message,
         records.runs,
         yield* projectionStore.getAgentWatches(command.threadId).pipe(mapDispatchError(command)),
       );
       const workRunIds = new Set(
-        watchOwners.length > 0
-          ? watchOwners
-          : records.providerThreads.flatMap((thread) =>
-              (thread.pendingBackgroundTasks ?? []).flatMap((task) =>
-                task.runId !== undefined && backgroundWorkHoldsCompletion([task])
-                  ? [task.runId]
-                  : [],
-              ),
-            ),
+        records.providerThreads.flatMap((thread) =>
+          (thread.pendingBackgroundTasks ?? []).flatMap((task) =>
+            task.runId !== undefined && backgroundWorkHoldsCompletion([task]) ? [task.runId] : [],
+          ),
+        ),
       );
       const followups = records.runs
         .filter((row) => row.id !== run.id && row.delegatedTaskId !== undefined)
         .toSorted((a, b) => b.ordinal - a.ordinal);
-      latestFollowupId = (
-        followups.find((row) => workRunIds.has(row.id)) ??
-        (watchOwners.length > 0 ? undefined : followups[0])
-      )?.delegatedTaskId;
+      // A watch names its run, which may be an untagged wake for a subagent the follow-up started.
+      latestFollowupId =
+        watchOwner === undefined
+          ? (followups.find((row) => workRunIds.has(row.id)) ?? followups[0])?.delegatedTaskId
+          : delegatedTaskIdOfRun(records, watchOwner);
     }
     const parent = yield* projectionStore
       .getThreadRecords(parentThreadId, ["runs", "subagents"], {
