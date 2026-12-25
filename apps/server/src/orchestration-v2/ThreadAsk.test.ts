@@ -643,6 +643,23 @@ it.effect("No reply needed and settling end asks; a new ask unsettles the thread
     });
     assert.deepEqual(yield* openAskIds, []);
 
+    // Undo opens it again, which brings the settled thread back. A second undo is not an error.
+    for (const id of ["reopen", "reopen-again"]) {
+      yield* orchestrator.dispatch({
+        type: "thread.ask.reopen",
+        commandId: CommandId.make(id),
+        threadId,
+        askId: ThreadAskId.make("two"),
+      });
+      assert.deepEqual(yield* openAskIds, ["two"]);
+      assert.isNull((yield* projections.getThread(threadId)).settledOverride);
+    }
+    yield* orchestrator.dispatch({
+      type: "thread.settle",
+      commandId: CommandId.make("settle-again"),
+      threadId,
+    });
+
     yield* raisePageAsk(orchestrator, "three");
     const thread = yield* projections.getThread(threadId);
     assert.isNull(thread.settledOverride);

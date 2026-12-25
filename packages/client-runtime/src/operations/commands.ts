@@ -783,6 +783,18 @@ export const dismissThreadAsks = Effect.fn("EnvironmentCommands.dismissThreadAsk
   });
 });
 
+/** Undoes No reply needed for one ask. */
+export const reopenThreadAsk = Effect.fn("EnvironmentCommands.reopenThreadAsk")(function* (
+  input: DismissThreadAsksInput,
+) {
+  return yield* dispatch({
+    type: "thread.ask.reopen",
+    commandId: yield* allocateCommandId(input),
+    threadId: input.threadId,
+    askId: input.askId,
+  });
+});
+
 export const unsnoozeThread = Effect.fn("EnvironmentCommands.unsnoozeThread")(function* (
   input: UnsnoozeThreadInput,
 ) {

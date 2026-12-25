@@ -3810,6 +3810,13 @@ export const OrchestrationV2Command = Schema.Union([
     /** Absent dismisses every open ask of the thread. */
     askId: Schema.optional(ThreadAskId),
   }),
+  /** Undoes a dismiss of one ask. Nothing changes when a newer ask took its place. */
+  Schema.Struct({
+    type: Schema.Literal("thread.ask.reopen"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    askId: ThreadAskId,
+  }),
   Schema.Struct({
     type: Schema.Literal("thread.unarchive"),
     commandId: CommandId,

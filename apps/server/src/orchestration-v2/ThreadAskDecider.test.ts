@@ -253,6 +253,32 @@ describe("decideThreadAskCommand", () => {
     expect(decide(all, dismiss())).toBe(all);
   });
 
+  it("reopens a dismissed ask as it was, unless a newer one took its place", () => {
+    const reopen = (askId: string): ThreadAskCommand => ({
+      type: "thread.ask.reopen",
+      commandId: CommandId.make(`reopen:${askId}`),
+      threadId,
+      askId: ThreadAskId.make(askId),
+    });
+    const asked = thread({
+      asks: [open("t", turnEnd("run-1"), 11), open("p", page("render-1"), 12)],
+    });
+    const settled = {
+      ...asked,
+      asks: dismissOpenAsks(asked.asks ?? [], now),
+      settledOverride: "settled" as const,
+      settledAt: now,
+    };
+    const reopened = decide(settled, reopen("t"));
+    expect(statuses(reopened)).toEqual(["t:open", "p:dismissed"]);
+    expect(reopened.asks?.[0]).toEqual(asked.asks?.[0]);
+    expect(reopened.settledOverride).toBeNull();
+
+    expect(decide(reopened, reopen("t"))).toBe(reopened);
+    const newer = decide(settled, raise("p2", page("render-1"), "Pick one"));
+    expect(decide(newer, reopen("p"))).toBe(newer);
+  });
+
   it("keeps every open ask and only the newest resolved ones", () => {
     const resolved = Array.from({ length: 25 }, (_, index) => ({
       ...open(`old-${index}`, page(`render-${index}`), 0),
