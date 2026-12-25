@@ -863,7 +863,9 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.guest-message.dismiss":
     case "thread.ask.raise":
     case "thread.ask.withdraw":
+    case "thread.ask.answer":
     case "thread.ask.dismiss":
+    case "thread.ask.reopen":
     case "thread.ask.page-version":
     case "thread.return":
     case "thread.settle":
@@ -9595,8 +9597,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
       projection = applyToProjection(projection, event);
     }
-    // A reply answers the open asks in the same commit. A continuation (Resume, an automatic
-    // retry) answers nothing, even a Resume that sends text.
+    // A reply ends the asks it answers by itself in the same commit. A continuation (Resume, an
+    // automatic retry) answers nothing, even a Resume that sends text.
     if (
       command.manualContinuationOfRunId === undefined &&
       isAskAnswer({ ...command, role: "user" })
@@ -9800,6 +9802,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       )
     ) {
       dispatchMode = { type: "queue_after_active" };
+    }
+    // Fork (patches/needs-you.md): an agent works on while its ask waits, so the answer joins its
+    // turn, whichever way the client queued it. A turn that would lose work to it takes it after.
+    if (
+      dispatchMode.type === "queue_after_active" &&
+      command.deliveryIntent === undefined &&
+      command.createdBy === "user" &&
+      (boundAskReplies(command.context)?.length ?? 0) > 0
+    ) {
+      const active = projection.runs.findLast(isActiveRun);
+      if (
+        active !== undefined &&
+        unattendedSteerAllowed(
+          projection,
+          active.id,
+          modelSelection,
+          command.attachments.length > 0,
+        ) &&
+        !(yield* stopReachedRun(command, command.threadId, active.id))
+      ) {
+        dispatchMode = { type: "steer_active", targetRunId: active.id };
+      }
     }
     const freshContext = command.freshContext === true;
     // A result is asked of one whole turn, so a send that declares one never joins a running turn.
@@ -19929,7 +19953,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         break;
       case "thread.ask.raise":
       case "thread.ask.withdraw":
+      case "thread.ask.answer":
       case "thread.ask.dismiss":
+      case "thread.ask.reopen":
       case "thread.ask.page-version":
         yield* dispatchThreadAsk(command, events);
         break;
@@ -20449,7 +20475,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             // Nor is asking the same again, or ending an ask that already ended.
             command.type === "thread.ask.raise" ||
             command.type === "thread.ask.withdraw" ||
+            command.type === "thread.ask.answer" ||
             command.type === "thread.ask.dismiss" ||
+            command.type === "thread.ask.reopen" ||
             // A page version that keeps no ask on a page that never asked.
             command.type === "thread.ask.page-version" ||
             command.type === "thread.return" ||

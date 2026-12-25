@@ -24,8 +24,10 @@ import {
 } from "@t3tools/contracts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { formatAssistantCitationHref } from "@t3tools/shared/assistantCitations";
+import { askReplyMessage } from "@t3tools/shared/composerContextReferences";
 import { htmlRenderFromToolItem, htmlRenderUpdateFromToolItem } from "@t3tools/shared/toolOutput";
 import * as Deferred from "effect/Deferred";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -815,8 +817,12 @@ it.effect("ask_and_continue raises, changes and withdraws asks while the turn go
     const release = raised(
       yield* ask({
         ask: "Approve the\n release?",
-        options: ["Ship it", "Hold it"],
-        why: "Two PRs wait for it.",
+        header: "Release",
+        background: "Two PRs wait for it. Nothing ships until you answer.",
+        options: [
+          { label: "Ship it", description: "It goes out now.", recommended: true },
+          { label: "Hold it", description: "I ask again tomorrow." },
+        ],
       }),
     );
     expect(release.openAsks).toEqual([{ askId: release.askId, text: "Approve the release?" }]);
@@ -824,28 +830,86 @@ it.effect("ask_and_continue raises, changes and withdraws asks while the turn go
       {
         id: release.askId,
         source: { type: "turn_end", runId: "run:mcp-test" },
+        header: "Release",
         options: ["Ship it", "Hold it"],
-        why: "Two PRs wait for it.",
+        choices: [
+          { id: "1", label: "Ship it", description: "It goes out now.", recommended: true },
+          { id: "2", label: "Hold it", description: "I ask again tomorrow." },
+        ],
+        why: "Two PRs wait for it. Nothing ships until you answer.",
         status: "open",
       },
     ]);
-    const token = raised(yield* ask({ ask: "Rotate the token?" }));
+    const context = { header: "Short name", background: "Nothing changes until you answer." };
+    const token = raised(yield* ask({ ...context, ask: "Rotate the token?" }));
     expect(token.openAsks.map(({ text }) => text)).toEqual([
       "Approve the release?",
       "Rotate the token?",
     ]);
-    expect(raised(yield* ask({ ask: "Approve the release?" }))).toEqual({
+    expect(raised(yield* ask({ ...context, ask: "Approve the release?" }))).toEqual({
       askId: release.askId,
       openAsks: token.openAsks,
     });
 
-    const changed = raised(yield* ask({ ask: "Release on Monday?", askId: release.askId }));
+    const changed = raised(
+      yield* ask({
+        ...context,
+        ask: "Release on Monday?",
+        askId: release.askId,
+        options: [
+          { label: "Never", description: "The release is off." },
+          { label: "Ship it", description: "It goes out on Monday." },
+        ],
+      }),
+    );
+    // An option keeps its id with its label, so a choice made before the change stays that choice.
+    expect((yield* stored)?.[0]?.choices?.map(({ id, label }) => [id, label])).toEqual([
+      ["3", "Never"],
+      ["1", "Ship it"],
+    ]);
     expect(changed.openAsks.map(({ text }) => text)).toEqual([
       "Release on Monday?",
       "Rotate the token?",
     ]);
     const withdrawn = raised(yield* ask({ ask: "", askId: release.askId }));
     expect(withdrawn.openAsks).toEqual([{ askId: token.askId, text: "Rotate the token?" }]);
+
+    // The answer's run has yet to start, so the tool shows the answer until its message arrives.
+    const dataExport = raised(yield* ask({ ...context, ask: "Export the data?" }));
+    const reply = askReplyMessage(
+      { id: ThreadAskId.make(dataExport.askId), text: "Export the data?" },
+      "Yes, as CSV",
+    );
+    const eventSink = yield* EventSink.EventSinkV2;
+    const [asking] = (yield* threads.getThreadRecords(threadId, ["runs"])).runs;
+    yield* eventSink.write({
+      events: [
+        runEvent("ask-run-completed", "run.updated", {
+          ...asking!,
+          status: "completed",
+          completedAt: yield* DateTime.now,
+        }),
+      ],
+    });
+    yield* threads.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("answer-export"),
+      threadId,
+      messageId: MessageId.make("answer-export"),
+      ...reply,
+      attachments: [],
+      dispatchMode: { type: "defer_start" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    expect(yield* ask({ ...context, ask: "Rotate the token?" })).toMatchObject({
+      structuredContent: {
+        openAsks: [{ askId: token.askId }],
+        answeredAsks: [
+          { askId: dataExport.askId, text: "Export the data?", answer: "Yes, as CSV" },
+        ],
+      },
+    });
 
     yield* threads.dispatch({
       type: "thread.ask.dismiss",
@@ -861,29 +925,53 @@ it.effect("ask_and_continue raises, changes and withdraws asks while the turn go
       source: { type: "page", renderId: "layouts" },
       text: "Pick a layout?",
     });
+    // The user answered both in one message: the agent closes a page's ask like its own.
+    yield* threads.dispatch({
+      type: "thread.ask.raise",
+      commandId: CommandId.make("raise-quiz-ask"),
+      threadId,
+      askId: ThreadAskId.make("quiz-ask"),
+      source: { type: "page", renderId: "quiz" },
+      text: "Fill in the quiz?",
+    });
+    const color = raised(yield* ask({ ...context, ask: "Which color?" }));
+    const closed = raised(yield* ask({ answered: ["quiz-ask", color.askId] }));
+    expect(closed).toMatchObject({ openAsks: [{ askId: "page-ask" }] });
+    expect(closed.askId).toBeUndefined();
     const problems = yield* Effect.forEach(
       [
-        ask({ ask: "Release today?", askId: release.askId }),
+        ask({ ...context, ask: "Release today?", askId: release.askId }),
         ask({ ask: "", askId: token.askId }),
-        ask({ ask: "Release today?", askId: "no-such-ask" }),
+        ask({ ...context, ask: "Release today?", askId: "no-such-ask" }),
         ask({ ask: "" }),
+        ask({ ask: "Release today?", header: "Release", background: " " }),
         ask({ ask: "", askId: "page-ask" }),
-        ask({ ask: "Approve the export?" }, childThreadId),
+        ask({ ask: "", askId: color.askId }),
+        ask({ answered: ["page-ask", "no-such-ask"] }),
+        ask({}),
+        ask({ ...context, ask: "Approve the export?" }, childThreadId),
       ],
       (call) => Effect.map(call, (result) => declaredFailure(result)?.message),
     );
     expect(problems).toEqual([
       expect.stringContaining("withdrawn already"),
-      expect.stringContaining("The user dismissed that ask"),
+      expect.stringContaining("The user skipped that ask"),
       expect.stringContaining("no ask with that id"),
       expect.stringContaining("Say in `ask` what you need"),
+      expect.stringContaining("Add `header`, a short name for the question, and `background`"),
       expect.stringContaining("only change or withdraw an ask it raised"),
+      expect.stringContaining("You closed that ask as answered already"),
+      expect.stringContaining("Nothing changed"),
+      expect.stringContaining("or `answered` with the ids"),
       expect.stringContaining("report to the parent thread"),
     ]);
     expect((yield* stored)?.map(({ status }) => status)).toEqual([
       "withdrawn",
       "dismissed",
+      "answered",
       "open",
+      "answered",
+      "answered",
     ]);
   }).pipe(
     Effect.provide(
@@ -892,6 +980,15 @@ it.effect("ask_and_continue raises, changes and withdraws asks while the turn go
         Layer.provide(McpProviderSessions.layer),
         Layer.provideMerge(
           layerCoreSupport({
+            // Only starting the answer's run reads it.
+            adapterRegistry: ProviderAdapterRegistry.layerSingle({
+              instanceId: ProviderInstanceId.make("codex"),
+              driver: ProviderDriverKind.make("codex"),
+              getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
+              planSelectionTransition: () =>
+                Effect.succeed({ type: "apply_on_next_turn" as const }),
+              openSession: () => Effect.die("No provider process needed"),
+            }),
             seedThreads: [
               McpToolAccessTestkit.liveThreadShell(threadId),
               {

@@ -51,6 +51,8 @@ import { toastManager } from "../ui/toast";
 import { queuePageMessage, replyToAsk } from "./askReply";
 import { isTriageEscape, triageKeyAction, triageKeyTarget, triageReplySends } from "./triageKeys";
 
+const snoozedUntil = () => new Date(Date.now() + TRIAGE_SNOOZE_MS).toISOString();
+
 /** One thread that needs you: what it asks, what the agent said last, and the ways to answer. */
 export function TriageCard(props: {
   readonly thread: EnvironmentThreadShell;
@@ -89,23 +91,13 @@ export function TriageCard(props: {
     reportFailure: false,
   });
 
-  const {
-    need,
-    ask,
-    lostQuestion,
-    latest,
-    page,
-    question,
-    waitingOn,
-    replyMode,
-    answersHere,
-    hasOpenAsks,
-  } = needsYouCard({
-    thread,
-    rows,
-    requests: structure === null ? null : derivePendingThreadRequests(structure.projection),
-    asks: structure?.projection.thread.asks,
-  });
+  const { need, ask, lostQuestion, latest, page, question, waitingOn, replyMode, answersHere } =
+    needsYouCard({
+      thread,
+      rows,
+      requests: structure === null ? null : derivePendingThreadRequests(structure.projection),
+      asks: structure?.projection.thread.asks,
+    });
   // A page further back than the loaded timeline comes from the thread's page index.
   const indexedPages = useEnvironmentQuery(
     page !== null && needsYouPageFromIndex(page)
@@ -223,10 +215,10 @@ export function TriageCard(props: {
     void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(threadRef) });
   const snooze = () => {
     if (!snoozable) return;
-    void snoozeThread(threadRef, new Date(Date.now() + TRIAGE_SNOOZE_MS).toISOString());
+    void snoozeThread(threadRef, snoozedUntil());
   };
   const dismiss = () => {
-    if (hasOpenAsks) void dismissThreadAsks(threadRef);
+    if (ask !== null) void dismissThreadAsks(threadRef, ask.id);
   };
 
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
@@ -448,7 +440,7 @@ export function TriageCard(props: {
               <T>Snooze 1 h</T>
               <Kbd>S</Kbd>
             </Button>
-            {hasOpenAsks ? (
+            {ask !== null ? (
               <Button size="standard" variant="ghost" onClick={dismiss}>
                 <MessageCircleOffIcon />
                 <T>No reply needed</T>

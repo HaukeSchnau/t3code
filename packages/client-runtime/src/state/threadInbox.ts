@@ -108,6 +108,14 @@ export function threadNeedsYou(thread: ThreadNeedsYouInput): ThreadNeed | null {
     : { kind: oldest.source.type, text: oldest.text, since: oldest.raisedAt, ask: oldest };
 }
 
+/**
+ * The ask a view of the thread shows, which its No reply needed ends. Null while a request of the
+ * thread's own hides its asks: the user can't end what they don't see.
+ */
+export function shownAsk(thread: ThreadNeedsYouInput): ThreadOpenAsk | null {
+  return threadNeedsYou(thread)?.ask ?? null;
+}
+
 /** Whether the thread still waits on this ask, so a reply bound to it answers what is open. */
 export function askStillOpen(thread: Pick<ThreadNeedsYouInput, "openAsks">, askId: ThreadAskId) {
   return (thread.openAsks ?? []).some((ask) => ask.id === askId);

@@ -4,6 +4,7 @@ import {
   IsoDateTime,
   type MessageId,
   type ModelSelection,
+  type OrchestrationMessageContext,
   type OrchestrationV2Command,
   type OrchestrationV2LinkedSender,
   type OrchestrationV2Notification,
@@ -117,6 +118,7 @@ interface SendOptions {
   readonly scheduledTaskId?: ScheduledTaskId;
   readonly notification?: OrchestrationV2Notification;
   readonly explicitQueue?: true;
+  readonly context?: OrchestrationMessageContext;
 }
 
 const dispatchMessage = (
@@ -144,6 +146,7 @@ const dispatchMessage = (
   ...(options.scheduledTaskId === undefined ? {} : { scheduledTaskId: options.scheduledTaskId }),
   ...(options.notification === undefined ? {} : { notification: options.notification }),
   ...(options.explicitQueue === undefined ? {} : { explicitQueue: options.explicitQueue }),
+  ...(options.context === undefined ? {} : { context: options.context }),
   dispatchMode,
   createdBy: options.createdBy ?? "user",
   creationSource: options.creationSource ?? "web",

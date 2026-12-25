@@ -12,8 +12,12 @@ import {
   type OrchestrationV2TurnItem,
   type RunId,
   type ThreadAsk,
+  type ThreadAskChoice,
   type ThreadAskFailedRun,
   ThreadAskId,
+  threadAskLine,
+  type ThreadAskOption,
+  threadOpenAsks,
 } from "@t3tools/contracts";
 import {
   lostQuestionsAnsweredBy,
@@ -32,7 +36,9 @@ export type ThreadAskCommand = Extract<
     readonly type:
       | "thread.ask.raise"
       | "thread.ask.withdraw"
+      | "thread.ask.answer"
       | "thread.ask.dismiss"
+      | "thread.ask.reopen"
       | "thread.ask.page-version";
   }
 >;
@@ -93,6 +99,33 @@ const resolve = (
   status: Exclude<ThreadAsk["status"], "open">,
   now: DateTime.Utc,
 ): ThreadAsk => ({ ...ask, status, resolvedAt: DateTime.formatIso(now) });
+
+/** The options with their ids. A label `previous` had keeps its id; a new one gets an unused id. */
+function askChoices(
+  options: ReadonlyArray<ThreadAskOption>,
+  previous: ReadonlyArray<ThreadAskChoice> = [],
+): ReadonlyArray<ThreadAskChoice> {
+  let last = Math.max(0, ...previous.map((choice) => Number(choice.id)));
+  return options.map((option) => ({
+    ...option,
+    id: previous.find((choice) => choice.label === option.label)?.id ?? String(++last),
+  }));
+}
+
+/**
+ * Whether two asks take one place on their thread: a page has one ask, and a thread has one failure
+ * waiting, so a newer one holds the older one's slot.
+ */
+const sameSlot = (left: ThreadAsk, right: ThreadAsk) =>
+  left.source.type === "turn_end"
+    ? left.failedRun !== undefined && right.failedRun !== undefined
+    : right.source.type === "page" && right.source.renderId === left.source.renderId;
+
+/** A new or reopened ask needs the user, so a settled thread comes back. */
+const unsettled = (thread: OrchestrationV2AppThread, now: DateTime.Utc) =>
+  thread.settledOverride === "settled"
+    ? { ...thread, settledOverride: null, settledAt: null, unsettledAt: now }
+    : thread;
 
 /**
  * Applies an ask command to the thread. A command with nothing to change returns the thread
@@ -178,13 +211,19 @@ export function decideThreadAskCommand(input: {
     case "thread.ask.raise": {
       if (thread.archivedAt !== null || thread.deletedAt !== null) return thread;
       const source = command.source;
+      const choices = askChoices(
+        command.options ?? [],
+        asks.find((ask) => ask.id === command.askId)?.choices,
+      );
       const raised: ThreadAsk = {
         id: command.askId,
         source,
+        ...(command.header === undefined ? {} : { header: command.header }),
         text: command.text,
-        ...(command.options === undefined || command.options.length === 0
+        ...(choices.length === 0
           ? {}
-          : { options: command.options }),
+          : { options: choices.map((choice) => choice.label), choices }),
+        ...(command.multiSelect === true ? { multiSelect: true } : {}),
         ...(command.why === undefined ? {} : { why: command.why }),
         ...(command.lostQuestion === undefined ? {} : { lostQuestion: command.lostQuestion }),
         ...(command.failedRun === undefined ? {} : { failedRun: command.failedRun }),
@@ -279,11 +318,7 @@ export function decideThreadAskCommand(input: {
         if (asks.some((ask) => ask.status === "open" && ask.text === command.text)) return thread;
         next = [...asks, raised];
       }
-      // A new ask needs the user: the thread returns to the inbox, and a settled one comes back.
-      const returned = { ...withAsks(next), returnedAt: raised.raisedAt };
-      return thread.settledOverride === "settled"
-        ? { ...returned, settledOverride: null, settledAt: null, unsettledAt: now }
-        : returned;
+      return unsettled({ ...withAsks(next), returnedAt: raised.raisedAt }, now);
     }
     case "thread.ask.withdraw": {
       const open = asks.find((ask) => ask.status === "open" && ask.id === command.askId);
@@ -291,12 +326,32 @@ export function decideThreadAskCommand(input: {
         ? thread
         : withAsks(asks.map((ask) => (ask === open ? resolve(ask, "withdrawn", now) : ask)));
     }
+    case "thread.ask.answer": {
+      const answered = (ask: ThreadAsk) => ask.status === "open" && command.askIds.includes(ask.id);
+      return asks.some(answered)
+        ? withAsks(asks.map((ask) => (answered(ask) ? resolve(ask, "answered", now) : ask)))
+        : thread;
+    }
     case "thread.ask.dismiss": {
       const dismissed = (ask: ThreadAsk) =>
         ask.status === "open" && (command.askId === undefined || ask.id === command.askId);
       return asks.some(dismissed)
         ? withAsks(asks.map((ask) => (dismissed(ask) ? resolve(ask, "dismissed", now) : ask)))
         : thread;
+    }
+    case "thread.ask.reopen": {
+      if (thread.archivedAt !== null || thread.deletedAt !== null) return thread;
+      const index = asks.findIndex((ask) => ask.id === command.askId);
+      const ask = asks[index];
+      // Asks are kept in the order they were raised.
+      if (
+        ask?.status !== "dismissed" ||
+        asks.slice(index + 1).some((other) => sameSlot(ask, other))
+      ) {
+        return thread;
+      }
+      const { resolvedAt: _resolvedAt, ...open } = ask;
+      return unsettled(withAsks(asks.with(index, { ...open, status: "open" })), now);
     }
   }
 }
@@ -334,8 +389,8 @@ export interface AskReplyBond {
 
 /**
  * The asks a reply names, or undefined for a reply that names none. A reply sent from an ask
- * answers that ask alone, and only while it asks what the user saw. A page's send from a client
- * that names its version is bound too (`withPageAskBinding`), also to nothing.
+ * answers that ask alone, and only while it asks what the user saw. A page's send is bound too
+ * (`withPageAskBinding`), also to nothing when its client names the version.
  */
 export function boundAskReplies(
   context: { readonly records: ReadonlyArray<unknown> } | undefined,
@@ -350,16 +405,23 @@ export function boundAskReplies(
  * A page's send bound to the page's ask with the line its version showed, as an ask of the same
  * page recorded it when the version was published (`ThreadAsk.shown`), whatever the client named.
  * A version that showed none, or that no ask recorded (also one published before versions were
- * recorded), answers no ask. A send without a version (older apps) stays as it was.
+ * recorded), answers no ask. A send without a version (older apps) answers the page's open ask.
  */
 export function withPageAskBinding<
   M extends { readonly text: string; readonly context?: OrchestrationMessageContext | undefined },
 >(message: M, asks: ReadonlyArray<ThreadAsk> | undefined): M {
   const page = pageSendOf(message.context);
-  if (message.context === undefined || page?.versionId === undefined) return message;
+  if (message.context === undefined || page === undefined) return message;
   const pageAsks = (asks ?? []).filter(
     (ask) => ask.source.type === "page" && ask.source.renderId === page.renderId,
   );
+  const named = message.context.records.filter(isAskReply);
+  if (page.versionId === undefined) {
+    const open = pageAsks.find((ask) => ask.status === "open");
+    return open === undefined || named.length > 0
+      ? message
+      : withOnlyAskReply({ ...message, context: message.context }, open);
+  }
   const recorded = pageAsks.flatMap((ask) =>
     (ask.shown ?? []).flatMap((entry) =>
       entry.attachmentId === page.versionId ? [{ ask, text: entry.text }] : [],
@@ -369,7 +431,6 @@ export function withPageAskBinding<
     recorded === undefined || recorded.text === null
       ? null
       : { id: recorded.ask.id, text: recorded.text };
-  const named = message.context.records.filter(isAskReply);
   if (
     named.length === (bond === null ? 0 : 1) &&
     named[0]?.askId === bond?.id &&
@@ -380,8 +441,14 @@ export function withPageAskBinding<
   return withOnlyAskReply({ ...message, context: message.context }, bond);
 }
 
+/**
+ * A reply that names no ask answers only what any message settles: it restarts a failed run, and
+ * carries a lost question to the agent. The agent closes the other asks such a reply answers.
+ */
 const replyAnswers = (bound: ReadonlyArray<AskReplyBond> | undefined, ask: ThreadAsk) =>
-  bound === undefined || bound.some((bond) => bond.askId === ask.id && bond.text === ask.text);
+  bound === undefined
+    ? ask.source.type === "turn_end" && !isDeclaredAsk(ask)
+    : bound.some((bond) => bond.askId === ask.id && bond.text === threadAskLine(ask.text));
 
 /**
  * A user reply answers asks; a command (`isSlashCommand`: `/compact`, `/goal`, a provider's own)
@@ -391,7 +458,7 @@ const replyAnswers = (bound: ReadonlyArray<AskReplyBond> | undefined, ask: Threa
 export const isAskAnswer = (message: Parameters<typeof isUserReply>[0]) =>
   isUserReply(message) && !isSlashCommand(message);
 
-/** A user-authored message answers every open ask of its thread, or those it names. */
+/** Ends the asks a user-authored message answers by itself (`replyAnswers`). */
 export function threadAfterUserReply(
   thread: OrchestrationV2AppThread,
   messageId: MessageId,
@@ -434,11 +501,6 @@ export function threadAfterCancelledReply(
   if (!asks.some((ask) => ask.status === "answered" && ask.answeredBy === messageId)) {
     return thread;
   }
-  // A thread has one failure waiting, so a newer failed run's ask holds an older one's slot.
-  const sameSlot = (left: ThreadAsk, right: ThreadAsk) =>
-    left.source.type === "turn_end"
-      ? left.failedRun !== undefined && right.failedRun !== undefined
-      : right.source.type === "page" && right.source.renderId === left.source.renderId;
   // The rule of `ProjectionStore.getLatestUserReply`: a send cancelled before it ran is no reply.
   const replies = transcript.messages
     .filter((message) => {
@@ -492,7 +554,9 @@ export function withAskReplyStatus<
     if (ask === undefined) return "missing";
     if (command.messageId !== undefined && ask.answeredBy === command.messageId) return "open";
     // The ask asks something else now: the reply answers the decision the user saw.
-    return ask.status === "open" && ask.text !== record.text ? "replaced" : ask.status;
+    return ask.status === "open" && threadAskLine(ask.text) !== record.text
+      ? "replaced"
+      : ask.status;
   };
   return {
     ...command,
@@ -522,6 +586,78 @@ export function restampedAskReply(
     return isAskReply(record) && isAskReply(before) && record.status !== before.status;
   });
   return changed ? context : null;
+}
+
+/** The open asks the agent gets with a user's message, so it closes those the message answered. */
+export const openAsksNote = (
+  asks: ReadonlyArray<{ readonly id: string; readonly text: string }>,
+): string =>
+  [
+    "<t3_open_asks>",
+    'These asks were open when the user sent this message, and it closed none of them. If it answers any, close exactly those first with ask_and_continue({"answered": [<ids>]}), then act on the answers. What it leaves open or puts off stays open; don\'t ask it again.',
+    ...asks.map((ask, index) => `${index + 1}. ${ask.id}: ${JSON.stringify(ask.text)}`),
+    "</t3_open_asks>",
+  ].join("\n");
+
+/**
+ * The prompt of a user's message with the asks that were open when they sent it. They go after the
+ * user's words, whose start providers parse.
+ */
+export function withOpenAsks(
+  prompt: string,
+  message: Parameters<typeof isAskAnswer>[0] &
+    Pick<OrchestrationV2ConversationMessage, "createdAt">,
+  asks: ReadonlyArray<ThreadAsk> | undefined,
+): string {
+  if (!isAskAnswer(message)) return prompt;
+  const sentAt = DateTime.toEpochMillis(message.createdAt);
+  const open = threadOpenAsks(asks).filter((ask) => Date.parse(ask.raisedAt) <= sentAt);
+  return open.length === 0 ? prompt : `${prompt}\n\n${openAsksNote(open)}`;
+}
+
+/**
+ * The asks the user skipped at or after `since` (No reply needed, or settling the thread), as the
+ * agent hears of them, or "" without any. A failed run's ask is T3's own, so the agent gets none.
+ */
+export function skippedAsksNote(asks: ReadonlyArray<ThreadAsk> | undefined, since: number): string {
+  const skipped = (asks ?? []).filter(
+    (ask) =>
+      ask.status === "dismissed" &&
+      ask.failedRun === undefined &&
+      ask.resolvedAt !== undefined &&
+      Date.parse(ask.resolvedAt) >= since,
+  );
+  if (skipped.length === 0) return "";
+  return [
+    "<t3_skipped_asks>",
+    "The user skipped these asks of yours. Don't do what they propose, and don't ask again.",
+    ...skipped.map((ask) => `- ${ask.id}: ${JSON.stringify(ask.text)}`),
+    "</t3_skipped_asks>",
+  ].join("\n");
+}
+
+/**
+ * When the agent last heard of skipped asks: the request of the last turn it got. A turn reads the
+ * asks after its request, so one skipped in between is told twice rather than never. Without such a
+ * turn it is the oldest loaded run, since a turn start loads only the recent ones.
+ */
+export function skippedAsksToldAt(
+  runs: ReadonlyArray<Pick<OrchestrationV2Run, "status" | "requestedAt" | "userMessageId">>,
+  /** Commands such as `/compact`, whose turns bring no note. */
+  commandMessageIds: ReadonlySet<string>,
+): number {
+  const requested = (told: typeof runs) =>
+    told.map((run) => DateTime.toEpochMillis(run.requestedAt));
+  return Math.max(
+    Math.min(...requested(runs)),
+    ...requested(
+      runs.filter(
+        (run) =>
+          (run.status === "completed" || run.status === "interrupted") &&
+          !commandMessageIds.has(run.userMessageId),
+      ),
+    ),
+  );
 }
 
 /**

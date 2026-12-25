@@ -8,6 +8,7 @@ import {
   ThreadAskId,
   type ThreadId,
 } from "@t3tools/contracts";
+import { askReplyMessage } from "@t3tools/shared/composerContextReferences";
 import * as Effect from "effect/Effect";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 import { type CommandBuilder, projectionOf } from "../testkit/story/ThreadCommands.ts";
@@ -1078,6 +1079,141 @@ describe("Regressions: Steering & Stop Safety", () => {
       );
     },
   );
+});
+
+describe("Fork: Answers To Asks", () => {
+  const t1 = Thread.ref("ask-answer");
+  const ask = { id: ThreadAskId.make("declared:merge"), text: "Merge the three fixes?" };
+  const raiseAsk: CommandBuilder = {
+    _tag: "CommandBuilder",
+    label: "thread.ask.raise",
+    threadId: t1,
+    build: (ctx, tid) =>
+      projectionOf(ctx.orchestrator, tid).pipe(
+        Effect.map((p): OrchestrationV2ServerCommand => ({
+          type: "thread.ask.raise",
+          commandId: ctx.nextCommandId("ask"),
+          threadId: tid,
+          askId: ask.id,
+          source: { type: "turn_end", runId: p.runs.at(-1)!.id },
+          text: ask.text,
+        })),
+      ),
+  };
+  // What every client sends for a tap on an option: a reply that names the ask, queued.
+  const { text, context } = askReplyMessage(ask, "Yes, all three");
+  const tap = Thread.queue(t1, text, { context });
+
+  it.effect("an answer joins the running turn, though the client queued it", () =>
+    Story.make({ name: "ask-answer" })(
+      Story.runningTurn(t1, "keep the machines running"),
+      Story.when(raiseAsk),
+      Story.when(tap),
+      Story.call(Provider.steerTurn, {
+        threadId: t1,
+        text: /Yes, all three[\s\S]*sent this from your open ask "Merge the three fixes\?"/,
+      }),
+      Story.succeed(Provider.steerTurn),
+      Story.when(Thread.queue(t1, "then tidy up")),
+      Story.runs(t1, ["running", "queued"]),
+    ),
+  );
+
+  it.effect("a message that names no ask closes none, and brings the agent those still open", () =>
+    Story.make({ name: "ask-free-message" })(
+      Story.runningTurn(t1, "keep the machines running"),
+      Story.when(raiseAsk),
+      Story.when(Thread.steer(t1, "what five questions?")),
+      Story.call(Provider.steerTurn, {
+        threadId: t1,
+        text: /^what five questions\?\n\n<t3_open_asks>[\s\S]*\n1\. declared:merge: "Merge the three fixes\?"\n<\/t3_open_asks>$/,
+      }),
+      Story.succeed(Provider.steerTurn),
+      // The agent's own turns bring no list: nobody answered anything.
+      Story.when(Thread.queue(t1, "status", { createdBy: "agent", creationSource: "mcp" })),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, /status$/),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.send(t1, "yes to all")),
+      Story.turnStarts(t1, /^yes to all\n\n<t3_open_asks>/),
+      Story.projection(t1, (p) => {
+        assert.deepEqual(
+          p.thread.asks?.map((entry) => entry.status),
+          ["open"],
+        );
+      }),
+    ),
+  );
+
+  const skipAsk: CommandBuilder = {
+    _tag: "CommandBuilder",
+    label: "thread.ask.dismiss",
+    threadId: t1,
+    build: (ctx, tid) =>
+      Effect.succeed({
+        type: "thread.ask.dismiss",
+        commandId: ctx.nextCommandId("skip"),
+        threadId: tid,
+        askId: ask.id,
+      }),
+  };
+  const skipNote = String.raw`<t3_skipped_asks>\n[^\n]*don't ask again\.\n- declared:merge: "Merge the three fixes\?"\n</t3_skipped_asks>`;
+
+  for (const [how, skip] of [
+    ["No reply needed", skipAsk],
+    ["settling the thread", Thread.settle(t1)],
+  ] as const) {
+    it.effect(`the agent hears of an ask ended by ${how} once, with its next turn`, () =>
+      Story.make({ name: "ask-skipped" })(
+        Story.runningTurn(t1, "keep the machines running"),
+        Story.when(raiseAsk),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.advance("1 minute"),
+        Story.when(skip),
+        // Skipping wakes no idle agent.
+        Story.runs(t1, ["completed"]),
+        Story.advance("1 minute"),
+        Story.when(Thread.queue(t1, "a report", { createdBy: "agent", creationSource: "mcp" })),
+        Story.turnStarts(t1, new RegExp(`${skipNote}[\\s\\S]*a report`)),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.when(Thread.send(t1, "go on")),
+        Story.turnStarts(t1, /^go on$/),
+      ),
+    );
+  }
+
+  it.effect("a message steered in brings the agent an ask skipped during the turn", () =>
+    Story.make({ name: "ask-skipped-steer" })(
+      Story.runningTurn(t1, "keep the machines running"),
+      Story.when(raiseAsk),
+      Story.when(skipAsk),
+      Story.when(Thread.steer(t1, "and check the disk")),
+      Story.call(Provider.steerTurn, {
+        threadId: t1,
+        text: new RegExp(`^and check the disk\\n\\n${skipNote}$`),
+      }),
+      Story.succeed(Provider.steerTurn),
+    ),
+  );
+
+  for (const [why, turns] of [
+    ["can't steer", { supportsActiveSteering: false }],
+    ["would cancel running tools", { activeSteeringInterruptsTools: true }],
+  ] as const) {
+    it.effect(`an answer waits for the turn of a provider that ${why}`, () =>
+      Story.make({
+        name: "ask-answer-queued",
+        providers: { codex: { driver: "codex", capabilities: { turns } } },
+      })(
+        Story.runningTurn(t1, "keep the machines running"),
+        Story.when(raiseAsk),
+        Story.when(tap),
+        Story.runs(t1, ["running", "queued"]),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, /Yes, all three/),
+      ),
+    );
+  }
 });
 
 describe("Fork: Lost Questions", () => {

@@ -556,12 +556,12 @@ function TriageCard(props: {
                   void snoozeThread(thread, new Date(Date.now() + TRIAGE_SNOOZE_MS).toISOString())
                 }
               />
-              {card.hasOpenAsks ? (
+              {ask !== null ? (
                 <Button
                   label={gt`No reply needed`}
                   icon="checkmark.bubble"
                   size="compact"
-                  onPress={() => void dismissThreadAsks(thread)}
+                  onPress={() => void dismissThreadAsks(thread, ask.id)}
                 />
               ) : null}
             </View>

@@ -1,4 +1,4 @@
-import { THREAD_ASK_TEXT_MAX_LENGTH } from "@t3tools/contracts";
+import { THREAD_ASK_LINE_MAX_LENGTH } from "@t3tools/contracts";
 
 import {
   T3_CODE_DARK_THEME_COLORS,
@@ -51,9 +51,9 @@ export const HTML_RENDER_TOOL_NAME = "html_render";
 /** A page's `ask` argument as its ask's line: one line, cut to fit. "" withdraws the ask. */
 export function htmlRenderAskText(ask: string): string {
   const line = ask.replace(/\s+/g, " ").trim();
-  return line.length <= THREAD_ASK_TEXT_MAX_LENGTH
+  return line.length <= THREAD_ASK_LINE_MAX_LENGTH
     ? line
-    : `${line.slice(0, THREAD_ASK_TEXT_MAX_LENGTH - 1).trimEnd()}…`;
+    : `${line.slice(0, THREAD_ASK_LINE_MAX_LENGTH - 1).trimEnd()}…`;
 }
 export const HTML_RENDER_UPDATE_TOOL_NAME = "html_render_update";
 export const HTML_RENDER_MIN_HEIGHT = 80;

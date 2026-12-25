@@ -2,7 +2,7 @@ import {
   type AskReplyContextRecord,
   type MessageId,
   type OrchestrationMessageContext,
-  THREAD_ASK_TEXT_MAX_LENGTH,
+  threadAskLine,
   type ThreadAsk,
   type ThreadAskId,
   type ThreadAskLostQuestion,
@@ -463,7 +463,7 @@ function askReplyRecord(
     // The label states the decision, so a server that drops the record still tells the agent.
     label: `${labelPrefix}: ${ask.text}`.slice(0, COMPOSER_CONTEXT_LABEL_MAX_CHARS),
     askId: ask.id,
-    text: ask.text.slice(0, THREAD_ASK_TEXT_MAX_LENGTH),
+    text: threadAskLine(ask.text),
   };
 }
 
@@ -485,6 +485,12 @@ export function withAskReply(
   };
 }
 
+/** The user's own words of a reply sent from an ask. */
+export const withoutAskReferences = (text: string): string =>
+  replaceComposerContextReferences(text, (occurrence) =>
+    occurrence.kind === "ask" ? "" : occurrence.source,
+  ).trimStart();
+
 /**
  * The message with its ask records, and their references in the text, replaced by one record for
  * `ask`, or by none.
@@ -493,9 +499,7 @@ export function withOnlyAskReply<
   M extends { readonly text: string; readonly context: OrchestrationMessageContext },
 >(message: M, ask: { readonly id: ThreadAskId; readonly text: string } | null): M {
   const unbound = {
-    text: replaceComposerContextReferences(message.text, (occurrence) =>
-      occurrence.kind === "ask" ? "" : occurrence.source,
-    ).trimStart(),
+    text: withoutAskReferences(message.text),
     context: {
       ...message.context,
       records: message.context.records.filter((record) => record.kind !== "ask"),
@@ -602,7 +606,7 @@ export function askReplyStanding(
 
 const ASK_ENDED_AS = {
   answered: "already answered",
-  dismissed: "dismissed with No reply needed",
+  dismissed: "skipped by the user",
   withdrawn: "withdrawn",
   replaced: "replaced by a newer ask",
   missing: "no longer on the thread",

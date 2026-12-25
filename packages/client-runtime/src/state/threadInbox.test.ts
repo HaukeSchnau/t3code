@@ -13,11 +13,14 @@ import {
   createInboxReturnTracker,
   inboxReturnTime,
   isThreadWorking,
+  shownAsk,
   sortInboxThreadsByReturn,
   sortThreadsByNeed,
   threadNeedsYou,
   threadsNeedingYou,
 } from "./threadInbox.ts";
+import { v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
+import { dismissAsks } from "./threadShellUpdates.ts";
 import { resolveThreadListStatus } from "./threadStatus.ts";
 
 const environmentId = EnvironmentId.make("environment-1");
@@ -440,6 +443,16 @@ describe("threadNeedsYou", () => {
     ],
   ] as const)("reports %s", (_, shell, need) => {
     expect(threadNeedsYou(shell)).toEqual(need);
+  });
+
+  it("ends the ask on screen and shows the next, never one the thread's own question hides", () => {
+    const next = dismissAsks({ askId: shownAsk({ ...none, openAsks: asks })!.id })(
+      { ...v2ThreadShell, openAsks: asks },
+      DateTime.makeUnsafe("2026-06-01T00:06:00.000Z"),
+      false,
+    );
+    expect(shownAsk({ ...none, openAsks: next.openAsks ?? [] })?.text).toBe("Ask page");
+    expect(shownAsk({ ...none, hasPendingUserInput: true, openAsks: asks })).toBeNull();
   });
 
   it("orders the thread waiting longest first, and needs without a start after dated ones", () => {

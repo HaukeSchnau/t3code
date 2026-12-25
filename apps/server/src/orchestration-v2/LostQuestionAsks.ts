@@ -2,6 +2,7 @@ import {
   CommandId,
   isDelegatedAppThread,
   isListedThreadLineage,
+  THREAD_ASK_OPTION_DESCRIPTION_MAX_LENGTH,
   THREAD_ASK_OPTION_MAX_LENGTH,
   THREAD_ASK_OPTIONS_MAX,
   THREAD_ASK_QUESTION_MAX_LENGTH,
@@ -101,13 +102,15 @@ function lostQuestionAsk(
 ) {
   const [first] = questions;
   if (first === undefined) return null;
-  const labels = first.options.map((option) => option.label.trim());
   // A choice sends its label as the answer, so a shortened one would answer something else.
   const options =
     questions.length === 1 &&
     first.multiSelect !== true &&
-    labels.every((label) => label.length <= THREAD_ASK_OPTION_MAX_LENGTH)
-      ? labels
+    first.options.every((option) => option.label.trim().length <= THREAD_ASK_OPTION_MAX_LENGTH)
+      ? first.options.map((option) => ({
+          label: option.label.trim(),
+          description: clip(option.description, THREAD_ASK_OPTION_DESCRIPTION_MAX_LENGTH),
+        }))
       : [];
   return {
     text: clip(first.question, THREAD_ASK_TEXT_MAX_LENGTH),

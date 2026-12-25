@@ -55,10 +55,11 @@ import { AssetImageDimensions } from "./assets.ts";
 import { ChatAttachment, ChatImageAttachment } from "./chatAttachment.ts";
 import { ThreadGuestShare } from "./guestShare.ts";
 import {
-  THREAD_ASK_TEXT_MAX_LENGTH,
+  THREAD_ASK_LINE_MAX_LENGTH,
   ThreadAsk,
   ThreadAskLostQuestion,
   ThreadAskFailedRun,
+  ThreadAskHeader,
   ThreadAskOptions,
   ThreadAskSource,
   ThreadAskText,
@@ -3809,6 +3810,13 @@ export const OrchestrationV2Command = Schema.Union([
     /** Absent dismisses every open ask of the thread. */
     askId: Schema.optional(ThreadAskId),
   }),
+  /** Undoes a dismiss of one ask. Nothing changes when a newer ask took its place. */
+  Schema.Struct({
+    type: Schema.Literal("thread.ask.reopen"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    askId: ThreadAskId,
+  }),
   Schema.Struct({
     type: Schema.Literal("thread.unarchive"),
     commandId: CommandId,
@@ -4377,8 +4385,10 @@ const OrchestrationV2InternalCommand = Schema.Union([
     threadId: ThreadId,
     askId: ThreadAskId,
     source: ThreadAskSource,
+    header: Schema.optional(ThreadAskHeader),
     text: ThreadAskText,
     options: Schema.optional(ThreadAskOptions),
+    multiSelect: Schema.optional(Schema.Boolean),
     why: Schema.optional(ThreadAskWhy),
     lostQuestion: Schema.optional(ThreadAskLostQuestion),
     failedRun: Schema.optional(ThreadAskFailedRun),
@@ -4388,6 +4398,13 @@ const OrchestrationV2InternalCommand = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     askId: ThreadAskId,
+  }),
+  /** The agent closes the asks a message of the user answered; those that ended stay as they are. */
+  Schema.Struct({
+    type: Schema.Literal("thread.ask.answer"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    askIds: Schema.Array(ThreadAskId),
   }),
   /**
    * A page published a version (`attachmentId`) and, before anyone can see it, its ask: `ask` the
@@ -4400,7 +4417,7 @@ const OrchestrationV2InternalCommand = Schema.Union([
     threadId: ThreadId,
     renderId: TrimmedNonEmptyString,
     attachmentId: TrimmedNonEmptyString,
-    ask: Schema.optional(Schema.String.check(Schema.isMaxLength(THREAD_ASK_TEXT_MAX_LENGTH))),
+    ask: Schema.optional(Schema.String.check(Schema.isMaxLength(THREAD_ASK_LINE_MAX_LENGTH))),
     runId: Schema.optional(RunId),
   }),
   /** The run ended: a run the user started, or a failure, returns the thread (`returnedAt`). */

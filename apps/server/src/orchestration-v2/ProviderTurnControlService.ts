@@ -14,7 +14,7 @@ import {
   ThreadId,
   withMessageSenderNote,
 } from "@t3tools/contracts";
-import type * as DateTime from "effect/DateTime";
+import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -28,7 +28,7 @@ import * as EventSink from "./EventSink.ts";
 import { isLaunchCompletion, withMessageReferences } from "./NotificationMailbox.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
-import { isAskAnswer } from "./ThreadAskDecider.ts";
+import { isAskAnswer, skippedAsksNote, withOpenAsks } from "./ThreadAskDecider.ts";
 
 const INTERRUPT_CONFIRMATION_TIMEOUT = "2 seconds";
 
@@ -440,12 +440,11 @@ export const layer: Layer.Layer<
             input.threadId,
           );
           // Only a user's reply answers a lost question, which it then brings the agent.
-          const lostQuestions = isAskAnswer(message)
-            ? lostQuestionsAnsweredBy(
-                message.id,
-                (yield* projections.getThread(input.threadId)).asks,
-              )
-            : [];
+          const asks = isAskAnswer(message)
+            ? (yield* projections.getThread(input.threadId)).asks
+            : undefined;
+          const lostQuestions = lostQuestionsAnsweredBy(message.id, asks);
+          const skipped = skippedAsksNote(asks, DateTime.toEpochMillis(run.requestedAt));
           yield* loaded.session.value
             .steerTurn({
               threadId: input.threadId,
@@ -459,14 +458,18 @@ export const layer: Layer.Layer<
               ...(isLaunchCompletion(storedMessage) ? { requeuedIfUnread: true } : {}),
               message: {
                 messageId: message.id,
-                text: withMessageSenderNote(
+                text: `${withOpenAsks(
+                  withMessageSenderNote(
+                    message,
+                    projectComposerContextForProvider({
+                      text: message.text,
+                      records: message.context?.records ?? [],
+                      lostQuestions,
+                    }),
+                  ),
                   message,
-                  projectComposerContextForProvider({
-                    text: message.text,
-                    records: message.context?.records ?? [],
-                    lostQuestions,
-                  }),
-                ),
+                  asks,
+                )}${skipped && `\n\n${skipped}`}`,
                 attachments: message.attachments,
                 createdBy: message.createdBy,
                 creationSource: message.creationSource,

@@ -66,6 +66,7 @@ import {
   scheduledResponseContext,
   withInlineContext,
 } from "../../apps/server/src/orchestration-v2/ContextHandoffDelivery.ts";
+import { openAsksNote } from "../../apps/server/src/orchestration-v2/ThreadAskDecider.ts";
 import { failedRunContinuationText } from "../../apps/server/src/orchestration-v2/RestartBackgroundNote.ts";
 import { AttachmentToolkit } from "../../apps/server/src/mcp/toolkits/attachment/tools.ts";
 import { DeviceToolkit } from "../../apps/server/src/mcp/toolkits/device/tools.ts";
@@ -193,6 +194,8 @@ export type SampleRun = {
   readonly finalText?: string;
   /** PRs linked to the thread when the sample ends, by the agent or by T3. */
   readonly linked?: ReadonlyArray<string>;
+  /** Ids of the thread's asks still open when the sample ends. */
+  readonly openAsks?: ReadonlyArray<string>;
   /** The thread's working directory, which chat resolves relative file pills against. */
   readonly cwd?: string;
   /** The `agent-device` commands T3's device_open returned, prior turns included. */
@@ -282,6 +285,8 @@ const McpToolUseExpect = Schema.Struct({
   linked: Schema.optional(Schema.Array(Schema.String)),
   /** The PR numbers linked at the end, exactly. */
   linkedNumbers: Schema.optional(Schema.Array(Schema.Number)),
+  /** Ids of the asks still open at the end, exactly. */
+  openAsks: Schema.optional(Schema.Array(Schema.String)),
   /** Device manager checks: child briefs, simulator UI over the shell, failures, recordings. */
   device: Schema.optional(DeviceExpect),
   /**
@@ -418,6 +423,8 @@ export const McpToolUseCase = Schema.Struct({
       ),
     ),
     world: Schema.optional(McpToolUseWorld),
+    /** The thread's open asks, by id, which T3 lists with the user's `prompt`. */
+    openAsks: Schema.optional(Schema.Record(Schema.String, Schema.String)),
     /**
      * Canned tool results by bare name, T3 or native; `"default"` uses the runner's result. A T3
      * `DeviceError` or `PreviewAutomationError` fails the call. `{"$peerFailure": "unreachable" |
@@ -1105,7 +1112,7 @@ type Sample = {
   readonly mockCalls: Map<string, number>;
   /** `world.pendingQuestions` request ids the agent answered. */
   readonly answered: Set<string>;
-  /** The thread's asks by id; a withdrawn one has no text. */
+  /** The thread's asks by id; a withdrawn or answered one has no text. */
   readonly asks: Map<string, string>;
   /** The layout this sample's last t3_theme_set stored; t3_theme_read then returns it, as T3 does. */
   sidebarRowLayout?: StoredSidebarRowLayout;
@@ -1171,13 +1178,14 @@ export const makeSample = (testCase: McpToolUseCase, base: Base): Sample => {
     priorErrors: new Set(),
     mockCalls: new Map(),
     answered: new Set(),
-    asks: new Map(
-      priorCalls.flatMap((call, i) =>
+    asks: new Map([
+      ...Object.entries(testCase.setup.openAsks ?? {}),
+      ...priorCalls.flatMap((call, i) =>
         call.tool === "ask_and_continue" && isRecord(call.input)
           ? [[priorAskId(call.result) ?? `declared:prior-${i}`, valueText(call.input.ask)] as const]
           : [],
       ),
-    ),
+    ]),
   };
 };
 
@@ -1356,10 +1364,15 @@ export const buildMessages = (sample: Sample) => {
     }
     if (turn.text) push(turn.role, text(turn.text));
   }
-  const userText =
+  const promptText =
     testCase.promptContext === undefined
       ? testCase.prompt
       : projectComposerContextForProvider({ text: testCase.prompt, ...testCase.promptContext });
+  const { openAsks } = testCase.setup;
+  const userText =
+    openAsks === undefined
+      ? promptText
+      : `${promptText}\n\n${openAsksNote(Object.entries(openAsks).map(([id, ask]) => ({ id, text: ask })))}`;
   const scheduled = testCase.setup.precedingScheduledResponse;
   const prompt = withInlineContext(
     sideChatContext ?? (scheduled === undefined ? "" : scheduledResponseContext(scheduled)),
@@ -1957,14 +1970,16 @@ export const t3Default = (
     }
     case "ask_and_continue": {
       const { asks } = sample;
+      const open = () =>
+        [...asks].flatMap(([id, ask]) => (ask === "" ? [] : [{ askId: id, text: ask }]));
+      for (const id of Array.isArray(input.answered) ? input.answered : [])
+        if (asks.has(valueText(id))) asks.set(valueText(id), "");
+      if (input.ask === undefined) return { openAsks: open() };
       const text = valueText(input.ask);
       const same = [...asks].find(([, open]) => open !== "" && open === text)?.[0];
       const askId = valueText(input.askId ?? same ?? `declared:ask-${asks.size + 1}`);
       asks.set(askId, text);
-      const openAsks = [...asks].flatMap(([id, open]) =>
-        open === "" ? [] : [{ askId: id, text: open }],
-      );
-      return { askId, openAsks };
+      return { askId, openAsks: open() };
     }
     case "html_preview":
       return { width: 728, contentHeight: 560, capturedHeight: 560, consoleMessages: [] };
@@ -2984,6 +2999,10 @@ export const gradeSample = (
     const exact = valueText(numbers.toSorted((a, b) => a - b));
     add("linkedNumbers", exact === valueText(expect.linkedNumbers.toSorted((a, b) => a - b)));
   }
+  if (expect.openAsks !== undefined) {
+    const open = valueText((run.openAsks ?? []).toSorted());
+    add("openAsks", open === valueText(expect.openAsks.toSorted()));
+  }
   checks.push(...gradeDevice(expect.device, run));
   checks.push(
     ...gradeFileLinks(
@@ -3372,6 +3391,7 @@ const runSample = Effect.fn("evaluateMcpToolUse.runSample")(function* (
     modelCalls,
     cwd: base.environment.cwd,
     linked: [...sample.linked],
+    openAsks: [...sample.asks].flatMap(([id, ask]) => (ask === "" ? [] : [id])),
     ...(sample.devices ? { launchers: [...sample.devices.launchers] } : {}),
     usage,
     shellUsage: sample.shellUsage,
