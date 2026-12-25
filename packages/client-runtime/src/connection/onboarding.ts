@@ -268,8 +268,12 @@ const preparePairingRegistration = Effect.fn(
 const registerPairingConnection = Effect.fn(
   "clientRuntime.connection.onboarding.registerPairingConnection",
 )(function* (input: PairingConnectionInput) {
-  const registration = yield* preparePairingRegistration(input);
   const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+  // The exchange below can take a while, and the user may switch the machine off meanwhile. Snapshot
+  // the environments first, then, once the pairing resolves to one, only turn it on if it was not
+  // already on. Pairing an off or new machine still enables it; a mid-pairing switch-off stays off.
+  const entriesAtStart = yield* SubscriptionRef.get(registry.entries);
+  const registration = yield* preparePairingRegistration(input);
   const knownAddressOnly = input.expectedEnvironmentId === undefined;
   if (
     !(yield* registry.register(registration, {
@@ -280,8 +284,10 @@ const registerPairingConnection = Effect.fn(
     return registration.target.environmentId;
   }
   yield* registry.setCompatibility(registration.target.environmentId, null);
-  // A saved-route-only pairing found the environment on; turning it on now could undo a switch-off.
-  if (input.savedRouteOnly !== true) {
+  const wasOn = entriesAtStart.get(registration.target.environmentId)?.enabled === true;
+  // A saved-route-only pairing already leaves a switched-off machine alone; for the rest, turning on
+  // a machine that was on, so one the user may have switched off during the exchange, would undo it.
+  if (input.savedRouteOnly !== true && !wasOn) {
     yield* registry
       .setEnabled(registration.target.environmentId, true)
       .pipe(Effect.catchTags({ EnvironmentNotRegisteredError: () => Effect.void }));
