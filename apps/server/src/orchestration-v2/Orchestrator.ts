@@ -867,6 +867,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.guest-message.dismiss":
     case "thread.ask.raise":
     case "thread.ask.withdraw":
+    case "thread.ask.answer":
     case "thread.ask.dismiss":
     case "thread.ask.page-version":
     case "thread.return":
@@ -9604,8 +9605,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
       projection = applyToProjection(projection, event);
     }
-    // A reply answers the open asks in the same commit. A continuation (Resume, an automatic
-    // retry) answers nothing, even a Resume that sends text.
+    // A reply ends the asks it answers by itself in the same commit. A continuation (Resume, an
+    // automatic retry) answers nothing, even a Resume that sends text.
     if (
       command.manualContinuationOfRunId === undefined &&
       isAskAnswer({ ...command, role: "user" })
@@ -19987,6 +19988,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         break;
       case "thread.ask.raise":
       case "thread.ask.withdraw":
+      case "thread.ask.answer":
       case "thread.ask.dismiss":
       case "thread.ask.page-version":
         yield* dispatchThreadAsk(command, events);
@@ -20507,6 +20509,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             // Nor is asking the same again, or ending an ask that already ended.
             command.type === "thread.ask.raise" ||
             command.type === "thread.ask.withdraw" ||
+            command.type === "thread.ask.answer" ||
             command.type === "thread.ask.dismiss" ||
             // A page version that keeps no ask on a page that never asked.
             command.type === "thread.ask.page-version" ||

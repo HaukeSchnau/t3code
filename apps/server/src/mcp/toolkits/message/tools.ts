@@ -52,10 +52,12 @@ const AskAndContinueTool = Tool.make("ask_and_continue", {
   description:
     "Ask the user for a decision, approval or action without waiting: it alerts them, and their reply comes as a message. For when you can go on or wait for other agents. Else use your question tool. Never raise the same thing twice; `openAsks` lists what still waits. Withdraw an ask that became moot.",
   parameters: Schema.Struct({
-    ask: Schema.String.check(Schema.isMaxLength(THREAD_ASK_TEXT_MAX_LENGTH)).annotate({
-      description:
-        'The full question, for someone who has not read the thread. "" with `askId` withdraws that ask.',
-    }),
+    ask: Schema.optional(
+      Schema.String.check(Schema.isMaxLength(THREAD_ASK_TEXT_MAX_LENGTH)).annotate({
+        description:
+          'The full question, for someone who has not read the thread. "" with `askId` withdraws that ask.',
+      }),
+    ),
     header: Schema.optional(
       Schema.String.check(Schema.isMaxLength(THREAD_ASK_HEADER_MAX_LENGTH)).annotate({
         description: "Required to ask: one or two words.",
@@ -83,9 +85,15 @@ const AskAndContinueTool = Tool.make("ask_and_continue", {
         description: "Replaces that open ask.",
       }),
     ),
+    answered: Schema.optional(
+      Schema.Array(ThreadAskId).annotate({
+        description:
+          "Closes the asks a user's message answered, a page's too. No message closes one by itself. Works without `ask`.",
+      }),
+    ),
   }),
   success: Schema.Struct({
-    askId: ThreadAskId,
+    askId: Schema.optional(ThreadAskId),
     openAsks: Schema.Array(Schema.Struct({ askId: ThreadAskId, text: Schema.String })),
   }),
   failure: OrchestratorMcpFailure,
