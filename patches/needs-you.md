@@ -126,6 +126,12 @@ declare what they need, and nothing reads their messages for questions.
   continuations (Resume, automatic retries), commands (`isSlashCommand`) and messages with no text,
   attachment or context end not even those, and bring no list, nor does a command with attachments. Clients send `/compact` just ahead of
   a reply to a stale session, so it must leave the asks to that reply.
+- No reply needed means skip: don't do it and don't ask again. Settling the thread means the same for
+  all it asked. The agent hears of it with its next turn, whatever starts it, or with a message the
+  user steers in (`skippedAsksNote`). Skipping wakes no idle agent. No flag records what it was told:
+  the note carries what was skipped since the last turn it got was requested, as the note on stopped
+  pull request watches does, so a skip during a turn can be told twice but never gets lost. A
+  dismissed failed run's ask brings no note, since T3 raised it.
 - `thread.ask.reopen` undoes a dismiss, also one that settling the thread made: the ask opens with its
   text and first raise time, and a settled thread comes back. It does nothing once a newer ask of the
   same page or a newer failure took its place. The server sets no time limit, since a late undo only

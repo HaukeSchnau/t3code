@@ -955,7 +955,7 @@ it.effect("ask_and_continue raises, changes and withdraws asks while the turn go
     );
     expect(problems).toEqual([
       expect.stringContaining("withdrawn already"),
-      expect.stringContaining("The user dismissed that ask"),
+      expect.stringContaining("The user skipped that ask"),
       expect.stringContaining("no ask with that id"),
       expect.stringContaining("Say in `ask` what you need"),
       expect.stringContaining("Add `header`, a short name for the question, and `background`"),
