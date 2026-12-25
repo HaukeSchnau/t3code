@@ -547,10 +547,13 @@ export interface OrchestratorV2Shape {
       dispatch: OrchestratorV2Shape["dispatch"],
     ) => Effect.Effect<void, E, R>;
   }) => Effect.Effect<void, E | OrchestratorV2Error, R>;
+  readonly getAgentWatches: ProjectionStoreV2["Service"]["getAgentWatches"];
   readonly delegatedTaskResultPending: (
     childThreadId: ThreadId,
     taskId?: NodeId,
     onPendingContinuation?: (run: OrchestrationV2Run) => void,
+    /** As `delegatedTaskProgress` takes it. */
+    unsettled?: boolean,
   ) => Effect.Effect<boolean, OrchestratorProjectionError>;
   readonly interruptRunFollowingRestart: (
     command: Extract<OrchestrationV2Command, { readonly type: "run.interrupt" }>,
@@ -1140,8 +1143,11 @@ function syncedPullRequestWatch(
   },
 ): ThreadPullRequestWatch | undefined {
   if (command.watch === null) return undefined;
-  // Only the agent sets `until`, so a read in flight keeps what the watch has now.
-  const watch = withUntil(command.watch, existing?.until ?? "checks");
+  // Only the agent sets `until` and `heldSince`, so a read in flight keeps what the watch has now.
+  const watch = {
+    ...withUntil(command.watch, existing?.until ?? "checks"),
+    ...(existing?.heldSince === undefined ? {} : { heldSince: existing.heldSince }),
+  };
   // A push cleared the answer while this read was in flight, so its answer is the old head's.
   if (command.checksPendingBefore === undefined || existing?.checksPending !== undefined) {
     return watch;
@@ -5391,9 +5397,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       if (wake === undefined || outdated[0]) return;
       const { sections, ...wakeMessage } = wake;
-      const stamps = entries.map(({ entry, key }, index) => ({
+      const stamps = entries.map(({ entry, key, link }, index) => ({
         ...key,
         watchStartedAt: entry.startedAt,
+        ...(link?.watch?.heldSince === undefined ? {} : { heldSince: link.watch.heldSince }),
         headSha: entry.includesRemarks === true ? null : (entry.watch?.headSha ?? null),
         ...(entry.watch === null ? { watchEnded: true } : {}),
         ...(entries.length > 1 && sections?.[index] !== undefined
@@ -6887,7 +6894,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               return link;
             }
             changed = true;
-            return { ...link, watch: withoutChecksAnswer(link.watch, pushedAt) };
+            return {
+              ...link,
+              watch: {
+                ...withoutChecksAnswer(link.watch, pushedAt),
+                heldSince: DateTime.formatIso(now),
+              },
+            };
           });
           return changed ? { ...thread, pullRequests } : thread;
         }
@@ -6943,7 +6956,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               : !command.watching
                 ? undefined
                 : withUntil(
-                    existing.watch ?? {
+                    (existing.watch && { ...existing.watch, heldSince: startedAt }) ?? {
                       startedAt,
                       headSha: null,
                       failedChecks: [],
@@ -12848,10 +12861,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           (cause) => new OrchestratorProjectionError({ threadId: command.parentThreadId, cause }),
         ),
       );
-    // A follow-up to a finished task there binds as one to a child here does.
+    // A follow-up to a task there, open or finished, binds as one to a child here does.
     const followsUp = parentProjection.subagents.some(
       (task) =>
-        task.result !== null &&
         task.remoteChild?.environmentId === command.remoteChild.environmentId &&
         task.remoteChild.threadId === command.remoteChild.threadId,
     );
@@ -21241,6 +21253,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       childThreadId: ThreadId,
       taskId?: NodeId,
       onPendingContinuation?: (run: OrchestrationV2Run) => void,
+      unsettled = false,
     ) {
       const child = yield* projectionStore.getThreadRecords(
         childThreadId,
@@ -21262,7 +21275,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return true;
         return yield* childAwaitsFollowUp(child, runs, run, undefined, onPendingContinuation);
       }
-      const progress = delegatedTaskProgress(child);
+      const progress = delegatedTaskProgress(child, { unsettled });
       if (progress.state !== "result_available") return true;
       if (progress.resultRun === undefined) return false;
       return yield* childAwaitsFollowUp(
@@ -21273,7 +21286,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         onPendingContinuation,
       );
     },
-    (effect, childThreadId, _taskId?, _onPendingContinuation?) =>
+    (effect, childThreadId, _taskId?, _onPendingContinuation?, _unsettled?) =>
       effect.pipe(
         Effect.mapError(
           (cause) => new OrchestratorProjectionError({ threadId: childThreadId, cause }),
@@ -21431,6 +21444,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     recoverDelegatedTasks,
     recoverDelegatedTask,
     cancelDelegatedTask,
+    getAgentWatches: projectionStore.getAgentWatches,
     delegatedTaskResultPending,
     interruptRunFollowingRestart,
     restartContinuationPending: Effect.fn("OrchestratorV2.restartContinuationPending")(
