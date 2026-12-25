@@ -122,6 +122,16 @@ describe("moveBlocker", () => {
         }),
       ),
     ).toBe("background work is running (pnpm dev)");
+    const watch = { watchId: "w", label: "CI", command: null, createdAt: "", deadlineAt: null };
+    // Its command would find no world once that is packed.
+    for (const blocker of [moveBlocker, shelveBlocker]) {
+      expect(blocker({ ...records({}), agentWatches: [{ ...watch, open: true }] })).toBe(
+        "it waits on a watch (CI)",
+      );
+    }
+    expect(
+      moveBlocker({ ...records({}), agentWatches: [{ ...watch, open: false }] }),
+    ).toBeUndefined();
     expect(
       moveBlocker(
         records({

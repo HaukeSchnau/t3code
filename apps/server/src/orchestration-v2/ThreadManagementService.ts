@@ -58,10 +58,7 @@ import {
   delegatedTaskProgress,
   delegatedTaskReportRuns,
 } from "@t3tools/provider-core/server/subagentProjection";
-import {
-  derivePendingBackgroundWork,
-  threadWatchTasks,
-} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { latestUnheldRun, runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { threadTranscriptHeader } from "@t3tools/shared/threadTranscript";
 import { AgentScope } from "@t3tools/shared/AgentScope";
@@ -104,6 +101,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import { ThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
 import { checkOutput, outputRequestProblem } from "./runOutput.ts";
 import { isDeclaredAsk } from "./ThreadAskDecider.ts";
+import { openWatchWork, watchWakeOwners } from "./watchOwners.ts";
 import { routineSpan } from "@t3tools/shared/observability";
 
 export type ThreadManagementSendMode = "auto" | "queue" | "steer" | "restart";
@@ -690,6 +688,7 @@ export interface ThreadManagementServiceShape {
   readonly recoverDelegatedTask: Orchestrator.OrchestratorV2["Service"]["recoverDelegatedTask"];
   readonly cancelDelegatedTask: Orchestrator.OrchestratorV2["Service"]["cancelDelegatedTask"];
   readonly delegatedTaskResultPending: Orchestrator.OrchestratorV2["Service"]["delegatedTaskResultPending"];
+  readonly getAgentWatches: Orchestrator.OrchestratorV2["Service"]["getAgentWatches"];
   readonly streamStoredEvents: Orchestrator.OrchestratorV2["Service"]["streamStoredEvents"];
   readonly streamStoredEventsFrom: Orchestrator.OrchestratorV2["Service"]["streamStoredEventsFrom"];
   readonly streamDomainEvents: Orchestrator.OrchestratorV2["Service"]["streamDomainEvents"];
@@ -1570,27 +1569,6 @@ const make = Effect.gen(function* () {
             })).messages;
       const messagesByRun = Map.groupBy(laterMessages, (message) => message.runId);
       const runsById = new Map(all.runs.map((run) => [run.id, run]));
-      // A watch records no run: the last run that had started by then opened it.
-      const openedBy = (openedAt: string | undefined) =>
-        all.runs
-          .filter(
-            (run) =>
-              openedAt !== undefined &&
-              run.startedAt !== null &&
-              DateTime.toEpochMillis(run.startedAt) <= Date.parse(openedAt),
-          )
-          .toSorted((a, b) => b.ordinal - a.ordinal)[0]?.id;
-      const watchWakeSources = (message: OrchestrationV2ConversationMessage) => {
-        const source = message.notification?.source;
-        if (source?.kind !== "monitor") return [];
-        const openedAt = [
-          ...[source.pullRequest, ...(source.otherPullRequests ?? [])].map(
-            (stamp) => stamp?.heldSince ?? stamp?.watchStartedAt,
-          ),
-          agentWatches.find(({ watchId }) => message.id.startsWith(`${watchId}:`))?.createdAt,
-        ];
-        return openedAt.flatMap((at) => openedBy(at) ?? []);
-      };
       const dropped = new Set<RunId>();
       const carriesKeptWork = (run: OrchestrationV2Run) =>
         carriesAwaitedWorkOf(run, (runId) => !dropped.has(runId));
@@ -1626,7 +1604,9 @@ const make = Effect.gen(function* () {
             return [message.delegatedCompletion.parentRunId];
           }
           const sourceRunId = message.notification?.sourceRunId;
-          return sourceRunId === undefined ? watchWakeSources(message) : [sourceRunId];
+          return sourceRunId === undefined
+            ? watchWakeOwners(message, all.runs, agentWatches)
+            : [sourceRunId];
         });
         if (wakes.some((parentRunId) => !dropped.has(parentRunId))) continue;
         if (
@@ -1638,26 +1618,18 @@ const make = Effect.gen(function* () {
           dropped.add(run.id);
       }
       const kept = (runId: RunId | null | undefined) => runId == null || !dropped.has(runId);
-      const watches = threadWatchTasks({
-        pullRequests: all.thread.pullRequests?.filter(({ watch }) =>
-          kept(openedBy(watch?.heldSince ?? watch?.startedAt)),
-        ),
-        watches: agentWatches.filter((watch) => watch.open && kept(openedBy(watch.createdAt))),
-      });
       const records = {
         ...all,
         runs: all.runs.filter((run) => kept(run.id)),
         messages: all.messages.filter((message) => kept(message.runId)),
         subagents: all.subagents.filter((task) => kept(task.runId)),
         providerThreads: [
-          ...all.providerThreads.map((thread) => ({
-            ...thread,
-            pendingBackgroundTasks: thread.pendingBackgroundTasks?.filter((task) =>
-              kept(task.runId),
-            ),
-          })),
-          { pendingBackgroundTasks: watches },
-        ],
+          ...all.providerThreads,
+          { pendingBackgroundTasks: openWatchWork(all.thread, all.runs, agentWatches) },
+        ].map((thread) => ({
+          ...thread,
+          pendingBackgroundTasks: thread.pendingBackgroundTasks?.filter((task) => kept(task.runId)),
+        })),
       };
       const isWake = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
         // A named wait already read the messages of every run that can be a wake.
@@ -1697,7 +1669,10 @@ const make = Effect.gen(function* () {
         return last;
       });
       // A named run still owes its answer, which a watch's wake may give.
-      const progress = delegatedTaskProgress(records, { unsettled: input.runId !== undefined });
+      const progress = delegatedTaskProgress(records, {
+        unsettled: input.runId !== undefined,
+        allRuns: all.runs,
+      });
       // A thread rolled back past all its work, with nothing left running, has no answer to wait for.
       if (
         progress.resultRun === undefined &&
@@ -1705,15 +1680,7 @@ const make = Effect.gen(function* () {
       ) {
         return { resultRun: latestRun(records), runs: records.runs };
       }
-      // The queue starts the next run by itself, except after a failed run, such as at a usage limit.
-      const lastRan = all.runs
-        .filter((run) => run.startedAt !== null)
-        .toSorted((a, b) => (runRanAfter(a, b) ? -1 : 1))[0];
-      const wakeIsNext =
-        input.runId !== undefined &&
-        lastRan?.status !== "failed" &&
-        records.runs.some((run) => run.status === "queued" && run.queueHeld !== true);
-      if (progress.state !== "result_available" || progress.resultRun === undefined || wakeIsNext)
+      if (progress.state !== "result_available" || progress.resultRun === undefined)
         return { resultRun: undefined, runs: records.runs };
       // The thread-wide check would count the runs left out above, so check the kept runs from
       // the result on, as that check does.
@@ -2797,6 +2764,7 @@ const make = Effect.gen(function* () {
     recoverDelegatedTask: orchestrator.recoverDelegatedTask,
     cancelDelegatedTask: orchestrator.cancelDelegatedTask,
     delegatedTaskResultPending: orchestrator.delegatedTaskResultPending,
+    getAgentWatches: orchestrator.getAgentWatches,
     streamStoredEvents: orchestrator.streamStoredEvents,
     streamStoredEventsFrom: orchestrator.streamStoredEventsFrom,
     streamDomainEvents: orchestrator.streamDomainEvents,

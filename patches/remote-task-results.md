@@ -33,6 +33,9 @@ Between 15 and 24 December 2026 that lost results in these ways:
   records no run, so it belongs to the last run that had started when it opened, or for a pull
   request when the agent last pushed, reran checks or watched again (`heldSince`), and so does its
   wake. A follow-up is therefore neither held nor answered by another task's watch.
+- `watchOwners.ts` holds that rule. `Orchestrator.withOpenWatches` applies it to a child on the same
+  machine, so its task stays open for its watches too. A delegated child's `t3_watch` without a
+  deadline gets one of 4 hours, or a forgotten one would hold the parent for good.
 - `RemoteDelegation.followUp` records a task for each run a message starts on a thread of one of the
   parent's tasks, open or finished.
 - `RemoteDelegation.follow` gives up after the same refusal `FOLLOW_MAX_REFUSALS` times in a row. Only
@@ -51,7 +54,6 @@ Everything the child's side decides works with an older parent, and an older chi
   from a result that is new.
 - A run that somebody other than the parent starts on a finished child, and what follows from it.
   Upstream reports those for a child on the same machine.
-- Watches of a child on the same machine, whose task the orchestrator settles by itself.
 
 ## Removal
 

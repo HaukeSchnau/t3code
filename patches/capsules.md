@@ -72,7 +72,8 @@ with a card the user accepts, while capsules let an agent move its own world thr
   the thread, and both count as `stayed`. This holds for any move, one the user asked for too.
 - **What can't move** is listed in the note the first turn on the new host reads
   (`moveNote.ts`, read at turn start next to the restart note). A move waits while a turn,
-  approval, provider background task, workflow or subagent runs, and while either side of a
+  approval, provider background task, workflow or subagent runs, while a `t3_watch` is open (it runs
+  on this host, and the copied row would start only when the new host's T3 restarts), and while either side of a
   delegated task is unfinished (`moveGate.ts`). T3's idle check counts the same background work, so
   a release no longer restarts under a workflow (fu-13ec0516, `IdleStatus.ts`).
 - **Triggers:** upstream's one Continue on another machine… entry (thread menus, command palettes)
@@ -119,7 +120,7 @@ with a card the user accepts, while capsules let an agent move its own world thr
   removal left of the world.
 - **What the sweep packs** (`capsules/taskWorldShelf.ts`): a Task World T3 made whose threads are all
   settled or archived and quiet for three days, where no turn, terminal program or other process of
-  the user runs. Shelving stays on the host, so it asks `shelveBlocker`, not `moveBlocker`: a
+  the user runs and no `t3_watch` is open. Shelving stays on the host, so it asks `shelveBlocker`, not `moveBlocker`: a
   delegated task's thread still reports through this store, and an Antigravity session lives in the
   profile outside the world. Until 24 Dec it asked `moveBlocker`, so no delegated thread's world was
   ever packed, 33 worlds on dev-hauke, and only a debug log said so. A world that stays is now logged

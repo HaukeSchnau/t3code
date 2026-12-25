@@ -355,15 +355,17 @@ const make = Effect.gen(function* () {
   );
 
   const records = (threadId: ThreadId) =>
-    threads
-      .getThreadRecords(threadId, [
+    Effect.zipWith(
+      threads.getThreadRecords(threadId, [
         "runs",
         "runtimeRequests",
         "providerThreads",
         "providerSessions",
         "subagents",
-      ])
-      .pipe(Effect.mapError((cause) => fail(`Could not read the thread: ${String(cause)}`)));
+      ]),
+      threads.getAgentWatches(threadId),
+      (read, agentWatches) => ({ ...read, agentWatches }),
+    ).pipe(Effect.mapError((cause) => fail(`Could not read the thread: ${String(cause)}`)));
 
   /** The thread's world on this host (legacy `worldfs` or Path C Task World), or a refusal. */
   const worldOf = Effect.fn("ThreadMoves.worldOf")(function* (worktreePath: string | null) {
