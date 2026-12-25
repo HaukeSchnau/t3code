@@ -177,6 +177,18 @@ it.layer(layerBridge)("HtmlRenderBridge", (it) => {
           viewer,
         );
 
+      // A confirmed save to another home leaves no grant behind, whatever the client asks for.
+      yield* bridge.callTool(
+        {
+          threadId,
+          renderId,
+          name: "follow_up_save",
+          arguments: { id: "fu-1", environmentId: "another-home" },
+          confirmed: true,
+          remember: true,
+        },
+        viewer,
+      );
       expect(yield* save({})).toEqual({
         _tag: "ConfirmationRequired",
         title: "follow_up_save",
@@ -187,6 +199,16 @@ it.layer(layerBridge)("HtmlRenderBridge", (it) => {
         _tag: "Completed",
       });
       expect(yield* save({})).toMatchObject({ remembered: true });
+      for (const elsewhere of [
+        { id: "t3-follow-up://another-home/fu-1" },
+        { id: "fu-1", environmentId: "another-home" },
+      ]) {
+        const asked = yield* bridge.callTool(
+          { threadId, renderId, name: "follow_up_save", arguments: elsewhere },
+          viewer,
+        );
+        expect(asked).toEqual({ _tag: "ConfirmationRequired", title: "follow_up_save" });
+      }
       const anotherRender = yield* bridge.callTool(
         {
           threadId,
@@ -197,7 +219,7 @@ it.layer(layerBridge)("HtmlRenderBridge", (it) => {
         viewer,
       );
       expect(anotherRender).toMatchObject({ remembered: false });
-      expect(yield* Ref.get(saves)).toBe(1);
+      expect(yield* Ref.get(saves)).toBe(2);
     }),
   );
 
