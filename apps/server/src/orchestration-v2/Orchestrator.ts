@@ -9802,6 +9802,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       dispatchMode = { type: "queue_after_active" };
     }
+    // Fork (patches/needs-you.md): an agent works on while its ask waits, so the answer joins its
+    // turn, whichever way the client queued it. A turn that would lose work to it takes it after.
+    if (
+      dispatchMode.type === "queue_after_active" &&
+      command.deliveryIntent === undefined &&
+      command.createdBy === "user" &&
+      (boundAskReplies(command.context)?.length ?? 0) > 0
+    ) {
+      const active = projection.runs.findLast(isActiveRun);
+      if (
+        active !== undefined &&
+        unattendedSteerAllowed(
+          projection,
+          active.id,
+          modelSelection,
+          command.attachments.length > 0,
+        ) &&
+        !(yield* stopReachedRun(command, command.threadId, active.id))
+      ) {
+        dispatchMode = { type: "steer_active", targetRunId: active.id };
+      }
+    }
     const freshContext = command.freshContext === true;
     // A result is asked of one whole turn, so a send that declares one never joins a running turn.
     // A run that continues one cut short still owes that run's result.

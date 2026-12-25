@@ -31,7 +31,7 @@ const handlers = {
         }),
       );
       options.delete("");
-      const { askId, openAsks } = yield* threads
+      const { askId, openAsks, answers } = yield* threads
         .declareAsk({
           threadId: thread.threadId,
           commandId: yield* newCommandId(),
@@ -43,7 +43,11 @@ const handlers = {
           askId: input.askId,
         })
         .pipe(Effect.mapError(threadManagementFailure));
-      return { askId, openAsks: openAsks.map(({ id, text }) => ({ askId: id, text })) };
+      return {
+        askId,
+        openAsks: openAsks.map(({ id, text }) => ({ askId: id, text })),
+        ...(answers.length === 0 ? {} : { answeredAsks: answers }),
+      };
     }),
   ),
 } satisfies McpToolAccess.Handlers<typeof MessageToolkit.tools>;
