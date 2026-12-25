@@ -898,7 +898,6 @@ const layerRuntimeCoreDependenciesWithoutProviders = Layer.mergeAll(
     Layer.provide(layerServerRestart),
   ),
   layerThreadPullRequestWorker,
-  WaitWatchdog.layer,
   KeepAwake.layer,
   DelegatedTaskAnalytics.layer,
   Layer.effectDiscard(ThreadTitleRefresh.make.pipe(Effect.flatMap((service) => service.start()))),
@@ -1226,6 +1225,8 @@ const layerMakeRoutes = Layer.mergeAll(
   Layer.effectDiscard(
     RemoteDelegation.RemoteDelegation.pipe(Effect.flatMap((remote) => remote.start())),
   ),
+  // Reads what the follower above last saw of each task's wait for room.
+  WaitWatchdog.layer,
   // Turn start asks for follow-up hints; only this side reaches the home over its peer link.
   FollowUpHints.layerLookup,
   // Runs moves that waited for a turn to end, and settles any a restart cut short.

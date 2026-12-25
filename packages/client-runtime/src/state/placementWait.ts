@@ -1,4 +1,5 @@
 import type { RunId } from "@t3tools/contracts";
+import { roomWaitOf } from "@t3tools/shared/placement";
 
 import type { EnvironmentThreadShell } from "./models.ts";
 
@@ -11,14 +12,10 @@ import type { EnvironmentThreadShell } from "./models.ts";
 export function placementWaitOf(
   shell: Pick<EnvironmentThreadShell, "placement" | "roomWait" | "runtime">,
 ): { readonly label: string; readonly reason: string; readonly cancelRunId: RunId } | null {
-  const { placement, roomWait, runtime } = shell;
-  const runId = runtime?.activeRunId ?? null;
-  if (runId === null) return null;
-  if (placement?.waitingSince != null && runtime?.status === "preparing") {
-    return { label: placement.label, reason: placement.reason, cancelRunId: runId };
-  }
-  if (roomWait?.runId === runId && runtime?.status === "starting") {
-    return { label: roomWait.label, reason: roomWait.reason, cancelRunId: runId };
-  }
-  return null;
+  const { runtime } = shell;
+  const wait = roomWaitOf(shell, {
+    id: runtime?.activeRunId ?? null,
+    status: runtime?.status,
+  });
+  return wait && { label: wait.label, reason: wait.reason, cancelRunId: wait.runId };
 }

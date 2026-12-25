@@ -66,11 +66,39 @@ export const readAgentSlice = Effect.fn("HostPressure.readAgentSlice")(function*
   if (!/^\d+$/.test(current)) return undefined;
   const max = yield* read("memory.max");
   let running = 0;
+  let swappableBytes = 0;
+  /** How much more a cgroup may swap by its own limit; none when the limit can't be read. */
+  const swapRoom = Effect.fnUntraced(function* (dir: string) {
+    const [max, used] = yield* Effect.forEach(["memory.swap.max", "memory.swap.current"], (file) =>
+      fs.readFileString(path.join(dir, file)).pipe(
+        Effect.map((text) => text.trim()),
+        Effect.orElseSucceed(() => ""),
+      ),
+    );
+    if (max === "max") return Infinity;
+    const room = Number.parseInt(max ?? "", 10) - Number.parseInt(used ?? "", 10);
+    return Number.isNaN(room) ? 0 : Math.max(0, room);
+  });
+  // A capped session's scopes set `memory.swap.max` to 0 (AgentScope), so nothing in them can move.
+  const addSwappable = Effect.fnUntraced(function* (scope: string) {
+    const swapMax = yield* read(path.join(scope, "memory.swap.max"));
+    if (swapMax === "" || swapMax === "0") return;
+    const anonymous = /^anon (\d+)$/m.exec(yield* read(path.join(scope, "memory.stat")))?.[1];
+    swappableBytes += Math.min(
+      Number(anonymous ?? 0),
+      yield* swapRoom(path.join(directory, scope)),
+    );
+  });
   const threadPeaks: Array<number> = [];
   for (const entry of yield* list(directory)) {
+    if (entry.endsWith(".scope")) yield* addSwappable(entry);
     if (isAgentScope(entry)) running++;
     else if (entry.endsWith(".slice")) {
-      running += (yield* list(path.join(directory, entry))).filter(isAgentScope).length;
+      const children = yield* list(path.join(directory, entry));
+      running += children.filter(isAgentScope).length;
+      for (const child of children) {
+        if (child.endsWith(".scope")) yield* addSwappable(path.join(entry, child));
+      }
       if (THREAD_SLICE.test(entry)) {
         const peak = yield* read(path.join(entry, "memory.peak"));
         if (/^\d+$/.test(peak)) threadPeaks.push(Number(peak));
@@ -79,11 +107,14 @@ export const readAgentSlice = Effect.fn("HostPressure.readAgentSlice")(function*
   }
   // A host may budget agents above T3's slice, as fleet hosts do on user.slice.
   let budget: { usedBytes: number; limitBytes: number } | undefined;
+  // Fleet hosts let T3's slice swap far less than the host has free.
+  swappableBytes = Math.min(swappableBytes, yield* swapRoom(directory));
   for (
     let dir = path.dirname(directory);
     dir.startsWith(`${cgroupRoot}/`);
     dir = path.dirname(dir)
   ) {
+    swappableBytes = Math.min(swappableBytes, yield* swapRoom(dir));
     const read = (file: string) =>
       fs.readFileString(path.join(dir, file)).pipe(Effect.orElseSucceed(() => ""));
     const limit = (yield* read("memory.max")).trim();
@@ -104,6 +135,7 @@ export const readAgentSlice = Effect.fn("HostPressure.readAgentSlice")(function*
   return {
     running,
     memoryCurrentBytes: Number(current),
+    ...(swappableBytes === 0 ? {} : { swappableBytes }),
     ...(/^\d+$/.test(max) ? { memoryMaxBytes: Number(max) } : {}),
     ...(budget === undefined ? {} : { budget }),
     ...(threadPeak === undefined ? {} : { threadPeakBytes: threadPeak }),

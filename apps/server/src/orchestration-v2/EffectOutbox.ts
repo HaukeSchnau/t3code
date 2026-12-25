@@ -32,6 +32,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { forkParked } from "../serverActivation.ts";
+import { ROOM_WAIT_MESSAGE_PREFIX } from "./delegatedTaskRoomWait.ts";
 
 /**
  * The command that sends a steer its run never read again, from unread-steer recovery or a steer
@@ -305,6 +306,10 @@ export interface WaitingTurnStart {
   readonly runId: RunId;
   /** The user typed the message the run answers. */
   readonly typed: boolean;
+  /** The run takes in a wake its agent process already ran, so it starts no agent. */
+  readonly buffered: boolean;
+  /** The run tells a parent that its task waits for room, so it can move the task. */
+  readonly reportsWait: boolean;
   /** When the start was queued. */
   readonly since: DateTime.Utc;
 }
@@ -1024,6 +1029,8 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           readonly thread_id: string;
           readonly run_id: string;
           readonly typed: number;
+          readonly buffered: number;
+          readonly reports_wait: number;
           readonly created_at: string;
         }>`
           SELECT
@@ -1037,6 +1044,21 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               WHERE run.run_id = json_extract(candidate.payload_json, '$.runId')
                 AND ${messageUserTyped(sql)}
             ) AS typed,
+            EXISTS (
+              SELECT 1
+              FROM orchestration_v2_projection_runs AS run
+              JOIN orchestration_v2_projection_messages AS message
+                ON message.message_id = json_extract(run.payload_json, '$.userMessageId')
+              WHERE run.run_id = json_extract(candidate.payload_json, '$.runId')
+                AND json_extract(message.payload_json, '$.createdBy') = 'agent'
+                AND json_extract(message.payload_json, '$.creationSource') = 'provider'
+            ) AS buffered,
+            EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_runs AS run
+              WHERE run.run_id = json_extract(candidate.payload_json, '$.runId')
+                AND json_extract(run.payload_json, '$.userMessageId')
+                  LIKE ${`${ROOM_WAIT_MESSAGE_PREFIX}%`}
+            ) AS reports_wait,
             candidate.created_at
           FROM orchestration_v2_effect_outbox AS candidate
           WHERE ${claimableCandidatePredicate(nowIso)}
@@ -1047,6 +1069,8 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           threadId: ThreadId.make(row.thread_id),
           runId: RunId.make(row.run_id),
           typed: row.typed === 1,
+          buffered: row.buffered === 1,
+          reportsWait: row.reports_wait === 1,
           since: DateTime.makeUnsafe(row.created_at),
         }));
       }).pipe(

@@ -159,6 +159,8 @@ export const HostResourcesSnapshot = Schema.Struct({
     Schema.Struct({
       running: NonNegativeInt,
       memoryCurrentBytes: NonNegativeInt,
+      /** What its scopes hold beside page cache and may still move to swap, by every limit on them. */
+      swappableBytes: Schema.optionalKey(NonNegativeInt),
       /** Absent when the slice has no limit. */
       memoryMaxBytes: Schema.optionalKey(NonNegativeInt),
       /**
