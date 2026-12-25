@@ -41,6 +41,7 @@ export type ThreadAskCommand = Extract<
       | "thread.ask.withdraw"
       | "thread.ask.answer"
       | "thread.ask.dismiss"
+      | "thread.ask.reopen"
       | "thread.ask.page-version";
   }
 >;
@@ -113,6 +114,21 @@ function askChoices(
     id: previous.find((choice) => choice.label === option.label)?.id ?? String(++last),
   }));
 }
+
+/**
+ * Whether two asks take one place on their thread: a page has one ask, and a thread has one failure
+ * waiting, so a newer one holds the older one's slot.
+ */
+const sameSlot = (left: ThreadAsk, right: ThreadAsk) =>
+  left.source.type === "turn_end"
+    ? left.failedRun !== undefined && right.failedRun !== undefined
+    : right.source.type === "page" && right.source.renderId === left.source.renderId;
+
+/** A new or reopened ask needs the user, so a settled thread comes back. */
+const unsettled = (thread: OrchestrationV2AppThread, now: DateTime.Utc) =>
+  thread.settledOverride === "settled"
+    ? { ...thread, settledOverride: null, settledAt: null, unsettledAt: now }
+    : thread;
 
 /**
  * Applies an ask command to the thread. A command with nothing to change returns the thread
@@ -305,11 +321,7 @@ export function decideThreadAskCommand(input: {
         if (asks.some((ask) => ask.status === "open" && ask.text === command.text)) return thread;
         next = [...asks, raised];
       }
-      // A new ask needs the user: the thread returns to the inbox, and a settled one comes back.
-      const returned = { ...withAsks(next), returnedAt: raised.raisedAt };
-      return thread.settledOverride === "settled"
-        ? { ...returned, settledOverride: null, settledAt: null, unsettledAt: now }
-        : returned;
+      return unsettled({ ...withAsks(next), returnedAt: raised.raisedAt }, now);
     }
     case "thread.ask.withdraw": {
       const open = asks.find((ask) => ask.status === "open" && ask.id === command.askId);
@@ -329,6 +341,20 @@ export function decideThreadAskCommand(input: {
       return asks.some(dismissed)
         ? withAsks(asks.map((ask) => (dismissed(ask) ? resolve(ask, "dismissed", now) : ask)))
         : thread;
+    }
+    case "thread.ask.reopen": {
+      if (thread.archivedAt !== null || thread.deletedAt !== null) return thread;
+      const index = asks.findIndex((ask) => ask.id === command.askId);
+      const ask = asks[index];
+      // Asks are kept in the order they were raised.
+      if (
+        ask?.status !== "dismissed" ||
+        asks.slice(index + 1).some((other) => sameSlot(ask, other))
+      ) {
+        return thread;
+      }
+      const { resolvedAt: _resolvedAt, ...open } = ask;
+      return unsettled(withAsks(asks.with(index, { ...open, status: "open" })), now);
     }
   }
 }
@@ -482,11 +508,6 @@ export function threadAfterCancelledReply(
 ): OrchestrationV2AppThread {
   const asks = thread.asks ?? [];
   if (!answeredAnAsk(asks, messageId)) return thread;
-  // A thread has one failure waiting, so a newer failed run's ask holds an older one's slot.
-  const sameSlot = (left: ThreadAsk, right: ThreadAsk) =>
-    left.source.type === "turn_end"
-      ? left.failedRun !== undefined && right.failedRun !== undefined
-      : right.source.type === "page" && right.source.renderId === left.source.renderId;
   // The rule of `ProjectionStore.getLatestUserReply`: a send cancelled before it ran is no reply.
   const replies = transcript.messages
     .filter((message) => {
