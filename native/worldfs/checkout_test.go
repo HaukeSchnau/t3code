@@ -200,6 +200,18 @@ func TestIdleCloseLeavesAKeptCheckoutAlone(t *testing.T) {
 	if got := th.Repos[name].Phase; got != phaseOut {
 		t.Fatalf("read again right after it was kept: %s", got)
 	}
+	if err := m.close(th, m.repo("w", name), false); err != nil {
+		t.Fatal(err)
+	}
+	checkedOut(t, m, th, name)
+	if !th.Repos[name].idleAfter.IsZero() {
+		t.Fatal("a new checkout waits for the one before it")
+	}
+	write(t, extra, "work\n")
+	time.Sleep(50 * time.Millisecond)
+	m.closeIdle()
+	os.Remove(extra)
+	time.Sleep(50 * time.Millisecond)
 	th.Repos[name].idleAfter = time.Now()
 	m.closeIdle()
 	if got := th.Repos[name].Phase; got != phaseView {

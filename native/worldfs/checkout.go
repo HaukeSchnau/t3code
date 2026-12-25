@@ -265,6 +265,7 @@ func (m *machine) checkout(t *thread, r *repo, who, why string, force bool) erro
 	m.mu.Lock()
 	pinned := tr.Pinned
 	tr.Phase, tr.CheckedOutAt, tr.Bytes, tr.Pinned, tr.jjReady = phaseOut, t1, tv.bytes, true, ready
+	tr.idleAfter = time.Time{}
 	err = m.save()
 	if err != nil {
 		tr.Phase, tr.CheckedOutAt, tr.Bytes, tr.Pinned = phaseCheckingOut, time.Time{}, 0, pinned
@@ -584,6 +585,7 @@ func (m *machine) closeIdle() {
 		t  *thread
 		r  *repo
 		tr *threadRepo
+		at time.Time // when this checkout began
 	}
 	var due []item
 	m.mu.Lock()
@@ -591,7 +593,7 @@ func (m *machine) closeIdle() {
 		w := m.worlds[t.World]
 		for name, tr := range t.Repos {
 			if !t.Held && tr.Phase == phaseOut && now.Sub(tr.CheckedOutAt) >= m.policy.Idle && !now.Before(tr.idleAfter) && w != nil && w.repos[name] != nil {
-				due = append(due, item{t, w.repos[name], tr})
+				due = append(due, item{t, w.repos[name], tr, tr.CheckedOutAt})
 			}
 		}
 	}
@@ -604,7 +606,9 @@ func (m *machine) closeIdle() {
 			next = now.Add(keptFor) // busy or holding work; it stays checked out
 		}
 		m.mu.Lock()
-		it.tr.idleAfter = next
+		if it.tr.CheckedOutAt.Equal(it.at) {
+			it.tr.idleAfter = next
+		}
 		m.mu.Unlock()
 	}
 }
