@@ -1,7 +1,9 @@
 import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts/environment";
 import { describe, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Queue from "effect/Queue";
 
 import * as Story from "../testkit/story/Story.ts";
 
@@ -496,6 +498,68 @@ describe("Spec: Onboarding, Pairing, SSH, and Direct Pairing", () => {
       );
     },
   );
+
+  // Fork (patches/switched-off-machine.md).
+  it.effect("keeps a machine off that the user switches off while it pairs", () => {
+    const box = Story.Host.define("env-switched-off-pairing", {
+      label: "Box",
+      httpBaseUrl: "https://box.example.test",
+    });
+    return Story.make({ name: "switch-off-during-pairing", hosts: [box] })(
+      Story.Client.pair(box, { pairingCode: "first-code" }),
+      Story.Client.awaitConnected(box, { minGeneration: 1 }),
+      Story.do("pair again and switch the machine off meanwhile", (state) =>
+        Effect.gen(function* () {
+          const gate = yield* Deferred.make<void>();
+          const requests = yield* Queue.unbounded<number>();
+          state.host(box).setTokenExchangeBehavior({ gate, requests });
+          const pairing = yield* state
+            .onboarding()
+            .registerPairing({
+              host: box.options.httpBaseUrl,
+              pairingCode: "second-code",
+              expectedEnvironmentId: box.environmentId,
+            })
+            .pipe(Effect.forkChild);
+          yield* Queue.take(requests);
+          yield* state.registry().setEnabled(box.environmentId, false);
+          state.host(box).setTokenExchangeBehavior(null);
+          yield* Deferred.succeed(gate, undefined);
+          yield* Fiber.join(pairing);
+        }),
+      ),
+      Connection.expectEntry(box, { enabled: false }),
+      Connection.expectStorage(box, { disabled: true }),
+
+      // Pairing a machine that was off from the start still switches it on.
+      Story.Client.pair(box, { pairingCode: "third-code" }),
+      Connection.expectEntry(box, { enabled: true }),
+
+      // The same holds for a pairing that names no environment, such as the manual "Add the
+      // backend" confirm: a switch-off during its exchange is not undone either.
+      Story.do("pair by link and switch the machine off meanwhile", (state) =>
+        Effect.gen(function* () {
+          const gate = yield* Deferred.make<void>();
+          const requests = yield* Queue.unbounded<number>();
+          state.host(box).setTokenExchangeBehavior({ gate, requests });
+          const pairing = yield* state
+            .onboarding()
+            .registerPairing({
+              host: box.options.httpBaseUrl,
+              pairingCode: "fourth-code",
+            })
+            .pipe(Effect.forkChild);
+          yield* Queue.take(requests);
+          yield* state.registry().setEnabled(box.environmentId, false);
+          state.host(box).setTokenExchangeBehavior(null);
+          yield* Deferred.succeed(gate, undefined);
+          yield* Fiber.join(pairing);
+        }),
+      ),
+      Connection.expectEntry(box, { enabled: false }),
+      Connection.expectStorage(box, { disabled: true }),
+    );
+  });
 
   // Fork (patches/linked-environment-sign-in.md): signing in again cannot undo a switch-off.
   it.effect(
