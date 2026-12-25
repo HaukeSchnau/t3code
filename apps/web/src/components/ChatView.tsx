@@ -4906,7 +4906,7 @@ export default function ChatView(props: ChatViewProps) {
               )}
               {isDraftHeroState ? (
                 // A short split pane has no room above the composer.
-                <div className="chat-composer-lane flex min-h-0 w-full flex-1 items-center overflow-hidden py-4 [@container_draft-hero_(max-height:440px)]:hidden">
+                <div className="chat-composer-lane flex min-h-0 w-full flex-1 items-center overflow-hidden py-4 [@container_draft-hero_(max-height:440px)]:not-has-data-[new-thread-worlds]:hidden [@container_draft-hero_(max-height:260px)]:hidden">
                   <div
                     className="pointer-events-auto mx-auto flex max-h-full min-h-0 w-full max-w-(--chat-content-max-width) flex-col items-center gap-1.5"
                     style={
@@ -5227,6 +5227,7 @@ export default function ChatView(props: ChatViewProps) {
                                   workspaceInDetails ? openWorkspaceDetailsStable : undefined
                                 }
                                 forceNewWorktree={multipleModelSelections !== null}
+                                newThread={isDraftHeroState && !composerIsTriage}
                                 ref={branchToolbarRef}
                                 environmentId={activeThread.environmentId}
                                 threadId={activeThread.id}

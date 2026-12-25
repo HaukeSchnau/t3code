@@ -55,7 +55,7 @@ import {
 import { SplitEmptyDetail } from "./navigation/SplitEmptyDetail.tsx";
 import { subscribeTabSplitLayout } from "./navigation/splitView.ts";
 import type { RootRoutes, TabRoutes, TabStackRoutes, UsageRoutes } from "./routes.ts";
-import { beginNewChat, restoreUnsentNewChats } from "./state/newChat.ts";
+import { beginNewThread, restoreUnsentNewChats } from "./state/newChat.ts";
 import { preferencesAtom, preferencesLoadedAtom } from "./state/preferences.ts";
 import { installIdleThreadPages } from "./state/threads.ts";
 import { appAtomRegistry } from "./state/registry.ts";
@@ -272,7 +272,7 @@ function TabsScreen() {
     // Selected-state symbols per tab, in active tab order: Chats fills its bubble like apps/mobile.
     const selectedSymbols = activeTabs.map((tab) => (tab === "threads" ? "text.bubble.fill" : ""));
     installComposeTab(composeTitle, "square.and.pencil", selectedSymbols, () => {
-      beginNewChat();
+      beginNewThread();
       openNewChatWithDraft();
     });
   }, [composeTitle, visibleTabsKey]);

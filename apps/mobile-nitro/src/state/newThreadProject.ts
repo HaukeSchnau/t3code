@@ -7,7 +7,12 @@ import type {
   EnvironmentProject,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentId } from "@t3tools/contracts";
+import {
+  lastNewThreadWorld,
+  newThreadWorlds,
+  nextNewThreadWorld,
+} from "@t3tools/client-runtime/state/worlds";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 
 import { environmentCatalog } from "./environments.ts";
 import { readPreferences } from "./preferences.ts";
@@ -94,4 +99,34 @@ export function readNewChatSeed(seed: NewChatSeed): NewChatSeed {
   if (project === null) return seed;
   const target = readNewThreadProject(project);
   return target === project ? seed : { environmentId: target.environmentId, projectId: target.id };
+}
+
+function readNewThreadWorlds(preferredEnvironmentId: EnvironmentId | null) {
+  const projects = appAtomRegistry.get(environmentProjects.projectsAtom);
+  return {
+    projects,
+    threads: appAtomRegistry.get(environmentThreadShells.threadShellsAtom),
+    worlds: newThreadWorlds({
+      projects,
+      preferredEnvironmentId,
+      connectedEnvironmentIds: new Set(appAtomRegistry.get(connectedEnvironmentIdsAtom)),
+    }),
+  };
+}
+
+export function readNewChatWorldSeed(): EnvironmentProject | null {
+  const last = lastNewThreadWorld(readNewThreadWorlds(null));
+  return last ? readNewThreadProject(last.project) : null;
+}
+
+export function readNextWorldProject(draft: {
+  readonly environmentId: EnvironmentId | null;
+  readonly projectId: ProjectId | null;
+}): EnvironmentProject | null {
+  const worlds = readNewThreadWorlds(draft.environmentId);
+  const current = worlds.projects.find(
+    (entry) => entry.environmentId === draft.environmentId && entry.id === draft.projectId,
+  );
+  const next = nextNewThreadWorld({ ...worlds, currentWorld: current?.world });
+  return next ? readNewThreadProject(next.project) : null;
 }
