@@ -23,13 +23,16 @@ export function useThreadWorkspace(threadRef: ScopedThreadRef) {
   const draftProjectId = useAtomValue(newChatDraftAtom, (draft) =>
     draft?.threadId === threadRef.threadId ? draft.projectId : null,
   );
+  const taskWorldPath = useAtomValue(newChatDraftAtom, (draft) =>
+    draft?.threadId === threadRef.threadId ? draft.taskWorldPath : null,
+  );
   const projectId =
     shell?.projectId ?? thread?.projection.thread.projectId ?? draftProjectId ?? null;
   const project = useAtomValue(projectAtomOrNone(threadRef.environmentId, projectId));
   const m = useMessages();
   return {
     thread,
-    cwd: worktreePath ?? project?.workspaceRoot ?? null,
+    cwd: worktreePath ?? taskWorldPath ?? project?.workspaceRoot ?? null,
     projectName: project?.title ?? m(msg("Files")),
   };
 }
