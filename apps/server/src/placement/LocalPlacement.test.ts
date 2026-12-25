@@ -1061,8 +1061,36 @@ it.effect("takes a turn from another host into the slot beside an idle session, 
       yield* queueStart("thread-here", wakeMessage);
       assert.deepEqual(yield* placement.admitStarts, []);
       yield* insertRun("thread-arriving", 1, "queued");
-      yield* placement.startArrival(ThreadId.make("thread-arriving"));
+      yield* placement.startArrival(ThreadId.make("thread-arriving"), "arriving");
       assert.deepEqual(yield* placement.admittedStarts, [RunId.make("thread-arriving-run-1")]);
+    }),
+  ),
+);
+
+it.effect("takes no room from a turn here for one that arrives over an hour late", () =>
+  withPlacement({ placementAgentLimit: null }, (placement, { host }) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* Ref.set(host, towerWithIdleSession);
+      const project = ProjectId.make("project");
+      const offered = sql`
+        INSERT INTO capsule_moves (move_id, role, thread_id, peer_environment_id, peer_label,
+          root, world, state, detail_json, error, created_at, updated_at)
+        VALUES ('arriving', 'target', 'thread-arriving', 'env-there', 'there', '/worlds/arriving',
+          'schnau', 'offered', '{"trigger":"waiting"}', NULL,
+          '1970-01-01T00:00:00.000Z', '1970-01-01T00:00:00.000Z')
+      `.pipe(Effect.orDie, Effect.asVoid);
+      assert.isNull(yield* placement.admitArrival(project, offered));
+      yield* queueStart("thread-here", wakeMessage);
+      assert.deepEqual(yield* placement.admitStarts, []);
+      yield* insertRun("thread-arriving", 1, "queued");
+      const arrives = placement.startArrival(ThreadId.make("thread-arriving"), "arriving");
+      // The source was away for over an hour, so the turn here got the slot meanwhile.
+      yield* TestClock.adjust("2 hours");
+      const here = yield* placement.admitStarts;
+      assert.deepEqual(here, [RunId.make("thread-here-run")]);
+      yield* arrives;
+      assert.deepEqual(yield* placement.admittedStarts, here);
     }),
   ),
 );

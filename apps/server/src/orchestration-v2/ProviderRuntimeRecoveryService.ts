@@ -609,7 +609,7 @@ export const make = Effect.gen(function* () {
         });
         // Cancelling a delegated result would reserve a new wake for it, with new retries.
         if (message.delegatedCompletion !== undefined)
-          requeuedRuns.push({ ...run, queueHeld: true });
+          requeuedRuns.push({ ...run, queueHeld: true, heldByMove: false });
       }
       const returnedRuns = [...retryableRuns, ...requeuedRuns];
       const keptRuns = [
@@ -695,7 +695,14 @@ export const make = Effect.gen(function* () {
           continue;
         }
         const queueHeld = run.queueHeld === true || !queueGoesOn;
-        if (returnedRuns.length === 0 && queueHeld === (run.queueHeld === true)) continue;
+        const heldByMove = run.heldByMove === true && queueGoesOn;
+        if (
+          returnedRuns.length === 0 &&
+          queueHeld === (run.queueHeld === true) &&
+          heldByMove === (run.heldByMove === true)
+        ) {
+          continue;
+        }
         events.push({
           id: yield* allocateEventId(),
           type: "run.updated",
@@ -707,6 +714,7 @@ export const make = Effect.gen(function* () {
             ...run,
             status: "queued",
             queueHeld,
+            heldByMove,
             ...(returnedRuns.length === 0 ? {} : { queuePosition: index + 1 }),
           },
         });
