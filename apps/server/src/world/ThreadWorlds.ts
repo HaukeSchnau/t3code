@@ -38,8 +38,10 @@ import * as Stream from "effect/Stream";
 import {
   readShelvedTaskWorldSourceDir,
   shelvedDirFor,
+  shelvingAsideDir,
   taskWorldShelfDirFor,
 } from "../capsules/shelvedDir.ts";
+import { settleShelving, unshelveFolder } from "../capsules/taskWorldShelf.ts";
 import type * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -58,7 +60,6 @@ import {
   runWorkspaceCommand,
   runWorkspaceCommandOrFail,
 } from "../workspace/WorkspaceCommand.ts";
-import { removeWorkspaceDirectory } from "../workspace/WorkspaceCommand.ts";
 import {
   withWorkspaceLease,
   withWorkspaceRemovalReservation,
@@ -86,7 +87,6 @@ import {
   taskWorldLooseFiles,
   taskWorldWorkerAt,
   taskWorldWorkerAtCanonical,
-  unpackTaskWorld,
 } from "./TaskWorlds.ts";
 import { looseFiles, removeEmptyTree } from "./looseFiles.ts";
 import {
@@ -714,6 +714,18 @@ const make = Effect.gen(function* () {
           shelvedMatch.worldRoot,
         );
         const capsuleMetaPath = NodePath.join(shelved, "capsule.json");
+        // A crash while this world was shelved may have left it aside.
+        const settleAside = settleShelving(config.baseDir, shelvedMatch.worldRoot).pipe(
+          Effect.mapError((error) => `The Task World could not be put back: ${error.message}`),
+        );
+        if (
+          !NodeFS.existsSync(capsuleMetaPath) &&
+          NodeFS.existsSync(shelvingAsideDir(shelvedMatch.worldRoot))
+        ) {
+          yield* canonicalTaskWorldPath(input.cwd) === shelvedMatch.worldRoot
+            ? settleAside
+            : withWorkspaceLease(shelvedMatch.worldRoot, settleAside);
+        }
         if (NodeFS.existsSync(capsuleMetaPath)) {
           // Only unshelve when the shelf belongs to this exact worldRoot or the thread is shelved.
           const shell = yield* threads
@@ -726,6 +738,7 @@ const make = Effect.gen(function* () {
               canonicalTaskWorldPath(shelfSourceDir) === shelvedMatch.worldRoot);
           if (shelfMatchesRoot) {
             const unshelveTaskWorld = Effect.gen(function* () {
+              yield* settleAside;
               if (!NodeFS.existsSync(capsuleMetaPath)) {
                 if (findTaskWorld(shelvedMatch.worldRoot) !== undefined) {
                   yield* Effect.try({
@@ -741,71 +754,26 @@ const make = Effect.gen(function* () {
                   `Refusing to unshelve Task World outside configured worlds roots: ${shelvedMatch.worldRoot}`,
                 );
               }
-              let backupDir: string | undefined;
-              if (NodeFS.existsSync(shelvedMatch.worldRoot)) {
-                const candidateBackup = `${shelvedMatch.worldRoot}.unshelve-old-${NodeCrypto.randomUUID().slice(0, 8)}`;
-                yield* Effect.try({
-                  try: () => NodeFS.renameSync(shelvedMatch.worldRoot, candidateBackup),
-                  catch: (cause) =>
-                    `The existing Task World could not be backed up before unshelving: ${cause instanceof Error ? cause.message : String(cause)}`,
-                });
-                backupDir = candidateBackup;
-              }
               yield* Effect.logInfo("Unshelving a Task World", {
                 slug: shelvedMatch.slug,
                 root: shelvedMatch.worldRoot,
               });
-              const unpacked = yield* unpackTaskWorld({
-                fromDir: shelved,
-                toDir: shelvedMatch.worldRoot,
-              }).pipe(Effect.provide(context), Effect.result);
-              if (unpacked._tag === "Failure") {
-                if (isConfinedTaskWorldRoot(shelvedMatch.worldRoot, worldsRootList)) {
-                  yield* removeWorkspaceDirectory(shelvedMatch.worldRoot).pipe(
-                    Effect.catchCause((cause) =>
-                      Effect.logWarning(
-                        "Could not remove partial Task World after failed unshelve",
-                        {
-                          root: shelvedMatch.worldRoot,
-                          cause,
-                        },
-                      ),
-                    ),
-                  );
-                }
-                let backupNote = "";
-                if (backupDir !== undefined && NodeFS.existsSync(backupDir)) {
-                  const restored = yield* Effect.try({
-                    try: () => NodeFS.renameSync(backupDir!, shelvedMatch.worldRoot),
-                    catch: (cause) => (cause instanceof Error ? cause.message : String(cause)),
-                  }).pipe(Effect.result);
-                  if (restored._tag === "Failure") {
-                    yield* Effect.logWarning(
-                      "Could not restore pre-unshelve backup directory after failed unpack",
-                      {
-                        root: shelvedMatch.worldRoot,
-                        backupDir,
-                        cause: restored.failure,
-                      },
-                    );
-                    backupNote = ` (previous directory preserved at ${backupDir})`;
-                  }
-                }
-                return yield* Effect.fail(
-                  `The shelved Task World could not be unpacked: ${unpacked.failure.message}${backupNote}`,
+              const kept = yield* unshelveFolder({
+                baseDir: config.baseDir,
+                root: shelvedMatch.worldRoot,
+              }).pipe(
+                Effect.provide(context),
+                Effect.mapError(
+                  (error) => `The shelved Task World could not be unpacked: ${error.message}`,
+                ),
+              );
+              if (kept !== undefined) {
+                // Shelving takes the folder away before the shelf counts, so this came later.
+                yield* Effect.logWarning(
+                  "A folder stood where a shelved Task World belongs; it is kept beside it",
+                  { root: shelvedMatch.worldRoot, kept },
                 );
               }
-              if (backupDir !== undefined) {
-                yield* removeWorkspaceDirectory(backupDir).pipe(
-                  Effect.catchCause((cause) =>
-                    Effect.logWarning("Could not remove unshelve backup directory", {
-                      backupDir,
-                      cause,
-                    }),
-                  ),
-                );
-              }
-              yield* Effect.sync(() => NodeFS.rmSync(shelved, { recursive: true, force: true }));
               yield* Effect.try({
                 try: () => ensureTaskWorldEnvDirs(shelvedMatch.worldRoot),
                 catch: (cause) =>
@@ -818,7 +786,7 @@ const make = Effect.gen(function* () {
               unshelveLocks.set(shelvedMatch.worldRoot, unshelveLock);
             }
             const serializedUnshelve = unshelveLock.withPermits(1)(unshelveTaskWorld);
-            if (NodePath.resolve(input.cwd) === shelvedMatch.worldRoot) {
+            if (canonicalTaskWorldPath(input.cwd) === shelvedMatch.worldRoot) {
               yield* serializedUnshelve;
             } else {
               yield* withWorkspaceLease(shelvedMatch.worldRoot, serializedUnshelve);

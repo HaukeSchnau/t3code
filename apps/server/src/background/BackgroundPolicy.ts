@@ -38,6 +38,8 @@ export class BackgroundPolicy extends Context.Service<
     readonly shouldRunOpportunisticWork: Effect.Effect<boolean>;
     /** Host power and lock state only, for server-owned work that no client lease asks for. */
     readonly shouldRunHostWork: Effect.Effect<boolean>;
+    /** When a client last reported someone using it; the server's start until one has. */
+    readonly lastClientUseAt: Effect.Effect<DateTime.Utc>;
   }
 >()("t3/background/BackgroundPolicy") {}
 
@@ -198,6 +200,7 @@ export const make = Effect.fn("background.policy.make")(function* () {
   const hostPowerMonitor = yield* HostPowerMonitor.HostPowerMonitor;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const leasesRef = yield* Ref.make(new Map<string, ClientActivityLease>());
+  const lastClientUseAtRef = yield* Ref.make(yield* DateTime.now);
 
   const backgroundActivitySettings = serverSettings.getSettings.pipe(
     Effect.map(resolveServerBackgroundActivitySettings),
@@ -235,6 +238,9 @@ export const make = Effect.fn("background.policy.make")(function* () {
       expiresAt,
     };
     yield* Ref.update(leasesRef, (leases) => upsertClientActivityLease(leases, lease, now));
+    // Not `focused`, which a window keeps on a computer nobody sits at, nor `visible`, which is the
+    // main window's while someone works in a pop-out.
+    if (input.recentlyInteracted) yield* Ref.set(lastClientUseAtRef, now);
   });
 
   const removeRpcClient: BackgroundPolicy["Service"]["removeRpcClient"] = (
@@ -299,6 +305,7 @@ export const make = Effect.fn("background.policy.make")(function* () {
     shouldRunScopeWork,
     shouldRunOpportunisticWork,
     shouldRunHostWork,
+    lastClientUseAt: Ref.get(lastClientUseAtRef),
   });
 });
 

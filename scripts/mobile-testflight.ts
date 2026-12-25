@@ -210,7 +210,7 @@ const releaseCommand = Command.make(
         Flag.FileText("runtime-version-file").pipe(
           Flag.map((text) => text.trim()),
           Flag.withSchema(RuntimeVersion),
-          Flag.withDescription("The file `mobile-update.ts publish` wrote the runtime version to."),
+          Flag.withDescription("The file `mobile-update.ts build` wrote the runtime version to."),
         ),
       ),
     ),

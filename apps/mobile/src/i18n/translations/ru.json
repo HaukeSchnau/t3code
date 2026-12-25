@@ -8485,6 +8485,7 @@
   "d7e975c2d26cde1c": ["Task World: ", ["label"]],
   "3d09cc859fe172e3": "Task World",
   "4dc128375309590b": "Fresh directory for this thread",
+  "c0a950addc8acd4c": "Не удалось загрузить запущенные Task Worlds.",
   "11c8b670cb49ad9a": "Find task world",
   "cc60ecd3ceab52fd": "Find task world…",
   "b1152e77e67cb38d": [["count", "plural", { "one": [["count"], " repo"], "other": [["count"], " repos"] }]],

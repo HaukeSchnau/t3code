@@ -27,6 +27,13 @@ clients can show how work connects without asking an agent. The name stays "foll
   two tools. On an environment whose home is elsewhere, both tools forward to the home over the
   existing peer link (`PeerForwarding.call`), so each personal machine needs a link to the home and
   Linked environments switched on.
+- **A call can name another home.** Homes stay apart on purpose: dev-hauke's holds work matters. An
+  agent that solved a follow-up another home keeps passes that home's `environmentId`, or the
+  follow-up's full link wherever a tool takes an id. No search asks two homes, and one call names
+  one home, since follow-ups in different homes can't refer to each other. Links are cut to bare ids
+  before the call leaves, so a home from before this change never gets one. The link's access and
+  the caller's modes hold as for any forwarded call. A failure names the home that was asked, and
+  `notFound` names the ids it lacks, because an empty list read as "no such follow-up".
 - **Origin is T3's.** A save records the calling thread and the user message that started its turn.
   The home sees a forwarded call as the link, not as a thread, so the forwarding environment sends
   its caller as `fromThread`, completed with its own environment id and the thread's title, which

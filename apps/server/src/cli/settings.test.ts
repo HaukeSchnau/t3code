@@ -7,6 +7,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { EnvironmentHttpApi, type StorageCleanupReport } from "@t3tools/contracts";
 import * as NetService from "@t3tools/shared/Net";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -22,6 +23,7 @@ import * as TestConsole from "effect/testing/TestConsole";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as AuthHttp from "../auth/http.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import { runCliWith } from "../binCli.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -111,6 +113,7 @@ const serveRoutes = Effect.fn("SettingsCliTest.serveRoutes")(function* (
       Layer.mock(Placement.Placement)({ drain }),
       Layer.mock(StorageCleanup.StorageCleanup)(storageCleanup),
       ReleaseLease.layer,
+      Layer.mock(BackgroundPolicy.BackgroundPolicy)({ lastClientUseAt: DateTime.now }),
     ).pipe(
       // The real identity: tokens the CLI mints name the environment id stored in `baseDir`.
       Layer.provide(ServerEnvironment.layer),

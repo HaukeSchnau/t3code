@@ -29,6 +29,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import type * as DeviceHost from "./DeviceHost.ts";
 import * as DeviceService from "./DeviceService.ts";
 import * as SimlockDeviceHost from "./SimlockDeviceHost.ts";
 
@@ -66,6 +67,8 @@ const fakePool = (
   options: {
     /** What the agent-device CLI prints before exiting 1 from `open`. */
     readonly failOpen?: unknown;
+    /** The same, once Simlock granted the lease and agent-device recorded it. */
+    readonly failGrantedOpen?: unknown;
     readonly holdOpen?: {
       readonly entered: Deferred.Deferred<void>;
       readonly proceed: Deferred.Deferred<void>;
@@ -84,7 +87,17 @@ const fakePool = (
       readonly execution?: ProcessRunner.ProcessRunInput["execution"];
     }> = [];
     let leases = 0;
-    let renewStatus = 200;
+    const held = new Set<string>();
+    // agent-device's sessions: the lease each ran under, and whether the session names it.
+    const sessions = new Map<string, { readonly leaseId: string; readonly named: boolean }>();
+    const endLease = (leaseId: string) => {
+      held.delete(leaseId);
+      for (const [name, session] of sessions)
+        if (session.named && session.leaseId === leaseId) sessions.delete(name);
+    };
+    let releaseStatus = 202;
+    let catalogStatus = 200;
+    let holdClose: typeof options.holdOpen;
     let statusCode = 200;
     let status: unknown = options.status ?? {};
     const http = HttpClient.make((request) =>
@@ -95,10 +108,16 @@ const fakePool = (
           HttpClientResponse.fromWeb(request, Response.json(body, { status }));
         if (request.headers.authorization !== "Bearer agent-token")
           return json({ error: { code: "UNAUTHENTICATED", message: "Unknown bearer token" } }, 401);
-        if (url.pathname === "/v1/catalog") return json(CATALOG);
+        if (url.pathname === "/v1/catalog") return json(CATALOG, catalogStatus);
         if (url.pathname === "/v1/status") return json(status, statusCode);
-        if (url.pathname.endsWith("/renew")) return json({}, renewStatus);
-        if (request.method === "DELETE") return json({}, 202);
+        const leaseId = url.pathname.split("/")[3]!;
+        if (url.pathname.endsWith("/renew")) return json({}, held.has(leaseId) ? 200 : 404);
+        if (request.method === "DELETE") {
+          if (releaseStatus !== 202) return json({}, releaseStatus);
+          if (!held.has(leaseId)) return json({}, 404);
+          endLease(leaseId);
+          return json({}, 202);
+        }
         return json({}, 404);
       }),
     );
@@ -124,41 +143,59 @@ const fakePool = (
               parent = path.dirname(parent);
             }
           }
-          if (command === "open") {
-            if (options.holdOpen) {
-              yield* Deferred.succeed(options.holdOpen.entered, undefined);
-              yield* Deferred.await(options.holdOpen.proceed);
-            }
-            if (options.failOpen) {
-              return {
-                stdout: JSON.stringify(options.failOpen),
-                stderr: "",
-                code: ChildProcessSpawner.ExitCode(1),
-                timedOut: false,
-                stdoutTruncated: false,
-                stderrTruncated: false,
-                stdoutInvalidUtf8: false,
-                stderrInvalidUtf8: false,
-              };
-            }
-            const dir = path.join(stateDir, "remote-connections");
-            yield* fs.makeDirectory(dir, { recursive: true });
-            yield* fs.writeFileString(
-              path.join(dir, `${session}.json`),
-              JSON.stringify({ leaseId: `lease-${++leases}` }),
-            );
-          }
-          if (command === "screenshot") yield* fs.writeFile(args[1]!, new Uint8Array([1, 2, 3]));
-          return {
-            stdout: "{}",
+          const exit = (stdout: unknown, code: number) => ({
+            stdout: JSON.stringify(stdout),
             stderr: "",
-            code: ChildProcessSpawner.ExitCode(0),
+            code: ChildProcessSpawner.ExitCode(code),
             timedOut: false,
             stdoutTruncated: false,
             stderrTruncated: false,
             stdoutInvalidUtf8: false,
             stderrInvalidUtf8: false,
-          };
+          });
+          const record = path.join(stateDir, "remote-connections", `${session}.json`);
+          const lease = Effect.gen(function* () {
+            const leaseId = `lease-${++leases}`;
+            held.add(leaseId);
+            yield* fs.makeDirectory(path.dirname(record), { recursive: true });
+            yield* fs.writeFileString(record, JSON.stringify({ leaseId }));
+            return leaseId;
+          });
+          if (command === "open") {
+            if (options.holdOpen) {
+              yield* Deferred.succeed(options.holdOpen.entered, undefined);
+              yield* Deferred.await(options.holdOpen.proceed);
+            }
+            if (options.failOpen) return exit(options.failOpen, 1);
+            const leaseId = yield* lease;
+            if (options.failGrantedOpen) return exit(options.failGrantedOpen, 1);
+            // A worker gives its next emulator the address of the last one.
+            for (const [name, other] of sessions)
+              if (!held.has(other.leaseId))
+                return exit(
+                  { error: { message: `Device is already in use by session "${name}".` } },
+                  1,
+                );
+            sessions.set(session, { leaseId, named: true });
+          }
+          // agent-device before 0.22 leaves the lease out of a session that a snapshot starts.
+          if (command === "snapshot")
+            sessions.set(session, { leaseId: yield* lease, named: false });
+          if (command === "close") {
+            if (holdClose) {
+              yield* Deferred.succeed(holdClose.entered, undefined);
+              yield* Deferred.await(holdClose.proceed);
+            }
+            const closing = sessions.get(session);
+            if (!closing) return exit({ error: { message: "No active session" } }, 1);
+            sessions.delete(session);
+            if (closing.named) {
+              endLease(closing.leaseId);
+              yield* fs.writeFileString(record, "{}");
+            }
+          }
+          if (command === "screenshot") yield* fs.writeFile(args[1]!, new Uint8Array([1, 2, 3]));
+          return exit({}, 0);
         }).pipe(Effect.orDie),
     });
     const ran = (command: string) => commands.filter(({ args }) => args[0] === command);
@@ -168,8 +205,18 @@ const fakePool = (
       requests,
       commands,
       ran,
+      held,
       endLeases: () => {
-        renewStatus = 404;
+        for (const leaseId of held) endLease(leaseId);
+      },
+      refuseReleases: () => {
+        releaseStatus = 503;
+      },
+      setCatalogStatus: (next: number) => {
+        catalogStatus = next;
+      },
+      holdCloses: (hold: NonNullable<typeof options.holdOpen>) => {
+        holdClose = hold;
       },
       setStatusCode: (next: number) => {
         statusCode = next;
@@ -215,6 +262,28 @@ const makeHost = (
     Effect.provideService(ProcessRunner.ProcessRunner, pool.runner),
     Effect.provideService(Scope.Scope, scope),
   );
+
+/** Runs agent-device in a lease's session, as the thread's agent does. */
+const agentOn = Effect.fn(function* (
+  pool: Effect.Success<ReturnType<typeof fakePool>>,
+  ready: DeviceHost.DeviceHostReady,
+  leaseId: string,
+) {
+  const path = yield* Path.Path;
+  const { session, stateDir } = yield* ready.devices.agentEndpoint!(leaseId);
+  return (command: string) =>
+    pool.runner.run({
+      command: "node",
+      args: [
+        "/tools/agent-device.mjs",
+        command,
+        "--session",
+        session!,
+        "--config",
+        path.join(stateDir!, "agent-device.json"),
+      ],
+    });
+});
 
 describe("Simlock device host", () => {
   it.effect("leases a pool device for agents and serves its screen and input to the panel", () =>
@@ -598,6 +667,122 @@ describe("Simlock device host", () => {
       expect(yield* ready.devices.boot(iphone!, opener).pipe(Effect.flip)).toBeDefined();
       yield* Scope.close(scope, Exit.void);
     }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  it.effect("returns the lease of an open that fails after the grant, or says it could not", () =>
+    Effect.gen(function* () {
+      const pool = yield* fakePool({
+        failGrantedOpen: { error: { message: "Device is already in use." } },
+      });
+      const host = yield* makeHost(pool, config(), yield* Scope.make());
+      const ready = yield* host.ensureReady(() => Effect.void);
+      const [iphone] = (yield* ready.devices.list).devices;
+      const returned = yield* ready.devices.boot(iphone!, opener).pipe(Effect.flip);
+      expect(String(returned.cause)).toContain("Device is already in use.");
+      expect(String(returned.cause)).not.toContain("still holds");
+      expect([...pool.held]).toEqual([]);
+
+      pool.refuseReleases();
+      const kept = yield* ready.devices.boot(iphone!, opener).pipe(Effect.flip);
+      expect(String(kept.cause)).toContain("Device is already in use.");
+      expect(String(kept.cause)).toContain("Simlock still holds its lease lease-2");
+      expect([...pool.held]).toEqual(["lease-2"]);
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  // On 25.12.2026 this left a session on the worker that refused every later emulator there.
+  it.effect.each(["the next renewal", "device_close"] as const)(
+    "returns the lease an agent took by closing its session and going on, at %s",
+    (noticedAt) =>
+      Effect.gen(function* () {
+        const pool = yield* fakePool();
+        const ended = yield* Deferred.make<void>();
+        const host = yield* makeHost(
+          pool,
+          config(),
+          yield* Scope.make(),
+          undefined,
+          Deferred.succeed(ended, undefined),
+        );
+        const ready = yield* host.ensureReady(() => Effect.void);
+        const pixel = (yield* ready.devices.list).devices.find(
+          (device) => device.platform === "android",
+        )!;
+        const leaseId = yield* ready.devices.boot(pixel, opener);
+        const agent = yield* agentOn(pool, ready, leaseId);
+        yield* agent("close");
+        yield* agent("snapshot");
+        expect([...pool.held]).toEqual(["lease-2"]);
+
+        if (noticedAt === "device_close")
+          yield* ready.devices.shutdown({ id: leaseId, platform: "android" });
+        else {
+          yield* TestClock.adjust("2 minutes");
+          yield* Deferred.await(ended);
+        }
+        expect([...pool.held]).toEqual([]);
+        expect(yield* ready.devices.boot(pixel, opener)).toBe("lease-3");
+      }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  it.effect("returns the lease an agent took even when the host stops meanwhile", () =>
+    Effect.gen(function* () {
+      const pool = yield* fakePool();
+      const scope = yield* Scope.make();
+      const host = yield* makeHost(pool, config(), scope);
+      const ready = yield* host.ensureReady(() => Effect.void);
+      const [iphone] = (yield* ready.devices.list).devices;
+      const agent = yield* agentOn(pool, ready, yield* ready.devices.boot(iphone!, opener));
+      yield* agent("close");
+      yield* agent("snapshot");
+      const hold = {
+        entered: yield* Deferred.make<void>(),
+        proceed: yield* Deferred.make<void>(),
+      };
+      pool.holdCloses(hold);
+      yield* TestClock.adjust("2 minutes");
+      yield* Deferred.await(hold.entered);
+      const stopping = yield* Scope.close(scope, Exit.void).pipe(Effect.forkChild);
+      yield* Deferred.succeed(hold.proceed, undefined);
+      yield* Fiber.join(stopping);
+      expect([...pool.held]).toEqual([]);
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  // The catalog T3 read before a boot of over a minute has expired after it.
+  it.effect("returns the lease when the device can't be listed after the grant", () =>
+    Effect.gen(function* () {
+      const holdOpen = {
+        entered: yield* Deferred.make<void>(),
+        proceed: yield* Deferred.make<void>(),
+      };
+      const pool = yield* fakePool({ holdOpen });
+      const host = yield* makeHost(pool, config(), yield* Scope.make());
+      const service = yield* DeviceService.makeWithHosts(new Map([["pool", host]]));
+      const opening = yield* service
+        .open({
+          threadId: opener.threadId,
+          hostId: "pool",
+          deviceId: DeviceId.make("simlock:android:Pixel 9"),
+          platform: "android",
+        })
+        .pipe(Effect.flip, Effect.forkChild);
+      yield* Deferred.await(holdOpen.entered);
+      yield* TestClock.adjust("61 seconds");
+      pool.setCatalogStatus(503);
+      yield* Deferred.succeed(holdOpen.proceed, undefined);
+      expect((yield* Fiber.join(opening)).message).toContain("Device list failed");
+      expect([...pool.held]).toEqual([]);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          layer,
+          NodePlatformCrypto.layer,
+          ServerSettings.layerTest({ enableDeviceSupport: true, enableAgentDeviceAccess: true }),
+        ),
+      ),
+    ),
   );
 
   const POOL_WORKERS = [

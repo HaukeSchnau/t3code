@@ -23,7 +23,9 @@ import * as Duration from "effect/Duration";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
+import * as Result from "effect/Result";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -32,8 +34,10 @@ import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAda
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
+import * as ProviderContinuationService from "../orchestration-v2/ProviderContinuationService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { layerWithRegistry } from "../../testkit/ProviderReplayHarness.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
@@ -108,6 +112,7 @@ function makeAdapter(
           startTurn: (turn) =>
             Effect.gen(function* () {
               const at = yield* DateTime.now;
+              const gate = gates.get(turn.threadId);
               const providerTurn = {
                 id: ProviderTurnId.make(`provider-turn:${turn.threadId}:${turn.runOrdinal}`),
                 providerThreadId: turn.providerThread.id,
@@ -128,7 +133,6 @@ function makeAdapter(
                   providerTurn: { ...providerTurn, status: "running", completedAt: null },
                 },
               ]);
-              const gate = gates.get(turn.threadId);
               if (gate !== undefined) yield* Deferred.await(gate);
               yield* publish([
                 {
@@ -202,12 +206,17 @@ const runtimeLayer = (cwd: string, gates: Map<ThreadId, Deferred.Deferred<void>>
     },
     ProviderAdapterRegistry.layerFromAdapters([makeAdapter(gates)]),
   );
+  const threadManagement = ThreadManagementService.layer.pipe(
+    Layer.provide(orchestrator),
+    Layer.provide(ServerSettings.layerTest()),
+    Layer.provide(CommandReceiptStore.layer),
+  );
   return Layer.mergeAll(
     orchestrator,
-    ThreadManagementService.layer.pipe(
-      Layer.provide(orchestrator),
-      Layer.provide(ServerSettings.layerTest()),
-      Layer.provide(CommandReceiptStore.layer),
+    threadManagement,
+    ProviderContinuationService.layer.pipe(
+      Layer.provide(Layer.mergeAll(orchestrator, threadManagement, IdAllocator.layer)),
+      Layer.provide(NodeCrypto.layer),
     ),
     ProjectStore.layer,
     NodeServices.layer,
@@ -219,6 +228,7 @@ const runtimeLayer = (cwd: string, gates: Map<ThreadId, Deferred.Deferred<void>>
 const withRuntime = <A, E>(
   body: (input: {
     readonly cwd: string;
+    readonly gates: Map<ThreadId, Deferred.Deferred<void>>;
     readonly release: Effect.Effect<void>;
     readonly createThread: (
       threadId: ThreadId,
@@ -280,6 +290,7 @@ const withRuntime = <A, E>(
         yield* createThread(targetId, "Fix login");
         return yield* body({
           cwd,
+          gates,
           release: Deferred.succeed(gate, undefined).pipe(Effect.asVoid),
           createThread,
           send,
@@ -324,6 +335,25 @@ const awaitRunFinished = (threadId: ThreadId) =>
   });
 
 const awaitTargetFinished = awaitRunFinished(targetId);
+
+/** The first of the parent's delegated tasks to have its result. */
+const awaitTaskEnded = (parentId: ThreadId) =>
+  Effect.gen(function* () {
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    return yield* threads
+      .streamStoredEventsFrom({
+        threadId: parentId,
+        afterSequence: 0,
+        eventType: "subagent.updated",
+      })
+      .pipe(
+        Stream.filter(
+          ({ event }) => event.type === "subagent.updated" && event.payload.result !== null,
+        ),
+        Stream.runHead,
+        Effect.map(Option.getOrThrow),
+      );
+  });
 
 /** Runs `effect` with the wall clock moved forward, so a sweep sees time that has not passed. */
 const later =
@@ -511,6 +541,215 @@ describe("thread watches", () => {
           assert.lengthOf(yield* notificationMessages(otherWatcher), 0);
         }),
       ),
+  );
+});
+
+describe("a delegated child's watch", () => {
+  it.live.each([
+    { ends: "fires", wakes: true },
+    { ends: "passes its deadline", wakes: true },
+    { ends: "is cancelled", wakes: false },
+    { ends: "outlives a restart", wakes: true },
+    { ends: "goes with its stopped child", wakes: false },
+    { ends: "goes with its archived child", wakes: false },
+  ])("holds its task until it $ends", ({ ends, wakes }) =>
+    withRuntime(({ gates, send }) =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const threads = yield* ThreadManagementService.ThreadManagementService;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        // The target's gated turn delegates; the child waits for the watcher thread's first run.
+        yield* send(targetId, "delegate");
+        const [parentRun] = (yield* threads.getThreadRecords(targetId, ["runs"])).runs;
+        const commandId = CommandId.make(`command:delegate:${ends}`);
+        const childId = IdAllocator.derive.delegatedTaskThread({ commandId });
+        const childGate = yield* Deferred.make<void>();
+        gates.set(childId, childGate);
+        yield* orchestrator.dispatch({
+          type: "delegated_task.request",
+          commandId,
+          parentThreadId: targetId,
+          parentRunId: parentRun!.id,
+          parentNodeId: parentRun!.rootNodeId!,
+          task: "Wait for CI.",
+          modelSelection: selection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          completionWake: "always",
+          createdBy: "agent",
+          creationSource: "mcp",
+        });
+
+        const taskEnded = awaitTaskEnded(targetId);
+        const deadlineAt = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const watches = yield* AgentWatches.make;
+            yield* watches.start;
+            const { watchId, deadlineAt } = yield* watches.create({
+              watcherThreadId: childId,
+              source: { type: "thread", threadId: watcherId },
+            });
+            if (ends === "is cancelled") {
+              yield* watches.cancel({ watcherThreadId: childId, watchId });
+            }
+            yield* Deferred.succeed(childGate, undefined);
+            yield* awaitRunFinished(childId);
+            if (ends === "fires") {
+              yield* send(watcherId, "ci");
+              yield* awaitNotifications(childId, 1);
+            }
+            if (ends === "goes with its stopped child" || ends === "goes with its archived child") {
+              yield* orchestrator.dispatch({
+                type: ends === "goes with its stopped child" ? "thread.stop" : "thread.archive",
+                commandId: CommandId.make(`command:end:${ends}`),
+                threadId: childId,
+              });
+              yield* taskEnded;
+              const [closed] = yield* watches.list({
+                watcherThreadId: childId,
+                includeClosed: true,
+              });
+              assert.equal(closed?.state, "closed");
+            }
+            return deadlineAt;
+          }),
+        );
+        if (ends === "passes its deadline") {
+          yield* sql`UPDATE agent_watches SET deadline_at = '2026-01-01T00:00:00.000Z'`;
+        }
+        if (ends === "outlives a restart") {
+          yield* send(watcherId, "ci");
+          yield* awaitRunFinished(watcherId);
+        }
+        const restarted = yield* AgentWatches.make;
+        yield* restarted.start;
+
+        const ended = yield* taskEnded;
+        const childRuns = yield* threads
+          .streamStoredEventsFrom({ threadId: childId, afterSequence: 0, eventType: "run.updated" })
+          .pipe(
+            Stream.filter(
+              ({ event }) => event.type === "run.updated" && event.payload.status === "completed",
+            ),
+            Stream.take(wakes ? 2 : 1),
+            Stream.runCollect,
+          );
+        assert.isAbove(ended.sequence, Array.from(childRuns).at(-1)!.sequence);
+        // Without a deadline of its own, a forgotten watch would hold the parent for good.
+        assert.isNotNull(deadlineAt);
+      }),
+    ),
+  );
+
+  it.live("keeps the follow-up it was opened for, after a subagent's answer woke the child", () =>
+    withRuntime(({ gates, send }) =>
+      Effect.gen(function* () {
+        const threads = yield* ThreadManagementService.ThreadManagementService;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const watches = yield* AgentWatches.make;
+        const runsReach = (threadId: ThreadId, status: "running" | "completed", ordinal: number) =>
+          threads
+            .streamStoredEventsFrom({ threadId, afterSequence: 0, eventType: "run.updated" })
+            .pipe(
+              Stream.filterMap(({ event }) =>
+                event.type === "run.updated" &&
+                event.payload.status === status &&
+                event.payload.ordinal === ordinal
+                  ? Result.succeed(event.payload)
+                  : Result.failVoid,
+              ),
+              Stream.runHead,
+              Effect.map(Option.getOrThrow),
+            );
+        /** The turn has taken its gate, so the next one can be set. */
+        const turnStarts = (threadId: ThreadId, ordinal: number) =>
+          threads
+            .streamStoredEventsFrom({
+              threadId,
+              afterSequence: 0,
+              eventType: "provider-turn.updated",
+            })
+            .pipe(
+              Stream.filter(
+                ({ event }) =>
+                  event.type === "provider-turn.updated" &&
+                  event.payload.nativeTurnRef?.nativeId === `native-turn:${threadId}:${ordinal}`,
+              ),
+              Stream.runHead,
+            );
+        const gate = Effect.fnUntraced(function* (threadId: ThreadId) {
+          const deferred = yield* Deferred.make<void>();
+          gates.set(threadId, deferred);
+          return Deferred.succeed(deferred, undefined);
+        });
+        const delegate = Effect.fnUntraced(function* (parentId: ThreadId, ordinal: number) {
+          const { id, rootNodeId } = yield* runsReach(parentId, "running", ordinal);
+          yield* orchestrator.dispatch({
+            type: "delegated_task.request",
+            commandId: CommandId.make(`command:delegate-from:${parentId}`),
+            parentThreadId: parentId,
+            parentRunId: id,
+            parentNodeId: rootNodeId!,
+            task: "Help.",
+            modelSelection: selection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            completionWake: "always",
+            createdBy: "agent",
+            creationSource: "mcp",
+          });
+        });
+        const childOf = (parentId: ThreadId) =>
+          IdAllocator.derive.delegatedTaskThread({
+            commandId: CommandId.make(`command:delegate-from:${parentId}`),
+          });
+        const childId = childOf(targetId);
+        const reviewerId = childOf(childId);
+
+        yield* send(targetId, "delegate");
+        yield* delegate(targetId, 1);
+        yield* awaitTaskEnded(targetId);
+
+        // The follow-up's turn starts a reviewer and ends.
+        const endFollowUp = yield* gate(childId);
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "agent",
+          creationSource: "mcp",
+          senderThreadId: targetId,
+          commandId: CommandId.make("command:follow-up"),
+          threadId: childId,
+          messageId: MessageId.make("message:follow-up"),
+          text: "Get it reviewed and merged.",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+        });
+        const endReview = yield* gate(reviewerId);
+        yield* delegate(childId, 2);
+        yield* turnStarts(reviewerId, 1);
+        yield* turnStarts(childId, 2);
+        const endWake = yield* gate(childId);
+        yield* endFollowUp;
+        yield* runsReach(childId, "completed", 2);
+
+        // The review's answer wakes the child, which then waits for CI.
+        yield* endReview;
+        yield* runsReach(childId, "running", 3);
+        yield* watches.create({
+          watcherThreadId: childId,
+          source: { type: "thread", threadId: watcherId },
+        });
+        yield* endWake;
+        yield* runsReach(childId, "completed", 3);
+        yield* send(watcherId, "ci");
+        const woken = yield* runsReach(childId, "completed", 4);
+
+        const { subagents } = yield* threads.getThreadRecords(targetId, ["subagents"]);
+        assert.lengthOf(subagents, 2);
+        const followUp = subagents.find((task) => task.prompt.startsWith("Get it reviewed"));
+        assert.equal(woken.delegatedTaskId, followUp?.id);
+      }),
+    ),
   );
 });
 
