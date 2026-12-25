@@ -17,6 +17,7 @@ import {
   RuntimeRequestId,
   RunId,
   ThreadId,
+  type ThreadPullRequestLink,
   TurnItemId,
 } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -27,6 +28,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -124,7 +126,7 @@ const makeLayer = (options?: {
           ),
     ),
   );
-  const base = Layer.mergeAll(layerCore, layerReceipts, layerSettings, layerMgmt).pipe(
+  const base = Layer.mergeAll(layerCore, layerReceipts, layerSettings, layerMgmt, layerDb).pipe(
     Layer.provideMerge(NodeCrypto.layer),
   );
   return options?.agentScope === undefined ? base : base.pipe(Layer.provide(options.agentScope));
@@ -992,6 +994,167 @@ it.effect(
       });
       expect((yield* waitUnscoped).resultRun?.id).toBe("wake-2");
     }).pipe(Effect.provide(makeLayer())),
+);
+
+it.effect("waitForThread holds a run for its open watches and answers with the run they woke", () =>
+  Effect.gen(function* () {
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const sink = yield* EventSink.EventSinkV2;
+    const sql = yield* SqlClient.SqlClient;
+    const now = yield* DateTime.now;
+    const startedAt = DateTime.formatIso(now);
+    const later = DateTime.add(now, { minutes: 1 });
+    const watched = {
+      host: "github.com",
+      repository: "acme/app",
+      number: 7,
+      url: "https://github.com/acme/app/pull/7",
+      source: "agent",
+      linkedAt: startedAt,
+      snapshot: null,
+      stack: null,
+      watch: {
+        startedAt,
+        headSha: null,
+        failedChecks: [],
+        passed: false,
+        passedChecks: [],
+        remarksThrough: startedAt,
+        remarkIds: [],
+        conflicting: false,
+        wakes: 0,
+        checksPending: true,
+      },
+    } satisfies ThreadPullRequestLink;
+    const stamp = {
+      host: watched.host,
+      repository: watched.repository,
+      number: watched.number,
+      watchStartedAt: startedAt,
+      headSha: null,
+    };
+    const thread = makeThread(ThreadId.make("thread:watch-wait"), now, {
+      pullRequests: [watched],
+    });
+    const asked = makeRun(thread.id, RunId.make("asked"), now);
+    // The caller's next message, a task of its own, runs while the first one still waits.
+    const followUp = makeRun(thread.id, RunId.make("follow-up"), later, { ordinal: 2 });
+    const wake = makeRun(thread.id, RunId.make("wake"), DateTime.add(later, { minutes: 1 }), {
+      ordinal: 3,
+    });
+    const says = (run: typeof asked, message: Partial<Parameters<typeof makeMessage>[3]> = {}) => [
+      runEvent(`run:${run.id}`, "run.created", run),
+      messageUpdatedEvent(
+        `message:${run.id}`,
+        makeMessage(thread.id, run.userMessageId, now, { role: "user", runId: run.id, ...message }),
+      ),
+    ];
+    yield* sql`INSERT INTO agent_watches ${sql.insert({
+      watch_id: "deploy",
+      watcher_thread_id: thread.id,
+      label: "The deploy ends",
+      source_json: JSON.stringify({ type: "command", command: "tail -f log", cwd: "/" }),
+      state: "open",
+      generation: 0,
+      created_at: startedAt,
+    })}`;
+    yield* sink.write({
+      events: [threadCreatedEvent("thread", thread), ...says(asked), ...says(followUp)],
+    });
+    const wait = (runId: RunId) =>
+      Effect.gen(function* () {
+        const waiter = yield* threads
+          .waitForThread({
+            threadId: thread.id,
+            projectId: thread.projectId,
+            runId,
+            untilDelegatedWorkSettled: true,
+            timeoutMs: 1_000,
+          })
+          .pipe(Effect.forkChild);
+        yield* TestClock.adjust(1_000);
+        return (yield* Fiber.join(waiter)).resultRun?.id;
+      });
+
+    expect(yield* wait(asked.id)).toBeUndefined();
+    // Watches the first run opened don't hold the follow-up's own answer.
+    expect(yield* wait(followUp.id)).toBe(followUp.id);
+
+    yield* sql`UPDATE agent_watches SET state = 'closed'`;
+    expect(yield* wait(asked.id)).toBeUndefined();
+
+    // The checks finish and wake the thread; somebody steers a message into that run.
+    yield* sink.write({
+      events: [
+        {
+          id: EventId.make("checks-finished"),
+          type: "thread.metadata-updated",
+          threadId: thread.id,
+          occurredAt: later,
+          payload: {
+            ...thread,
+            pullRequests: [{ ...watched, watch: { ...watched.watch, checksPending: false } }],
+          },
+        },
+        ...says(wake, {
+          notification: {
+            source: {
+              kind: "monitor",
+              pullRequest: stamp,
+            },
+            outcome: "updated",
+            summary: "#7: checks passed",
+          },
+        }),
+        messageUpdatedEvent(
+          "steered",
+          makeMessage(thread.id, MessageId.make("steered"), later, {
+            role: "user",
+            runId: wake.id,
+          }),
+        ),
+      ],
+    });
+    expect(yield* wait(asked.id)).toBe(wake.id);
+    expect(yield* wait(followUp.id)).toBe(followUp.id);
+
+    // The follow-up pushes to the watched pull request, so the next wait and its wake are its own.
+    const heldSince = DateTime.formatIso(later);
+    const linkOf = (checksPending: boolean) =>
+      ({
+        id: EventId.make(`pushed:${checksPending}`),
+        type: "thread.pull-request-link-updated",
+        threadId: thread.id,
+        occurredAt: later,
+        payload: { ...watched, watch: { ...watched.watch, checksPending, heldSince } },
+      }) as const;
+    yield* sink.write({ events: [linkOf(true)] });
+    expect(yield* wait(followUp.id)).toBeUndefined();
+    expect(yield* wait(asked.id)).toBe(wake.id);
+
+    // Its wake queues behind somebody else's message, with nothing left to watch.
+    const latest = DateTime.add(later, { minutes: 2 });
+    const busy = makeRun(thread.id, RunId.make("busy"), latest, { ordinal: 4, status: "running" });
+    const second = makeRun(thread.id, RunId.make("second-wake"), latest, {
+      ordinal: 5,
+      status: "queued",
+      startedAt: null,
+    });
+    yield* sink.write({
+      events: [
+        linkOf(false),
+        ...says(busy),
+        ...says(second, {
+          notification: {
+            source: { kind: "monitor", pullRequest: { ...stamp, heldSince } },
+            outcome: "updated",
+            summary: "#7: closed",
+          },
+        }),
+      ],
+    });
+    expect(yield* wait(followUp.id)).toBeUndefined();
+  }).pipe(Effect.provide(makeLayer())),
 );
 
 it.effect("forceStopThread refuses once a newer run has started without killing anything", () => {
