@@ -215,7 +215,8 @@ const runtimeLayer = (cwd: string, gates: Map<ThreadId, Deferred.Deferred<void>>
     orchestrator,
     threadManagement,
     ProviderContinuationService.layer.pipe(
-      Layer.provide(Layer.mergeAll(orchestrator, threadManagement)),
+      Layer.provide(Layer.mergeAll(orchestrator, threadManagement, IdAllocator.layer)),
+      Layer.provide(NodeCrypto.layer),
     ),
     ProjectStore.layer,
     NodeServices.layer,
