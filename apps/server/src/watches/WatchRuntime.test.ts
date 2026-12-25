@@ -1,5 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Ref from "effect/Ref";
 
@@ -62,6 +63,15 @@ describe("runWatchCommand", () => {
       const { outcome, batches } = yield* collect("printf 'one\\ntwo\\n'; echo three >&2; exit 3");
       assert.deepEqual(outcome, { type: "exited", exitCode: 3 });
       assert.sameMembers(batches.flat(), ["one", "two", "three"]);
+    }),
+  );
+
+  // Vitest sets NODE_ENV for this process, as T3's release does for the server.
+  it.live("runs the command without the server's NODE_ENV", () =>
+    Effect.gen(function* () {
+      const { batches } = yield* collect('echo "NODE_ENV=$NODE_ENV HOME=$HOME"');
+      const home = (yield* HostProcess.Environment).HOME;
+      assert.deepEqual(batches, [[`NODE_ENV= HOME=${home}`]]);
     }),
   );
 
