@@ -308,7 +308,7 @@ export function derivePendingBackgroundWork(input: {
   }
   // A rewind leaves the thread's pull request and agent watches in place.
   if (input.latestRun == null || input.latestRun.status === "rolled_back") {
-    return [...pullRequestWatchTasks(input.pullRequests), ...agentWatchTasks(input.watches)];
+    return threadWatchTasks({ pullRequests: input.pullRequests, watches: input.watches });
   }
   if (!SETTLED_FOR_BACKGROUND_WAIT_RUN_STATUSES.has(input.latestRun.status)) {
     return [];
@@ -385,8 +385,12 @@ export function derivePendingBackgroundWork(input: {
     }
   }
 
-  for (const task of pullRequestWatchTasks(input.pullRequests)) byTaskId.set(task.taskId, task);
-  for (const task of agentWatchTasks(input.watches)) byTaskId.set(task.taskId, task);
+  for (const task of threadWatchTasks({
+    pullRequests: input.pullRequests,
+    watches: input.watches,
+  })) {
+    byTaskId.set(task.taskId, task);
+  }
 
   // Follow-up tasks can share a child thread; the pending list counts agents, not messages.
   const childKeys = new Set<string>();
@@ -566,6 +570,14 @@ export function pullRequestWatchTaskId(
   link: Pick<ThreadPullRequestLink, "host" | "repository" | "number">,
 ) {
   return `${PULL_REQUEST_WATCH_TASK_ID}${link.host.toLowerCase()}/${link.repository.toLowerCase()}#${link.number}`;
+}
+
+/** The thread's pull request and `t3_watch` watches, which no provider thread's roster lists. */
+export function threadWatchTasks(input: {
+  readonly pullRequests: ReadonlyArray<PendingBackgroundWorkPullRequest> | undefined;
+  readonly watches: ReadonlyArray<PendingBackgroundWorkWatch> | undefined;
+}): ReadonlyArray<PendingBackgroundWorkTask> {
+  return [...pullRequestWatchTasks(input.pullRequests), ...agentWatchTasks(input.watches)];
 }
 
 function pullRequestWatchTasks(

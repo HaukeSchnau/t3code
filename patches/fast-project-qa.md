@@ -43,8 +43,7 @@ plus the fork lockfile checks.
 - Server-test temporary files live below T3 Code's persistent CI cache. The worker's private `/tmp`
   is intentionally small and cannot hold concurrent copies of realistic workspaces.
 - `.calder/ci.ts` runs the QA tools directly, one step each: formatting and the type-aware lint,
-  split in two (next bullet), `knip:check`, the generated GraphQL drift checks (`graphql`), `build:desktop` with the preload
-  verifier and upstream's built web client boot check (`desktop-build`), `cargo fmt --check` and `cargo test` of the three Rust crates upstream
+  split in two (next bullet), `knip:check`, the generated GraphQL drift checks (`graphql`), `cargo fmt --check` and `cargo test` of the three Rust crates upstream
   checks (`rust`), `lint:mobile`, the `.github/scripts` tests, upstream's PR-asset rejection, the
   marketing site's `astro check`, a test step for each package with a sizeable suite, one for the small packages,
   one for the repository scripts, the release smoke, and the fork and deploy lockfile checks.
@@ -70,14 +69,18 @@ plus the fork lockfile checks.
   because npm's Electron doesn't run on NixOS. It packages an unsigned macOS app (`--target dir`)
   and launches it in m1's GUI session, where the Calder agent runs, against
   `scripts/fixtures/desktop-launch/statev2.sqlite`. The step fails when the app can't migrate that
-  database or doesn't show its seeded thread. It reads the same packages as `desktop-build`, plus
-  the packaging and check scripts and the fixture. It is a check, so a change to the server, web or
+  database or doesn't show its seeded thread. It reads the web, server and desktop packages, what they
+  depend on, the packaging and check scripts and the fixture. It is a check, so a change to the server, web or
   desktop app waits for m1 before it deploys. On m1 the package took under a minute and the launch
   seven seconds.
 - `desktop-launch-linux` runs the same check on Linux in Calder's sandboxed pull-request units, so
   a pull request proves the launch before it merges. It packages `--target dir` and launches the
-  app under Xvfb inside an FHS environment (`devShells.ci-desktop`). It covers the migration and the
+  app under Xvfb inside an FHS environment (`devShells.ci-desktop`). The packaging runs `build:desktop`, so
+  the step also runs the preload verifier and upstream's built web client boot check on those bundles. It covers the migration and the
   shared app, not macOS-only breakage, which stays with `desktop-launch`.
+- Pull requests into `main` skip `desktop-launch` and every Nix build (`forRelease` in
+  `.calder/ci.ts`), since nothing deploys `main`. A release or macOS launch that breaks only there
+  shows at the next refresh of `redesign`, whose pull requests and pushes run everything.
 - The fork replaces upstream's fixture with its own. Upstream's records upstream migration ids:
   a fork build skips the fork migrations at those ids and re-runs upstream's under their fork ids,
   and fails at `73_ProjectionThreadTitleState`. `apps/server/scripts/desktop-launch-fixture.ts`
@@ -95,14 +98,13 @@ plus the fork lockfile checks.
   `iconutil`. Keep both when upstream changes either file; they could go if pull requests' steps
   ran in a macOS VM with their own session.
 - Upstream's `changes` job skips jobs a change cannot affect; Calder reuses a step whose inputs are
-  unchanged instead. Knip reads the whole repository and runs on every change. `desktop-build` reads
-  the web, server and desktop packages, what they depend on, and the committed SPDX license
-  templates in `third-party-licenses/`. `graphql`, `rust`, `lint-mobile` and
+  unchanged instead. Knip reads the whole repository and runs on every change. The desktop launch
+  checks count the committed SPDX license templates in `third-party-licenses/` too. `graphql`, `rust`, `lint-mobile` and
   `github-scripts` read only their generator inputs, crates, native sources and workflow scripts.
 - `rust` and `lint-mobile` run in `.#ci-native`, which adds Rust, SwiftLint, ktlint and detekt to `.#ci`,
   so the other steps' workers don't fetch Rust and a JDK. Upstream lints the native sources on macOS;
   Calder lints them on Linux, where nixpkgs' SwiftLint has no SourceKit and skips the rules that need
-  it (`statement_position` in the current config). `desktop-build` builds the bundles on Linux;
+  it (`statement_position` in the current config). Release
   packaging and signing stay with `desktop-package` on the Apple builder.
 - The server, web, mobile, desktop, client-runtime and shared suites run file by file (Calder's `each`
   over `Files.imports`). A test file runs again only when it, something it imports or its package's
@@ -129,12 +131,22 @@ plus the fork lockfile checks.
   there, add it to the config's list. The server's `shared` project has its own
   `sequence.groupOrder`: Vitest rejects a repo-root run (as in `check:changed`) whose projects share
   a group but not a worker count, and `fileParallelism: false` gives it one worker.
+  `apps/server/vitest.config.ts` takes the root config's `include` out and gives each project its own:
+  Vitest appends a project's `include` to an inherited one, so when the 15 Dec sync set one in the
+  root config, `isolated` ran the whole server suite a second time.
 - A test that reads repository files its imports don't show names them through `new URL(…, import.meta.url)`,
   which Calder follows, a directory with everything in it: the triage prompt test names the triage playbook,
   `apps/mobile/src/dependency-graph.test.ts` the mobile source tree, and the web and mobile
   `reactCompilerCoverage.test.ts` the source trees they compile. Upstream reads these by plain paths, so
   keep the URLs when it changes those files, and do the same in a test that starts reading files by path.
   Where no URL can name them, a `// calder: always` comment line makes the test run every time.
+- `test-mobile` names `apps/mobile/vitest.config.ts` as a file instead of following its imports. The
+  config holds `new URL("./src", import.meta.url)`, which Calder counts as the whole folder, so every
+  mobile change ran all 296 test files.
+- Tests that open a workflow database on disk use `SqlitePersistence.layerWithoutMigrations`, which has
+  the server's connection settings (WAL, `synchronous = NORMAL`). SQLite's defaults sync the disk several
+  times per commit: one workflow test spent 47 of its 63 seconds in 5,000 syncs, and timed out
+  whenever a host's disk was busy.
 - The web `browser` project runs `*.browser.test.{ts,tsx}` in headless Chromium. Playwright's own
   download does not run on NixOS, so `.#ci` points it at a Nix build of Playwright's headless shell through
   `T3CODE_BROWSER_TEST_CHROMIUM` (see [NixOS CI portability](nixos-ci-portability.md)). It runs as

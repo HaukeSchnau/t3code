@@ -127,6 +127,8 @@ export const ThreadPullRequestWatch = Schema.Struct({
   checksPending: Schema.optional(Schema.Boolean),
   /** When a push cleared the checks answer, until the host catches up. */
   pushedAt: Schema.optional(IsoDateTime),
+  /** Fork: when the agent last pushed, reran checks or watched again, so whose wait it is now. */
+  heldSince: Schema.optional(IsoDateTime),
   /** How long the watch holds its thread. Absent means until every check finished. */
   until: Schema.optional(Schema.Literal("merged")),
   /** Set on an ended watch when Stop cleared it, so the next turn is told once. */

@@ -1043,7 +1043,8 @@ export const layerWithOptions = (
             launchSlot &&
             effect.request.type === "provider-turn.start" &&
             effect.attemptCount === 1 &&
-            effect.commandId === `command:restart-resend:${effect.request.runId}`
+            (effect.commandId === `command:restart-resend:${effect.request.runId}` ||
+              effect.commandId === EffectOutbox.startQueuedCommandId(effect.request.runId))
               ? {
                   ...launchSlot,
                   setResendWaiting: (waiting: boolean) =>

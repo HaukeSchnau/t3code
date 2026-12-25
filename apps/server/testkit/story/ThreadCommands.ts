@@ -23,6 +23,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
 import type * as Orchestrator from "../../src/orchestration-v2/Orchestrator.ts";
+import { threadPullRequestsOf } from "../../src/sourceControl/threadPullRequests.ts";
 import { clip } from "./Match.ts";
 import { StepFailed } from "./Report.ts";
 
@@ -107,7 +108,7 @@ const delegatedTask = (
 interface SendOptions {
   readonly attachments?: ReadonlyArray<ChatAttachment>;
   readonly modelSelection?: ModelSelection;
-  readonly createdBy?: "user" | "agent";
+  readonly createdBy?: "user" | "agent" | "system";
   readonly creationSource?: "web" | "mcp" | "provider" | "server";
   readonly senderThreadId?: ThreadId;
   readonly linkedSender?: OrchestrationV2LinkedSender;
@@ -268,6 +269,36 @@ export const Thread = {
     threadId,
     build: (ctx, tid) =>
       Effect.succeed({ type: "thread.stop", commandId: ctx.nextCommandId("stop"), threadId: tid }),
+  }),
+
+  snooze: (threadId: ThreadId): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: "thread.snooze",
+    threadId,
+    build: (ctx, tid) =>
+      Effect.succeed({
+        type: "thread.snooze",
+        commandId: ctx.nextCommandId("snooze"),
+        threadId: tid,
+        snoozedUntil: "2100-01-01T00:00:00.000Z",
+      }),
+  }),
+
+  /** Records a step of the thread's move to another host, or null once the move is undone. */
+  move: (threadId: ThreadId, state: "moving" | "moved" | null): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: `thread.move.set (${state ?? "undone"})`,
+    threadId,
+    build: (ctx, tid) =>
+      Effect.succeed({
+        type: "thread.move.set",
+        commandId: ctx.nextCommandId("move"),
+        threadId: tid,
+        move:
+          state === null
+            ? null
+            : { state, moveId: "move-1", label: "elsewhere", at: "2026-12-24T12:00:00.000Z" },
+      }),
   }),
 
   stopSubagent: (parentThreadId: ThreadId, child: ThreadId): CommandBuilder => ({
@@ -653,6 +684,48 @@ export const Thread = {
         watching: true,
         link: { url: `https://github.com/pingdotgg/t3code/pull/${number}`, source: "agent" },
       }),
+  }),
+
+  /** The watch worker's answer for a pull request's head, with the wake it sends for failed checks. */
+  watchRead: (
+    threadId: ThreadId,
+    number: number,
+    read: { readonly headSha: string; readonly failed?: string },
+  ): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: `watchRead (#${number} at ${read.headSha})`,
+    threadId,
+    build: Effect.fn("Story.Thread.watchRead")(function* (ctx, tid) {
+      const watch = yield* orFail(
+        threadPullRequestsOf((yield* projectionOf(ctx.orchestrator, tid)).thread).find(
+          (link) => link.number === number,
+        )?.watch,
+        `Thread.watchRead: ${tid} does not watch #${number}`,
+      );
+      return {
+        type: "thread.pull-request-watch.sync" as const,
+        commandId: ctx.nextCommandId("watch-read"),
+        threadId: tid,
+        host: "github.com",
+        repository: "pingdotgg/t3code",
+        number,
+        startedAt: watch.startedAt,
+        watch: { ...watch, headSha: read.headSha, checksPending: false, wakes: 1 },
+        ...(read.failed === undefined
+          ? {}
+          : {
+              wake: {
+                messageId: ctx.nextMessageId("wake"),
+                text: read.failed,
+                notification: {
+                  source: { kind: "monitor" as const },
+                  outcome: "updated" as const,
+                  summary: read.failed,
+                },
+              },
+            }),
+      };
+    }),
   }),
 
   unwatchPr: (threadId: ThreadId, number: number): CommandBuilder => ({

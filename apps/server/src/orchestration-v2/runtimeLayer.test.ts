@@ -5021,13 +5021,52 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         yield* restart;
         assert.deepEqual(yield* thread.runFor("first"), first);
         const start = Option.getOrThrow(yield* claim);
-        assert.deepEqual(start.request, { type: "provider-turn.start", runId: first.id });
+        assert.include(start.request, { type: "provider-turn.start", runId: first.id });
         // Another shutdown cuts the worker before it reaches the provider.
       }
       yield* restart;
       assert.include(yield* thread.runFor("first"), { status: "queued", queueHeld: true });
       assert.isTrue(Option.isNone(yield* claim));
     }).pipe(Effect.provide(Layer.fresh(layerTest))),
+  );
+
+  // A turn moves to a host with room after three minutes, which a restart must not start over.
+  it.effect.each(["mcp", "server"] as const)(
+    "counts the wait of a prompt the %s sent from before the restarts that cut it",
+    (creationSource) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const threadId = ThreadId.make(`restart-wait-${creationSource}`);
+        const thread = yield* queueTestThread(threadId);
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "agent",
+          creationSource,
+          commandId: CommandId.make(`${threadId}:message:prompt`),
+          threadId,
+          messageId: MessageId.make(`${threadId}:message:prompt`),
+          text: "prompt",
+          attachments: [],
+          modelSelection,
+          dispatchMode: { type: "start_immediately" },
+        });
+        const { id } = yield* thread.runFor("prompt");
+        const waits = Effect.map(outbox.waitingTurnStarts, (starts) =>
+          starts.filter((start) => start.runId === id).map(({ since }) => since),
+        );
+        const before = yield* waits;
+        assert.lengthOf(before, 1);
+        for (let restart = 0; restart < 2; restart++) {
+          yield* TestClock.adjust("4 minutes");
+          yield* recovery.reconcile("shutdown");
+          yield* TestClock.adjust("1 second");
+          yield* recovery.recover;
+          yield* orchestrator.resumeQueuedRuns;
+          assert.deepEqual(yield* waits, before);
+        }
+      }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 
   it.effect.each([
@@ -5223,8 +5262,10 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
             CommandId.make(`command:restart-resend:${run.id}`),
           );
           assert.deepEqual(
-            starts.filter((effect) => effect.status === "pending").map((effect) => effect.request),
-            [{ type: "provider-turn.start", runId: run.id }],
+            starts.flatMap(({ status, request }) =>
+              status === "pending" && request.type === "provider-turn.start" ? [request.runId] : [],
+            ),
+            [run.id],
           );
         });
         yield* recovery.reconcile(trigger);

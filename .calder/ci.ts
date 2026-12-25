@@ -1,4 +1,4 @@
-import { Files, Flake, Nix, Secret, Setup, Step, Task, cmd } from "@calder-ci/core";
+import { type Calder, Files, Flake, Nix, Secret, Setup, Step, Task, cmd } from "@calder-ci/core";
 import { Pnpm, Project, Vitest } from "@calder-ci/std";
 import { flake } from "./flake.ts";
 
@@ -114,31 +114,6 @@ const htmlRenderAssets = Task.make("html-render-assets", {
   ),
   run: cmd`vp run html-render:generate --check`,
 }).pipe(Step.timeout("5 minutes"));
-
-/**
- * The web, server and desktop bundles build, the preload bundle exposes the desktop bridge under
- * Electron's sandbox, and the built web client boots in Chromium. Linux builds the same bundles as
- * macOS; packaging and signing stay with `desktop-package`.
- */
-const desktopBuild = Task.make("desktop-build", {
-  shell,
-  setup: install,
-  inputs: Files.union(
-    Files.workspace("apps/desktop", "apps/server", "apps/web"),
-    Files.of(
-      "assets",
-      "native/browser-secret",
-      "native/libghostty-vt/LICENSE",
-      "scripts/lib",
-      "third-party-licenses",
-      "third-party-licenses.config.json",
-    ),
-  ),
-  run: sh(
-    "vp run build:desktop && node apps/desktop/scripts/verify-preload-bundle.mjs && " +
-      "node apps/web/scripts/verify-built-boot.ts",
-  ),
-}).pipe(Step.timeout("30 minutes"));
 
 const nativeShell = flake.devShells["ci-native"];
 
@@ -282,11 +257,15 @@ const testMobile = Vitest.files({
   name: "test-mobile",
   dir: "apps/mobile",
   tests: ["**/*.test.ts", "**/*.test.tsx"],
-  // The config loads babel.config.js through `require`, which `Files.imports` doesn't follow.
+  // The Vitest config is listed as a file: following it would count all of apps/mobile/src, which it
+  // names in a URL. It loads babel.config.js through `require`, which `Files.imports` doesn't follow.
   inputs: Files.union(
-    Files.of("apps/mobile/babel.config.js"),
-    Files.imports(["apps/mobile/vitest.config.ts", ...setupFiles, aliases["expo-crypto"]]),
+    Files.of("apps/mobile/babel.config.js", "apps/mobile/vitest.config.ts"),
+    Files.imports([...setupFiles, "apps/mobile/src/i18n/testing.ts", aliases["expo-crypto"]]),
   ),
+  // Calder splits by duration, so reactCompilerCoverage.test.ts, which takes minutes, gets a job of its
+  // own. In one job with the rest it ran into the time limit on a busy host.
+  shards: 3,
   args: ["--config", "vitest.config.ts", "--project", "unit", "--project", "react", ...workers],
 }).pipe(Step.timeout("20 minutes"));
 
@@ -530,19 +509,23 @@ const desktopLaunch = Task.make("desktop-launch", {
 }).pipe(Step.timeout("30 minutes"));
 
 /**
- * The same check on Linux, unpacked (`--target dir`) and under Xvfb, so pull requests run it too.
+ * The same check on Linux, unpacked (`--target dir`) and under Xvfb. The packaging builds the web, server
+ * and desktop bundles, so two checks of those run here too: the preload bundle exposes the desktop bridge
+ * under Electron's sandbox, and the built web client boots in Chromium.
  * On Xvfb's default 640x480 screen the app collapses its sidebar and the check can't find the thread.
  */
 const desktopLaunchLinux = Task.make("desktop-launch-linux", {
   shell: flake.devShells["ci-desktop"],
   setup: install,
   inputs: desktopLaunchInputs,
-  run: cmd`desktop-fhs bash -c ${
+  run: sh(
     "set -euo pipefail; " +
-    "node scripts/build-desktop-artifact.ts --platform linux --target dir --output-dir desktop-launch-app; " +
-    'xvfb-run -a -s "-screen 0 1280x1024x24" node scripts/smoke-desktop-app.ts ' +
-    '--executable "$(echo "$PWD"/desktop-launch-app/linux*-unpacked/t3code)"'
-  }`,
+      "desktop-fhs node scripts/build-desktop-artifact.ts --platform linux --target dir --output-dir desktop-launch-app; " +
+      "node apps/desktop/scripts/verify-preload-bundle.mjs; " +
+      "node apps/web/scripts/verify-built-boot.ts; " +
+      'desktop-fhs xvfb-run -a -s "-screen 0 1280x1024x24" node scripts/smoke-desktop-app.ts ' +
+      '--executable "$(echo "$PWD"/desktop-launch-app/linux*-unpacked/t3code)"',
+  ),
   // node-pty compiles against the FHS environment's glibc, newer than upstream's Ubuntu ceiling.
   env: { T3CODE_DESKTOP_GLIBC_WITHOUT_CEILING: "1" },
 }).pipe(Step.timeout("30 minutes"));
@@ -591,12 +574,12 @@ const apps = (promote: Step.Any) => {
   return [desktopPublish, testflight, nativeClients];
 };
 
-export default Project.standard({
+const pipeline = Project.standard({
   flake,
   // Production runs the redesign bookmark: main plus Maria's redesign stack, refreshed by the weekly
-  // upstream sync (.agents/skills/upstream-sync). Pull requests to main keep their checks; a push to
-  // main runs nothing. Back to main, here and in fleet's legacy/hosts/srv-2/calder.nix, once upstream
-  // lands the redesign.
+  // upstream sync (.agents/skills/upstream-sync). Pull requests to main keep the checks no release
+  // needs (`forRelease`); a push to main runs nothing. Back to main, here and in fleet's
+  // legacy/hosts/srv-2/calder.nix, once upstream lands the redesign.
   defaultBranch: "redesign",
   // Every fleet host gets the Release built for its system: dev-hauke and the tower, and m1. `release`
   // is srv-1's and srv-2's, the controller's system.
@@ -609,7 +592,6 @@ export default Project.standard({
     knip,
     graphql,
     htmlRenderAssets,
-    desktopBuild,
     desktopLaunch,
     desktopLaunchLinux,
     rust,
@@ -642,3 +624,22 @@ export default Project.standard({
   // Runs every check from scratch, which also shows whether a test file's key misses something it reads.
   nightly: "0 3 * * *",
 });
+
+/**
+ * What only a release needs: every Nix build, and the packaged app's launch on m1, whose Linux twin
+ * stays. Nothing deploys main, so pull requests into it skip these. Fleet requires on main what this
+ * pipeline runs for them (its stacks/gitea.ts).
+ */
+const forRelease = (step: Step.Any) => step.kind === "build" || step === desktopLaunch;
+
+export default {
+  ...pipeline,
+  rules: pipeline.rules.flatMap((rule) =>
+    rule.trigger._tag === "PullRequest"
+      ? [
+          { ...rule, trigger: { ...rule.trigger, notInto: "main" } },
+          { ...rule, targets: rule.targets.filter((step) => !forRelease(step)) },
+        ]
+      : [rule],
+  ),
+} satisfies Calder.Project;
