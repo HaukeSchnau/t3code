@@ -1343,9 +1343,9 @@ function separateNeedsYou<T extends EnvironmentThreadShell>(
   };
 }
 
-function needLabelOf(thread: EnvironmentThreadShell): string | null {
+function needLabelOf(thread: EnvironmentThreadShell, resolve: M | undefined): string | null {
   const need = threadNeedsYou(thread);
-  return need === null ? null : threadNeedLabel(need);
+  return need === null ? null : threadNeedLabel(need, resolve);
 }
 
 export function buildThreadListItems(input: {
@@ -1381,6 +1381,8 @@ export function buildThreadListItems(input: {
   readonly toggledGroupKeys?: ReadonlySet<string>;
   /** Leads the list with the threads that need the user (patches/needs-you.md). */
   readonly needsYouSection?: boolean;
+  /** Puts the Needs you rows' labels in the user's language. */
+  readonly messages?: M;
 }): ThreadListLayout {
   const now = input.now;
   const pending =
@@ -1460,7 +1462,7 @@ export function buildThreadListItems(input: {
         snoozed: snoozedThreads.has(thread),
         pinned: pinnedThreads.has(thread),
         wokeAt: slim.has(thread) ? null : resolveThreadListWokeAt(thread, { now }),
-        needLabel: needsYouThreads.has(thread) ? needLabelOf(thread) : null,
+        needLabel: needsYouThreads.has(thread) ? needLabelOf(thread, input.messages) : null,
         isLast: index === results.length - 1,
       })),
       hiddenSettledCount: 0,
@@ -1512,7 +1514,7 @@ export function buildThreadListItems(input: {
       // Pinning matters again once the need ends; until then the row neither shows nor arranges it.
       pinned: false,
       wokeAt: resolveThreadListWokeAt(thread, { now }),
-      needLabel: needLabelOf(thread),
+      needLabel: needLabelOf(thread, input.messages),
       isLast: false,
     });
   }
