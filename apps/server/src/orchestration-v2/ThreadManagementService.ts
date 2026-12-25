@@ -1442,6 +1442,11 @@ const make = Effect.gen(function* () {
       );
     }
     if (input.askId !== undefined) {
+      if (answered.includes(input.askId)) {
+        return yield* reject(
+          "Nothing changed: an ask is either `answered` or changed. Leave out `askId` to ask something new.",
+        );
+      }
       const named = thread.asks?.find((ask) => ask.id === input.askId);
       if (named?.status !== "open") return yield* reject(endedAskProblem(named));
       if (!isDeclaredAsk(named)) {

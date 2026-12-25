@@ -398,16 +398,16 @@ function TriageCard(props: {
             {need.text !== null ? (
               <View className="gap-1 rounded-2xl border border-border bg-card px-4 py-3">
                 <Text className="text-base font-t3-medium text-foreground">
-                  <LinkedText text={need.text} />
+                  <LinkedText text={need.text} thread={thread} />
                 </Text>
                 {lostQuestion === null ? null : (
                   <Text className="text-sm text-foreground">
-                    <LinkedText text={lostQuestion} />
+                    <LinkedText text={lostQuestion} thread={thread} />
                   </Text>
                 )}
                 {ask?.why === undefined ? null : (
                   <Text className="text-sm text-foreground-secondary">
-                    <LinkedText text={ask.why} />
+                    <LinkedText text={ask.why} thread={thread} />
                   </Text>
                 )}
               </View>
@@ -486,7 +486,7 @@ function TriageCard(props: {
             {question !== null ? (
               <View className="gap-2">
                 <Text className="text-sm font-t3-medium text-foreground">
-                  <LinkedText text={question.question} />
+                  <LinkedText text={question.question} thread={thread} />
                 </Text>
                 {question.options.map((option) => (
                   <Pressable
@@ -508,7 +508,7 @@ function TriageCard(props: {
               <View className="gap-1.5 rounded-2xl border border-border bg-card px-4 py-3">
                 {waitingOn.map((text) => (
                   <Text key={text} className="text-sm font-t3-medium text-foreground">
-                    <LinkedText text={text} />
+                    <LinkedText text={text} thread={thread} />
                   </Text>
                 ))}
               </View>

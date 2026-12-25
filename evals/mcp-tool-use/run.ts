@@ -1972,8 +1972,15 @@ export const t3Default = (
       const { asks } = sample;
       const open = () =>
         [...asks].flatMap(([id, ask]) => (ask === "" ? [] : [{ askId: id, text: ask }]));
-      for (const id of Array.isArray(input.answered) ? input.answered : [])
-        if (asks.has(valueText(id))) asks.set(valueText(id), "");
+      // As ThreadManagementService.declareAsk: one unknown id refuses the whole call, and only the
+      // page's own tool withdraws a page's ask.
+      const answered = (Array.isArray(input.answered) ? input.answered : []).map(valueText);
+      const unknown = answered.find((id) => !asks.has(id));
+      if (unknown !== undefined)
+        return { error: `Nothing changed: this thread has no ask with the id "${unknown}".` };
+      if (input.askId !== undefined && valueText(input.askId).startsWith("page:"))
+        return { error: "ask_and_continue can only change or withdraw an ask it raised." };
+      for (const id of answered) asks.set(id, "");
       if (input.ask === undefined) return { openAsks: open() };
       const text = valueText(input.ask);
       const same = [...asks].find(([, open]) => open !== "" && open === text)?.[0];

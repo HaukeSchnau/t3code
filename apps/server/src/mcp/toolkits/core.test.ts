@@ -948,6 +948,7 @@ it.effect("ask_and_continue raises, changes and withdraws asks while the turn go
         ask({ ask: "", askId: "page-ask" }),
         ask({ ask: "", askId: color.askId }),
         ask({ answered: ["page-ask", "no-such-ask"] }),
+        ask({ ...context, ask: "Release now?", askId: "page-ask", answered: ["page-ask"] }),
         ask({}),
         ask({ ...context, ask: "Approve the export?" }, childThreadId),
       ],
@@ -962,6 +963,7 @@ it.effect("ask_and_continue raises, changes and withdraws asks while the turn go
       expect.stringContaining("only change or withdraw an ask it raised"),
       expect.stringContaining("You closed that ask as answered already"),
       expect.stringContaining("Nothing changed"),
+      expect.stringContaining("either `answered` or changed"),
       expect.stringContaining("or `answered` with the ids"),
       expect.stringContaining("report to the parent thread"),
     ]);
