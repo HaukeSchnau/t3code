@@ -1045,7 +1045,8 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
             booting,
           ],
         }));
-        const bootedId = yield* ready.devices.boot(device, context).pipe(
+        const bootedPlatform = device.platform;
+        const boot = ready.devices.boot(device, context).pipe(
           Effect.ensuring(
             publish((current) => ({
               ...current,
@@ -1055,8 +1056,18 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
             })),
           ),
         );
+        // A failed open leaves no session to close, so a pool would keep the device leased.
+        const bootedId = yield* ready.devices.closeReturnsDevice
+          ? Effect.acquireRelease(
+              boot,
+              (id, exit) =>
+                Exit.isSuccess(exit)
+                  ? Effect.void
+                  : ready.devices.shutdown({ id, platform: bootedPlatform }).pipe(Effect.ignore),
+              { interruptible: true },
+            )
+          : boot;
         state = yield* refresh(ready);
-        const bootedPlatform = device.platform;
         const status = state.hostStatuses[host.id];
         // Retained entries predate the boot, so only a complete listing confirms the booted device.
         device = status?.incompletePlatforms?.includes(bootedPlatform)
@@ -1120,6 +1131,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       );
       return session;
     },
+    (opening) => Effect.scoped(opening),
   );
 
   const refreshAfterShutdown = (ready: DeviceReadiness) =>

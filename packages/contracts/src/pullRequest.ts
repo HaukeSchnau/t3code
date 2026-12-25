@@ -117,6 +117,8 @@ export const PullRequestCheck = Schema.Struct({
   description: Schema.NullOr(Schema.String),
   url: Schema.NullOr(Schema.String),
   required: Schema.optional(Schema.Boolean),
+  /** The base branch requires it, but nothing has reported it on this head. */
+  unreported: Schema.optional(Schema.Boolean),
   /**
    * Not a check: it stands for ones the host could not list, such as workflow runs awaiting
    * approval when that read fails, so nothing waits on it or counts it as passing.
@@ -752,6 +754,16 @@ export const PullRequestDetail = Schema.Struct({
   reviewDecision: Schema.optional(Schema.NullOr(PullRequestReviewDecision)),
   /** Absent where the host has no merge queue or does not report one. */
   mergeQueueRemoval: Schema.optional(PullRequestMergeQueueRemoval),
+  /**
+   * The head before this one, when another account, such as a merge queue, pushed this one only to
+   * merge the base branch in.
+   */
+  baseMergeOf: Schema.optional(TrimmedNonEmptyString),
+  /**
+   * Accounts whose checks here carry their own name, as a CI's do. Their plain comments restate the
+   * checks. A person whose token posts someone else's checks is not one.
+   */
+  checkReporters: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   maintainerCanModify: Schema.optional(Schema.Boolean),
   /** Absent where the host has no private pull requests or names no visibility. */
   visibility: Schema.optional(PullRequestVisibility),

@@ -8,10 +8,18 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest";
 import { buildWorkspaceInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 
-import { taskWorldShelfDirFor } from "../capsules/shelvedDir.ts";
+import { provenCopyMark, shelvingAsideDir, taskWorldShelfDirFor } from "../capsules/shelvedDir.ts";
+import {
+  clearShelvedCopy,
+  settleLeftovers,
+  shelveFolder,
+  unshelveFolder,
+} from "../capsules/taskWorldShelf.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import {
   addTaskWorldRepo,
@@ -31,6 +39,7 @@ import {
   readTaskWorldManifest,
   readTaskWorldMoveOwner,
   readTaskWorldStatus,
+  readTaskWorldWork,
   removeTaskWorld,
   removeTaskWorldWorker,
   rewriteTaskWorldPath,
@@ -42,6 +51,7 @@ import {
   taskWorldLooseFiles,
   taskWorldWorkerAt,
   unpackTaskWorld,
+  verifyTaskWorldCapsule,
 } from "./TaskWorlds.ts";
 
 function runSync(command: string, args: ReadonlyArray<string>, cwd?: string) {
@@ -498,10 +508,34 @@ describe("TaskWorlds", () => {
         // Pack into a Slim Capsule and unpack into a second target path (simulating Linux -> m1),
         // preserving uncommitted files, jj history, and rebinding alternates to the read-only mirror.
         const capsuleOut = NodePath.join(tmpRoot, "slim-capsule-out");
-        const packed = yield* packTaskWorld({ worldDir: created.path, outDir: capsuleOut });
+        const packed = yield* packTaskWorld({
+          worldDir: created.path,
+          outDir: capsuleOut,
+          shelf: true,
+        });
         expect(packed.slug).toBe("e2e-demo");
         expect(packed.repoCount).toBe(1);
         expect(packed.archiveBytes).toBeGreaterThan(0);
+
+        // Only a capsule that matches its world may stand in for it.
+        const proven = yield* verifyTaskWorldCapsule({
+          worldDir: created.path,
+          sourceDir: created.path,
+          capsuleDir: capsuleOut,
+          cacheDir: cacheRoot,
+        });
+        expect(proven.files).toBeGreaterThan(0);
+        const archivePath = NodePath.join(capsuleOut, "world.tar.gz");
+        const archive = NodeFS.readFileSync(archivePath);
+        NodeFS.writeFileSync(archivePath, archive.subarray(0, archive.length - 100));
+        const damaged = yield* verifyTaskWorldCapsule({
+          worldDir: created.path,
+          sourceDir: created.path,
+          capsuleDir: capsuleOut,
+          cacheDir: cacheRoot,
+        }).pipe(Effect.flip);
+        expect(damaged.message).toContain("world.tar.gz");
+        NodeFS.writeFileSync(archivePath, archive);
 
         const unpackedDir = NodePath.join(tmpRoot, "m1-worlds", "e2e-demo");
         const unpacked = yield* unpackTaskWorld({
@@ -619,5 +653,193 @@ describe("TaskWorlds", () => {
           ...(builtWorldBin === undefined ? {} : { T3CODE_WORLD_BINARY: builtWorldBin }),
         }),
       ),
+  );
+
+  it.effect("removes a world's folder only once its capsule stands, whatever step fails", () =>
+    Effect.gen(function* () {
+      if (builtWorldBin === undefined || (yield* HostProcess.Platform) !== "linux") return;
+      const base = NodePath.join(tmpRoot, "shelf-base");
+      const worldsDir = NodePath.join(tmpRoot, "shelf-worlds");
+      const { path: root } = yield* createTaskWorld({ slug: "due", area: "schnau", worldsDir });
+      const work = NodePath.join(root, "findings.md");
+      NodeFS.writeFileSync(work, "a week of findings\n");
+      const shelf = taskWorldShelfDirFor(base, "due", root);
+      // What git says about it may hold anything, so only the cause carries it.
+      const notes = NodePath.join(root, "agent-notes");
+      NodeFS.mkdirSync(notes);
+      const unread = yield* readTaskWorldWork(root).pipe(Effect.flip);
+      expect(unread.message).toContain("The unpushed work of agent-notes can't be read.");
+      expect(unread.message).not.toContain("git");
+      expect(unread.cause).toContain("git");
+      NodeFS.rmdirSync(notes);
+      const seen: Array<string> = [];
+      const shelveIt = (
+        overrides: Partial<Parameters<typeof shelveFolder<{ message: string }, never>>[0]> = {},
+      ) =>
+        readTaskWorldWork(root).pipe(
+          Effect.flatMap(({ asOf }) =>
+            shelveFolder<{ message: string }, never>({
+              baseDir: base,
+              slug: "due",
+              root,
+              asOf,
+              stop: Effect.void,
+              stillDue: Effect.void,
+              record: () => Effect.void,
+              unrecord: Effect.sync(() => void seen.push("unrecorded")),
+              onCapsuleFailed: (reason) => void seen.push(reason),
+              ...overrides,
+            }),
+          ),
+        );
+      const expectUntouched = () => {
+        expect(NodeFS.readFileSync(work, "utf8")).toBe("a week of findings\n");
+        expect(NodeFS.readdirSync(worldsDir)).toEqual(["due"]);
+        expect(NodeFS.existsSync(shelf)).toBe(false);
+        expect(NodeFS.existsSync(`${shelf}.packing`)).toBe(false);
+      };
+      const no = (message: string) => Effect.fail({ message });
+
+      expect((yield* shelveIt({ stop: no("a turn started") }).pipe(Effect.flip)).message).toBe(
+        "a turn started",
+      );
+      expectUntouched();
+      // The user reopened its thread while it was packed.
+      yield* shelveIt({ stillDue: no("not settled") }).pipe(Effect.flip);
+      expectUntouched();
+      // Something shows up in it only after the comparison.
+      let asked = 0;
+      const second = yield* shelveIt({
+        stillDue: Effect.suspend(() => (++asked === 2 ? no("a process runs in it") : Effect.void)),
+      }).pipe(Effect.flip);
+      expect(second.message).toBe("a process runs in it");
+      expectUntouched();
+      expect(seen).toEqual([]);
+      yield* shelveIt({ record: () => no("database is locked") }).pipe(Effect.flip);
+      expectUntouched();
+      expect(seen.splice(0)).toEqual(["unrecorded"]);
+      // The server stops while the folder is aside.
+      const reached = yield* Deferred.make<void>();
+      const cut = yield* shelveIt({
+        stillDue: Deferred.succeed(reached, undefined).pipe(Effect.andThen(Effect.never)),
+      }).pipe(Effect.forkChild);
+      yield* Deferred.await(reached);
+      expect(NodeFS.existsSync(root)).toBe(false);
+      yield* Fiber.interrupt(cut);
+      expectUntouched();
+      const writer = NodeFS.openSync(work, "r+");
+      const held = yield* shelveIt().pipe(Effect.flip);
+      NodeFS.closeSync(writer);
+      expect(held.message).toContain("findings.md: a process has it open for writing");
+      expect(seen.splice(0)).toEqual([held.message]);
+      expectUntouched();
+      // It is in the capsule, but nobody asked whether the host packs a world with such work.
+      const late = NodePath.join(root, "late.md");
+      const unseen = yield* shelveIt({
+        stop: Effect.sync(() => NodeFS.writeFileSync(late, "written after the work was read\n")),
+      }).pipe(Effect.flip);
+      expect(unseen.message).toContain("after its work was read");
+      NodeFS.rmSync(late);
+      seen.length = 0;
+      expectUntouched();
+
+      const { archiveBytes } = yield* shelveIt({
+        record: () =>
+          Effect.sync(() => {
+            expect(NodeFS.existsSync(NodePath.join(shelf, "capsule.json"))).toBe(true);
+            expect(NodeFS.existsSync(root)).toBe(false);
+          }),
+      });
+      expect(archiveBytes).toBeGreaterThan(0);
+      expect(NodeFS.readdirSync(worldsDir)).toEqual([]);
+
+      // A crash left a copy beside the capsule: it goes only once it was compared again.
+      const copy = NodePath.join(worldsDir, ".t3-shelved-due-0123abcd");
+      const clear = clearShelvedCopy({
+        baseDir: base,
+        copy,
+        root,
+        processes: Effect.succeed([]),
+        mayDelete: Effect.void,
+      });
+      const restore = unpackTaskWorld({ fromDir: shelf, toDir: copy, finalDir: root });
+      yield* restore;
+      yield* clear;
+      expect(NodeFS.readdirSync(worldsDir)).toEqual([]);
+      yield* restore;
+      NodeFS.writeFileSync(NodePath.join(copy, "findings.md"), "written since the crash\n");
+      expect((yield* clear.pipe(Effect.flip)).message).toContain("findings.md has changed");
+      NodeFS.renameSync(shelf, `${shelf}.unpacked`);
+      expect((yield* clear.pipe(Effect.flip)).message).toContain("no capsule is left");
+      expect(NodeFS.readdirSync(worldsDir)).toEqual([NodePath.basename(copy)]);
+      // The same crash while T3 deleted a copy it had compared.
+      const mark = provenCopyMark(base, copy);
+      NodeFS.mkdirSync(NodePath.dirname(mark), { recursive: true });
+      NodeFS.writeFileSync(mark, "");
+      yield* clear;
+      expect(NodeFS.readdirSync(worldsDir)).toEqual([]);
+      expect(NodeFS.existsSync(mark)).toBe(false);
+      NodeFS.renameSync(`${shelf}.unpacked`, shelf);
+      // A crash right after the capsule was published, seen through a link to the worlds folder.
+      yield* unpackTaskWorld({ fromDir: shelf, toDir: shelvingAsideDir(root), finalDir: root });
+      const linked = NodePath.join(tmpRoot, "linked-worlds");
+      NodeFS.symlinkSync(worldsDir, linked);
+      const kept: Array<string> = [];
+      const settle = (mayDelete: Effect.Effect<void, { message: string }>) =>
+        settleLeftovers({
+          baseDir: base,
+          worldsRoot: linked,
+          mayDelete,
+          processes: (dir) => Effect.succeed(dir.startsWith(worldsDir) ? [] : ["wrong path"]),
+          onKept: (_, error) => Effect.sync(() => void kept.push(error.message)),
+        });
+      // A host told to pack nothing deletes nothing either.
+      yield* settle(no("stopped"));
+      let deletes = 0;
+      yield* settle(
+        Effect.suspend(() => (++deletes === 1 ? Effect.void : no("stopped meanwhile"))),
+      );
+      expect(kept.splice(0)).toEqual(["stopped", "stopped meanwhile"]);
+      expect(NodeFS.readdirSync(worldsDir)).toEqual([
+        expect.stringMatching(/^\.t3-shelved-due-[0-9a-f]{8}$/),
+      ]);
+      yield* settle(Effect.void);
+      expect(kept).toEqual([]);
+      expect(NodeFS.readdirSync(worldsDir)).toEqual([]);
+      expect(NodeFS.existsSync(NodePath.join(shelf, "capsule.json"))).toBe(true);
+
+      // A new world of the same name must not replace the capsule.
+      yield* createTaskWorld({ slug: "due", area: "schnau", worldsDir });
+      const taken = yield* shelveIt().pipe(Effect.flip);
+      expect(taken.message).toContain("an earlier capsule of it is in");
+      NodeFS.writeFileSync(NodePath.join(root, "new.md"), "in the new world\n");
+      // An earlier unpacking was cut off halfway.
+      const staging = NodePath.join(worldsDir, ".t3-unshelving-due");
+      NodeFS.mkdirSync(NodePath.join(staging, "half"), { recursive: true });
+      // A damaged capsule leaves everything as it is.
+      const archive = NodePath.join(shelf, "world.tar.gz");
+      const intact = NodeFS.readFileSync(archive);
+      NodeFS.truncateSync(archive, intact.length - 20);
+      yield* unshelveFolder({ baseDir: base, root }).pipe(Effect.flip);
+      expect(NodeFS.readdirSync(worldsDir)).toEqual(["due"]);
+      expect(NodeFS.existsSync(archive)).toBe(true);
+      NodeFS.writeFileSync(archive, intact);
+      const stray = yield* unshelveFolder({ baseDir: base, root });
+      expect(NodeFS.readFileSync(work, "utf8")).toBe("a week of findings\n");
+      expect(NodeFS.readFileSync(NodePath.join(stray!, "new.md"), "utf8")).toBe(
+        "in the new world\n",
+      );
+      expect(NodeFS.readdirSync(worldsDir).toSorted()).toEqual(["due", NodePath.basename(stray!)]);
+      expect(NodeFS.readdirSync(NodePath.dirname(shelf))).toEqual([]);
+    }).pipe(
+      Effect.provide(ProcessRunner.layer.pipe(Layer.provide(NodeServices.layer))),
+      Effect.provideServiceEffect(
+        HostProcess.Environment,
+        Effect.sync(() => ({
+          ...process.env,
+          ...(builtWorldBin === undefined ? {} : { T3CODE_WORLD_BINARY: builtWorldBin }),
+        })),
+      ),
+    ),
   );
 });

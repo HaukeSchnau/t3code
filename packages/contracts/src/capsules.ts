@@ -80,7 +80,7 @@ export const CapsuleCarriedRepo = Schema.Struct({
 export type CapsuleCarriedRepo = typeof CapsuleCarriedRepo.Type;
 
 /** What started a thread move. */
-export const ThreadMoveTrigger = Schema.Literals(["user", "agent", "rebalance"]);
+export const ThreadMoveTrigger = Schema.Literals(["user", "agent", "rebalance", "waiting"]);
 
 /** The source asks whether the target takes a thread world of this size, before packing. */
 export const CapsuleOfferRequest = Schema.Struct({
@@ -107,12 +107,19 @@ export const CapsuleOfferRequest = Schema.Struct({
   source: Schema.Struct({ environmentId: EnvironmentId, label: TrimmedNonEmptyString }),
   reason: Schema.optional(Schema.String),
   trigger: Schema.optional(ThreadMoveTrigger),
+  /**
+   * A turn that waited for room moves here to start: refuse it without room, and count it against
+   * the room until it arrives.
+   */
+  needsRoom: Schema.optional(Schema.Boolean),
 });
 export type CapsuleOfferRequest = typeof CapsuleOfferRequest.Type;
 
 export const CapsuleOfferResult = Schema.Struct({
   accepted: Schema.Boolean,
   reason: Schema.optional(Schema.String),
+  /** Refused only for lack of room (`needsRoom`), so another try can land. */
+  full: Schema.optional(Schema.Boolean),
 });
 export type CapsuleOfferResult = typeof CapsuleOfferResult.Type;
 

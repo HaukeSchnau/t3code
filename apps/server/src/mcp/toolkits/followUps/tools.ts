@@ -40,6 +40,17 @@ const shared = {
   ],
 };
 
+/** The most rows one search returns. */
+export const MAX_ROWS = 100;
+
+/**
+ * Not `OrchestratorMcpEnvironmentTarget`: calls with that go to the other environment as they
+ * are, but a follow-up's home needs the calling thread and bare ids, which the handlers add.
+ */
+const environmentId = Schema.optional(
+  EnvironmentId.annotate({ description: "Another home. Omit for yours." }),
+);
+
 /** `link` names the home, so a forwarded result opens in the store that keeps it. */
 export const LinkedFollowUp = Schema.Struct({
   ...FollowUp.fields,
@@ -65,12 +76,14 @@ export const FollowUpsResult = Schema.Struct({
   map: Schema.optional(Schema.NullOr(FollowUpMap)),
   /** Homes from before counts send none. */
   counts: Schema.optional(FollowUpCounts),
+  /** Which `ids` the home lacks, and where to look instead. */
+  notFound: Schema.optional(Schema.String),
 });
 
 export const FollowUpsTool = Tool.make("follow_ups", {
   ...shared,
   description:
-    "Follow-ups are things worth doing later, kept for the user across threads and machines. Search before you write one, so you update it instead of adding a duplicate. Words in `query` match title, summary, tags, type and body; `ids` reads exact ones. `status` defaults to open and picked_up. Rows leave out `body`, `fields` and all but the last sighting unless you pass `ids` or `full`. `includeMap` adds the map of the user's machines and services that `touches` names. The result also lists the follow-up types agents defined, and `counts`, the open follow-ups per lane whatever the filters and `limit`. In your reply, name a follow-up by its `link` verbatim.",
+    "Follow-ups are things worth doing later, kept for the user across threads and machines. Search before you write one, so you update it instead of adding a duplicate. Words in `query` match title, summary, tags, type and body; `ids` reads exact ones, by id or link. `status` defaults to open and picked_up. Rows leave out `body`, `fields` and all but the last sighting unless you pass `ids` or `full`. `includeMap` adds the map of the user's machines and services that `touches` names. The result also lists the follow-up types agents defined, and `counts`, the open follow-ups per lane whatever the filters and `limit`. In your reply, name a follow-up by its `link` verbatim.",
   parameters: Schema.Struct({
     query: Schema.optional(Schema.String),
     ids: Schema.optional(Schema.Array(FollowUpId)),
@@ -85,7 +98,8 @@ export const FollowUpsTool = Tool.make("follow_ups", {
     blocked: Schema.optional(Schema.Boolean),
     full: Schema.optional(Schema.Boolean),
     includeMap: Schema.optional(Schema.Boolean),
-    limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))),
+    limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: MAX_ROWS }))),
+    environmentId,
   }),
   success: FollowUpsResult,
 })
@@ -110,7 +124,7 @@ export const FollowUpSaveResult = Schema.Struct({
 export const FollowUpSaveTool = Tool.make("follow_up_save", {
   ...shared,
   description:
-    "Write down a follow-up so it doesn't depend on the user's memory, or change one (`id`). Updating one or writing nothing are normal outcomes: a step of work a follow-up already covers goes into it, even a step that waits on it, and a chore you could finish now needs none. A new one needs `summary`, `next` and `lane`: `you` if only the user can move it (a decision, an answer, a message only they send, an account only they hold, something physical), `ready` if an agent can do it once the user starts it, `check` if a date (`dueAt`) or an event (`condition`) resolves it, `idea` for an option nobody owes. Write `summary` for someone who forgot this or never saw it: what part of their setup it's about, in plain words, what goes wrong or what they gain, where it came up, and what it connects to. Explain a name the first time unless every developer knows it. `next` is the one next step; in lane `you`, the question to answer and your recommendation. Details for whoever picks it up go in `body`. Ran into a known problem again? Add `seenAgain` to it instead of writing a new one. T3 records this thread as its origin; `fromThread` names another thread it came from. `dueAt` brings it back to the user's inbox then; `condition` is a moment in plain words a nightly pass checks. `touches` lists the map ids of the machines and services it is about. `parentId` makes it part of a bigger one; `dependsOn` lists separate work it waits on. Lists you pass replace the stored ones. Tags are loose, projects included. Reuse a type, or define one with its fields in `defineType`. Close with `status` done or dropped and a `result`, or merge a duplicate with `mergeInto`; `cascade` closes its open children too. `picked_up` means this thread works on it. In your reply, name it by its `link` verbatim.",
+    "Write down a follow-up so it doesn't depend on the user's memory, or change one (`id`, or its link). Updating one or writing nothing are normal outcomes: a step of work a follow-up already covers goes into it, even a step that waits on it, and a chore you could finish now needs none. A new one needs `summary`, `next` and `lane`: `you` if only the user can move it (a decision, an answer, a message only they send, an account only they hold, something physical), `ready` if an agent can do it once the user starts it, `check` if a date (`dueAt`) or an event (`condition`) resolves it, `idea` for an option nobody owes. Write `summary` for someone who forgot this or never saw it: what part of their setup it's about, in plain words, what goes wrong or what they gain, where it came up, and what it connects to. Explain a name the first time unless every developer knows it. `next` is the one next step; in lane `you`, the question to answer and your recommendation. Details for whoever picks it up go in `body`. Ran into a known problem again? Add `seenAgain` to it instead of writing a new one. T3 records this thread as its origin; `fromThread` names another thread it came from. `dueAt` brings it back to the user's inbox then; `condition` is a moment in plain words a nightly pass checks. `touches` lists the map ids of the machines and services it is about. `parentId` makes it part of a bigger one; `dependsOn` lists separate work it waits on. Lists you pass replace the stored ones. Tags are loose, projects included. Reuse a type, or define one with its fields in `defineType`. Close with `status` done or dropped and a `result`, or merge a duplicate with `mergeInto`; `cascade` closes its open children too. `picked_up` means this thread works on it. In your reply, name it by its `link` verbatim.",
   parameters: Schema.Struct({
     id: Schema.optional(FollowUpId),
     title: Schema.optional(TrimmedNonEmptyString),
@@ -145,6 +159,7 @@ export const FollowUpSaveTool = Tool.make("follow_up_save", {
         fields: Schema.Array(FollowUpTypeField),
       }),
     ),
+    environmentId,
   }),
   success: FollowUpSaveResult,
 })

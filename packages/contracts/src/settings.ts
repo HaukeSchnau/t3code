@@ -1557,6 +1557,11 @@ export function codexMcpToolApprovalKey(approval: CodexMcpToolApproval): string 
   return JSON.stringify([approval.projectId, approval.instanceId, approval.server, approval.tool]);
 }
 
+// Which settled Task Worlds the sweep packs and removes from the disk: none, those whose work is all
+// pushed, or also those with unpushed or uncommitted work.
+export const PackTaskWorlds = Schema.Literals(["never", "saved", "all"]);
+export type PackTaskWorlds = typeof PackTaskWorlds.Type;
+
 export const ServerSettings = Schema.Struct({
   // Null until a client sets it or migrates its browser's Auto balance settings.
   placementWeight: Schema.NullOr(PlacementWeight).pipe(
@@ -1565,6 +1570,11 @@ export const ServerSettings = Schema.Struct({
   // The most agents placement starts here at once; null leaves it to memory and CPU.
   placementAgentLimit: Schema.NullOr(PositiveInt).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
+  packTaskWorlds: PackTaskWorlds.pipe(Schema.withDecodingDefault(Effect.succeed("saved" as const))),
+  // Minutes a turn waits here for memory before its thread moves to a machine with room; null never.
+  moveWaitingTurnsAfterMinutes: Schema.NullOr(PositiveInt).pipe(
+    Schema.withDecodingDefault(Effect.succeed(3)),
   ),
   // Null means unmigrated; empty is authoritative and must not resurrect cleared preferences.
   favorites: Schema.NullOr(ModelFavorites).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
@@ -2391,6 +2401,8 @@ export const ServerSettingsPatch = Schema.Struct({
   ),
   placementWeight: Schema.optionalKey(Schema.NullOr(PlacementWeight)),
   placementAgentLimit: Schema.optionalKey(Schema.NullOr(PositiveInt)),
+  packTaskWorlds: Schema.optionalKey(PackTaskWorlds),
+  moveWaitingTurnsAfterMinutes: Schema.optionalKey(Schema.NullOr(PositiveInt)),
   favorites: Schema.optionalKey(ModelFavorites),
   providerModelPreferences: Schema.optionalKey(ProviderModelPreferences),
   // Applied under the settings service's write lock, only while still unset.

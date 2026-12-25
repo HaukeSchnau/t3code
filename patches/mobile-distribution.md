@@ -8,18 +8,29 @@ fork-only behavior such as accountless connections and native agent awareness.
 
 ## Implementation
 
-- Calder's `mobile-update` and `testflight` steps (`.calder/ci.ts`) run once a push to `main` passed
-  and was promoted. A newer push never cancels an in-flight TestFlight build.
-- `scripts/mobile-update.ts` resolves the Expo fingerprint once on Linux and publishes the bundle
-  as a static Expo Updates (protocol v1) update. The `mobile-update` step on srv-2 writes to the
-  directory behind `https://t3code-updates.schnau.dev`. Infra's
-  `modules/features/t3/mobile-updates.nix` serves it and grants Calder's trusted workers access.
+- Calder's `mobile-build` step (`.calder/ci.ts`) starts with every push to the default branch, beside
+  its checks. `mobile-update` and `testflight` run once the push passed and was promoted. A newer push
+  never cancels an in-flight TestFlight build.
+- `mobile-build` runs `scripts/mobile-update.ts build` on an x86-64 agent: it resolves the Expo
+  fingerprint once and exports the bundle, the public config and the fingerprint into one directory.
+  `hermes-compiler` ships no linux-arm64 compiler, and under emulation on srv-2, which is aarch64, the
+  whole step took 21 to 28 minutes.
+- `mobile-update` runs `scripts/mobile-update.ts publish` on srv-2 and puts that directory out as a
+  static Expo Updates (protocol v1) update, in the directory behind
+  `https://t3code-updates.schnau.dev`. Fleet's `services/t3/mobile-updates.nix` serves it and grants
+  Calder's default-branch workers access.
+- The bundle's bytes depend on where it was built: the license screen lists the build host's own native
+  packages, such as `lightningcss-linux-x64-gnu`. The fingerprint must not. A different one cuts installed
+  apps off from updates until TestFlight ships a new build, so compare it before moving `mobile-build`
+  to another platform. Files that a package downloads after install go into
+  `apps/mobile/.fingerprintignore`: on 25 Dec 2026, `react-native-enriched-markdown`'s math assets were
+  there in a default-branch workspace and not elsewhere, and the release got a runtime no phone had.
 - `scripts/mobile-testflight.ts` runs on the m1 Apple builder through Calder's agent. It uploads a
   production build only when no current TestFlight build carries the same runtime version, or when
   the last one nears TestFlight's 90-day expiry. Each build's "What to Test" note records its
   runtime. The step uses the builder's Xcode, CocoaPods and Node (pnpm through corepack): this
   flake's older nixpkgs Node and CocoaPods break on macOS 27.
-- `mobile-update` leaves the Linux-resolved runtime version in a file that `testflight` reads, and
+- `mobile-build` leaves the Linux-resolved runtime version in a file that `testflight` reads, and
   both pass it on through `T3CODE_MOBILE_RUNTIME_VERSION`. Fingerprints can differ between hosts,
   so the binary and its updates must share one value.
 - `apps/mobile/app.config.ts` enables Expo Updates only when `T3CODE_MOBILE_UPDATES_URL` is set,
@@ -41,7 +52,5 @@ Keep the update URL fork-owned during upstream merges; upstream's `u.expo.dev` U
 Keep upstream's `version: repoEnv.T3CODE_MOBILE_VERSION ?? "<version>",` line in `app.config.ts`
 verbatim: upstream's `fingerprint.config.js` reads the major version from it with a regex. The
 fork's `runtimeVersion` pin sits right below it.
-The static host and the qemu-wrapped Hermes compiler exist because srv-2 is aarch64 and
-`hermes-compiler` ships only an x86-64 Linux binary. Remove that workaround when upstream ships
-linux-arm64 builds. This patch could shrink to configuration if the fork adopted EAS Update with
-its own Expo project, at the cost of an external service and build quota.
+This patch could shrink to configuration if the fork adopted EAS Update with its own Expo project, at
+the cost of an external service and build quota.
