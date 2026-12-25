@@ -43,6 +43,7 @@ import { tickLiveDuration, tickTextContent } from "~/lib/tickTextContent";
 import { isMacPlatform } from "~/lib/utils";
 import { BackgroundWorkDetailsPanel, BackgroundWorkDetailsTrigger } from "./BackgroundWorkDetails";
 import { UserExclamationIcon } from "../UserExclamationIcon";
+import { LinkedText } from "../LinkedText";
 import { Button, InlineButton } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
@@ -157,18 +158,21 @@ export function askNowItem(
     id: `ask:${ask.id}`,
     icon: <MessageCircleQuestionIcon className="text-info-foreground" />,
     title:
-      renderId === null
-        ? ask.text
-        : page === null
-          ? resolve(msg("A page is waiting for you"))
-          : resolve(msg`${{ page: page.title }} is waiting for you`),
-    description: renderId === null ? ask.why : ask.text,
+      renderId === null ? (
+        <LinkedText text={ask.text} />
+      ) : page === null ? (
+        resolve(msg("A page is waiting for you"))
+      ) : (
+        resolve(msg`${{ page: page.title }} is waiting for you`)
+      ),
+    description:
+      renderId === null ? ask.why && <LinkedText text={ask.why} /> : <LinkedText text={ask.text} />,
     children:
       input.lostQuestion !== null || (input.canOperate && ask.options !== undefined) ? (
         <div className="flex flex-col gap-1.5 pt-0.5">
           {input.lostQuestion === null ? null : (
             <p className="whitespace-pre-wrap wrap-anywhere text-meta text-muted-foreground">
-              {input.lostQuestion}
+              <LinkedText text={input.lostQuestion} />
             </p>
           )}
           {input.canOperate && ask.options !== undefined ? (

@@ -2824,6 +2824,8 @@ export const OrchestrationV2PendingRuntimeRequestSummary = Schema.Struct({
   card: Schema.optional(Schema.Literals(["secret", "link"])),
   /** Secret and link cards: only the user can answer them, never a coordinating agent. */
   userOnly: Schema.optional(Schema.Boolean),
+  /** What a question asks: its first question in one line, and how many it has. */
+  question: Schema.optional(Schema.Struct({ text: TrimmedNonEmptyString, count: PositiveInt })),
 });
 export type OrchestrationV2PendingRuntimeRequestSummary =
   typeof OrchestrationV2PendingRuntimeRequestSummary.Type;

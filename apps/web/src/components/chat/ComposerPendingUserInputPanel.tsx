@@ -20,6 +20,7 @@ import {
   type PendingUserInputDraftAnswer,
 } from "@t3tools/client-runtime/state/pending-user-input";
 import { derivePendingUserInputProgress } from "../../pendingUserInput";
+import { linkBareAddresses } from "@t3tools/shared/textLinks";
 import { CheckIcon, MessageCircleQuestionMarkIcon } from "lucide-react";
 import { Button } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
@@ -419,7 +420,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
             <ComposerRequestCard.Body>
               <div id={questionTextId}>
                 <ChatMarkdown
-                  text={activeQuestion.question}
+                  text={linkBareAddresses(activeQuestion.question)}
                   cwd={cwd}
                   threadRef={threadRef}
                   lineBreaks

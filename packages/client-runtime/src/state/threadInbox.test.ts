@@ -16,6 +16,7 @@ import {
   shownAsk,
   sortInboxThreadsByReturn,
   sortThreadsByNeed,
+  threadNeedLabel,
   threadNeedsYou,
   threadsNeedingYou,
 } from "./threadInbox.ts";
@@ -404,6 +405,27 @@ describe("threadNeedsYou", () => {
     ask("page", "page", "2026-06-01T00:05:00.000Z"),
     ask("turn", "turn_end", "2026-06-01T00:03:00.000Z"),
   ];
+
+  it("names a stopped agent's question in the list, and how many it asked", () => {
+    const label = (count: number) =>
+      threadNeedLabel(
+        threadNeedsYou({
+          ...none,
+          hasPendingUserInput: true,
+          source: {
+            pendingRuntimeRequest: {
+              ...request().pendingRuntimeRequest,
+              kind: "user_input",
+              question: { text: "Which sensor first?", count },
+            },
+          },
+        })!,
+      );
+    expect([label(1), label(2)]).toEqual([
+      "Which sensor first?",
+      "2 questions: Which sensor first?",
+    ]);
+  });
 
   it.each([
     ["nothing", none, null],

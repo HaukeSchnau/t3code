@@ -25,7 +25,7 @@ import {
   TRIAGE_SNOOZE_MS,
 } from "@t3tools/client-runtime/state/needs-you-triage";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { askStillOpen, threadNeedLabel } from "@t3tools/client-runtime/state/thread-inbox";
+import { askStillOpen, threadNeedKindLabel } from "@t3tools/client-runtime/state/thread-inbox";
 import { derivePendingThreadRequests } from "@t3tools/client-runtime/state/thread-requests";
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
 import { T, useGT, useMessages, Var } from "gt-react-native";
@@ -44,6 +44,7 @@ import { useResolveClassNames } from "uniwind";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
+import { LinkedText } from "../../components/ui/LinkedText";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { EmptyState } from "../../components/ui/EmptyState";
@@ -360,7 +361,7 @@ function TriageCard(props: {
               <Text className="min-w-0 flex-1 text-xs text-foreground-tertiary" numberOfLines={1}>
                 {project?.isScratch ? gt`No project` : (project?.title ?? gt`Project`)}
                 {" · "}
-                {threadNeedLabel({ ...need, text: null }, messages)}
+                {threadNeedKindLabel(need, messages)}
                 {waited === null
                   ? null
                   : ` · ${waited.suffix === null ? waited.label : gt`waiting ${{ time: waited.value }}`}`}
@@ -386,12 +387,18 @@ function TriageCard(props: {
             <Text className="text-lg font-t3-bold text-foreground">{thread.title}</Text>
             {need.text !== null ? (
               <View className="gap-1 rounded-2xl border border-border bg-card px-4 py-3">
-                <Text className="text-base font-t3-medium text-foreground">{need.text}</Text>
+                <Text className="text-base font-t3-medium text-foreground">
+                  <LinkedText text={need.text} />
+                </Text>
                 {lostQuestion === null ? null : (
-                  <Text className="text-sm text-foreground">{lostQuestion}</Text>
+                  <Text className="text-sm text-foreground">
+                    <LinkedText text={lostQuestion} />
+                  </Text>
                 )}
                 {ask?.why === undefined ? null : (
-                  <Text className="text-sm text-foreground-secondary">{ask.why}</Text>
+                  <Text className="text-sm text-foreground-secondary">
+                    <LinkedText text={ask.why} />
+                  </Text>
                 )}
               </View>
             ) : null}
@@ -448,7 +455,9 @@ function TriageCard(props: {
             ) : null}
             {question !== null ? (
               <View className="gap-2">
-                <Text className="text-sm font-t3-medium text-foreground">{question.question}</Text>
+                <Text className="text-sm font-t3-medium text-foreground">
+                  <LinkedText text={question.question} />
+                </Text>
                 {question.options.map((option) => (
                   <Pressable
                     key={option.value ?? option.label}
@@ -469,7 +478,7 @@ function TriageCard(props: {
               <View className="gap-1.5 rounded-2xl border border-border bg-card px-4 py-3">
                 {waitingOn.map((text) => (
                   <Text key={text} className="text-sm font-t3-medium text-foreground">
-                    {text}
+                    <LinkedText text={text} />
                   </Text>
                 ))}
               </View>

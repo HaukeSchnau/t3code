@@ -4505,7 +4505,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               ? `shelf:${section}`
                               : undefined)
                           }
-                          needLabel={need === null ? null : threadNeedLabel(need)}
+                          needLabel={need === null ? null : threadNeedLabel(need, messages)}
                           variantAction={
                             section === "snoozed"
                               ? "unsnooze"

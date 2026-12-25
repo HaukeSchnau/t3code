@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/global-timers -- Shelf placement timers run in web and native clients, outside an Effect runtime.
 import type { ThreadAsk, ThreadAskId, ThreadOpenAsk } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
-import { mSource, msg, type M, type Msg } from "gt-i18n";
+import { mSource, msg, part, plural, type M, type Msg } from "gt-i18n";
 
 import { threadRuntimeIsActive, type EnvironmentThreadShell } from "./models.ts";
 import {
@@ -65,6 +65,8 @@ export interface ThreadNeed {
   readonly since: string | null;
   /** The ask behind a `turn_end` or `page` need: its id, options and why. */
   readonly ask?: ThreadOpenAsk;
+  /** What the agent stopped to ask. Older servers don't say. */
+  readonly question?: { readonly text: string; readonly count: number };
 }
 
 type ThreadNeedsYouInput = Pick<
@@ -96,6 +98,7 @@ export function threadNeedsYou(thread: ThreadNeedsYouInput): ThreadNeed | null {
       kind: request?.card === undefined ? "question" : "request",
       text: null,
       since: thread.pendingUserInputAt ?? requestAt,
+      ...(request?.question === undefined ? {} : { question: request.question }),
     };
   }
   if (thread.pendingSubagentRequest != null) return { kind: "subagent", text: null, since: null };
@@ -157,9 +160,20 @@ const NEED_LABELS: Record<ThreadNeedKind, string | Msg> = {
   page: msg({ context: "what a thread waits on the user for" })`Page`,
 };
 
-/** One line for a list row: the ask's text, or what kind of request waits. */
+export const threadNeedKindLabel = (need: ThreadNeed, resolve: M = mSource): string =>
+  resolve(NEED_LABELS[need.kind]);
+
+/** One line for a list row: what the agent asks, or what kind of request waits. */
 export function threadNeedLabel(need: ThreadNeed, resolve: M = mSource): string {
-  return need.text ?? resolve(NEED_LABELS[need.kind]);
+  if (need.question !== undefined) {
+    const { text, count } = need.question;
+    return count === 1
+      ? text
+      : resolve(
+          msg`${plural({ count }, { one: part`${{ count }} question`, other: part`${{ count }} questions` })}: ${{ question: text }}`,
+        );
+  }
+  return need.text ?? threadNeedKindLabel(need, resolve);
 }
 
 /**

@@ -207,7 +207,8 @@ declare what they need, and nothing reads their messages for questions.
 - Web and mobile lists open with a **Needs you** section above Pinned: every listed thread that
   `threadNeedsYou` reports and that is not archived or snoozed, the one waiting longest first and
   needs without a start time after them. Settled and pinned threads count too. A thread there is
-  not repeated in Pinned, the inbox, Working or Settled. Rows are cards with the ask's decision, or
+  not repeated in Pinned, the inbox, Working or Settled. Rows are cards with the ask's decision, the
+  first question an agent stopped for and how many it asked (`pendingRuntimeRequest.question`), or
   the request kind, under the title (the web row's hover card adds its why and options), and a rule
   closes the section. On web the header collapses like
   the other shelves (open by default). The section takes no drops; its rows drag out only as chat

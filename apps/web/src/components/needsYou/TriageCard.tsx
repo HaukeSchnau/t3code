@@ -14,7 +14,7 @@ import {
   TRIAGE_SNOOZE_MS,
 } from "@t3tools/client-runtime/state/needs-you-triage";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { threadNeedLabel } from "@t3tools/client-runtime/state/thread-inbox";
+import { threadNeedKindLabel } from "@t3tools/client-runtime/state/thread-inbox";
 import { derivePendingThreadRequests } from "@t3tools/client-runtime/state/thread-requests";
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
 import type { ScopedThreadRef } from "@t3tools/contracts";
@@ -44,6 +44,7 @@ import { buildThreadRouteParams } from "~/threadRoutes";
 
 import ChatMarkdown from "../ChatMarkdown";
 import { HtmlRenderFrame } from "../chat/HtmlRenderFrame";
+import { LinkedText } from "../LinkedText";
 import { Button } from "../ui/button";
 import { Kbd } from "../ui/kbd";
 import { Skeleton } from "../ui/skeleton";
@@ -238,14 +239,14 @@ export function TriageCard(props: {
   }, []);
 
   if (need === null) return null;
-  const kindLabel = threadNeedLabel({ ...need, text: null });
+  const kindLabel = threadNeedKindLabel(need);
   const waitedMs = need.since === null ? null : relativeTimeElapsedMs(need.since, nowMs);
   const waited = waitedMs === null ? null : formatRelativeElapsed(waitedMs, m);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-testid="triage-card">
       <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
-        <div className="mx-auto flex w-full max-w-3xl flex-col gap-5 px-5 py-6">
+        <div className="mx-auto flex w-full max-w-3xl flex-col gap-5 px-5 py-6 wrap-anywhere [--inline-button-text-align:start] [--inline-button-white-space:normal]">
           <div className="flex min-w-0 flex-col gap-1">
             <p className="flex min-w-0 items-center gap-2 text-meta text-muted-foreground">
               <span className="min-w-0 truncate">
@@ -264,12 +265,18 @@ export function TriageCard(props: {
           </div>
           {need.text !== null ? (
             <div className="flex flex-col gap-1 rounded-card surface-card px-4 py-3">
-              <p className="text-label">{need.text}</p>
+              <p className="text-label">
+                <LinkedText text={need.text} />
+              </p>
               {lostQuestion === null ? null : (
-                <p className="whitespace-pre-wrap wrap-anywhere text-body">{lostQuestion}</p>
+                <p className="whitespace-pre-wrap wrap-anywhere text-body">
+                  <LinkedText text={lostQuestion} />
+                </p>
               )}
               {ask?.why === undefined ? null : (
-                <p className="text-body text-muted-foreground">{ask.why}</p>
+                <p className="text-body text-muted-foreground">
+                  <LinkedText text={ask.why} />
+                </p>
               )}
             </div>
           ) : null}
@@ -315,7 +322,9 @@ export function TriageCard(props: {
           ) : null}
           {question !== null ? (
             <section className="flex flex-col gap-2" aria-label={gt`Question`}>
-              <p className="text-label">{question.question}</p>
+              <p className="text-label">
+                <LinkedText text={question.question} />
+              </p>
               <div className="flex flex-col gap-1.5">
                 {question.options.map((option) => (
                   <Button
@@ -338,7 +347,9 @@ export function TriageCard(props: {
           {waitingOn.length > 0 ? (
             <ul className="flex flex-col gap-1.5 rounded-card surface-card px-4 py-3 text-label">
               {waitingOn.map((text) => (
-                <li key={text}>{text}</li>
+                <li key={text}>
+                  <LinkedText text={text} />
+                </li>
               ))}
             </ul>
           ) : null}
