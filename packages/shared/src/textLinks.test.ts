@@ -41,6 +41,10 @@ it.each([
   ["Check **https://example.com/x.**", "https://example.com/x"],
   ["See (https://example.com/x)`", "https://example.com/x"],
   ["[Open example.com/x](https://other.com/y)", "https://other.com/y"],
+  ["[https://example.com/x][ref]", "https://example.com/x"],
+  ["See https://example.com/x—not the old one", "https://example.com/x"],
+  ["~~https://example.com/~old~~", "https://example.com/~old"],
+  ["|https://example.com/x|", "https://example.com/x"],
 ])("links an address with a web scheme: %s", (text, address) => {
   expect(links(text)).toEqual([[address, address]]);
 });
@@ -73,6 +77,7 @@ it.each([
   "Check https://“quote”",
   "Check https://。",
   "Check https://***",
+  "Check https://|",
 ])("leaves the rest as text: %s", (text) => {
   expect(splitTextLinks(text)).toEqual([{ start: 0, text, href: null }]);
 });

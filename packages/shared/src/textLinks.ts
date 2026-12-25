@@ -11,7 +11,7 @@ const WORD_START = /(?:^|[\s([{"'„“‚‘«‹])$/u;
 const WORD_END = /^[)\]}"'”“’‘»›.,;:!?…]*(?:\s|$)/u;
 // linkifyjs keeps these in an address; in prose and Markdown they end it.
 const ADDRESS_END = new RegExp(
-  `[\`\\\\“”„‟‘’‚‛«»‹›]|\\]\\(|[*…]+(?![\\p{L}\\p{N}/])|${SCRIPT_PUNCTUATION.source}`,
+  `[\`\\\\“”„‟‘’‚‛«»‹›\\u2013\\u2014|]|~~|\\]\\(|[\\])]\\[|[*…]+(?![\\p{L}\\p{N}/])|${SCRIPT_PUNCTUATION.source}`,
   "gu",
 );
 
