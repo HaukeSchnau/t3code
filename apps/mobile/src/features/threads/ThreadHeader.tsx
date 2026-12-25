@@ -1,6 +1,6 @@
 import { useGT, useMessages } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
-import { useState } from "react";
+import { type ReactElement, useState } from "react";
 import { Platform, View } from "react-native";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
@@ -40,6 +40,7 @@ import {
   useThreadGitMenuDefinition,
   type ThreadGitControlsProps,
 } from "./ThreadGitControls";
+import { VIEW_SWITCH_WIDTH } from "./ThreadFrontPage";
 
 function menuSymbolName(icon: AppSymbolName): string {
   return typeof icon === "string" ? icon : Platform.OS === "android" ? icon.android : icon.ios;
@@ -60,6 +61,7 @@ export function ThreadHeader(props: {
   readonly onOpenFilesInspector: () => void;
   readonly onOpenFind?: () => void;
   readonly activityAction?: AppBarAction | null;
+  readonly viewSwitch?: ReactElement | null;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -234,6 +236,9 @@ export function ThreadHeader(props: {
       }
       actions={barActions}
       menus={barMenus}
+      viewSwitch={
+        props.viewSwitch ? { element: props.viewSwitch, width: VIEW_SWITCH_WIDTH } : undefined
+      }
       hideBottomBorder
     />
   );

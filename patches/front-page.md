@@ -82,6 +82,8 @@ but none that stands for its thread.
   agent can't update its page until the user acts: approvals, questions, secrets and links.
   `t3-status` then says that the agent has stopped. The bar that names an open ask above the composer
   is left out while the page itself shows that ask.
+- On the phone, approvals and questions keep their place at the composer, which stays below the page;
+  secrets and links stand above the page.
 - A fork, a side chat and a subagent start without a front page and without objections. A thread
   that moves to another machine takes both along, since the capsule copies its row and its pages.
 
@@ -99,7 +101,9 @@ but none that stands for its thread.
   they send), web `files/HtmlRenderParts.tsx` and `chat/PageSelectionBar.tsx`, mobile
   `features/threads/htmlRenderParts.ts` and `PageSelectionBar.tsx`.
 - The view: `packages/client-runtime/src/state/frontPage.ts` (what a thread opens on), web
-  `chat/ThreadFrontPage.tsx` and `ChatView.tsx`.
+  `chat/ThreadFrontPage.tsx` and `ChatView.tsx`, mobile `features/threads/ThreadFrontPage.tsx` and
+  `useThreadView.ts`. The iOS bar moves its buttons into a system menu when the title is too wide,
+  and the switch would vanish with them, so `AppBar`'s `viewSwitch` says how wide it is.
 - `HtmlRenderReference.renderId` tells clients and the providers' result recovery that an
   `html_render` call published a version. An app from before it shows that version as its own page.
 

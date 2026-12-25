@@ -10,7 +10,7 @@ import type {
 } from "react-native-screens";
 import { NavigationContext, NavigationRouteContext } from "@react-navigation/native";
 import { use, useId, useLayoutEffect, useRef, useSyncExternalStore } from "react";
-import { View } from "react-native";
+import { useWindowDimensions, View } from "react-native";
 import { createNativeHeaderMenu } from "./nativeHeaderMenu.ios";
 import { ScreenHeaderButton } from "./ScreenHeaderButton";
 import { NativeStackScreenOptions, useScreenOptionsWriter } from "../../native/StackHeader";
@@ -77,6 +77,7 @@ export function AppBar(props: AppBarProps) {
   const locale = useLocale();
   const usesNativeWorkspaceColumns = useNativeWorkspaceColumnsSupported();
   const deviceType = useDeviceType();
+  const { fontScale } = useWindowDimensions();
   const headerId = useId();
   const { layout } = useAdaptiveWorkspaceLayout();
   const sidebarToggle = useSidebarToggle();
@@ -184,8 +185,9 @@ export function AppBar(props: AppBarProps) {
       ? iosThreadMenuTitle(
           props.title,
           props.subtitle ?? "",
-          props.titleMenu.paneWidth,
+          props.titleMenu.paneWidth - (props.viewSwitch?.width ?? 0),
           actions.length + visibleMenus.length,
+          fontScale,
         )
       : props;
   return (
@@ -292,10 +294,14 @@ export function AppBar(props: AppBarProps) {
       ) : null}
       {actions.length ||
       visibleMenus.length ||
+      props.viewSwitch ||
       props.trailing ||
       props.confirm ||
       closeInspector ? (
         <Toolbar placement="right">
+          {props.viewSwitch ? (
+            <Toolbar.Custom withoutBackground>{props.viewSwitch.element}</Toolbar.Custom>
+          ) : null}
           {actions.map(({ loading, ...action }) =>
             loading ? (
               <Toolbar.Custom key={action.accessibilityLabel}>

@@ -25,11 +25,13 @@ export function iosThreadMenuTitle(
   subtitle: string,
   paneWidth: number,
   buttonCount: number,
+  /** The system's text size. The bar scales the subtitle with it, not the title. */
+  fontScale = 1,
 ) {
   // Bar margins, back button, gaps and the shared glass button group.
   const width = Math.max(64, paneWidth - 32 - 44 - 24 - 56 * buttonCount);
   return {
     title: menuLine(title, width - 26, 18),
-    subtitle: menuLine(subtitle, width, 12),
+    subtitle: menuLine(subtitle, width, 12 * fontScale),
   };
 }

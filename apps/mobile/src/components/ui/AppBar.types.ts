@@ -1,4 +1,4 @@
-import type { ReactNode, RefObject } from "react";
+import type { ReactElement, ReactNode, RefObject } from "react";
 import type { ColorValue, TextInputInstance } from "react-native";
 import type { AppSymbolName } from "./AppSymbol";
 
@@ -131,6 +131,14 @@ export interface AppBarProps {
   };
   readonly hideBottomBorder?: boolean;
   readonly trailing?: ReactNode;
+  /** A control that switches what the screen shows, ahead of the buttons. */
+  readonly viewSwitch?:
+    | {
+        readonly element: ReactElement;
+        /** How much narrower the iOS title gets for it. */
+        readonly width: number;
+      }
+    | undefined;
   readonly matchSearchSurface?: boolean;
   readonly optionsVersion?: unknown;
 }

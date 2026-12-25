@@ -50,6 +50,19 @@ export function SegmentedControl<Value extends string | number>(
         }}
         style={{ height: props.size === "compact" ? 32 : 36 }}
       />
+      {/* UIKit's segments take neither a badge nor a label of their own for VoiceOver. */}
+      {props.options.map((option, index) =>
+        option.badge ? (
+          <View
+            key={`${typeof option.value}:${option.value}`}
+            accessible
+            accessibilityLabel={option.accessibilityLabel}
+            pointerEvents="none"
+            className="absolute top-1 me-1.5 h-1.5 w-1.5 rounded-full bg-primary"
+            style={{ end: `${100 - ((index + 1) * 100) / props.options.length}%` }}
+          />
+        ) : null,
+      )}
     </View>
   );
 }

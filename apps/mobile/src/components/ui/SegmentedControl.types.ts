@@ -3,6 +3,8 @@ export interface SegmentedControlProps<Value extends number | string> {
     readonly value: Value;
     readonly label: string;
     readonly accessibilityLabel?: string;
+    /** Marks a segment that has something new. Its accessibility label must say so. */
+    readonly badge?: boolean;
   }[];
   readonly selected: Value;
   readonly onSelect: (value: Value) => void;

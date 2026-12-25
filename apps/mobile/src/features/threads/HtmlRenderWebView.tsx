@@ -194,6 +194,8 @@ type HtmlRenderWebViewProps = {
   readonly onLoadError?: () => void;
   /** The page loaded and drew itself (true), or its document restarted or unmounted (false). */
   readonly onLoadedChange?: (loaded: boolean) => void;
+  /** Which open asks the page shows. */
+  readonly onAsksShown?: ((askIds: ReadonlyArray<string>) => void) | undefined;
 };
 
 /** A page and, when it belongs to a thread, the state it saved. */
@@ -440,7 +442,12 @@ function HtmlRenderPage(
         onRenderProcessGone={restart}
       />
       {placed !== null && props.bridge !== undefined ? (
-        <HtmlRenderParts threadRef={props.bridge} placed={placed} show={showParts} />
+        <HtmlRenderParts
+          threadRef={props.bridge}
+          placed={placed}
+          show={showParts}
+          onAsksShown={props.onAsksShown}
+        />
       ) : null}
       {props.nested || props.bridge === undefined ? null : (
         <PageSelectionBar threadRef={props.bridge} />
@@ -482,8 +489,13 @@ export function ThreadHtmlRender(props: {
   readonly onFocusRect: (rect: { readonly top: number; readonly bottom: number }) => void;
   readonly frameWidth: number;
   readonly iconColor: ColorValue;
+  /** Without the row of buttons above the page. */
+  readonly bare?: boolean;
   /** Shown on a triage card: the page's sends, also full screen, wait their turn with the card's. */
   readonly triage?: boolean;
+  /** The page has drawn itself. */
+  readonly onShown?: (() => void) | undefined;
+  readonly onAsksShown?: ((askIds: ReadonlyArray<string>) => void) | undefined;
 }) {
   const gt = useGT();
   const navigation = useNavigation();
@@ -553,85 +565,87 @@ export function ThreadHtmlRender(props: {
 
   return (
     <View style={{ marginBottom: ROW_BOTTOM_MARGIN }}>
-      <View
-        style={{ height: ACTION_ROW_HEIGHT }}
-        className="flex-row items-start justify-end gap-1"
-      >
-        {last > 0 ? (
-          <View className="flex-row items-center gap-1">
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={gt`Previous version`}
-              disabled={index === 0}
-              hitSlop={8}
-              className="h-7 w-7 items-center justify-center rounded-full border border-border/60 bg-card/80"
-              style={{ opacity: index === 0 ? 0.4 : 1 }}
-              onPress={() => select(index - 1)}
-            >
-              <SymbolView
-                name="chevron.left"
-                size={12}
-                tintColor={props.iconColor}
-                type="monochrome"
-              />
-            </Pressable>
-            <View className="rounded-full border border-border/60 bg-card/80 px-2 py-0.5">
-              <Text className="text-xs text-foreground">
-                {gt`${{ current: index + 1 }} of ${{ total: last + 1 }}`}
-              </Text>
+      {props.bare ? null : (
+        <View
+          style={{ height: ACTION_ROW_HEIGHT }}
+          className="flex-row items-start justify-end gap-1"
+        >
+          {last > 0 ? (
+            <View className="flex-row items-center gap-1">
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={gt`Previous version`}
+                disabled={index === 0}
+                hitSlop={8}
+                className="h-7 w-7 items-center justify-center rounded-full border border-border/60 bg-card/80"
+                style={{ opacity: index === 0 ? 0.4 : 1 }}
+                onPress={() => select(index - 1)}
+              >
+                <SymbolView
+                  name="chevron.left"
+                  size={12}
+                  tintColor={props.iconColor}
+                  type="monochrome"
+                />
+              </Pressable>
+              <View className="rounded-full border border-border/60 bg-card/80 px-2 py-0.5">
+                <Text className="text-xs text-foreground">
+                  {gt`${{ current: index + 1 }} of ${{ total: last + 1 }}`}
+                </Text>
+              </View>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={
+                  index < last ? gt`Next version, a newer one exists` : gt`Next version`
+                }
+                disabled={index === last}
+                hitSlop={8}
+                className="h-7 w-7 items-center justify-center rounded-full border border-border/60 bg-card/80"
+                style={{ opacity: index === last ? 0.4 : 1 }}
+                onPress={() => select(index + 1)}
+              >
+                <SymbolView
+                  name="chevron.right"
+                  size={12}
+                  tintColor={props.iconColor}
+                  type="monochrome"
+                />
+                {index < last ? (
+                  <View className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-primary" />
+                ) : null}
+              </Pressable>
             </View>
+          ) : null}
+          {uri !== null && !failed ? (
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={
-                index < last ? gt`Next version, a newer one exists` : gt`Next version`
-              }
-              disabled={index === last}
+              accessibilityLabel={gt`Open ${{ title }}`}
               hitSlop={8}
               className="h-7 w-7 items-center justify-center rounded-full border border-border/60 bg-card/80"
-              style={{ opacity: index === last ? 0.4 : 1 }}
-              onPress={() => select(index + 1)}
+              onPress={() =>
+                navigation.navigate("ThreadAttachment", {
+                  environmentId: String(props.environmentId),
+                  threadId: String(props.threadId),
+                  attachmentId,
+                  name: fileName,
+                  mimeType: "text/html",
+                  sizeBytes: "0",
+                  htmlRender: "1",
+                  renderId: props.render.attachmentId,
+                  ...(props.triage ? { triage: "1" } : {}),
+                })
+              }
             >
               <SymbolView
-                name="chevron.right"
+                name="arrow.up.left.and.arrow.down.right"
                 size={12}
                 tintColor={props.iconColor}
                 type="monochrome"
               />
-              {index < last ? (
-                <View className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-primary" />
-              ) : null}
             </Pressable>
-          </View>
-        ) : null}
-        {uri !== null && !failed ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={gt`Open ${{ title }}`}
-            hitSlop={8}
-            className="h-7 w-7 items-center justify-center rounded-full border border-border/60 bg-card/80"
-            onPress={() =>
-              navigation.navigate("ThreadAttachment", {
-                environmentId: String(props.environmentId),
-                threadId: String(props.threadId),
-                attachmentId,
-                name: fileName,
-                mimeType: "text/html",
-                sizeBytes: "0",
-                htmlRender: "1",
-                renderId: props.render.attachmentId,
-                ...(props.triage ? { triage: "1" } : {}),
-              })
-            }
-          >
-            <SymbolView
-              name="arrow.up.left.and.arrow.down.right"
-              size={12}
-              tintColor={props.iconColor}
-              type="monochrome"
-            />
-          </Pressable>
-        ) : null}
-      </View>
+          ) : null}
+        </View>
+      )}
       <View style={{ height }}>
         {uri !== null && !failed ? (
           <HtmlRenderWebView
@@ -643,7 +657,11 @@ export function ThreadHtmlRender(props: {
             onContentHeight={(contentHeight) => props.onContentHeight(attachmentId, contentHeight)}
             onFocusRect={props.onFocusRect}
             onLoadError={handleLoadError}
-            onLoadedChange={(loaded) => setLoadedDocument(loaded ? documentKey : null)}
+            onLoadedChange={(loaded) => {
+              setLoadedDocument(loaded ? documentKey : null);
+              if (loaded) props.onShown?.();
+            }}
+            onAsksShown={props.onAsksShown}
           />
         ) : failed || asset._tag === "Failure" ? (
           <>

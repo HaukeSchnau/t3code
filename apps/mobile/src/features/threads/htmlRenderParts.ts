@@ -85,8 +85,11 @@ export function HtmlRenderParts(props: {
   readonly threadRef: ScopedThreadRef;
   readonly placed: HtmlRenderPlacedParts;
   readonly show: (state: HtmlRenderPartsState) => void;
+  /** Which asks the page shows, and none once it is gone. */
+  readonly onAsksShown?: ((askIds: ReadonlyArray<string>) => void) | undefined;
 }) {
-  const { threadRef, show } = props;
+  const { threadRef, show, onAsksShown } = props;
+  const { asks: askIds } = props.placed;
   const resolve = useMessages();
   const thread = useThreadShell(threadRef);
   const pageThread = usePageThread(threadRef);
@@ -108,5 +111,10 @@ export function HtmlRenderParts(props: {
   useEffect(() => {
     if (state !== null) show(state);
   }, [show, state]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the thread around the page what the sandboxed page shows, as the page reports it
+  useEffect(() => {
+    onAsksShown?.(askIds);
+    return () => onAsksShown?.([]);
+  }, [askIds, onAsksShown]);
   return null;
 }

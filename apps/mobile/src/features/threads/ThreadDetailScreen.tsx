@@ -168,7 +168,7 @@ import { assistantCitationDraftWithinLimit } from "../../lib/composerContext";
 import type { AttachPreviewFile } from "../../lib/mediaActionsSource";
 import type { ComposerMediaSource } from "../../lib/composerImages";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
-import type { AssistantCitation } from "@t3tools/contracts";
+import type { AssistantCitation, ThreadFrontPage as FrontPage } from "@t3tools/contracts";
 import { RenderErrorBoundary, RenderFailureView } from "../../components/RenderErrorBoundary";
 import {
   ANDROID_READING_MAX_WIDTH,
@@ -226,6 +226,7 @@ import {
 } from "./pending-thread-feed";
 import { PageSelectionBar } from "./PageSelectionBar";
 import { PendingApprovalCard } from "./PendingApprovalCard";
+import { ThreadFrontPage } from "./ThreadFrontPage";
 import { ComposerErrorNotice } from "./ComposerErrorNotice";
 import { ManagedRuntimeModeNotice } from "./ManagedRuntimeModeNotice";
 import { FreshSessionNotice } from "./FreshSessionNotice";
@@ -294,6 +295,8 @@ export interface ThreadDetailScreenProps {
   readonly selectedThread: EnvironmentThreadShell;
   /** Use this for detail reads; it stays null until queued creation reaches the server. */
   readonly selectedThreadDetailRef: ScopedThreadRef | null;
+  /** The page the thread's agent keeps current, while it shows in place of the conversation. */
+  readonly frontPage?: FrontPage | null;
   readonly onCloseBackground?: (() => void) | undefined;
   readonly onOpenAgentsInspector?: () => void;
   readonly contentPresentation: ThreadContentPresentation;
@@ -658,8 +661,14 @@ function ThreadDetailBody(
       threadId: props.selectedThread.id,
     }),
   );
+  const { frontPage } = props;
+  const [asksOnPage, setAsksOnPage] = useState<ReadonlyArray<string>>([]);
   const pagesSegment =
-    props.draftMode || pageCount === null || pageCount === 0
+    props.draftMode ||
+    pageCount === null ||
+    pageCount === 0 ||
+    // The header already leads to the front page.
+    (pageCount === 1 && props.selectedThread.frontPage)
       ? null
       : {
           label: threadPagesLabel(pageCount),
@@ -1128,7 +1137,10 @@ function ThreadDetailBody(
         : null;
     // The oldest of what agents asked in this thread, when no request of the thread's own waits.
     // Background work the user can stop keeps this slot, since its Stop lives nowhere else.
-    const openAsk = oldestOpenAsk(props.selectedThread);
+    // The page on screen shows its own.
+    const openAsk = oldestOpenAsk({
+      openAsks: (props.selectedThread.openAsks ?? []).filter(({ id }) => !asksOnPage.includes(id)),
+    });
     if (
       openAsk !== null &&
       !props.selectedThread.hasPendingUserInput &&
@@ -1826,7 +1838,8 @@ function ThreadDetailBody(
     });
   };
 
-  const showScrollToEndButton = !props.draftMode && contentPresentationKind === "ready" && !isAtEnd;
+  const showScrollToEndButton =
+    !props.draftMode && !frontPage && contentPresentationKind === "ready" && !isAtEnd;
   const { themeAppearance, themeVariables } = useAppearancePreferences();
   const isDarkMode = themeAppearance === "dark";
 
@@ -1932,6 +1945,10 @@ function ThreadDetailBody(
     feedTouchStartRef.current = null;
   };
 
+  const contentBottomInset = questionInFlow
+    ? 0
+    : estimatedOverlayHeight +
+      (showFloatingStatus ? FLOATING_WORKING_CONTROL_COVERAGE : FEED_END_GAP);
   const feedProps = {
     toolCallVisibility,
     windowsHost: props.serverConfig?.environment.platform.os === "windows",
@@ -1984,10 +2001,7 @@ function ThreadDetailBody(
     keyboardOffset: composerKeyboardOffset,
     sendingWithKeyboard,
     fitShortFeedToViewport: questionInFlow && !isKeyboardVisible,
-    contentBottomInset: questionInFlow
-      ? 0
-      : estimatedOverlayHeight +
-        (showFloatingStatus ? FLOATING_WORKING_CONTROL_COVERAGE : FEED_END_GAP),
+    contentBottomInset,
     contentMaxWidth,
     historyControls: props.historyControls,
     contentSideInsets: deriveContentSideInsets(nativeMetrics),
@@ -2050,7 +2064,22 @@ function ThreadDetailBody(
             <WorkspaceMutationIdProvider threadRef={props.selectedThreadDetailRef}>
               <ColumnWidth width={columnWidth}>
                 <McpServerIconsProvider environmentId={props.environmentId}>
-                  {props.selectedThreadFeed !== undefined ? (
+                  {frontPage && props.selectedThreadDetailRef ? (
+                    <ThreadFrontPage
+                      threadRef={props.selectedThreadDetailRef}
+                      frontPage={frontPage}
+                      items={quietVisibleTurnItems}
+                      usesAutomaticContentInsets={
+                        props.usesAutomaticContentInsets === true && Platform.OS === "ios"
+                      }
+                      topInset={navigationHeaderHeight}
+                      bottomInset={contentBottomInset}
+                      horizontalPadding={isSplitLayout ? 20 : 16}
+                      maxWidth={contentMaxWidth}
+                      iconColor={themeVariables["--color-icon-subtle"]}
+                      onAsksShown={setAsksOnPage}
+                    />
+                  ) : props.selectedThreadFeed !== undefined ? (
                     <ThreadFeed {...feedProps} feed={props.selectedThreadFeed} />
                   ) : (
                     <ThreadTimelineFeed
