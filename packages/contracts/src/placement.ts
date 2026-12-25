@@ -83,6 +83,10 @@ export const PlacementReport = Schema.Struct({
   capsules: Schema.optional(Schema.Boolean),
   /** Keeps room for a turn that moves here because it waited (`needsRoom`). Older servers omit it. */
   keepsRoomForArrivals: Schema.optional(Schema.Boolean),
+  /**
+   * Of `launchesInFlight`, the turns whose agent just started or is about to. Older servers omit it.
+   */
+  startingAgents: Schema.optional(NonNegativeInt),
   /** Linked environments this host can reach. Older servers omit it. */
   linkedEnvironments: Schema.optional(Schema.Array(EnvironmentId)),
 });

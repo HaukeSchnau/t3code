@@ -12,6 +12,9 @@ import type {
 const GiB = 1024 ** 3;
 // srv-2 held 15 agents in about 21 GB of RAM and swap when systemd-oomd started killing them.
 const AGENT_MEMORY_BYTES = 1.4 * GiB;
+// What a starting agent may use before its memory shows. On dev-hauke, 99% of 1,994 turns grew by
+// less than 2.41 GiB in their first minute (17 to 24 Dec).
+const STARTING_AGENT_BYTES = 2.5 * GiB;
 // PSI memory `some` read 65 to 92 on srv-2 while agents were killed, under 2 on idle machines.
 // systemd-oomd kills at 60 by default, so stop placing work well before that.
 const MEMORY_PRESSURE_LIMIT = 20;
@@ -29,6 +32,8 @@ export interface AgentLoad {
   readonly agentsAwaitingUser?: number | undefined;
   /** Launches that will start an agent there soon. */
   readonly launchesInFlight?: number;
+  /** Of those, the turns whose agent just started or is about to. */
+  readonly startingAgents?: number | undefined;
   readonly agentLimit?: number | null;
   /** A T3 release waits for the host to go idle; it has no room until the release lands. */
   readonly updating?: boolean | undefined;
@@ -132,7 +137,11 @@ function agentMemoryRoom(load: AgentLoad) {
       : Math.max(AGENT_MEMORY_BYTES, load.threadMemoryBytes);
   const admitMemory = Math.min(agentMemory, threadMemory);
   // Launches on their way are sized by the host's own measure; their projects aren't known here.
-  const roomLeft = memoryRoom - (load.launchesInFlight ?? 0) * agentMemory;
+  const starting = load.startingAgents ?? 0;
+  const held =
+    ((load.launchesInFlight ?? 0) - starting) * agentMemory +
+    starting * Math.min(agentMemory, STARTING_AGENT_BYTES);
+  const roomLeft = memoryRoom - held;
   const memorySlots = Math.floor(roomLeft / admitMemory);
   // Runs decide this where the host counts them, not live agent processes: an idle session's
   // process can stay for hours, and no turn that ends would free the memory a start waits for.
@@ -144,19 +153,21 @@ function agentMemoryRoom(load: AgentLoad) {
       roomLeft + Math.min(load.resources.swapFreeBytes ?? 0, agents?.swappableBytes ?? 0);
     return {
       memoryRoom,
+      held,
       threadMemory,
       admitMemory: AGENT_MEMORY_BYTES,
       roomLeft: slotRoom,
       memorySlots: slotRoom >= AGENT_MEMORY_BYTES ? 1 : 0,
     };
   }
-  return { memoryRoom, threadMemory, admitMemory, roomLeft, memorySlots };
+  return { memoryRoom, held, threadMemory, admitMemory, roomLeft, memorySlots };
 }
 
 const gibibytes = (bytes: number) => (Math.max(0, bytes) / GiB).toFixed(1);
 
 function memoryFullNote(memory: ReturnType<typeof agentMemoryRoom>): string {
-  return `has ${gibibytes(memory.memoryRoom)} GiB free for agents, ${gibibytes(memory.admitMemory)} per thread`;
+  const held = memory.held > 0 ? `, ${gibibytes(memory.held)} needed by other starts` : "";
+  return `has ${gibibytes(memory.memoryRoom)} GiB free for agents${held}, ${gibibytes(memory.admitMemory)} per thread`;
 }
 
 /**
@@ -346,6 +357,7 @@ export function decidePlacement(
             runningAgents: report.runningAgents,
             agentsAwaitingUser: report.agentsAwaitingUser,
             launchesInFlight: report.launchesInFlight + report.waiting + option.sentLaunches,
+            startingAgents: report.startingAgents,
             agentLimit: report.agentLimit,
             updating: report.updating,
             threadMemoryBytes,
