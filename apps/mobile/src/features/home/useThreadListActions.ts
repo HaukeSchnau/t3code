@@ -4,7 +4,7 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell
 import { getThreadListOrderedSection } from "@t3tools/client-runtime/state/thread-list";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import { showThreadUndoNotice } from "./thread-undo-notice";
-import { threadNeedsYou } from "@t3tools/client-runtime/state/thread-inbox";
+import { askStillOpen, threadNeedsYou } from "@t3tools/client-runtime/state/thread-inbox";
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
 import { AuthOrchestrationOperateScope, type ThreadAskId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -622,6 +622,8 @@ export function useThreadListActions(): {
   };
   /** No reply needed: ends one ask of the thread without sending the agent anything. */
   const dismissThreadAsks = async (thread: EnvironmentThreadShell, askId: ThreadAskId) => {
+    // It ended while a menu for it stayed open.
+    if (!askStillOpen(thread, askId)) return true;
     if (!checkThreadOperationPermission(m, thread, m(msg("Could not end the ask")))) return false;
     selectionHaptic();
     const dismiss = () =>
