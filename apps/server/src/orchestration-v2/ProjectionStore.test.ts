@@ -9042,7 +9042,8 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           "event:projection-shell-question:item",
           makeTurnItem(threadId, TurnItemId.make("item:projection-shell-question"), now, {
             type: "user_input_request",
-            nodeId: rootNodeId,
+            // Not the request's node: only the request id ties a question to its request.
+            nodeId: null,
             runId,
             status: "waiting",
             requestId,
@@ -9061,6 +9062,56 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           count: 2,
         });
       }
+      // Two requests raised in the same millisecond: both reads take the same one.
+      const twinId = RuntimeRequestId.make("request:projection-shell-question:twin");
+      const twin = (status: "pending" | "resolved") =>
+        projectionStore.apply({
+          id: EventId.make(`event:projection-shell-question:twin:${status}`),
+          type: "runtime-request.updated",
+          threadId,
+          nodeId: rootNodeId,
+          driver,
+          occurredAt: now,
+          payload: {
+            id: twinId,
+            nodeId: rootNodeId,
+            providerTurnId: null,
+            nativeRequestRef: null,
+            kind: "user_input",
+            status,
+            responseCapability: { type: "message" },
+            createdAt: now,
+            resolvedAt: status === "resolved" ? now : null,
+          },
+        });
+      yield* twin("pending");
+      const traced = traceSqlStatements();
+      assert.deepEqual(
+        [
+          (yield* projectionStore
+            .getShellSnapshot()
+            .pipe(Effect.withTracer(traced.tracer))).threads.find((row) => row.id === threadId)
+            ?.pendingRuntimeRequest?.id,
+          ProjectionStore.threadShellFromProjection(
+            yield* projectionStore.getThreadProjection(threadId),
+          ).pendingRuntimeRequest?.id,
+        ],
+        [twinId, twinId],
+      );
+      yield* twin("resolved");
+      const sql = yield* SqlClient.SqlClient;
+      const shellPlan = (yield* sql.unsafe<{ readonly detail: string }>(
+        `EXPLAIN QUERY PLAN ${traced.statements.find((statement) => statement.includes("AS pending_question_payload_json"))}`,
+      )).map((row) => row.detail);
+      // Threads without a pending request pay one lookup for it, and none for its question.
+      assert.lengthOf(
+        shellPlan.filter((detail) => detail.startsWith("SEARCH request ")),
+        1,
+      );
+      assert.include(
+        shellPlan.find((detail) => detail.startsWith("SEARCH asked ")),
+        "(thread_id=? AND type=?)",
+      );
 
       yield* projectionStore.apply(
         runEvent("event:projection-shell-interruptible:waiting", "run.updated", {
