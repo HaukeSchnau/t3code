@@ -112,6 +112,9 @@ UI. Each entry names its commit subject and why it can't go to `main`.
 - `fix: redesign's CI passes after the 3 Dec refresh` (#323): Maria's limit tiles replace the
   projected bar, so its components have no caller here, while `main` still draws the bar. Its
   `antigravityUsageLimits.test.ts` fix reached `main` with the upstream sync that brought that test.
+- `feat: new threads show both worlds, one tap or ⌘N to switch` (#523): the web part names the worlds
+  in the redesign's new-thread screen and menu, while `main` still picks the project in a dropdown.
+  The shared rules and both mobile clients went to `main` as its backport.
 
 ## Upstream changes the redesign replaces
 

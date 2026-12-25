@@ -114,12 +114,13 @@ export function moveNewChatToProject(project: {
   const { environmentId } = project;
   const select = () =>
     updateNewChat({ environmentId, projectId: project.id, baseBranch: null, repositories: null });
-  if (
-    draft !== null &&
-    draft.environmentId !== null &&
-    draft.environmentId !== environmentId &&
-    !linksMachineFiles(readDraftText(draft))
-  ) {
+  if (draft !== null && draft.environmentId !== null && draft.environmentId !== environmentId) {
+    if (linksMachineFiles(readDraftText(draft))) {
+      // A draft of its own, so coming back here can't replace the text that stayed.
+      appAtomRegistry.set(newChatDraftAtom, freshDraft());
+      select();
+      return true;
+    }
     const from = { environmentId: draft.environmentId, threadId: draft.threadId };
     const to = { environmentId, threadId: draft.threadId };
     const fromKey = `${from.environmentId}:${from.threadId}`;

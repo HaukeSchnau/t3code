@@ -7331,6 +7331,7 @@
   "d7e975c2d26cde1c": ["Task World: ", ["label"]],
   "3d09cc859fe172e3": "Task World",
   "4dc128375309590b": "Fresh directory for this thread",
+  "c0a950addc8acd4c": "실행 중인 Task World를 불러올 수 없습니다.",
   "11c8b670cb49ad9a": "Find task world",
   "cc60ecd3ceab52fd": "Find task world…",
   "b1152e77e67cb38d": [["count", "plural", { "one": [["count"], " repo"], "other": [["count"], " repos"] }]],
