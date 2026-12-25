@@ -40,13 +40,14 @@ export type ThreadAskCommand = Extract<
       | "thread.ask.raise"
       | "thread.ask.withdraw"
       | "thread.ask.answer"
+      | "thread.ask.skips-told"
       | "thread.ask.dismiss"
       | "thread.ask.reopen"
       | "thread.ask.page-version";
   }
 >;
 
-type AskRun = Pick<OrchestrationV2Run, "id" | "completedAt">;
+type AskRun = Pick<OrchestrationV2Run, "id" | "completedAt" | "startedAt" | "status">;
 
 const isAskReply = Schema.is(AskReplyContextRecord);
 const isPageRecord = Schema.is(HtmlRenderContextRecord);
@@ -103,6 +104,12 @@ const resolve = (
   now: DateTime.Utc,
 ): ThreadAsk => ({ ...ask, status, resolvedAt: DateTime.formatIso(now) });
 
+/** Ends an ask the user skipped. The agent has to hear of it, unless T3 raised it about a failure. */
+const skip = (ask: ThreadAsk, now: DateTime.Utc): ThreadAsk => ({
+  ...resolve(ask, "dismissed", now),
+  ...(ask.failedRun === undefined ? { skipToldBy: null } : {}),
+});
+
 /** The options with their ids. A label `previous` had keeps its id; a new one gets an unused id. */
 function askChoices(
   options: ReadonlyArray<ThreadAskOption>,
@@ -138,7 +145,7 @@ export function decideThreadAskCommand(input: {
   readonly thread: OrchestrationV2AppThread;
   readonly command: ThreadAskCommand;
   readonly now: DateTime.Utc;
-  /** Only a `turn_end` raise reads it: the run it names. */
+  /** For a `turn_end` raise the run it names, for a reopen the latest runs. */
   readonly runs: ReadonlyArray<AskRun>;
   /**
    * When the user's latest reply after the run arrived (`ProjectionStore.getLatestUserReply`); for
@@ -335,29 +342,45 @@ export function decideThreadAskCommand(input: {
         ? withAsks(asks.map((ask) => (answered(ask) ? resolve(ask, "answered", now) : ask)))
         : thread;
     }
+    case "thread.ask.skips-told": {
+      const told = (ask: ThreadAsk) => isSkipped(ask) && command.askIds.includes(ask.id);
+      return asks.some(told)
+        ? withAsks(asks.map((ask) => (told(ask) ? { ...ask, skipToldBy: command.messageId } : ask)))
+        : thread;
+    }
     case "thread.ask.dismiss": {
       const dismissed = (ask: ThreadAsk) =>
         ask.status === "open" && (command.askId === undefined || ask.id === command.askId);
       return asks.some(dismissed)
-        ? withAsks(asks.map((ask) => (dismissed(ask) ? resolve(ask, "dismissed", now) : ask)))
+        ? withAsks(asks.map((ask) => (dismissed(ask) ? skip(ask, now) : ask)))
         : thread;
     }
     case "thread.ask.reopen": {
       if (thread.archivedAt !== null || thread.deletedAt !== null) return thread;
       const index = asks.findIndex((ask) => ask.id === command.askId);
       const ask = asks[index];
-      // Asks are kept in the order they were raised.
       if (
         ask?.status !== "dismissed" ||
-        asks.slice(index + 1).some((other) => sameSlot(ask, other))
+        // Asks are kept in the order they were raised.
+        asks.slice(index + 1).some((other) => sameSlot(ask, other)) ||
+        // The agent asked the same again.
+        asks.some((other) => other.status === "open" && other.text === ask.text) ||
+        // The page's latest version asks nothing.
+        ask.shown?.at(-1)?.text === null ||
+        input.runs.some((run) => run.status === "completed" && ranAfterFailure(run, ask))
       ) {
         return thread;
       }
-      const { resolvedAt: _resolvedAt, ...open } = ask;
+      const { resolvedAt: _resolvedAt, skipToldBy: _skipToldBy, ...open } = ask;
       return unsettled(withAsks(asks.with(index, { ...open, status: "open" })), now);
     }
   }
 }
+
+const ranAfterFailure = ({ startedAt }: Pick<OrchestrationV2Run, "startedAt">, ask: ThreadAsk) =>
+  ask.failedRun !== undefined &&
+  startedAt !== null &&
+  Date.parse(ask.failedRun.failedAt) < DateTime.toEpochMillis(startedAt);
 
 /** A run that started after a failure and completed ends that failure's ask: the thread went on. */
 export function withdrawFailedRunAsks(
@@ -365,10 +388,7 @@ export function withdrawFailedRunAsks(
   completed: Pick<OrchestrationV2Run, "startedAt">,
   now: DateTime.Utc,
 ): ReadonlyArray<ThreadAsk> {
-  const { startedAt } = completed;
-  if (startedAt === null) return asks;
-  const moot = (ask: ThreadAsk) =>
-    isOpenFailedRun(ask) && Date.parse(ask.failedRun.failedAt) < DateTime.toEpochMillis(startedAt);
+  const moot = (ask: ThreadAsk) => isOpenFailedRun(ask) && ranAfterFailure(completed, ask);
   return asks.some(moot)
     ? asks.map((ask) => (moot(ask) ? resolve(ask, "withdrawn", now) : ask))
     : asks;
@@ -380,7 +400,7 @@ export function dismissOpenAsks(
   now: DateTime.Utc,
 ): ReadonlyArray<ThreadAsk> {
   return asks.some((ask) => ask.status === "open")
-    ? asks.map((ask) => (ask.status === "open" ? resolve(ask, "dismissed", now) : ask))
+    ? asks.map((ask) => (ask.status === "open" ? skip(ask, now) : ask))
     : asks;
 }
 
@@ -697,50 +717,20 @@ export function withOpenAsks(
   return open.length === 0 ? prompt : `${prompt}\n\n${openAsksNote(open)}`;
 }
 
-/**
- * The asks the user skipped at or after `since` (No reply needed, or settling the thread), as the
- * agent hears of them, or "" without any. A failed run's ask is T3's own, so the agent gets none.
- */
-export function skippedAsksNote(asks: ReadonlyArray<ThreadAsk> | undefined, since: number): string {
-  const skipped = (asks ?? []).filter(
-    (ask) =>
-      ask.status === "dismissed" &&
-      ask.failedRun === undefined &&
-      ask.resolvedAt !== undefined &&
-      Date.parse(ask.resolvedAt) >= since,
-  );
-  if (skipped.length === 0) return "";
-  return [
-    "<t3_skipped_asks>",
-    "The user skipped these asks of yours. Don't do what they propose, and don't ask again.",
-    ...skipped.map((ask) => `- ${ask.id}: ${JSON.stringify(ask.text)}`),
-    "</t3_skipped_asks>",
-  ].join("\n");
-}
+/** Whether the user skipped the ask (No reply needed, or settling the thread) and the agent must hear. */
+export const isSkipped = (ask: ThreadAsk) =>
+  ask.status === "dismissed" && ask.skipToldBy !== undefined;
 
-/**
- * When the agent last heard of skipped asks: the request of the last turn it got. A turn reads the
- * asks after its request, so one skipped in between is told twice rather than never. Without such a
- * turn it is the oldest loaded run, since a turn start loads only the recent ones.
- */
-export function skippedAsksToldAt(
-  runs: ReadonlyArray<Pick<OrchestrationV2Run, "status" | "requestedAt" | "userMessageId">>,
-  /** Commands such as `/compact`, whose turns bring no note. */
-  commandMessageIds: ReadonlySet<string>,
-): number {
-  const requested = (told: typeof runs) =>
-    told.map((run) => DateTime.toEpochMillis(run.requestedAt));
-  return Math.max(
-    Math.min(...requested(runs)),
-    ...requested(
-      runs.filter(
-        (run) =>
-          (run.status === "completed" || run.status === "interrupted") &&
-          !commandMessageIds.has(run.userMessageId),
-      ),
-    ),
-  );
-}
+/** Tells the agent which of its asks the user skipped, or "" without any. */
+export const skippedAsksNote = (skipped: ReadonlyArray<ThreadAsk>): string =>
+  skipped.length === 0
+    ? ""
+    : [
+        "<t3_skipped_asks>",
+        "The user skipped these asks of yours. Don't do what they propose, and don't ask again.",
+        ...skipped.map((ask) => `- ${ask.id}: ${quotedAskText(ask.text)}`),
+        "</t3_skipped_asks>",
+      ].join("\n");
 
 /**
  * Missed history as a later turn hands it to the agent: a reply brings the lost questions it

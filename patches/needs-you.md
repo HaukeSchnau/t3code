@@ -127,15 +127,20 @@ declare what they need, and nothing reads their messages for questions.
   attachment or context end not even those, and bring no list, nor does a command with attachments. Clients send `/compact` just ahead of
   a reply to a stale session, so it must leave the asks to that reply.
 - No reply needed means skip: don't do it and don't ask again. Settling the thread means the same for
-  all it asked. The agent hears of it with its next turn, whatever starts it, or with a message the
-  user steers in (`skippedAsksNote`). Skipping wakes no idle agent. No flag records what it was told:
-  the note carries what was skipped since the last turn it got was requested, as the note on stopped
-  pull request watches does, so a skip during a turn can be told twice but never gets lost. A
-  dismissed failed run's ask brings no note, since T3 raised it.
+  all it asked. The agent hears of it with the next prompt or steer of the thread's own session,
+  whoever sent it (`skippedAsksNote`); a fresh session and a command bring nothing. Skipping wakes no
+  idle agent. The ask records it: `skipToldBy` is null from the skip on, and names the message once
+  the provider took it (`thread.ask.skips-told`). Run times can't tell: a run queued before the skip,
+  one stopped before its prompt left and a scheduled run's own session all look like a turn that told
+  the agent. When the provider dropped that very message unread, the next prompt tells it again
+  (`untoldSkips.ts`), so a crash can tell a skip twice but none gets lost. A dismissed failed run's
+  ask brings no note, since T3 raised it, nor does an ask dismissed before the record existed.
 - `thread.ask.reopen` undoes a dismiss, also one that settling the thread made: the ask opens with its
-  text and first raise time, and a settled thread comes back. It does nothing once a newer ask of the
-  same page or a newer failure took its place. The server sets no time limit, since a late undo only
-  leaves an ask open; how long the button shows is the client's choice.
+  text and first raise time, and a settled thread comes back. It does nothing once nothing waits for
+  the answer: a newer ask of the same page or a newer failure took its place, the agent asked the
+  same again, the page's latest version withdrew it, or a run completed after the failure. The server
+  sets no time limit, since a late undo only leaves an ask open; how long the button shows is the
+  client's choice.
 - Cancelling the queued reply that answered asks passes them to the user's next reply sent after
   the ask (a reply bound to an ask takes only that ask, and only while its run is still queued, so a run that started, failed or ended keeps what it was told), or opens them again when there is none, because the agent never got the reply.
   Editing the queued reply into a command does the same, since a command answers no ask. An ask
@@ -668,7 +673,7 @@ Upstream-owned hooks:
   sorts by when it waits; `card` on the pending request summary so clients can tell a secret or
   link card from a question; client commands `thread.ask.dismiss` and
   `thread.ask.reopen`; internal commands
-  `thread.ask.raise`, `thread.ask.answer`, `thread.ask.withdraw` and `thread.return`; event `thread.asks-updated`,
+  `thread.ask.raise`, `thread.ask.answer`, `thread.ask.skips-told`, `thread.ask.withdraw` and `thread.return`; event `thread.asks-updated`,
   carrying the thread like `thread.guest-share-updated`. `baseSchemas.ts` adds `ThreadAskId`.
 - `apps/server/src/orchestration-v2/Orchestrator.ts`: dispatches the ask commands, answers the
   asks a message names in `dispatchMessage` in the same commit as the message, reopens them in `queued-run.cancel`, dismisses them in `thread.settle`, refuses

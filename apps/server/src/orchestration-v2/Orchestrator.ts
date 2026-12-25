@@ -869,6 +869,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.ask.raise":
     case "thread.ask.withdraw":
     case "thread.ask.answer":
+    case "thread.ask.skips-told":
     case "thread.ask.dismiss":
     case "thread.ask.reopen":
     case "thread.ask.page-version":
@@ -5799,9 +5800,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (yield* stopReachedRun(command, command.threadId, turnEndRunId)))
     )
       return;
+    // Reopening a failed run's ask asks whether the thread went on since; the latest runs tell.
+    const laterRuns =
+      command.type === "thread.ask.reopen"
+        ? (yield* projectionStore
+            .getThreadRecords(command.threadId, ["runs"], { latestRunLimit: 20 })
+            .pipe(mapProjectionError)).runs
+        : [];
     const facts =
       turnEndRunId === undefined
-        ? { runs: [], latestUserReplyAt: null, queuedReplyId: null }
+        ? { runs: laterRuns, latestUserReplyAt: null, queuedReplyId: null }
         : yield* Effect.gen(function* () {
             const { runs } = yield* projectionStore.getThreadRecords(command.threadId, ["runs"], {
               runIds: [turnEndRunId],
@@ -20028,6 +20036,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.ask.raise":
       case "thread.ask.withdraw":
       case "thread.ask.answer":
+      case "thread.ask.skips-told":
       case "thread.ask.dismiss":
       case "thread.ask.reopen":
       case "thread.ask.page-version":
@@ -20550,6 +20559,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             command.type === "thread.ask.raise" ||
             command.type === "thread.ask.withdraw" ||
             command.type === "thread.ask.answer" ||
+            command.type === "thread.ask.skips-told" ||
             command.type === "thread.ask.dismiss" ||
             command.type === "thread.ask.reopen" ||
             // A page version that keeps no ask on a page that never asked.

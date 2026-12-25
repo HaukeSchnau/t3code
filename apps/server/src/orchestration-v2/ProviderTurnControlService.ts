@@ -14,7 +14,7 @@ import {
   ThreadId,
   withMessageSenderNote,
 } from "@t3tools/contracts";
-import * as DateTime from "effect/DateTime";
+import type * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -29,6 +29,7 @@ import { isLaunchCompletion, withMessageReferences } from "./NotificationMailbox
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import { answeredAnAsk, isAskAnswer, skippedAsksNote, withOpenAsks } from "./ThreadAskDecider.ts";
+import { type OnSkipsTold, untoldSkips } from "./untoldSkips.ts";
 
 const INTERRUPT_CONFIRMATION_TIMEOUT = "2 seconds";
 
@@ -70,6 +71,7 @@ export interface ProviderTurnControlServiceV2Shape {
     readonly providerTurnId: ProviderTurnId;
     readonly messageId: MessageId;
     readonly modelSelection?: ModelSelection;
+    readonly onSkipsTold?: OnSkipsTold;
   }) => Effect.Effect<void, ProviderTurnControlError>;
   /** Best effort: a turn that ended or moved sessions picks the selection up when it next starts. */
   readonly applyModelSelection: (input: {
@@ -440,11 +442,14 @@ export const layer: Layer.Layer<
             input.threadId,
           );
           // Only a user's reply answers a lost question, which it then brings the agent.
-          const asks = isAskAnswer(message)
-            ? (yield* projections.getThread(input.threadId)).asks
-            : undefined;
+          const thread = yield* projections.getThread(input.threadId);
+          const asks = isAskAnswer(message) ? thread.asks : undefined;
           const lostQuestions = lostQuestionsAnsweredBy(message.id, asks);
-          const skipped = skippedAsksNote(asks, DateTime.toEpochMillis(run.requestedAt));
+          // A fresh session never raised the thread's asks.
+          const skipped = run.freshContext
+            ? []
+            : yield* untoldSkips(projections, thread, message.id);
+          const skippedNote = skippedAsksNote(skipped);
           yield* loaded.session.value
             .steerTurn({
               threadId: input.threadId,
@@ -471,7 +476,7 @@ export const layer: Layer.Layer<
                   ),
                   [message],
                   asks,
-                )}${skipped && `\n\n${skipped}`}`,
+                )}${skippedNote && `\n\n${skippedNote}`}`,
                 attachments: message.attachments,
                 createdBy: message.createdBy,
                 creationSource: message.creationSource,
@@ -514,6 +519,14 @@ export const layer: Layer.Layer<
                 }),
               ),
             );
+          if (skipped.length > 0) {
+            yield* (
+              input.onSkipsTold?.({
+                askIds: skipped.map((ask) => ask.id),
+                messageId: message.id,
+              }) ?? Effect.void
+            );
+          }
         },
         (effect, input) =>
           effect.pipe(
