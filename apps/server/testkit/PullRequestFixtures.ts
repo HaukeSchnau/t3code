@@ -186,6 +186,7 @@ export function backgroundPolicyTestLayer(
     shouldRunScopeWork: () => Effect.succeed(true),
     shouldRunOpportunisticWork: Effect.succeed(true),
     shouldRunHostWork: Effect.succeed(true),
+    lastClientUseAt: Effect.die(new Error("Unexpected call to BackgroundPolicy.lastClientUseAt")),
     ...overrides,
   });
 }

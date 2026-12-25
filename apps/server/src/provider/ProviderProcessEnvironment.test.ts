@@ -80,6 +80,7 @@ const layerInfra = Layer.mergeAll(
       reportClientActivity: () => Effect.void,
       removeRpcClient: () => Effect.void,
       snapshot: Effect.never,
+      lastClientUseAt: Effect.never,
       shouldRunScopeWork: () => Effect.succeed(false),
       shouldRunOpportunisticWork: Effect.succeed(false),
       shouldRunHostWork: Effect.succeed(false),
