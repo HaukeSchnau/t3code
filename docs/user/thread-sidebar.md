@@ -84,8 +84,10 @@ in one line and **Continue where you left off**. A run you stopped, and one that
 are not resumed this way. A failure T3 resumes does not notify you. Turning off **Continue threads
 after restarts** also turns this resume off, so those failures land in **Needs you** instead.
 
-Opening a thread does not take it out of **Needs you**. Acting does: reply in the thread, answer
-its question, or choose **No reply needed** when the agent can carry on without you. On web and
+Opening a thread does not take it out of **Needs you**. Acting does: answer its question, or choose
+**No reply needed** when the agent can carry on without you. You can also write in the thread. The
+agent then reads which of its open questions your message answers and closes those; the others keep
+waiting. On web and
 desktop, **No reply needed** is on the row when you hover it, in the thread's menu, and on the line
 at the end of the thread. On iOS and Android, swipe the row or open its long-press menu. It ends the
 one question you see there; when the agent asked more, the next one takes its place. Settling a

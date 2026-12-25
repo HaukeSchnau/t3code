@@ -28,7 +28,7 @@ import * as EventSink from "./EventSink.ts";
 import { isLaunchCompletion, withMessageReferences } from "./NotificationMailbox.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
-import { isAskAnswer } from "./ThreadAskDecider.ts";
+import { isAskAnswer, withOpenAsks } from "./ThreadAskDecider.ts";
 
 const INTERRUPT_CONFIRMATION_TIMEOUT = "2 seconds";
 
@@ -440,12 +440,10 @@ export const layer: Layer.Layer<
             input.threadId,
           );
           // Only a user's reply answers a lost question, which it then brings the agent.
-          const lostQuestions = isAskAnswer(message)
-            ? lostQuestionsAnsweredBy(
-                message.id,
-                (yield* projections.getThread(input.threadId)).asks,
-              )
-            : [];
+          const asks = isAskAnswer(message)
+            ? (yield* projections.getThread(input.threadId)).asks
+            : undefined;
+          const lostQuestions = lostQuestionsAnsweredBy(message.id, asks);
           yield* loaded.session.value
             .steerTurn({
               threadId: input.threadId,
@@ -459,13 +457,17 @@ export const layer: Layer.Layer<
               ...(isLaunchCompletion(storedMessage) ? { requeuedIfUnread: true } : {}),
               message: {
                 messageId: message.id,
-                text: withMessageSenderNote(
+                text: withOpenAsks(
+                  withMessageSenderNote(
+                    message,
+                    projectComposerContextForProvider({
+                      text: message.text,
+                      records: message.context?.records ?? [],
+                      lostQuestions,
+                    }),
+                  ),
                   message,
-                  projectComposerContextForProvider({
-                    text: message.text,
-                    records: message.context?.records ?? [],
-                    lostQuestions,
-                  }),
+                  asks,
                 ),
                 attachments: message.attachments,
                 createdBy: message.createdBy,

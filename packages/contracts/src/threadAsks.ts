@@ -10,8 +10,9 @@ import {
 } from "./baseSchemas.ts";
 
 /**
- * An ask is something an agent needs from the user. It stays open until the user acts: a reply,
- * No reply needed, or the agent withdrawing it. Opening the thread never ends one.
+ * An ask is something an agent needs from the user. It stays open until a reply sent from it, No
+ * reply needed, settling, or the agent, which closes what a message answered and withdraws what is
+ * moot. Neither opening the thread nor writing in it ends one.
  */
 export const THREAD_ASK_TEXT_MAX_LENGTH = 400;
 /** What a reply, a push and a page quote of an ask's text. A reply answers the ask it quotes. */
@@ -137,7 +138,10 @@ export const ThreadAsk = Schema.Struct({
   raisedAt: IsoDateTime,
   status: ThreadAskStatus,
   resolvedAt: Schema.optional(IsoDateTime),
-  /** The user message that answered it, so cancelling that queued message reopens the ask. */
+  /**
+   * The user message that answered it, so cancelling that queued message reopens the ask. Absent
+   * when the agent closed it as answered.
+   */
   answeredBy: Schema.optional(MessageId),
   /**
    * A page ask's record of what each version of the page showed, newest last and bounded: the

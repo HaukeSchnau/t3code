@@ -1061,7 +1061,7 @@ const lastMessage = Effect.gen(function* () {
 });
 
 it.effect(
-  "a reply typed into the thread answers every open ask and stays as the user wrote it",
+  "a reply typed into the thread answers the lost question alone and stays as the user wrote it",
   () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -1084,7 +1084,7 @@ it.effect(
         (yield* threadAsks).map((ask) => [ask.id, ask.status, ask.answeredBy]),
         [
           [askId, "answered", MessageId.make("reply")],
-          [ThreadAskId.make("page"), "answered", MessageId.make("reply")],
+          [ThreadAskId.make("page"), "open", undefined],
         ],
       );
       // It binds to no ask, so it is the user's latest word.

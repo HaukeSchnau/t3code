@@ -886,6 +886,19 @@ it.effect("ask_and_continue raises, changes and withdraws asks while the turn go
       source: { type: "page", renderId: "layouts" },
       text: "Pick a layout?",
     });
+    // The user answered both in one message: the agent closes a page's ask like its own.
+    yield* threads.dispatch({
+      type: "thread.ask.raise",
+      commandId: CommandId.make("raise-quiz-ask"),
+      threadId,
+      askId: ThreadAskId.make("quiz-ask"),
+      source: { type: "page", renderId: "quiz" },
+      text: "Fill in the quiz?",
+    });
+    const color = raised(yield* ask({ ...context, ask: "Which color?" }));
+    const closed = raised(yield* ask({ answered: ["quiz-ask", color.askId] }));
+    expect(closed).toMatchObject({ openAsks: [{ askId: "page-ask" }] });
+    expect(closed.askId).toBeUndefined();
     const problems = yield* Effect.forEach(
       [
         ask({ ...context, ask: "Release today?", askId: release.askId }),
@@ -894,6 +907,9 @@ it.effect("ask_and_continue raises, changes and withdraws asks while the turn go
         ask({ ask: "" }),
         ask({ ask: "Release today?", header: "Release", background: " " }),
         ask({ ask: "", askId: "page-ask" }),
+        ask({ ask: "", askId: color.askId }),
+        ask({ answered: ["page-ask", "no-such-ask"] }),
+        ask({}),
         ask({ ...context, ask: "Approve the export?" }, childThreadId),
       ],
       (call) => Effect.map(call, (result) => declaredFailure(result)?.message),
@@ -905,12 +921,17 @@ it.effect("ask_and_continue raises, changes and withdraws asks while the turn go
       expect.stringContaining("Say in `ask` what you need"),
       expect.stringContaining("Add `header`, a short name for the question, and `background`"),
       expect.stringContaining("only change or withdraw an ask it raised"),
+      expect.stringContaining("You closed that ask as answered already"),
+      expect.stringContaining("Nothing changed"),
+      expect.stringContaining("or `answered` with the ids"),
       expect.stringContaining("report to the parent thread"),
     ]);
     expect((yield* stored)?.map(({ status }) => status)).toEqual([
       "withdrawn",
       "dismissed",
       "open",
+      "answered",
+      "answered",
     ]);
   }).pipe(
     Effect.provide(
