@@ -255,6 +255,8 @@ export interface ThreadManagementWaitResult {
   readonly threadId: ThreadId;
   readonly run: OrchestrationV2Run | null;
   readonly timedOut: boolean;
+  /** Its run that has not started yet: `run`, or a wake for the delegated work the wait covers. */
+  readonly unstartedRun?: OrchestrationV2Run;
   /** With `untilDelegatedWorkSettled`, once settled: the run with the thread's final answer. */
   readonly resultRun?: OrchestrationV2Run;
 }
@@ -1784,12 +1786,16 @@ const make = Effect.gen(function* () {
         current.settled && untilDelegatedWorkSettled
           ? yield* delegatedWorkResult(current.run)
           : undefined;
+      const unstartedRun = (delegated?.runs ?? [current.run]).find(
+        (run) => run.status === "preparing" || run.status === "starting",
+      );
       if (input.questionCursor !== undefined && !current.held) {
         const blocking = yield* blockingQuestions(delegated?.runs ?? [current.run]);
         const pendingQuestionRequestIds = blocking.map((request) => request.id);
         if (canonicalJsonDigest(pendingQuestionRequestIds) !== input.questionCursor) {
           return {
             ...current,
+            unstartedRun,
             settled: true,
             resultRun: undefined,
             pendingQuestionRequestIds,
@@ -1799,9 +1805,10 @@ const make = Effect.gen(function* () {
           };
         }
       }
-      if (!delegated) return { ...current, resultRun: undefined };
+      if (!delegated) return { ...current, unstartedRun, resultRun: undefined };
       return {
         ...current,
+        unstartedRun,
         settled: delegated.resultRun !== undefined,
         resultRun: delegated.resultRun,
       };
@@ -1816,6 +1823,7 @@ const make = Effect.gen(function* () {
             pendingApprovalRequestIds: current.pendingApprovalRequestIds,
           }
         : {}),
+      ...(current.unstartedRun === undefined ? {} : { unstartedRun: current.unstartedRun }),
       ...(current.resultRun === undefined ? {} : { resultRun: current.resultRun }),
     });
     const initial = yield* evaluate(runs);

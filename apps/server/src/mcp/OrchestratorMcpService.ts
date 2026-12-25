@@ -85,6 +85,7 @@ import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3too
 import { foldSearchText } from "@t3tools/shared/path";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
+import { roomWaitOf } from "@t3tools/shared/placement";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveModelFavoriteSlug } from "@t3tools/shared/serverSettings";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
@@ -128,9 +129,11 @@ import type {
 import {
   delegatedTaskAwaitsWork,
   delegatedTaskResultRun,
+  delegatedTaskIdOfRun,
   delegatedTaskRuns,
   runOutcome,
 } from "../orchestration-v2/RestartBackgroundNote.ts";
+import { shellRoomWait } from "../orchestration-v2/delegatedTaskRoomWait.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { placeholderThreadTitle } from "../orchestration-v2/placeholderThreadTitle.ts";
 import { firstLineTitle } from "./firstLineTitle.ts";
@@ -1195,6 +1198,7 @@ function threadDetail(
   const pendingQuestionRequestIds = liveQuestionRequestIds(projection);
   const backgroundWork = threadBackgroundWork(shell);
   const pendingBackgroundTasks = backgroundWork.pendingBackgroundTasks ?? [];
+  const roomWait = shellRoomWait(shell);
   return {
     threadId: projection.thread.id,
     projectId: projection.thread.projectId,
@@ -1205,6 +1209,7 @@ function threadDetail(
     status: threadStatus(shell),
     latestRunId: shell.latestRunId,
     activeRunId: detailActiveRunId(shell, projection),
+    ...(roomWait === null ? {} : { roomWait }),
     providerInstanceId: projection.thread.modelSelection.instanceId,
     model: projection.thread.modelSelection.model,
     runtimeMode: projection.thread.runtimeMode,
@@ -2565,6 +2570,14 @@ const make = Effect.gen(function* () {
         instanceId: task.providerInstanceId,
         model: task.model,
       };
+    const waitingRun = childControls.runs.find(
+      (run) =>
+        (run.status === "preparing" || run.status === "starting") &&
+        delegatedTaskIdOfRun(childControls, run.id) === task.id,
+    );
+    const roomWait = isTerminalTaskStatus(status)
+      ? null
+      : roomWaitOf(childControls.thread, waitingRun);
     const result = {
       taskId: task.id,
       childThreadId: task.childThreadId,
@@ -2575,6 +2588,7 @@ const make = Effect.gen(function* () {
       childRunId: childRun?.id ?? null,
       childNodeId: task.id,
       status,
+      ...(roomWait === null ? {} : { roomWait }),
       workState,
       hasPendingChildRuns: hasPendingChildRuns(childControls, childRun),
       providerInstanceId: modelSelection.instanceId,
@@ -2718,9 +2732,10 @@ const make = Effect.gen(function* () {
     waitTimedOut: boolean,
     acknowledgeTerminal: boolean,
   ): Effect.fn.Return<OrchestratorMcpDelegateTaskResult, OrchestratorMcpFailure> {
+    const remoteRun = task.result === null ? yield* remoteDelegation.readRun(scope, task) : null;
     const status: OrchestratorMcpDelegateTaskResult["status"] =
       task.result === null
-        ? (yield* remoteDelegation.runStatus(scope, task)) === "starting"
+        ? remoteRun?.status === "starting"
           ? "starting"
           : "running"
         : task.status === "completed" ||
@@ -2775,6 +2790,7 @@ const make = Effect.gen(function* () {
       childRunId: null,
       childNodeId: task.id,
       status,
+      ...(remoteRun?.roomWait ? { roomWait: remoteRun.roomWait } : {}),
       workState: terminal ? "result_available" : "working",
       hasPendingChildRuns: false,
       providerInstanceId: task.providerInstanceId,
@@ -4669,6 +4685,13 @@ const make = Effect.gen(function* () {
         })
         .pipe(Effect.mapError(threadManagementFailure));
       const status = result.run === null ? "idle" : runOutcome(result.run);
+      const shell =
+        result.unstartedRun === undefined
+          ? null
+          : yield* threadManagement
+              .getThreadShell(input.threadId)
+              .pipe(Effect.mapError(threadManagementFailure));
+      const roomWait = shell === null ? null : roomWaitOf(shell, result.unstartedRun);
       // A task's first run carries no task id; the child's untagged runs continue that task
       // until it has a result.
       const taskId =
@@ -4711,6 +4734,7 @@ const make = Effect.gen(function* () {
           ? {}
           : { pendingApprovalRequestIds: result.pendingApprovalRequestIds }),
         timedOut: result.timedOut,
+        ...(roomWait === null ? {} : { roomWait }),
         ...(wakesCaller ? { next: ORCHESTRATOR_MCP_RUNNING_TASK_NEXT } : {}),
         ...(result.resultRun === undefined
           ? {}

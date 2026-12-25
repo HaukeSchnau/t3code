@@ -163,14 +163,25 @@ the project, and never waits for room.
     family's peak in `placement_family_peaks`, where a delegated task belongs to the thread that
     started it, else its project's. On 20 Dec two turns on tower waited for hours, sized by an
     idle world's 7.43 GiB peak, while their own families had peaked at 2.79 and 5.67 GiB.
-  - A host that runs no agent and has no start in flight, where the peaks fit nothing, still has
-    one slot of 1.4 GiB, in placement as in admission. Admission protects running agents, and an
+  - A host where no turn is at work and no start is in flight, where the peaks fit nothing, still
+    has one slot of 1.4 GiB, in placement as in admission. Admission protects running agents, and an
     idle host has none; the agents' cgroup confines a thread that outgrows the host. Otherwise a
     thread whose peak passed the agents' budget kept every turn waiting for good, as the 7.43 GiB
     world did against tower's 7.41 GiB. The first start counts in flight (below), so the next is
     sized by the peaks again and a burst still waits. Memory pressure and the 1.4 GiB floor still
     apply, so a host that CI squeezes starts nothing. A typed turn ignores another thread's setup
     here too, so it may start beside one preparing thread.
+  - "At work" counts runs, not live agent processes, and leaves out turns that wait for the user's
+    answer: neither an idle session's process nor a turn someone answers tomorrow frees memory
+    soon. What idle agents hold counts as room as far as they may still
+    swap it, by the host's free swap and every cgroup limit on them, since it moves there as the new
+    agent grows. Tower gives T3's slice 1.25 GiB of swap. Where idle agents fill both, starting one
+    more could kill one, so a start waits for one of them to end. On 24 Dec one idle process on tower turned this slot off for six starts.
+  - The run that takes in a buffered wake (`creationSource: "provider"`) waits only for memory
+    pressure. Claude had
+    already run that wake in its live process, the process stays until the run reads its output, and
+    so a run held for memory held that memory itself. That was the idle process of 24 Dec, and it
+    kept tower idle for the eight hours before 04:31 that day as well.
   - A waiting start stays pending in the outbox, which survives restarts and holds no worker; a
     Stop cancels it as it does under the release lease, and stopping a native subagent on that
     thread goes ahead of it. The thread shows `roomWait` (the machine, why, and the memory agents
@@ -181,7 +192,8 @@ the project, and never waits for room.
     a delegated completion or a send the server made, as recovery decides), then the longest
     waiting, across turn starts and placed threads waiting to prepare. Once the first in line does
     not fit memory, nothing behind it starts; a placed thread that waits for the CPU, its limit or
-    a release lets turns behind it that fit go first. The effect worker admits starts as it
+    a release lets turns behind it that fit go first. A report that a task waits (below) counts as
+    typed here, or its parent would start after the task it could move. The effect worker admits starts as it
     claims; only the 3-second check releases placed threads, since their record is a dispatch. A
     new placed launch counts waiting turns against the host, so it goes elsewhere rather than
     ahead of them.
@@ -195,8 +207,13 @@ the project, and never waits for room.
     process is released two minutes after its turn (thirty for providers that cannot resume), so
     the parent's memory comes back and its children start; its wake is an ordinary start, and the
     child that finished freed the room it needs. A child whose result its parent has not taken
-    keeps its process for up to 4 hours (`maxIdlePinMs`); while only such processes fill a host,
-    the parent's wake waits for that pin or for Start anyway.
+    keeps its process for up to 4 hours (`maxIdlePinMs`), and a dev server or a background command
+    keeps one for as long as it runs; the slot above starts work beside them.
+  - The thread that delegated the work sees the wait. `task_status`, `t3_thread_read` and
+    `t3_thread_wait` carry `roomWait`, the check-in names it, and a task whose turn has waited five
+    minutes wakes its parent once (`delegatedTaskRoomWait.ts`): `WaitWatchdog` for a child here,
+    the `RemoteDelegation` follower for one on a linked host. A wake still queued when the turn
+    starts is withdrawn.
 - **Bouncing.** The chosen machine admits a placed launch as it creates the thread
   (`LocalPlacement.admit`). Without room it refuses (`PlacementNoRoom`, carried in
   `ThreadLaunchError` as `admit-placement` and over the link as the `placement_full` failure),
@@ -361,9 +378,10 @@ waiting case in `ThreadLaunchService.test.ts`, the drain, admission and hidden c
 `PlacementClones.test.ts`, the daemon case in `worldCatalog.test.ts`, and worldfs
 `TestStatsNamesTheCache`. "Fork: Placement Waits Across Restarts" in
 `apps/server/stories/RestartAndRecovery.story.ts` covers a waiting run surviving a restart.
-Admission: the typed-first, wait, Start anyway, idle host and own family cases in
-`LocalPlacement.test.ts`, the `agentMemoryNote` case in shared `placement.test.ts`, the admitted
-starts in `EffectOutbox.test.ts`, and `placementWait.test.ts`.
+Admission: the typed-first, wait, Start anyway, idle host, idle session, waiting user and own family
+cases in `LocalPlacement.test.ts`, the `agentMemoryNote` cases in shared `placement.test.ts`, the
+admitted starts in `EffectOutbox.test.ts`, and `placementWait.test.ts`. The report to a waiting
+task's parent: the "waits for room" cases in `runtimeLayer.test.ts` and `RemoteDelegation.test.ts`.
 Delegated tasks: "where a delegated task runs" in `OrchestratorMcpService.test.ts`, the worktree
 case in `RemoteDelegation.test.ts`, the commit bases in `ThreadLaunchService.test.ts` and
 `JjWorkspaces.test.ts`, and the eval cases `tt-host-bound-delegate-names-here` and
