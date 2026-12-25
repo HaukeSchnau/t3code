@@ -84,7 +84,9 @@ import { taskWorldEnvForCwd } from "../world/TaskWorlds.ts";
 import { isInWorlds } from "../world/threadWorldPaths.ts";
 import { writeTerminalBrowserCommand } from "./browserCommand.ts";
 import {
+  applyProviderInstanceEnvironment,
   mergeProviderInstanceEnvironment,
+  serverChildEnvironment,
   withVendorCliInstallPath,
 } from "@t3tools/provider-core/server/instanceEnvironment";
 import {
@@ -2073,10 +2075,6 @@ function toSessionKey(threadId: string, terminalId: string): string {
 
 function shouldExcludeTerminalEnvKey(key: string): boolean {
   const normalizedKey = key.toUpperCase();
-  if (normalizedKey === "T3CODE_EXECUTION_LAUNCHER") return false;
-  if (normalizedKey.startsWith("T3CODE_")) {
-    return true;
-  }
   if (normalizedKey.startsWith("VITE_")) {
     return true;
   }
@@ -2129,7 +2127,7 @@ function createTerminalSpawnEnv(
   const envName = (key: string) => (platform === "win32" ? key.toUpperCase() : key);
   const unset = new Set(runtimeUnsetEnv.map(envName));
   const spawnEnv: NodeJS.ProcessEnv = {};
-  for (const [key, value] of Object.entries(baseEnv)) {
+  for (const [key, value] of Object.entries(serverChildEnvironment(baseEnv))) {
     if (value === undefined) continue;
     if (shouldExcludeTerminalEnvKey(key)) continue;
     if (unset.has(envName(key))) continue;
@@ -2271,7 +2269,7 @@ export const resolveProviderInstanceTerminalEnvironment = Effect.fn(
     return yield* new TerminalProviderInstanceNotFoundError({ providerInstanceId });
   }
 
-  let resolved = yield* mergeProviderInstanceEnvironment(instance.environment, input.env ?? {});
+  let resolved = yield* applyProviderInstanceEnvironment(instance.environment, input.env ?? {});
   let vendorCli = instance.driver === "antigravity";
   if (instance.driver === "codex") {
     const config = decodeCodexSettings(instance.config ?? {});
