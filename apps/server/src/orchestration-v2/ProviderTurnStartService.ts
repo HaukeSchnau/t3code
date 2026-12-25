@@ -117,7 +117,7 @@ import {
 import { pendingMoveNote } from "../capsules/moveNote.ts";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
-import { quoteMissedReplies } from "./ThreadAskDecider.ts";
+import { quoteMissedReplies, skippedAsksNote, skippedAsksToldAt } from "./ThreadAskDecider.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import {
   isRestartNoteContinuation,
@@ -2086,6 +2086,12 @@ export const layer: Layer.Layer<
         stoppedPullRequestWatches.length === 0
           ? ""
           : stoppedPullRequestWatchesNote(stoppedPullRequestWatches),
+        compactionMessageIds().has(run.userMessageId)
+          ? ""
+          : skippedAsksNote(
+              projection.thread.asks,
+              skippedAsksToldAt(projection.runs, compactionMessageIds()),
+            ),
         scheduledContext,
       ]
         .filter((part) => part !== "")

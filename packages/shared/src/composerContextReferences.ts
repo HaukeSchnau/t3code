@@ -606,7 +606,7 @@ export function askReplyStanding(
 
 const ASK_ENDED_AS = {
   answered: "already answered",
-  dismissed: "dismissed with No reply needed",
+  dismissed: "skipped by the user",
   withdrawn: "withdrawn",
   replaced: "replaced by a newer ask",
   missing: "no longer on the thread",

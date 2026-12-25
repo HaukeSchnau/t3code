@@ -770,7 +770,7 @@ function endedAskProblem(ask: ThreadAsk | undefined): string {
         ? "You closed that ask as answered already."
         : "A message from the user closed that ask. It reaches you in this thread, if it hasn't yet.";
     case "dismissed":
-      return "The user dismissed that ask or settled this thread: no reply is coming.";
+      return "The user skipped that ask or settled this thread. Don't do what it proposes, and don't ask again.";
     case "withdrawn":
       return "That ask was withdrawn already.";
     case "replaced":

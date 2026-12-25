@@ -616,6 +616,51 @@ export function withOpenAsks(
 }
 
 /**
+ * The asks the user skipped at or after `since` (No reply needed, or settling the thread), as the
+ * agent hears of them, or "" without any. A failed run's ask is T3's own, so the agent gets none.
+ */
+export function skippedAsksNote(asks: ReadonlyArray<ThreadAsk> | undefined, since: number): string {
+  const skipped = (asks ?? []).filter(
+    (ask) =>
+      ask.status === "dismissed" &&
+      ask.failedRun === undefined &&
+      ask.resolvedAt !== undefined &&
+      Date.parse(ask.resolvedAt) >= since,
+  );
+  if (skipped.length === 0) return "";
+  return [
+    "<t3_skipped_asks>",
+    "The user skipped these asks of yours. Don't do what they propose, and don't ask again.",
+    ...skipped.map((ask) => `- ${ask.id}: ${JSON.stringify(ask.text)}`),
+    "</t3_skipped_asks>",
+  ].join("\n");
+}
+
+/**
+ * When the agent last heard of skipped asks: the request of the last turn it got. A turn reads the
+ * asks after its request, so one skipped in between is told twice rather than never. Without such a
+ * turn it is the oldest loaded run, since a turn start loads only the recent ones.
+ */
+export function skippedAsksToldAt(
+  runs: ReadonlyArray<Pick<OrchestrationV2Run, "status" | "requestedAt" | "userMessageId">>,
+  /** Commands such as `/compact`, whose turns bring no note. */
+  commandMessageIds: ReadonlySet<string>,
+): number {
+  const requested = (told: typeof runs) =>
+    told.map((run) => DateTime.toEpochMillis(run.requestedAt));
+  return Math.max(
+    Math.min(...requested(runs)),
+    ...requested(
+      runs.filter(
+        (run) =>
+          (run.status === "completed" || run.status === "interrupted") &&
+          !commandMessageIds.has(run.userMessageId),
+      ),
+    ),
+  );
+}
+
+/**
  * Missed history as a later turn hands it to the agent: a reply brings the lost questions it
  * answers, as its own prompt would have. The reply that turn sends again quotes them in its prompt.
  */
