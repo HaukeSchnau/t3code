@@ -363,6 +363,11 @@ const textOrNull = (value: string | null) => {
 
 const isFollowUpError = Schema.is(FollowUpError);
 const fail = (message: string) => new FollowUpError({ message });
+const noFollowUp = (id: FollowUpId) =>
+  new FollowUpError({
+    message: `There is no follow-up ${id} in this home. A follow-up's link names the home that keeps it.`,
+    missing: id,
+  });
 const failWith =
   (message: string) =>
   (cause: unknown): FollowUpError =>
@@ -767,7 +772,7 @@ const make = Effect.gen(function* () {
       if (link.target.type !== "followUp") continue;
       if (link.target.followUpId === id) return yield* fail("A follow-up cannot link to itself.");
       if ((yield* load(link.target.followUpId)) === null) {
-        return yield* fail(`There is no follow-up ${link.target.followUpId} to link to.`);
+        return yield* noFollowUp(link.target.followUpId);
       }
     }
   });
@@ -781,7 +786,7 @@ const make = Effect.gen(function* () {
     const { id, parentId, dependsOn } = next;
     if (parentId !== null && parentId !== before?.parentId) {
       if (parentId === id) return yield* fail("A follow-up cannot be part of itself.");
-      if (!graph.byId.has(parentId)) return yield* fail(`There is no follow-up ${parentId}.`);
+      if (!graph.byId.has(parentId)) return yield* noFollowUp(parentId);
       if (isUnder(graph, id, parentId)) {
         return yield* fail(`${parentId} is already part of ${id}, so ${id} cannot be part of it.`);
       }
@@ -791,7 +796,7 @@ const make = Effect.gen(function* () {
       if (dependency === id) return yield* fail("A follow-up cannot wait on itself.");
       let target = graph.byId.get(dependency);
       if (target === undefined) {
-        return yield* fail(`There is no follow-up ${dependency} to wait on.`);
+        return yield* noFollowUp(dependency);
       }
       // A merged duplicate is closed, so waiting on it would never block; its work lives on.
       for (
@@ -819,7 +824,7 @@ const make = Effect.gen(function* () {
     const now = yield* nowIso;
     const before = input.id === undefined ? null : yield* load(input.id);
     if (input.id !== undefined && before === null) {
-      return yield* fail(`There is no follow-up ${input.id}.`);
+      return yield* noFollowUp(input.id);
     }
     if (before === null && input.title === undefined) {
       return yield* fail("A new follow-up needs a title.");
@@ -906,7 +911,7 @@ const make = Effect.gen(function* () {
         return yield* fail("A merged follow-up names the one it merged into.");
       if (mergedInto === id) return yield* fail("A follow-up cannot merge into itself.");
       const target = yield* load(mergedInto);
-      if (target === null) return yield* fail(`There is no follow-up ${mergedInto}.`);
+      if (target === null) return yield* noFollowUp(mergedInto);
       if (isNewMerge && target.status === "merged") {
         let end = target;
         for (const seen = new Set([id]); end.mergedInto !== null && !seen.has(end.id);) {

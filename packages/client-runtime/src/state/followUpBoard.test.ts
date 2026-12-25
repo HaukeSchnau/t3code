@@ -377,6 +377,8 @@ describe("seed messages", () => {
       "",
       "That answers follow-up [Pick the backup target](t3-follow-up://env:home/fu-1).",
     ]);
+    // An agent on a machine with another home closes it in the right one.
+    expect(lines.at(-1)).toContain("close fu-1 in environment env:home with its result");
     expect(lines).toContain("Backups of srv-2 go nowhere since the NAS died.");
     expect(lines).toContain(
       "Next step: Hetzner storage box or the new NAS? I recommend the storage box.",
@@ -427,7 +429,9 @@ describe("seed messages", () => {
       home,
     );
     expect(onlyQuestion).not.toContain("parts listed below");
-    expect(onlyQuestion).toContain("close fu-p with its result once none of them is open");
+    expect(onlyQuestion).toContain(
+      "close fu-p in environment env:home with its result once none of them is open",
+    );
     // A part under a left-out part is still listed.
     const taken = followUp("fu-t", { title: "Taken", status: "picked_up" });
     expect(

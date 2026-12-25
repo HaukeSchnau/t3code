@@ -289,6 +289,8 @@ export type FollowUpHistory = typeof FollowUpHistory.Type;
 
 export class FollowUpError extends Schema.TaggedError<FollowUpError>()("FollowUpError", {
   message: TrimmedNonEmptyString,
+  /** The id this home doesn't have, when that is why it failed. */
+  missing: Schema.optional(FollowUpId),
   cause: Schema.optional(Schema.Defect()),
 }) {}
 

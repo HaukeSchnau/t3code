@@ -8,6 +8,7 @@ import {
   OrchestratorMcpThreadReadResult,
   OrchestratorMcpThreadWaitInput,
   OrchestratorMcpThreadWaitResult,
+  type PeerLink,
   type PeerLinkError,
   RuntimeMode,
 } from "@t3tools/contracts";
@@ -75,6 +76,8 @@ export class PeerForwarding extends Context.Service<
       input: OrchestratorMcpThreadWaitInput,
       questionCursor?: string,
     ) => Effect.Effect<OrchestratorMcpThreadWaitResult, OrchestratorMcpFailure>;
+    /** The environment's label and id from the stored link, without asking it. */
+    readonly nameOf: (environmentId: EnvironmentId) => Effect.Effect<string>;
     /** The environments this one links to, as an agent sees them. */
     readonly links: (
       scope: Scope,
@@ -322,8 +325,20 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const nameOf: PeerForwarding["Service"]["nameOf"] = (environmentId) =>
+    links.get(environmentId).pipe(
+      Effect.orElseSucceed(() => Option.none<PeerLink>()),
+      Effect.map(
+        Option.match({
+          onNone: () => environmentId,
+          onSome: ({ label }) => `${label} (${environmentId})`,
+        }),
+      ),
+    );
+
   return PeerForwarding.of({
     call,
+    nameOf,
     readThread,
     interruptThread,
     waitForThread,

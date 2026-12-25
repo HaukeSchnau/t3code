@@ -8,6 +8,7 @@ import {
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
 import { turnItemCanChangeUserWait } from "@t3tools/shared/agentAwareness";
+import { FOLLOW_UP_LINK_PROTOCOL } from "@t3tools/shared/followUpLinks";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -69,6 +70,10 @@ const rewatch = (triggers: Stream.Stream<unknown, unknown>): Stream.Stream<unkno
     Stream.retry(Schedule.spaced(RETRY)),
     Stream.catch(() => Stream.empty),
   );
+
+/** Whether a follow-up call names its home, which may then be another environment. */
+export const namesFollowUpHome = (args: Record<string, unknown>) =>
+  args.environmentId !== undefined || JSON.stringify(args).includes(FOLLOW_UP_LINK_PROTOCOL);
 
 /**
  * `triggers` emits once it watches and again on each change, so a change during the first read
@@ -261,7 +266,9 @@ const make = Effect.gen(function* () {
       switch (source) {
         case "follow_ups":
           return follow(
-            followUpsHere ? followUps.subscribe({}) : Stream.tick(REMOTE_FOLLOW_UPS_POLL),
+            followUpsHere && !namesFollowUpHome(args)
+              ? followUps.subscribe({})
+              : Stream.tick(REMOTE_FOLLOW_UPS_POLL),
             context.readTool("follow_ups", args),
           );
         case "threads":

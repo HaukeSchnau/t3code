@@ -187,6 +187,16 @@ it.layer(layerBridge)("HtmlRenderBridge", (it) => {
         _tag: "Completed",
       });
       expect(yield* save({})).toMatchObject({ remembered: true });
+      const elsewhere = yield* bridge.callTool(
+        {
+          threadId,
+          renderId,
+          name: "follow_up_save",
+          arguments: { id: "t3-follow-up://another-home/fu-1", status: "done" },
+        },
+        viewer,
+      );
+      expect(elsewhere).toEqual({ _tag: "ConfirmationRequired", title: "follow_up_save" });
       const anotherRender = yield* bridge.callTool(
         {
           threadId,
