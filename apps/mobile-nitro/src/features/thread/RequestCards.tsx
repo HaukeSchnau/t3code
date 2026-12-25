@@ -50,7 +50,6 @@ import { useTheme } from "../../ui/theme.ts";
 import { useDictatedSubmit, useDictationField } from "../voice/dictationField.ts";
 import { DictationInput } from "../voice/DictationInput.tsx";
 import { useScreenSize } from "./embedWidth.ts";
-import { linkBareAddresses } from "@t3tools/shared/textLinks";
 import { MessageMarkdown } from "./MessageMarkdown.tsx";
 
 const NOOP_SELECT = () => {};
@@ -494,10 +493,7 @@ export function PendingUserInputCard(props: {
               dictated.activeOwner === userInputAnswerKey(props.threadRef, request, question);
             return (
               <View key={question.id} layout={{ gap: 8, paddingTop: 4 }}>
-                <MessageMarkdown
-                  threadRef={props.threadRef}
-                  text={linkBareAddresses(question.question)}
-                />
+                <MessageMarkdown threadRef={props.threadRef} text={question.question} />
                 {question.header.trim() && question.header.trim() !== question.question.trim() ? (
                   <Text fontSize={14} fontWeight="medium" color={theme.secondary}>
                     {question.header}

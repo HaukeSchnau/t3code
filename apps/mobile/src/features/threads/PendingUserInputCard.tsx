@@ -9,7 +9,6 @@ import {
   textDirection,
   type TextDirection,
 } from "@t3tools/shared/textDirection";
-import { linkBareAddresses } from "@t3tools/shared/textLinks";
 import { useNavigation } from "@react-navigation/native";
 import { T, useGT, plural, part } from "gt-react-native";
 import { useRef } from "react";
@@ -105,7 +104,7 @@ function QuestionText(props: {
   readonly preserveSoftBreaks?: boolean;
 }) {
   const styles = useMarkdownPreviewStyles();
-  const markdown = useLiveThreadLinkLabels(linkBareAddresses(props.markdown), props.environmentId);
+  const markdown = useLiveThreadLinkLabels(props.markdown, props.environmentId);
   const navigation = useNavigation();
   const openPullRequest = useOpenPullRequest();
   const openLink = (href: string) => {

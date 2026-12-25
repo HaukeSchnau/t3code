@@ -1,40 +1,68 @@
 import { expect, it } from "vite-plus/test";
 
-import { linkBareAddresses, splitTextLinks } from "./textLinks.ts";
+import { splitTextLinks } from "./textLinks.ts";
+
+const links = (text: string) =>
+  splitTextLinks(text).flatMap((part) => (part.href === null ? [] : [[part.text, part.href]]));
 
 it.each([
-  [
-    "Try files.example.dev/html/x/.",
-    "files.example.dev/html/x/",
-    "https://files.example.dev/html/x/",
-  ],
-  [
-    "(see app.example.com:8080/a?b=1)",
-    "app.example.com:8080/a?b=1",
-    "https://app.example.com:8080/a?b=1",
-  ],
-  ["At (https://example.dev/x), now", "https://example.dev/x", "https://example.dev/x"],
-])("links the address in plain text: %s", (text, address, href) => {
-  const parts = splitTextLinks(text);
-  expect(parts.filter((part) => part.href !== null)).toMatchObject([{ text: address, href }]);
-  expect(parts.map((part) => part.text).join("")).toBe(text);
+  ["Try files.example.dev/html/x/.", "files.example.dev/html/x/"],
+  ["(see app.example.com:8080/a?b=1)", "app.example.com:8080/a?b=1"],
+  ["Is example.com up?", "example.com"],
+  ["Prüfe büro.de/x bitte", "büro.de/x"],
+  ["Open über.dev/path", "über.dev/path"],
+  ["Siehe „example.eu/x“.", "example.eu/x"],
+  ["en.wikipedia.org/wiki/Foo_(bar)", "en.wikipedia.org/wiki/Foo_(bar)"],
+])("links a bare address: %s", (text, address) => {
+  expect(links(text)).toEqual([[address, `https://${address}`]]);
+  expect(
+    splitTextLinks(text)
+      .map((part) => part.text)
+      .join(""),
+  ).toBe(text);
 });
 
-it("links a bare address in Markdown, and leaves links and code alone", () => {
-  expect(linkBareAddresses("Open files.example.dev/x.")).toBe(
-    "Open [files.example.dev/x](https://files.example.dev/x).",
-  );
-  for (const text of [
-    "Already https://files.example.dev/x here",
-    "A [link](files.example.dev/x) stays",
-    "`files.example.dev/x` is code",
-  ]) {
-    expect(linkBareAddresses(text)).toBe(text);
-  }
+it.each([
+  ["At (https://example.dev/x), now", "https://example.dev/x"],
+  ["https://en.wikipedia.org/wiki/Foo_(bar)", "https://en.wikipedia.org/wiki/Foo_(bar)"],
+  ["[https://example.com/x]", "https://example.com/x"],
+  ["{https://example.com/y}", "https://example.com/y"],
+  ["(see https://example.com/x.)", "https://example.com/x"],
+  ["(https://example.com/foo(bar))", "https://example.com/foo(bar)"],
+  ["Run `https://example.com/x`, then", "https://example.com/x"],
+  ["**https://example.com/x**", "https://example.com/x"],
+  ["https://example.com/x\\", "https://example.com/x"],
+  ["请看 https://example.com/x。", "https://example.com/x"],
+  ["url=http://m1:5173/a*b*c", "http://m1:5173/a*b*c"],
+  ["Look at HTTPS://Example.app/X", "HTTPS://Example.app/X"],
+])("links an address with a web scheme: %s", (text, address) => {
+  expect(links(text)).toEqual([[address, address]]);
 });
 
-it("takes no file name, path or email for an address", () => {
-  const text = "Read notes.md, src/main.ts, either/or, and me@example.dev/x";
+it.each([
+  "Read notes.md, src/main.ts, either/or, and me@example.dev/x",
+  "Compare foo.ts/bar.ts",
+  "Check README.md/AGENTS.md",
+  "package.json/tsconfig.json",
+  "MyApp.xcodeproj/project.pbxproj",
+  "MyApp.app/Contents/Info.plist",
+  "sites.enabled/default",
+  "apps.mobile/src/index.ts",
+  "req.body/res.json",
+  "Date.now/1000",
+  "Thread.Ask/Dismiss",
+  "System.IO/x",
+  "state.sqlite/wal",
+  "src/foo.io/x",
+  "foo.dev()",
+  "Run javascript:alert.com/x",
+  "Open mailto:example.com/x",
+  "Open data:text/html,example.com/x",
+  "ftp://example.com/x",
+  "ssh://git.example.dev/a",
+  "github:org.dev/repo",
+  "Use foo+bar.com/baz",
+  "Empty https://. or https://) here",
+])("leaves the rest as text: %s", (text) => {
   expect(splitTextLinks(text)).toEqual([{ start: 0, text, href: null }]);
-  expect(linkBareAddresses(text)).toBe(text);
 });

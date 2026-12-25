@@ -235,6 +235,7 @@
     "hast-util-sanitize": "^5.0.2",
     "jsonc-parser": "catalog:",
     "jszip": "catalog:",
+    "linkifyjs": "4.3.3",
     "mdast-util-directive": "catalog:",
     "mdast-util-to-hast": "^13.2.1",
     "micromark-extension-directive": "catalog:",
