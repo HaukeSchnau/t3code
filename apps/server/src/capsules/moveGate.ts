@@ -3,11 +3,15 @@ import * as DateTime from "effect/DateTime";
 
 import type { WaitingTurnStart } from "../orchestration-v2/EffectOutbox.ts";
 import { cancelledBeforeStart, neverStarted } from "../orchestration-v2/RestartBackgroundNote.ts";
+import type { AgentWatchRecord } from "../orchestration-v2/watchOwners.ts";
 
 type GateRecords = Pick<
   OrchestrationV2ThreadProjection,
   "thread" | "runs" | "runtimeRequests" | "providerThreads" | "subagents"
->;
+> & {
+  /** Its `t3_watch` watches, which run on this host. */
+  readonly agentWatches?: ReadonlyArray<AgentWatchRecord>;
+};
 
 const ACTIVE = new Set(["preparing", "starting", "running", "waiting"]);
 const UNFINISHED_SUBAGENT = new Set(["pending", "running", "waiting"]);
@@ -148,6 +152,11 @@ export function moveBlocker(
       .slice(0, 3)
       .map((task) => task.description ?? task.kind)
       .join(", ")})`;
+  }
+  // The new host would run a command again from its start, and a watched thread is one of this host.
+  const watch = records.agentWatches?.find(({ open }) => open);
+  if (watch !== undefined) {
+    return `it waits on a watch (${watch.label ?? watch.command ?? "another thread"})`;
   }
   // Completions of delegated tasks are delivered within one host's store today, so neither side
   // of an unfinished delegation moves until following a moved thread exists (decision 6).

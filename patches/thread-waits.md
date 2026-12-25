@@ -69,8 +69,8 @@ that stopped making progress, and wakes after a restart only for work the agent 
   where upstream (#24610) expects it not to. So does the idle session exit story in
   `apps/server/stories/RunExecution.story.ts`, where upstream wakes only for awaited work.
 - `packages/contracts/src/orchestrationV2.ts`: `cancelledAt` on restart-cancelled work.
-- `ProjectionStore.getAgentWatches`, `threadWatchTasks` and `ThreadManagementService.waitForThread`:
-  a wait for a thread's work holds for its watches ([remote task results](remote-task-results.md)).
+- `ProjectionStore.getAgentWatches`, `watchOwners.ts`, `Orchestrator.withOpenWatches` and
+  `ThreadManagementService.waitForThread`: a delegated task and a wait for a thread's work holds for its watches ([remote task results](remote-task-results.md)).
 - `apps/server/src/server.ts`: provides `WaitWatchdog.layer`.
 - Client presentation in `packages/client-runtime/src/state/models.ts` (`waitCheckInAt`) and
   `threadExecution.ts`, and the web and mobile components named above. The web chat view takes

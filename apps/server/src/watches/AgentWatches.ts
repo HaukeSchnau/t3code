@@ -81,6 +81,9 @@ const WatchCloseReason = Schema.Literals([
   "watcher_closed",
 ]);
 
+/** A delegated child's watch holds its parent's task, so a forgotten one must end by itself. */
+const DELEGATED_WATCH_DEADLINE = "4 hours";
+
 export const AgentWatch = Schema.Struct({
   watchId: WatchId,
   label: Schema.NullOr(Schema.String),
@@ -789,8 +792,14 @@ export const make = Effect.gen(function* () {
         });
       }
       const now = yield* DateTime.now;
+      const delegated =
+        watcher.lineage.relationshipToParent === "subagent" || watcher.delegatedFrom != null;
       const deadline =
-        input.deadline === undefined ? null : yield* parseDeadline(input.deadline, now);
+        input.deadline !== undefined
+          ? yield* parseDeadline(input.deadline, now)
+          : delegated
+            ? DateTime.formatIso(DateTime.addDuration(now, DELEGATED_WATCH_DEADLINE))
+            : null;
       const source =
         input.source.type === "thread"
           ? yield* resolveThreadSource(watcher, input.source)

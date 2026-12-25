@@ -156,6 +156,7 @@ import * as Stream from "effect/Stream";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import { remoteQuestionMessagePrefix } from "../peer/remoteQuestion.ts";
+import { openWatchWork, watchWakeOwners } from "./watchOwners.ts";
 import {
   isCheckpointRestoreIsolated,
   SHARED_WORKSPACE_RESTORE_MESSAGE,
@@ -12632,12 +12633,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const records = yield* projectionStore
         .getThreadRecords(command.threadId, ["runs", "providerThreads"])
         .pipe(mapDispatchError(command));
+      const watchOwners = watchWakeOwners(
+        message,
+        records.runs,
+        yield* projectionStore.getAgentWatches(command.threadId).pipe(mapDispatchError(command)),
+      );
       const workRunIds = new Set(
-        records.providerThreads.flatMap((thread) =>
-          (thread.pendingBackgroundTasks ?? []).flatMap((task) =>
-            task.runId !== undefined && backgroundWorkHoldsCompletion([task]) ? [task.runId] : [],
-          ),
-        ),
+        watchOwners.length > 0
+          ? watchOwners
+          : records.providerThreads.flatMap((thread) =>
+              (thread.pendingBackgroundTasks ?? []).flatMap((task) =>
+                task.runId !== undefined && backgroundWorkHoldsCompletion([task])
+                  ? [task.runId]
+                  : [],
+              ),
+            ),
       );
       const followups = records.runs
         .filter((row) => row.id !== run.id && row.delegatedTaskId !== undefined)
@@ -18510,6 +18520,31 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     };
   });
 
+  /**
+   * Fork: `read` with the child's open watches among its background work. A watch sends its last
+   * wake and then closes, so watches are read first: one read as closed has its wake in `read`.
+   */
+  const withOpenWatches = Effect.fn("Orchestrator.withOpenWatches")(function* <
+    A extends Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "providerThreads">,
+    E,
+  >(childThreadId: ThreadId, read: Effect.Effect<A, E>) {
+    const agentWatches = yield* projectionStore.getAgentWatches(childThreadId);
+    const child = yield* read;
+    const watching = openWatchWork(child.thread, child.runs, agentWatches);
+    if (watching.length === 0) return child;
+    return {
+      ...child,
+      providerThreads: child.providerThreads.map((thread, index) =>
+        index === 0
+          ? {
+              ...thread,
+              pendingBackgroundTasks: [...(thread.pendingBackgroundTasks ?? []), ...watching],
+            }
+          : thread,
+      ),
+    };
+  });
+
   // A finished delegate otherwise keeps its provider process until the idle timeout. Callers hold
   // the parent lock; the child lock orders this after any follow-up that started a run meanwhile.
   const releaseFinishedDelegateSessions = Effect.fn("Orchestrator.releaseFinishedDelegateSessions")(
@@ -18573,15 +18608,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   );
 
   const readAllDelegatedChildControls = (childThreadId: ThreadId) =>
-    projectionStore.getThreadRecords(
+    withOpenWatches(
       childThreadId,
-      ["runs", "messages", "subagents", "providerThreads", "turnItems"],
-      {
-        messageRoles: ["user"],
-        delegatedTaskMessagesOnly: true,
-        turnItemTypes: ["user_message", "notification"],
-        turnItemStatuses: ["pending"],
-      },
+      projectionStore.getThreadRecords(
+        childThreadId,
+        ["runs", "messages", "subagents", "providerThreads", "turnItems"],
+        {
+          messageRoles: ["user"],
+          delegatedTaskMessagesOnly: true,
+          turnItemTypes: ["user_message", "notification"],
+          turnItemStatuses: ["pending"],
+        },
+      ),
     );
 
   const readDelegatedChildControls = Effect.fn("Orchestrator.readDelegatedChildControls")(
@@ -18605,10 +18643,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return { ...read, messages: [...read.messages, ...messages] };
       });
       const controls: DelegatedChildControls = yield* withHeldMessages(
-        yield* projectionStore.getDelegatedChildControls(childThreadId, {
-          taskIds,
-          windowSize: DELEGATED_CHILD_RUN_WINDOW,
-        }),
+        yield* withOpenWatches(
+          childThreadId,
+          projectionStore.getDelegatedChildControls(childThreadId, {
+            taskIds,
+            windowSize: DELEGATED_CHILD_RUN_WINDOW,
+          }),
+        ),
       );
       const progress = delegatedTaskProgress(controls, options);
       // The latest result may have ended before the runs read above; then read them all.
@@ -21262,6 +21303,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const { event } = stored;
     if (event.type === "subagent.updated")
       return !isOrchestrationV2WorkActive(event.payload.status);
+    // A pull request watch can stop holding without a wake.
+    if (event.type === "thread.pull-request-synced")
+      return event.payload.lineage.relationshipToParent === "subagent";
+    if (event.type === "thread.pull-request-link-updated")
+      return event.payload.watch?.checksPending === false;
     if (event.type !== "provider-thread.updated") return false;
     const holding = new Set(
       (event.payload.pendingBackgroundTasks ?? [])
@@ -21273,12 +21319,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     else holdingTaskIdsByProviderThread.delete(event.payload.id);
     return previous !== undefined && [...previous].some((taskId) => !holding.has(taskId));
   };
-  yield* Stream.merge(
-    eventSink.stream({
-      afterSequence: terminalEventsAfterSequence,
-      eventType: "provider-thread.updated",
-    }),
-    eventSink.stream({ afterSequence: terminalEventsAfterSequence, eventType: "subagent.updated" }),
+  yield* Stream.mergeAll(
+    (
+      [
+        "provider-thread.updated",
+        "subagent.updated",
+        "thread.pull-request-synced",
+        "thread.pull-request-link-updated",
+      ] as const
+    ).map((eventType) =>
+      eventSink.stream({ afterSequence: terminalEventsAfterSequence, eventType }),
+    ),
+    { concurrency: "unbounded" },
   ).pipe(
     Stream.filter(settlesChildWork),
     Stream.runForEach(({ event: { threadId } }) =>
@@ -21415,14 +21467,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       onPendingContinuation?: (run: OrchestrationV2Run) => void,
       unsettled = false,
     ) {
-      const child = yield* projectionStore.getThreadRecords(
+      const child = yield* withOpenWatches(
         childThreadId,
-        ["runs", "messages", "subagents", "providerThreads", "turnItems"],
-        {
-          messageRoles: ["user"],
-          turnItemTypes: ["user_message", "notification"],
-          turnItemStatuses: ["pending"],
-        },
+        projectionStore.getThreadRecords(
+          childThreadId,
+          ["runs", "messages", "subagents", "providerThreads", "turnItems"],
+          {
+            messageRoles: ["user"],
+            turnItemTypes: ["user_message", "notification"],
+            turnItemStatuses: ["pending"],
+          },
+        ),
       );
       if (taskId !== undefined) {
         const runs = delegatedTaskRuns(child, taskId);
@@ -21526,13 +21581,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             candidate.childThreadId === command.threadId &&
             isOrchestrationV2WorkActive(candidate.status),
         );
-        const child = yield* projectionStore
-          .getThreadRecords(
+        const child = yield* withOpenWatches(
+          command.threadId,
+          projectionStore.getThreadRecords(
             command.threadId,
             ["runs", "messages", "subagents", "providerThreads"],
             { messageRoles: ["user"] },
-          )
-          .pipe(mapDispatchError(command));
+          ),
+        ).pipe(mapDispatchError(command));
         const followUpRun = child.runs
           .filter((run) => run.delegatedTaskId === input.taskId)
           .toSorted((a, b) => b.ordinal - a.ordinal)[0];

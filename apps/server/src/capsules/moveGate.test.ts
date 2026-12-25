@@ -120,6 +120,13 @@ describe("moveBlocker", () => {
         }),
       ),
     ).toBe("background work is running (pnpm dev)");
+    const watch = { watchId: "w", label: "CI", command: null, createdAt: "", deadlineAt: null };
+    expect(moveBlocker({ ...records({}), agentWatches: [{ ...watch, open: true }] })).toBe(
+      "it waits on a watch (CI)",
+    );
+    expect(
+      moveBlocker({ ...records({}), agentWatches: [{ ...watch, open: false }] }),
+    ).toBeUndefined();
     expect(
       moveBlocker(
         records({
