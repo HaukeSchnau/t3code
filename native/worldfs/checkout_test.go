@@ -182,6 +182,31 @@ func TestIdleClose(t *testing.T) {
 	}
 }
 
+func TestIdleCloseLeavesAKeptCheckoutAlone(t *testing.T) {
+	name := "example.com/x/a"
+	w := newTestWorld(t, name)
+	p := defaultPolicy
+	p.Idle = 20 * time.Millisecond
+	m, _ := newTestMachine(t, w, p)
+	th := registerThread(t, m, "t1", 11)
+	checkedOut(t, m, th, name)
+	extra := filepath.Join(th.hostDir(name), "extra")
+	write(t, extra, "work\n")
+	time.Sleep(50 * time.Millisecond)
+	m.closeIdle()
+	os.Remove(extra)
+	time.Sleep(50 * time.Millisecond)
+	m.closeIdle()
+	if got := th.Repos[name].Phase; got != phaseOut {
+		t.Fatalf("read again right after it was kept: %s", got)
+	}
+	th.Repos[name].idleAfter = time.Now()
+	m.closeIdle()
+	if got := th.Repos[name].Phase; got != phaseView {
+		t.Fatalf("not closed once it is due again: %s", got)
+	}
+}
+
 // Decision 9: views follow the catalog for threads that have not touched
 // a repo; a thread that checked it out or moved HEAD keeps its version.
 func TestRefreshFollowsOnlyUntouchedThreads(t *testing.T) {
