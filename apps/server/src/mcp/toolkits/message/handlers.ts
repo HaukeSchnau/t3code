@@ -31,7 +31,7 @@ const handlers = {
         }),
       );
       options.delete("");
-      const { askId, openAsks } = yield* threads
+      const { askId, openAsks, answers } = yield* threads
         .declareAsk({
           threadId: thread.threadId,
           commandId: yield* newCommandId(),
@@ -47,6 +47,7 @@ const handlers = {
       return {
         ...(askId === undefined ? {} : { askId }),
         openAsks: openAsks.map(({ id, text }) => ({ askId: id, text })),
+        ...(answers.length === 0 ? {} : { answeredAsks: answers }),
       };
     }),
   ),

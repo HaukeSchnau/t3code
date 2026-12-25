@@ -485,6 +485,12 @@ export function withAskReply(
   };
 }
 
+/** The user's own words of a reply sent from an ask. */
+export const withoutAskReferences = (text: string): string =>
+  replaceComposerContextReferences(text, (occurrence) =>
+    occurrence.kind === "ask" ? "" : occurrence.source,
+  ).trimStart();
+
 /**
  * The message with its ask records, and their references in the text, replaced by one record for
  * `ask`, or by none.
@@ -493,9 +499,7 @@ export function withOnlyAskReply<
   M extends { readonly text: string; readonly context: OrchestrationMessageContext },
 >(message: M, ask: { readonly id: ThreadAskId; readonly text: string } | null): M {
   const unbound = {
-    text: replaceComposerContextReferences(message.text, (occurrence) =>
-      occurrence.kind === "ask" ? "" : occurrence.source,
-    ).trimStart(),
+    text: withoutAskReferences(message.text),
     context: {
       ...message.context,
       records: message.context.records.filter((record) => record.kind !== "ask"),
