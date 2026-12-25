@@ -117,6 +117,7 @@ import {
 } from "./scheduled-task-editor-state";
 import {
   formatNextScheduledTaskRun,
+  limitedRunLabel,
   formatScheduledTaskInterval,
 } from "./scheduledTaskPresentation";
 
@@ -1802,7 +1803,12 @@ function EnvironmentTasks({
                   <T>Declared by this host's configuration. Change or remove it there.</T>
                 </Text>
               ) : null}
-              {task.lastRunError ? (
+              {task.lastRunLimitedUntil !== undefined ? (
+                <Text className="text-sm text-foreground-muted" numberOfLines={2}>
+                  {limitedRunLabel(task.lastRunLimitedUntil, m, locale)}
+                </Text>
+              ) : null}
+              {task.lastRunError && task.lastRunLimitedUntil === undefined ? (
                 <Text className="text-sm text-danger-foreground" numberOfLines={2}>
                   <T>
                     Last run failed: <Var>{task.lastRunError}</Var>

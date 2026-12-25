@@ -545,6 +545,11 @@ export const OrchestrationV2LimitRecovery = Schema.Struct({
   resetAt: IsoDateTime,
   autoResume: Schema.Boolean,
   snooze: Schema.optional(Schema.Boolean),
+  /**
+   * When the scheduled run was sent that the limit stopped. Settling the thread keeps the resume of
+   * such a run, as it keeps the schedule itself.
+   */
+  scheduledAt: Schema.optional(IsoDateTime),
 });
 export type OrchestrationV2LimitRecovery = typeof OrchestrationV2LimitRecovery.Type;
 
@@ -553,6 +558,7 @@ export const OrchestrationV2LimitRecoveryUpdate = Schema.Struct({
   resetAt: IsoDateTime,
   autoResume: Schema.optional(Schema.Boolean),
   snooze: Schema.optional(Schema.Boolean),
+  scheduledAt: Schema.optional(IsoDateTime),
 }).check(
   Schema.makeFilter(
     (update) =>

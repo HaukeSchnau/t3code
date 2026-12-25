@@ -650,6 +650,7 @@ const migrationEntries = [
   ],
   [221, "ScheduledTaskCreatedFrom", () => import("./Migrations/178_ScheduledTaskCreatedFrom.ts")],
   [222, "ContextHandoffWindowIndex", () => import("./Migrations/179_ContextHandoffWindowIndex.ts")],
+  [223, "ScheduledTaskLimitedUntil", () => import("./Migrations/223_ScheduledTaskLimitedUntil.ts")],
 ] as const;
 
 export const ORCHESTRATION_V2_MIGRATION_ID = 78;

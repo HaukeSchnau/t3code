@@ -174,3 +174,12 @@ export function formatNextScheduledTaskRun(
   });
   return resolve(msg`Next run ${{ date }} at ${{ time }}`);
 }
+
+export function limitedRunLabel(until: string, resolve: MessageResolver, locale: string): string {
+  const date = new Date(until).toLocaleString(locale, {
+    weekday: "short",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+  return resolve(msg`Usage limit reached. Resumes ${{ date }}.`);
+}

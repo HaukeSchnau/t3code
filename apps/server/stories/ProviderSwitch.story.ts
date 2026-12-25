@@ -454,6 +454,36 @@ describe("Spec: Provider Switch & Context Handoff", () => {
     },
   );
 
+  it.effect("a limited fresh scheduled run resumes in its own session", () => {
+    const t = Thread.ref("limited-fresh-run");
+    return story(
+      Story.runningTurn(t, "plan the release"),
+      Story.emit(Provider.turnCompleted(t)),
+      Story.when(
+        Thread.send(t, "daily check", {
+          freshContext: true,
+          scheduledTaskId: ScheduledTaskId.make("task:daily"),
+        }),
+      ),
+      Story.turnStarts(t, /daily check/),
+      Story.emit(
+        Provider.turnFailed(t, {
+          message: "Usage limit reached.",
+          class: "usage_limit",
+          resetInMs: 60 * 60_000,
+        }),
+      ),
+      Story.when(Thread.armLimitResume(t)),
+      Story.advance("1 hour"),
+      Story.when(Thread.limitResume(t)),
+      Story.turnStarts(t, /Continue where you left off/),
+      Story.projection(t, ({ runs }) => {
+        assert.notEqual(runs[0]?.providerThreadId, runs[1]?.providerThreadId);
+        assert.equal(runs[2]?.providerThreadId, runs[1]?.providerThreadId);
+      }),
+    );
+  });
+
   it.effect(
     "[#62929] a message queued behind a fresh scheduled run on a new provider gets the conversation",
     () => {

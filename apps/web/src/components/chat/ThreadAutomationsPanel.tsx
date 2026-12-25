@@ -60,6 +60,7 @@ const STATUS_DOT_TONE: Record<ReturnType<typeof reportedScheduledRunStatus>, Sta
   never: "neutral",
   running: "info",
   queued: "warning",
+  limited: "warning",
   succeeded: "success",
   failed: "danger",
 };
@@ -262,13 +263,15 @@ export function ThreadAutomationsPanel(props: {
                       ? gt({ context: "automation state" })`Paused`
                       : task.lastRunStatus === "running"
                         ? gt({ context: "automation state" })`Running`
-                        : scheduleLabel(
-                            task.schedule,
-                            timestampFormat,
-                            tasksQuery.data?.timeZone,
-                            task.nextRunAt,
-                            m,
-                          ))}
+                        : reportedScheduledRunStatus(task) === "limited"
+                          ? gt`Usage limit reached`
+                          : scheduleLabel(
+                              task.schedule,
+                              timestampFormat,
+                              tasksQuery.data?.timeZone,
+                              task.nextRunAt,
+                              m,
+                            ))}
                 </span>
               </span>
             </ThreadDetailsControl>

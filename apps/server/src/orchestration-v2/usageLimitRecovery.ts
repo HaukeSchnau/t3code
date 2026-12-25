@@ -2,12 +2,21 @@ import {
   CommandId,
   MessageId,
   type OrchestrationV2Command,
+  type OrchestrationV2DomainEvent,
   type OrchestrationV2LimitRecovery,
   type RunId,
-  type ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import type * as ProjectionStore from "./ProjectionStore.ts";
+
+// Events that can make a thread a candidate or change its command; streaming items cannot.
+export const affectsLimitRecovery = (event: OrchestrationV2DomainEvent) =>
+  event.type.startsWith("thread.") ||
+  event.type === "run.created" ||
+  event.type === "run.updated" ||
+  event.type === "runtime-request.updated" ||
+  event.type.startsWith("provider-session.") ||
+  (event.type === "turn-item.updated" && event.payload.type === "error");
 
 export const MAX_OVERDUE_ARM_MS = 24 * 60 * 60 * 1000;
 
@@ -25,7 +34,7 @@ export function limitRecoveryCommand(
     !thread.latestRunId ||
     !thread.usageLimitResetAt ||
     thread.archivedAt !== null ||
-    thread.settledOverride === "settled" ||
+    (thread.settledOverride === "settled" && thread.scheduledAt === undefined) ||
     thread.pendingRuntimeRequest !== null
   )
     return null;
@@ -39,6 +48,12 @@ export function limitRecoveryCommand(
       )
   )
     return null;
+  // The recovery's snooze hides the thread and silences its alerts.
+  const snoozes =
+    snooze &&
+    resetMs > nowMs &&
+    thread.settledOverride !== "settled" &&
+    thread.openQuestion !== true;
   const identity = `${thread.id}:${thread.latestRunId}:${resetMs}`;
   const recovery = thread.limitRecovery;
   if (recovery?.runId !== thread.latestRunId || recovery.resetAt !== thread.usageLimitResetAt) {
@@ -47,7 +62,7 @@ export function limitRecoveryCommand(
     const resumes =
       autoResume ||
       (recovery?.autoResume === true && recovery.runId === thread.refusedContinuationOfRunId);
-    if (!resumes && (!snooze || resetMs <= nowMs)) return null;
+    if (!resumes && !snoozes) return null;
     return {
       type: "thread.metadata.update",
       commandId: CommandId.make(`limit-arm:${identity}`),
@@ -56,7 +71,8 @@ export function limitRecoveryCommand(
         runId: thread.latestRunId,
         resetAt: thread.usageLimitResetAt,
         autoResume: resumes,
-        snooze: snooze && resetMs > nowMs,
+        snooze: snoozes,
+        ...(thread.scheduledAt === undefined ? {} : { scheduledAt: thread.scheduledAt }),
       },
     };
   }
@@ -66,7 +82,7 @@ export function limitRecoveryCommand(
     (thread.snoozedUntil != null && DateTime.toEpochMillis(thread.snoozedUntil) > nowMs)
   )
     return null;
-  return continuation(thread.id, thread.latestRunId, recovery, "limit-resume", identity);
+  return continuation(thread, thread.latestRunId, recovery, "limit-resume", identity);
 }
 
 /**
@@ -85,7 +101,7 @@ export function limitRecoveryEarlyResume(
     thread.lastErrorClass !== "usage_limit" ||
     !thread.latestRunId ||
     thread.archivedAt !== null ||
-    thread.settledOverride === "settled" ||
+    (thread.settledOverride === "settled" && thread.scheduledAt === undefined) ||
     thread.pendingRuntimeRequest !== null ||
     thread.refusedContinuationOfRunId !== undefined ||
     !recovery?.autoResume ||
@@ -103,7 +119,7 @@ export function limitRecoveryEarlyResume(
   )
     return null;
   return continuation(
-    thread.id,
+    thread,
     thread.latestRunId,
     recovery,
     "limit-early",
@@ -111,8 +127,24 @@ export function limitRecoveryEarlyResume(
   );
 }
 
+/**
+ * An agent that promised something for 20:00 must know that it goes on the next day. The text names
+ * no current time: a command sent again under its id has to stay the same.
+ */
+function resumeText(scheduledAt: string | undefined): string {
+  if (scheduledAt === undefined) return "Continue where you left off.";
+  const startedAt = DateTime.formatIsoZoned(
+    DateTime.setZone(DateTime.makeUnsafe(scheduledAt), DateTime.zoneMakeLocal()),
+  );
+  return [
+    "Continue where you left off.",
+    "",
+    `This is a scheduled run. It started at ${startedAt}, the provider's usage limit stopped it, and it can go on only now. Don't repeat steps that are already done. Check the current time first. If this makes the work late, do what still makes sense, and say in your answer that it is late and since when.`,
+  ].join("\n");
+}
+
 function continuation(
-  threadId: ThreadId,
+  thread: Pick<ProjectionLimitRecoveryCandidate, "id" | "scheduledAt">,
   runId: RunId,
   recovery: OrchestrationV2LimitRecovery,
   prefix: "limit-resume" | "limit-early",
@@ -123,13 +155,13 @@ function continuation(
     type: "message.dispatch",
     commandId: CommandId.make(`${prefix}:${deliveryIdentity}`),
     messageId: MessageId.make(`${prefix}:${deliveryIdentity}`),
-    threadId,
+    threadId: thread.id,
     usageLimitContinuationOfRunId: runId,
     ...(recovery.requestId === undefined
       ? {}
       : { usageLimitRecoveryRequestId: recovery.requestId }),
     ...(prefix === "limit-early" ? { usageLimitHubHasRoom: true } : {}),
-    text: "Continue where you left off.",
+    text: resumeText(thread.scheduledAt),
     attachments: [],
     dispatchMode: { type: "start_immediately" },
     createdBy: "agent",
