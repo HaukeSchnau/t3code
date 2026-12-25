@@ -401,8 +401,13 @@ describe("failed-run asks", () => {
   });
 });
 
+/** What a reply sent from those asks names. */
+const bound = (...ids: ReadonlyArray<string>) =>
+  ids.map((id) => ({ askId: ThreadAskId.make(id), text: `Ask ${id}` }));
+
 describe("user replies", () => {
   const replyId = MessageId.make("reply-1");
+  const failedRun = { failedAt: DateTime.formatIso(at(20)) };
   const reply = (id: string, minute: number, runId: string | null) => ({
     id: MessageId.make(id),
     runId: runId === null ? null : RunId.make(runId),
@@ -419,16 +424,31 @@ describe("user replies", () => {
     startedAt: null,
   });
 
-  it("answers every open ask; a cancelled reply passes them to the next reply or opens them", () => {
+  it("that name no ask close none the agent declared, nor a page's", () => {
+    const current = thread({
+      asks: [
+        open("t", turnEnd("run-1"), 11),
+        open("p", page("render-1"), 12),
+        { ...open("f", turnEnd("run-1"), 13), failedRun },
+      ],
+    });
+    // Any message restarts a failed run, so that ask ends as before.
+    expect(statuses(threadAfterUserReply(current, replyId, now))).toEqual([
+      "t:open",
+      "p:open",
+      "f:answered",
+    ]);
+  });
+
+  it("pass their asks to the next reply when cancelled, or open them", () => {
     const current = thread({
       asks: [
         { ...open("old", page("render-0"), 1), status: "dismissed" },
-        open("t", turnEnd("run-1"), 11),
-        open("p", page("render-1"), 12),
+        { ...open("t", turnEnd("run-1"), 11), failedRun },
       ],
     });
     const answered = threadAfterUserReply(current, replyId, now);
-    expect(statuses(answered)).toEqual(["old:dismissed", "t:answered", "p:answered"]);
+    expect(statuses(answered)).toEqual(["old:dismissed", "t:answered"]);
     expect(answered.asks?.[1]?.answeredBy).toBe(replyId);
 
     // reply-2 queued behind reply-1; "before" came before the asks and answers neither.
@@ -441,14 +461,14 @@ describe("user replies", () => {
       messages,
       runs: [queuedRun("q1", "queued"), queuedRun("q2", "queued")],
     });
-    expect(statuses(passed)).toEqual(["old:dismissed", "t:answered", "p:answered"]);
-    expect(passed.asks?.map((ask) => ask.answeredBy)).toEqual([undefined, "reply-2", "reply-2"]);
+    expect(statuses(passed)).toEqual(["old:dismissed", "t:answered"]);
+    expect(passed.asks?.map((ask) => ask.answeredBy)).toEqual([undefined, "reply-2"]);
 
     const reopened = threadAfterCancelledReply(passed, MessageId.make("reply-2"), now, {
       messages,
       runs: [queuedRun("q1", "cancelled"), queuedRun("q2", "queued")],
     });
-    expect(statuses(reopened)).toEqual(["old:dismissed", "t:open", "p:open"]);
+    expect(statuses(reopened)).toEqual(["old:dismissed", "t:open"]);
     expect(reopened.asks?.[1]).toEqual(current.asks?.[1]);
   });
 
@@ -459,6 +479,7 @@ describe("user replies", () => {
         thread({ asks: [open("t", turnEnd("run-1"), 11), open("p", page("render-1"), 12)] }),
         replyId,
         now,
+        bound("t", "p"),
       );
       const newer = {
         ...answered,
@@ -477,8 +498,9 @@ describe("user replies", () => {
 
   it("passes a lost question only to a reply the agent has yet to get, else opens it again", () => {
     const lost: ThreadAsk = { ...open("lost", turnEnd("run-1"), 11), lostQuestion };
-    const decided: ThreadAsk = open("decided", page("render-1"), 12);
+    const decided = open("decided", page("render-1"), 12);
     const answered = threadAfterUserReply(thread({ asks: [lost, decided] }), replyId, now);
+    expect(statuses(answered)).toEqual(["lost:answered", "decided:open"]);
     const handedTo = (reply2: "queued" | "starting" | "running") =>
       threadAfterCancelledReply(answered, replyId, now, {
         messages: [reply(replyId, 13, "q1"), reply("reply-2", 14, "q2")],
@@ -495,21 +517,21 @@ describe("user replies", () => {
       }).asks?.map((ask) => [ask.status, ask.answeredBy]);
     expect(handedTo("queued")).toEqual([
       ["answered", "reply-2"],
-      ["answered", "reply-2"],
+      ["open", undefined],
     ]);
     // The agent got reply-2 already, or its turn has built its input, so it would never get the
     // question with it.
     for (const started of ["starting", "running"] as const) {
       expect(handedTo(started)).toEqual([
         ["open", undefined],
-        ["answered", "reply-2"],
+        ["open", undefined],
       ]);
     }
   });
 
   it("passes a cancelled reply's asks over a maintenance command sent after it", () => {
     const answered = threadAfterUserReply(
-      thread({ asks: [open("t", turnEnd("run-1"), 11)] }),
+      thread({ asks: [{ ...open("t", turnEnd("run-1"), 11), failedRun }] }),
       replyId,
       now,
     );
@@ -533,8 +555,6 @@ describe("user replies", () => {
 
 describe("replies bound to an ask", () => {
   const replyId = MessageId.make("reply-1");
-  const bound = (...ids: ReadonlyArray<string>) =>
-    ids.map((id) => ({ askId: ThreadAskId.make(id), text: `Ask ${id}` }));
 
   it("answer only the ask they name, so a reply to an older ask leaves the newer one waiting", () => {
     const current = thread({
@@ -545,10 +565,6 @@ describe("replies bound to an ask", () => {
     });
     expect(threadAfterUserReply(current, replyId, now, bound("old"))).toBe(current);
     expect(statuses(threadAfterUserReply(current, replyId, now, bound("new")))).toEqual([
-      "old:replaced",
-      "new:answered",
-    ]);
-    expect(statuses(threadAfterUserReply(current, replyId, now))).toEqual([
       "old:replaced",
       "new:answered",
     ]);
@@ -580,6 +596,7 @@ describe("replies bound to an ask", () => {
       thread({ asks: [open("t", turnEnd("run-1"), 11)] }),
       replyId,
       now,
+      bound("t"),
     );
     const transcript = (
       message: ReturnType<typeof later>,
@@ -834,7 +851,7 @@ describe("page versions", () => {
     expect(send(c, fromPage("v9")).bonds).toEqual([]);
   });
 
-  it("answers no ask from a version no ask of the page recorded, and leaves older apps be", () => {
+  it("answers no ask from a version no ask of the page recorded, but one from older apps", () => {
     // S54: a page asked before versions were recorded: its ask waits for another answer.
     const earlier = thread({
       asks: [{ ...open("page:layouts", page("layouts"), 1), text: "Pick" }],
@@ -848,8 +865,11 @@ describe("page versions", () => {
     const other = publish(version("layouts", "Pick a layout"));
     const elsewhere = decide(other, version("charts", "Pick a chart", "charts"));
     expect(send(elsewhere, fromPage("charts")).bonds).toEqual([]);
-    // An app before versions names none: its send stays unbound, as before this change.
-    expect(send(earlier, fromPage()).bonds).toBeUndefined();
+    // An app before versions names none: its send answers the page's open ask.
+    expect(send(elsewhere, fromPage()).after).toEqual([
+      "page:layouts:answered",
+      "page:charts:open",
+    ]);
   });
 });
 

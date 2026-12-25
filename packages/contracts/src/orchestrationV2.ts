@@ -4399,6 +4399,13 @@ const OrchestrationV2InternalCommand = Schema.Union([
     threadId: ThreadId,
     askId: ThreadAskId,
   }),
+  /** The agent closes the asks a message of the user answered; those that ended stay as they are. */
+  Schema.Struct({
+    type: Schema.Literal("thread.ask.answer"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    askIds: Schema.Array(ThreadAskId),
+  }),
   /**
    * A page published a version (`attachmentId`) and, before anyone can see it, its ask: `ask` the
    * line it asks, "" when it withdraws the ask, absent when it keeps the page's ask. The page's ask

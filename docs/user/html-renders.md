@@ -20,7 +20,7 @@ An agent can replace a page it showed. The row shows the newest version; use the
 
 ## Pages that wait for you
 
-When a page needs your input, such as picking one of several layouts, the agent marks it as waiting for you. The thread then sits under [Needs you](thread-sidebar.md#see-what-needs-you) with the page's question, even while the agent keeps working, and the end of the thread offers **Open** and **Jump to it**. The page stops waiting when you answer, by typing a reply or through the page itself, when you choose **No reply needed**, or when the agent takes the question back.
+When a page needs your input, such as picking one of several layouts, the agent marks it as waiting for you. The thread then sits under [Needs you](thread-sidebar.md#see-what-needs-you) with the page's question, even while the agent keeps working, and the end of the thread offers **Open** and **Jump to it**. The page stops waiting when you answer through the page itself, when the agent reads your answer in a message you typed, when you choose **No reply needed**, or when the agent takes the question back.
 
 ## Find pages
 

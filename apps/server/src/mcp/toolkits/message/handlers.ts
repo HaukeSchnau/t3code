@@ -35,16 +35,17 @@ const handlers = {
         .declareAsk({
           threadId: thread.threadId,
           commandId: yield* newCommandId(),
-          ask: oneLine(input.ask),
+          ask: input.ask === undefined ? undefined : oneLine(input.ask),
           header: oneLine(input.header ?? "") || undefined,
           background: input.background?.trim() || undefined,
           options: [...options.values()],
           multiSelect: input.multiSelect,
           askId: input.askId,
+          answered: input.answered,
         })
         .pipe(Effect.mapError(threadManagementFailure));
       return {
-        askId,
+        ...(askId === undefined ? {} : { askId }),
         openAsks: openAsks.map(({ id, text }) => ({ askId: id, text })),
         ...(answers.length === 0 ? {} : { answeredAsks: answers }),
       };

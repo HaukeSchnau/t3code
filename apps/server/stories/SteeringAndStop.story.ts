@@ -1119,6 +1119,32 @@ describe("Fork: Answers To Asks", () => {
     ),
   );
 
+  it.effect("a message that names no ask closes none, and brings the agent those still open", () =>
+    Story.make({ name: "ask-free-message" })(
+      Story.runningTurn(t1, "keep the machines running"),
+      Story.when(raiseAsk),
+      Story.when(Thread.steer(t1, "what five questions?")),
+      Story.call(Provider.steerTurn, {
+        threadId: t1,
+        text: /^what five questions\?\n\n<t3_open_asks>[\s\S]*\n1\. declared:merge: "Merge the three fixes\?"\n<\/t3_open_asks>$/,
+      }),
+      Story.succeed(Provider.steerTurn),
+      // The agent's own turns bring no list: nobody answered anything.
+      Story.when(Thread.queue(t1, "status", { createdBy: "agent", creationSource: "mcp" })),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, /status$/),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.send(t1, "yes to all")),
+      Story.turnStarts(t1, /^yes to all\n\n<t3_open_asks>/),
+      Story.projection(t1, (p) => {
+        assert.deepEqual(
+          p.thread.asks?.map((entry) => entry.status),
+          ["open"],
+        );
+      }),
+    ),
+  );
+
   for (const [why, turns] of [
     ["can't steer", { supportsActiveSteering: false }],
     ["would cancel running tools", { activeSteeringInterruptsTools: true }],

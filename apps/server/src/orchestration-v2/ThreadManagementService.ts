@@ -611,23 +611,24 @@ export interface ThreadManagementServiceShape {
     readonly json: string;
   }) => Effect.Effect<{ readonly runId: RunId }, ThreadManagementFailure>;
   /**
-   * What `ask_and_continue` does with the asks a thread's agent declares: raises one, changes the
-   * open one `askId` names, or withdraws it when `ask` is "". Returns the thread's open asks, and
-   * the answers the agent has yet to get as a message. A question without a header or background
-   * is refused: the user may not have read the thread.
+   * What `ask_and_continue` does with a thread's asks: closes any the user `answered`, then raises
+   * one, changes the declared one `askId` names, or withdraws it when `ask` is "". Returns the
+   * thread's open asks, and the answers the agent has yet to get as a message. A question without a
+   * header or background is refused: the user may not have read the thread.
    */
   readonly declareAsk: (input: {
     readonly threadId: ThreadId;
     readonly commandId: CommandId;
-    readonly ask: string;
+    readonly ask?: string | undefined;
     readonly header?: string | undefined;
     readonly background?: string | undefined;
     readonly options?: ReadonlyArray<ThreadAskOption> | undefined;
     readonly multiSelect?: boolean | undefined;
     readonly askId?: ThreadAskId | undefined;
+    readonly answered?: ReadonlyArray<ThreadAskId> | undefined;
   }) => Effect.Effect<
     {
-      readonly askId: ThreadAskId;
+      readonly askId?: ThreadAskId;
       readonly openAsks: ReadonlyArray<ThreadOpenAsk>;
       readonly answers: ReadonlyArray<WaitingAnswer>;
     },
@@ -765,9 +766,11 @@ export interface WaitingAnswer {
 function endedAskProblem(ask: ThreadAsk | undefined): string {
   switch (ask?.status) {
     case "answered":
-      return "The user answered that ask. Their reply comes as a message.";
+      return ask.answeredBy === undefined
+        ? "You closed that ask as answered already."
+        : "A message from the user closed that ask. It reaches you in this thread, if it hasn't yet.";
     case "dismissed":
-      return "The user dismissed that ask: they saw it, and no reply is coming.";
+      return "The user dismissed that ask or settled this thread: no reply is coming.";
     case "withdrawn":
       return "That ask was withdrawn already.";
     case "replaced":
@@ -1415,7 +1418,20 @@ const make = Effect.gen(function* () {
     const { thread, runs } = yield* orchestrator.getThreadRecords(threadId, ["runs"], {
       runStatuses: ACTIVE_RUN_STATUSES,
     });
-    if (!isListedThreadLineage(thread.lineage) || isDelegatedAppThread(thread)) {
+    const { ask, answered = [] } = input;
+    if (ask === undefined && (input.askId !== undefined || answered.length === 0)) {
+      return yield* reject(
+        "Pass `ask` to raise, change or withdraw an ask, or `answered` with the ids of those the user answered.",
+      );
+    }
+    const unknown = answered.find((id) => !thread.asks?.some((known) => known.id === id));
+    if (unknown !== undefined) {
+      return yield* reject(`Nothing changed: this thread has no ask with the id "${unknown}".`);
+    }
+    if (
+      ask !== undefined &&
+      (!isListedThreadLineage(thread.lineage) || isDelegatedAppThread(thread))
+    ) {
       return yield* reject(
         "Asks from this thread don't reach Needs you. A subagent puts what it needs in its report to the parent thread, which can ask; a side chat uses its question tool.",
       );
@@ -1428,19 +1444,31 @@ const make = Effect.gen(function* () {
           "ask_and_continue can only change or withdraw an ask it raised. For a page's ask, use html_render_update.",
         );
       }
-    } else if (input.ask === "") {
+    } else if (ask === "") {
       return yield* reject("Say in `ask` what you need, or pass the `askId` to withdraw.");
     }
-    if (input.ask !== "" && (input.header === undefined || input.background === undefined)) {
+    if (ask && (input.header === undefined || input.background === undefined)) {
       return yield* reject(
         "Nothing was asked: the user may not have read this thread. Add `header`, a short name for the question, and `background`: what this is about, and what happens until they answer.",
       );
     }
     const run = latestActiveRun({ runs });
-    if (input.ask !== "" && run === undefined) return yield* reject(NO_TURN_TO_ASK_FROM);
+    if (ask && run === undefined) return yield* reject(NO_TURN_TO_ASK_FROM);
+    if (answered.length > 0) {
+      yield* dispatch({
+        type: "thread.ask.answer",
+        commandId: CommandId.make(`answered:${commandId}`),
+        threadId,
+        askIds: answered,
+      });
+    }
+    if (ask === undefined) {
+      const { asks } = (yield* orchestrator.getThreadRecords(threadId, [])).thread;
+      return { openAsks: threadOpenAsks(asks), answers: yield* waitingAnswers(threadId, asks) };
+    }
     const askId = input.askId ?? ThreadAskId.make(`declared:${commandId}`);
     yield* dispatch(
-      input.ask === "" || run === undefined
+      ask === "" || run === undefined
         ? { type: "thread.ask.withdraw", commandId, threadId, askId }
         : {
             type: "thread.ask.raise",
@@ -1449,7 +1477,7 @@ const make = Effect.gen(function* () {
             askId,
             source: { type: "turn_end", runId: run.id },
             header: input.header,
-            text: input.ask,
+            text: ask,
             options: input.options,
             multiSelect: input.multiSelect,
             why: input.background,
@@ -1458,16 +1486,17 @@ const make = Effect.gen(function* () {
     const { asks } = (yield* orchestrator.getThreadRecords(threadId, [])).thread;
     const openAsks = threadOpenAsks(asks);
     const answers = yield* waitingAnswers(threadId, asks);
-    const ended = asks?.find((ask) => ask.id === askId);
+    const ended = asks?.find((candidate) => candidate.id === askId);
     // The user may have answered it, or the turn ended, while the command was on its way.
-    if (input.ask === "") {
+    if (ask === "") {
       // A thread keeps few resolved asks, so an old one is gone once withdrawn.
       return ended === undefined || ended.status === "withdrawn"
         ? { askId, openAsks, answers }
         : yield* reject(endedAskProblem(ended));
     }
     const standing = openAsks.find(
-      (ask) => ask.text === input.ask && (input.askId === undefined || ask.id === askId),
+      (candidate) =>
+        candidate.text === ask && (input.askId === undefined || candidate.id === askId),
     );
     if (standing !== undefined) return { askId: standing.id, openAsks, answers };
     return yield* reject(

@@ -17,6 +17,7 @@ import {
   ThreadAskId,
   threadAskLine,
   type ThreadAskOption,
+  threadOpenAsks,
 } from "@t3tools/contracts";
 import {
   lostQuestionsAnsweredBy,
@@ -35,6 +36,7 @@ export type ThreadAskCommand = Extract<
     readonly type:
       | "thread.ask.raise"
       | "thread.ask.withdraw"
+      | "thread.ask.answer"
       | "thread.ask.dismiss"
       | "thread.ask.reopen"
       | "thread.ask.page-version";
@@ -324,6 +326,12 @@ export function decideThreadAskCommand(input: {
         ? thread
         : withAsks(asks.map((ask) => (ask === open ? resolve(ask, "withdrawn", now) : ask)));
     }
+    case "thread.ask.answer": {
+      const answered = (ask: ThreadAsk) => ask.status === "open" && command.askIds.includes(ask.id);
+      return asks.some(answered)
+        ? withAsks(asks.map((ask) => (answered(ask) ? resolve(ask, "answered", now) : ask)))
+        : thread;
+    }
     case "thread.ask.dismiss": {
       const dismissed = (ask: ThreadAsk) =>
         ask.status === "open" && (command.askId === undefined || ask.id === command.askId);
@@ -381,8 +389,8 @@ export interface AskReplyBond {
 
 /**
  * The asks a reply names, or undefined for a reply that names none. A reply sent from an ask
- * answers that ask alone, and only while it asks what the user saw. A page's send from a client
- * that names its version is bound too (`withPageAskBinding`), also to nothing.
+ * answers that ask alone, and only while it asks what the user saw. A page's send is bound too
+ * (`withPageAskBinding`), also to nothing when its client names the version.
  */
 export function boundAskReplies(
   context: { readonly records: ReadonlyArray<unknown> } | undefined,
@@ -397,16 +405,23 @@ export function boundAskReplies(
  * A page's send bound to the page's ask with the line its version showed, as an ask of the same
  * page recorded it when the version was published (`ThreadAsk.shown`), whatever the client named.
  * A version that showed none, or that no ask recorded (also one published before versions were
- * recorded), answers no ask. A send without a version (older apps) stays as it was.
+ * recorded), answers no ask. A send without a version (older apps) answers the page's open ask.
  */
 export function withPageAskBinding<
   M extends { readonly text: string; readonly context?: OrchestrationMessageContext | undefined },
 >(message: M, asks: ReadonlyArray<ThreadAsk> | undefined): M {
   const page = pageSendOf(message.context);
-  if (message.context === undefined || page?.versionId === undefined) return message;
+  if (message.context === undefined || page === undefined) return message;
   const pageAsks = (asks ?? []).filter(
     (ask) => ask.source.type === "page" && ask.source.renderId === page.renderId,
   );
+  const named = message.context.records.filter(isAskReply);
+  if (page.versionId === undefined) {
+    const open = pageAsks.find((ask) => ask.status === "open");
+    return open === undefined || named.length > 0
+      ? message
+      : withOnlyAskReply({ ...message, context: message.context }, open);
+  }
   const recorded = pageAsks.flatMap((ask) =>
     (ask.shown ?? []).flatMap((entry) =>
       entry.attachmentId === page.versionId ? [{ ask, text: entry.text }] : [],
@@ -416,7 +431,6 @@ export function withPageAskBinding<
     recorded === undefined || recorded.text === null
       ? null
       : { id: recorded.ask.id, text: recorded.text };
-  const named = message.context.records.filter(isAskReply);
   if (
     named.length === (bond === null ? 0 : 1) &&
     named[0]?.askId === bond?.id &&
@@ -427,9 +441,14 @@ export function withPageAskBinding<
   return withOnlyAskReply({ ...message, context: message.context }, bond);
 }
 
+/**
+ * A reply that names no ask answers only what any message settles: it restarts a failed run, and
+ * carries a lost question to the agent. The agent closes the other asks such a reply answers.
+ */
 const replyAnswers = (bound: ReadonlyArray<AskReplyBond> | undefined, ask: ThreadAsk) =>
-  bound === undefined ||
-  bound.some((bond) => bond.askId === ask.id && bond.text === threadAskLine(ask.text));
+  bound === undefined
+    ? ask.source.type === "turn_end" && !isDeclaredAsk(ask)
+    : bound.some((bond) => bond.askId === ask.id && bond.text === threadAskLine(ask.text));
 
 /**
  * A user reply answers asks; a command (`isSlashCommand`: `/compact`, `/goal`, a provider's own)
@@ -439,7 +458,7 @@ const replyAnswers = (bound: ReadonlyArray<AskReplyBond> | undefined, ask: Threa
 export const isAskAnswer = (message: Parameters<typeof isUserReply>[0]) =>
   isUserReply(message) && !isSlashCommand(message);
 
-/** A user-authored message answers every open ask of its thread, or those it names. */
+/** Ends the asks a user-authored message answers by itself (`replyAnswers`). */
 export function threadAfterUserReply(
   thread: OrchestrationV2AppThread,
   messageId: MessageId,
@@ -567,6 +586,33 @@ export function restampedAskReply(
     return isAskReply(record) && isAskReply(before) && record.status !== before.status;
   });
   return changed ? context : null;
+}
+
+/** The open asks the agent gets with a user's message, so it closes those the message answered. */
+export const openAsksNote = (
+  asks: ReadonlyArray<{ readonly id: string; readonly text: string }>,
+): string =>
+  [
+    "<t3_open_asks>",
+    'These asks were open when the user sent this message, and it closed none of them. If it answers any, close exactly those first with ask_and_continue({"answered": [<ids>]}), then act on the answers. What it leaves open or puts off stays open; don\'t ask it again.',
+    ...asks.map((ask, index) => `${index + 1}. ${ask.id}: ${JSON.stringify(ask.text)}`),
+    "</t3_open_asks>",
+  ].join("\n");
+
+/**
+ * The prompt of a user's message with the asks that were open when they sent it. They go after the
+ * user's words, whose start providers parse.
+ */
+export function withOpenAsks(
+  prompt: string,
+  message: Parameters<typeof isAskAnswer>[0] &
+    Pick<OrchestrationV2ConversationMessage, "createdAt">,
+  asks: ReadonlyArray<ThreadAsk> | undefined,
+): string {
+  if (!isAskAnswer(message)) return prompt;
+  const sentAt = DateTime.toEpochMillis(message.createdAt);
+  const open = threadOpenAsks(asks).filter((ask) => Date.parse(ask.raisedAt) <= sentAt);
+  return open.length === 0 ? prompt : `${prompt}\n\n${openAsksNote(open)}`;
 }
 
 /**
