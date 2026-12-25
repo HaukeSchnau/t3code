@@ -1,9 +1,12 @@
-import type { RepositoryIdentity } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, type RepositoryIdentity, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   declaredWorldsFromConfigs,
   fileProjectsIntoWorlds,
+  newThreadWorlds,
+  nextNewThreadWorld,
+  resolveNewThreadTarget,
   worldEnterCommand,
   worldOfScopeKey,
   worldRepoName,
@@ -193,6 +196,131 @@ describe("fileProjectsIntoWorlds", () => {
       worlds: [],
       worldByProjectKey: new Map(),
     });
+  });
+});
+
+describe("new threads in worlds", () => {
+  const worldProject = (environmentId: string, world: string, title: string, archived = false) => ({
+    environmentId: EnvironmentId.make(environmentId),
+    id: ProjectId.make(world),
+    title,
+    world,
+    archivedAt: archived ? "2026-07-02T00:00:00.000Z" : null,
+  });
+  const projects = [
+    worldProject("srv-2", "schnau", "Schnau World"),
+    worldProject("mac", "buildlinx", "BuildlinX World"),
+    worldProject("srv-1", "buildlinx", "BuildlinX World"),
+    worldProject("tower", "buildlinx", "BuildlinX World"),
+    { ...worldProject("tower", "legacy", "Legacy"), world: null },
+  ];
+  const worldsOn = (preferredEnvironmentId: string | null, from = projects) =>
+    newThreadWorlds({
+      projects: from,
+      preferredEnvironmentId,
+      connectedEnvironmentIds: new Set(["srv-1", "srv-2", "tower"]),
+    });
+  const worlds = worldsOn(null);
+  const user = ThreadId.make("user");
+  type Thread = Parameters<typeof resolveNewThreadTarget>[0]["threads"][number];
+  const thread = (
+    environmentId: string,
+    projectId: string,
+    createdAt: string,
+    extra: Partial<Thread> = {},
+  ): Thread => ({
+    environmentId: EnvironmentId.make(environmentId),
+    projectId: ProjectId.make(projectId),
+    createdAt: `2026-07-0${createdAt}T00:00:00.000Z`,
+    delegatedFrom: null,
+    lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: user },
+    source: { creationSource: "web" },
+    ...extra,
+  });
+  const target = (
+    input: Partial<Omit<Parameters<typeof resolveNewThreadTarget>[0], "worlds" | "projects">>,
+  ) =>
+    resolveNewThreadTarget({
+      worlds,
+      projects,
+      threads: [],
+      filteredWorld: undefined,
+      filteredProject: null,
+      ...input,
+    });
+  const legacy = {
+    environmentId: EnvironmentId.make("tower"),
+    projectId: ProjectId.make("legacy"),
+  };
+
+  it("offers each world once by its short title, on the preferred machine or else a connected one", () => {
+    const offered = (preferred: string | null) =>
+      worldsOn(preferred).map(({ label, project: { environmentId } }) => [label, environmentId]);
+    expect(offered("tower")).toEqual([
+      ["BuildlinX", "tower"],
+      ["Schnau", "srv-2"],
+    ]);
+    expect(offered("mac")).toEqual([
+      ["BuildlinX", "srv-1"],
+      ["Schnau", "srv-2"],
+    ]);
+    expect(worldsOn(null, [worldProject("srv-2", "schnau", "Schnau World", true)])).toEqual([]);
+  });
+
+  it("opens the list's world, then its one project, then the last world", () => {
+    const threads = [thread("srv-2", "schnau", "3"), thread("mac", "buildlinx", "2")];
+    expect(target({ threads, filteredWorld: "buildlinx", filteredProject: legacy })).toEqual({
+      environmentId: "srv-1",
+      projectId: "buildlinx",
+    });
+    expect(target({ threads, filteredWorld: "retired" })).toBe("pick");
+    expect(target({ threads, filteredWorld: null, filteredProject: legacy })).toEqual(legacy);
+    expect(target({ threads })).toEqual({ environmentId: "srv-2", projectId: "schnau" });
+    expect(target({ threads: [thread("tower", "legacy", "4")] })).toMatchObject({
+      projectId: "buildlinx",
+    });
+    expect(
+      resolveNewThreadTarget({
+        worlds: [],
+        projects,
+        threads,
+        filteredWorld: undefined,
+        filteredProject: null,
+      }),
+    ).toBeNull();
+  });
+  it("takes the last world from the newest thread the user started, wherever placement put it", () => {
+    const lineage = { parentThreadId: user, rootThreadId: user };
+    const threads = [
+      thread("srv-2", "schnau", "1"),
+      thread("mac", "buildlinx", "2", { source: { creationSource: "mobile" } }),
+      thread("srv-2", "schnau", "3", { source: { creationSource: "mcp" } }),
+      thread("srv-2", "schnau", "4", { lineage: { ...lineage, relationshipToParent: "subagent" } }),
+      thread("srv-2", "schnau", "5", {
+        lineage: { ...lineage, relationshipToParent: "fork", sideChat: true },
+      }),
+      thread("srv-2", "schnau", "6", {
+        delegatedFrom: {
+          environmentId: EnvironmentId.make("mac"),
+          threadId: user,
+        } as Thread["delegatedFrom"],
+      }),
+    ];
+    expect(target({ threads })).toMatchObject({ projectId: "buildlinx" });
+  });
+
+  it("moves an open draft to the next world, and one outside the worlds to the last", () => {
+    const next = (currentWorld: string | null, among = worlds) =>
+      nextNewThreadWorld({
+        worlds: among,
+        projects,
+        threads: [thread("srv-2", "schnau", "1")],
+        currentWorld,
+      })?.id;
+    expect(next("buildlinx")).toBe("schnau");
+    expect(next("schnau")).toBe("buildlinx");
+    expect(next(null)).toBe("schnau");
+    expect(next("buildlinx", worlds.slice(0, 1))).toBeUndefined();
   });
 });
 

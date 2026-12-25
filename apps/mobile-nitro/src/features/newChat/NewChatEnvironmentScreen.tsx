@@ -8,7 +8,12 @@ import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { environmentCatalog, environmentPresentations } from "../../state/environments.ts";
-import { type NewChatDraft, newChatDraftAtom, updateNewChat } from "../../state/newChat.ts";
+import {
+  moveNewChatToProject,
+  type NewChatDraft,
+  newChatDraftAtom,
+  updateNewChat,
+} from "../../state/newChat.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { vcsEnvironment } from "../../state/vcs.ts";
 import { Button } from "../../ui/Button.tsx";
@@ -163,12 +168,8 @@ function EnvironmentPicker(props: { readonly draft: NewChatDraft }) {
         match !== undefined && match.workspaceRoot !== "" && workspaceMode === "worktree"
           ? props.draft.baseBranch
           : null;
-      updateNewChat({
-        environmentId: chosen,
-        projectId: match?.id ?? null,
-        baseBranch: base,
-        repositories: null,
-      });
+      if (!moveNewChatToProject({ environmentId: chosen, id: match?.id ?? null })) return;
+      updateNewChat({ baseBranch: base });
       if (match !== undefined && base !== null) {
         void readRefExists(appAtomRegistry, vcsEnvironment.readRefs, {
           environmentId: chosen,

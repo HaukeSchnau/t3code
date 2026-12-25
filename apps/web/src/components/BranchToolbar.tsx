@@ -98,6 +98,7 @@ import {
   THREAD_DETAILS_PANEL_LOCKED_ROW_CLASS,
 } from "./chat/threadDetailsPanelStyles";
 import { ComposerControl } from "./chat/ComposerControl";
+import { NewThreadControls } from "./chat/NewThreadMenu";
 import {
   Menu,
   MenuGroup,
@@ -174,6 +175,7 @@ interface BranchToolbarProps {
   machineRowHidden?: boolean;
   forceNewWorktree?: boolean;
   ref?: Ref<BranchToolbarHandle>;
+  newThread?: boolean;
   environmentId: EnvironmentId;
   threadId: ThreadId;
   projectId: ProjectId;
@@ -491,6 +493,109 @@ const WorkspaceMenu = memo(function WorkspaceMenu({
   );
 });
 
+function MachineMenuItems({
+  autoEnvironmentLabel,
+  onAutoEnvironment,
+  placementCandidates,
+  envLocked,
+  environmentId,
+  availableEnvironments,
+  onEnvironmentChange,
+  addTargets,
+  onAddToMachine,
+}: Omit<MachineMenuProps, "environmentUnavailable" | "showEnvironmentPicker">) {
+  const composerFloatingLayerProps = useComposerMenuProps();
+  const connectedEnvironmentIds = useConnectedEnvironmentIds();
+  const gt = useGT();
+  return (
+    <MenuGroup>
+      <MenuGroupLabel>
+        <T>Run on</T>
+      </MenuGroupLabel>
+      <MenuRadioGroup
+        value={autoEnvironmentLabel ? "auto" : environmentId}
+        onValueChange={(value) =>
+          value === "auto" ? onAutoEnvironment?.() : onEnvironmentChange?.(value as EnvironmentId)
+        }
+      >
+        {availableEnvironments?.map((env) => (
+          <MenuRadioItem
+            key={env.environmentId}
+            disabled={envLocked || (!onEnvironmentChange && env.environmentId !== environmentId)}
+            value={env.environmentId}
+            closeOnClick
+          >
+            <span className="flex min-w-0 items-center gap-2">
+              <EnvironmentMachineIcon
+                kind={env.machine}
+                className="size-4 shrink-0 text-muted-foreground"
+              />
+              <span className="min-w-0 flex-1 truncate" dir={textDirection(env.label)}>
+                {env.label}
+              </span>
+              <MachineCapacity candidates={placementCandidates} environmentId={env.environmentId} />
+              {env.isPrimary ? null : connectedEnvironmentIds.includes(env.environmentId) ? (
+                <Badge variant="success">
+                  <T>Online</T>
+                </Badge>
+              ) : (
+                <Badge variant="unavailable">
+                  <T>Offline</T>
+                </Badge>
+              )}
+            </span>
+          </MenuRadioItem>
+        ))}
+        {onAutoEnvironment && (
+          <MenuRadioItem
+            value="auto"
+            disabled={envLocked}
+            closeOnClick
+            onClick={() => {
+              if (autoEnvironmentLabel) onAutoEnvironment?.();
+            }}
+          >
+            <span className="flex min-w-0 items-center gap-2">
+              <ScaleIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+              <span className="shrink-0">{autoEnvironmentLabel ?? gt`Auto balance`}</span>
+              <span className="min-w-0 truncate text-meta text-dim-foreground">
+                <T>Least busy machine</T>
+              </span>
+            </span>
+          </MenuRadioItem>
+        )}
+      </MenuRadioGroup>
+      {addTargets.length > 0 ? (
+        <MenuSub>
+          <MenuSubTrigger>
+            <span className={ADD_TO_MACHINE_LABEL_CLASS}>
+              <PlusIcon className="size-3" />
+              <span className="min-w-0 truncate">
+                <T>Add to another machine</T>
+              </span>
+            </span>
+          </MenuSubTrigger>
+          <MenuSubPopup {...composerFloatingLayerProps}>
+            {addTargets.map((target) => (
+              <MenuItem
+                key={target.environmentId}
+                onClick={() => onAddToMachine(target.environmentId)}
+              >
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <EnvironmentMachineIcon kind={target.machine} className="size-3" />
+                  <span className="min-w-0 truncate" dir={textDirection(target.label)}>
+                    {target.label}
+                  </span>
+                </span>
+              </MenuItem>
+            ))}
+          </MenuSubPopup>
+        </MenuSub>
+      ) : null}
+    </MenuGroup>
+  );
+}
+
 /** The composer's machine chip, shown on remote threads: only the machines to run on. */
 const MachineMenu = memo(function MachineMenu({
   autoEnvironmentLabel,
@@ -507,7 +612,6 @@ const MachineMenu = memo(function MachineMenu({
 }: MachineMenuProps) {
   const gt = useGT();
   const composerFloatingLayerProps = useComposerMenuProps();
-  const connectedEnvironmentIds = useConnectedEnvironmentIds();
   const popupRef = useRef<HTMLDivElement>(null);
   const activeEnvironment = availableEnvironments?.find(
     (env) => env.environmentId === environmentId,
@@ -592,98 +696,17 @@ const MachineMenu = memo(function MachineMenu({
         {...composerFloatingLayerProps}
         data-composer-run-context
       >
-        <MenuGroup>
-          <MenuGroupLabel>
-            <T>Run on</T>
-          </MenuGroupLabel>
-          <MenuRadioGroup
-            value={autoEnvironmentLabel ? "auto" : environmentId}
-            onValueChange={(value) =>
-              value === "auto"
-                ? onAutoEnvironment?.()
-                : onEnvironmentChange?.(value as EnvironmentId)
-            }
-          >
-            {availableEnvironments?.map((env) => (
-              <MenuRadioItem
-                key={env.environmentId}
-                disabled={
-                  envLocked || (!onEnvironmentChange && env.environmentId !== environmentId)
-                }
-                value={env.environmentId}
-                closeOnClick
-              >
-                <span className="flex min-w-0 items-center gap-2">
-                  <EnvironmentMachineIcon
-                    kind={env.machine}
-                    className="size-4 shrink-0 text-muted-foreground"
-                  />
-                  <span className="min-w-0 flex-1 truncate" dir={textDirection(env.label)}>
-                    {env.label}
-                  </span>
-                  <MachineCapacity
-                    candidates={placementCandidates}
-                    environmentId={env.environmentId}
-                  />
-                  {env.isPrimary ? null : connectedEnvironmentIds.includes(env.environmentId) ? (
-                    <Badge variant="success">
-                      <T>Online</T>
-                    </Badge>
-                  ) : (
-                    <Badge variant="unavailable">
-                      <T>Offline</T>
-                    </Badge>
-                  )}
-                </span>
-              </MenuRadioItem>
-            ))}
-            {onAutoEnvironment && (
-              <MenuRadioItem
-                value="auto"
-                disabled={envLocked}
-                closeOnClick
-                onClick={() => {
-                  if (autoEnvironmentLabel) onAutoEnvironment?.();
-                }}
-              >
-                <span className="flex min-w-0 items-center gap-2">
-                  <ScaleIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                  <span className="shrink-0">{autoEnvironmentLabel ?? gt`Auto balance`}</span>
-                  <span className="min-w-0 truncate text-meta text-dim-foreground">
-                    <T>Least busy machine</T>
-                  </span>
-                </span>
-              </MenuRadioItem>
-            )}
-          </MenuRadioGroup>
-          {addTargets.length > 0 ? (
-            <MenuSub>
-              <MenuSubTrigger>
-                <span className={ADD_TO_MACHINE_LABEL_CLASS}>
-                  <PlusIcon className="size-3" />
-                  <span className="min-w-0 truncate">
-                    <T>Add to another machine</T>
-                  </span>
-                </span>
-              </MenuSubTrigger>
-              <MenuSubPopup {...composerFloatingLayerProps}>
-                {addTargets.map((target) => (
-                  <MenuItem
-                    key={target.environmentId}
-                    onClick={() => onAddToMachine(target.environmentId)}
-                  >
-                    <span className="flex min-w-0 items-center gap-1.5">
-                      <EnvironmentMachineIcon kind={target.machine} className="size-3" />
-                      <span className="min-w-0 truncate" dir={textDirection(target.label)}>
-                        {target.label}
-                      </span>
-                    </span>
-                  </MenuItem>
-                ))}
-              </MenuSubPopup>
-            </MenuSub>
-          ) : null}
-        </MenuGroup>
+        <MachineMenuItems
+          autoEnvironmentLabel={autoEnvironmentLabel}
+          onAutoEnvironment={onAutoEnvironment}
+          placementCandidates={placementCandidates}
+          envLocked={envLocked}
+          environmentId={environmentId}
+          availableEnvironments={availableEnvironments}
+          onEnvironmentChange={onEnvironmentChange}
+          addTargets={addTargets}
+          onAddToMachine={onAddToMachine}
+        />
       </MenuPopup>
     </Menu>
   );
@@ -1360,6 +1383,7 @@ export const BranchToolbar = memo(function BranchToolbar({
   machineRowHidden = false,
   forceNewWorktree = false,
   ref,
+  newThread = false,
   environmentId,
   threadId,
   projectId,
@@ -1575,19 +1599,22 @@ export const BranchToolbar = memo(function BranchToolbar({
     previousWorktree: previousWorktreeSeed,
     onUsePreviousWorktree,
   };
+  const machineChoice = {
+    autoEnvironmentLabel,
+    onAutoEnvironment,
+    placementCandidates,
+    envLocked: machineLocked,
+    environmentId,
+    availableEnvironments,
+    onEnvironmentChange,
+    addTargets,
+    onAddToMachine,
+  };
   const machineMenu = showMachineChip ? (
     <MachineMenu
-      autoEnvironmentLabel={autoEnvironmentLabel}
-      onAutoEnvironment={onAutoEnvironment}
-      placementCandidates={placementCandidates}
-      envLocked={machineLocked}
-      environmentId={environmentId}
-      availableEnvironments={availableEnvironments}
+      {...machineChoice}
       showEnvironmentPicker={showEnvironmentPicker}
-      onEnvironmentChange={onEnvironmentChange}
       environmentUnavailable={environmentUnavailable}
-      addTargets={addTargets}
-      onAddToMachine={onAddToMachine}
     />
   ) : null;
   return (
@@ -1596,7 +1623,25 @@ export const BranchToolbar = memo(function BranchToolbar({
       data-compact={stripCompaction === "none" ? undefined : stripCompaction}
       data-composer-context-control
     >
-      {machineMenu}
+      {newThread && draftId ? (
+        <NewThreadControls
+          draftId={draftId}
+          project={activeProject}
+          worktreePath={activeWorktreePath}
+          automatic={autoEnvironmentLabel !== undefined}
+          offersAutomatic={onAutoEnvironment !== undefined}
+          machineLocked={machineLocked}
+          machineUnavailable={environmentUnavailable}
+          machineChip={machineMenu}
+          machineItems={
+            showEnvironmentPicker || addTargets.length > 0 ? (
+              <MachineMenuItems {...machineChoice} />
+            ) : null
+          }
+        />
+      ) : (
+        machineMenu
+      )}
       {onOpenWorkspaceDetails ? null : managedWorkspaces !== null ? (
         <ManagedWorkspaceSelector
           environmentId={environmentId}

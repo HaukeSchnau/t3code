@@ -1,9 +1,5 @@
-import type { ProjectIconColor, ScopedProjectRef } from "@t3tools/contracts";
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import {
-  isPickableProjectMember,
-  pickableProjectGroups,
-} from "@t3tools/client-runtime/state/project-grouping";
+import type { ProjectIconColor } from "@t3tools/contracts";
+import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
 import {
   declaredWorldsFromConfigs,
   fileProjectsIntoWorlds,
@@ -49,31 +45,6 @@ export function expandWorldScopeKeys(
       .toSorted((left, right) => Number(right.world != null) - Number(left.world != null))
       .map((group) => group.projectKey);
   });
-}
-
-/**
- * Where a new thread under a world lens starts, for the New thread button and its shortcut alike:
- * the world's own open project, not an older one filed under it, on the primary machine if it has
- * one. Null opens the picker; undefined means the lens isn't a world, so the caller's scope
- * decides.
- */
-export function worldLensNewThreadProjectRef(input: {
-  readonly lensKey: string | null;
-  readonly groups: ReadonlyArray<Pick<SidebarProjectSnapshot, "world" | "memberProjects">>;
-  readonly primaryEnvironmentId: string | null;
-}): ScopedProjectRef | null | undefined {
-  const world = input.lensKey === null ? undefined : worldOfScopeKey(input.lensKey);
-  if (typeof world !== "string") return undefined;
-  const open = input.groups
-    .filter((group) => group.world === world)
-    .flatMap((group) => group.memberProjects)
-    .filter(isPickableProjectMember)
-    .toSorted((left, right) =>
-      `${left.environmentId}:${left.id}`.localeCompare(`${right.environmentId}:${right.id}`),
-    );
-  const project =
-    open.find((member) => member.environmentId === input.primaryEnvironmentId) ?? open[0];
-  return project ? scopeProjectRef(project.environmentId, project.id) : null;
 }
 
 /** The persisted scope's world lens, when the scope is exactly one world key. */
