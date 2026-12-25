@@ -34,7 +34,11 @@ import {
   ProviderInteractionMode,
   RuntimeMode,
 } from "@t3tools/contracts";
-import { lostQuestionDetail, oldestOpenAsk } from "@t3tools/client-runtime/state/thread-inbox";
+import {
+  askOptions,
+  lostQuestionDetail,
+  oldestOpenAsk,
+} from "@t3tools/client-runtime/state/thread-inbox";
 import { effectiveSnoozed, threadWokeAt } from "@t3tools/client-runtime/state/thread-settled";
 import {
   BACKGROUND_WORK_STOP_RETRY_AFTER_MS,
@@ -825,6 +829,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
           {
             ask: openAsk,
             lostQuestion: lostQuestionDetail(openAsk, input.threadAsks),
+            options: askOptions(openAsk, input.threadAsks),
             page: askPage,
             canOperate: canOperateThread,
             onOpenPage: (renderId, attachmentId) => showAskPage(renderId, attachmentId, true),

@@ -1,5 +1,5 @@
 // oxlint-disable effecttsgo/global-timers -- Shelf placement timers run in web and native clients, outside an Effect runtime.
-import type { ThreadAsk, ThreadAskId, ThreadOpenAsk } from "@t3tools/contracts";
+import type { ThreadAsk, ThreadAskId, ThreadAskOption, ThreadOpenAsk } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { mSource, msg, part, plural, type M, type Msg } from "gt-i18n";
 
@@ -148,6 +148,20 @@ export function lostQuestionDetail(
   const question = asks?.find((candidate) => candidate.id === ask.id)?.lostQuestion?.question;
   if (question === undefined) return null;
   return question.startsWith(`${ask.text}\n`) ? question.slice(ask.text.length + 1) : question;
+}
+
+/**
+ * An ask's options, each with what its agent says about it. Thread lists carry the labels alone,
+ * so the rest comes from the thread's asks and is missing until they load.
+ */
+export function askOptions(
+  ask: Pick<ThreadOpenAsk, "id" | "options"> | null | undefined,
+  asks: ReadonlyArray<Pick<ThreadAsk, "id" | "choices">> | null | undefined,
+): ReadonlyArray<ThreadAskOption> {
+  const choices = asks?.find((candidate) => candidate.id === ask?.id)?.choices;
+  return (ask?.options ?? []).map(
+    (label) => choices?.find((choice) => choice.label === label) ?? { label },
+  );
 }
 
 const NEED_LABELS: Record<ThreadNeedKind, string | Msg> = {

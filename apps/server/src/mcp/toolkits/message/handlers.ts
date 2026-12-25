@@ -39,7 +39,6 @@ const handlers = {
           header: oneLine(input.header ?? "") || undefined,
           background: input.background?.trim() || undefined,
           options: [...options.values()],
-          multiSelect: input.multiSelect,
           askId: input.askId,
         })
         .pipe(Effect.mapError(threadManagementFailure));

@@ -32,7 +32,8 @@ declare what they need, and nothing reads their messages for questions.
 - `ask_and_continue` returns at once: it neither blocks the turn nor holds queued messages. It takes
   the full question (`ask`), a short name for it (`header`), its `background`, and up to five
   `options`, each a label with what happens if the user picks it, one or several of them
-  `recommended`; `multiSelect` lets the user pick several. It refuses a question without a header or
+  `recommended`. The contract also has `multiSelect`, but the tool leaves it out until a client can
+  send several choices. It refuses a question without a header or
   a background, since the user may not have read the thread. It returns the ask's id with every open
   ask of the thread. A thread can
   hold several, and one never replaces another. The same text as an ask that is open returns that

@@ -6,6 +6,7 @@ import type {
   ProviderDriverKind,
   ThreadAskId,
   ThreadId,
+  ThreadAskOption,
   ThreadOpenAsk,
 } from "@t3tools/contracts";
 import type { EnvironmentThreadShell, ThreadStructure } from "@t3tools/client-runtime/state/shell";
@@ -44,6 +45,7 @@ import { isMacPlatform } from "~/lib/utils";
 import { BackgroundWorkDetailsPanel, BackgroundWorkDetailsTrigger } from "./BackgroundWorkDetails";
 import { UserExclamationIcon } from "../UserExclamationIcon";
 import { LinkedText } from "../LinkedText";
+import { AskOptionText } from "../needsYou/AskOptionText";
 import { Button, InlineButton } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
@@ -136,6 +138,8 @@ export function askNowItem(
     readonly ask: ThreadOpenAsk;
     /** A lost question's questions and choices beyond its line (`lostQuestionDetail`). */
     readonly lostQuestion: string | null;
+    /** The ask's options with what each means (`askOptions`). */
+    readonly options: ReadonlyArray<ThreadAskOption>;
     /**
      * The page version the line shows and opens (`askPageVersion`): the one paired with the ask's
      * current line, when the loaded timeline holds it.
@@ -152,7 +156,7 @@ export function askNowItem(
   },
   resolve: MessageResolver = mSource,
 ): ThreadNowItem {
-  const { ask, page, onOpenPage, onJumpToPage, onDismiss, onAnswer } = input;
+  const { ask, options, page, onOpenPage, onJumpToPage, onDismiss, onAnswer } = input;
   const renderId = ask.source.type === "page" ? ask.source.renderId : null;
   return {
     id: `ask:${ask.id}`,
@@ -168,24 +172,24 @@ export function askNowItem(
     description:
       renderId === null ? ask.why && <LinkedText text={ask.why} /> : <LinkedText text={ask.text} />,
     children:
-      input.lostQuestion !== null || (input.canOperate && ask.options !== undefined) ? (
+      input.lostQuestion !== null || (input.canOperate && options.length > 0) ? (
         <div className="flex flex-col gap-1.5 pt-0.5">
           {input.lostQuestion === null ? null : (
             <p className="whitespace-pre-wrap wrap-anywhere text-meta text-muted-foreground">
               <LinkedText text={input.lostQuestion} />
             </p>
           )}
-          {input.canOperate && ask.options !== undefined ? (
+          {input.canOperate && options.length > 0 ? (
             <div className="flex flex-wrap gap-1">
-              {ask.options.map((option) => (
+              {options.map((option) => (
                 <Button
-                  key={option}
-                  size="xs"
+                  key={option.label}
+                  size="sm-multiline"
                   variant="secondary"
                   disabled={input.answering === true}
-                  onClick={() => onAnswer(ask, option)}
+                  onClick={() => onAnswer(ask, option.label)}
                 >
-                  {option}
+                  <AskOptionText option={option} />
                 </Button>
               ))}
             </div>

@@ -45,6 +45,7 @@ import { buildThreadRouteParams } from "~/threadRoutes";
 import ChatMarkdown from "../ChatMarkdown";
 import { HtmlRenderFrame } from "../chat/HtmlRenderFrame";
 import { LinkedText } from "../LinkedText";
+import { AskOptionText } from "./AskOptionText";
 import { Button } from "../ui/button";
 import { Kbd } from "../ui/kbd";
 import { Skeleton } from "../ui/skeleton";
@@ -92,13 +93,23 @@ export function TriageCard(props: {
     reportFailure: false,
   });
 
-  const { need, ask, lostQuestion, latest, page, question, waitingOn, replyMode, answersHere } =
-    needsYouCard({
-      thread,
-      rows,
-      requests: structure === null ? null : derivePendingThreadRequests(structure.projection),
-      asks: structure?.projection.thread.asks,
-    });
+  const {
+    need,
+    ask,
+    askOptions,
+    lostQuestion,
+    latest,
+    page,
+    question,
+    waitingOn,
+    replyMode,
+    answersHere,
+  } = needsYouCard({
+    thread,
+    rows,
+    requests: structure === null ? null : derivePendingThreadRequests(structure.projection),
+    asks: structure?.projection.thread.asks,
+  });
   // A page further back than the loaded timeline comes from the thread's page index.
   const indexedPages = useEnvironmentQuery(
     page !== null && needsYouPageFromIndex(page)
@@ -280,18 +291,18 @@ export function TriageCard(props: {
               )}
             </div>
           ) : null}
-          {ask?.options === undefined ? null : (
+          {askOptions.length === 0 ? null : (
             <section className="flex flex-col gap-1.5" aria-label={gt`Options`}>
-              {ask.options.map((option) => (
+              {askOptions.map((option) => (
                 <Button
-                  key={option}
+                  key={option.label}
                   className="w-full justify-start"
                   size="multiline"
                   variant="secondary"
                   disabled={optionsDisabled}
-                  onClick={() => pickAskOption(option)}
+                  onClick={() => pickAskOption(option.label)}
                 >
-                  <span className="text-start text-body">{option}</span>
+                  <AskOptionText option={option} />
                 </Button>
               ))}
             </section>

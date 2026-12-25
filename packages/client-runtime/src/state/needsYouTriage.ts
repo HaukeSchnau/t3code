@@ -24,6 +24,7 @@ import {
   type AtomCommandResult,
 } from "./runtime.ts";
 import {
+  askOptions,
   lostQuestionDetail,
   oldestOpenAsk,
   sortThreadsByNeed,
@@ -530,8 +531,8 @@ export function needsYouCard(input: {
   readonly rows: ReadonlyArray<CardRow>;
   /** The thread's pending requests, or null while its detail loads. */
   readonly requests: PendingThreadRequests | null;
-  /** The thread's asks from its detail, which hold what a lost question asked in full. */
-  readonly asks?: Parameters<typeof lostQuestionDetail>[1];
+  /** The thread's asks from its detail: a lost question in full, and what each option means. */
+  readonly asks?: Parameters<typeof lostQuestionDetail>[1] & Parameters<typeof askOptions>[1];
 }) {
   const need = threadNeedsYou(input.thread);
   const ask = oldestOpenAsk(input.thread);
@@ -558,6 +559,7 @@ export function needsYouCard(input: {
     ask: need?.ask ?? null,
     /** A lost question's questions and choices beyond the ask's line. */
     lostQuestion: lostQuestionDetail(need?.ask, input.asks),
+    askOptions: askOptions(need?.ask, input.asks),
     latest: latestAssistantMessage(input.rows),
     page:
       need?.kind === "page" && ask?.source.type === "page"

@@ -77,7 +77,6 @@ const AskAndContinueTool = Tool.make("ask_and_continue", {
         }),
       ).check(Schema.isMaxLength(THREAD_ASK_OPTIONS_MAX)),
     ),
-    multiSelect: Schema.optional(Schema.Boolean),
     askId: Schema.optional(
       ThreadAskId.annotate({
         description: "Replaces that open ask.",

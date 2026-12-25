@@ -13,6 +13,7 @@ import {
   createInboxReturnTracker,
   inboxReturnTime,
   isThreadWorking,
+  askOptions,
   shownAsk,
   sortInboxThreadsByReturn,
   sortThreadsByNeed,
@@ -405,6 +406,19 @@ describe("threadNeedsYou", () => {
     ask("page", "page", "2026-06-01T00:05:00.000Z"),
     ask("turn", "turn_end", "2026-06-01T00:03:00.000Z"),
   ];
+
+  it("explains an ask's options from the thread, and names them until it loads", () => {
+    const asked = {
+      ...ask("turn", "turn_end", "2026-06-01T00:03:00.000Z"),
+      options: ["Yes", "No"],
+    };
+    const choices = [
+      { id: "2", label: "No", description: "Nothing ships." },
+      { id: "1", label: "Yes", description: "It goes out now.", recommended: true },
+    ];
+    expect(askOptions(asked, undefined)).toEqual([{ label: "Yes" }, { label: "No" }]);
+    expect(askOptions(asked, [{ id: asked.id, choices }])).toEqual([choices[1], choices[0]]);
+  });
 
   it("names a stopped agent's question in the list, and how many it asked", () => {
     const label = (count: number) =>

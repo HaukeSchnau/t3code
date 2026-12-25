@@ -216,8 +216,18 @@ function TriageCard(props: {
     requests: detail === null ? null : derivePendingThreadRequests(detail),
     asks: detail?.thread.asks,
   });
-  const { need, ask, lostQuestion, latest, page, question, waitingOn, replyMode, answersHere } =
-    card;
+  const {
+    need,
+    ask,
+    askOptions,
+    lostQuestion,
+    latest,
+    page,
+    question,
+    waitingOn,
+    replyMode,
+    answersHere,
+  } = card;
   const pageView = triagePageView(storedPageView, page?.renderId ?? null);
   if (pageView !== storedPageView) setPageView(pageView);
   // A page further back than the loaded timeline comes from the thread's page index.
@@ -402,19 +412,39 @@ function TriageCard(props: {
                 )}
               </View>
             ) : null}
-            {ask?.options === undefined ? null : (
+            {askOptions.length === 0 ? null : (
               <View className="gap-2">
-                {ask.options.map((option) => (
+                {askOptions.map((option) => (
                   <Pressable
-                    key={option}
+                    key={option.label}
                     accessibilityRole="button"
-                    accessibilityLabel={gt`Answer ${{ option }}`}
+                    accessibilityLabel={gt`Answer ${{ option: option.label }}`}
+                    accessibilityHint={[
+                      option.recommended === true ? gt`Recommended` : undefined,
+                      option.description,
+                    ]
+                      .filter(Boolean)
+                      .join(". ")}
                     disabled={optionsDisabled}
                     className="rounded-2xl border border-border bg-card px-4 py-3"
                     style={({ pressed }) => ({ opacity: pressed || optionsDisabled ? 0.6 : 1 })}
-                    onPress={() => pickAskOption(option)}
+                    onPress={() => pickAskOption(option.label)}
                   >
-                    <Text className="text-base font-t3-medium text-foreground">{option}</Text>
+                    <View className="flex-row flex-wrap items-center gap-x-2">
+                      <Text className="shrink text-base font-t3-medium text-foreground">
+                        {option.label}
+                      </Text>
+                      {option.recommended === true ? (
+                        <Text className="text-xs font-t3-medium text-primary-text">
+                          {gt`Recommended`}
+                        </Text>
+                      ) : null}
+                    </View>
+                    {option.description === undefined ? null : (
+                      <Text className="text-xs text-foreground-secondary">
+                        {option.description}
+                      </Text>
+                    )}
                   </Pressable>
                 ))}
               </View>
