@@ -16,7 +16,7 @@ import {
   toggleActiveSidebar,
 } from "../../navigation/rootNavigation.ts";
 import { subscribeTabSplitLayout } from "../../navigation/splitView.ts";
-import { beginNewChat } from "../../state/newChat.ts";
+import { beginNewThread, switchNewChatWorld } from "../../state/newChat.ts";
 import { environmentThreadShells } from "../../state/threads.ts";
 import { copyText, hideToast, setHardwareKeyboardCommands, showToast } from "../../ui/uikit.ts";
 import {
@@ -133,7 +133,8 @@ export function HardwareKeyboardCommandProvider() {
       }
 
       if (command === "newTask") {
-        beginNewChat();
+        if (activeRoute.name === "NewChat" && switchNewChatWorld()) return;
+        beginNewThread();
         openNewChatWithDraft();
         return;
       }

@@ -5,7 +5,7 @@ import { Text, View } from "nitro-ui-renderer";
 
 import { forgeListAtom } from "../features/forge/forgeList.tsx";
 import { useMessages } from "../i18n/messages.ts";
-import { beginNewChat } from "../state/newChat.ts";
+import { beginNewThread } from "../state/newChat.ts";
 import { workspaceConnections } from "../state/threadList.ts";
 import { Button } from "../ui/Button.tsx";
 import { isDuoUnfoldedPosture, useIOSChromePosture } from "../ui/chromePosture.ts";
@@ -49,7 +49,7 @@ function ChatsEmptyDetail() {
       onAction={
         showAction
           ? () => {
-              beginNewChat();
+              beginNewThread();
               openNewChatWithDraft();
             }
           : undefined

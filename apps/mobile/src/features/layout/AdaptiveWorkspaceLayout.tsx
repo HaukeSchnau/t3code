@@ -66,11 +66,13 @@ import type { ThreadListFilters } from "../../persistence/mobile-preferences";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { useProjects } from "../../state/entities";
 import { readNewThreadProject } from "../../state/new-thread-project";
+import { readNewThreadWorlds } from "../../state/new-thread-worlds";
 import { environmentThreadShells } from "../../state/threads";
 import { environmentServerConfigsAtom } from "../../state/server";
 import {
   declaredWorldsFromConfigs,
   fileProjectsIntoWorlds,
+  resolveNewThreadTarget,
   worldOfScopeKey,
 } from "@t3tools/client-runtime/state/worlds";
 import { withKnownPullRequestSummary } from "../../state/use-thread-pr";
@@ -104,11 +106,11 @@ import {
 } from "./workspace/WorkspaceTabsContext";
 import { HomeListOptionsProvider } from "../home/home-list-options";
 import { buildHomeProjectScopes, resolveHomeProjectFilterScope } from "../home/homeThreadList";
+import { isDraftThreadRoute } from "../threads/thread-route-state";
 import {
   newTaskDestination,
   newTaskFilteredProject,
   newTaskListEnvironmentId,
-  newTaskWorldProject,
 } from "../threads/new-task-project-selection";
 import { RenderErrorBoundary, RenderFailureView } from "../../components/RenderErrorBoundary";
 import { PaneContext } from "../../components/ui/Pane";
@@ -665,28 +667,32 @@ function AdaptiveWorkspaceLayoutContent(
         .filter((environment) => environment.connectionState === "connected")
         .map((environment) => environment.environmentId),
     );
-    // The world the list shows decides where new work goes, over the open thread's project, as
-    // on web: its own project on any machine.
-    const world = filteredScope === null ? undefined : worldOfScopeKey(filteredScope.key);
-    const worldChosen = typeof world === "string";
+    const current = environmentId && projectId ? { environmentId, projectId } : undefined;
+    const filteredWorld = filteredScope === null ? undefined : worldOfScopeKey(filteredScope.key);
+    const worlds = readNewThreadWorlds(listEnvironmentId);
+    const inWorlds = worlds.worlds.length > 0 || typeof filteredWorld === "string";
+    const filteredProject =
+      filteredScope === null || typeof filteredWorld === "string"
+        ? null
+        : (filteredScope.projectRefs.find(
+            (ref) =>
+              ref.environmentId === current?.environmentId && ref.projectId === current.projectId,
+          ) ??
+          newTaskFilteredProject(
+            filteredScope,
+            listEnvironmentId,
+            connectedEnvironmentIds,
+            saved?.lastThreadProject,
+          ) ??
+          null);
+    const target = resolveNewThreadTarget({ ...worlds, filteredWorld, filteredProject });
     const destination = newTaskDestination({
       projects,
       requestId: uuidv4(),
       useLastProject: saved?.useLastProjectForNewThreads,
-      currentProject:
-        !worldChosen && environmentId && projectId ? { environmentId, projectId } : undefined,
-      filteredProject:
-        typeof world === "string"
-          ? newTaskWorldProject(projects, world, listEnvironmentId, connectedEnvironmentIds)
-          : filteredScope
-            ? newTaskFilteredProject(
-                filteredScope,
-                listEnvironmentId,
-                connectedEnvironmentIds,
-                saved?.lastThreadProject,
-              )
-            : undefined,
-      lastProject: worldChosen ? undefined : saved?.lastThreadProject,
+      currentProject: inWorlds ? undefined : current,
+      filteredProject: target === "pick" || target === null ? undefined : target,
+      lastProject: inWorlds ? undefined : saved?.lastThreadProject,
       onReadyMachine: readNewThreadProject,
     });
     // Without a project the draft would only push the picker over itself a frame later; open it directly.
@@ -698,6 +704,13 @@ function AdaptiveWorkspaceLayoutContent(
   };
 
   useHardwareKeyboardCommand("newTask", () => {
+    const state = rootStackState(navigation);
+    if (
+      isDraftThreadRoute(state?.routes[state.index]) &&
+      readNewThreadWorlds(null).worlds.length > 0
+    ) {
+      return false;
+    }
     handleStartNewTask();
     return true;
   });

@@ -7036,5 +7036,11 @@
   "d24afe4de0864552": "Conflict",
   "e1ca3ad81bb0e43e": "Nothing to push",
   "cbc7bdbfa65fa786": "Not pushed",
-  "cd2a399495353409": [["bookmark"], " · not pushed"]
+  "cd2a399495353409": [["bookmark"], " · not pushed"],
+  "fc9767b16cc1d0d2": "要在哪里构建",
+  "b811fd90436c37df": "所有项目…",
+  "a1ebe663f55465b5": "运行于",
+  "2cc0c3d5468c8013": "加入 Task World",
+  "506968518bc8b6d7": "此会话的更多启动位置",
+  "c0a950addc8acd4c": "无法加载正在运行的 Task World。"
 }

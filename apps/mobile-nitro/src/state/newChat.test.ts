@@ -1,9 +1,19 @@
+import { pastedSecretReference } from "@t3tools/client-runtime/secret-request";
 import { pullRequestComposerContext } from "@t3tools/client-runtime/pull-request-agent-tasks";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 
-const { enqueueNewChat, restoreDraftAttachments } = vi.hoisted(() => ({
+const {
+  enqueueNewChat,
+  importsPending,
+  moveDraftAttachments,
+  randomUUID,
+  restoreDraftAttachments,
+} = vi.hoisted(() => ({
+  importsPending: { value: false },
+  randomUUID: vi.fn(() => "thread"),
+  moveDraftAttachments: vi.fn(),
   enqueueNewChat: vi.fn<typeof import("./threadOutbox.ts").enqueueNewChat>(async () => ({
     queued: true,
   })),
@@ -23,7 +33,7 @@ const photo = {
 };
 
 vi.mock("../platform/native.ts", () => ({
-  randomUUID: () => "thread",
+  randomUUID,
   t3Platform: () => ({
     readCacheFile: async () => {
       const draft = appAtomRegistry.get(newChatDraftAtom);
@@ -55,6 +65,8 @@ vi.mock("../platform/native.ts", () => ({
 }));
 vi.mock("./composerAttachments.ts", () => ({
   draftAttachmentsAtom: () => Atom.make([]),
+  draftImportsPending: () => importsPending.value,
+  moveDraftAttachments,
   readDraftAttachments: () => [],
   restoreDraftAttachments,
 }));
@@ -93,6 +105,7 @@ vi.mock("./threads.ts", () => ({
 import * as drafts from "./composerDrafts.ts";
 import {
   beginNewChatFromPullRequest,
+  moveNewChatToProject,
   newChatDraftAtom,
   newChatSent,
   pendingTasksAtom,
@@ -236,4 +249,40 @@ it("holds an incoming share until the sent draft is reset, and releases it when 
   const failing = sendNewChat(sent.threadId, () => Promise.reject(new Error("disk full")));
   await newChatSent(sent.threadId);
   await expect(failing).rejects.toThrow("disk full");
+});
+
+it("takes the draft's text and files along to a world on another machine", () => {
+  const { threadId } = appAtomRegistry.get(newChatDraftAtom)!;
+  const world = { environmentId: EnvironmentId.make("tower"), id: ProjectId.make("world") };
+  drafts.setComposerDraftText(`env:${threadId}`, "Bookings overlap");
+
+  importsPending.value = true;
+  expect(moveNewChatToProject(world)).toBe(false);
+  expect(appAtomRegistry.get(newChatDraftAtom)?.environmentId).toBe("env");
+  importsPending.value = false;
+  expect(moveNewChatToProject(world)).toBe(true);
+
+  expect(appAtomRegistry.get(newChatDraftAtom)).toMatchObject({
+    threadId,
+    environmentId: "tower",
+    projectId: "world",
+  });
+  expect(drafts.readComposerDraft(`tower:${threadId}`).text).toBe("Bookings overlap");
+  expect(drafts.readComposerDraft(`env:${threadId}`).text).toBe("");
+  expect(moveDraftAttachments).toHaveBeenCalledWith(
+    `env:${threadId}`,
+    `tower:${threadId}`,
+    "tower",
+  );
+
+  const secret = pastedSecretReference("API_KEY", `/home/me/secrets/files/${"0".repeat(32)}`);
+  drafts.setComposerDraftText(`tower:${threadId}`, secret);
+  randomUUID.mockReturnValueOnce("opened");
+  expect(
+    moveNewChatToProject({ environmentId: EnvironmentId.make("env"), id: ProjectId.make("world") }),
+  ).toBe(true);
+  const { threadId: opened } = appAtomRegistry.get(newChatDraftAtom)!;
+  expect(drafts.readComposerDraft(`env:${opened}`).text).toBe("");
+  expect(moveNewChatToProject(world)).toBe(true);
+  expect(drafts.readComposerDraft(`tower:${threadId}`).text).toBe(secret);
 });

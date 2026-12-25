@@ -1,11 +1,13 @@
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import { availableScratchWorkspaceRoot } from "@t3tools/client-runtime/operations/projects";
-import {
-  isPickableProjectMember,
-  isRepositoryRootProject,
-} from "@t3tools/client-runtime/state/project-grouping";
+import { selectOpenProjectScopeMember } from "@t3tools/client-runtime/state/home-project-scopes";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { repositoryGroupingKeyOf, type EnvironmentId, type ServerConfig } from "@t3tools/contracts";
+import {
+  repositoryGroupingKeyOf,
+  type EnvironmentId,
+  type ScopedProjectRef,
+  type ServerConfig,
+} from "@t3tools/contracts";
 import { fileBasename, foldLatinDiacritics } from "@t3tools/shared/path";
 
 import { scopedProjectKey } from "../../lib/scopedEntities";
@@ -18,31 +20,6 @@ type DraftProjectSelectionResolution =
   | { readonly kind: "select"; readonly project: EnvironmentProject }
   | { readonly kind: "pick" }
   | { readonly kind: "dismiss" };
-
-function selectOpenProjectScopeMember(
-  scope: HomeProjectScope,
-  preferredEnvironmentId: EnvironmentId | null,
-  connectedEnvironmentIds: ReadonlySet<EnvironmentId>,
-  lastProject?: ProjectRef,
-): EnvironmentProject | undefined {
-  const open = scope.projects.filter(isPickableProjectMember);
-  const remembered =
-    lastProject &&
-    open.find(
-      (project) =>
-        project.environmentId === lastProject.environmentId && project.id === lastProject.projectId,
-    );
-  if (remembered) return remembered;
-
-  const rank = (project: EnvironmentProject) =>
-    project.environmentId === preferredEnvironmentId ? 0 : project === scope.representative ? 1 : 2;
-  open.sort(
-    (left, right) =>
-      rank(left) - rank(right) ||
-      Number(isRepositoryRootProject(right)) - Number(isRepositoryRootProject(left)),
-  );
-  return open.find((project) => connectedEnvironmentIds.has(project.environmentId)) ?? open[0];
-}
 
 /**
  * Picker scopes have an open copy; prefer a connected one, then the selected environment, with a
@@ -217,36 +194,13 @@ export function newTaskFilteredProject(
   preferredEnvironmentId: EnvironmentId | null,
   connectedEnvironmentIds: ReadonlySet<EnvironmentId>,
   lastProject: ProjectRef | undefined,
-): ProjectRef | undefined {
+): ScopedProjectRef | undefined {
   const project = selectOpenProjectScopeMember(
     scope,
     preferredEnvironmentId,
     connectedEnvironmentIds,
     lastProject,
   );
-  return project && { environmentId: project.environmentId, projectId: project.id };
-}
-
-/**
- * Where a new task under a chosen world starts: the world's own open project, on the list's
- * machine when that one is connected, else on a connected machine. Undefined when no machine has
- * one, so the picker opens.
- */
-export function newTaskWorldProject(
-  projects: ReadonlyArray<EnvironmentProject>,
-  world: string,
-  preferredEnvironmentId: EnvironmentId | null,
-  connectedEnvironmentIds: ReadonlySet<EnvironmentId>,
-): ProjectRef | undefined {
-  const open = projects.filter(
-    (project) => project.world === world && isPickableProjectMember(project),
-  );
-  const connected = open.filter((project) => connectedEnvironmentIds.has(project.environmentId));
-  const project =
-    connected.find((candidate) => candidate.environmentId === preferredEnvironmentId) ??
-    connected[0] ??
-    open.find((candidate) => candidate.environmentId === preferredEnvironmentId) ??
-    open[0];
   return project && { environmentId: project.environmentId, projectId: project.id };
 }
 
