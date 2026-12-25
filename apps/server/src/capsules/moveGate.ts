@@ -1,8 +1,7 @@
 import type { OrchestrationV2ThreadProjection, PlacementReport } from "@t3tools/contracts";
-import * as DateTime from "effect/DateTime";
 
 import type { WaitingTurnStart } from "../orchestration-v2/EffectOutbox.ts";
-import { cancelledBeforeStart, neverStarted } from "../orchestration-v2/RestartBackgroundNote.ts";
+import { neverStarted } from "../orchestration-v2/RestartBackgroundNote.ts";
 import type { AgentWatchRecord } from "../orchestration-v2/watchOwners.ts";
 
 export type GateRecords = Pick<
@@ -33,26 +32,6 @@ const activeRun = (records: GateRecords, unclaimedRunIds?: ReadonlySet<string>) 
       ACTIVE.has(run.status) &&
       !(run.status === "preparing" && waitingForRoom) &&
       !(unclaimedRunIds?.has(run.id) === true && canStartElsewhere(run)),
-  );
-};
-/**
- * Whether Stop holds a message in the queue. A moving thread holds new messages too, but those came
- * after its last turn ended, and Stop holds only what was queued before that.
- */
-export const queueHeldByUser = (runs: GateRecords["runs"]): boolean => {
-  const lastEnd = Math.max(
-    ...runs.map((run) =>
-      // A message the user took out of the queue ended no turn.
-      run.completedAt === null || cancelledBeforeStart(run)
-        ? -Infinity
-        : DateTime.toEpochMillis(run.completedAt),
-    ),
-  );
-  return runs.some(
-    (run) =>
-      run.status === "queued" &&
-      run.queueHeld === true &&
-      DateTime.toEpochMillis(run.requestedAt) <= lastEnd,
   );
 };
 const waitsForLiveApproval = (records: GateRecords) =>

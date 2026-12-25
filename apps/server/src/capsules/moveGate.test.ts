@@ -1,11 +1,9 @@
 import { describe, expect, it } from "@effect/vitest";
 import { RunId } from "@t3tools/contracts";
-import * as DateTime from "effect/DateTime";
 
 import {
   moveBlocker,
   moveTargetNote,
-  queueHeldByUser,
   shelveBlocker,
   threadRunsWork,
   transferBlocker,
@@ -179,26 +177,6 @@ describe("moveTargetNote", () => {
     expect(moveTargetNote(older, world, true)).toMatch(/keeps no room/);
     expect(moveTargetNote({ ...older, keepsRoomForArrivals: true }, world, true)).toBeNull();
     expect(moveTargetNote({ ...older, worlds: [] }, world)).toBe("doesn't serve the schnau world");
-  });
-});
-
-describe("queueHeldByUser", () => {
-  it("tells what Stop held from what the move held", () => {
-    const at = (minute: number) => DateTime.makeUnsafe(minute * 60_000);
-    const stopped = { status: "interrupted", requestedAt: at(1), completedAt: at(5) };
-    const held = (minute: number) => ({
-      status: "queued",
-      queueHeld: true,
-      requestedAt: at(minute),
-      completedAt: null,
-    });
-    const heldByUser = (...runs: ReadonlyArray<unknown>) => queueHeldByUser(records({ runs }).runs);
-    expect(heldByUser(stopped, held(3))).toBe(true);
-    expect(heldByUser(stopped, held(6))).toBe(false);
-    expect(heldByUser(stopped, { ...held(3), queueHeld: false })).toBe(false);
-    // The user deleted another held message meanwhile.
-    const deleted = { ...held(5.5), status: "cancelled", startedAt: null, completedAt: at(7) };
-    expect(heldByUser(stopped, deleted, held(6))).toBe(false);
   });
 });
 
