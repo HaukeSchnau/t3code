@@ -87,8 +87,9 @@ after restarts** also turns this resume off, so those failures land in **Needs y
 Opening a thread does not take it out of **Needs you**. Acting does: reply in the thread, answer
 its question, or choose **No reply needed** when the agent can carry on without you. On web and
 desktop, **No reply needed** is on the row when you hover it, in the thread's menu, and on the line
-at the end of the thread. On iOS and Android, swipe the row or open its long-press menu. Settling a
-thread also ends what it asked. A later turn that ends without a question leaves an earlier one
+at the end of the thread. On iOS and Android, swipe the row or open its long-press menu. It ends the
+one question you see there; when the agent asked more, the next one takes its place. Settling a
+thread ends all it asked. A later turn that ends without a question leaves an earlier one
 open.
 
 A snoozed thread leaves **Needs you** until it wakes, and wakes early when an agent asks something

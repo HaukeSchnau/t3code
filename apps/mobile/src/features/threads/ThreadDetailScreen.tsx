@@ -16,6 +16,7 @@ import * as Dialog from "../../components/ui/Dialog";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { mobilePreferencesAtom } from "../../state/preferences";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
+import { oldestOpenAsk } from "@t3tools/client-runtime/state/thread-inbox";
 import { createThreadVisitTracker } from "@t3tools/client-runtime/state/thread-visits";
 import {
   useChildThreadInputs,
@@ -1126,9 +1127,9 @@ function ThreadDetailBody(
         : null;
     // The oldest of what agents asked in this thread, when no request of the thread's own waits.
     // Background work the user can stop keeps this slot, since its Stop lives nowhere else.
-    const openAsk = props.selectedThread.openAsks?.[0];
+    const openAsk = oldestOpenAsk(props.selectedThread);
     if (
-      openAsk !== undefined &&
+      openAsk !== null &&
       !props.selectedThread.hasPendingUserInput &&
       contentPresentationKind === "ready" &&
       (backgroundStatus === null || backgroundStatus.action === null)

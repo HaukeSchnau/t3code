@@ -767,11 +767,11 @@ export const snoozeThread = Effect.fn("EnvironmentCommands.snoozeThread")(functi
 });
 
 export interface DismissThreadAsksInput extends ThreadCommandInput {
-  /** Absent dismisses every open ask of the thread. */
-  readonly askId?: ThreadAskId;
+  /** The ask the user saw. The thread's others stay open. */
+  readonly askId: ThreadAskId;
 }
 
-/** No reply needed: ends what the agent asked without sending it anything. */
+/** No reply needed: ends one ask of the thread without sending the agent anything. */
 export const dismissThreadAsks = Effect.fn("EnvironmentCommands.dismissThreadAsks")(function* (
   input: DismissThreadAsksInput,
 ) {
@@ -779,7 +779,7 @@ export const dismissThreadAsks = Effect.fn("EnvironmentCommands.dismissThreadAsk
     type: "thread.ask.dismiss",
     commandId: yield* allocateCommandId(input),
     threadId: input.threadId,
-    ...(input.askId === undefined ? {} : { askId: input.askId }),
+    askId: input.askId,
   });
 });
 

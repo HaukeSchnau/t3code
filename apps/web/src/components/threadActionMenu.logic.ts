@@ -121,8 +121,8 @@ export interface ThreadActionMenuState {
   readonly autoSettleEnabled: boolean;
   readonly isSnoozed: boolean;
   readonly canSnoozeNow: boolean;
-  /** An agent asked something; No reply needed ends it without a message. */
-  readonly hasOpenAsks?: boolean;
+  /** The thread shows an agent's ask; No reply needed ends it without a message. */
+  readonly showsAsk?: boolean;
   readonly isRegeneratingTitle: boolean;
   /** Archive rejects attached providers, so disable it while running. */
   readonly isRunning: boolean;
@@ -603,7 +603,7 @@ export function buildThreadActionMenuItems(
               },
         ]
       : []),
-    ...(state.hasOpenAsks
+    ...(state.showsAsk
       ? [
           {
             id: "dismiss-asks" as const,
