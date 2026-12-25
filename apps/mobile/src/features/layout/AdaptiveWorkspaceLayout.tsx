@@ -672,7 +672,7 @@ function AdaptiveWorkspaceLayoutContent(
     const worlds = readNewThreadWorlds(listEnvironmentId);
     const inWorlds = worlds.worlds.length > 0 || typeof filteredWorld === "string";
     const filteredProject =
-      filteredScope === null || (inWorlds && filteredWorld !== undefined)
+      filteredScope === null || typeof filteredWorld === "string"
         ? null
         : (filteredScope.projectRefs.find(
             (ref) =>

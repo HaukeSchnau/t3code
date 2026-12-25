@@ -1,4 +1,8 @@
 import {
+  buildHomeProjectScopes,
+  resolveHomeProjectFilterScope,
+} from "@t3tools/client-runtime/state/home-project-scopes";
+import {
   projectHasReadyProvider,
   resolveNewThreadProject,
 } from "@t3tools/client-runtime/state/new-thread-project";
@@ -115,8 +119,16 @@ function readNewThreadWorlds(preferredEnvironmentId: EnvironmentId | null) {
 }
 
 export function readNewChatWorldSeed(): EnvironmentProject | null {
-  const last = lastNewThreadWorld(readNewThreadWorlds(null));
-  return last ? readNewThreadProject(last.project) : null;
+  const worlds = readNewThreadWorlds(null);
+  const last = lastNewThreadWorld(worlds);
+  if (last === undefined) return null;
+  const { projectGroupingMode, threadListFilters } = readPreferences();
+  const filtered = resolveHomeProjectFilterScope(
+    buildHomeProjectScopes({ projects: worlds.projects, environmentId: null, projectGroupingMode }),
+    worlds.projects,
+    { selectedProjectKey: threadListFilters.projectKey, projectGroupingMode },
+  );
+  return readNewThreadProject(filtered?.representative ?? last.project);
 }
 
 export function readNextWorldProject(draft: {

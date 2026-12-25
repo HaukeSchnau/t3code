@@ -1,6 +1,8 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { WorldId } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { msg, part, plural } from "gt-i18n";
 import { useNavigation } from "nitro-ui-navigation";
@@ -24,12 +26,12 @@ function TaskWorldPicker(props: {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation();
-  const result = useAtomValue(
-    vcsEnvironment.listTaskWorlds({
-      environmentId: props.project.environmentId,
-      input: { area: props.area },
-    }),
-  );
+  const worldsAtom = vcsEnvironment.listTaskWorlds({
+    environmentId: props.project.environmentId,
+    input: { area: props.area },
+  });
+  const result = useAtomValue(worldsAtom);
+  const retry = useAtomRefresh(worldsAtom);
   const worlds = AsyncResult.getOrElse(result, () => null)?.worlds ?? [];
   const selectedPath = props.draft.taskWorldPath ?? null;
   const choose = (path: string | null) => {
@@ -50,6 +52,19 @@ function TaskWorldPicker(props: {
             onPress={() => choose(null)}
           />
         </GroupedSection>
+        {result._tag === "Failure" ? (
+          <GroupedSection key="failed">
+            <GroupedRow
+              icon="arrow.clockwise"
+              title={m(msg("Try again"))}
+              subtitle={
+                errorDisplayMessage(Cause.squash(result.cause), m) ??
+                m(msg("Could not load the running Task Worlds."))
+              }
+              onPress={retry}
+            />
+          </GroupedSection>
+        ) : null}
         {worlds.length === 0 ? null : (
           <GroupedSection key="running">
             {worlds.map((world) => (
