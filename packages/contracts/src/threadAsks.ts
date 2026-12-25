@@ -13,7 +13,10 @@ import {
  * An ask is something an agent needs from the user. It stays open until the user acts: a reply,
  * No reply needed, or the agent withdrawing it. Opening the thread never ends one.
  */
-export const THREAD_ASK_TEXT_MAX_LENGTH = 120;
+export const THREAD_ASK_TEXT_MAX_LENGTH = 400;
+/** What a reply, a push and a page quote of an ask's text. A reply answers the ask it quotes. */
+export const THREAD_ASK_LINE_MAX_LENGTH = 120;
+export const threadAskLine = (text: string) => text.slice(0, THREAD_ASK_LINE_MAX_LENGTH);
 /** Entries a thread keeps. Open asks are always kept; the oldest resolved ones go first. */
 export const THREAD_ASK_LIMIT = 20;
 
@@ -50,20 +53,34 @@ export const ThreadAskStatus = Schema.Literals([
 ]);
 export type ThreadAskStatus = typeof ThreadAskStatus.Type;
 
-export const THREAD_ASK_WHY_MAX_LENGTH = 200;
+export const THREAD_ASK_HEADER_MAX_LENGTH = 24;
+export const THREAD_ASK_WHY_MAX_LENGTH = 500;
 export const THREAD_ASK_OPTION_MAX_LENGTH = 60;
+export const THREAD_ASK_OPTION_DESCRIPTION_MAX_LENGTH = 240;
 export const THREAD_ASK_OPTIONS_MAX = 5;
 export const THREAD_ASK_QUESTION_MAX_LENGTH = 4_000;
 
-/** One line for the user, phrased as what they must decide or do: the decision. */
+/** The question: what the user must decide or do, for someone who has not read the thread. */
 export const ThreadAskText = TrimmedNonEmptyString.check(
   Schema.isMaxLength(THREAD_ASK_TEXT_MAX_LENGTH),
 );
-/** The choices the decision offers, each a short label the user can send back as the answer. */
-export const ThreadAskOptions = Schema.Array(
-  TrimmedNonEmptyString.check(Schema.isMaxLength(THREAD_ASK_OPTION_MAX_LENGTH)),
-).check(Schema.isMaxLength(THREAD_ASK_OPTIONS_MAX));
-/** One line of why, for someone who has not read the thread. */
+/** The question in a word or two, which tells a thread's asks apart. */
+export const ThreadAskHeader = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(THREAD_ASK_HEADER_MAX_LENGTH),
+);
+/** An option as its agent offers it. */
+export const ThreadAskOption = Schema.Struct({
+  label: TrimmedNonEmptyString.check(Schema.isMaxLength(THREAD_ASK_OPTION_MAX_LENGTH)),
+  description: Schema.optional(
+    TrimmedNonEmptyString.check(Schema.isMaxLength(THREAD_ASK_OPTION_DESCRIPTION_MAX_LENGTH)),
+  ),
+  recommended: Schema.optional(Schema.Boolean),
+});
+export type ThreadAskOption = typeof ThreadAskOption.Type;
+export const ThreadAskOptions = Schema.Array(ThreadAskOption).check(
+  Schema.isMaxLength(THREAD_ASK_OPTIONS_MAX),
+);
+/** The background: what this is about, and what happens until the user answers. */
 export const ThreadAskWhy = TrimmedNonEmptyString.check(
   Schema.isMaxLength(THREAD_ASK_WHY_MAX_LENGTH),
 );
@@ -95,12 +112,24 @@ export const ThreadAskFailedRun = Schema.Struct({
 });
 export type ThreadAskFailedRun = typeof ThreadAskFailedRun.Type;
 
+/** An option as the user picks it. An answer names the `id`, which a changed ask keeps with its label. */
+export const ThreadAskChoice = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  ...ThreadAskOption.fields,
+});
+export type ThreadAskChoice = typeof ThreadAskChoice.Type;
+
 export const ThreadAsk = Schema.Struct({
   id: ThreadAskId,
   source: ThreadAskSource,
+  header: Schema.optional(TrimmedNonEmptyString),
   text: TrimmedNonEmptyString,
-  /** Absent on asks without choices and on asks raised before asks carried them. */
+  /** The labels of `choices`, all that apps from before `choices` read. */
   options: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+  /** Thread lists don't carry them. Absent on asks raised before asks explained their options. */
+  choices: Schema.optional(Schema.Array(ThreadAskChoice)),
+  /** The user may pick several choices. */
+  multiSelect: Schema.optional(Schema.Boolean),
   why: Schema.optional(TrimmedNonEmptyString),
   /** Thread lists don't carry it. */
   lostQuestion: Schema.optional(ThreadAskLostQuestion),
@@ -128,9 +157,10 @@ export const THREAD_ASK_SHOWN_LIMIT = 50;
 
 /** An open ask as thread lists see it. */
 export const ThreadOpenAsk = ThreadAsk.mapFields(
-  ({ id, source, text, options, why, raisedAt }) => ({
+  ({ id, source, header, text, options, why, raisedAt }) => ({
     id,
     source,
+    header,
     text,
     options,
     why,
@@ -143,12 +173,13 @@ export type ThreadOpenAsk = typeof ThreadOpenAsk.Type;
 export const threadOpenAsks = (
   asks: ReadonlyArray<ThreadAsk> | null | undefined,
 ): ReadonlyArray<ThreadOpenAsk> =>
-  (asks ?? []).flatMap(({ id, source, text, options, why, raisedAt, status }) =>
+  (asks ?? []).flatMap(({ id, source, header, text, options, why, raisedAt, status }) =>
     status === "open"
       ? [
           {
             id,
             source,
+            ...(header === undefined ? {} : { header }),
             text,
             ...(options === undefined || options.length === 0 ? {} : { options }),
             ...(why === undefined ? {} : { why }),

@@ -30,8 +30,11 @@ declare what they need, and nothing reads their messages for questions.
   text and keeps its first raise time. A reply answers an ask only with the line the user saw
   (below), so an old "Approve the npm release?" never answers "Rotate the registry token?".
 - `ask_and_continue` returns at once: it neither blocks the turn nor holds queued messages. It takes
-  the decision in one line (`ask`, 120 characters), up to five `options` of 60 characters and a
-  one-line `why` (200), and returns the ask's id with every open ask of the thread. A thread can
+  the full question (`ask`), a short name for it (`header`), its `background`, and up to five
+  `options`, each a label with what happens if the user picks it, one or several of them
+  `recommended`; `multiSelect` lets the user pick several. It refuses a question without a header or
+  a background, since the user may not have read the thread. It returns the ask's id with every open
+  ask of the thread. A thread can
   hold several, and one never replaces another. The same text as an ask that is open returns that
   ask and raises nothing. With an `askId` it changes that open ask in place, which keeps its raise
   time and its run, or withdraws it when `ask` is empty. Any open ask of the thread can be
@@ -121,10 +124,15 @@ declare what they need, and nothing reads their messages for questions.
   oldest ask. Run state does not matter, so a working thread whose page asks still needs the user.
   A failed run is a need only through the `turn_end` ask with `failedRun` that the server raises
   when nothing resumes it (patches/run-endings.md).
-- An ask is written for someone who has not read the thread: its text is the decision in one line,
-  and it can carry choices (`options`, short replies in the user's words) and one line of why
-  (`why`). Both are optional, so page asks and asks from before them show their line alone. Apps
-  from before them read the shell and thread without the two fields, and drop a reply's `ask`
+- An ask is written for someone who has not read the thread. It is one question in the question
+  tool's shape: `header`, `text` (the question), `why` (the background), `choices` and
+  `multiSelect`. Each choice has an id that a changed ask keeps with its label, so an answer names a
+  choice and not its words. `options` repeats the labels for apps from before `choices`: they show
+  the question, its background and one button per label. Thread lists carry the labels alone.
+  Everything but the text is optional, so page asks and older asks show their line alone. A reply, a
+  push and a page quote the first 120 characters of the text (`threadAskLine`), and the server
+  compares that quote, so an older app's reply to a longer question still answers it. Apps from
+  before `options` and `why` read the shell and thread without them, and drop a reply's `ask`
   context record, showing its reference as an unavailable chip that reads "Answer to: ..." (checked
   by decoding with the base's contracts).
 - A reply sent from an ask (its triage card, an option on the thread's ask line, its notification)
@@ -548,8 +556,8 @@ declare what they need, and nothing reads their messages for questions.
 
 Fork-owned files:
 
-- `packages/contracts/src/threadAsks.ts`: the ask entry, its source and status, the 120-character
-  ask text, and the shell's open-ask summary.
+- `packages/contracts/src/threadAsks.ts`: the ask entry, its source and status, its choices, the
+  120-character line that replies quote, and the shell's open-ask summary.
 - `apps/server/src/orchestration-v2/ThreadAskDecider.ts`: raise, change, guard, withdraw,
   dismiss, answer on reply, reopen on a cancelled reply, dismiss on settle; a raise also stamps
   `returnedAt`. Pure, like
@@ -557,8 +565,8 @@ Fork-owned files:
   the newest resolved ones, 20 in all; only a raise, withdraw or dismiss prunes, since an answer
   adds no ask.
 - `apps/server/src/mcp/toolkits/message/`: `ask_and_continue`, with `send_to_user`'s access and
-  visibility. It calls `ThreadManagementService.declareAsk`, which checks the thread, its turn and
-  the `askId`, and words each refusal for the agent.
+  visibility. It calls `ThreadManagementService.declareAsk`, which checks the thread, its turn, the
+  `askId` and that a question stands on its own, and words each refusal for the agent.
 - `apps/server/src/orchestration-v2/LostQuestionAsks.ts`: the reactor that raises a lost
   question's ask from the orchestrator's event stream (`run.updated` and
   `runtime-request.updated`), started in `server.ts` next to `DelegatedTaskQuestionReactor`. On
@@ -911,7 +919,7 @@ dismiss paths.
   `askReply.test.ts` (offline only says queued), shared
   `composerContextReferences.test.ts` (the label that names the decision), contracts
   `threadAsks.test.ts` (old
-  asks without options, bounds) and `composerContext.test.ts` (the `ask` record).
+  asks without options, the choices a thread list leaves out) and `composerContext.test.ts` (the `ask` record).
 - Lost questions: `LostQuestionAsks.test.ts` ends a question and its run as each path leaves them
   (a session that died, a turn that failed, either order, a restart that cancelled the run first;
   a Stop, a Stop that then failed, a run that completed, a withdrawal before an unrelated failure,

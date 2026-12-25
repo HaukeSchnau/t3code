@@ -51,6 +51,7 @@ import {
   ThreadAskId,
   ThreadId,
   threadOpenAsks,
+  type ThreadAskOption,
   type ThreadOpenAsk,
   type TurnItemId,
 } from "@t3tools/contracts";
@@ -610,14 +611,17 @@ export interface ThreadManagementServiceShape {
   }) => Effect.Effect<{ readonly runId: RunId }, ThreadManagementFailure>;
   /**
    * What `ask_and_continue` does with the asks a thread's agent declares: raises one, changes the
-   * open one `askId` names, or withdraws it when `ask` is "". Returns the thread's open asks.
+   * open one `askId` names, or withdraws it when `ask` is "". Returns the thread's open asks. A
+   * question without a header or background is refused: the user may not have read the thread.
    */
   readonly declareAsk: (input: {
     readonly threadId: ThreadId;
     readonly commandId: CommandId;
     readonly ask: string;
-    readonly options?: ReadonlyArray<string> | undefined;
-    readonly why?: string | undefined;
+    readonly header?: string | undefined;
+    readonly background?: string | undefined;
+    readonly options?: ReadonlyArray<ThreadAskOption> | undefined;
+    readonly multiSelect?: boolean | undefined;
     readonly askId?: ThreadAskId | undefined;
   }) => Effect.Effect<
     { readonly askId: ThreadAskId; readonly openAsks: ReadonlyArray<ThreadOpenAsk> },
@@ -1383,6 +1387,11 @@ const make = Effect.gen(function* () {
     } else if (input.ask === "") {
       return yield* reject("Say in `ask` what you need, or pass the `askId` to withdraw.");
     }
+    if (input.ask !== "" && (input.header === undefined || input.background === undefined)) {
+      return yield* reject(
+        "Nothing was asked: the user may not have read this thread. Add `header`, a short name for the question, and `background`: what this is about, and what happens until they answer.",
+      );
+    }
     const run = latestActiveRun({ runs });
     if (input.ask !== "" && run === undefined) return yield* reject(NO_TURN_TO_ASK_FROM);
     const askId = input.askId ?? ThreadAskId.make(`declared:${commandId}`);
@@ -1395,9 +1404,11 @@ const make = Effect.gen(function* () {
             threadId,
             askId,
             source: { type: "turn_end", runId: run.id },
+            header: input.header,
             text: input.ask,
-            ...(input.options === undefined ? {} : { options: input.options }),
-            ...(input.why === undefined ? {} : { why: input.why }),
+            options: input.options,
+            multiSelect: input.multiSelect,
+            why: input.background,
           },
     );
     const { asks } = (yield* orchestrator.getThreadRecords(threadId, [])).thread;

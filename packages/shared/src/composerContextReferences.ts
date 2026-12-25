@@ -2,7 +2,7 @@ import {
   type AskReplyContextRecord,
   type MessageId,
   type OrchestrationMessageContext,
-  THREAD_ASK_TEXT_MAX_LENGTH,
+  threadAskLine,
   type ThreadAsk,
   type ThreadAskId,
   type ThreadAskLostQuestion,
@@ -463,7 +463,7 @@ function askReplyRecord(
     // The label states the decision, so a server that drops the record still tells the agent.
     label: `${labelPrefix}: ${ask.text}`.slice(0, COMPOSER_CONTEXT_LABEL_MAX_CHARS),
     askId: ask.id,
-    text: ask.text.slice(0, THREAD_ASK_TEXT_MAX_LENGTH),
+    text: threadAskLine(ask.text),
   };
 }
 
