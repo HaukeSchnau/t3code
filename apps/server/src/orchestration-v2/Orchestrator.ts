@@ -297,6 +297,7 @@ import { acceptsGeneratedTitle } from "./threadTitleMode.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ReleaseLease from "../status/ReleaseLease.ts";
+import { canStartElsewhere } from "../capsules/moveGate.ts";
 import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
 
 const isMessageQuestionAnswer = Schema.is(
@@ -5462,14 +5463,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     command: Extract<OrchestrationV2ServerCommand, { readonly type: "thread.move.set" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
   ) {
-    const { thread } = yield* projectionStore
-      .getThreadRecords(command.threadId, [])
-      .pipe(
-        Effect.mapError(
-          (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
-        ),
-      );
+    const { thread, runs } = yield* loadProjectionForCommand(command, ["runs"], {
+      runStatuses: ["queued", "starting"],
+    });
+    const refuse = (cause: string) =>
+      new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause,
+      });
+    if (command.unlessQueueHeld === true && runs.some((run) => run.queueHeld === true)) {
+      return yield* refuse("The user holds its queue.");
+    }
     const { move: _previous, ...withoutMove } = thread;
+    const moved = command.move?.state === "moved";
     yield* emit(
       events,
       command,
@@ -5478,8 +5485,79 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       threadId: command.threadId,
       providerInstanceId: thread.providerInstanceId,
       occurredAt: yield* DateTime.now,
-      payload: command.move === null ? withoutMove : { ...thread, move: command.move },
+      payload:
+        command.move === null
+          ? withoutMove
+          : { ...thread, move: command.move, ...(moved ? { roomWait: null } : {}) },
     });
+    const starting = runs.find((run) => run.status === "starting");
+    if (!moved || starting === undefined) return;
+    const waits = (yield* effectOutbox.waitingTurnStarts.pipe(mapDispatchError(command))).some(
+      (start) => start.runId === starting.id && start.untried,
+    );
+    if (!waits || !canStartElsewhere(starting)) {
+      // Such as a Stop still ending it; the move hands the thread over once it has.
+      return yield* refuse("Its turn is still ending here.");
+    }
+    yield* requeueWaitingRun(command, events, starting, runs);
+    return {
+      effectTypes: ["provider-turn.start" as const],
+      reason: "The thread moved before this turn started.",
+    };
+  });
+
+  /** Puts a run that waits to start back at the head of its queue, as restart recovery does. */
+  const requeueWaitingRun = Effect.fn("orchestrationV2.requeueWaitingRun")(function* (
+    command: Extract<OrchestrationV2ServerCommand, { readonly type: "thread.move.set" }>,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    waiting: OrchestrationV2Run,
+    runs: ReadonlyArray<OrchestrationV2Run>,
+  ) {
+    const now = yield* DateTime.now;
+    const queued = runs.filter((run) => run.status === "queued");
+    for (const run of [
+      { ...waiting, status: "queued" as const, queuePosition: 1 },
+      ...queued.map((run) => ({
+        ...run,
+        queuePosition: (run.queuePosition ?? run.ordinal) + 1,
+      })),
+    ]) {
+      yield* emit(
+        events,
+        command,
+      )({
+        type: "run.updated",
+        threadId: command.threadId,
+        runId: run.id,
+        providerInstanceId: run.providerInstanceId,
+        occurredAt: now,
+        payload: run,
+      });
+    }
+    const { turnItems } = yield* loadProjectionForCommand(command, ["turnItems"], {
+      turnItemTypes: ["user_message"],
+      turnItemRunIds: [waiting.id],
+    });
+    for (const item of turnItems) {
+      if (item.type !== "user_message") continue;
+      yield* emit(
+        events,
+        command,
+      )({
+        type: "turn-item.updated",
+        threadId: command.threadId,
+        runId: waiting.id,
+        occurredAt: now,
+        payload: {
+          ...item,
+          inputIntent: "queued_turn",
+          status: "pending",
+          startedAt: null,
+          completedAt: null,
+          updatedAt: now,
+        },
+      });
+    }
   });
 
   const dispatchGuestShare = Effect.fn("orchestrationV2.dispatch.guestShare")(function* (
@@ -9630,6 +9708,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active") &&
       (yield* releaseLeaseHeld)
     ) {
+      dispatchMode = { type: "queue_after_active" };
+    }
+    // Fork (patches/capsules.md): a moving thread takes its queue along, not a restart's effects.
+    if (dispatchMode.type === "restart_active" && projection.thread.move?.state === "moving") {
       dispatchMode = { type: "queue_after_active" };
     }
     let queuedRunStop:
@@ -19703,7 +19785,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* dispatchGuestShare(command, events, effects);
         break;
       case "thread.move.set":
-        yield* dispatchThreadMove(command, events);
+        cancelUnsettledEffects = yield* dispatchThreadMove(command, events);
         break;
       case "thread.ask.raise":
       case "thread.ask.withdraw":
