@@ -14,6 +14,8 @@ import * as Schema from "effect/Schema";
 export const PULL_REQUEST_WATCH_WAKE_LIMIT = 10;
 /** How long a head may go without any check before the agent is told none reported. */
 export const PULL_REQUEST_WATCH_NO_CHECKS_MS = 15 * 60_000;
+/** How long required checks may stay unreported once every other one finished. */
+const UNREPORTED_CHECKS_MS = 5 * 60_000;
 const LISTED_ITEMS = 10;
 const SNIPPET_LENGTH = 200;
 
@@ -26,7 +28,11 @@ export type PullRequestWatchChange =
       readonly failing: ReadonlyArray<PullRequestCheck>;
     }
   | { readonly kind: "checks-awaiting-approval"; readonly checks: ReadonlyArray<PullRequestCheck> }
+  /** Required checks that nothing reported. It only comes with the end of the ones that did. */
+  | { readonly kind: "checks-unreported"; readonly checks: ReadonlyArray<PullRequestCheck> }
   | { readonly kind: "remarks"; readonly remarks: ReadonlyArray<PullRequestComment> }
+  /** Machine status comments. They never wake alone, so they only come with other news. */
+  | { readonly kind: "notices"; readonly remarks: ReadonlyArray<PullRequestComment> }
   | { readonly kind: "no-checks"; readonly minutes: number }
   | { readonly kind: "conflicting" }
   | { readonly kind: "needs-rebase" }
@@ -100,6 +106,8 @@ export function evaluatePullRequestWatch(
     | "author"
     | "rebaseRequired"
     | "mergeQueueRemoval"
+    | "baseMergeOf"
+    | "checkReporters"
   >,
   remarks: ReadonlyArray<PullRequestComment> | null,
   now: number,
@@ -109,11 +117,19 @@ export function evaluatePullRequestWatch(
   const headSha = detail.headSha ?? watch.headSha;
   const headMoved = watch.headSha !== null && headSha !== watch.headSha;
   const checksBaseline = watch.awaitingBaseline !== undefined && !headMoved;
+  // A merge queue that brings the base in before it merges asks nothing of an agent that was told
+  // the head before passed. A failure on the new head is still news.
+  const passCarries =
+    headMoved &&
+    detail.baseMergeOf !== undefined &&
+    detail.baseMergeOf === watch.headSha &&
+    watch.failedChecks.length === 0 &&
+    (watch.passed || watch.passedChecks.length > 0);
 
   // Hosts can return no checks on read failure; preserve prior state.
   let failedChecks = headMoved ? [] : watch.failedChecks;
-  let passed = headMoved ? false : watch.passed;
-  let passedChecks = headMoved ? [] : watch.passedChecks;
+  let passed = headMoved ? passCarries : watch.passed;
+  let passedChecks = headMoved && !passCarries ? [] : watch.passedChecks;
   let owedChecks = headMoved ? [] : (watch.owedChecks ?? []);
   const owedBefore = owedChecks;
   let awaitingApproval = headMoved ? [] : (watch.awaitingApproval ?? []);
@@ -123,7 +139,21 @@ export function evaluatePullRequestWatch(
   let checksPending = headMoved ? false : (watch.checksPending ?? watch.checksAwaitedSince != null);
   // An unavailable approval read cannot establish success or that no checks exist.
   const unread = detail.checks.some((check) => check.placeholder === true);
-  const checks = detail.checks.filter((check) => check.placeholder !== true);
+  const listed = detail.checks.filter((check) => check.placeholder !== true);
+  const reported = listed.filter((check) => check.unreported !== true);
+  // A required check that the branch no longer runs never reports, and would hold the end of all
+  // the others forever.
+  const unreportedSince =
+    reported.length > 0 &&
+    reported.length < listed.length &&
+    reported.every((check) => check.status !== "pending" && check.status !== "action-required")
+      ? ((headMoved ? undefined : watch.checksUnreportedSince) ??
+        DateTime.formatIso(DateTime.makeUnsafe(now)))
+      : undefined;
+  const checks =
+    unreportedSince !== undefined && now - Date.parse(unreportedSince) >= UNREPORTED_CHECKS_MS
+      ? reported
+      : listed;
   const failed = checks.filter(isFailedCheck);
   const awaiting = checks.filter((check) => check.status === "action-required");
   const failedBefore = failedChecks;
@@ -249,6 +279,16 @@ export function evaluatePullRequestWatch(
           : [...new Set([...told, ...gateNames])];
   }
 
+  if (
+    checks.length < listed.length &&
+    changes.some(({ kind }) => kind === "checks-passed" || kind === "checks-finished")
+  ) {
+    changes.push({
+      kind: "checks-unreported",
+      checks: listed.filter((check) => check.unreported === true),
+    });
+  }
+
   // Only a head never read with checks waits for them; a legacy watch's clock starts at its next
   // push. CI can register late on any host, so every host waits, but running out of time is news
   // only where a host always reports checks: elsewhere an empty list can mean there are none.
@@ -270,24 +310,26 @@ export function evaluatePullRequestWatch(
 
   const own = (detail.viewer ?? detail.author?.login)?.toLowerCase();
   const through = Date.parse(watch.remarksThrough);
-  const activeAt = (remark: PullRequestComment) => remark.editedAt ?? remark.createdAt;
-  // Hosts can stamp remarks to the second, so remarks at the boundary time are told apart by ID.
+  // An edit is not news, as on the hosts themselves: bots rewrite one status comment all through a
+  // run. Hosts can stamp remarks to the second, so ones at the boundary time are told apart by ID.
   const fresh = (remarks ?? []).filter((remark) => {
-    const at = Date.parse(activeAt(remark));
+    const at = Date.parse(remark.createdAt);
     return (
       (at > through || (at === through && !watch.remarkIds.includes(remark.id))) &&
       remark.author?.login.toLowerCase() !== own
     );
   });
   const actionable = fresh.filter((remark) => !isReviewAcknowledgement(remark));
-  if (actionable.length > 0) changes.push({ kind: "remarks", remarks: actionable });
-  const latest = Math.max(through, ...fresh.map((remark) => Date.parse(activeAt(remark))));
-  const atLatest = fresh.filter((remark) => Date.parse(activeAt(remark)) === latest);
-  const remarksThrough = latest === through ? watch.remarksThrough : activeAt(atLatest[0]!);
-  const remarkIds = [
-    ...(latest === through ? watch.remarkIds : []),
-    ...atLatest.map((remark) => remark.id),
-  ];
+  // Machines post their findings as reviews; their plain comments report status.
+  const isNotice = ({ kind, author }: PullRequestComment) =>
+    kind === "issue-comment" &&
+    author !== null &&
+    (author.isBot === true ||
+      detail.checkReporters?.some((login) => login.toLowerCase() === author.login.toLowerCase()) ===
+        true);
+  const notices = actionable.filter(isNotice);
+  const news = actionable.filter((remark) => !isNotice(remark));
+  if (news.length > 0) changes.push({ kind: "remarks", remarks: news });
 
   // Like a failed check, a conflict or rebase a push did not resolve is news for the new head.
   const toldConflict = !headMoved && watch.conflicting;
@@ -321,6 +363,16 @@ export function evaluatePullRequestWatch(
   const mergeQueueRemovalId = removal?.id ?? watch.mergeQueueRemovalId ?? null;
 
   const commentsOnly = changes.length > 0 && changes.every((change) => change.kind === "remarks");
+  if (changes.length > 0 && notices.length > 0) changes.push({ kind: "notices", remarks: notices });
+  // Notices stay unread until a wake can carry them.
+  const read = notices.length > 0 && changes.length === 0 ? [] : fresh;
+  const latest = Math.max(through, ...read.map((remark) => Date.parse(remark.createdAt)));
+  const atLatest = read.filter((remark) => Date.parse(remark.createdAt) === latest);
+  const remarksThrough = latest === through ? watch.remarksThrough : atLatest[0]!.createdAt;
+  const remarkIds = [
+    ...(latest === through ? watch.remarkIds : []),
+    ...atLatest.map((remark) => remark.id),
+  ];
   const progress = headMoved || (changes.length > 0 && !commentsOnly);
   const wakes = (progress ? 0 : watch.wakes) + (commentsOnly ? 1 : 0);
   return {
@@ -346,6 +398,7 @@ export function evaluatePullRequestWatch(
           awaitingBaseline: "checks" as const,
         }),
       checksAwaitedSince,
+      ...(unreportedSince !== undefined && { checksUnreportedSince: unreportedSince }),
       checksPending,
       ...(watch.until !== undefined && { until: watch.until }),
     },
@@ -444,6 +497,19 @@ function listed<T>(items: ReadonlyArray<T>, line: (item: T) => string): Array<st
   return lines;
 }
 
+const remarkLine = (remark: PullRequestComment) => {
+  const where = remark.path === null ? "" : ` on ${remark.path}`;
+  const body = snippet(remark.body);
+  const verdict = remark.reviewState ?? "reviewed";
+  const said =
+    body.length > 0
+      ? `"${body}"`
+      : remark.approvalConfirmed === false
+        ? `${verdict} (not confirmed as current)`
+        : verdict;
+  return `  - ${remark.author?.login ?? "someone"}${where}: ${said}${remark.url ? ` ${remark.url}` : ""}`;
+};
+
 const failedCheckLine = (check: PullRequestCheck) =>
   `  - ${check.name}${check.status === "failure" ? "" : ` (${check.status})`}${check.url ? ` ${check.url}` : ""}`;
 
@@ -471,18 +537,14 @@ function changeLines(
     case "remarks":
       return [
         `- ${change.remarks.length} new ${change.remarks.length === 1 ? "comment" : "comments"}:`,
-        ...listed(change.remarks, (remark) => {
-          const where = remark.path === null ? "" : ` on ${remark.path}`;
-          const body = snippet(remark.body);
-          const verdict = remark.reviewState ?? "reviewed";
-          const said =
-            body.length > 0
-              ? `"${body}"`
-              : remark.approvalConfirmed === false
-                ? `${verdict} (not confirmed as current)`
-                : verdict;
-          return `  - ${remark.author?.login ?? "someone"}${where}: ${said}${remark.url ? ` ${remark.url}` : ""}`;
-        }),
+        ...listed(change.remarks, remarkLine),
+      ];
+    case "notices":
+      return ["- Status comments since the last update:", ...listed(change.remarks, remarkLine)];
+    case "checks-unreported":
+      return [
+        `- ${context.baseBranch} also requires ${change.checks.length === 1 ? "a check" : `${change.checks.length} checks`} that never reported${context.commit}, which blocks the merge. The branch may no longer run ${change.checks.length === 1 ? "it" : "them"}:`,
+        ...listed(change.checks, (check) => `  - ${check.name}`),
       ];
     case "no-checks":
       return [
@@ -504,11 +566,13 @@ const SUMMARY: Record<PullRequestWatchChange["kind"], string> = {
   "checks-passed": "checks passed",
   "checks-finished": "checks finished",
   "checks-awaiting-approval": "checks await approval",
+  "checks-unreported": "required checks never reported",
   remarks: "new comments",
   "no-checks": "no checks reported",
   conflicting: "merge conflict",
   "needs-rebase": "rebase required",
   "merge-queue-removed": "removed from merge queue",
+  notices: "status comments",
 };
 
 const WATCHING_CLOSING =
@@ -552,9 +616,12 @@ export function pullRequestWatchEndMessage(input: {
   readonly number: number;
   readonly url: string;
   readonly detail: Pick<PullRequestDetail, "state" | "baseBranch" | "mergeCommitSha" | "mergedBy">;
+  /** News that was waiting to be sent. Its remarks still count once the pull request ended. */
+  readonly unsent?: PullRequestWatchReport | undefined;
 }): { readonly text: string; readonly notification: OrchestrationV2Notification } {
   const { detail } = input;
   const merged = detail.state === "merged";
+  const remarks = (input.unsent?.changes ?? []).filter(({ kind }) => kind === "remarks");
   const how = merged
     ? [
         `was merged into ${detail.baseBranch}`,
@@ -566,11 +633,19 @@ export function pullRequestWatchEndMessage(input: {
     text: [
       `Pull request #${input.number} (${input.url}) ${how}, so T3 Code stopped watching it.`,
       ...(merged ? [] : ["If it is reopened, call watch_pull_request to watch it again."]),
-    ].join(" "),
+    ]
+      .join(" ")
+      .concat(
+        ...remarks.flatMap((change) =>
+          changeLines(change, { baseBranch: detail.baseBranch, commit: "" }).map(
+            (line) => `\n${line}`,
+          ),
+        ),
+      ),
     notification: {
       source: { kind: "monitor" },
       outcome: merged ? "completed" : "updated",
-      summary: `#${input.number}: ${merged ? "merged" : "closed"}, stopped watching`,
+      summary: `#${input.number}: ${merged ? "merged" : "closed"}, ${remarks.length > 0 ? "new comments, " : ""}stopped watching`,
     },
   };
 }
@@ -603,7 +678,7 @@ export function pullRequestWatchMessage(input: {
       change.kind === "needs-rebase" ||
       change.kind === "merge-queue-removed",
   );
-  const summary = changes.map((change) => SUMMARY[change.kind]);
+  const summary = changes.flatMap(({ kind }) => (kind === "notices" ? [] : [SUMMARY[kind]]));
   if (exhausted) summary.push("stopped watching");
   return {
     text,
@@ -611,7 +686,7 @@ export function pullRequestWatchMessage(input: {
       source: { kind: "monitor" },
       outcome: failed
         ? "failed"
-        : changes.every((change) => change.kind === "checks-passed")
+        : changes.every(({ kind }) => kind === "checks-passed" || kind === "notices")
           ? "completed"
           : "updated",
       summary: `#${input.number}: ${summary.join(", ")}`,

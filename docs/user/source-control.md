@@ -96,6 +96,10 @@ Without a supported hosting integration, the link is saved but its status cannot
 
 - **Agent PR tools**: Agents can read, open, update, comment on, and merge PRs in the thread's repo using your configured sign-in (refusing merges if the head moved since last read).
 - **Watch / babysit a PR**: Ask an agent to watch or babysit a PR (or toggle it in **Linked items** / click the eye icon in thread details). The server checks watched PRs every 2 minutes. On hosts like Forgejo that offer separate check results but no live updates, it also polls running checks every 30 seconds. It wakes the agent on failed checks, passed required checks, new comments/reviews from others, conflicts, merge-queue drops, or merge/close.
+  - News waits about a minute, so events that follow each other arrive as one wake.
+  - An edited comment never wakes the agent. A bot's plain comment, or one from the account that posts the checks, waits for the next wake; its reviews wake at once.
+  - When a required check never reports, for example because the branch no longer runs it, the agent is woken once the others finished and told which checks are missing.
+  - When a merge queue only merges the base branch in, a pass the agent already knows about is not reported again.
   - Watched threads stay in the **Working** section while checks run (or until merge/close if the agent is waiting to act) and never auto-settle.
   - On merge or close, the agent is woken once so it can finish any post-merge step such as a deploy, unless it merged or closed the pull request itself with the host's CLI.
   - Watching stops automatically on merge/close, Stop, settle/archive, 10 comment-only wakes in a row, or 8 consecutive read failures. Subagents cannot watch PRs—the parent thread watches instead.

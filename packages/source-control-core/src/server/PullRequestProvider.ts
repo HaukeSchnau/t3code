@@ -292,6 +292,8 @@ export interface ProviderChangeRequestDetail extends ProviderChangeRequest {
   readonly mergeQueue?: PullRequestMergeQueueEntry;
   readonly workflowApprovalsRequired?: number;
   readonly mergeQueueRemoval?: PullRequestMergeQueueRemoval;
+  readonly baseMergeOf?: string;
+  readonly checkReporters?: ReadonlyArray<string>;
 }
 
 export interface ProviderRemarkCursor {

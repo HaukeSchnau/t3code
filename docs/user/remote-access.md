@@ -139,7 +139,8 @@ If the chosen machine has filled up by the time the thread arrives, placement tr
 Only when no machine has room does the thread wait, on the best one, and it starts as soon as a
 slot frees up there.
 The composer shows **Waiting for room on** the machine, with **Start anyway** and **Cancel**; the
-phone shows the same card. Agents start threads anywhere with `environmentId: "auto"`, and the CLI
+phone shows the same card. A turn in a Task World that has waited three minutes
+[moves to a host with room](./worlds.md#move-a-thread-to-another-host). Agents start threads anywhere with `environmentId: "auto"`, and the CLI
 with `t3 thread start --anywhere`.
 
 ### Switch groups of machines with modes

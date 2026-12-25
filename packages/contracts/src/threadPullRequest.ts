@@ -120,6 +120,8 @@ export const ThreadPullRequestWatch = Schema.Struct({
    * none did. Null once either happened; absent on watches saved before it existed.
    */
   checksAwaitedSince: Schema.optional(Schema.NullOr(IsoDateTime)),
+  /** Since when only required checks that nothing reported are missing, while that holds. */
+  checksUnreportedSince: Schema.optional(IsoDateTime),
   /**
    * Whether the host was still running checks on the head at the last read. Only then does the
    * watch keep its thread waiting; absent on watches not read since it existed.
@@ -127,6 +129,8 @@ export const ThreadPullRequestWatch = Schema.Struct({
   checksPending: Schema.optional(Schema.Boolean),
   /** When a push cleared the checks answer, until the host catches up. */
   pushedAt: Schema.optional(IsoDateTime),
+  /** Fork: when the agent last pushed, reran checks or watched again, so whose wait it is now. */
+  heldSince: Schema.optional(IsoDateTime),
   /** How long the watch holds its thread. Absent means until every check finished. */
   until: Schema.optional(Schema.Literal("merged")),
   /** Set on an ended watch when Stop cleared it, so the next turn is told once. */

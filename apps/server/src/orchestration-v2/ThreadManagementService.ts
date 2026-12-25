@@ -41,6 +41,7 @@ import {
   ProjectId,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   ProviderInstanceId,
+  ProviderRequestKind,
   type ProviderSessionId,
   resolveProjectProviderInstanceEnabled,
   RunId,
@@ -100,6 +101,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import { ThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
 import { checkOutput, outputRequestProblem } from "./runOutput.ts";
 import { isDeclaredAsk } from "./ThreadAskDecider.ts";
+import { openWatchWork, watchWakeOwners } from "./watchOwners.ts";
 import { routineSpan } from "@t3tools/shared/observability";
 
 export type ThreadManagementSendMode = "auto" | "queue" | "steer" | "restart";
@@ -244,7 +246,10 @@ export interface ThreadManagementWaitInput {
 }
 
 export interface ThreadManagementWaitResult {
+  /** The questions and approvals the waited work is blocked on. */
   readonly pendingQuestionRequestIds?: ReadonlyArray<RuntimeRequestId>;
+  /** Those of them that are approvals. */
+  readonly pendingApprovalRequestIds?: ReadonlyArray<RuntimeRequestId>;
   readonly threadId: ThreadId;
   readonly run: OrchestrationV2Run | null;
   readonly timedOut: boolean;
@@ -683,6 +688,7 @@ export interface ThreadManagementServiceShape {
   readonly recoverDelegatedTask: Orchestrator.OrchestratorV2["Service"]["recoverDelegatedTask"];
   readonly cancelDelegatedTask: Orchestrator.OrchestratorV2["Service"]["cancelDelegatedTask"];
   readonly delegatedTaskResultPending: Orchestrator.OrchestratorV2["Service"]["delegatedTaskResultPending"];
+  readonly getAgentWatches: Orchestrator.OrchestratorV2["Service"]["getAgentWatches"];
   readonly streamStoredEvents: Orchestrator.OrchestratorV2["Service"]["streamStoredEvents"];
   readonly streamStoredEventsFrom: Orchestrator.OrchestratorV2["Service"]["streamStoredEventsFrom"];
   readonly streamDomainEvents: Orchestrator.OrchestratorV2["Service"]["streamDomainEvents"];
@@ -770,6 +776,7 @@ function latestSteerableRun(
 const SETTLE_AFTER_RUN_WAIT_MS = 24 * 60 * 60 * 1_000;
 const FORCE_STOP_REASON = "Force stopped by user";
 const FORCE_STOP_RELEASE_WAIT = "10 seconds";
+const isProviderRequestKind = Schema.is(ProviderRequestKind);
 const isForceStopThreadError = Schema.is(OrchestrationV2ForceStopThreadError);
 
 const make = Effect.gen(function* () {
@@ -1536,6 +1543,11 @@ const make = Effect.gen(function* () {
     const delegatedWorkResult = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
       // A named run removed before it started has no work; another run's reply is not its answer.
       if (input.runId !== undefined && neverStarted(run)) return { resultRun: run, runs: [] };
+      // Fork: read before the runs, because a watch sends its last wake and then closes. One read
+      // as closed already has that wake's run in the read after it.
+      const agentWatches = yield* orchestrator
+        .getAgentWatches(input.threadId)
+        .pipe(Effect.mapError(loadError));
       const all = yield* getProjectThreadRecords(
         input,
         ["runs", "messages", "subagents", "providerThreads"],
@@ -1585,15 +1597,24 @@ const make = Effect.gen(function* () {
           continue;
         }
         const own = messagesByRun.get(run.id) ?? [];
+        // A message steered into a wake doesn't make it the message's own run.
+        const starter = own.find((message) => message.id === run.userMessageId);
         const wakes = own.flatMap((message) => {
           if (message.delegatedCompletion !== undefined) {
             return [message.delegatedCompletion.parentRunId];
           }
           const sourceRunId = message.notification?.sourceRunId;
-          return sourceRunId === undefined ? [] : [sourceRunId];
+          return sourceRunId === undefined
+            ? watchWakeOwners(message, all.runs, agentWatches)
+            : [sourceRunId];
         });
         if (wakes.some((parentRunId) => !dropped.has(parentRunId))) continue;
-        if (wakes.length > 0 || own.some((message) => message.notification === undefined))
+        if (
+          wakes.length > 0 ||
+          (starter === undefined ? own : [starter]).some(
+            (message) => message.notification === undefined,
+          )
+        )
           dropped.add(run.id);
       }
       const kept = (runId: RunId | null | undefined) => runId == null || !dropped.has(runId);
@@ -1602,7 +1623,10 @@ const make = Effect.gen(function* () {
         runs: all.runs.filter((run) => kept(run.id)),
         messages: all.messages.filter((message) => kept(message.runId)),
         subagents: all.subagents.filter((task) => kept(task.runId)),
-        providerThreads: all.providerThreads.map((thread) => ({
+        providerThreads: [
+          ...all.providerThreads,
+          { pendingBackgroundTasks: openWatchWork(all.thread, all.runs, agentWatches) },
+        ].map((thread) => ({
           ...thread,
           pendingBackgroundTasks: thread.pendingBackgroundTasks?.filter((task) => kept(task.runId)),
         })),
@@ -1634,13 +1658,21 @@ const make = Effect.gen(function* () {
       const reportingRun = Effect.fnUntraced(function* (last: OrchestrationV2Run) {
         if (last.status !== "completed" || !(yield* isWake(last)) || (yield* hasReport(last)))
           return last;
-        for (const earlier of delegatedTaskReportRuns(records, last)) {
+        for (const earlier of delegatedTaskReportRuns(
+          // Named, a watch's wake counts as the run's work, so its report does too.
+          input.runId === undefined ? records : { ...records, messages: [] },
+          last,
+        )) {
           if (yield* hasReport(earlier)) return earlier;
           if (!(yield* isWake(earlier))) break;
         }
         return last;
       });
-      const progress = delegatedTaskProgress(records);
+      // A named run still owes its answer, which a watch's wake may give.
+      const progress = delegatedTaskProgress(records, {
+        unsettled: input.runId !== undefined,
+        allRuns: all.runs,
+      });
       // A thread rolled back past all its work, with nothing left running, has no answer to wait for.
       if (
         progress.resultRun === undefined &&
@@ -1655,7 +1687,12 @@ const make = Effect.gen(function* () {
       const resultRun = progress.resultRun;
       if (dropped.size === 0) {
         const pending = yield* orchestrator
-          .delegatedTaskResultPending(input.threadId, undefined, watchContinuation)
+          .delegatedTaskResultPending(
+            input.threadId,
+            undefined,
+            watchContinuation,
+            input.runId !== undefined,
+          )
           .pipe(Effect.mapError(loadError));
         return {
           resultRun: pending ? undefined : yield* reportingRun(resultRun),
@@ -1687,9 +1724,11 @@ const make = Effect.gen(function* () {
         runtimeRequestStatuses: ["pending"],
       });
       const questions = runtimeRequests.filter(
-        (request) => request.kind === "user_input" && request.responseCapability.type === "live",
+        (request) =>
+          (request.kind === "user_input" || isProviderRequestKind(request.kind)) &&
+          request.responseCapability.type === "live",
       );
-      const ids: RuntimeRequestId[] = [];
+      const blocking: typeof questions = [];
       if (questions.length > 0) {
         const { nodes } = yield* getProjectThreadRecords(input, ["nodes"], {
           nodeIds: questions.map((question) => question.nodeId),
@@ -1700,10 +1739,10 @@ const make = Effect.gen(function* () {
             .map((node) => node.id),
         );
         for (const question of questions) {
-          if (activeNodes.has(question.nodeId)) ids.push(question.id);
+          if (activeNodes.has(question.nodeId)) blocking.push(question);
         }
       }
-      return ids.toSorted();
+      return blocking.toSorted((a, b) => (a.id < b.id ? -1 : 1));
     });
     const evaluate = Effect.fn("orchestrationV2.threadManagement.evaluate")(function* (
       runs: ReadonlyArray<OrchestrationV2Run>,
@@ -1718,9 +1757,8 @@ const make = Effect.gen(function* () {
         (run) => run.status === "preparing" || run.status === "starting",
       );
       if (input.questionCursor !== undefined && !current.held) {
-        const pendingQuestionRequestIds = yield* blockingQuestions(
-          delegated?.runs ?? [current.run],
-        );
+        const blocking = yield* blockingQuestions(delegated?.runs ?? [current.run]);
+        const pendingQuestionRequestIds = blocking.map((request) => request.id);
         if (canonicalJsonDigest(pendingQuestionRequestIds) !== input.questionCursor) {
           return {
             ...current,
@@ -1728,6 +1766,9 @@ const make = Effect.gen(function* () {
             settled: true,
             resultRun: undefined,
             pendingQuestionRequestIds,
+            pendingApprovalRequestIds: blocking.flatMap((request) =>
+              request.kind === "user_input" ? [] : [request.id],
+            ),
           };
         }
       }
@@ -1744,7 +1785,10 @@ const make = Effect.gen(function* () {
       run: current.run,
       timedOut: !current.settled,
       ...("pendingQuestionRequestIds" in current
-        ? { pendingQuestionRequestIds: current.pendingQuestionRequestIds }
+        ? {
+            pendingQuestionRequestIds: current.pendingQuestionRequestIds,
+            pendingApprovalRequestIds: current.pendingApprovalRequestIds,
+          }
         : {}),
       ...(current.unstartedRun === undefined ? {} : { unstartedRun: current.unstartedRun }),
       ...(current.resultRun === undefined ? {} : { resultRun: current.resultRun }),
@@ -1786,9 +1830,14 @@ const make = Effect.gen(function* () {
             ...(input.questionCursor === undefined ? [] : (["runtime-request.updated"] as const)),
             ...(input.untilOutput === true ? (["run.output-submitted"] as const) : []),
             // What delegated work reads besides runs: tasks and their
-            // deliveries, and a provider thread's background tasks.
+            // deliveries, a provider thread's background tasks, and watches.
             ...(untilDelegatedWorkSettled
-              ? (["subagent.updated", "provider-thread.updated"] as const)
+              ? ([
+                  "subagent.updated",
+                  "provider-thread.updated",
+                  "thread.pull-request-synced",
+                  "thread.pull-request-link-updated",
+                ] as const)
               : []),
           ] as const
         ).map((eventType) =>
@@ -2715,6 +2764,7 @@ const make = Effect.gen(function* () {
     recoverDelegatedTask: orchestrator.recoverDelegatedTask,
     cancelDelegatedTask: orchestrator.cancelDelegatedTask,
     delegatedTaskResultPending: orchestrator.delegatedTaskResultPending,
+    getAgentWatches: orchestrator.getAgentWatches,
     streamStoredEvents: orchestrator.streamStoredEvents,
     streamStoredEventsFrom: orchestrator.streamStoredEventsFrom,
     streamDomainEvents: orchestrator.streamDomainEvents,

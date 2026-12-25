@@ -2298,6 +2298,7 @@ it.layer(
     Effect.gen(function* () {
       const { manager, ptyAdapter } = yield* createManager(5, {
         env: {
+          NODE_ENV: "production",
           PORT: "5173",
           T3CODE_PORT: "3773",
           T3CODE_THREAD_ID: "server-thread",
@@ -2313,13 +2314,15 @@ it.layer(
       yield* manager.open(
         openInput({
           terminalId: "explicit",
-          env: { TMUX_PANE: "%9", T3CODE_THREAD_ID: "client-thread" },
+          env: { NODE_ENV: "test", TMUX_PANE: "%9", T3CODE_THREAD_ID: "client-thread" },
         }),
       );
       const spawnInput = ptyAdapter.spawnInputs[0];
       expect(spawnInput).toBeDefined();
       if (!spawnInput) return;
 
+      expect(spawnInput.env.NODE_ENV).toBeUndefined();
+      expect(ptyAdapter.spawnInputs[1]?.env.NODE_ENV).toBe("test");
       expect(spawnInput.env.PORT).toBeUndefined();
       expect(spawnInput.env.T3CODE_PORT).toBeUndefined();
       expect(spawnInput.env.T3CODE_THREAD_ID).toBe("thread-1");

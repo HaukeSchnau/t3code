@@ -37,7 +37,17 @@ in their `animation` shorthand, and `observeVisibleAnimation` sets an on-screen 
 `--visible-animation-state` from the activity of the element's own window (a thread pop-out has its
 own), so indicators freeze while that window is hidden or unfocused.
 
+## Clients nobody uses
+
+Tower suspends when idle, and an open T3 connection counted as use. The MacBook stays awake on AC, so
+its T3 app stayed connected with nobody there. `GET /api/server/idle` (`t3 status idle --json`) now
+carries `lastClientUseAt`, when a client last reported someone interacting with it, and fleet's
+`hosts/tower/live-connections-busy.sh` ignores T3's connections 30 minutes after that. Focus doesn't
+count, since a window keeps it on a computer nobody sits at. Typing in the terminal and working in a
+thread pop-out count through `apps/web/src/lib/clientInteraction.ts`.
+
 ## Removal
 
 Drop the SnapShot watcher part when upstream's modifier-pair shortcut stops polling, and the
-animation part when upstream pauses looping animations in unfocused windows.
+animation part when upstream pauses looping animations in unfocused windows. Drop `lastClientUseAt`
+when no host's sleep check reads it.

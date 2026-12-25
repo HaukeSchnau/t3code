@@ -32,6 +32,7 @@ import {
   ForgejoTimelineEvent,
   FORGEJO_REACTIONS,
   forgejoAutoMergeScheduled,
+  forgejoMergeQueueRemoval,
   forgejoChangeRequest,
   forgejoActor,
   forgejoComment,
@@ -39,6 +40,7 @@ import {
   forgejoReviewThread,
   forgejoCommit,
   forgejoChecks,
+  forgejoCheckReporters,
   forgejoReactions,
 } from "./forgejoPullRequestJson.ts";
 import {
@@ -310,10 +312,13 @@ export const make = Effect.gen(function* () {
       ],
       { concurrency: 2 },
     );
-    return markRequiredForgejoChecks(forgejoChecks(statuses.items, pr.html_url), policy);
+    return {
+      checks: markRequiredForgejoChecks(forgejoChecks(statuses.items, pr.html_url), policy),
+      checkReporters: forgejoCheckReporters(statuses.items),
+    };
   });
   /** Undefined when the timeline is too long to reach its end, or the server has none to read. */
-  const readAutoMerge = Effect.fn("ForgejoPullRequestProvider.readAutoMerge")(
+  const readTimeline = Effect.fn("ForgejoPullRequestProvider.readTimeline")(
     function* (input: ProviderRepositoryRef & { readonly number: number }) {
       const { items, truncated } = yield* page(
         { ...input, path: `${issuePath(input)}/timeline` },
@@ -321,13 +326,39 @@ export const make = Effect.gen(function* () {
         Schema.NullOr(ForgejoTimelineEvent),
         TIMELINE_LIMIT,
       );
-      return truncated
-        ? undefined
-        : forgejoAutoMergeScheduled(items.filter((item) => item !== null));
+      return truncated ? undefined : items.filter((item) => item !== null);
     },
     Effect.catchTags({
       PullRequestProviderError: (error) =>
-        Effect.logWarning("could not read Forgejo auto-merge state", { error }).pipe(
+        Effect.logWarning("could not read the Forgejo timeline", { error }).pipe(
+          Effect.as(undefined),
+        ),
+    }),
+  );
+  const readBaseMergeOf = Effect.fn("ForgejoPullRequestProvider.readBaseMergeOf")(
+    function* (
+      input: ProviderRepositoryRef,
+      pr: typeof ForgejoPullRequest.Type,
+      timeline: ReadonlyArray<typeof ForgejoTimelineEvent.Type>,
+      viewer: string,
+    ) {
+      const pusher = timeline.findLast((event) => event.type === "pull_push")?.user?.login;
+      if (pusher === undefined || pusher === viewer) return undefined;
+      const { parents } = yield* read(
+        {
+          ...input,
+          path: `${repoPath(input)}/git/commits/${encodeURIComponent(pr.head.sha)}?stat=false&files=false&verification=false`,
+        },
+        ForgejoCommit,
+      );
+      // The merge base is the head's second parent only when that parent came from the base branch.
+      return parents.length === 2 && parents[1]?.sha === pr.merge_base
+        ? parents[0]?.sha
+        : undefined;
+    },
+    Effect.catchTags({
+      PullRequestProviderError: (error) =>
+        Effect.logWarning("could not read the Forgejo head commit", { error }).pipe(
           Effect.as(undefined),
         ),
     }),
@@ -546,7 +577,8 @@ export const make = Effect.gen(function* () {
     getChangeRequestChecks: Effect.fn("ForgejoPullRequestProvider.getChangeRequestChecks")(
       function* (input) {
         const pr = yield* getPull(input);
-        return { state: forgejoChangeRequest(pr).state, checks: yield* readChecks(input, pr) };
+        const { checks } = yield* readChecks(input, pr);
+        return { state: forgejoChangeRequest(pr).state, checks };
       },
     ),
     getChangeRequest: Effect.fn("ForgejoPullRequestProvider.getChangeRequest")(function* (input) {
@@ -555,13 +587,20 @@ export const make = Effect.gen(function* () {
         { concurrency: 3 },
       );
       const summary = forgejoChangeRequest(pr);
-      const [checks, autoMergeEnabled] = yield* Effect.all(
-        [readChecks(input, pr), summary.state === "open" ? readAutoMerge(input) : Effect.undefined],
+      const [{ checks, checkReporters }, timeline] = yield* Effect.all(
+        [readChecks(input, pr), summary.state === "open" ? readTimeline(input) : Effect.undefined],
         { concurrency: 2 },
       );
+      const mergeQueueRemoval = timeline && forgejoMergeQueueRemoval(timeline);
+      const baseMergeOf = timeline && (yield* readBaseMergeOf(input, pr, timeline, viewer));
       return {
         ...summary,
-        ...(autoMergeEnabled === undefined ? {} : { autoMergeEnabled }),
+        ...(timeline === undefined
+          ? {}
+          : { autoMergeEnabled: forgejoAutoMergeScheduled(timeline) }),
+        ...(mergeQueueRemoval === undefined ? {} : { mergeQueueRemoval }),
+        ...(baseMergeOf === undefined ? {} : { baseMergeOf }),
+        checkReporters,
         headSha: pr.head.sha,
         mergeCommitSha: pr.merge_commit_sha || null,
         mergedBy: forgejoActor(pr.merged_by),

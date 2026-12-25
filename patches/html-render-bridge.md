@@ -48,7 +48,8 @@ renders; MCP Apps cover only third-party MCP servers through a provider session.
   second load, for pages from before the notice. Mobile's relay drops a navigated page itself.
 - `follow_ups` and `follow_up_save` are page tools. The first `follow_up_save` of a render asks,
   and the dialog can let the render keep saving without asking (`REMEMBERABLE_PAGE_TOOLS`); the
-  server keeps that grant per render in `html_render_grants`. Each save still needs its click.
+  server keeps that grant per render in `html_render_grants`. Each save still needs its click. The
+  grant covers the home this machine uses: a save that names a home always asks.
 - `localStorage` in a page is a shim over one server-stored map per render (64 KiB), passed in the
   URL fragment at load. The page hands each change to its host on the next tick; the host
   debounces the write and sends it when the page's last view goes away or the app leaves the

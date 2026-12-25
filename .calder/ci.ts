@@ -9,7 +9,7 @@ const shell = flake.devShells.ci;
  * the registry stalled cold installs. `scripts/ci-pnpm-install.ts` forces the install when the patch
  * set changed, since pnpm can leave a newly patched package unpatched in a kept node_modules.
  */
-const install = Setup.make("install", {
+const installOptions = {
   shell,
   inputs: Files.union(
     // pnpm 12 rejects a frozen install when the pnpmfile no longer matches the lockfile's checksum.
@@ -20,7 +20,8 @@ const install = Setup.make("install", {
   run: cmd`node scripts/ci-pnpm-install.ts`,
   keep: ["node_modules", ".pnpm-store"],
   path: ["node_modules/.bin"],
-});
+};
+const install = Setup.make("install", installOptions);
 
 /** The filtered pnpm stores the release builds from; a stale hash fails here first. */
 const deps = ["web", "server", "runtime"].map((part) =>
@@ -277,11 +278,15 @@ const testMobile = Vitest.files({
   name: "test-mobile",
   dir: "apps/mobile",
   tests: ["**/*.test.ts", "**/*.test.tsx"],
-  // The config loads babel.config.js through `require`, which `Files.imports` doesn't follow.
+  // The Vitest config is listed as a file: following it would count all of apps/mobile/src, which it
+  // names in a URL. It loads babel.config.js through `require`, which `Files.imports` doesn't follow.
   inputs: Files.union(
-    Files.of("apps/mobile/babel.config.js"),
-    Files.imports(["apps/mobile/vitest.config.ts", ...setupFiles, aliases["expo-crypto"]]),
+    Files.of("apps/mobile/babel.config.js", "apps/mobile/vitest.config.ts"),
+    Files.imports([...setupFiles, "apps/mobile/src/i18n/testing.ts", aliases["expo-crypto"]]),
   ),
+  // Calder splits by duration, so reactCompilerCoverage.test.ts, which takes minutes, gets a job of its
+  // own. In one job with the rest it ran into the time limit on a busy host.
+  shards: 3,
   args: ["--config", "vitest.config.ts", "--project", "unit", "--project", "react", ...workers],
 }).pipe(Step.timeout("20 minutes"));
 
@@ -564,24 +569,33 @@ const apps = (promote: Step.Any) => {
     run: cmd`node scripts/desktop-publish.ts --artifacts-dir ${desktopPackage.outputs.release}`,
     offload: false,
   }).pipe(Step.timeout("15 minutes"));
-  const runtime = "mobile-runtime-version";
+  // hermes-compiler has no linux-arm64 hermesc, so an x86-64 agent builds the update, beside the checks.
+  const update = "mobile-update";
+  const mobileBuild = Task.make("mobile-build", {
+    platform: "x86_64-linux",
+    shell,
+    setup: Setup.make("install-x86", { ...installOptions, platform: "x86_64-linux" }),
+    run: cmd`node scripts/mobile-update.ts build --updates-url ${updatesUrl} --output-dir ${update}`,
+    // TestFlight's Mac takes the runtime version alone, not the whole update.
+    outputs: { update, runtime: `${update}/runtime-version` },
+  }).pipe(Step.timeout("30 minutes"));
   const mobileUpdate = Task.make("mobile-update", {
     shell,
     setup: install,
     after: [promote],
-    run: cmd`node scripts/mobile-update.ts publish --updates-url ${updatesUrl} --runtime-version-file ${runtime}`,
-    outputs: { runtime },
+    run: cmd`node scripts/mobile-update.ts publish --updates-url ${updatesUrl} --build-dir ${mobileBuild.outputs.update}`,
     offload: false,
-  }).pipe(Step.timeout("30 minutes"));
+  }).pipe(Step.timeout("15 minutes"));
   const testflight = Task.make("testflight", {
     platform: "aarch64-darwin",
     setup: appleInstall,
+    after: [mobileUpdate],
     env: {
       APP_STORE_CONNECT_API_KEY_ID: "85N8Y9CZC4",
       APP_STORE_CONNECT_API_ISSUER_ID: "e4b59e5f-0f40-4b1b-996e-b7a01664676a",
     },
     secrets: { APP_STORE_CONNECT_API_KEY_PATH: Secret.file("app-store-connect") },
-    run: cmd`node scripts/mobile-testflight.ts --updates-url ${updatesUrl} --runtime-version-file ${mobileUpdate.outputs.runtime}`,
+    run: cmd`node scripts/mobile-testflight.ts --updates-url ${updatesUrl} --runtime-version-file ${mobileBuild.outputs.runtime}`,
   }).pipe(Step.timeout("120 minutes"));
   return [desktopPublish, testflight, nativeClients];
 };

@@ -53,6 +53,8 @@ func run(args []string) error {
 		return cmdList(args[1:])
 	case "pack":
 		return cmdPack(args[1:])
+	case "verify":
+		return cmdVerify(args[1:])
 	case "unpack":
 		return cmdUnpack(args[1:])
 	default:
@@ -69,10 +71,11 @@ Usage:
   world worktree add <worker> <repo> [--world <slug-or-dir>] [--rev <rev>] [--json]
   world worktree rm <worker> <repo> [--world <slug-or-dir>]
   world enter <slug-or-dir> [--pnpm-store <dir>] [-- <command...>]
-  world status [<slug-or-dir>] [--json]
+  world status [<slug-or-dir>] [--as-of] [--json]
   world rm <slug-or-dir> [--force]
   world ls [--root <dir>] [--json]
-  world pack <slug-or-dir> --out <dir> [--json]
+  world pack <slug-or-dir> --out <dir> [--shelf] [--reserve-bytes <n>] [--background] [--json]
+  world verify <slug-or-dir> --capsule <dir> [--source <dir>] [--as-of <ms>] [--cache <dir>] [--background] [--json]
   world unpack --from <dir> --to <world-dir> [--final-dir <world-dir>] [--cache <dir>] [--json]
 `)
 }
@@ -338,6 +341,7 @@ func mergeEnv(base, overrides []string) []string {
 
 func cmdStatus(args []string) error {
 	fs := flag.NewFlagSet("status", flag.ContinueOnError)
+	asOf := fs.Bool("as-of", false, "also say from when on a later change shows, for verify --as-of")
 	root := fs.String("root", "", "worlds root directory")
 	asJSON := fs.Bool("json", false, "output JSON")
 	if err := parseInterspersed(fs, args); err != nil {
@@ -347,7 +351,11 @@ func cmdStatus(args []string) error {
 	if err != nil {
 		return err
 	}
-	st, err := taskworld.Status(worldDir)
+	read := taskworld.Status
+	if *asOf {
+		read = taskworld.AsOfStatus
+	}
+	st, err := read(worldDir)
 	if err != nil {
 		return err
 	}
@@ -416,6 +424,9 @@ func cmdPack(args []string) error {
 	fs := flag.NewFlagSet("pack", flag.ContinueOnError)
 	root := fs.String("root", "", "worlds root directory")
 	outDir := fs.String("out", "", "output directory for Slim Capsule")
+	shelf := fs.Bool("shelf", false, "leave out only what a tool can make again, since the world is removed")
+	reserve := fs.Uint64("reserve-bytes", 0, "free space that must remain beside the archive")
+	background := fs.Bool("background", false, "take only the CPU and disk time nothing else wants")
 	asJSON := fs.Bool("json", false, "output JSON")
 	if err := parseInterspersed(fs, args); err != nil {
 		return err
@@ -427,7 +438,12 @@ func cmdPack(args []string) error {
 	if err != nil {
 		return err
 	}
-	res, err := taskworld.Pack(worldDir, *outDir)
+	if *background {
+		if err := taskworld.LowerPriority(); err != nil {
+			return err
+		}
+	}
+	res, err := taskworld.Pack(worldDir, *outDir, taskworld.PackOptions{Shelf: *shelf, ReserveBytes: *reserve})
 	if err != nil {
 		return err
 	}
@@ -435,6 +451,44 @@ func cmdPack(args []string) error {
 		return printJSON(res)
 	}
 	fmt.Printf("packed %s (%d repos, %d bytes) -> %s\n", res.Slug, res.RepoCount, res.ArchiveBytes, *outDir)
+	return nil
+}
+
+func cmdVerify(args []string) error {
+	fs := flag.NewFlagSet("verify", flag.ContinueOnError)
+	root := fs.String("root", "", "worlds root directory")
+	capsuleDir := fs.String("capsule", "", "Slim Capsule directory to check against the world")
+	asOf := fs.Int64("as-of", 0, "refuse what changed since this time in Unix milliseconds, from status --as-of")
+	source := fs.String("source", "", "where the world stood when it was packed (default: where it is)")
+	background := fs.Bool("background", false, "take only the CPU and disk time nothing else wants")
+	cacheDir := fs.String("cache", catalog.DefaultCacheRoot, "host catalog cache root")
+	asJSON := fs.Bool("json", false, "output JSON")
+	if err := parseInterspersed(fs, args); err != nil {
+		return err
+	}
+	if fs.NArg() != 1 || *capsuleDir == "" {
+		return fmt.Errorf("usage: world verify <slug-or-dir> --capsule <dir>")
+	}
+	worldDir, err := resolveWorldDir(fs.Arg(0), *root)
+	if err != nil {
+		return err
+	}
+	if *source == "" {
+		*source = worldDir
+	}
+	if *background {
+		if err := taskworld.LowerPriority(); err != nil {
+			return err
+		}
+	}
+	res, err := taskworld.Verify(worldDir, *source, *capsuleDir, *cacheDir, *asOf)
+	if err != nil {
+		return err
+	}
+	if *asJSON {
+		return printJSON(res)
+	}
+	fmt.Printf("%s holds all %d files of %s\n", *capsuleDir, res.Files, worldDir)
 	return nil
 }
 

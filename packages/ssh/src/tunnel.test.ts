@@ -31,6 +31,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import {
+  archiveHelper,
   captureLauncher,
   captureLauncherFor,
   linkHostToolsWithoutT3,
@@ -1554,7 +1555,7 @@ describe("SSH launch during desktop update", () => {
     Effect.gen(function* () {
       const script = yield* captureLauncherFor({ archiveVersion: "1.2.3" });
       const result = runLauncher(script, {
-        archive: true,
+        archive: yield* archiveHelper,
         marker: { startedAt: 0, expiresAt: 60_000 },
         readyAt: 2_000,
       });
@@ -1702,8 +1703,11 @@ describe("SSH launch during desktop update", () => {
   const noMachineId = !NodeFS.existsSync("/proc/self/ns/pid");
   const bothLaunchers = Effect.gen(function* () {
     return [
-      { archive: false, script: yield* captureLauncher },
-      { archive: true, script: yield* captureLauncherFor({ archiveVersion: "1.2.3" }) },
+      { archive: undefined, script: yield* captureLauncher },
+      {
+        archive: yield* archiveHelper,
+        script: yield* captureLauncherFor({ archiveVersion: "1.2.3" }),
+      },
     ];
   });
 
@@ -1733,10 +1737,10 @@ describe("SSH launch during desktop update", () => {
           const result = runLauncher(script, {
             archive,
             serverOwner: { machine: "another-boot-pid1@host-a.sqlite", held: false },
-            readyAt: 3_000,
+            readyAt: 1_000,
           });
           assert.deepEqual(result.output, { remotePort: 4888, serverKind: "external" });
-          assert.equal(result.now, 3_000);
+          assert.equal(result.now, 1_000);
         }
       }),
   );
@@ -1754,10 +1758,10 @@ describe("SSH launch during desktop update", () => {
           const result = runLauncher(script, {
             archive,
             serverOwner: { machine: `${machine}@earlier-name.sqlite`, held: true },
-            readyAt: 3_000,
+            readyAt: 1_000,
           });
           assert.deepEqual(result.output, { remotePort: 4888, serverKind: "external" });
-          assert.equal(result.now, 3_000);
+          assert.equal(result.now, 1_000);
         }
       }),
   );
