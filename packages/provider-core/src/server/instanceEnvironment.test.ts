@@ -69,6 +69,7 @@ describe("mergeProviderInstanceEnvironment", () => {
             [
               { name: "OPENROUTER_API_KEY", value: "sk-or-test", sensitive: true },
               { name: "ANTHROPIC_API_KEY", value: "", sensitive: false },
+              { name: "NODE_ENV", value: "development", sensitive: false },
               {
                 name: "OPENAI_API_KEY",
                 value: {
@@ -78,12 +79,22 @@ describe("mergeProviderInstanceEnvironment", () => {
                 sensitive: true,
               },
             ],
-            { ANTHROPIC_API_KEY: "inherited", OPENAI_API_KEY: "inherited", PATH: "/bin" },
+            {
+              ANTHROPIC_API_KEY: "inherited",
+              NODE_ENV: "production",
+              OPENAI_API_KEY: "inherited",
+              PATH: "/bin",
+              T3CODE_CODEX_PROBE_TIMEOUT_MS: "60000",
+              T3CODE_HOME: "/server/home",
+            },
           ),
         ).toEqual({
           OPENROUTER_API_KEY: "sk-or-test",
           ANTHROPIC_API_KEY: "",
+          NODE_ENV: "development",
           PATH: "/bin",
+          // Read back by resolveProviderProbeTimeoutMs.
+          T3CODE_CODEX_PROBE_TIMEOUT_MS: "60000",
         });
       }),
   );
@@ -127,7 +138,7 @@ describe("mergeProviderInstanceEnvironment", () => {
       }),
   );
 
-  it.live("keeps the AppImage runtime out of a spawn that extends the server's environment", () =>
+  it.live("keeps the server's own variables out of a spawn that extends its environment", () =>
     Effect.gen(function* () {
       const runtime = {
         APPIMAGE: "/home/ada/T3-Code.AppImage",
@@ -135,6 +146,8 @@ describe("mergeProviderInstanceEnvironment", () => {
         ARGV0: "/home/ada/T3-Code.AppImage",
         OWD: "/home/ada",
         LD_LIBRARY_PATH: `${appDir}/usr/lib`,
+        NODE_ENV: "production",
+        T3CODE_HOME: "/server/home",
       };
       const keys = Object.keys(runtime);
       yield* Effect.acquireRelease(

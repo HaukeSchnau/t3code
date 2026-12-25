@@ -39,19 +39,49 @@ export const withVendorCliInstallPath = Effect.fnUntraced(function* (
   return { ...env, [key]: [current, ...missing].join(delimiter) };
 });
 
-export const mergeProviderInstanceEnvironment = Effect.fn(function* (
-  environment: ProviderInstanceEnvironment | undefined,
-  baseEnv: NodeJS.ProcessEnv = process.env,
-) {
-  // Commands the agent runs inherit this env; the AppImage mount's libraries would shadow the system's.
-  const hostEnv = stripAppImageRuntimeEnv(baseEnv);
-  if (!environment || environment.length === 0) {
-    return hostEnv;
+// The readers of each are listed in patches/agent-environment.md.
+const INHERITED_T3CODE_VARIABLE =
+  /^T3CODE_(?:EXECUTION_LAUNCHER|CODEX_LAUNCH_ARGS|WORKFLOWS|[A-Z0-9_]+_PROBE_TIMEOUT_MS)$/u;
+
+/**
+ * What an agent or terminal inherits from the server: everything but the server's own
+ * configuration. Removed names stay as undefined, so a spawn with extendEnv drops them too.
+ */
+export function serverChildEnvironment(serverEnv: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const childEnv: NodeJS.ProcessEnv = { ...serverEnv };
+  for (const key of Object.keys(childEnv)) {
+    const name = key.toUpperCase();
+    if (
+      name === "NODE_ENV" ||
+      (name.startsWith("T3CODE_") && !INHERITED_T3CODE_VARIABLE.test(name))
+    ) {
+      childEnv[key] = undefined;
+    }
   }
+  return childEnv;
+}
+
+/** The environment a provider's processes start with: the server's, then the instance's variables. */
+export const mergeProviderInstanceEnvironment = (
+  environment: ProviderInstanceEnvironment | undefined,
+  serverEnv: NodeJS.ProcessEnv = process.env,
+) =>
+  // Commands the agent runs inherit this env; the AppImage mount's libraries would shadow the system's.
+  applyProviderInstanceEnvironment(
+    environment,
+    serverChildEnvironment(stripAppImageRuntimeEnv(serverEnv)),
+  );
+
+/** Sets the instance's variables on an env that is not the server's, such as a terminal request's. */
+export const applyProviderInstanceEnvironment = Effect.fn(function* (
+  environment: ProviderInstanceEnvironment | undefined,
+  baseEnv: NodeJS.ProcessEnv,
+) {
+  if (!environment || environment.length === 0) return baseEnv;
 
   const home = yield* HostProcess.HomeDirectory;
   const windows = (yield* HostProcess.Platform) === "win32";
-  const next: NodeJS.ProcessEnv = { ...hostEnv };
+  const next: NodeJS.ProcessEnv = { ...baseEnv };
   for (const variable of environment) {
     // Windows reads names without regard to case, and a child gets the first spelling in sort
     // order. Upper case sorts first, so the configured value wins even where a spawn merges the
