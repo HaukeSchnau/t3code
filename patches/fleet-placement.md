@@ -185,9 +185,9 @@ the project, and never waits for room.
   - A waiting start stays pending in the outbox, which survives restarts and holds no worker; a
     Stop cancels it as it does under the release lease, and stopping a native subagent on that
     thread goes ahead of it. The thread shows `roomWait` (the machine, why, and the memory agents
-    have left, rewritten at most once a minute), and the composer and thread list show it like a
-    placed thread's wait, with Start anyway and Cancel. Start anyway on a placed thread also lets
-    its run's start skip the wait.
+    have left, and how many starts go first, rewritten at most once a minute), and the composer and
+    thread list show it like a placed thread's wait, with Start anyway and Cancel. Start anyway on
+    a placed thread also lets its run's start skip the wait.
   - A thread that is moving to another host keeps its place in line, but no worker claims its start.
     Room given to it ends the move, and it starts here (patches/capsules.md). A turn that has waited
     3 minutes moves on its own to a host with room, if its thread may.
@@ -200,10 +200,14 @@ the project, and never waits for room.
     claims; only the 3-second check releases placed threads, since their record is a dispatch. A
     new placed launch counts waiting turns against the host, so it goes elsewhere rather than
     ahead of them.
-  - An admitted start counts as a launch in flight at a full agent's size for 20 seconds from its
-    claim, as a launch placement sent does, so a burst cannot all fit into the room of one agent
-    (on 9 Dec seven children started on srv-2 at once). Growth after that shows as memory and
-    pressure, which hold the next starts; nothing predicts it.
+  - An admitted start holds 2.5 GiB (`startingAgents`), or a full agent's size where that is less,
+    for 20 seconds from its claim, and the next one must still fit its own size beside it, so a
+    burst cannot all fit into the room of one agent (on 9 Dec seven children started on srv-2 at
+    once). Launches placement sent and threads still preparing hold a full agent's size. Growth
+    after that shows as memory and pressure, which hold the next starts; nothing predicts it. 2.5 GiB
+    covers what 99% of dev-hauke's turns grow by in their first minute. Sizing the hold by the
+    start's own family changed nothing in a replay: its peak was below the host's in 44 of 3,573
+    checks.
   - No deadlock: a parent waiting on its children holds only the memory its process measures, not
     a slot. T3's delegation ends the parent's turn while it waits (`delegate_task` returns at once,
     `t3_thread_wait` within 45 seconds with a `next` that ends the turn), and an idle session's
