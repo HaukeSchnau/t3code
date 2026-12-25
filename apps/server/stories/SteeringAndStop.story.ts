@@ -8,6 +8,7 @@ import {
   ThreadAskId,
   type ThreadId,
 } from "@t3tools/contracts";
+import { askReplyMessage } from "@t3tools/shared/composerContextReferences";
 import * as Effect from "effect/Effect";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 import { type CommandBuilder, projectionOf } from "../testkit/story/ThreadCommands.ts";
@@ -1099,6 +1100,24 @@ describe("Fork: Answers To Asks", () => {
         })),
       ),
   };
+  // What every client sends for a tap on an option: a reply that names the ask, queued.
+  const { text, context } = askReplyMessage(ask, "Yes, all three");
+  const tap = Thread.queue(t1, text, { context });
+
+  it.effect("an answer joins the running turn, though the client queued it", () =>
+    Story.make({ name: "ask-answer" })(
+      Story.runningTurn(t1, "keep the machines running"),
+      Story.when(raiseAsk),
+      Story.when(tap),
+      Story.call(Provider.steerTurn, {
+        threadId: t1,
+        text: /Yes, all three[\s\S]*sent this from your open ask "Merge the three fixes\?"/,
+      }),
+      Story.succeed(Provider.steerTurn),
+      Story.when(Thread.queue(t1, "then tidy up")),
+      Story.runs(t1, ["running", "queued"]),
+    ),
+  );
 
   it.effect("a message that names no ask closes none, and brings the agent those still open", () =>
     Story.make({ name: "ask-free-message" })(
@@ -1125,6 +1144,25 @@ describe("Fork: Answers To Asks", () => {
       }),
     ),
   );
+
+  for (const [why, turns] of [
+    ["can't steer", { supportsActiveSteering: false }],
+    ["would cancel running tools", { activeSteeringInterruptsTools: true }],
+  ] as const) {
+    it.effect(`an answer waits for the turn of a provider that ${why}`, () =>
+      Story.make({
+        name: "ask-answer-queued",
+        providers: { codex: { driver: "codex", capabilities: { turns } } },
+      })(
+        Story.runningTurn(t1, "keep the machines running"),
+        Story.when(raiseAsk),
+        Story.when(tap),
+        Story.runs(t1, ["running", "queued"]),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, /Yes, all three/),
+      ),
+    );
+  }
 });
 
 describe("Fork: Lost Questions", () => {
