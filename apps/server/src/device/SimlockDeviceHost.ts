@@ -684,7 +684,7 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
     Effect.suspend(() => {
       leases.delete(lease.leaseId);
       return fs.remove(lease.dir, { recursive: true, force: true }).pipe(Effect.ignore);
-    });
+    }).pipe(Effect.uninterruptible);
 
   /** The lease agent-device's session holds now, which is another one once an agent reopened it. */
   const recordedLease = ({ dir, session }: Pick<Lease, "dir" | "session">) =>
@@ -737,16 +737,9 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
       // Simlock ended it (lease_lost, an agent's close, or its TTL): stop listing it. An agent that
       // went on after its close holds another lease, which only the folder's record names.
       if (isLeaseGone(error)) {
-        // Uninterruptible: a stopping host releases only listed leases.
-        yield* Effect.suspend(() => {
-          leases.delete(lease.leaseId);
-          return recordedLease(lease);
-        }).pipe(
-          Effect.flatMap((current) =>
-            current === undefined || current === lease.leaseId ? forget(lease) : release(lease),
-          ),
-          Effect.uninterruptible,
-        );
+        // It stays listed until then, so a close or a stopping host meanwhile finishes the return.
+        const current = yield* recordedLease(lease);
+        yield* current === undefined || current === lease.leaseId ? forget(lease) : release(lease);
         return yield* onLeaseEnded;
       }
       yield* Effect.logWarning("Could not renew Simlock lease", { leaseId: lease.leaseId, error });
@@ -1041,18 +1034,16 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
         onNone: () => Effect.void,
       }),
     shutdown: (device) =>
-      Option.match(leaseFor(device.id), {
-        onNone: () => Effect.void,
-        // Without its renewal, an interrupted release would keep the lease listed and counted.
-        onSome: (lease) =>
-          FiberMap.remove(keepAlive, lease.leaseId).pipe(
-            // The renewal may have ended the lease before it stopped.
-            Effect.andThen(
-              Effect.suspend(() => (leases.has(lease.leaseId) ? release(lease) : Effect.void)),
-            ),
-            Effect.uninterruptible,
-          ),
-      }),
+      // Without its renewal, an interrupted release would keep the lease listed and counted.
+      FiberMap.remove(keepAlive, device.id).pipe(
+        Effect.andThen(
+          Effect.suspend(() => {
+            const lease = leases.get(device.id);
+            return lease ? release(lease) : Effect.void;
+          }),
+        ),
+        Effect.uninterruptible,
+      ),
     screenshot: (device) =>
       Option.match(leaseFor(device.id), {
         onNone: () =>
