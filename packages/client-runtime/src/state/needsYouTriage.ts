@@ -576,6 +576,5 @@ export function needsYouCard(input: {
           [approval?.detail ?? approval?.reason].filter((text) => text !== undefined)),
     replyMode,
     answersHere: replyMode !== null || question !== null,
-    hasOpenAsks: (input.thread.openAsks?.length ?? 0) > 0,
   };
 }

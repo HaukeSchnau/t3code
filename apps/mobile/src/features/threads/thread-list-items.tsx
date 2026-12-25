@@ -38,6 +38,7 @@ import {
   type EnvironmentId,
   type EnvironmentMachineKind,
   type ProjectIconColor,
+  type ThreadAskId,
   type ThreadGroup,
   type ThreadIssueLink,
 } from "@t3tools/contracts";
@@ -46,6 +47,7 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { issueChoiceLabels } from "@t3tools/client-runtime/issue-presentation";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
+import { shownAsk } from "@t3tools/client-runtime/state/thread-inbox";
 import { canMarkThreadUnread } from "@t3tools/client-runtime/state/thread-selection";
 import { canSnooze, type SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import { shouldRecedeThreadListRow } from "@t3tools/client-runtime/state/thread-status";
@@ -1610,7 +1612,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   readonly onSettleThread: (thread: EnvironmentThreadShell) => Promise<boolean>;
   readonly onSnoozeThread: (thread: EnvironmentThreadShell, snoozedUntil: string) => void;
   readonly onUnsnoozeThread: (thread: EnvironmentThreadShell) => void;
-  readonly onDismissThreadAsks: (thread: EnvironmentThreadShell) => void;
+  readonly onDismissThreadAsks: (thread: EnvironmentThreadShell, askId: ThreadAskId) => void;
   readonly onUnsettleThread: (thread: EnvironmentThreadShell) => void;
   readonly onArchiveThread: (thread: EnvironmentThreadShell) => void;
   readonly onPinThread: (thread: EnvironmentThreadShell) => void;
@@ -1871,11 +1873,11 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     [onSnoozeThread, thread],
   );
   const handleUnsnooze = useCallback(() => onUnsnoozeThread(thread), [onUnsnoozeThread, thread]);
-  const handleDismissAsks = useCallback(
-    () => onDismissThreadAsks(thread),
-    [onDismissThreadAsks, thread],
-  );
-  const hasOpenAsks = (thread.openAsks?.length ?? 0) > 0;
+  const shownAskId = shownAsk(thread)?.id;
+  const handleDismissAsks = useCallback(() => {
+    if (shownAskId !== undefined) onDismissThreadAsks(thread, shownAskId);
+  }, [onDismissThreadAsks, shownAskId, thread]);
+  const showsAsk = shownAskId !== undefined;
   const needLabel = props.needLabel ?? null;
   const handleUnsettle = useCallback(() => onUnsettleThread(thread), [onUnsettleThread, thread]);
   const handlePin = useCallback(() => onPinThread(thread), [onPinThread, thread]);
@@ -1904,7 +1906,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     snoozeSupported: props.snoozeSupported,
     snoozable: canSnooze(thread, { now: snoozeGateNow }),
     snoozed: snoozedRow,
-    hasOpenAsks,
+    showsAsk,
   });
   // List minute ticks skip unchanged rows, so a touch or swipe brings the snooze times up to date.
   const [touchedSnoozeMinute, setTouchedSnoozeMinute] = useState<string | null>(null);
@@ -2189,7 +2191,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         ...shared,
         direct: [
           localized(CARD_MENU_ACTIONS[0]!),
-          ...(hasOpenAsks ? [localized(DISMISS_ASKS_MENU_ACTION)] : []),
+          ...(showsAsk ? [localized(DISMISS_ASKS_MENU_ACTION)] : []),
           ...(swipeActions.secondary === "snooze"
             ? [
                 {
@@ -2219,11 +2221,11 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     onStartMultiSelect,
     thread.runtime,
     canUnsettle,
-    hasOpenAsks,
     pinMenuItems,
     props.settlementSupported,
     reorderMenuItems,
     secondaryMetaItems,
+    showsAsk,
     snoozePresetActions,
     snoozedRow,
     gt,
@@ -3040,7 +3042,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
           }}
           primaryAction={primaryAction}
           secondaryAction={secondaryAction}
-          resetKey={`${thread.environmentId}:${thread.id}:${variant}:${snoozedRow}:${thread.settledAt}:${thread.unsettledAt}:${thread.snoozedUntil}:${thread.pinnedAt}:${buttons.primary}:${buttons.secondary}:${hasOpenAsks}`}
+          resetKey={`${thread.environmentId}:${thread.id}:${variant}:${snoozedRow}:${thread.settledAt}:${thread.unsettledAt}:${thread.snoozedUntil}:${thread.pinnedAt}:${buttons.primary}:${buttons.secondary}:${shownAskId}`}
           simultaneousWith={props.simultaneousSwipeGesture}
           threadTitle={thread.title}
         >
