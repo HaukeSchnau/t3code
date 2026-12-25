@@ -125,11 +125,9 @@ export class RemoteDelegation extends Context.Service<
       },
     ) => Effect.Effect<{ readonly taskId: NodeId }, OrchestratorMcpFailure>;
     /**
-     * A `t3_thread_send` there that started or queued a run on the thread of
-     * one of this thread's tasks: like a follow-up to a finished child here,
-     * that run is a new task, whose id the send returns. So is one sent while
-     * an earlier task there is open, whose own answer leaves this run out.
-     * Any other send is returned as it came.
+     * Records a run that a `t3_thread_send` started or queued on the thread of one of this
+     * thread's tasks as a new task, also while an earlier task there is open: that one's answer
+     * leaves this run out. Any other send is returned as it came.
      */
     readonly followUp: (
       scope: McpInvocationContext.McpInvocationScope,
@@ -979,9 +977,8 @@ const make = Effect.gen(function* () {
 
   /**
    * Waits for the task's run there to end, completes the task here, and stops it there if it
-   * ended here first. A revoked, expired or forgotten link, or a thread or run gone there,
-   * fails the task with nothing left to stop; repeated defects here fail it too, and so does the
-   * same refusal there over and over. Anything else (the other machine asleep, a dropped route) is
+   * ended here first. A lost link, a thread or run gone there, repeated defects here or the same
+   * refusal there over and over fail the task. Anything else, such as a sleeping machine, is
    * retried with back-off, and so is completing.
    */
   const follow = (
