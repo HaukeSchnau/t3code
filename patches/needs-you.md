@@ -39,6 +39,12 @@ declare what they need, and nothing reads their messages for questions.
   question's and a failure's to their run. An `askId` that is unknown or no longer open fails and
   says what became of the ask. Raising needs a running turn. A thread the user's lists do not show
   (a subagent, a delegated task, a side chat) is refused and told to report to its parent.
+- An answer reaches a working agent in its turn. Every client queues a reply that names an ask,
+  installed apps too, so the server decides: the reply steers into the running turn when that turn
+  takes it as is (`unattendedSteerAllowed`), and otherwise stays queued. A provider that would
+  cancel running tools or restart for a steer keeps it queued, since the agent asked so that it
+  could work on. Until its message arrives, `ask_and_continue` returns the answer in
+  `answeredAsks`, so an agent that looks at its asks never takes an answered one for gone.
 - A question survives its session. A question-tool request (`user_input`) that a provider failure
   closed becomes an ask on a top-level thread once its run ends `failed`, or `cancelled` by a
   restart that came before the failure was written. The failure marks the request

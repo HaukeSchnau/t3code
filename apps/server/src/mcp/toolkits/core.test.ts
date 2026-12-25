@@ -24,8 +24,10 @@ import {
 } from "@t3tools/contracts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { formatAssistantCitationHref } from "@t3tools/shared/assistantCitations";
+import { askReplyMessage } from "@t3tools/shared/composerContextReferences";
 import { htmlRenderFromToolItem, htmlRenderUpdateFromToolItem } from "@t3tools/shared/toolOutput";
 import * as Deferred from "effect/Deferred";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -847,6 +849,43 @@ it.effect("ask_and_continue raises, changes and withdraws asks while the turn go
     const withdrawn = raised(yield* ask({ ask: "", askId: release.askId }));
     expect(withdrawn.openAsks).toEqual([{ askId: token.askId, text: "Rotate the token?" }]);
 
+    // The answer's run has yet to start, so the tool shows the answer until its message arrives.
+    const dataExport = raised(yield* ask({ ask: "Export the data?" }));
+    const reply = askReplyMessage(
+      { id: ThreadAskId.make(dataExport.askId), text: "Export the data?" },
+      "Yes, as CSV",
+    );
+    const eventSink = yield* EventSink.EventSinkV2;
+    const [asking] = (yield* threads.getThreadRecords(threadId, ["runs"])).runs;
+    yield* eventSink.write({
+      events: [
+        runEvent("ask-run-completed", "run.updated", {
+          ...asking!,
+          status: "completed",
+          completedAt: yield* DateTime.now,
+        }),
+      ],
+    });
+    yield* threads.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("answer-export"),
+      threadId,
+      messageId: MessageId.make("answer-export"),
+      ...reply,
+      attachments: [],
+      dispatchMode: { type: "defer_start" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    expect(yield* ask({ ask: "Rotate the token?" })).toMatchObject({
+      structuredContent: {
+        openAsks: [{ askId: token.askId }],
+        answeredAsks: [
+          { askId: dataExport.askId, text: "Export the data?", answer: "Yes, as CSV" },
+        ],
+      },
+    });
+
     yield* threads.dispatch({
       type: "thread.ask.dismiss",
       commandId: CommandId.make("dismiss-token"),
@@ -883,6 +922,7 @@ it.effect("ask_and_continue raises, changes and withdraws asks while the turn go
     expect((yield* stored)?.map(({ status }) => status)).toEqual([
       "withdrawn",
       "dismissed",
+      "answered",
       "open",
     ]);
   }).pipe(
@@ -892,6 +932,15 @@ it.effect("ask_and_continue raises, changes and withdraws asks while the turn go
         Layer.provide(McpProviderSessions.layer),
         Layer.provideMerge(
           layerCoreSupport({
+            // Only starting the answer's run reads it.
+            adapterRegistry: ProviderAdapterRegistry.layerSingle({
+              instanceId: ProviderInstanceId.make("codex"),
+              driver: ProviderDriverKind.make("codex"),
+              getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
+              planSelectionTransition: () =>
+                Effect.succeed({ type: "apply_on_next_turn" as const }),
+              openSession: () => Effect.die("No provider process needed"),
+            }),
             seedThreads: [
               McpToolAccessTestkit.liveThreadShell(threadId),
               {

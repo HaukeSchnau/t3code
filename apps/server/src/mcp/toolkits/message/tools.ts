@@ -48,7 +48,7 @@ const SendToUserTool = Tool.make(SEND_TO_USER_TOOL_NAME, {
 // Like send_to_user, it touches only the caller's thread, so read-only sandboxes and plan mode may ask.
 const AskAndContinueTool = Tool.make("ask_and_continue", {
   description:
-    "Ask the user for a decision, approval or action without waiting: it shows under Needs you and alerts them, this returns at once, and their reply comes as a message. For when you can go on with other work or wait for other agents. When you can't go on without the answer, use your question tool. Never raise the same thing twice; `openAsks` lists what still waits. Withdraw an ask that became moot.",
+    "Ask the user for a decision, approval or action without waiting: it shows under Needs you and alerts them, this returns at once, and their reply comes as a message. For when you can go on with other work or wait for other agents. When you can't go on without the answer, use your question tool. Never raise the same thing twice; `openAsks` lists what still waits, `answeredAsks` answers whose message has yet to reach you. Withdraw an ask that became moot.",
   parameters: Schema.Struct({
     ask: Schema.String.check(Schema.isMaxLength(THREAD_ASK_TEXT_MAX_LENGTH)).annotate({
       description:
@@ -73,6 +73,11 @@ const AskAndContinueTool = Tool.make("ask_and_continue", {
   success: Schema.Struct({
     askId: ThreadAskId,
     openAsks: Schema.Array(Schema.Struct({ askId: ThreadAskId, text: Schema.String })),
+    answeredAsks: Schema.optional(
+      Schema.Array(
+        Schema.Struct({ askId: ThreadAskId, text: Schema.String, answer: Schema.String }),
+      ),
+    ),
   }),
   failure: OrchestratorMcpFailure,
   failureMode: "return",
