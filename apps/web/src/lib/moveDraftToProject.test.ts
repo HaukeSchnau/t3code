@@ -22,7 +22,7 @@ import { composerTargetKey, DraftId, useComposerDraftStore } from "../composerDr
 import { getClientSettings } from "../hooks/useSettings";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { readPendingWorkspaceDefault } from "./draftWorkspaceDefaults";
-import { moveDraftToProject } from "./moveDraftToProject";
+import { moveDraftToProject, moveOpenDraftToProject } from "./moveDraftToProject";
 
 const destinationWorkspace = vi.hoisted(() => ({
   read: null as Promise<{ envMode?: "local" | "worktree" }> | null,
@@ -168,5 +168,25 @@ describe("moveDraftToProject", () => {
     read.resolve({ envMode: "worktree" });
     await sendWaits;
     expect(store.getDraftSession(draftId)?.envMode).toBe("worktree");
+  });
+
+  it("opens an empty draft for an empty one, with the model picked in it", async () => {
+    const store = useComposerDraftStore.getState();
+    const opened = DraftId.make("draft-2");
+    const picked = createModelSelection(ProviderInstanceId.make("codex"), "model-a");
+    store.setModelSelection(draftId, picked, { explicit: true });
+    const openNewThread = vi.fn(async () => {
+      store.setProjectDraftThreadId(addedRef, opened);
+      return { draftId: opened, threadId: store.getDraftSession(opened)!.threadId };
+    });
+
+    await moveOpenDraftToProject(draftId, added, openNewThread);
+
+    expect(openNewThread).toHaveBeenCalledWith(addedRef, { replace: true });
+    expect(store.getComposerDraft(opened)?.prompt ?? "").toBe("");
+    expect(store.getComposerDraft(opened)?.modelSelectionByProvider[picked.instanceId]).toEqual(
+      picked,
+    );
+    expect(store.getDraftSession(draftId)?.projectId).toBe(current.id);
   });
 });

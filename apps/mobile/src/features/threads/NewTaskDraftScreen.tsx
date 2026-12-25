@@ -56,6 +56,7 @@ import {
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { threadContextsOutsideEnvironment } from "@t3tools/shared/composerContextReferences";
+import { isTriagePrompt } from "@t3tools/shared/triagePrompt";
 
 import { makeTurnCommandMetadata } from "../../lib/commandMetadata";
 
@@ -67,6 +68,7 @@ import {
 } from "../../state/use-composer-drafts";
 import { useEnvironmentServerConfig, useProjects } from "../../state/entities";
 import { readNewThreadProject } from "../../state/new-thread-project";
+import { readNextWorldProject, useNewThreadWorlds } from "../../state/new-thread-worlds";
 import { useProjectClone } from "../../state/projectClones";
 import { projectEnvironment } from "../../state/projects";
 import { sourceControlEnvironment } from "../../state/sourceControl";
@@ -104,6 +106,10 @@ import {
 import { idleShareFlagAtom, idleShareImportPhaseAtom } from "./incomingShareImport";
 import { newTaskFlowKey } from "./new-task-flow-state";
 import { newTaskPlacementLabel } from "./new-task-placement";
+import { NewTaskMenu, NewTaskPlaces } from "./NewTaskWorlds";
+import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
+import { useStartWithoutProject } from "./useStartWithoutProject";
+import { namesNewThreadMachine } from "@t3tools/client-runtime/state/worlds";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { ConnectionStatusDot } from "../connection/ConnectionStatusDot";
 import { appAtomRegistry } from "../../state/atom-registry";
@@ -410,6 +416,20 @@ export function NewTaskDraftScreen(props: {
   };
   const cycleEnvironmentCommands = environments.length > 1 ? (["cycleHost"] as const) : [];
   useHardwareKeyboardCommand(cycleEnvironmentCommands, cycleEnvironment);
+  const { startNewTask } = useAdaptiveWorkspaceLayout();
+  const allWorlds = useNewThreadWorlds(selectedProject?.environmentId ?? null);
+  // A triage draft links files on the machine that prepared it, so it isn't offered a world.
+  const isTriage = isTriagePrompt(flow.prompt);
+  const worlds = isTriage ? [] : allWorlds;
+  const defaultWorlds = useNewThreadWorlds(null);
+  const startWithoutProject = useStartWithoutProject();
+  useHardwareKeyboardCommand("newTask", () => {
+    if (!isFocused || !selectedProject || allWorlds.length === 0) return false;
+    const next = isTriage ? null : readNextWorldProject(selectedProject);
+    if (next === null) startNewTask();
+    else if (!isComposerInteractionLocked) setProject(next);
+    return true;
+  });
   const preventRemove =
     (isIncomingShareHoldingRoute && !isProjectPickerReturnActive) || flow.submitting;
   usePreventRemove(preventRemove, () => undefined);
@@ -827,60 +847,84 @@ export function NewTaskDraftScreen(props: {
   const headingBreak = headingBefore.trimEnd().lastIndexOf(" ");
   const headingFirstLine = headingBreak < 0 ? headingBefore : headingBefore.slice(0, headingBreak);
   const headingLead = headingBreak < 0 ? "" : headingBefore.slice(headingBreak + 1);
-  const hero = flow.isScratchDraft ? (
-    <View className="items-center gap-2 px-6" testID="new-task-hero">
-      <Text className="text-center text-2xl font-t3-medium tracking-tight text-foreground">
-        <T>What should we work on?</T>
-      </Text>
-      <View className="flex-row flex-wrap items-center justify-center gap-x-1">
-        <ComposerInlineControl
-          accessibilityHint={gt`Opens the project picker`}
-          accessibilityLabel={gt`No project`}
-          chevronDirection="right"
-          disabled={isComposerInteractionLocked}
-          icon="folder"
-          label={gt`No project`}
-          onPress={chooseProject}
-        />
-        {environmentControl}
-      </View>
-      {shareUnavailableNotice}
-    </View>
-  ) : (
-    <View className="items-center gap-6 px-6" testID="new-task-hero">
-      <View className="w-full items-center gap-1.5">
-        <Text className="text-center text-2xl font-t3-medium tracking-tight text-foreground">
-          {headingFirstLine}
-        </Text>
-        <View className="max-w-full flex-row items-center justify-center">
-          <Text className="text-2xl font-t3-medium tracking-tight text-foreground">
-            {headingLead}
-          </Text>
-          <Pressable
-            accessibilityHint={gt`Opens the project picker`}
-            accessibilityLabel={selectedProjectLabel ?? selectedProject.title}
-            accessibilityRole="button"
-            disabled={isComposerInteractionLocked}
-            onPress={chooseProject}
-            className="min-w-0 max-w-[250px] border-b border-foreground-muted active:opacity-65"
-          >
-            <Text
-              className="text-2xl font-t3-medium tracking-tight text-foreground"
-              numberOfLines={1}
-            >
-              {selectedProjectLabel ?? selectedProject.title}
-            </Text>
-          </Pressable>
-          <Text className="text-2xl font-t3-medium tracking-tight text-foreground">
-            {headingAfter}
-          </Text>
-        </View>
-      </View>
-
-      {environmentControl}
-      {shareUnavailableNotice}
-    </View>
+  const isWorldDraft = selectedProject.world != null;
+  const places = (size: "heading" | "compact") => (
+    <NewTaskPlaces
+      size={size}
+      worlds={worlds}
+      project={selectedProject}
+      outsideLabel={
+        flow.isScratchDraft ? gt`No project` : (selectedProjectLabel ?? selectedProject.title)
+      }
+      disabled={isComposerInteractionLocked}
+      onSelect={(project) => setProject(readNewThreadProject(project))}
+    />
   );
+  const hero =
+    worlds.length > 0 ? (
+      <View className="items-center gap-1.5 px-6" testID="new-task-hero">
+        <Text className="text-center text-2xl font-t3-medium tracking-tight text-foreground">
+          {gt({
+            context: "heading above the names of the worlds a new thread can start in",
+          })`What should we build in`}
+        </Text>
+        {places("heading")}
+        {shareUnavailableNotice}
+      </View>
+    ) : flow.isScratchDraft ? (
+      <View className="items-center gap-2 px-6" testID="new-task-hero">
+        <Text className="text-center text-2xl font-t3-medium tracking-tight text-foreground">
+          <T>What should we work on?</T>
+        </Text>
+        <View className="flex-row flex-wrap items-center justify-center gap-x-1">
+          <ComposerInlineControl
+            accessibilityHint={gt`Opens the project picker`}
+            accessibilityLabel={gt`No project`}
+            chevronDirection="right"
+            disabled={isComposerInteractionLocked}
+            icon="folder"
+            label={gt`No project`}
+            onPress={chooseProject}
+          />
+          {environmentControl}
+        </View>
+        {shareUnavailableNotice}
+      </View>
+    ) : (
+      <View className="items-center gap-6 px-6" testID="new-task-hero">
+        <View className="w-full items-center gap-1.5">
+          <Text className="text-center text-2xl font-t3-medium tracking-tight text-foreground">
+            {headingFirstLine}
+          </Text>
+          <View className="max-w-full flex-row items-center justify-center">
+            <Text className="text-2xl font-t3-medium tracking-tight text-foreground">
+              {headingLead}
+            </Text>
+            <Pressable
+              accessibilityHint={gt`Opens the project picker`}
+              accessibilityLabel={selectedProjectLabel ?? selectedProject.title}
+              accessibilityRole="button"
+              disabled={isComposerInteractionLocked}
+              onPress={chooseProject}
+              className="min-w-0 max-w-[250px] border-b border-foreground-muted active:opacity-65"
+            >
+              <Text
+                className="text-2xl font-t3-medium tracking-tight text-foreground"
+                numberOfLines={1}
+              >
+                {selectedProjectLabel ?? selectedProject.title}
+              </Text>
+            </Pressable>
+            <Text className="text-2xl font-t3-medium tracking-tight text-foreground">
+              {headingAfter}
+            </Text>
+          </View>
+        </View>
+
+        {environmentControl}
+        {shareUnavailableNotice}
+      </View>
+    );
   // The nested hero scroll view does not receive UIKit's automatic navigation inset in split columns.
   const heroViewport = (headerInset: number, bottomInset: number, viewportHeight: number) =>
     viewportHeight < SHORT_DRAFT_VIEWPORT_HEIGHT ? null : (
@@ -921,6 +965,38 @@ export function NewTaskDraftScreen(props: {
   const contextProjectLabel = flow.isScratchDraft
     ? gt`No project`
     : (selectedProjectLabel ?? selectedProject.title);
+  const machineControl = (
+    <View className="min-w-0 shrink">
+      <ComposerInlineControl
+        accessibilityLabel={
+          connectionState === "connected"
+            ? gt`Choose environment, ${{ label: environmentControlLabel }}, Connected`
+            : gt`Choose environment, ${{ label: environmentControlLabel }}, Offline`
+        }
+        chevronDirection="right"
+        disabled={isComposerInteractionLocked}
+        renderIcon={(size) =>
+          autoEnvironmentLabel === null ? (
+            <EnvironmentMachineSymbol
+              kind={resolveEnvironmentMachineKind(selectedEnvironmentServerConfig)}
+              size={size}
+              tintColorClassName="accent-icon-muted"
+            />
+          ) : (
+            <SymbolView name="scalemass" size={size} tintColorClassName="accent-icon-muted" />
+          )
+        }
+        label={environmentControlLabel}
+        maxWidth="100%"
+        onPress={() => openContextPicker("NewTaskEnvironment")}
+        suffix={
+          connectionState === "connected" ? null : (
+            <ConnectionStatusDot state="error" pulse={false} size={6} />
+          )
+        }
+      />
+    </View>
+  );
   const contextControls = (
     <View className="flex-row items-center gap-1 px-2">
       <View className="min-w-0 shrink">
@@ -935,56 +1011,50 @@ export function NewTaskDraftScreen(props: {
           onPress={chooseProject}
         />
       </View>
-      <View className="min-w-0 shrink">
-        <ComposerInlineControl
-          accessibilityLabel={
-            connectionState === "connected"
-              ? gt`Choose environment, ${{ label: environmentControlLabel }}, Connected`
-              : gt`Choose environment, ${{ label: environmentControlLabel }}, Offline`
-          }
-          chevronDirection="right"
-          disabled={isComposerInteractionLocked}
-          renderIcon={(size) =>
-            autoEnvironmentLabel === null ? (
-              <EnvironmentMachineSymbol
-                kind={resolveEnvironmentMachineKind(selectedEnvironmentServerConfig)}
-                size={size}
-                tintColorClassName="accent-icon-muted"
-              />
-            ) : (
-              <SymbolView name="scalemass" size={size} tintColorClassName="accent-icon-muted" />
-            )
-          }
-          label={environmentControlLabel}
-          maxWidth="100%"
-          onPress={() => openContextPicker("NewTaskEnvironment")}
-          suffix={
-            connectionState === "connected" ? null : (
-              <ConnectionStatusDot state="error" pulse={false} size={6} />
-            )
-          }
-        />
-      </View>
+      {machineControl}
     </View>
   );
 
   const startsNewWorktree = flow.workspaceMode === "worktree";
   const offersRepositoryChoice =
     startsNewWorktree && (flow.worktreeRepositoryChoices?.length ?? 0) > 0;
-  const workspaceControls = isWorldProject ? (
+  const taskWorldControl = (
+    <ComposerInlineControl
+      accessibilityHint={gt`Opens the Task World picker`}
+      accessibilityLabel={gt`Task World: ${{ label: workspaceLabel }}`}
+      chevronDirection="right"
+      disabled={isComposerInteractionLocked}
+      icon="globe"
+      label={workspaceLabel}
+      maxWidth="100%"
+      onPress={() => openContextPicker("NewTaskWorkspace")}
+    />
+  );
+  const showsMachine =
+    !isWorldDraft ||
+    namesNewThreadMachine({
+      environmentId: selectedProject.environmentId,
+      defaultEnvironmentId: defaultWorlds.find(({ id }) => id === selectedProject.world)?.project
+        .environmentId,
+      connected: environmentConnected,
+      automatic: flow.placement.automatic,
+      offersAutomatic: flow.placement.available,
+    });
+  const worldControls = (viewportHeight: number) => (
     <View className="flex-row flex-wrap items-center gap-x-1 px-2">
-      <ComposerInlineControl
-        accessibilityHint={gt`Opens the Task World picker`}
-        accessibilityLabel={gt`Task World: ${{ label: workspaceLabel }}`}
-        chevronDirection="right"
+      <NewTaskMenu
         disabled={isComposerInteractionLocked}
-        icon="globe"
-        label={workspaceLabel}
-        maxWidth="100%"
-        onPress={() => openContextPicker("NewTaskWorkspace")}
+        onNoProject={startWithoutProject ? () => void startWithoutProject() : undefined}
+        onAllProjects={chooseProject}
+        onMachine={() => openContextPicker("NewTaskEnvironment")}
+        onTaskWorld={isWorldProject ? () => openContextPicker("NewTaskWorkspace") : undefined}
       />
+      {viewportHeight < SHORT_DRAFT_VIEWPORT_HEIGHT ? places("compact") : null}
+      {showsMachine ? machineControl : null}
+      {isWorldProject && flow.selectedWorktreePath !== null ? taskWorldControl : null}
     </View>
-  ) : (
+  );
+  const workspaceControls = (
     <View className="flex-row flex-wrap items-center gap-x-1 px-2">
       <ComposerInlineControl
         accessibilityHint={
@@ -1081,8 +1151,12 @@ export function NewTaskDraftScreen(props: {
           />
         </View>
       ) : null}
-      {viewportHeight < SHORT_DRAFT_VIEWPORT_HEIGHT ? contextControls : null}
-      {flow.canChooseWorkspace ? workspaceControls : null}
+      {worlds.length > 0
+        ? worldControls(viewportHeight)
+        : viewportHeight < SHORT_DRAFT_VIEWPORT_HEIGHT
+          ? contextControls
+          : null}
+      {flow.canChooseWorkspace && !isWorldDraft ? workspaceControls : null}
     </View>
   );
 
