@@ -101,6 +101,10 @@ declare what they need, and nothing reads their messages for questions.
   continuations (Resume, automatic retries), commands (`isSlashCommand`) and
   messages with no text, attachment or context do not end asks. Clients send `/compact` just ahead
   of a reply to a stale session, so it must leave the asks to that reply.
+- `thread.ask.reopen` undoes a dismiss, also one that settling the thread made: the ask opens with its
+  text and first raise time, and a settled thread comes back. It does nothing once a newer ask of the
+  same page or a newer failure took its place. The server sets no time limit, since a late undo only
+  leaves an ask open; how long the button shows is the client's choice.
 - Cancelling the queued reply that answered asks passes them to the user's next reply sent after
   the ask (a reply bound to an ask takes only that ask, and only while its run is still queued, so a run that started, failed or ended keeps what it was told), or opens them again when there is none, because the agent never got the reply.
   Editing the queued reply into a command does the same, since a command answers no ask. An ask
@@ -631,7 +635,8 @@ Upstream-owned hooks:
   on the thread shell, present only when there are some, and `returnedAt`;
   `latestRunStartedByUser` and `lastSnoozeWakeAt` on the shell; `pendingGuestMessageAt` on the shell, so a guest's message
   sorts by when it waits; `card` on the pending request summary so clients can tell a secret or
-  link card from a question; client command `thread.ask.dismiss`; internal commands
+  link card from a question; client commands `thread.ask.dismiss` and
+  `thread.ask.reopen`; internal commands
   `thread.ask.raise`, `thread.ask.withdraw` and `thread.return`; event `thread.asks-updated`,
   carrying the thread like `thread.guest-share-updated`. `baseSchemas.ts` adds `ThreadAskId`.
 - `apps/server/src/orchestration-v2/Orchestrator.ts`: dispatches the ask commands, answers open
