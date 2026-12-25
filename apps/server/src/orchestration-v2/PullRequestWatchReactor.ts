@@ -56,6 +56,7 @@ import {
   PULL_REQUEST_WATCH_NO_CHECKS_MS,
   pullRequestWatchEndMessage,
   pullRequestWatchMessage,
+  type PullRequestWatchReport,
 } from "./pullRequestWatch.ts";
 
 /**
@@ -92,6 +93,15 @@ const GROUP_READS = 4;
 const QUIET_REREAD_MS = 10 * 60_000;
 /** Reread despite unchanged fingerprints; they miss review-thread comment edits. */
 const FINGERPRINT_REREAD_MS = 30 * 60_000;
+
+/**
+ * How long news waits for more of it, so that checks passing and the merge right after make one
+ * wake. The checks pass sends it, so it can take that interval longer.
+ */
+export const PullRequestWatchSettleMs = Context.Reference<number>(
+  "t3/orchestration-v2/PullRequestWatchReactor/PullRequestWatchSettleMs",
+  { defaultValue: () => 60_000 },
+);
 
 const isProviderError = Schema.is(PullRequestProviderError);
 
@@ -280,6 +290,7 @@ function watchesEqual(left: ThreadPullRequestWatch, right: ThreadPullRequestWatc
     left.wakes === right.wakes &&
     left.awaitingBaseline === right.awaitingBaseline &&
     left.checksAwaitedSince === right.checksAwaitedSince &&
+    left.checksUnreportedSince === right.checksUnreportedSince &&
     left.checksPending === right.checksPending &&
     left.until === right.until
   );
@@ -338,6 +349,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
   };
   const woke = (target: WatchTarget) =>
     Effect.sync(() => {
+      settling.delete(lifeKey(target));
       const life = lifeOf(target);
       lives.set(lifeKey(target), { ...life, wakes: life.wakes + 1 });
     });
@@ -348,6 +360,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     reason: WatchEndReason,
   ) {
     lives.delete(key);
+    settling.delete(key);
     const now = yield* Clock.currentTimeMillis;
     const quietMs = now - life.pushedAt;
     yield* Effect.logInfo("pull request watch ended", {
@@ -364,6 +377,20 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
   });
   const ended = (target: WatchTarget, reason: WatchEndReason) =>
     Effect.suspend(() => reportEnd(lifeKey(target), lifeOf(target), reason));
+
+  const settleMs = yield* PullRequestWatchSettleMs;
+  /**
+   * News not sent yet, by watch. The stored watch doesn't have it, so the read that sends it finds
+   * it again, together with what came since. Only the end of a pull request reads no remarks.
+   */
+  const settling = new Map<
+    string,
+    { readonly since: number; readonly news: PullRequestWatchReport }
+  >();
+  const settled = (target: WatchTarget, now: number) => {
+    const waiting = settling.get(lifeKey(target));
+    return waiting !== undefined && now - waiting.since >= settleMs;
+  };
 
   const readFailures = new Map<string, number>();
   /** The last sweep's groups, whose pull requests get host change feeds. */
@@ -623,17 +650,23 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     detail: Pick<PullRequestDetail, "state" | "baseBranch" | "mergeCommitSha" | "mergedBy">,
   ) => {
     const reason = detail.state === "merged" ? "merged" : "closed";
-    return endedByAgent(target)
+    const unsent = settling.get(lifeKey(target))?.news;
+    const includesRemarks = unsent?.changes.some(({ kind }) => kind === "remarks") === true;
+    return endedByAgent(target) && !includesRemarks
       ? record(target, null).pipe(Effect.tap(() => ended(target, reason)))
       : hold({
           groupKey,
           target,
           next: null,
-          wake: pullRequestWatchEndMessage({
-            number: target.link.number,
-            url: target.link.url,
-            detail,
-          }),
+          wake: {
+            ...pullRequestWatchEndMessage({
+              number: target.link.number,
+              url: target.link.url,
+              detail,
+              unsent,
+            }),
+            ...(includesRemarks && { includesRemarks }),
+          },
           reason,
         });
   };
@@ -701,7 +734,10 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
   ) {
     const now = yield* Clock.currentTimeMillis;
     const last = lastReads.get(group.key);
-    const plan = planRead(group, last, fingerprint, now);
+    // Waiting news is not recorded, so a read without remarks would take them for gone.
+    const plan = group.targets.some((target) => settling.has(lifeKey(target)))
+      ? { detail: true, activity: true }
+      : planRead(group, last, fingerprint, now);
     if (!plan.detail) return;
     const newWatch =
       last === undefined || group.targets.some((target) => !last.watches.has(watchKey(target)));
@@ -712,8 +748,10 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       threadTails.delete(group.key);
     }
     const reference = referenceOf(group);
-    // Invalidate cached reads before using the newer fingerprint; clients receive no notification.
-    if (fingerprint !== null || restart) yield* pullRequests.invalidate({ reference });
+    // Invalidate cached reads before using the newer fingerprint, and before sending what settled;
+    // clients receive no notification.
+    if (fingerprint !== null || restart || group.targets.some((target) => settled(target, now)))
+      yield* pullRequests.invalidate({ reference });
     const [detailRead, activityRead] = yield* Effect.all(
       [
         Effect.exit(pullRequests.detail({ ...reference, allowStale: false })),
@@ -843,7 +881,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
           // A newer tail must not advance past an edit to a page read in an earlier sweep.
           const { startedAt } = pending;
           const snapshot = remarks.filter((comment) => {
-            const at = Date.parse(comment.editedAt ?? comment.createdAt);
+            const at = Date.parse(comment.createdAt);
             if (at <= startedAt) return true;
             deferredThrough = Math.max(deferredThrough ?? 0, at);
             return false;
@@ -886,7 +924,28 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     });
     yield* eachTarget({ ...group, targets }, (target) => {
       const report = evaluatePullRequestWatch(target.watch, detail, remarks, now);
+      const waiting = settling.get(lifeKey(target));
+      if (report.changes.length === 0 && remarks !== null) settling.delete(lifeKey(target));
       if (report.changes.length > 0) {
+        const since = waiting?.since ?? now;
+        settling.set(lifeKey(target), {
+          since,
+          news: remarks === null && waiting !== undefined ? waiting.news : report,
+        });
+        if (now - since < settleMs) {
+          if (report.changes.some(({ kind }) => kind !== "remarks" && kind !== "notices")) {
+            return Effect.void;
+          }
+          // Only comments wait. A check that fails meanwhile must meet the checks as read now.
+          const { remarksThrough, remarkIds } = target.watch;
+          const next = {
+            ...report.next,
+            remarksThrough,
+            remarkIds,
+            wakes: Math.max(0, report.next.wakes - 1),
+          };
+          return watchesEqual(next, target.watch) ? Effect.void : record(target, next);
+        }
         const wake = {
           ...pullRequestWatchMessage({
             number: target.link.number,
@@ -916,6 +975,11 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
   });
 
   const pollChecks = Effect.fn("PullRequestWatchReactor.pollChecks")(function* (group: WatchGroup) {
+    const now = yield* Clock.currentTimeMillis;
+    if (group.targets.some((target) => settled(target, now))) {
+      const fingerprint = yield* fingerprintOf(group);
+      return fingerprint === "paused" ? undefined : yield* readGroup(group, fingerprint);
+    }
     const last = lastReads.get(group.key);
     if (
       last?.pendingChecks === undefined ||
@@ -952,6 +1016,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
   const pass = Effect.fnUntraced(function* (trigger: "sweep" | "checks" | { pullRequest: string }) {
     if (
       trigger === "checks" &&
+      settling.size === 0 &&
       !lastReads.values().some((read) => read.pendingChecks !== undefined)
     ) {
       return;
@@ -979,7 +1044,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     for (const target of targets) {
       // Group by project because checkout access differs; one failure must not end another project's watches.
       const key = `${target.thread.projectId} ${threadPullRequestKeyOf(target.link)}`;
-      if (trigger === "checks") {
+      if (trigger === "checks" && !settling.has(lifeKey(target))) {
         const last = lastReads.get(key);
         if (last?.pendingChecks === undefined || !last.watches.has(watchKey(target))) continue;
       }

@@ -79,6 +79,7 @@ const fastForwardOnlyProvider = (
   writes: Array<{ path: string; body: unknown; method?: string }>,
   mergeSettings: object = fastForwardOnlySettings,
   timeline: ReadonlyArray<{ type: string } | null> = [],
+  headParents: ReadonlyArray<string> = [],
 ) =>
   ForgejoPullRequestProvider.make.pipe(
     Effect.provide(
@@ -125,6 +126,13 @@ const fastForwardOnlyProvider = (
               });
             case "repos/maria/project/branches/main":
               return reply({});
+            case "repos/maria/project/git/commits/head-sha":
+              return reply({
+                sha: "head-sha",
+                author: null,
+                commit: { message: "Merge", committer: { date: "2026-10-12T00:00:00Z" } },
+                parents: headParents.map((sha) => ({ sha })),
+              });
             case "repos/maria/project/issues/3/timeline":
               // Without a `link` header the provider pages until one comes back empty.
               return reply(new URLSearchParams(query).get("page") === "1" ? timeline : []);
@@ -193,6 +201,25 @@ it.effect("reads auto-merge state past a null timeline entry", () =>
       { type: "pull_scheduled_merge" },
     ]).pipe(Effect.flatMap((provider) => provider.getChangeRequest(fastForwardOnly)));
     assert.strictEqual(detail.autoMergeEnabled, true);
+  }),
+);
+
+it.effect("names the head a merge queue brought the base into, not one the viewer pushed", () =>
+  Effect.gen(function* () {
+    const baseMergeOf = (login: string, parents: ReadonlyArray<string>) =>
+      fastForwardOnlyProvider(
+        [],
+        {},
+        [{ type: "pull_push", user: { login } } as never],
+        parents,
+      ).pipe(
+        Effect.flatMap((provider) => provider.getChangeRequest(fastForwardOnly)),
+        Effect.map((detail) => detail.baseMergeOf),
+      );
+    assert.strictEqual(yield* baseMergeOf("calder", ["told-sha", "base-sha"]), "told-sha");
+    assert.isUndefined(yield* baseMergeOf("maria", ["told-sha", "base-sha"]));
+    assert.isUndefined(yield* baseMergeOf("calder", ["told-sha", "other-branch"]));
+    assert.isUndefined(yield* baseMergeOf("calder", ["told-sha"]));
   }),
 );
 

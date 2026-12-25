@@ -90,26 +90,30 @@ const layerTest = Layer.mergeAll(
 
 const layerWatchSource = (
   overrides: Partial<PullRequestWatchReactor.PullRequestWatchSource["Service"]> = {},
+  settleMs = 0,
 ) =>
-  Layer.succeed(PullRequestWatchReactor.PullRequestWatchSource, {
-    detail: () => Effect.die("unused PullRequestWatchSource.detail"),
-    activity: () =>
-      Effect.succeed({
-        comments: [],
-        commentCount: 0,
-        commentsTruncated: false,
-        reviewThreads: [],
-        commits: [],
-      }),
-    threadComments: () => Effect.succeed({ comments: [], nextCursor: null, hasMore: false }),
-    checks: () => Effect.die("unused PullRequestWatchSource.checks"),
-    pollsChecks: () => false,
-    watchFingerprint: () => Effect.succeed(null),
-    invalidate: () => Effect.void,
-    changes: () => Effect.succeed(Stream.never),
-    withSharedProjectReads: (effect) => effect,
-    ...overrides,
-  });
+  Layer.merge(
+    Layer.succeed(PullRequestWatchReactor.PullRequestWatchSettleMs, settleMs),
+    Layer.succeed(PullRequestWatchReactor.PullRequestWatchSource, {
+      detail: () => Effect.die("unused PullRequestWatchSource.detail"),
+      activity: () =>
+        Effect.succeed({
+          comments: [],
+          commentCount: 0,
+          commentsTruncated: false,
+          reviewThreads: [],
+          commits: [],
+        }),
+      threadComments: () => Effect.succeed({ comments: [], nextCursor: null, hasMore: false }),
+      checks: () => Effect.die("unused PullRequestWatchSource.checks"),
+      pollsChecks: () => false,
+      watchFingerprint: () => Effect.succeed(null),
+      invalidate: () => Effect.void,
+      changes: () => Effect.succeed(Stream.never),
+      withSharedProjectReads: (effect) => effect,
+      ...overrides,
+    }),
+  );
 
 const watchedPullRequestDetail = (input: {
   readonly projectId: ProjectId;
@@ -546,6 +550,150 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
     }),
   );
 
+  it.effect("makes one wake of a pass, a comment and the merge that follow each other", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const threadId = ThreadId.make("runtime-pull-request-watch-settle");
+      const projectId = ProjectId.make("pr-watch-settle-project");
+      yield* seedProject({
+        projectId,
+        title: "Watch settle",
+        workspaceRoot: "/workspace/watch-settle",
+        defaultModelSelection: null,
+        createdAt: "2026-10-01T00:00:00.000Z",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("pr-watch-settle-create"),
+        threadId,
+        projectId,
+        title: "Watch settle",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.watch",
+        commandId: CommandId.make("pr-watch-settle-start"),
+        threadId,
+        host: "github.com",
+        repository: "pingdotgg/t3code",
+        number: 21,
+        watching: true,
+        checksPending: true,
+        link: { url: "https://github.com/pingdotgg/t3code/pull/21", source: "agent" },
+      });
+      const startedAt = DateTime.formatIso(yield* DateTime.now);
+      let status: "pending" | "success" | "failure" = "pending";
+      let state: "open" | "merged" = "open";
+      let comments: ReadonlyArray<PullRequestComment> = [];
+      const reactor = yield* PullRequestWatchReactor.makeFromSource.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            NodeServices.layer,
+            NodeCrypto.layer,
+            layerWatchSource(
+              {
+                detail: ({ number }) =>
+                  Effect.sync(() => ({
+                    ...watchedPullRequestDetail({ projectId, number, at: startedAt }),
+                    state,
+                    checks: [{ name: "lint", status, description: null, url: null }],
+                  })),
+                activity: () =>
+                  Effect.sync(() => ({
+                    comments,
+                    commentCount: comments.length,
+                    commentsTruncated: false,
+                    reviewThreads: [],
+                    commits: [],
+                  })),
+              },
+              60_000,
+            ),
+          ),
+        ),
+      );
+      const wakes = Effect.gen(function* () {
+        yield* reactor.sweep;
+        yield* worker.drain();
+        const { messages } = yield* orchestrator.getThreadRecords(threadId, ["messages"]);
+        return messages.filter((message) => message.notification != null);
+      });
+      yield* wakes;
+      yield* TestClock.adjust("2 minutes");
+      status = "success";
+      assert.lengthOf(yield* wakes, 0);
+
+      yield* TestClock.adjust("20 seconds");
+      comments = [
+        {
+          id: "question",
+          kind: "issue-comment",
+          author: { login: "reviewer", name: null, avatarUrl: null },
+          body: "Does this cover the old clients?",
+          createdAt: DateTime.formatIso(yield* DateTime.now),
+          url: null,
+          path: null,
+          reviewState: null,
+        },
+      ];
+      assert.lengthOf(yield* wakes, 0);
+
+      yield* TestClock.adjust("20 seconds");
+      state = "merged";
+      const sent = yield* wakes;
+      assert.deepEqual(
+        sent.map((message) => message.notification?.summary),
+        ["#21: merged, new comments, stopped watching"],
+      );
+      assert.include(sent[0]!.text, "Does this cover the old clients?");
+      yield* TestClock.adjust("10 minutes");
+      assert.lengthOf(yield* wakes, 1);
+
+      // A check that fails while the first read's comment still waits is news, not the baseline.
+      state = "open";
+      status = "success";
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.watch",
+        commandId: CommandId.make("pr-watch-settle-again"),
+        threadId,
+        host: "github.com",
+        repository: "pingdotgg/t3code",
+        number: 22,
+        watching: true,
+        checksPending: false,
+        link: { url: "https://github.com/pingdotgg/t3code/pull/22", source: "agent" },
+      });
+      comments = [
+        { ...comments[0]!, id: "early", createdAt: DateTime.formatIso(yield* DateTime.now) },
+      ];
+      assert.lengthOf(yield* wakes, 1);
+      yield* TestClock.adjust("20 seconds");
+      status = "failure";
+      assert.lengthOf(yield* wakes, 1);
+      yield* TestClock.adjust("1 minute");
+      assert.equal(
+        (yield* wakes).at(-1)?.notification?.summary,
+        "#22: checks failed, new comments",
+      );
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.watch",
+        commandId: CommandId.make("pr-watch-settle-end"),
+        threadId,
+        host: "github.com",
+        repository: "pingdotgg/t3code",
+        number: 22,
+        watching: false,
+      });
+    }),
+  );
+
   it.effect("baselines a new watch across restarts and reports later changes", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -905,6 +1053,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         });
         const reactor = yield* PullRequestWatchReactor.makeWithSource(service).pipe(
           Effect.provide(NodeCrypto.layer),
+          Effect.provideService(PullRequestWatchReactor.PullRequestWatchSettleMs, 0),
         );
         const summaries = Effect.map(
           orchestrator.getThreadRecords(threadId, ["messages"]),
