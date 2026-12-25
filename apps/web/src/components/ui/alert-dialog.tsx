@@ -35,7 +35,9 @@ function AlertDialogBackdrop({ className, ...props }: AlertDialogPrimitive.Backd
   return (
     <AlertDialogPrimitive.Backdrop
       forceRender
-      className={cn(DIALOG_BACKDROP_CLASS, className)}
+      // A confirm or alert can be raised over the command palette, so it joins the palette on the
+      // --z-modal layer (above the z-50 dialog backdrop) and stacks by open order, newest on top.
+      className={cn(DIALOG_BACKDROP_CLASS, "z-(--z-modal)", className)}
       data-slot="alert-dialog-backdrop"
       {...props}
     />
@@ -47,7 +49,7 @@ function AlertDialogViewport({ className, ...props }: AlertDialogPrimitive.Viewp
     <AlertDialogPrimitive.Viewport
       // Electron drag regions ignore z-index, so without no-drag a click over a header drag strip never reaches the page.
       className={cn(
-        "fixed inset-0 z-50 grid grid-rows-[1fr_auto_1fr] justify-items-center p-4 [-webkit-app-region:no-drag]",
+        "fixed inset-0 z-(--z-modal) grid grid-rows-[1fr_auto_1fr] justify-items-center p-4 [-webkit-app-region:no-drag]",
         className,
       )}
       data-slot="alert-dialog-viewport"
