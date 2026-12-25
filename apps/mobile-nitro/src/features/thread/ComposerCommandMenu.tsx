@@ -90,6 +90,7 @@ import {
 } from "../../state/composerDrafts.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { pullRequests } from "../../state/forge.ts";
+import { newChatDraftAtom } from "../../state/newChat.ts";
 import { peerLinkEnvironment } from "../../state/peerLinks.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { providerWorkspaceSnapshotRefresh } from "../../state/providerWorkspace.ts";
@@ -1031,7 +1032,10 @@ export function useComposerWorkspace(
   const worktree = useAtomValue(
     hasThread ? environmentThreadDetails.worktreePathAtom(threadRef) : NO_WORKTREE,
   );
-  return { project, cwd: worktree ?? (project?.workspaceRoot || null) };
+  const taskWorldPath = useAtomValue(newChatDraftAtom, (draft) =>
+    draft?.threadId === threadRef.threadId ? draft.taskWorldPath : null,
+  );
+  return { project, cwd: worktree ?? taskWorldPath ?? (project?.workspaceRoot || null) };
 }
 
 /**
