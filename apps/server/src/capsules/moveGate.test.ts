@@ -6,6 +6,7 @@ import {
   moveBlocker,
   moveTargetNote,
   queueHeldByUser,
+  shelveBlocker,
   threadRunsWork,
   transferBlocker,
 } from "./moveGate.ts";
@@ -69,6 +70,7 @@ describe("moveBlocker", () => {
     // A worker claimed the start since the thread last showed its wait.
     expect(moveBlocker(waiting(), undefined, undefined, [])).toBe("a turn is running");
     // A shelve, which leaves the turn here, asks without the unclaimed starts.
+    expect(shelveBlocker(waiting())).toBe("a turn is running");
     expect(moveBlocker(waiting())).toBe("a turn is running");
     // It carries on a turn that a restart cut off here.
     expect(
@@ -202,5 +204,19 @@ describe("threadRunsWork", () => {
     expect(
       threadRunsWork(records({ thread: { ...thread, move: { state: "moving", moveId: "m1" } } })),
     ).toBe(true);
+  });
+});
+
+describe("shelveBlocker", () => {
+  it("packs a finished delegated task's thread on its own host, which it can't leave", () => {
+    for (const delegated of [
+      { lineage: { parentThreadId: "parent", relationshipToParent: "subagent" } },
+      { delegatedFrom: { environmentId: "other-host", threadId: "parent" } },
+      { workflowRun: { runId: "run" } },
+    ]) {
+      const current = records({ thread: { ...thread, ...delegated } });
+      expect(moveBlocker(current)).toMatch(/stays with the thread that started it/);
+      expect(shelveBlocker(current)).toBeUndefined();
+    }
   });
 });

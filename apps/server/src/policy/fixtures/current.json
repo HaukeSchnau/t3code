@@ -71,6 +71,7 @@
     "newWorktreesStartFromOrigin": { "value": true, "locked": true },
     "offeredSourceControlProviders": { "value": {}, "locked": true },
     "placementAgentLimit": { "value": 2, "locked": true },
+    "packTaskWorlds": { "value": "all", "locked": true },
     "placementWeight": { "value": 1, "locked": true },
     "previousWorktreesDirectories": { "value": [], "locked": true },
     "projectSettingsFolded": { "value": false, "locked": true },

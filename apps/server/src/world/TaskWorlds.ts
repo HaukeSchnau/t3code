@@ -676,6 +676,7 @@ const CliStatusResponse = Schema.decodeEffect(
           dirty: Schema.Number,
           unpushedGit: Schema.Number,
           unpushedJj: Schema.Number,
+          unpushedChanges: Schema.optional(Schema.Number),
           worktrees: Schema.optional(List(Schema.String)),
           error: Schema.optional(Schema.String),
           lostOnTeardown: Schema.Boolean,
@@ -684,6 +685,8 @@ const CliStatusResponse = Schema.decodeEffect(
       notesDirty: Schema.Number,
       notesAhead: Schema.Number,
       notesError: Schema.optional(Schema.String),
+      looseFiles: Schema.optional(List(Schema.String)),
+      asOf: Schema.optional(Schema.Number),
       lostOnTeardown: Schema.Boolean,
     }),
   ),
@@ -780,20 +783,67 @@ export const addTaskWorldRepo = Effect.fn("TaskWorlds.add")(function* (input: {
   };
 });
 
-export const readTaskWorldStatus = Effect.fn("TaskWorlds.status")(function* (worldDir: string) {
+const runTaskWorldStatus = Effect.fn("TaskWorlds.runStatus")(function* (
+  worldDir: string,
+  asOf = false,
+) {
   const environment = yield* HostProcess.Environment;
   const bin = resolveWorldBinary(environment);
   const output = yield* runWorkspaceCommandOrFail({
     operation: "TaskWorlds.status",
     command: bin,
-    args: ["status", "--json", "--", worldDir],
-    timeout: "30 seconds",
+    args: ["status", ...(asOf ? ["--as-of"] : []), "--json", "--", worldDir],
+    timeout: asOf ? "5 minutes" : "30 seconds",
   });
   const parsed = yield* CliStatusResponse(output).pipe(
     Effect.mapError((cause) =>
       fail("TaskWorlds.status", "world status returned unreadable JSON.", cause),
     ),
   );
+  return parsed;
+});
+
+/** What a Task World holds that no remote has. `empty` is commits that change no file. */
+export interface TaskWorldWork {
+  readonly kind: "clean" | "empty" | "unpushed";
+  readonly detail: string;
+  /** From when on `verifyTaskWorldCapsule` sees a change this doesn't account for. */
+  readonly asOf: number;
+}
+
+export const readTaskWorldWork = Effect.fn("TaskWorlds.work")(function* (worldDir: string) {
+  const status = yield* runTaskWorldStatus(worldDir, true);
+  const { asOf } = status;
+  if (asOf === undefined) {
+    return yield* fail("TaskWorlds.work", "This host's world command is older than T3.");
+  }
+  const repos = status.repos ?? [];
+  const unread = repos.find((repo) => repo.error !== undefined);
+  const error = unread?.error ?? status.notesError;
+  if (error !== undefined) {
+    const dir = unread?.dir ?? "agent-notes";
+    return yield* fail("TaskWorlds.work", `The unpushed work of ${dir} can't be read.`, error);
+  }
+  const parts = repos.flatMap((repo) => {
+    const changes = repo.unpushedChanges ?? 0;
+    return [
+      ...(changes > 0 ? [`${repo.dir}: ${changes} commits`] : []),
+      ...(repo.dirty > 0 ? [`${repo.dir}: ${repo.dirty} files`] : []),
+    ];
+  });
+  if (status.notesDirty > 0 || status.notesAhead > 0) {
+    parts.push(`agent-notes: ${status.notesAhead} commits, ${status.notesDirty} files`);
+  }
+  const loose = status.looseFiles ?? [];
+  if (loose.length > 0) parts.push(`${loose.length} loose files`);
+  if (parts.length > 0) return { kind: "unpushed", detail: parts.join(", "), asOf } as const;
+  return repos.some((repo) => repo.unpushedJj > 0 || repo.unpushedGit > 0)
+    ? ({ kind: "empty", detail: "only commits without changes", asOf } as const)
+    : ({ kind: "clean", detail: "nothing unpushed", asOf } as const);
+});
+
+export const readTaskWorldStatus = Effect.fn("TaskWorlds.status")(function* (worldDir: string) {
+  const parsed = yield* runTaskWorldStatus(worldDir);
   const manifest = readTaskWorldManifest(worldDir);
   const repos: Array<WorldThreadRepo> = [];
   if (
@@ -1405,22 +1455,85 @@ const CliUnpackResponse = Schema.decodeUnknownEffect(
   ),
 );
 
-/** Packs a Task World into a Slim Capsule (`capsule.json` + `world.tar.gz`) via `world pack`. */
+// Free space a shelf leaves on the host's disk beside the largest archive it could write.
+export const SHELF_RESERVE_BYTES = 10 * 1024 ** 3;
+
+/**
+ * Packs a Task World into a Slim Capsule (`capsule.json` + `world.tar.gz`) via `world pack`. One for
+ * this host's shelf, whose world then goes, leaves out less and runs at the lowest priority.
+ */
 export const packTaskWorld = Effect.fn("TaskWorlds.pack")(function* (input: {
   readonly worldDir: string;
   readonly outDir: string;
+  readonly shelf?: boolean;
 }) {
   const environment = yield* HostProcess.Environment;
   const bin = resolveWorldBinary(environment);
   const output = yield* runWorkspaceCommandOrFail({
     operation: "TaskWorlds.pack",
     command: bin,
-    args: ["pack", "--out", input.outDir, "--json", "--", input.worldDir],
+    args: [
+      "pack",
+      "--out",
+      input.outDir,
+      ...(input.shelf
+        ? ["--shelf", "--background", "--reserve-bytes", String(SHELF_RESERVE_BYTES)]
+        : []),
+      "--json",
+      "--",
+      input.worldDir,
+    ],
     timeout: "30 minutes",
   });
   return yield* CliPackResponse(output).pipe(
     Effect.mapError((cause) =>
       fail("TaskWorlds.pack", "world pack returned unreadable JSON.", cause),
+    ),
+  );
+});
+
+const CliVerifyResponse = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      files: Schema.Number,
+      bytes: Schema.Number,
+      leftOut: Schema.Record(Schema.String, Schema.Number),
+    }),
+  ),
+);
+
+/** Compares a finished shelf capsule with its world, moved since from `sourceDir` to `worldDir`. */
+export const verifyTaskWorldCapsule = Effect.fn("TaskWorlds.verify")(function* (input: {
+  readonly worldDir: string;
+  readonly sourceDir: string;
+  readonly capsuleDir: string;
+  /** Refuses what changed since `readTaskWorldWork` read the world. */
+  readonly asOf?: number;
+  readonly cacheDir?: string | undefined;
+}) {
+  const environment = yield* HostProcess.Environment;
+  const cacheDir = input.cacheDir ?? environment.WORLDS_CACHE_ROOT;
+  const output = yield* runWorkspaceCommandOrFail({
+    operation: "TaskWorlds.verify",
+    command: resolveWorldBinary(environment),
+    args: [
+      "verify",
+      "--background",
+      "--source",
+      input.sourceDir,
+      "--capsule",
+      input.capsuleDir,
+      ...(input.asOf === undefined ? [] : ["--as-of", String(input.asOf)]),
+      ...(cacheDir ? ["--cache", cacheDir] : []),
+      "--json",
+      "--",
+      input.worldDir,
+    ],
+    timeout: "30 minutes",
+  });
+  return yield* CliVerifyResponse(output).pipe(
+    Effect.mapError((cause) =>
+      fail("TaskWorlds.verify", "world verify returned unreadable JSON.", cause),
     ),
   );
 });
