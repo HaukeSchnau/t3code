@@ -181,7 +181,7 @@ export class LocalPlacement extends Context.Service<
       record: Effect.Effect<void>,
     ) => Effect.Effect<string | null>;
     /** Gives the room held for an arriving thread to the turn at the head of its queue, if it lasts. */
-    readonly startArrival: (threadId: ThreadId) => Effect.Effect<void>;
+    readonly startArrival: (threadId: ThreadId, moveId: string) => Effect.Effect<void>;
     /**
      * A project for a repository this host lacks: a clone that borrows objects
      * from the worlds mirror when one has the repository, with the sender's ignored files.
@@ -442,12 +442,16 @@ const make = Effect.gen(function* () {
   );
 
   /** Turns on their way here from a host without room for them, each an agent once it arrives. */
-  const arrivingTurns = Effect.fn("LocalPlacement.arrivingTurns")(function* (nowMs: number) {
+  const arrivingTurns = Effect.fn("LocalPlacement.arrivingTurns")(function* (
+    nowMs: number,
+    onlyMoveId?: string,
+  ) {
     const since = DateTime.formatIso(DateTime.makeUnsafe(nowMs - ARRIVAL_WINDOW_MS));
     const rows = yield* sql<{ readonly count: number }>`
       SELECT COUNT(*) AS count FROM capsule_moves
       WHERE role = 'target' AND state IN ('offered', 'received', 'unpacking', 'ready')
         AND json_extract(detail_json, '$.trigger') = 'waiting' AND updated_at >= ${since}
+        AND ${onlyMoveId === undefined ? sql`1 = 1` : sql`move_id = ${onlyMoveId}`}
     `;
     return rows[0]?.count ?? 0;
   }, Effect.orDie);
@@ -719,22 +723,29 @@ const make = Effect.gen(function* () {
   const startArrival: LocalPlacement["Service"]["startArrival"] = Effect.fn(
     "LocalPlacement.startArrival",
   )(
-    function* (threadId) {
+    function* (threadId, moveId) {
       const [next] = yield* sql<{ readonly run_id: RunId }>`
         SELECT run_id FROM orchestration_v2_projection_runs
         WHERE thread_id = ${threadId} AND status = 'queued'
+          AND (json_extract(payload_json, '$.queueHeld') IS NOT 1
+            OR json_extract(payload_json, '$.heldByMove') IS 1)
         ORDER BY COALESCE(json_extract(payload_json, '$.queuePosition'), ordinal), ordinal LIMIT 1
       `;
       const load = yield* readLoad;
       if (next === undefined || Option.isNone(load)) return;
       const { report } = load.value;
+      const now = yield* Clock.currentTimeMillis;
       // Memory can have gone while the world was on its way; then the turn waits in line here.
       const note = agentMemoryNote({
         ...report,
-        launchesInFlight: Math.max(0, report.launchesInFlight - 1),
+        // An arrival that took over an hour holds no room anymore.
+        launchesInFlight: Math.max(
+          0,
+          report.launchesInFlight - (yield* arrivingTurns(now, moveId)),
+        ),
         threadMemoryBytes: yield* familyPeakBytes(threadId),
       });
-      if (note === null) yield* reserveStart(next.run_id, yield* Clock.currentTimeMillis);
+      if (note === null) yield* reserveStart(next.run_id, now);
     },
     admission.withPermits(1),
     Effect.ignore({ log: true }),
