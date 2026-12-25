@@ -43,8 +43,7 @@ plus the fork lockfile checks.
 - Server-test temporary files live below T3 Code's persistent CI cache. The worker's private `/tmp`
   is intentionally small and cannot hold concurrent copies of realistic workspaces.
 - `.calder/ci.ts` runs the QA tools directly, one step each: formatting and the type-aware lint,
-  split in two (next bullet), `knip:check`, the generated GraphQL drift checks (`graphql`), `build:desktop` with the preload
-  verifier and upstream's built web client boot check (`desktop-build`), `cargo fmt --check` and `cargo test` of the three Rust crates upstream
+  split in two (next bullet), `knip:check`, the generated GraphQL drift checks (`graphql`), `cargo fmt --check` and `cargo test` of the three Rust crates upstream
   checks (`rust`), `lint:mobile`, the `.github/scripts` tests, upstream's PR-asset rejection, the
   marketing site's `astro check`, a test step for each package with a sizeable suite, one for the small packages,
   one for the repository scripts, the release smoke, and the fork and deploy lockfile checks.
@@ -70,13 +69,14 @@ plus the fork lockfile checks.
   because npm's Electron doesn't run on NixOS. It packages an unsigned macOS app (`--target dir`)
   and launches it in m1's GUI session, where the Calder agent runs, against
   `scripts/fixtures/desktop-launch/statev2.sqlite`. The step fails when the app can't migrate that
-  database or doesn't show its seeded thread. It reads the same packages as `desktop-build`, plus
-  the packaging and check scripts and the fixture. It is a check, so a change to the server, web or
+  database or doesn't show its seeded thread. It reads the web, server and desktop packages, what they
+  depend on, the packaging and check scripts and the fixture. It is a check, so a change to the server, web or
   desktop app waits for m1 before it deploys. On m1 the package took under a minute and the launch
   seven seconds.
 - `desktop-launch-linux` runs the same check on Linux in Calder's sandboxed pull-request units, so
   a pull request proves the launch before it merges. It packages `--target dir` and launches the
-  app under Xvfb inside an FHS environment (`devShells.ci-desktop`). It covers the migration and the
+  app under Xvfb inside an FHS environment (`devShells.ci-desktop`). The packaging runs `build:desktop`, so
+  the step also runs the preload verifier and upstream's built web client boot check on those bundles. It covers the migration and the
   shared app, not macOS-only breakage, which stays with `desktop-launch`.
 - Pull requests into `main` skip `desktop-launch` and every Nix build (`forRelease` in
   `.calder/ci.ts`), since nothing deploys `main`. A release or macOS launch that breaks only there
@@ -98,14 +98,13 @@ plus the fork lockfile checks.
   `iconutil`. Keep both when upstream changes either file; they could go if pull requests' steps
   ran in a macOS VM with their own session.
 - Upstream's `changes` job skips jobs a change cannot affect; Calder reuses a step whose inputs are
-  unchanged instead. Knip reads the whole repository and runs on every change. `desktop-build` reads
-  the web, server and desktop packages, what they depend on, and the committed SPDX license
-  templates in `third-party-licenses/`. `graphql`, `rust`, `lint-mobile` and
+  unchanged instead. Knip reads the whole repository and runs on every change. The desktop launch
+  checks count the committed SPDX license templates in `third-party-licenses/` too. `graphql`, `rust`, `lint-mobile` and
   `github-scripts` read only their generator inputs, crates, native sources and workflow scripts.
 - `rust` and `lint-mobile` run in `.#ci-native`, which adds Rust, SwiftLint, ktlint and detekt to `.#ci`,
   so the other steps' workers don't fetch Rust and a JDK. Upstream lints the native sources on macOS;
   Calder lints them on Linux, where nixpkgs' SwiftLint has no SourceKit and skips the rules that need
-  it (`statement_position` in the current config). `desktop-build` builds the bundles on Linux;
+  it (`statement_position` in the current config). Release
   packaging and signing stay with `desktop-package` on the Apple builder.
 - The server, web, mobile, desktop, client-runtime and shared suites run file by file (Calder's `each`
   over `Files.imports`). A test file runs again only when it, something it imports or its package's

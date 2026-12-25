@@ -115,31 +115,6 @@ const htmlRenderAssets = Task.make("html-render-assets", {
   run: cmd`vp run html-render:generate --check`,
 }).pipe(Step.timeout("5 minutes"));
 
-/**
- * The web, server and desktop bundles build, the preload bundle exposes the desktop bridge under
- * Electron's sandbox, and the built web client boots in Chromium. Linux builds the same bundles as
- * macOS; packaging and signing stay with `desktop-package`.
- */
-const desktopBuild = Task.make("desktop-build", {
-  shell,
-  setup: install,
-  inputs: Files.union(
-    Files.workspace("apps/desktop", "apps/server", "apps/web"),
-    Files.of(
-      "assets",
-      "native/browser-secret",
-      "native/libghostty-vt/LICENSE",
-      "scripts/lib",
-      "third-party-licenses",
-      "third-party-licenses.config.json",
-    ),
-  ),
-  run: sh(
-    "vp run build:desktop && node apps/desktop/scripts/verify-preload-bundle.mjs && " +
-      "node apps/web/scripts/verify-built-boot.ts",
-  ),
-}).pipe(Step.timeout("30 minutes"));
-
 const nativeShell = flake.devShells["ci-native"];
 
 const rustCrates = ["native/resource-monitor", "native/kde-snap-shot", "native/hyprland-snap-shot"];
@@ -530,19 +505,23 @@ const desktopLaunch = Task.make("desktop-launch", {
 }).pipe(Step.timeout("30 minutes"));
 
 /**
- * The same check on Linux, unpacked (`--target dir`) and under Xvfb, so pull requests run it too.
+ * The same check on Linux, unpacked (`--target dir`) and under Xvfb. The packaging builds the web, server
+ * and desktop bundles, so two checks of those run here too: the preload bundle exposes the desktop bridge
+ * under Electron's sandbox, and the built web client boots in Chromium.
  * On Xvfb's default 640x480 screen the app collapses its sidebar and the check can't find the thread.
  */
 const desktopLaunchLinux = Task.make("desktop-launch-linux", {
   shell: flake.devShells["ci-desktop"],
   setup: install,
   inputs: desktopLaunchInputs,
-  run: cmd`desktop-fhs bash -c ${
+  run: sh(
     "set -euo pipefail; " +
-    "node scripts/build-desktop-artifact.ts --platform linux --target dir --output-dir desktop-launch-app; " +
-    'xvfb-run -a -s "-screen 0 1280x1024x24" node scripts/smoke-desktop-app.ts ' +
-    '--executable "$(echo "$PWD"/desktop-launch-app/linux*-unpacked/t3code)"'
-  }`,
+      "desktop-fhs node scripts/build-desktop-artifact.ts --platform linux --target dir --output-dir desktop-launch-app; " +
+      "node apps/desktop/scripts/verify-preload-bundle.mjs; " +
+      "node apps/web/scripts/verify-built-boot.ts; " +
+      'desktop-fhs xvfb-run -a -s "-screen 0 1280x1024x24" node scripts/smoke-desktop-app.ts ' +
+      '--executable "$(echo "$PWD"/desktop-launch-app/linux*-unpacked/t3code)"',
+  ),
   // node-pty compiles against the FHS environment's glibc, newer than upstream's Ubuntu ceiling.
   env: { T3CODE_DESKTOP_GLIBC_WITHOUT_CEILING: "1" },
 }).pipe(Step.timeout("30 minutes"));
@@ -609,7 +588,6 @@ const pipeline = Project.standard({
     knip,
     graphql,
     htmlRenderAssets,
-    desktopBuild,
     desktopLaunch,
     desktopLaunchLinux,
     rust,
