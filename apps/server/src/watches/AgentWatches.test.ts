@@ -23,6 +23,7 @@ import * as Duration from "effect/Duration";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -32,6 +33,7 @@ import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAda
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -219,6 +221,7 @@ const runtimeLayer = (cwd: string, gates: Map<ThreadId, Deferred.Deferred<void>>
 const withRuntime = <A, E>(
   body: (input: {
     readonly cwd: string;
+    readonly gates: Map<ThreadId, Deferred.Deferred<void>>;
     readonly release: Effect.Effect<void>;
     readonly createThread: (
       threadId: ThreadId,
@@ -280,6 +283,7 @@ const withRuntime = <A, E>(
         yield* createThread(targetId, "Fix login");
         return yield* body({
           cwd,
+          gates,
           release: Deferred.succeed(gate, undefined).pipe(Effect.asVoid),
           createThread,
           send,
@@ -511,6 +515,99 @@ describe("thread watches", () => {
           assert.lengthOf(yield* notificationMessages(otherWatcher), 0);
         }),
       ),
+  );
+});
+
+describe("a delegated child's watch", () => {
+  it.live.each([
+    { ends: "fires", wakes: true },
+    { ends: "passes its deadline", wakes: true },
+    { ends: "is cancelled", wakes: false },
+    { ends: "outlives a restart", wakes: true },
+  ])("holds its task until it $ends", ({ ends, wakes }) =>
+    withRuntime(({ gates, send }) =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const threads = yield* ThreadManagementService.ThreadManagementService;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        // The target's gated turn delegates; the child waits for the watcher thread's first run.
+        yield* send(targetId, "delegate");
+        const [parentRun] = (yield* threads.getThreadRecords(targetId, ["runs"])).runs;
+        const commandId = CommandId.make(`command:delegate:${ends}`);
+        const childId = IdAllocator.derive.delegatedTaskThread({ commandId });
+        const childGate = yield* Deferred.make<void>();
+        gates.set(childId, childGate);
+        yield* orchestrator.dispatch({
+          type: "delegated_task.request",
+          commandId,
+          parentThreadId: targetId,
+          parentRunId: parentRun!.id,
+          parentNodeId: parentRun!.rootNodeId!,
+          task: "Wait for CI.",
+          modelSelection: selection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          completionWake: "always",
+          createdBy: "agent",
+          creationSource: "mcp",
+        });
+
+        const deadlineAt = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const watches = yield* AgentWatches.make;
+            const { watchId, deadlineAt } = yield* watches.create({
+              watcherThreadId: childId,
+              source: { type: "thread", threadId: watcherId },
+            });
+            if (ends === "is cancelled") {
+              yield* watches.cancel({ watcherThreadId: childId, watchId });
+            }
+            yield* Deferred.succeed(childGate, undefined);
+            yield* awaitRunFinished(childId);
+            if (ends === "fires") {
+              yield* send(watcherId, "ci");
+              yield* awaitNotifications(childId, 1);
+            }
+            return deadlineAt;
+          }),
+        );
+        if (ends === "passes its deadline") {
+          yield* sql`UPDATE agent_watches SET deadline_at = '2026-01-01T00:00:00.000Z'`;
+        }
+        if (ends === "outlives a restart") {
+          yield* send(watcherId, "ci");
+          yield* awaitRunFinished(watcherId);
+        }
+        const restarted = yield* AgentWatches.make;
+        yield* restarted.start;
+
+        const ended = yield* threads
+          .streamStoredEventsFrom({
+            threadId: targetId,
+            afterSequence: 0,
+            eventType: "subagent.updated",
+          })
+          .pipe(
+            Stream.filter(
+              ({ event }) => event.type === "subagent.updated" && event.payload.result !== null,
+            ),
+            Stream.runHead,
+            Effect.map(Option.getOrThrow),
+          );
+        const childRuns = yield* threads
+          .streamStoredEventsFrom({ threadId: childId, afterSequence: 0, eventType: "run.updated" })
+          .pipe(
+            Stream.filter(
+              ({ event }) => event.type === "run.updated" && event.payload.status === "completed",
+            ),
+            Stream.take(wakes ? 2 : 1),
+            Stream.runCollect,
+          );
+        assert.isAbove(ended.sequence, Array.from(childRuns).at(-1)!.sequence);
+        // Without a deadline of its own, a forgotten watch would hold the parent for good.
+        assert.isNotNull(deadlineAt);
+      }),
+    ),
   );
 });
 
