@@ -4,6 +4,7 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell
 import { getThreadListOrderedSection } from "@t3tools/client-runtime/state/thread-list";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import { showThreadUndoNotice } from "./thread-undo-notice";
+import { threadNeedsYou } from "@t3tools/client-runtime/state/thread-inbox";
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
 import { AuthOrchestrationOperateScope, type ThreadAskId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -628,8 +629,9 @@ export function useThreadListActions(): {
         environmentId: thread.environmentId,
         input: { threadId: thread.id, askId },
       });
-    // With another ask open the thread keeps its place, so its row doesn't leave.
-    const result = (thread.openAsks ?? []).some((ask) => ask.id !== askId)
+    const openAsks = (thread.openAsks ?? []).filter((ask) => ask.id !== askId);
+    // A thread that still needs the user keeps its place, so its row doesn't leave.
+    const result = threadNeedsYou({ ...thread, openAsks })
       ? await dismiss()
       : await withThreadDismissal(
           scopedThreadKey(thread.environmentId, thread.id),

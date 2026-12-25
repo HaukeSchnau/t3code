@@ -38,7 +38,7 @@ import {
   type EnvironmentId,
   type EnvironmentMachineKind,
   type ProjectIconColor,
-  type ThreadAskId,
+  ThreadAskId,
   type ThreadGroup,
   type ThreadIssueLink,
 } from "@t3tools/contracts";
@@ -505,11 +505,12 @@ const SNOOZED_MENU_ACTIONS: UnresolvedMenuAction[] = [
   },
 ];
 
-const DISMISS_ASKS_MENU_ACTION: UnresolvedMenuAction = {
-  id: "dismiss-asks",
+// The id names the ask, so a menu left open never ends one that took its place on the row.
+const dismissAskMenuAction = (askId: ThreadAskId): UnresolvedMenuAction => ({
+  id: `dismiss-ask:${askId}`,
   title: msg("No reply needed"),
   image: "checkmark.bubble",
-};
+});
 
 const LEGACY_MENU_ACTIONS: UnresolvedMenuAction[] = [
   {
@@ -1877,7 +1878,6 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   const handleDismissAsks = useCallback(() => {
     if (shownAskId !== undefined) onDismissThreadAsks(thread, shownAskId);
   }, [onDismissThreadAsks, shownAskId, thread]);
-  const showsAsk = shownAskId !== undefined;
   const needLabel = props.needLabel ?? null;
   const handleUnsettle = useCallback(() => onUnsettleThread(thread), [onUnsettleThread, thread]);
   const handlePin = useCallback(() => onPinThread(thread), [onPinThread, thread]);
@@ -1906,7 +1906,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     snoozeSupported: props.snoozeSupported,
     snoozable: canSnooze(thread, { now: snoozeGateNow }),
     snoozed: snoozedRow,
-    showsAsk,
+    showsAsk: shownAskId !== undefined,
   });
   // List minute ticks skip unchanged rows, so a touch or swipe brings the snooze times up to date.
   const [touchedSnoozeMinute, setTouchedSnoozeMinute] = useState<string | null>(null);
@@ -2191,7 +2191,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         ...shared,
         direct: [
           localized(CARD_MENU_ACTIONS[0]!),
-          ...(showsAsk ? [localized(DISMISS_ASKS_MENU_ACTION)] : []),
+          ...(shownAskId === undefined ? [] : [localized(dismissAskMenuAction(shownAskId))]),
           ...(swipeActions.secondary === "snooze"
             ? [
                 {
@@ -2225,7 +2225,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     props.settlementSupported,
     reorderMenuItems,
     secondaryMetaItems,
-    showsAsk,
+    shownAskId,
     snoozePresetActions,
     snoozedRow,
     gt,
@@ -2249,7 +2249,12 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       if (nativeEvent.event === "settle") handleSettle();
       if (nativeEvent.event === "unsettle") handleUnsettle();
       if (nativeEvent.event === "unsnooze") handleUnsnooze();
-      if (nativeEvent.event === "dismiss-asks") handleDismissAsks();
+      if (nativeEvent.event.startsWith("dismiss-ask:")) {
+        onDismissThreadAsks(
+          thread,
+          ThreadAskId.make(nativeEvent.event.slice("dismiss-ask:".length)),
+        );
+      }
       if (nativeEvent.event === "pin") handlePin();
       if (nativeEvent.event === "unpin") handleUnpin();
       if (nativeEvent.event === "auto-settle:enabled") handleSetAutoSettle(true);
@@ -2349,7 +2354,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       handleUnpin,
       handleUnsettle,
       handleUnsnooze,
-      handleDismissAsks,
+      onDismissThreadAsks,
       markThreadUnread,
       setCustomSnoozeOpen,
       snoozePresets,

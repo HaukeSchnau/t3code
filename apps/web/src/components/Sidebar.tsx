@@ -58,7 +58,6 @@ import {
   createInboxReturnTracker,
   inboxActiveOrder,
   isThreadWorking,
-  shownAsk,
   sortThreadsByNeed,
   threadNeedLabel,
   threadNeedsYou,
@@ -3811,7 +3810,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         const isSettled = settledThreadKeysRef.current.has(threadKey);
         const isSnoozed = snoozedThreadKeysRef.current.has(threadKey);
         const isPinned = thread.pinnedAt != null;
-        const ask = shownAsk(thread);
         const snoozePresets = resolveSnoozePresets(
           new Date(),
           timestampFormat,
@@ -3839,7 +3837,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   isSettled,
                   isSnoozed,
                   canSnoozeNow: canSnooze(thread, { now: new Date().toISOString() }),
-                  showsAsk: ask !== null,
                   isRegeneratingTitle,
                   isRunning: !threadRuntimeCanArchive(thread.runtime),
                   hasCompletedRun: canMarkLatestRunUnread(thread.latestRun, thread.source),
@@ -3917,9 +3914,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             return;
           case "unsnooze":
             attemptUnsnooze(threadRef);
-            return;
-          case "dismiss-asks":
-            if (ask !== null) attemptDismissAsks(threadRef, ask.id);
             return;
           case "pin":
             attemptPin(threadRef);
