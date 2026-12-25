@@ -78,6 +78,9 @@ plus the fork lockfile checks.
   a pull request proves the launch before it merges. It packages `--target dir` and launches the
   app under Xvfb inside an FHS environment (`devShells.ci-desktop`). It covers the migration and the
   shared app, not macOS-only breakage, which stays with `desktop-launch`.
+- Pull requests into `main` skip `desktop-launch` and every Nix build (`forRelease` in
+  `.calder/ci.ts`), since nothing deploys `main`. A release or macOS launch that breaks only there
+  shows at the next refresh of `redesign`, whose pull requests and pushes run everything.
 - The fork replaces upstream's fixture with its own. Upstream's records upstream migration ids:
   a fork build skips the fork migrations at those ids and re-runs upstream's under their fork ids,
   and fails at `73_ProjectionThreadTitleState`. `apps/server/scripts/desktop-launch-fixture.ts`
