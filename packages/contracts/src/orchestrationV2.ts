@@ -66,6 +66,7 @@ import {
   ThreadAskWhy,
   ThreadOpenAsk,
 } from "./threadAsks.ts";
+import { ThreadFrontPage, ThreadObjection } from "./threadFrontPage.ts";
 import { StoredThreadTags, ThreadTag } from "./threadTags.ts";
 import { ThreadTitleRegenerationOutcome } from "./threadTitle.ts";
 import { ThreadToolOverrides } from "./agentTools.ts";
@@ -691,6 +692,10 @@ export const OrchestrationV2AppThread = Schema.Struct({
   guestShare: Schema.optional(Schema.NullOr(ThreadGuestShare)),
   /** What agents asked the user, open and recently resolved. Absent on threads that never asked. */
   asks: Schema.optional(Schema.Array(ThreadAsk)),
+  /** Absent until the agent publishes one (patches/front-page.md). */
+  frontPage: Schema.optional(ThreadFrontPage),
+  /** Decisions the user objected to, newest last. Not on shells. */
+  objections: Schema.optional(Schema.Array(ThreadObjection)),
   /**
    * When the thread last came back to the user without them acting: a run they started ended, a
    * run failed, or an agent asked. The inbox orders by it. Absent until then.
@@ -2907,6 +2912,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   pendingGuestMessageAt: Schema.optional(IsoDateTime),
   /** Asks waiting for the user, oldest first. Absent when there are none and from older servers. */
   openAsks: Schema.optional(Schema.Array(ThreadOpenAsk)),
+  /** The thread's `frontPage`. Absent without one and from older servers. */
+  frontPage: Schema.optional(ThreadFrontPage),
   /** The thread's `returnedAt`. Absent until it first returns and from older servers. */
   returnedAt: Schema.optional(IsoDateTime),
   latestVisibleMessage: Schema.NullOr(OrchestrationV2LatestVisibleMessageSummary),
@@ -3059,6 +3066,7 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   pendingGuestMessageAt: OrchestrationV2ThreadShell.fields.pendingGuestMessageAt,
   returnedAt: OrchestrationV2ThreadShell.fields.returnedAt,
   openAsks: OrchestrationV2ThreadShell.fields.openAsks,
+  frontPage: OrchestrationV2ThreadShell.fields.frontPage,
   lastSnoozeWakeAt: OrchestrationV2ThreadShell.fields.lastSnoozeWakeAt,
   deletedAt: Schema.optionalKey(OrchestrationV2ThreadShell.fields.deletedAt),
   messageCount: OrchestrationV2ThreadShell.fields.messageCount,
@@ -4408,7 +4416,8 @@ const OrchestrationV2InternalCommand = Schema.Union([
   /**
    * A page published a version (`attachmentId`) and, before anyone can see it, its ask: `ask` the
    * line it asks, "" when it withdraws the ask, absent when it keeps the page's ask. The page's ask
-   * records what the version showed (`ThreadAsk.shown`).
+   * records what the version showed (`ThreadAsk.shown`). `headline` makes the page the thread's
+   * front page; a version of the front page moves it forward with or without one.
    */
   Schema.Struct({
     type: Schema.Literal("thread.ask.page-version"),
@@ -4417,7 +4426,17 @@ const OrchestrationV2InternalCommand = Schema.Union([
     renderId: TrimmedNonEmptyString,
     attachmentId: TrimmedNonEmptyString,
     ask: Schema.optional(Schema.String.check(Schema.isMaxLength(THREAD_ASK_LINE_MAX_LENGTH))),
+    headline: Schema.optional(ThreadFrontPage.fields.headline),
+    /** Absent when the version keeps the page's title. */
+    title: Schema.optional(Schema.String),
     runId: Schema.optional(RunId),
+  }),
+  /** The user saw this version of the front page. An older version marks nothing. */
+  Schema.Struct({
+    type: Schema.Literal("thread.front-page.seen"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    attachmentId: TrimmedNonEmptyString,
   }),
   /** The run ended: a run the user started, or a failure, returns the thread (`returnedAt`). */
   Schema.Struct({

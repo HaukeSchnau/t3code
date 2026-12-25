@@ -743,6 +743,7 @@ const make = Effect.gen(function* () {
       attachmentId,
       title: input.title.trim().slice(0, HTML_RENDER_MAX_TITLE_LENGTH) || "HTML",
       height: clampHtmlRenderHeight(input.height),
+      ...(input.renderId === undefined ? {} : { renderId: input.renderId }),
     };
     // A publish that fails or is interrupted before its ask commits leaves neither an attachment
     // nor a recoverable reference.

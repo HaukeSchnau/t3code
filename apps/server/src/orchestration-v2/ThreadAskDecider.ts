@@ -14,6 +14,7 @@ import {
   type OrchestrationV2TurnItem,
   type RunId,
   type ThreadAsk,
+  type ThreadAskAnswer,
   type ThreadAskChoice,
   type ThreadAskFailedRun,
   ThreadAskId,
@@ -31,6 +32,12 @@ import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 
 import { isSlashCommandMessage, quoteSlashCommands } from "./ContextHandoffDelivery.ts";
+import {
+  objectedWith,
+  objectionOf,
+  threadAfterPageVersion,
+  withoutObjectionOf,
+} from "./ThreadFrontPage.ts";
 import { isUserReply } from "./userTurn.ts";
 
 export type ThreadAskCommand = Extract<
@@ -143,6 +150,7 @@ export function decideThreadAskCommand(input: {
   });
   if (command.type === "thread.ask.page-version") {
     if (thread.archivedAt !== null || thread.deletedAt !== null) return thread;
+    const versioned = threadAfterPageVersion(thread, command, now);
     const { renderId, attachmentId } = command;
     const isPageAsk = (ask: ThreadAsk) =>
       ask.source.type === "page" && ask.source.renderId === renderId;
@@ -167,7 +175,9 @@ export function decideThreadAskCommand(input: {
             ? undefined
             : { ...base, type: "thread.ask.withdraw", askId: waiting.id };
     const decided =
-      change === undefined ? thread : decideThreadAskCommand({ ...input, command: change });
+      change === undefined
+        ? versioned
+        : decideThreadAskCommand({ ...input, thread: versioned, command: change });
     // The page's open ask, else its latest, records what this version showed.
     const pageAsks = (decided.asks ?? []).filter(isPageAsk);
     const open = pageAsks.find((ask) => ask.status === "open");
@@ -359,9 +369,29 @@ export function dismissOpenAsks(
 }
 
 /** What binds a reply to one ask: the ask's id and the decision the user saw with it. */
-export interface AskReplyBond {
+export interface AskReplyBond extends ThreadAskAnswer {
   readonly askId: ThreadAskId;
   readonly text: string;
+}
+
+const answerOf = ({ choiceIds, decide }: ThreadAskAnswer): ThreadAskAnswer => ({
+  ...(choiceIds === undefined || choiceIds.length === 0 ? {} : { choiceIds }),
+  ...(decide === true ? { decide } : {}),
+});
+
+/** The ask as `messageId` answered it, with what it picked. */
+function answeredWith(
+  ask: ThreadAsk,
+  messageId: MessageId,
+  bound: ReadonlyArray<AskReplyBond> | undefined,
+): ThreadAsk {
+  const { answer: _previous, ...rest } = ask;
+  const answer = answerOf(bound?.find((bond) => bond.askId === ask.id) ?? {});
+  return {
+    ...rest,
+    answeredBy: messageId,
+    ...(Object.keys(answer).length === 0 ? {} : { answer }),
+  };
 }
 
 /**
@@ -373,16 +403,15 @@ export function boundAskReplies(
   context: { readonly records: ReadonlyArray<unknown> } | undefined,
 ): ReadonlyArray<AskReplyBond> | undefined {
   const bonds = (context?.records ?? []).flatMap((record) =>
-    isAskReply(record) ? [{ askId: record.askId, text: record.text }] : [],
+    isAskReply(record) ? [{ askId: record.askId, text: record.text, ...answerOf(record) }] : [],
   );
   return bonds.length === 0 && pageSendOf(context)?.versionId === undefined ? undefined : bonds;
 }
 
 /**
- * A page's send bound to the page's ask with the line its version showed, as an ask of the same
- * page recorded it when the version was published (`ThreadAsk.shown`), whatever the client named.
- * A version that showed none, or that no ask recorded (also one published before versions were
- * recorded), answers no ask. A send without a version (older apps) answers the page's open ask.
+ * A page's send bound to the page's ask with the line its version recorded (`ThreadAsk.shown`),
+ * whatever the client named. A version that showed or recorded none answers no ask, and neither does
+ * an objection. A send without a version (older apps) answers the page's open ask.
  */
 export function withPageAskBinding<
   M extends { readonly text: string; readonly context?: OrchestrationMessageContext | undefined },
@@ -393,17 +422,20 @@ export function withPageAskBinding<
     (ask) => ask.source.type === "page" && ask.source.renderId === page.renderId,
   );
   const named = message.context.records.filter(isAskReply);
-  if (page.versionId === undefined) {
+  if (page.versionId === undefined && page.objectsTo === undefined) {
     const open = pageAsks.find((ask) => ask.status === "open");
     return open === undefined || named.length > 0
       ? message
       : withOnlyAskReply({ ...message, context: message.context }, open);
   }
-  const recorded = pageAsks.flatMap((ask) =>
-    (ask.shown ?? []).flatMap((entry) =>
-      entry.attachmentId === page.versionId ? [{ ask, text: entry.text }] : [],
-    ),
-  )[0];
+  const recorded =
+    page.objectsTo === undefined
+      ? pageAsks.flatMap((ask) =>
+          (ask.shown ?? []).flatMap((entry) =>
+            entry.attachmentId === page.versionId ? [{ ask, text: entry.text }] : [],
+          ),
+        )[0]
+      : undefined;
   const bond =
     recorded === undefined || recorded.text === null
       ? null
@@ -452,15 +484,29 @@ export function threadAfterUserReply(
   return {
     ...thread,
     asks: asks.map((ask) =>
-      answered(ask) ? { ...resolve(ask, "answered", now), answeredBy: messageId } : ask,
+      answered(ask) ? answeredWith(resolve(ask, "answered", now), messageId, bound) : ask,
     ),
     updatedAt: now,
   };
 }
 
-/** Whether a message counts as the answer to an ask, so the agent must get it or the ask reopens. */
-export const answeredAnAsk = (asks: ReadonlyArray<ThreadAsk> | undefined, messageId: MessageId) =>
-  asks?.some((ask) => ask.status === "answered" && ask.answeredBy === messageId) === true;
+type AgentReplies = Pick<OrchestrationV2AppThread, "asks" | "objections">;
+
+const answeredAnAsk = (asks: ReadonlyArray<ThreadAsk>, messageId: MessageId) =>
+  asks.some((ask) => ask.status === "answered" && ask.answeredBy === messageId);
+
+/**
+ * Whether the thread counts on the agent getting this message: it answered an ask or objected to a
+ * decision. If the agent doesn't get it, `cancelledReplyEvents` takes that back.
+ */
+export const agentMustGet = (thread: AgentReplies | undefined, messageId: MessageId) =>
+  thread !== undefined &&
+  (answeredAnAsk(thread.asks ?? [], messageId) || objectedWith(thread, messageId));
+
+/** Whether the message says which ask it answers or which decision it objects to. */
+export const namesItsSubject = (
+  context: { readonly records: ReadonlyArray<unknown> } | undefined,
+) => (boundAskReplies(context)?.length ?? 0) > 0 || objectionOf(context) !== undefined;
 
 type ReplyMessage = Parameters<typeof isUserReply>[0] &
   Pick<OrchestrationV2ConversationMessage, "id" | "runId" | "createdAt">;
@@ -523,8 +569,8 @@ export function threadAfterCancelledReply(
         ((bound === undefined && ask.lostQuestion === undefined) || stillQueued(message))
       );
     });
-    if (reply !== undefined) return { ...ask, answeredBy: reply.id };
-    const { resolvedAt: _resolvedAt, answeredBy: _answeredBy, ...open } = ask;
+    if (reply !== undefined) return answeredWith(ask, reply.id, boundAskReplies(reply.context));
+    const { resolvedAt: _resolvedAt, answeredBy: _answeredBy, answer: _answer, ...open } = ask;
     return { ...open, status: "open" };
   });
   return changed ? { ...thread, asks: next, updatedAt: now } : thread;
@@ -582,7 +628,7 @@ function restampedAskReply(
   return changed ? context : null;
 }
 
-/** Passes on the asks a reply answered that the agent will not get as an answer. */
+/** Passes on the asks a reply answered that the agent will not get, and drops its objection. */
 export function cancelledReplyEvents(input: {
   readonly thread: OrchestrationV2AppThread;
   readonly messageId: MessageId;
@@ -591,7 +637,11 @@ export function cancelledReplyEvents(input: {
   readonly transcript: Pick<OrchestrationV2ThreadProjection, "messages" | "runs" | "turnItems">;
 }): ReadonlyArray<Omit<OrchestrationV2DomainEvent, "id">> {
   const { thread, now, transcript } = input;
-  const reopened = threadAfterCancelledReply(thread, input.messageId, now, transcript);
+  const reopened = withoutObjectionOf(
+    threadAfterCancelledReply(thread, input.messageId, now, transcript),
+    input.messageId,
+    now,
+  );
   if (reopened === thread) return [];
   const scope = {
     threadId: thread.id,

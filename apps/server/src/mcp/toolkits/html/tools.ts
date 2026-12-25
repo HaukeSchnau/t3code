@@ -1,4 +1,4 @@
-import { OrchestratorMcpFailure } from "@t3tools/contracts";
+import { OrchestratorMcpFailure, THREAD_FRONT_PAGE_HEADLINE_MAX_LENGTH } from "@t3tools/contracts";
 import {
   HTML_RENDER_COLUMN_WIDTH,
   HTML_RENDER_LAYOUT_GUIDE,
@@ -40,11 +40,20 @@ const Ask = Schema.String.annotate({
   description: "Set when the page collects input: what to decide, under 120 chars.",
 });
 
+const Headline = Schema.String.check(
+  Schema.isMinLength(1),
+  Schema.isMaxLength(THREAD_FRONT_PAGE_HEADLINE_MAX_LENGTH),
+).annotate({
+  description:
+    "One sentence on where this thread stands. Makes the page the thread's front page, which the user opens instead of the transcript. Call again with a headline to replace it.",
+});
+
 const HtmlRenderOutput = Schema.Struct({
   attachmentId: Schema.String,
   title: Schema.String,
   height: Schema.Number,
   heights: Schema.optional(Schema.Array(Schema.Tuple([Schema.Int, Schema.Int]))),
+  renderId: Schema.optional(Schema.String),
 });
 
 const PAGE_RULES = [
@@ -108,6 +117,7 @@ const HtmlRenderTool = Tool.make(HTML_RENDER_TOOL_NAME, {
     ...pageSource,
     title: Title,
     height: Height,
+    headline: Schema.optional(Headline),
     ask: Schema.optional(Ask),
   }),
   success: Schema.Struct({

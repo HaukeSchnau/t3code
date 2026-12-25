@@ -77,7 +77,7 @@ import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 import { HTML_RENDER_TOOL_NAME } from "@t3tools/shared/htmlRender";
 import {
-  htmlRenderFromToolItem,
+  publishedHtmlRenderFromToolItem,
   SEND_TO_USER_TOOL_NAME,
   sentMessageFromToolItem,
 } from "@t3tools/shared/toolOutput";
@@ -1679,7 +1679,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       if (status === "running" || mcpServerName === undefined) return;
       // A script that returns the reference already renders through its own item.
       const returnedPage =
-        turnItem.type === "dynamic_tool" ? htmlRenderFromToolItem(turnItem) : undefined;
+        turnItem.type === "dynamic_tool" ? publishedHtmlRenderFromToolItem(turnItem) : undefined;
       const pages = openCodeCodeModeHtmlRenders(result?.metadata, mcpServerName);
       const recoveredItems: Array<{
         readonly index: number;

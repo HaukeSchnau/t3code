@@ -1334,7 +1334,7 @@ const layerForkWsRpc = (currentSessionId: AuthSessionId) =>
             trigger: "user",
           }),
         [WS_METHODS.threadMoveTargets]: (input) => threadMoves.targets(input.threadId),
-        [WS_METHODS.htmlRenderMarkSeen]: (input) => htmlRenderPages.markSeen(input),
+        [WS_METHODS.htmlRenderMarkSeen]: (input) => htmlRenderBridge.markSeen(input),
         [WS_METHODS.htmlRenderListPages]: (input) => htmlRenderPages.list(input),
         [WS_METHODS.htmlRenderSubscribePageChanges]: (input) =>
           htmlRenderPages.changes(input.threadId),

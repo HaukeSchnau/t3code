@@ -8,6 +8,7 @@ import * as HtmlRenderIndex from "../../../htmlRender/HtmlRenderIndex.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import { threadManagementFailure } from "../../OrchestratorMcpService.ts";
 import { loadCaller } from "../../threadAccess.ts";
 import { HtmlPreviewToolkit, HtmlRenderToolkit, type HtmlToolkit } from "./tools.ts";
 
@@ -62,21 +63,31 @@ const pageSource = Effect.fn("HtmlToolkit.pageSource")(function* (input: {
   return { path: input.path, localImages };
 });
 
+/** What a call says about the version it publishes. */
+interface PublishedVersion {
+  readonly threadId: ThreadId;
+  /** Absent for a new page, whose first version is its render. */
+  readonly renderId?: string | undefined;
+  readonly ask: string | undefined;
+  /** Makes the page the thread's front page. */
+  readonly headline?: string | undefined;
+  /** Whether the call named a title; a later version without one keeps the page's. */
+  readonly titled: boolean;
+}
+
 /**
  * Records a version's ask: the line it asks, a withdrawal (""), or that it keeps the page's ask,
- * and with it what the version showed (`ThreadAsk.shown`), before the tool returns the version.
- * Its failure fails the publish, so the agent retries.
+ * and with it what the version showed (`ThreadAsk.shown`) and the thread's front page, before the
+ * tool returns the version. Its failure fails the publish, so the agent retries.
  */
 const syncPageAsk = (
   threads: ThreadManagementService.ThreadManagementService["Service"],
-  input: {
-    readonly threadId: ThreadId;
-    /** Absent for a new page, whose first version is its render. */
-    readonly renderId?: string;
-    readonly ask: string | undefined;
-  },
+  input: PublishedVersion,
 ) =>
-  Effect.fn("HtmlToolkit.syncPageAsk")(function* (reference: { readonly attachmentId: string }) {
+  Effect.fn("HtmlToolkit.syncPageAsk")(function* (reference: {
+    readonly attachmentId: string;
+    readonly title: string;
+  }) {
     // The page's ask takes the place of the calling run's Done.
     const runId = yield* threads.getThreadShell(input.threadId).pipe(
       Effect.map((shell) => shell?.activeRunId ?? undefined),
@@ -90,6 +101,8 @@ const syncPageAsk = (
         renderId: input.renderId ?? reference.attachmentId,
         attachmentId: reference.attachmentId,
         ...(input.ask === undefined ? {} : { ask: htmlRenderAskText(input.ask) }),
+        ...(input.headline === undefined ? {} : { headline: input.headline }),
+        ...(input.titled ? { title: reference.title } : {}),
         ...(runId === undefined ? {} : { runId }),
       })
       .pipe(Effect.mapError((cause) => new HtmlRender.HtmlRenderStoreError({ cause })));
@@ -104,14 +117,7 @@ const commitVersion =
   (
     pages: HtmlRenderIndex.HtmlRenderIndex["Service"],
     threads: ThreadManagementService.ThreadManagementService["Service"],
-    input: {
-      readonly threadId: ThreadId;
-      /** Absent for a new page, whose first version is its render. */
-      readonly renderId?: string;
-      readonly ask: string | undefined;
-      /** Whether the call named a title; a later version without one keeps the page's. */
-      readonly titled: boolean;
-    },
+    input: PublishedVersion,
   ) =>
   (reference: { readonly attachmentId: string; readonly title: string }) =>
     pages.withPage(
@@ -168,15 +174,26 @@ const handlers = {
       const threads = yield* ThreadManagementService.ThreadManagementService;
       const pages = yield* HtmlRenderIndex.HtmlRenderIndex;
       const source = yield* pageSource(input);
+      const headline = input.headline?.replace(/\s+/g, " ").trim() || undefined;
+      // A thread has one front page, so another headline publishes that page's next version.
+      const renderId =
+        headline === undefined
+          ? undefined
+          : (yield* threads
+              .getThreadShell(thread.threadId)
+              .pipe(Effect.mapError(threadManagementFailure)))?.frontPage?.renderId;
       const reference = yield* htmlRender
         .publish({
           ...source,
           threadId: thread.threadId,
+          renderId,
           title: input.title,
           height: input.height,
           beforeShown: commitVersion(pages, threads, {
             threadId: thread.threadId,
+            renderId,
             ask: input.ask,
+            headline,
             titled: true,
           }),
         })

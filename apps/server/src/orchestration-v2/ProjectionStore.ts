@@ -2586,6 +2586,10 @@ function returnedAtField(thread: Pick<OrchestrationV2AppThread, "returnedAt">) {
   return thread.returnedAt === undefined ? {} : { returnedAt: thread.returnedAt };
 }
 
+function frontPageField(thread: Pick<OrchestrationV2AppThread, "frontPage">) {
+  return thread.frontPage === undefined ? {} : { frontPage: thread.frontPage };
+}
+
 function lastSnoozeWakeField(thread: Pick<OrchestrationV2AppThread, "lastSnoozeWakeAt">) {
   return thread.lastSnoozeWakeAt == null ? {} : { lastSnoozeWakeAt: thread.lastSnoozeWakeAt };
 }
@@ -2848,6 +2852,7 @@ export function threadShellFromProjection(
     ...guestMessageFields(projection.thread.guestShare),
     ...openAsksField(projection.thread.asks),
     ...returnedAtField(projection.thread),
+    ...frontPageField(projection.thread),
     // Thread detail owns message bodies. Keeping them out of shell rows makes
     // initial hydration and streaming updates independent of transcript size.
     latestVisibleMessage: null,
@@ -3155,6 +3160,7 @@ function shellFromState(input: {
     ...guestMessageFields(input.state.thread.guestShare),
     ...openAsksField(input.state.thread.asks),
     ...returnedAtField(input.state.thread),
+    ...frontPageField(input.state.thread),
     latestVisibleMessage: null,
     latestUserMessageAt: input.state.latestUserMessageAt,
     latestUserAuthoredMessageAt: input.state.latestUserAuthoredMessageAt,

@@ -120,6 +120,15 @@ export const ThreadAskChoice = Schema.Struct({
 });
 export type ThreadAskChoice = typeof ThreadAskChoice.Type;
 
+/** What the user picked. Empty when they wrote the answer. */
+export const ThreadAskAnswer = Schema.Struct({
+  /** The choices picked, by id. */
+  choiceIds: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+  /** The user left the decision to the agent. */
+  decide: Schema.optional(Schema.Boolean),
+});
+export type ThreadAskAnswer = typeof ThreadAskAnswer.Type;
+
 export const ThreadAsk = Schema.Struct({
   id: ThreadAskId,
   source: ThreadAskSource,
@@ -143,6 +152,8 @@ export const ThreadAsk = Schema.Struct({
    * when the agent closed it as answered.
    */
   answeredBy: Schema.optional(MessageId),
+  /** What `answeredBy` picked, as its record said. Absent when it picked nothing. */
+  answer: Schema.optional(ThreadAskAnswer),
   /**
    * A page ask's record of what each version of the page showed, newest last and bounded: the
    * line, or null for none. A page's send answers with the line its version showed. Absent on

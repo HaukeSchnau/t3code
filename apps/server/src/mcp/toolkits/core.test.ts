@@ -440,7 +440,29 @@ const makeLayerHtmlToolkit = (record: HtmlToolkitRecord = { dispatched: [], inde
       }),
     ],
     // The page asks are recorded here rather than run through the orchestrator.
-    wrapThreads: () => ({
+    wrapThreads: (real) => ({
+      getThreadShell: (id) =>
+        real.getThreadShell(id).pipe(
+          Effect.map((shell) => {
+            const published = record.dispatched.findLast(
+              (command) =>
+                command.type === "thread.ask.page-version" && command.headline !== undefined,
+            );
+            return shell === null || published?.type !== "thread.ask.page-version"
+              ? shell
+              : {
+                  ...shell,
+                  frontPage: {
+                    renderId: published.renderId,
+                    attachmentId: published.attachmentId,
+                    title: published.title ?? "",
+                    headline: published.headline ?? "",
+                    changedAt: "2026-12-25T18:40:00.000Z",
+                    seenAt: null,
+                  },
+                };
+          }),
+        ),
       dispatch: (command) =>
         record.refuseDispatch === true
           ? Effect.fail(
@@ -610,6 +632,42 @@ it.effect("indexes each version and keeps the title an update leaves out", () =>
       { threadId, attachmentId: secondId, renderId, title: undefined },
       { threadId, attachmentId: expect.any(String), renderId, title: "Quiz 3" },
     ]);
+  }).pipe(Effect.provide(makeLayerHtmlToolkit(record)));
+});
+
+it.effect("publishes each page with a headline as the next version of the front page", () => {
+  const record: HtmlToolkitRecord = { dispatched: [], indexed: [] };
+  return Effect.gen(function* () {
+    const show = (args: Record<string, unknown>) =>
+      callHtmlTool("html_render", { html: "<p>x</p>", title: "Status", height: 240, ...args }).pipe(
+        Effect.map((result) => ({
+          toolName: "t3-code.html_render",
+          output: result.structuredContent,
+        })),
+      );
+    const first = yield* show({ headline: "Two changes wait\n for your yes." });
+    const renderId = htmlRenderFromToolItem(first)!.attachmentId;
+    const chart = yield* show({});
+    const next = yield* show({ headline: "All done." });
+
+    expect(htmlRenderFromToolItem(chart)?.attachmentId).not.toBe(renderId);
+    // Clients join it to the page's row as they do an update.
+    expect(htmlRenderFromToolItem(next)).toBeUndefined();
+    const update = htmlRenderUpdateFromToolItem(next);
+    expect(update).toMatchObject({ renderId, title: "Status" });
+    expect(update?.attachmentId).not.toBe(renderId);
+    expect(record.dispatched).toMatchObject([
+      { renderId, attachmentId: renderId, headline: "Two changes wait for your yes." },
+      { renderId: htmlRenderFromToolItem(chart)!.attachmentId },
+      { renderId, attachmentId: update?.attachmentId, headline: "All done." },
+    ]);
+    // A provider that loses the result gets the version back, not a page of its own.
+    const sessions = yield* McpProviderSessions.McpProviderSessions;
+    yield* sessions.takeHtmlRender(threadId, { html: "<p>x</p>", title: "Status", height: 240 });
+    yield* sessions.takeHtmlRender(threadId, { html: "<p>x</p>", title: "Status", height: 240 });
+    expect(
+      yield* sessions.takeHtmlRender(threadId, { html: "<p>x</p>", title: "Status", height: 240 }),
+    ).toMatchObject({ attachmentId: update?.attachmentId, renderId });
   }).pipe(Effect.provide(makeLayerHtmlToolkit(record)));
 });
 

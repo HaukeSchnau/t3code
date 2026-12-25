@@ -1,7 +1,9 @@
 import {
+  CommandId,
   HtmlRenderRequestError,
   type HtmlRenderCallToolInput,
   type HtmlRenderCallToolResult,
+  type HtmlRenderMarkSeenInput,
   type HtmlRenderSetStateInput,
   type HtmlRenderState as HtmlRenderStateMap,
   type HtmlRenderStateInput,
@@ -24,6 +26,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as McpToolDirectory from "../mcp/McpToolDirectory.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as HtmlRenderIndex from "./HtmlRenderIndex.ts";
 import * as HtmlRenderSources from "./HtmlRenderSources.ts";
 import * as HtmlRenderState from "./HtmlRenderState.ts";
 
@@ -88,6 +91,10 @@ export class HtmlRenderBridge extends Context.Service<
     readonly setState: (
       input: HtmlRenderSetStateInput,
     ) => Effect.Effect<void, HtmlRenderRequestError>;
+    /** Marks a version seen in the page index and, for the front page, on its thread. */
+    readonly markSeen: (
+      input: HtmlRenderMarkSeenInput,
+    ) => Effect.Effect<void, HtmlRenderRequestError>;
     /** Runs one allowed T3 tool for the signed-in viewer, scoped to the render's thread. */
     readonly callTool: (
       input: HtmlRenderCallToolInput,
@@ -118,6 +125,7 @@ const schemaProperties = (tool: McpToolDirectory.McpToolEntry["tool"]) => {
 const make = Effect.gen(function* () {
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const states = yield* HtmlRenderState.HtmlRenderState;
+  const pages = yield* HtmlRenderIndex.HtmlRenderIndex;
   const sources = yield* HtmlRenderSources.HtmlRenderSources;
   const directory = yield* McpToolDirectory.McpToolDirectory;
   const environmentId = yield* (yield* ServerEnvironment.ServerEnvironment).getEnvironmentId;
@@ -157,6 +165,26 @@ const make = Effect.gen(function* () {
     yield* states
       .set(input)
       .pipe(Effect.mapError((cause) => fail(input.threadId, "request-failed", cause)));
+  });
+
+  const markSeen = Effect.fn("HtmlRenderBridge.markSeen")(function* (
+    input: HtmlRenderMarkSeenInput,
+  ) {
+    yield* pages.markSeen(input);
+    const failed = (cause: unknown) => fail(input.threadId, "request-failed", cause);
+    const shell = yield* threads.getThreadShell(input.threadId).pipe(Effect.mapError(failed));
+    const page = shell?.frontPage;
+    // Read from the thread, not from the index's answer: an index write that failed at publish, or
+    // a crash between the two writes, would otherwise leave the front page new for good.
+    if (page?.attachmentId !== input.attachmentId || page.seenAt !== null) return;
+    yield* threads
+      .dispatch({
+        type: "thread.front-page.seen",
+        commandId: CommandId.make(`front-page-seen:${input.attachmentId}`),
+        threadId: input.threadId,
+        attachmentId: input.attachmentId,
+      })
+      .pipe(Effect.mapError(failed));
   });
 
   const takeCall = Effect.fn("HtmlRenderBridge.takeCall")(function* (key: string) {
@@ -307,7 +335,7 @@ const make = Effect.gen(function* () {
       }),
     );
 
-  return HtmlRenderBridge.of({ getState, setState, callTool, subscribe });
+  return HtmlRenderBridge.of({ getState, setState, markSeen, callTool, subscribe });
 });
 
 export const layer = Layer.effect(HtmlRenderBridge, make).pipe(

@@ -30,6 +30,7 @@ import * as Statement from "effect/sql/Statement";
 import * as TestClock from "effect/testing/TestClock";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import {
+  askRepliesMessage,
   askReplyMessage,
   formatComposerContextReference,
   withAskReply,
@@ -769,4 +770,145 @@ it.effect(
       yield* end("late", "failed", { settledBeforeReturn: true });
       assert.equal((yield* thread).settledOverride, "settled");
     }).pipe(Effect.provide(layerTest)),
+);
+
+const cancelQueued = (orchestrator: Orchestrator.OrchestratorV2["Service"], messageId: string) =>
+  Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const queued = (yield* projections.getThreadProjection(threadId)).runs.find(
+      (run) => run.userMessageId === MessageId.make(messageId),
+    );
+    assert.isDefined(queued);
+    yield* orchestrator.dispatch({
+      type: "queued-run.cancel",
+      commandId: CommandId.make(`cancel:${messageId}`),
+      threadId,
+      runId: queued.id,
+    });
+  });
+
+it.effect("a thread has one front page, which each version makes new until someone sees it", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* setup;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const version = (renderId: string, attachmentId: string, headline?: string) =>
+      orchestrator.dispatch({
+        type: "thread.ask.page-version",
+        commandId: CommandId.make(`version:${attachmentId}`),
+        threadId,
+        renderId,
+        attachmentId,
+        ...(headline === undefined ? {} : { headline, title: `${renderId} page` }),
+      });
+    const seen = (attachmentId: string) =>
+      orchestrator.dispatch({
+        type: "thread.front-page.seen",
+        commandId: CommandId.make(`seen:${attachmentId}`),
+        threadId,
+        attachmentId,
+      });
+    const frontPage = Effect.gen(function* () {
+      const listed = (yield* projections.getThreadShell(threadId))?.frontPage;
+      const full = ProjectionStore.threadShellFromProjection(
+        yield* projections.getThreadProjection(threadId),
+      ).frontPage;
+      // Lists and the open thread read the same page.
+      assert.deepEqual(listed, full);
+      return listed && [listed.attachmentId, listed.headline, listed.seenAt !== null];
+    });
+
+    yield* version("chart", "chart");
+    assert.isUndefined(yield* frontPage);
+    yield* version("status", "status", "Two changes wait for your yes.");
+    assert.deepEqual(yield* frontPage, ["status", "Two changes wait for your yes.", false]);
+
+    const activeAt = (yield* projections.getThread(threadId)).updatedAt;
+    yield* TestClock.adjust("1 minute");
+    yield* seen("status");
+    assert.deepEqual(yield* frontPage, ["status", "Two changes wait for your yes.", true]);
+    // Looking at the page is no activity.
+    assert.deepEqual((yield* projections.getThread(threadId)).updatedAt, activeAt);
+
+    // `html_render_update` names no headline: the page keeps it and is new again.
+    yield* version("status", "v2");
+    yield* version("chart", "chart-2");
+    yield* seen("status");
+    assert.deepEqual(yield* frontPage, ["v2", "Two changes wait for your yes.", false]);
+    yield* version("other", "other", "All done.");
+    assert.deepEqual(yield* frontPage, ["other", "All done.", false]);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("an answered ask keeps what the user picked until its message is cancelled", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* setup;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const answers = Effect.map(projections.getThread(threadId), (thread) =>
+      (thread.asks ?? []).map((ask) => [String(ask.id), ask.status, ask.answer] as const),
+    );
+    yield* send(orchestrator, "first");
+    yield* raisePageAsk(orchestrator, "layout");
+    yield* raisePageAsk(orchestrator, "color");
+    const ask = (id: string) => ({
+      id: ThreadAskId.make(id),
+      text: `Pick one of 3 layouts (${id})`,
+    });
+    // One message can answer several asks.
+    yield* send(orchestrator, "picked", {
+      queued: true,
+      ...askRepliesMessage([
+        { ask: ask("layout"), text: "Timeline", choiceIds: ["3"] },
+        { ask: ask("color"), text: "You decide", decide: true },
+      ]),
+    });
+    assert.deepEqual(yield* answers, [
+      ["layout", "answered", { choiceIds: ["3"] }],
+      ["color", "answered", { decide: true }],
+    ]);
+    yield* cancelQueued(orchestrator, "picked");
+    assert.deepEqual(yield* answers, [
+      ["layout", "open", undefined],
+      ["color", "open", undefined],
+    ]);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("an objection stays with its decision, answers no ask and goes with its message", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* setup;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const objections = Effect.map(projections.getThread(threadId), (thread) => thread.objections);
+    yield* send(orchestrator, "first");
+    yield* orchestrator.dispatch({
+      type: "thread.ask.page-version",
+      commandId: CommandId.make("version:status"),
+      threadId,
+      renderId: "status",
+      attachmentId: "status",
+      ask: "Merge tonight?",
+      headline: "Two changes wait for your yes.",
+    });
+    const objecting = {
+      version: 1 as const,
+      contextId: ComposerContextId.make("html-render_status"),
+      label: "From Status",
+      kind: "html-render" as const,
+      renderId: "status",
+      title: "Status",
+      versionId: "status",
+      objectsTo: "Merged the phone fix by hand",
+    };
+    yield* send(orchestrator, "object", {
+      queued: true,
+      text: `${formatComposerContextReference(objecting)} I object to this.`,
+      context: { version: 1, records: [objecting] },
+    });
+    assert.deepEqual(yield* objections, [
+      { decision: "Merged the phone fix by hand", messageId: MessageId.make("object") },
+    ]);
+    // The page's own ask would otherwise take this send as its answer.
+    assert.deepEqual(yield* openAskIds, ["page:status"]);
+    yield* cancelQueued(orchestrator, "object");
+    assert.deepEqual(yield* objections, []);
+  }).pipe(Effect.provide(layerTest)),
 );

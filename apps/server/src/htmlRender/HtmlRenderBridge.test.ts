@@ -30,6 +30,7 @@ import { runMigrations } from "../persistence/Migrations.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as HtmlRenderBridge from "./HtmlRenderBridge.ts";
+import * as HtmlRenderIndex from "./HtmlRenderIndex.ts";
 import * as HtmlRenderSources from "./HtmlRenderSources.ts";
 
 const threadId = ThreadId.make("html-render-bridge-thread");
@@ -51,13 +52,37 @@ const layerEnvironment = Layer.mock(ServerEnvironment.ServerEnvironment)({
 
 const layerSources = Layer.mock(HtmlRenderSources.HtmlRenderSources)({});
 
+/** The front page's versions the thread was told someone saw. */
+const seenVersions: Array<string> = [];
+
 const layerBridge = HtmlRenderBridge.layer.pipe(
+  Layer.provide(HtmlRenderIndex.layer),
   Layer.provideMerge(McpToolDirectory.layer),
   Layer.provide(layerSources),
   Layer.provide(layerEnvironment),
   Layer.provide(
     Layer.mock(ThreadManagement.ThreadManagementService)({
-      getThreadShell: (id) => Effect.succeed(id === threadId ? shell : null),
+      getThreadShell: (id) =>
+        Effect.succeed(
+          id === threadId
+            ? {
+                ...shell,
+                frontPage: {
+                  renderId,
+                  attachmentId: "newest",
+                  title: "Status",
+                  headline: "All done.",
+                  changedAt: "2026-12-25T18:40:00.000Z",
+                  seenAt: seenVersions.length === 0 ? null : "2026-12-25T18:41:00.000Z",
+                },
+              }
+            : null,
+        ),
+      dispatch: (command) =>
+        Effect.sync(() => {
+          if (command.type === "thread.front-page.seen") seenVersions.push(command.attachmentId);
+          return { sequence: 1 } as never;
+        }),
     }),
   ),
   Layer.provideMerge(database),
@@ -116,6 +141,17 @@ it.layer(layerBridge)("HtmlRenderBridge", (it) => {
       expect(yield* bridge.getState({ threadId, renderId })).toEqual({ answer: "B" });
       yield* bridge.setState({ threadId, renderId, state: {} });
       expect(yield* bridge.getState({ threadId, renderId })).toEqual({});
+    }),
+  );
+
+  it.effect("tells the thread once that its front page's newest version was seen", () =>
+    Effect.gen(function* () {
+      yield* runMigrations();
+      const bridge = yield* HtmlRenderBridge.HtmlRenderBridge;
+      for (const attachmentId of [renderId, "newest", "newest"]) {
+        yield* bridge.markSeen({ threadId, renderId, attachmentId });
+      }
+      expect(seenVersions).toEqual(["newest"]);
     }),
   );
 
@@ -284,6 +320,7 @@ it.effect("runs a page's call through the handlers /mcp registered, with their a
   }).pipe(
     Effect.provide(
       HtmlRenderBridge.layer.pipe(
+        Layer.provide(Layer.mock(HtmlRenderIndex.HtmlRenderIndex)({})),
         Layer.provideMerge(
           McpHttpServer.layerThreadToolkit.pipe(
             Layer.provide(Layer.mock(ThreadSearch.ThreadSearch)({})),
