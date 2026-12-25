@@ -4,15 +4,21 @@ import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 
-const { enqueueNewChat, importsPending, moveDraftAttachments, restoreDraftAttachments } =
-  vi.hoisted(() => ({
-    importsPending: { value: false },
-    moveDraftAttachments: vi.fn(),
-    enqueueNewChat: vi.fn<typeof import("./threadOutbox.ts").enqueueNewChat>(async () => ({
-      queued: true,
-    })),
-    restoreDraftAttachments: vi.fn(),
-  }));
+const {
+  enqueueNewChat,
+  importsPending,
+  moveDraftAttachments,
+  randomUUID,
+  restoreDraftAttachments,
+} = vi.hoisted(() => ({
+  importsPending: { value: false },
+  randomUUID: vi.fn(() => "thread"),
+  moveDraftAttachments: vi.fn(),
+  enqueueNewChat: vi.fn<typeof import("./threadOutbox.ts").enqueueNewChat>(async () => ({
+    queued: true,
+  })),
+  restoreDraftAttachments: vi.fn(),
+}));
 
 const photo = {
   id: "photo",
@@ -27,7 +33,7 @@ const photo = {
 };
 
 vi.mock("../platform/native.ts", () => ({
-  randomUUID: () => "thread",
+  randomUUID,
   t3Platform: () => ({
     readCacheFile: async () => {
       const draft = appAtomRegistry.get(newChatDraftAtom);
@@ -271,9 +277,12 @@ it("takes the draft's text and files along to a world on another machine", () =>
 
   const secret = pastedSecretReference("API_KEY", `/home/me/secrets/files/${"0".repeat(32)}`);
   drafts.setComposerDraftText(`tower:${threadId}`, secret);
+  randomUUID.mockReturnValueOnce("opened");
   expect(
     moveNewChatToProject({ environmentId: EnvironmentId.make("env"), id: ProjectId.make("world") }),
   ).toBe(true);
+  const { threadId: opened } = appAtomRegistry.get(newChatDraftAtom)!;
+  expect(drafts.readComposerDraft(`env:${opened}`).text).toBe("");
+  expect(moveNewChatToProject(world)).toBe(true);
   expect(drafts.readComposerDraft(`tower:${threadId}`).text).toBe(secret);
-  expect(drafts.readComposerDraft(`env:${threadId}`).text).toBe("");
 });
