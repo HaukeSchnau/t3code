@@ -1,6 +1,7 @@
 import {
   buildHomeProjectScopes,
   resolveHomeProjectFilterScope,
+  selectOpenProjectScopeMember,
 } from "@t3tools/client-runtime/state/home-project-scopes";
 import {
   projectHasReadyProvider,
@@ -25,6 +26,7 @@ import {
   connectedEnvironmentIdsAtom,
   environmentOperateScopesAtom,
   environmentServerConfigsAtom,
+  workspaceConnections,
 } from "./threadList.ts";
 import { environmentProjects, environmentThreadShells } from "./threads.ts";
 
@@ -122,13 +124,28 @@ export function readNewChatWorldSeed(): EnvironmentProject | null {
   const worlds = readNewThreadWorlds(null);
   const last = lastNewThreadWorld(worlds);
   if (last === undefined) return null;
-  const { projectGroupingMode, threadListFilters } = readPreferences();
+  const { lastThreadProject, projectGroupingMode, threadListFilters } = readPreferences();
+  const environmentId =
+    appAtomRegistry
+      .get(workspaceConnections.environmentsAtom)
+      .find((entry) => entry.isEnabled && entry.environmentId === threadListFilters.environmentId)
+      ?.environmentId ?? null;
   const filtered = resolveHomeProjectFilterScope(
-    buildHomeProjectScopes({ projects: worlds.projects, environmentId: null, projectGroupingMode }),
+    buildHomeProjectScopes({ projects: worlds.projects, environmentId, projectGroupingMode }),
     worlds.projects,
     { selectedProjectKey: threadListFilters.projectKey, projectGroupingMode },
   );
-  return readNewThreadProject(filtered?.representative ?? last.project);
+  const connectedIds = new Set(appAtomRegistry.get(connectedEnvironmentIdsAtom));
+  const remembered = [...connectedIds].some((id) => id === lastThreadProject?.environmentId);
+  const project =
+    filtered &&
+    selectOpenProjectScopeMember(
+      filtered,
+      environmentId,
+      connectedIds,
+      remembered ? (lastThreadProject ?? undefined) : undefined,
+    );
+  return readNewThreadProject(project ?? last.project);
 }
 
 export function readNextWorldProject(draft: {
