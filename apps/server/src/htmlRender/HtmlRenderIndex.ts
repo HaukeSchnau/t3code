@@ -161,12 +161,21 @@ export class HtmlRenderIndex extends Context.Service<
       renderId: string,
       effect: Effect.Effect<A, E, R>,
     ) => Effect.Effect<A, E, R>;
+    /**
+     * Runs `effect` as the thread's only publish with a headline, from reading which page is the
+     * front page until its version is committed. It takes the page's lock inside.
+     */
+    readonly withFrontPage: <A, E, R>(
+      threadId: ThreadId,
+      effect: Effect.Effect<A, E, R>,
+    ) => Effect.Effect<A, E, R>;
   }
 >()("t3/htmlRender/HtmlRenderIndex") {}
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const pageLocks = yield* KeyedLock.make<string>();
+  const frontPageLocks = yield* KeyedLock.make<ThreadId>();
   const changedThreads = yield* PubSub.unbounded<ThreadId>();
   const changed = (threadId: ThreadId) => PubSub.publish(changedThreads, threadId);
 
@@ -408,6 +417,7 @@ const make = Effect.gen(function* () {
     changes,
     threadChanged,
     withPage: pageLocks.withLock,
+    withFrontPage: frontPageLocks.withLock,
   });
 });
 

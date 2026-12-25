@@ -175,29 +175,33 @@ const handlers = {
       const pages = yield* HtmlRenderIndex.HtmlRenderIndex;
       const source = yield* pageSource(input);
       const headline = input.headline?.replace(/\s+/g, " ").trim() || undefined;
-      // A thread has one front page, so another headline publishes that page's next version.
-      const renderId =
-        headline === undefined
-          ? undefined
-          : (yield* threads
-              .getThreadShell(thread.threadId)
-              .pipe(Effect.mapError(threadManagementFailure)))?.frontPage?.renderId;
-      const reference = yield* htmlRender
-        .publish({
-          ...source,
-          threadId: thread.threadId,
-          renderId,
-          title: input.title,
-          height: input.height,
-          beforeShown: commitVersion(pages, threads, {
+      const publish = (renderId: string | undefined) =>
+        htmlRender
+          .publish({
+            ...source,
             threadId: thread.threadId,
             renderId,
-            ask: input.ask,
-            headline,
-            titled: true,
-          }),
-        })
-        .pipe(Effect.mapError(toFailure));
+            title: input.title,
+            height: input.height,
+            beforeShown: commitVersion(pages, threads, {
+              threadId: thread.threadId,
+              renderId,
+              ask: input.ask,
+              headline,
+              titled: true,
+            }),
+          })
+          .pipe(Effect.mapError(toFailure));
+      const reference = yield* headline === undefined
+        ? publish(undefined)
+        : // A thread has one front page, so another headline publishes that page's next version.
+          pages.withFrontPage(
+            thread.threadId,
+            threads.getThreadShell(thread.threadId).pipe(
+              Effect.mapError(threadManagementFailure),
+              Effect.flatMap((shell) => publish(shell?.frontPage?.renderId)),
+            ),
+          );
       return { htmlRender: reference, message: SHOWN_MESSAGE };
     }),
   ),

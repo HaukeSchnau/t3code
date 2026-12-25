@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
+  ComposerContextId,
   EnvironmentId,
   type OrchestrationV2ServerCommand,
   ProviderInstanceId,
@@ -8,7 +9,10 @@ import {
   ThreadAskId,
   type ThreadId,
 } from "@t3tools/contracts";
-import { askReplyMessage } from "@t3tools/shared/composerContextReferences";
+import {
+  askReplyMessage,
+  formatComposerContextReference,
+} from "@t3tools/shared/composerContextReferences";
 import * as Effect from "effect/Effect";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 import { type CommandBuilder, projectionOf } from "../testkit/story/ThreadCommands.ts";
@@ -1378,6 +1382,84 @@ describe("Fork: Answers To Asks", () => {
       ),
     );
   }
+});
+
+describe("Fork: Objections To Decisions", () => {
+  const t1 = Thread.ref("objection");
+  const receipts = Story.make({
+    name: "objection",
+    providers: { codex: { driver: "codex", reportsSteerAcceptance: true } },
+  });
+  // What a page sends when the user presses Object on a decision in it.
+  const object = (decision: string, words: string) => {
+    const record = {
+      version: 1 as const,
+      contextId: ComposerContextId.make("html-render_status"),
+      label: "From Status",
+      kind: "html-render" as const,
+      renderId: "status",
+      title: "Status",
+      versionId: "status-2",
+      objectsTo: decision,
+    };
+    return Thread.queue(t1, `${formatComposerContextReference(record)} ${words}`, {
+      context: { version: 1, records: [record] },
+    });
+  };
+  const steers = (decision: string, words: string) => [
+    Story.when(object(decision, words)),
+    Story.call(Provider.steerTurn, {
+      threadId: t1,
+      text: new RegExp(
+        `${words}[\\s\\S]*objects to this decision you made alone[\\s\\S]*${decision}`,
+      ),
+      requeuedIfUnread: true,
+    }),
+    Story.succeed(Provider.steerTurn),
+  ];
+  const stop = [Story.when(Thread.stop(t1)), Story.turnInterrupts(t1)];
+  /** The words of each message whose objection still stands. */
+  const standing = (...expected: ReadonlyArray<string>) =>
+    Story.projection(t1, (p) => {
+      assert.deepEqual(
+        p.thread.objections?.map(
+          ({ messageId }) =>
+            p.messages.find((message) => message.id === messageId)?.text.split(") ")[1],
+        ),
+        [...expected],
+      );
+    });
+
+  it.effect("an objection the agent read before Stop stands", () =>
+    receipts(
+      Story.runningTurn(t1, "keep the machines running"),
+      ...steers("Merged it by hand", "Undo it"),
+      Story.emit(Provider.steerUpdated(t1, { status: "completed" })),
+      ...stop,
+      standing("Undo it"),
+    ),
+  );
+
+  it.effect("Stop takes back an objection the agent never read", () =>
+    receipts(
+      Story.runningTurn(t1, "keep the machines running"),
+      ...steers("Merged it by hand", "Undo it"),
+      ...stop,
+      standing(),
+    ),
+  );
+
+  it.effect("a second objection to one decision outlives the first", () =>
+    receipts(
+      Story.runningTurn(t1, "keep the machines running"),
+      ...steers("Merged it by hand", "Undo it"),
+      ...steers("Merged it by hand", "Really, undo it"),
+      // The latest steer, so Stop drops only the first.
+      Story.emit(Provider.steerUpdated(t1, { status: "completed" })),
+      ...stop,
+      standing("Really, undo it"),
+    ),
+  );
 });
 
 describe("Fork: Lost Questions", () => {

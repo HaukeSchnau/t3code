@@ -422,7 +422,7 @@ export function withPageAskBinding<
     (ask) => ask.source.type === "page" && ask.source.renderId === page.renderId,
   );
   const named = message.context.records.filter(isAskReply);
-  if (page.versionId === undefined && page.objectsTo === undefined) {
+  if (page.versionId === undefined) {
     const open = pageAsks.find((ask) => ask.status === "open");
     return open === undefined || named.length > 0
       ? message

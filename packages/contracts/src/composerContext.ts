@@ -250,9 +250,12 @@ export const HtmlRenderContextRecord = Schema.Struct({
    * Absent from clients before it, whose sends the server reads as from the newest version.
    */
   versionId: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(256))),
-  /** The user pressed Object on this decision. Such a message answers no ask. */
+  /** The user pressed Object on this decision, in the version named above. It answers no ask. */
   objectsTo: Schema.optional(ThreadDecision),
-});
+}).check(
+  // Without its version, readers would take the objection for a free reply that answers asks.
+  Schema.makeFilter((record) => record.objectsTo === undefined || record.versionId !== undefined),
+);
 export type HtmlRenderContextRecord = typeof HtmlRenderContextRecord.Type;
 
 /**

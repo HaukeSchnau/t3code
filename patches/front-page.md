@@ -14,9 +14,13 @@ but none that stands for its thread.
   keeps no id. `html_render_update` of the front page moves it forward and keeps its headline. It
   is an ordinary page otherwise: versions, saved state, its place in the timeline and the page
   index (patches/html-render-bridge.md, patches/needs-you.md).
+- A scheduled run that publishes the front page with `html_render` has reported something, so its
+  thread doesn't settle by itself as after a quiet run.
 - The thread and its shell carry it (`frontPage`): the page's id, its newest version, the title, the
   headline, when it changed and when someone saw it. The version's index row, ask and front page
-  land under the page's lock, before the tool returns, so no client lists a version early.
+  land under the page's lock, before the tool returns, so no client lists a version early. Marking a
+  version seen takes that lock too, because a client can hear of the version before the thread names
+  it. Calls with a headline run one at a time per thread, so two first ones make one page.
 - Seen belongs to the version and to every device, as for any page. A new version is new again.
   Seeing it is no activity: the server records it as a visit, which older apps decode.
 - An answered ask keeps what the user picked (`ThreadAsk.answer`: the choices' ids, or that they left
@@ -24,6 +28,7 @@ but none that stands for its thread.
 - An objection is a message from the page whose record names the decision (`objectsTo`). It answers no
   ask, also when the page asks. It reaches a working agent in its turn under the same rules as an
   answer (`agentMustGet`), and the thread keeps it (`objections`) until that message is cancelled.
+  Each message has its own entry, so a decision stays objected to while any entry names it.
   The page's saved state could not hold it: a page writes its whole map at once, so a page still
   open on another device would erase it, and open pages never hear of a change.
 - A fork, a side chat and a subagent start without a front page and without objections. A thread

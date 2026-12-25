@@ -671,6 +671,20 @@ it.effect("publishes each page with a headline as the next version of the front 
   }).pipe(Effect.provide(makeLayerHtmlToolkit(record)));
 });
 
+it.effect("keeps one front page when its first two versions are published at the same time", () => {
+  const record: HtmlToolkitRecord = { dispatched: [], indexed: [] };
+  return Effect.gen(function* () {
+    const show = (headline: string) =>
+      callHtmlTool("html_render", { html: "<p>x</p>", title: "Status", height: 240, headline });
+    yield* Effect.all([show("Two changes wait."), show("One change waits.")], {
+      concurrency: "unbounded",
+    });
+    const [first, second] = record.indexed;
+    expect(first?.renderId).toBeUndefined();
+    expect(second?.renderId).toBe(first?.attachmentId);
+  }).pipe(Effect.provide(makeLayerHtmlToolkit(record)));
+});
+
 it.effect("lists each version before it records the version's ask", () => {
   const record: HtmlToolkitRecord = { dispatched: [], indexed: [], indexedAtDispatch: [] };
   return Effect.gen(function* () {

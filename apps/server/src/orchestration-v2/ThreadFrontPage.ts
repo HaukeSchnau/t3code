@@ -58,7 +58,10 @@ export const objectionOf = (
   context: { readonly records: ReadonlyArray<unknown> } | undefined,
 ): string | undefined => context?.records.find(isPageRecord)?.objectsTo;
 
-/** Records the objection a message carries, in the same commit as the message. */
+/**
+ * Records the objection a message carries, in the same commit as the message. Each message keeps its
+ * own entry, also for a decision objected to before, so taking one back leaves the others.
+ */
 export function threadAfterObjection(
   thread: OrchestrationV2AppThread,
   message: {
@@ -68,14 +71,14 @@ export function threadAfterObjection(
   now: DateTime.Utc,
 ): OrchestrationV2AppThread {
   const decision = objectionOf(message.context);
-  const objections = thread.objections ?? [];
-  return decision === undefined || objections.some((entry) => entry.decision === decision)
+  return decision === undefined || objectedWith(thread, message.messageId)
     ? thread
     : {
         ...thread,
-        objections: [...objections, { decision, messageId: message.messageId }].slice(
-          -THREAD_OBJECTION_LIMIT,
-        ),
+        objections: [
+          ...(thread.objections ?? []),
+          { decision, messageId: message.messageId },
+        ].slice(-THREAD_OBJECTION_LIMIT),
         updatedAt: now,
       };
 }

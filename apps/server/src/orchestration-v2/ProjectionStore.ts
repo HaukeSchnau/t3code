@@ -135,7 +135,7 @@ import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
 import {
   homeWidgetIdFromToolItem,
-  htmlRenderFromToolItem,
+  publishedHtmlRenderFromToolItem,
   sentMessageFromToolItem,
 } from "@t3tools/shared/toolOutput";
 import { isSameOrInsideProjectPath, normalizeProjectPathForComparison } from "@t3tools/shared/path";
@@ -2997,7 +2997,11 @@ function isQuietRunForShell(
 
 /** A tool call that showed the user a message or page, which counts as the run's reply. */
 function isToolReply(item: { readonly toolName: string | null; readonly output?: unknown }) {
-  return sentMessageFromToolItem(item) !== undefined || htmlRenderFromToolItem(item) !== undefined;
+  return (
+    sentMessageFromToolItem(item) !== undefined ||
+    // Also the front page's next version, which leaves the thread with something new to look at.
+    publishedHtmlRenderFromToolItem(item) !== undefined
+  );
 }
 
 const decodeQuietRunTools = Schema.decodeEffect(

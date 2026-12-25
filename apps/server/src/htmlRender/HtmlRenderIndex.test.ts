@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
+  EnvironmentId,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -21,6 +22,8 @@ import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
 
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as McpToolDirectory from "../mcp/McpToolDirectory.ts";
 import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
@@ -30,7 +33,9 @@ import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterReg
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as HtmlRenderBridge from "./HtmlRenderBridge.ts";
 import * as HtmlRenderIndex from "./HtmlRenderIndex.ts";
+import * as HtmlRenderSources from "./HtmlRenderSources.ts";
 
 const instanceId = ProviderInstanceId.make("codex");
 const adapter: ProviderAdapter.ProviderAdapter["Service"] = {
@@ -467,4 +472,76 @@ it.effect("tells each thread's lists about that thread's changes only", () =>
     yield* index.markSeen({ threadId: threadB, renderId: "b1", attachmentId: "b1" });
     assert.deepEqual(yield* Queue.take(ofB), { revision: 2, pages: 1 });
   }).pipe(Effect.scoped, Effect.provide(layerWithThreadChanges)),
+);
+
+const layerThreads = Layer.unwrap(
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    return Layer.mock(ThreadManagementService.ThreadManagementService)({
+      getThreadShell: orchestrator.getThreadShell,
+      dispatch: orchestrator.dispatch,
+    });
+  }),
+);
+const layerWithBridge = HtmlRenderBridge.layer.pipe(
+  Layer.provide(McpToolDirectory.layer),
+  Layer.provide(Layer.mock(HtmlRenderSources.HtmlRenderSources)({})),
+  Layer.provide(
+    Layer.mock(ServerEnvironment.ServerEnvironment)({
+      getEnvironmentId: Effect.succeed(EnvironmentId.make("html-render-index-environment")),
+    }),
+  ),
+  Layer.provide(layerThreads),
+  Layer.provideMerge(layerTest),
+);
+
+it.effect("a version seen before its thread names it is seen on the thread too", () =>
+  Effect.gen(function* () {
+    const { orchestrator, index } = yield* setup;
+    const bridge = yield* HtmlRenderBridge.HtmlRenderBridge;
+    const seenAt = orchestrator
+      .getThreadShell(threadA)
+      .pipe(Effect.map((shell) => shell?.frontPage?.seenAt));
+    const page = { threadId: threadA, renderId: "status" };
+    // As the publishing tool commits a version. A client that hears of the index row marks it seen
+    // while the thread still names the version before.
+    const commit = <R>(attachmentId: string, afterIndexed: Effect.Effect<unknown, never, R>) =>
+      index.withPage(
+        "status",
+        Effect.gen(function* () {
+          yield* index.recordPublished({
+            threadId: threadA,
+            attachmentId,
+            ...(attachmentId === "status" ? {} : { renderId: "status" }),
+            title: "Status",
+          });
+          yield* afterIndexed;
+          yield* orchestrator.dispatch({
+            type: "thread.ask.page-version",
+            commandId: CommandId.make(`version:${attachmentId}`),
+            threadId: threadA,
+            renderId: "status",
+            attachmentId,
+            headline: "Two changes wait for your yes.",
+          });
+        }),
+      );
+    yield* commit("status", Effect.void);
+    yield* bridge.markSeen({ ...page, attachmentId: "status" });
+    assert.isString(yield* seenAt);
+
+    const marked = yield* Deferred.make<void>();
+    yield* commit(
+      "v2",
+      bridge
+        .markSeen({ ...page, attachmentId: "v2" })
+        .pipe(
+          Effect.ensuring(Deferred.succeed(marked, undefined)),
+          Effect.forkScoped({ startImmediately: true }),
+          Effect.andThen(Effect.yieldNow.pipe(Effect.repeat({ times: 50 }))),
+        ),
+    );
+    yield* Deferred.await(marked);
+    assert.isString(yield* seenAt);
+  }).pipe(Effect.scoped, Effect.provide(layerWithBridge)),
 );

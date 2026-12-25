@@ -167,25 +167,28 @@ const make = Effect.gen(function* () {
       .pipe(Effect.mapError((cause) => fail(input.threadId, "request-failed", cause)));
   });
 
-  const markSeen = Effect.fn("HtmlRenderBridge.markSeen")(function* (
-    input: HtmlRenderMarkSeenInput,
-  ) {
-    yield* pages.markSeen(input);
-    const failed = (cause: unknown) => fail(input.threadId, "request-failed", cause);
-    const shell = yield* threads.getThreadShell(input.threadId).pipe(Effect.mapError(failed));
-    const page = shell?.frontPage;
-    // Read from the thread, not from the index's answer: an index write that failed at publish, or
-    // a crash between the two writes, would otherwise leave the front page new for good.
-    if (page?.attachmentId !== input.attachmentId || page.seenAt !== null) return;
-    yield* threads
-      .dispatch({
-        type: "thread.front-page.seen",
-        commandId: CommandId.make(`front-page-seen:${input.attachmentId}`),
-        threadId: input.threadId,
-        attachmentId: input.attachmentId,
-      })
-      .pipe(Effect.mapError(failed));
-  });
+  const markSeen = Effect.fn("HtmlRenderBridge.markSeen")(
+    function* (input: HtmlRenderMarkSeenInput) {
+      yield* pages.markSeen(input);
+      const failed = (cause: unknown) => fail(input.threadId, "request-failed", cause);
+      const shell = yield* threads.getThreadShell(input.threadId).pipe(Effect.mapError(failed));
+      const page = shell?.frontPage;
+      // Read from the thread, not from the index's answer: an index write that failed at publish, or
+      // a crash between the two writes, would otherwise leave the front page new for good.
+      if (page?.attachmentId !== input.attachmentId || page.seenAt !== null) return;
+      yield* threads
+        .dispatch({
+          type: "thread.front-page.seen",
+          commandId: CommandId.make(`front-page-seen:${input.attachmentId}`),
+          threadId: input.threadId,
+          attachmentId: input.attachmentId,
+        })
+        .pipe(Effect.mapError(failed));
+    },
+    // Clients hear of a version when the index has it, which is before the thread names it, and
+    // mark it only once.
+    (effect, input) => pages.withPage(input.renderId, effect),
+  );
 
   const takeCall = Effect.fn("HtmlRenderBridge.takeCall")(function* (key: string) {
     const now = yield* Clock.currentTimeMillis;
