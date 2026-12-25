@@ -1405,7 +1405,13 @@ const make = Effect.gen(function* () {
       const message = messages.find(({ id }) => id === ask.answeredBy && waiting.has(id));
       return message === undefined
         ? []
-        : [{ askId: ask.id, text: ask.text, answer: withoutAskReferences(message.text) }];
+        : [
+            {
+              askId: ask.id,
+              text: ask.text,
+              answer: withoutAskReferences(message.text) || "(files, which come with the message)",
+            },
+          ];
     });
   });
 

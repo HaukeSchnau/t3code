@@ -127,6 +127,7 @@ import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import {
   isAttachmentOnlyBootstrapPrompt,
   replaceComposerContextReferences,
+  withoutAskReferences,
 } from "@t3tools/shared/composerContextReferences";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import {
@@ -221,14 +222,14 @@ import {
   type GuestShareCommand,
 } from "./GuestShareDecider.ts";
 import {
+  answeredAnAsk,
   boundAskReplies,
+  cancelledReplyEvents,
   decideThreadAskCommand,
   dismissOpenAsks,
   isAskAnswer,
   withdrawFailedRunAsks,
-  threadAfterCancelledReply,
   threadAfterUserReply,
-  restampedAskReply,
   withAskReplyStatus,
   withPageAskBinding,
   type ThreadAskCommand,
@@ -4625,7 +4626,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (yield* projectionStore.hasRunInterruptRequest(threadId, run.id))
       ) {
         const now = yield* DateTime.now;
+        // Read per steer: the one before it can have changed the asks.
+        const { thread } = yield* projectionStore.getThreadRecords(threadId, []);
+        const handOver = answeredAnAsk(thread.asks, message.id)
+          ? cancelledReplyEvents({
+              thread,
+              messageId: message.id,
+              now,
+              transcript: yield* projectionStore.getThreadRecords(
+                threadId,
+                ["runs", "messages", "turnItems"],
+                { messageRoles: ["user"], turnItemTypes: ["user_message"] },
+              ),
+            })
+          : [];
         yield* writeSystemEvents([
+          ...handOver,
           {
             type: "turn-item.updated",
             threadId,
@@ -4658,7 +4674,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               type: "system_notice" as const,
               status: "completed" as const,
               title: "Steer delivery not confirmed",
-              message: `The agent did not confirm reading your steer before Stop. It may not have been delivered. Resend it if needed: "${message.text}"`,
+              message: `The agent did not confirm reading your steer before Stop. It may not have been delivered. Resend it if needed: "${withoutAskReferences(message.text)}"`,
               startedAt: now,
               completedAt: now,
               updatedAt: now,
@@ -9208,6 +9224,69 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return runs.toSorted((a, b) => b.ordinal - a.ordinal)[0] ?? source;
   });
 
+  /**
+   * The running turn that takes a queued answer to an ask now (patches/needs-you.md). The answer may
+   * come late but never get lost, so whenever the turn might not read it, it stays queued.
+   */
+  const runTakingAskAnswer = Effect.fn("Orchestrator.runTakingAskAnswer")(function* (
+    command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+    projection: OrchestrationV2ThreadProjection,
+    modelSelection: ModelSelection,
+  ) {
+    if (
+      command.deliveryIntent !== undefined ||
+      command.createdBy !== "user" ||
+      (boundAskReplies(command.context)?.length ?? 0) === 0 ||
+      // The turn declined or never read this answer; steering it again loses it.
+      command.steerFollowUpOfRunId !== undefined ||
+      isSlashCommand(command)
+    ) {
+      return undefined;
+    }
+    const { threadId } = command;
+    const run = projection.runs.findLast(isActiveRun);
+    if (
+      run === undefined ||
+      !unattendedSteerAllowed(projection, run.id, modelSelection, command.attachments.length > 0) ||
+      (yield* stopReachedRun(command, threadId, run.id))
+    ) {
+      return undefined;
+    }
+    const providerSessionId = projection.providerThreads.find(
+      (candidate) => candidate.id === run.providerThreadId,
+    )?.providerSessionId;
+    if (providerSessionId == null) return undefined;
+    const session = yield* providerSessions
+      .get(providerSessionId)
+      .pipe(Effect.orElseSucceed(() => Option.none()));
+    // Only a receipt tells an answer the agent read from one that has to be sent again.
+    if (Option.isNone(session) || session.value.reportsSteerAcceptance !== true) return undefined;
+    // `/compact <instructions>` compacts as `/compact` does, which `unattendedSteerAllowed` rules out.
+    const prompt = projection.messages.find((message) => message.id === run.userMessageId);
+    if (/^\/compact\s/iu.test(prompt?.text.trim() ?? "")) return undefined;
+    // A steer cancels a waiting `request_secret` card.
+    const { turnItems: blockers } = yield* projectionStore
+      .getThreadRecords(threadId, ["turnItems"], {
+        turnItemRunId: run.id,
+        turnItemTypes: ["compaction", "secret_request"],
+        turnItemStatuses: ["pending", "running", "waiting"],
+      })
+      .pipe(mapDispatchError(command));
+    if (blockers.length > 0) return undefined;
+    // What the user queued earlier reaches the agent first.
+    const queued = yield* projectionStore
+      .getMessagesById(
+        threadId,
+        projection.runs.flatMap((candidate) =>
+          candidate.status === "queued" ? [candidate.userMessageId] : [],
+        ),
+      )
+      .pipe(mapDispatchError(command));
+    return [...queued.values()].some((message) => message.createdBy === "user")
+      ? undefined
+      : run.id;
+  });
+
   const dispatchMessage = Effect.fn("Orchestrator.dispatchMessage")(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
@@ -9812,26 +9891,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       dispatchMode = { type: "queue_after_active" };
     }
     // Fork (patches/needs-you.md): an agent works on while its ask waits, so the answer joins its
-    // turn, whichever way the client queued it. A turn that would lose work to it takes it after.
-    if (
-      dispatchMode.type === "queue_after_active" &&
-      command.deliveryIntent === undefined &&
-      command.createdBy === "user" &&
-      (boundAskReplies(command.context)?.length ?? 0) > 0
-    ) {
-      const active = projection.runs.findLast(isActiveRun);
-      if (
-        active !== undefined &&
-        unattendedSteerAllowed(
-          projection,
-          active.id,
-          modelSelection,
-          command.attachments.length > 0,
-        ) &&
-        !(yield* stopReachedRun(command, command.threadId, active.id))
-      ) {
-        dispatchMode = { type: "steer_active", targetRunId: active.id };
-      }
+    // turn, whichever way the client queued it.
+    if (dispatchMode.type === "queue_after_active") {
+      const targetRunId = yield* runTakingAskAnswer(command, projection, modelSelection);
+      if (targetRunId !== undefined) dispatchMode = { type: "steer_active", targetRunId };
     }
     const freshContext = command.freshContext === true;
     // A result is asked of one whole turn, so a send that declares one never joins a running turn.
@@ -15399,10 +15462,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
     }
     // A later reply may take what the cancelled one answered, so read the thread's replies then.
-    const answeredHere = (thread.asks ?? []).some(
-      (ask) => ask.status === "answered" && ask.answeredBy === queuedRun.userMessageId,
-    );
-    const transcript = answeredHere
+    const transcript = answeredAnAsk(thread.asks, queuedRun.userMessageId)
       ? yield* loadProjectionForCommand(command, ["runs", "messages", "turnItems"], {
           messageRoles: ["user"],
           turnItemTypes: ["user_message"],
@@ -15420,59 +15480,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   });
 
   /** Passes on the asks a reply answered that the agent will not get as an answer. */
-  const handOverAsks = Effect.fn("Orchestrator.handOverAsks")(function* (input: {
-    readonly command: OrchestrationV2ServerCommand;
-    readonly events: Ref.Ref<Array<OrchestrationV2DomainEvent>>;
-    readonly thread: OrchestrationV2AppThread;
-    readonly messageId: MessageId;
-    readonly now: DateTime.Utc;
-    /** The thread's user messages, their runs and turn items. */
-    readonly transcript: Pick<OrchestrationV2ThreadProjection, "messages" | "runs" | "turnItems">;
-  }) {
-    const { command, thread, now, transcript } = input;
-    const reopened = threadAfterCancelledReply(thread, input.messageId, now, transcript);
-    if (reopened === thread) return;
-    const emitEvent = emit(input.events, command);
-    yield* emitEvent({
-      type: "thread.asks-updated",
-      threadId: thread.id,
-      providerInstanceId: reopened.providerInstanceId,
-      occurredAt: now,
-      payload: reopened,
+  const handOverAsks = Effect.fn("Orchestrator.handOverAsks")(function* (
+    input: Parameters<typeof cancelledReplyEvents>[0] & {
+      readonly command: OrchestrationV2ServerCommand;
+      readonly events: Ref.Ref<Array<OrchestrationV2DomainEvent>>;
+    },
+  ) {
+    yield* Effect.forEach(cancelledReplyEvents(input), emit(input.events, input.command), {
+      discard: true,
     });
-    // A reply bound to an ask the first one had answered was stamped `answered`; now that it
-    // answers the ask, it reads as the answer.
-    for (const ask of reopened.asks ?? []) {
-      const before = thread.asks?.find((candidate) => candidate.id === ask.id);
-      if (ask.answeredBy === undefined || ask.answeredBy === before?.answeredBy) continue;
-      const message = transcript.messages.find((candidate) => candidate.id === ask.answeredBy);
-      if (message === undefined) continue;
-      const context = restampedAskReply(message, reopened.asks);
-      if (context === null) continue;
-      yield* emitEvent({
-        type: "message.updated",
-        threadId: thread.id,
-        ...(message.runId === null ? {} : { runId: message.runId }),
-        ...(message.nodeId === null ? {} : { nodeId: message.nodeId }),
-        providerInstanceId: reopened.providerInstanceId,
-        occurredAt: now,
-        payload: { ...message, context, updatedAt: now },
-      });
-      const item = transcript.turnItems.find(
-        (candidate) => candidate.type === "user_message" && candidate.messageId === message.id,
-      );
-      if (item?.type === "user_message") {
-        yield* emitEvent({
-          type: "turn-item.updated",
-          threadId: thread.id,
-          ...(item.runId === null ? {} : { runId: item.runId }),
-          ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
-          providerInstanceId: reopened.providerInstanceId,
-          occurredAt: now,
-          payload: { ...item, context, updatedAt: now },
-        });
-      }
-    }
   });
 
   const dispatchRunOutputSubmit = Effect.fn("Orchestrator.dispatchRunOutputSubmit")(function* (

@@ -1084,7 +1084,7 @@ describe("Regressions: Steering & Stop Safety", () => {
 describe("Fork: Answers To Asks", () => {
   const t1 = Thread.ref("ask-answer");
   const ask = { id: ThreadAskId.make("declared:merge"), text: "Merge the three fixes?" };
-  const raiseAsk: CommandBuilder = {
+  const raise = ({ id, text }: typeof ask): CommandBuilder => ({
     _tag: "CommandBuilder",
     label: "thread.ask.raise",
     threadId: t1,
@@ -1094,18 +1094,50 @@ describe("Fork: Answers To Asks", () => {
           type: "thread.ask.raise",
           commandId: ctx.nextCommandId("ask"),
           threadId: tid,
-          askId: ask.id,
+          askId: id,
           source: { type: "turn_end", runId: p.runs.at(-1)!.id },
-          text: ask.text,
+          text,
         })),
       ),
-  };
+  });
+  const raiseAsk = raise(ask);
   // What every client sends for a tap on an option: a reply that names the ask, queued.
   const { text, context } = askReplyMessage(ask, "Yes, all three");
   const tap = Thread.queue(t1, text, { context });
+  const askIs = (...expected: ReadonlyArray<string>) =>
+    Story.projection(t1, (p) => {
+      assert.deepEqual(
+        p.thread.asks?.map((entry) => entry.status),
+        [...expected],
+      );
+    });
+
+  // Like Claude and Codex, which report when the agent read a steer.
+  const receipts = Story.make({
+    name: "ask-answer",
+    providers: { codex: { driver: "codex", reportsSteerAcceptance: true } },
+  });
+  const tapSteers = [
+    Story.runningTurn(t1, "keep the machines running"),
+    Story.when(raiseAsk),
+    Story.when(tap),
+    Story.call(Provider.steerTurn, {
+      threadId: t1,
+      text: /Yes, all three/,
+      // The provider reports an answer it could not submit as unread, not as shown to the user.
+      requeuedIfUnread: true,
+    }),
+  ];
+  /** The answer waits behind the turn, then starts one of its own. */
+  const answerQueues = [
+    Story.runs(t1, ["running", "queued"]),
+    Story.emit(Provider.turnCompleted(t1)),
+    Story.turnStarts(t1, /Yes, all three/),
+    askIs("answered"),
+  ];
 
   it.effect("an answer joins the running turn, though the client queued it", () =>
-    Story.make({ name: "ask-answer" })(
+    receipts(
       Story.runningTurn(t1, "keep the machines running"),
       Story.when(raiseAsk),
       Story.when(tap),
@@ -1116,6 +1148,150 @@ describe("Fork: Answers To Asks", () => {
       Story.succeed(Provider.steerTurn),
       Story.when(Thread.queue(t1, "then tidy up")),
       Story.runs(t1, ["running", "queued"]),
+    ),
+  );
+
+  it.effect("a declined answer runs as the next turn", () =>
+    receipts(
+      ...tapSteers,
+      Story.fail(Provider.steerTurn, Provider.steerDeclined()),
+      ...answerQueues,
+    ),
+  );
+
+  it.effect("an answer the provider could not take runs as the next turn", () =>
+    receipts(
+      ...tapSteers,
+      Story.emit(Provider.noWait(Provider.steerUpdated(t1, { status: "cancelled" }))),
+      Story.fail(Provider.steerTurn, Provider.steerError("delivery failed")),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.advance("1 second"),
+      Story.turnStarts(t1, /Yes, all three/),
+      askIs("answered"),
+    ),
+  );
+
+  // Codex says nothing about a steer Stop left unread; Claude reports it dropped.
+  for (const receipt of ["pending", "cancelled"] as const) {
+    it.effect(`Stop reopens the ask when its answer was still ${receipt}`, () =>
+      receipts(
+        ...tapSteers,
+        Story.succeed(Provider.steerTurn),
+        Story.when(Thread.stop(t1)),
+        Story.emit(Provider.noWait(Provider.steerUpdated(t1, { status: receipt }))),
+        Story.turnInterrupts(t1),
+        askIs("open"),
+        Story.projection(t1, (p) => {
+          const notices = p.turnItems.flatMap((item) =>
+            item.type === "system_notice" ? [item.message] : [],
+          );
+          assert.lengthOf(notices, 1);
+          assert.match(notices[0]!, /Resend it if needed: "Yes, all three"$/);
+        }),
+        Story.when(tap),
+        Story.turnStarts(t1, /Yes, all three/),
+        askIs("answered"),
+      ),
+    );
+  }
+
+  it.effect("an answer the agent read before Stop stays its answer", () =>
+    receipts(
+      ...tapSteers,
+      Story.succeed(Provider.steerTurn),
+      Story.emit(Provider.steerUpdated(t1, { status: "completed" })),
+      Story.when(Thread.stop(t1)),
+      Story.turnInterrupts(t1),
+      askIs("answered"),
+    ),
+  );
+
+  it.effect("an answer unread when the server died runs after the restart", () =>
+    receipts(
+      ...tapSteers,
+      Story.succeed(Provider.steerTurn),
+      Story.reconcile("startup"),
+      Story.turnStarts(t1, /^Continue where you left off/),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, /Yes, all three/),
+      askIs("answered"),
+    ),
+  );
+
+  it.effect("an answer leaves a waiting secret card open", () =>
+    receipts(
+      Story.runningTurn(t1, "keep the machines running"),
+      Story.when(raiseAsk),
+      Story.emit(
+        Provider.turnItem(t1, {
+          id: "item:token",
+          type: "secret_request",
+          status: "waiting",
+          label: "Token",
+          reason: "To deploy",
+          secretStatus: "pending",
+        }),
+      ),
+      Story.when(tap),
+      Story.runs(t1, ["running", "queued"]),
+      Story.projection(t1, (p) => {
+        const card = p.turnItems.find((item) => item.type === "secret_request");
+        assert.equal(card?.status, "waiting");
+      }),
+    ),
+  );
+
+  it.effect("an answer waits for a turn that compacts on instructions", () =>
+    receipts(
+      Story.runningTurn(t1, "keep the machines running"),
+      Story.when(raiseAsk),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.send(t1, "/compact keep the open questions")),
+      Story.turnStarts(t1, /^\/compact/),
+      Story.emit(Provider.turnRunning(t1)),
+      Story.when(tap),
+      Story.runs(t1, ["completed", "running", "queued"]),
+    ),
+  );
+
+  it.effect("an answer waits for a turn that compacts on its own", () =>
+    receipts(
+      Story.runningTurn(t1, "keep the machines running"),
+      Story.when(raiseAsk),
+      Story.emit(
+        Provider.turnItem(t1, {
+          id: "item:compaction",
+          type: "compaction",
+          status: "running",
+          driver: null,
+        }),
+      ),
+      Story.when(tap),
+      ...answerQueues,
+    ),
+  );
+
+  it.effect("an answer stays behind what the user queued, not behind an agent's message", () =>
+    receipts(
+      Story.runningTurn(t1, "keep the machines running"),
+      Story.when(raiseAsk, raise({ id: ThreadAskId.make("declared:color"), text: "Which color?" })),
+      Story.when(Thread.queue(t1, "status", { createdBy: "agent", creationSource: "mcp" })),
+      Story.when(tap),
+      Story.call(Provider.steerTurn, { threadId: t1, text: /Yes, all three/ }),
+      Story.succeed(Provider.steerTurn),
+      Story.when(Thread.queue(t1, "wait, don't merge yet")),
+      Story.when(
+        Thread.queue(
+          t1,
+          ...(({ text, context }) => [text, { context }] as const)(
+            askReplyMessage(
+              { id: ThreadAskId.make("declared:color"), text: "Which color?" },
+              "Blue",
+            ),
+          ),
+        ),
+      ),
+      Story.runs(t1, ["running", "queued", "queued", "queued"]),
     ),
   );
 
@@ -1136,30 +1312,51 @@ describe("Fork: Answers To Asks", () => {
       Story.emit(Provider.turnCompleted(t1)),
       Story.when(Thread.send(t1, "yes to all")),
       Story.turnStarts(t1, /^yes to all\n\n<t3_open_asks>/),
-      Story.projection(t1, (p) => {
-        assert.deepEqual(
-          p.thread.asks?.map((entry) => entry.status),
-          ["open"],
-        );
-      }),
+      askIs("open"),
     ),
   );
 
-  for (const [why, turns] of [
-    ["can't steer", { supportsActiveSteering: false }],
-    ["would cancel running tools", { activeSteeringInterruptsTools: true }],
+  it.effect("the answer to one ask brings no list of the others", () =>
+    receipts(
+      Story.runningTurn(t1, "keep the machines running"),
+      Story.when(raiseAsk, raise({ id: ThreadAskId.make("declared:deploy"), text: "Deploy?" })),
+      Story.when(tap),
+      Story.call(Provider.steerTurn, { threadId: t1, text: /^(?![\s\S]*t3_open_asks)/ }),
+      Story.succeed(Provider.steerTurn),
+      askIs("answered", "open"),
+    ),
+  );
+
+  it.effect("a restart brings the list for a message of the user it carries along", () =>
+    receipts(
+      Story.runningTurn(t1, "keep the machines running"),
+      Story.when(raiseAsk),
+      Story.when(Thread.steer(t1, "yes to the merge")),
+      Story.call(Provider.steerTurn, { threadId: t1 }),
+      Story.succeed(Provider.steerTurn),
+      Story.when(Thread.restart(t1, "status", { createdBy: "agent", creationSource: "mcp" })),
+      Story.turnInterrupts(t1),
+      Story.turnStarts(t1, /^yes to the merge[\s\S]*status\n\n<t3_open_asks>[\s\S]*declared:merge/),
+    ),
+  );
+
+  for (const [why, provider] of [
+    ["can't steer", { capabilities: { turns: { supportsActiveSteering: false } } }],
+    [
+      "would cancel running tools",
+      { capabilities: { turns: { activeSteeringInterruptsTools: true } } },
+    ],
+    ["never says whether the agent read it", { reportsSteerAcceptance: false }],
   ] as const) {
     it.effect(`an answer waits for the turn of a provider that ${why}`, () =>
       Story.make({
         name: "ask-answer-queued",
-        providers: { codex: { driver: "codex", capabilities: { turns } } },
+        providers: { codex: { driver: "codex", reportsSteerAcceptance: true, ...provider } },
       })(
         Story.runningTurn(t1, "keep the machines running"),
         Story.when(raiseAsk),
         Story.when(tap),
-        Story.runs(t1, ["running", "queued"]),
-        Story.emit(Provider.turnCompleted(t1)),
-        Story.turnStarts(t1, /Yes, all three/),
+        ...answerQueues,
       ),
     );
   }

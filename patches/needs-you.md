@@ -44,11 +44,17 @@ declare what they need, and nothing reads their messages for questions.
   says what became of the ask. Raising needs a running turn. A thread the user's lists do not show
   (a subagent, a delegated task, a side chat) is refused and told to report to its parent.
 - An answer reaches a working agent in its turn. Every client queues a reply that names an ask,
-  installed apps too, so the server decides: the reply steers into the running turn when that turn
-  takes it as is (`unattendedSteerAllowed`), and otherwise stays queued. A provider that would
-  cancel running tools or restart for a steer keeps it queued, since the agent asked so that it
-  could work on. Until its message arrives, `ask_and_continue` returns the answer in
-  `answeredAsks`, so an agent that looks at its asks never takes an answered one for gone.
+  installed apps too, so the server decides (`runTakingAskAnswer`). An answer may come late but
+  never get lost, so in doubt it stays queued: it steers only into a live session whose provider
+  reports when the agent read a steer (Claude, Codex), and never into a turn that would cancel tools
+  or restart for it, compacts in any form, waits on a request or a `request_secret` card (a steer
+  cancels the card), or has declined it already, nor past a message the user queued earlier. Until
+  its message arrives, `ask_and_continue` returns the answer in `answeredAsks`, so an agent that
+  looks at its asks never takes an answered one for gone.
+- An answer that Stop drops before the agent read it opens its ask again, as cancelling it in the
+  queue does. The provider's own "dropped" receipt doesn't settle such a steer (`answeredAnAsk` in
+  `ProviderEventIngestor.ts`), as for a launch notice, so `requeueUnreadSteers` decides: after Stop
+  the ask opens, and after a failure or a restart the answer runs as a turn of its own.
 - A question survives its session. A question-tool request (`user_input`) that a provider failure
   closed becomes an ask on a top-level thread once its run ends `failed`, or `cancelled` by a
   restart that came before the failure was written. The failure marks the request
@@ -110,11 +116,16 @@ declare what they need, and nothing reads their messages for questions.
   `ask_and_continue({ answered: [ids] })`, a page's ask too. A mistake now leaves a question on the
   screen, which one tap ends, where it used to lose a decision without a trace. `answered` closes
   nothing when one of its ids is unknown, and skips asks that ended since.
+  Only a message the thread's owner wrote on their own brings the list. A reply sent from an ask, a
+  page's send and the answer to a question card say what they answer, so a list of the other asks
+  would invite the agent to apply "Yes" to one of them, and a guest decides nothing for the owner. A
+  restart that carries earlier steers brings it when any of them is such a message. An ask can quote
+  a page or an issue, so its text is escaped: it neither ends the list nor names a command.
 - Two asks still end with any message: a failed run's, since the message restarts the run, and a
   lost question's, since the message carries the question to the agent.
   Messages from agents, the server, notifications, delegated results, scheduled prompts,
   continuations (Resume, automatic retries), commands (`isSlashCommand`) and messages with no text,
-  attachment or context end not even those, and bring no list. Clients send `/compact` just ahead of
+  attachment or context end not even those, and bring no list, nor does a command with attachments. Clients send `/compact` just ahead of
   a reply to a stale session, so it must leave the asks to that reply.
 - Cancelling the queued reply that answered asks passes them to the user's next reply sent after
   the ask (a reply bound to an ask takes only that ask, and only while its run is still queued, so a run that started, failed or ended keeps what it was told), or opens them again when there is none, because the agent never got the reply.
@@ -811,7 +822,8 @@ Upstream-owned hooks:
   ask while its reply waits to run (`trimAsks`, fed by `dispatchThreadAsk`), and quotes missed
   replies for the retry hand-off (`quoteMissedReplies`); `isAskAnswer` keeps commands from
   answering asks, and `Orchestrator.ts`'s `handOverAsks` runs for a cancel and for an edit into a
-  command. A steer the turn ended before reading goes out again under one receipt
+  command, and `requeueUnreadSteers` writes the same events (`cancelledReplyEvents`) for a steer Stop
+  dropped. A steer the turn ended before reading goes out again under one receipt
   (`steerFollowUpCommandId` in `EffectOutbox.ts`) from unread-steer recovery and from the steer
   effect's fallback in `EffectWorker.ts`, keyed to the run the steer went into, so its quote reaches
   the agent once; upstream keys the fallback to the effect and to the message's current run. Quoting is in

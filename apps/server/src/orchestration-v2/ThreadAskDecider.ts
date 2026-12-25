@@ -7,8 +7,10 @@ import {
   type OrchestrationMessageContext,
   type OrchestrationV2AppThread,
   type OrchestrationV2ConversationMessage,
+  type OrchestrationV2DomainEvent,
   type OrchestrationV2Run,
   type OrchestrationV2ServerCommand,
+  type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
   type RunId,
   type ThreadAsk,
@@ -28,6 +30,7 @@ import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 
+import { isSlashCommandMessage, quoteSlashCommands } from "./ContextHandoffDelivery.ts";
 import { isUserReply } from "./userTurn.ts";
 
 export type ThreadAskCommand = Extract<
@@ -416,12 +419,15 @@ export function withPageAskBinding<
 }
 
 /**
- * A reply that names no ask answers only what any message settles: it restarts a failed run, and
- * carries a lost question to the agent. The agent closes the other asks such a reply answers.
+ * An ask T3 raised itself, about a failed run or a lost question. Any message settles it: it restarts
+ * the run, or carries the question to the agent.
  */
+const isOwnAsk = (ask: ThreadAsk) => ask.source.type === "turn_end" && !isDeclaredAsk(ask);
+
+/** A reply that names no ask answers only T3's own. The agent closes the others it answers. */
 const replyAnswers = (bound: ReadonlyArray<AskReplyBond> | undefined, ask: ThreadAsk) =>
   bound === undefined
-    ? ask.source.type === "turn_end" && !isDeclaredAsk(ask)
+    ? isOwnAsk(ask)
     : bound.some((bond) => bond.askId === ask.id && bond.text === threadAskLine(ask.text));
 
 /**
@@ -452,14 +458,17 @@ export function threadAfterUserReply(
   };
 }
 
+/** Whether a message counts as the answer to an ask, so the agent must get it or the ask reopens. */
+export const answeredAnAsk = (asks: ReadonlyArray<ThreadAsk> | undefined, messageId: MessageId) =>
+  asks?.some((ask) => ask.status === "answered" && ask.answeredBy === messageId) === true;
+
 type ReplyMessage = Parameters<typeof isUserReply>[0] &
   Pick<OrchestrationV2ConversationMessage, "id" | "runId" | "createdAt">;
 
 /**
- * A queued reply the agent will not get as an answer (cancelled, or edited into a command) passes
- * each ask it answered to the user's next reply after that ask, else opens it, unless a newer ask
- * of the same page, or a newer failure, took its place. A lost question goes only to a reply still
- * queued, with which the agent gets the question.
+ * A reply the agent will not get (cancelled, edited into a command, dropped by Stop) passes each ask
+ * it answered to the user's next reply after that ask, else opens it, unless a newer ask of the same
+ * page, or a newer failure, took its place. A lost question goes only to a reply still queued.
  */
 export function threadAfterCancelledReply(
   thread: OrchestrationV2AppThread,
@@ -472,9 +481,7 @@ export function threadAfterCancelledReply(
   },
 ): OrchestrationV2AppThread {
   const asks = thread.asks ?? [];
-  if (!asks.some((ask) => ask.status === "answered" && ask.answeredBy === messageId)) {
-    return thread;
-  }
+  if (!answeredAnAsk(asks, messageId)) return thread;
   // A thread has one failure waiting, so a newer failed run's ask holds an older one's slot.
   const sameSlot = (left: ThreadAsk, right: ThreadAsk) =>
     left.source.type === "turn_end"
@@ -552,7 +559,7 @@ export function withAskReplyStatus<
  * The context of a stored reply restamped against the thread's asks now, or null when its stamps
  * already agree: a reply that came to answer an ask after another reply was cancelled.
  */
-export function restampedAskReply(
+function restampedAskReply(
   message: { readonly id: MessageId; readonly context?: OrchestrationMessageContext | undefined },
   asks: ReadonlyArray<ThreadAsk> | undefined,
 ): OrchestrationMessageContext | null {
@@ -567,6 +574,63 @@ export function restampedAskReply(
   return changed ? context : null;
 }
 
+/** Passes on the asks a reply answered that the agent will not get as an answer. */
+export function cancelledReplyEvents(input: {
+  readonly thread: OrchestrationV2AppThread;
+  readonly messageId: MessageId;
+  readonly now: DateTime.Utc;
+  /** The thread's user messages, their runs and turn items. */
+  readonly transcript: Pick<OrchestrationV2ThreadProjection, "messages" | "runs" | "turnItems">;
+}): ReadonlyArray<Omit<OrchestrationV2DomainEvent, "id">> {
+  const { thread, now, transcript } = input;
+  const reopened = threadAfterCancelledReply(thread, input.messageId, now, transcript);
+  if (reopened === thread) return [];
+  const scope = {
+    threadId: thread.id,
+    providerInstanceId: reopened.providerInstanceId,
+    occurredAt: now,
+  };
+  return [
+    { ...scope, type: "thread.asks-updated", payload: reopened },
+    // A reply bound to an ask the first one had answered was stamped `answered`; now that it
+    // answers the ask, it reads as the answer.
+    ...(reopened.asks ?? []).flatMap((ask) => {
+      const before = thread.asks?.find((candidate) => candidate.id === ask.id);
+      if (ask.answeredBy === undefined || ask.answeredBy === before?.answeredBy) return [];
+      const message = transcript.messages.find((candidate) => candidate.id === ask.answeredBy);
+      const context = message === undefined ? null : restampedAskReply(message, reopened.asks);
+      if (message === undefined || context === null) return [];
+      const item = transcript.turnItems.find(
+        (candidate) => candidate.type === "user_message" && candidate.messageId === message.id,
+      );
+      return [
+        {
+          ...scope,
+          type: "message.updated" as const,
+          ...(message.runId === null ? {} : { runId: message.runId }),
+          ...(message.nodeId === null ? {} : { nodeId: message.nodeId }),
+          payload: { ...message, context, updatedAt: now },
+        },
+        ...(item?.type === "user_message"
+          ? [
+              {
+                ...scope,
+                type: "turn-item.updated" as const,
+                ...(item.runId === null ? {} : { runId: item.runId }),
+                ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
+                payload: { ...item, context, updatedAt: now },
+              },
+            ]
+          : []),
+      ];
+    }),
+  ];
+}
+
+/** An ask can quote a page or an issue, so its text neither closes the note nor runs a command. */
+const quotedAskText = (text: string) =>
+  JSON.stringify(quoteSlashCommands(text)).replaceAll("<", "\\u003c").replaceAll(">", "\\u003e");
+
 /** The open asks the agent gets with a user's message, so it closes those the message answered. */
 export const openAsksNote = (
   asks: ReadonlyArray<{ readonly id: string; readonly text: string }>,
@@ -574,23 +638,41 @@ export const openAsksNote = (
   [
     "<t3_open_asks>",
     'These asks were open when the user sent this message, and it closed none of them. If it answers any, close exactly those first with ask_and_continue({"answered": [<ids>]}), then act on the answers. What it leaves open or puts off stays open; don\'t ask it again.',
-    ...asks.map((ask, index) => `${index + 1}. ${ask.id}: ${JSON.stringify(ask.text)}`),
+    ...asks.map((ask, index) => `${index + 1}. ${ask.id}: ${quotedAskText(ask.text)}`),
     "</t3_open_asks>",
   ].join("\n");
 
+type PromptMessage = Parameters<typeof isAskAnswer>[0] &
+  Pick<OrchestrationV2ConversationMessage, "id" | "createdAt">;
+
 /**
- * The prompt of a user's message with the asks that were open when they sent it. They go after the
- * user's words, whose start providers parse.
+ * A message the thread's owner wrote on their own. A reply sent from an ask, a page's send and the
+ * answer to a question card each say what they answer, and a guest decides nothing for the owner.
+ */
+const isFreeMessage = (message: PromptMessage) =>
+  isAskAnswer(message) &&
+  // Also a command with attachments, whose text still opens the prompt.
+  !isSlashCommandMessage(message) &&
+  message.context?.guest === undefined &&
+  boundAskReplies(message.context) === undefined &&
+  pageSendOf(message.context) === undefined &&
+  !message.id.startsWith("async-answer:");
+
+/**
+ * A prompt with the asks that were open when the user wrote the newest free message in it. They go
+ * after the user's words, whose start providers parse.
  */
 export function withOpenAsks(
   prompt: string,
-  message: Parameters<typeof isAskAnswer>[0] &
-    Pick<OrchestrationV2ConversationMessage, "createdAt">,
+  messages: ReadonlyArray<PromptMessage>,
   asks: ReadonlyArray<ThreadAsk> | undefined,
 ): string {
-  if (!isAskAnswer(message)) return prompt;
-  const sentAt = DateTime.toEpochMillis(message.createdAt);
-  const open = threadOpenAsks(asks).filter((ask) => Date.parse(ask.raisedAt) <= sentAt);
+  const sentAt = Math.max(
+    ...messages.filter(isFreeMessage).map((message) => DateTime.toEpochMillis(message.createdAt)),
+  );
+  const open = threadOpenAsks(asks?.filter((ask) => !isOwnAsk(ask))).filter(
+    (ask) => Date.parse(ask.raisedAt) <= sentAt,
+  );
   return open.length === 0 ? prompt : `${prompt}\n\n${openAsksNote(open)}`;
 }
 
