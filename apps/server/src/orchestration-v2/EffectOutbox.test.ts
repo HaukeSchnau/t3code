@@ -353,6 +353,37 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
     }).pipe(Effect.provide(layerIsolatedOutbox)),
   );
 
+  it.effect("keeps a queued run's old starts, and prunes them once it is over", () =>
+    Effect.gen(function* () {
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const sql = yield* SqlClient.SqlClient;
+      const old = DateTime.formatIso(
+        DateTime.subtractDuration(
+          yield* DateTime.now,
+          Duration.sum(EffectOutbox.SETTLED_EFFECT_RETENTION, Duration.minutes(1)),
+        ),
+      );
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_runs (
+          run_id, thread_id, ordinal, provider, status, requested_at, payload_json
+        )
+        VALUES ('run:held', 'thread:held', 1, 'codex', 'queued', ${old}, '{"queueHeld":true}')
+      `;
+      yield* sql`
+        INSERT INTO orchestration_v2_effect_outbox (
+          effect_id, command_id, thread_id, effect_type, payload_json, status,
+          available_at, created_at, updated_at, completed_at
+        )
+        VALUES ('effect:held-start', 'command:held', 'thread:held', 'provider-turn.start',
+          '{"type":"provider-turn.start","runId":"run:held"}', 'cancelled',
+          ${old}, ${old}, ${old}, ${old})
+      `;
+      assert.equal(yield* outbox.pruneSettled, 0);
+      yield* sql`UPDATE orchestration_v2_projection_runs SET status = 'completed'`;
+      assert.equal(yield* outbox.pruneSettled, 1);
+    }).pipe(Effect.provide(layerIsolatedOutbox)),
+  );
+
   it.effect("wakes claimers when cancellation unblocks same-thread work", () =>
     Effect.gen(function* () {
       const outbox = yield* EffectOutbox.EffectOutboxV2;
