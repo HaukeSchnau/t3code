@@ -30,8 +30,12 @@ declare what they need, and nothing reads their messages for questions.
   text and keeps its first raise time. A reply answers an ask only with the line the user saw
   (below), so an old "Approve the npm release?" never answers "Rotate the registry token?".
 - `ask_and_continue` returns at once: it neither blocks the turn nor holds queued messages. It takes
-  the decision in one line (`ask`, 120 characters), up to five `options` of 60 characters and a
-  one-line `why` (200), and returns the ask's id with every open ask of the thread. A thread can
+  the full question (`ask`), a short name for it (`header`), its `background`, and up to five
+  `options`, each a label with what happens if the user picks it, one or several of them
+  `recommended`. The contract also has `multiSelect`, but the tool leaves it out until a client can
+  send several choices. It refuses a question without a header or
+  a background, since the user may not have read the thread. It returns the ask's id with every open
+  ask of the thread. A thread can
   hold several, and one never replaces another. The same text as an ask that is open returns that
   ask and raises nothing. With an `askId` it changes that open ask in place, which keeps its raise
   time and its run, or withdraws it when `ask` is empty. Any open ask of the thread can be
@@ -39,6 +43,18 @@ declare what they need, and nothing reads their messages for questions.
   question's and a failure's to their run. An `askId` that is unknown or no longer open fails and
   says what became of the ask. Raising needs a running turn. A thread the user's lists do not show
   (a subagent, a delegated task, a side chat) is refused and told to report to its parent.
+- An answer reaches a working agent in its turn. Every client queues a reply that names an ask,
+  installed apps too, so the server decides (`runTakingAskAnswer`). An answer may come late but
+  never get lost, so in doubt it stays queued: it steers only into a live session whose provider
+  reports when the agent read a steer (Claude, Codex), and never into a turn that would cancel tools
+  or restart for it, compacts in any form, waits on a request or a `request_secret` card (a steer
+  cancels the card), or has declined it already, nor past a message the user queued earlier. Until
+  its message arrives, `ask_and_continue` returns the answer in `answeredAsks`, so an agent that
+  looks at its asks never takes an answered one for gone.
+- An answer that Stop drops before the agent read it opens its ask again, as cancelling it in the
+  queue does. The provider's own "dropped" receipt doesn't settle such a steer (`answeredAnAsk` in
+  `ProviderEventIngestor.ts`), as for a launch notice, so `requeueUnreadSteers` decides: after Stop
+  the ask opens, and after a failure or a restart the answer runs as a turn of its own.
 - A question survives its session. A question-tool request (`user_input`) that a provider failure
   closed becomes an ask on a top-level thread once its run ends `failed`, or `cancelled` by a
   restart that came before the failure was written. The failure marks the request
@@ -90,14 +106,27 @@ declare what they need, and nothing reads their messages for questions.
   Thread
   lists don't carry `lostQuestion`; the triage card (web and mobile) and the web ask line read it
   from the thread's detail and show every question with its choices under the line.
-- An ask ends when the user sends a user-authored message to the thread (any client, a
-  notification reply, a page's `t3.send`), when the user chooses No reply needed for one ask or all
-  of them, when the thread is settled, when the agent withdraws it, or when a newer failure takes a
-  failed run's place. A turn that ends does not end it.
+- A message the user writes closes no ask by itself. An ask ends when a reply sent from it arrives
+  (its card, the ask line, a notification, its page's `t3.send`), when the user chooses No reply
+  needed, when the thread is settled, when the agent closes it as answered or withdraws it, or when
+  a newer failure takes a failed run's place. Until 25 December 2026 any message ended every open
+  ask, so "what five questions?" lost five decisions and the agent was told they were answered.
+- The agent gets the asks that were open when the user wrote, with their ids, after the user's text
+  at a turn's start or a steer (`withOpenAsks`), and closes those the message answered with
+  `ask_and_continue({ answered: [ids] })`, a page's ask too. A mistake now leaves a question on the
+  screen, which one tap ends, where it used to lose a decision without a trace. `answered` closes
+  nothing when one of its ids is unknown, and skips asks that ended since.
+  Only a message the thread's owner wrote on their own brings the list. A reply sent from an ask, a
+  page's send and the answer to a question card say what they answer, so a list of the other asks
+  would invite the agent to apply "Yes" to one of them, and a guest decides nothing for the owner. A
+  restart that carries earlier steers brings it when any of them is such a message. An ask can quote
+  a page or an issue, so its text is escaped: it neither ends the list nor names a command.
+- Two asks still end with any message: a failed run's, since the message restarts the run, and a
+  lost question's, since the message carries the question to the agent.
   Messages from agents, the server, notifications, delegated results, scheduled prompts,
-  continuations (Resume, automatic retries), commands (`isSlashCommand`) and
-  messages with no text, attachment or context do not end asks. Clients send `/compact` just ahead
-  of a reply to a stale session, so it must leave the asks to that reply.
+  continuations (Resume, automatic retries), commands (`isSlashCommand`) and messages with no text,
+  attachment or context end not even those, and bring no list, nor does a command with attachments. Clients send `/compact` just ahead of
+  a reply to a stale session, so it must leave the asks to that reply.
 - Cancelling the queued reply that answered asks passes them to the user's next reply sent after
   the ask (a reply bound to an ask takes only that ask, and only while its run is still queued, so a run that started, failed or ended keeps what it was told), or opens them again when there is none, because the agent never got the reply.
   Editing the queued reply into a command does the same, since a command answers no ask. An ask
@@ -121,10 +150,15 @@ declare what they need, and nothing reads their messages for questions.
   oldest ask. Run state does not matter, so a working thread whose page asks still needs the user.
   A failed run is a need only through the `turn_end` ask with `failedRun` that the server raises
   when nothing resumes it (patches/run-endings.md).
-- An ask is written for someone who has not read the thread: its text is the decision in one line,
-  and it can carry choices (`options`, short replies in the user's words) and one line of why
-  (`why`). Both are optional, so page asks and asks from before them show their line alone. Apps
-  from before them read the shell and thread without the two fields, and drop a reply's `ask`
+- An ask is written for someone who has not read the thread. It is one question in the question
+  tool's shape: `header`, `text` (the question), `why` (the background), `choices` and
+  `multiSelect`. Each choice has an id that a changed ask keeps with its label, so an answer names a
+  choice and not its words. `options` repeats the labels for apps from before `choices`: they show
+  the question, its background and one button per label. Thread lists carry the labels alone.
+  Everything but the text is optional, so page asks and older asks show their line alone. A reply, a
+  push and a page quote the first 120 characters of the text (`threadAskLine`), and the server
+  compares that quote, so an older app's reply to a longer question still answers it. Apps from
+  before `options` and `why` read the shell and thread without them, and drop a reply's `ask`
   context record, showing its reference as an unavailable chip that reads "Answer to: ..." (checked
   by decoding with the base's contracts).
 - A reply sent from an ask (its triage card, an option on the thread's ask line, its notification)
@@ -137,8 +171,8 @@ declare what they need, and nothing reads their messages for questions.
   agent reads that the reply answers that ask, and for an ask that had ended, that it answers an
   older ask and must not be applied to another step. The reply answers only the ask it names:
   other open asks keep waiting, and it does not count as a reply that came after a run, so it stops
-  no lost question's or failed run's ask. A reply without the record answers every open ask, as
-  before, except a page's send.
+  no lost question's or failed run's ask. A reply without the record closes
+  only a failed run's or a lost question's ask.
 - The record carries the ask's line as the user saw it (a notification reply quotes the line the
   notification showed). The reply answers the ask only while it is open with that same line; an
   open ask whose line changed since is stamped `replaced`, so the agent is told the reply answers
@@ -173,7 +207,7 @@ declare what they need, and nothing reads their messages for questions.
   recorded), answers no ask; such an older open ask waits for the agent's next version or another
   answer. Like a bound reply, such a send moves past nothing else the thread waits on
   (`isAskBound`, the latest-reply reads, link cards). A send without `versionId`, from an app
-  before this change, answers every open ask, as before.
+  before this change, answers the page's open ask.
   The record's label states the decision ("Answer to: ..."), so a server from before the record,
   which drops it, still shows the agent what the reply answers. Clients show the record as a chip ("Re:" or "Older ask:"). A reply that answers a lost question it was not sent from gets the same "Re:" chip from the thread's asks, whose detail says the question was still open, as the agent reads it (`withLostQuestionReferences`, `askReplyStanding`).
   A typed reply or an option from an ask on web and mobile goes out through `replyToAsk`, which
@@ -199,7 +233,8 @@ declare what they need, and nothing reads their messages for questions.
 - Web and mobile lists open with a **Needs you** section above Pinned: every listed thread that
   `threadNeedsYou` reports and that is not archived or snoozed, the one waiting longest first and
   needs without a start time after them. Settled and pinned threads count too. A thread there is
-  not repeated in Pinned, the inbox, Working or Settled. Rows are cards with the ask's decision, or
+  not repeated in Pinned, the inbox, Working or Settled. Rows are cards with the ask's decision, the
+  first question an agent stopped for and how many it asked (`pendingRuntimeRequest.question`), or
   the request kind, under the title (the web row's hover card adds its why and options), and a rule
   closes the section. On web the header collapses like
   the other shelves (open by default). The section takes no drops; its rows drag out only as chat
@@ -548,8 +583,8 @@ declare what they need, and nothing reads their messages for questions.
 
 Fork-owned files:
 
-- `packages/contracts/src/threadAsks.ts`: the ask entry, its source and status, the 120-character
-  ask text, and the shell's open-ask summary.
+- `packages/contracts/src/threadAsks.ts`: the ask entry, its source and status, its choices, the
+  120-character line that replies quote, and the shell's open-ask summary.
 - `apps/server/src/orchestration-v2/ThreadAskDecider.ts`: raise, change, guard, withdraw,
   dismiss, answer on reply, reopen on a cancelled reply, dismiss on settle; a raise also stamps
   `returnedAt`. Pure, like
@@ -557,8 +592,8 @@ Fork-owned files:
   the newest resolved ones, 20 in all; only a raise, withdraw or dismiss prunes, since an answer
   adds no ask.
 - `apps/server/src/mcp/toolkits/message/`: `ask_and_continue`, with `send_to_user`'s access and
-  visibility. It calls `ThreadManagementService.declareAsk`, which checks the thread, its turn and
-  the `askId`, and words each refusal for the agent.
+  visibility. It calls `ThreadManagementService.declareAsk`, which checks the thread, its turn, the
+  `askId` and that a question stands on its own, and words each refusal for the agent.
 - `apps/server/src/orchestration-v2/LostQuestionAsks.ts`: the reactor that raises a lost
   question's ask from the orchestrator's event stream (`run.updated` and
   `runtime-request.updated`), started in `server.ts` next to `DelegatedTaskQuestionReactor`. On
@@ -624,12 +659,10 @@ Upstream-owned hooks:
   `latestRunStartedByUser` and `lastSnoozeWakeAt` on the shell; `pendingGuestMessageAt` on the shell, so a guest's message
   sorts by when it waits; `card` on the pending request summary so clients can tell a secret or
   link card from a question; client command `thread.ask.dismiss`; internal commands
-  `thread.ask.raise`, `thread.ask.withdraw` and `thread.return`; event `thread.asks-updated`,
+  `thread.ask.raise`, `thread.ask.answer`, `thread.ask.withdraw` and `thread.return`; event `thread.asks-updated`,
   carrying the thread like `thread.guest-share-updated`. `baseSchemas.ts` adds `ThreadAskId`.
-- `apps/server/src/orchestration-v2/Orchestrator.ts`: dispatches the ask commands, answers open
-  asks in `dispatchMessage` in the same commit as the message, so every user-authored message
-  answers them (sends, guest sends, an answer to a question card the agent did not wait on),
-  reopens them in `queued-run.cancel`, dismisses them in `thread.settle`, refuses
+- `apps/server/src/orchestration-v2/Orchestrator.ts`: dispatches the ask commands, answers the
+  asks a message names in `dispatchMessage` in the same commit as the message, reopens them in `queued-run.cancel`, dismisses them in `thread.settle`, refuses
   `thread.auto-settle` while asks are open, accepts ask commands that change nothing, stamps
   `returnedAt` in `thread.return`, and skips idle compaction and restart continuations for a thread
   settled since their service checked it. `thread.settle` cancels a queued completion wake like
@@ -789,7 +822,8 @@ Upstream-owned hooks:
   ask while its reply waits to run (`trimAsks`, fed by `dispatchThreadAsk`), and quotes missed
   replies for the retry hand-off (`quoteMissedReplies`); `isAskAnswer` keeps commands from
   answering asks, and `Orchestrator.ts`'s `handOverAsks` runs for a cancel and for an edit into a
-  command. A steer the turn ended before reading goes out again under one receipt
+  command, and `requeueUnreadSteers` writes the same events (`cancelledReplyEvents`) for a steer Stop
+  dropped. A steer the turn ended before reading goes out again under one receipt
   (`steerFollowUpCommandId` in `EffectOutbox.ts`) from unread-steer recovery and from the steer
   effect's fallback in `EffectWorker.ts`, keyed to the run the steer went into, so its quote reaches
   the agent once; upstream keys the fallback to the effect and to the message's current run. Quoting is in
@@ -911,7 +945,7 @@ dismiss paths.
   `askReply.test.ts` (offline only says queued), shared
   `composerContextReferences.test.ts` (the label that names the decision), contracts
   `threadAsks.test.ts` (old
-  asks without options, bounds) and `composerContext.test.ts` (the `ask` record).
+  asks without options, the choices a thread list leaves out) and `composerContext.test.ts` (the `ask` record).
 - Lost questions: `LostQuestionAsks.test.ts` ends a question and its run as each path leaves them
   (a session that died, a turn that failed, either order, a restart that cancelled the run first;
   a Stop, a Stop that then failed, a run that completed, a withdrawal before an unrelated failure,
@@ -923,7 +957,7 @@ dismiss paths.
   `/compact <instructions>`, `/goal` and a provider's command queued after it do, the ask's text,
   options, why and `lostQuestion` for one and several questions, a long description shortening
   while every question and label stays whole, descriptions going when not one character of each
-  fits, no choices when a label is too long, a typed reply answering every open ask while it stays
+  fits, no choices when a label is too long, a typed reply answering the lost question alone while it stays
   as the user wrote it, a `/compact` sent ahead of the reply staying a command, a reply to a pruned
   ask leaving the question open, and an answer to one of two lost questions leaving the other open.
   What the agent gets runs through the effect worker into a capturing adapter: the reply a late

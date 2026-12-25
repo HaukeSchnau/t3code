@@ -104,6 +104,7 @@ import {
   AuthOrchestrationOperateScope,
   type ContextMenuSource,
   type ScopedThreadRef,
+  type ThreadAskId,
   type ThreadGroup,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -2358,9 +2359,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       }
     })();
   };
-  const attemptDismissAsks = useStableCallback((threadRef: ScopedThreadRef) => {
+  const attemptDismissAsks = useStableCallback((threadRef: ScopedThreadRef, askId: ThreadAskId) => {
     void (async () => {
-      const result = await dismissThreadAsks(threadRef);
+      const result = await dismissThreadAsks(threadRef, askId);
       if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
         toastManager.add(
@@ -3836,7 +3837,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   isSettled,
                   isSnoozed,
                   canSnoozeNow: canSnooze(thread, { now: new Date().toISOString() }),
-                  hasOpenAsks: (thread.openAsks?.length ?? 0) > 0,
                   isRegeneratingTitle,
                   isRunning: !threadRuntimeCanArchive(thread.runtime),
                   hasCompletedRun: canMarkLatestRunUnread(thread.latestRun, thread.source),
@@ -3914,9 +3914,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             return;
           case "unsnooze":
             attemptUnsnooze(threadRef);
-            return;
-          case "dismiss-asks":
-            attemptDismissAsks(threadRef);
             return;
           case "pin":
             attemptPin(threadRef);
@@ -4508,7 +4505,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               ? `shelf:${section}`
                               : undefined)
                           }
-                          needLabel={need === null ? null : threadNeedLabel(need)}
+                          needLabel={need === null ? null : threadNeedLabel(need, messages)}
                           variantAction={
                             section === "snoozed"
                               ? "unsnooze"

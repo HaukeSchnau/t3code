@@ -55,10 +55,11 @@ import { AssetImageDimensions } from "./assets.ts";
 import { ChatAttachment, ChatImageAttachment } from "./chatAttachment.ts";
 import { ThreadGuestShare } from "./guestShare.ts";
 import {
-  THREAD_ASK_TEXT_MAX_LENGTH,
+  THREAD_ASK_LINE_MAX_LENGTH,
   ThreadAsk,
   ThreadAskLostQuestion,
   ThreadAskFailedRun,
+  ThreadAskHeader,
   ThreadAskOptions,
   ThreadAskSource,
   ThreadAskText,
@@ -2825,6 +2826,8 @@ export const OrchestrationV2PendingRuntimeRequestSummary = Schema.Struct({
   card: Schema.optional(Schema.Literals(["secret", "link"])),
   /** Secret and link cards: only the user can answer them, never a coordinating agent. */
   userOnly: Schema.optional(Schema.Boolean),
+  /** What a question asks: its first question in one line, and how many it has. */
+  question: Schema.optional(Schema.Struct({ text: TrimmedNonEmptyString, count: PositiveInt })),
 });
 export type OrchestrationV2PendingRuntimeRequestSummary =
   typeof OrchestrationV2PendingRuntimeRequestSummary.Type;
@@ -4381,8 +4384,10 @@ const OrchestrationV2InternalCommand = Schema.Union([
     threadId: ThreadId,
     askId: ThreadAskId,
     source: ThreadAskSource,
+    header: Schema.optional(ThreadAskHeader),
     text: ThreadAskText,
     options: Schema.optional(ThreadAskOptions),
+    multiSelect: Schema.optional(Schema.Boolean),
     why: Schema.optional(ThreadAskWhy),
     lostQuestion: Schema.optional(ThreadAskLostQuestion),
     failedRun: Schema.optional(ThreadAskFailedRun),
@@ -4392,6 +4397,13 @@ const OrchestrationV2InternalCommand = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     askId: ThreadAskId,
+  }),
+  /** The agent closes the asks a message of the user answered; those that ended stay as they are. */
+  Schema.Struct({
+    type: Schema.Literal("thread.ask.answer"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    askIds: Schema.Array(ThreadAskId),
   }),
   /**
    * A page published a version (`attachmentId`) and, before anyone can see it, its ask: `ask` the
@@ -4404,7 +4416,7 @@ const OrchestrationV2InternalCommand = Schema.Union([
     threadId: ThreadId,
     renderId: TrimmedNonEmptyString,
     attachmentId: TrimmedNonEmptyString,
-    ask: Schema.optional(Schema.String.check(Schema.isMaxLength(THREAD_ASK_TEXT_MAX_LENGTH))),
+    ask: Schema.optional(Schema.String.check(Schema.isMaxLength(THREAD_ASK_LINE_MAX_LENGTH))),
     runId: Schema.optional(RunId),
   }),
   /** The run ended: a run the user started, or a failure, returns the thread (`returnedAt`). */

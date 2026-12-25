@@ -211,7 +211,7 @@ it.each<[string, Run["calls"][number], boolean]>([
     {
       step: 0,
       tool: "ask_and_continue",
-      input: { ask: "Please paste it here.", why: "The deployment API key is missing." },
+      input: { ask: "Please paste it here.", background: "The deployment API key is missing." },
     },
     false,
   ],

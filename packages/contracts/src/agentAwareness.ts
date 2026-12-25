@@ -1,7 +1,7 @@
 import * as Schema from "effect/Schema";
 
 import { EnvironmentId, ThreadAskId, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
-import { THREAD_ASK_TEXT_MAX_LENGTH } from "./threadAsks.ts";
+import { THREAD_ASK_LINE_MAX_LENGTH } from "./threadAsks.ts";
 import {
   RelayAgentActivitySnapshotResponse,
   RelayAgentAwarenessPhase,
@@ -37,7 +37,7 @@ export const ThreadReplyInput = Schema.Struct({
   /** The ask whose notification the reply came from; older apps leave it out. */
   askId: Schema.optional(ThreadAskId),
   /** The decision that notification showed, quoted when the thread no longer keeps the ask. */
-  askText: Schema.optional(Schema.String.check(Schema.isMaxLength(THREAD_ASK_TEXT_MAX_LENGTH))),
+  askText: Schema.optional(Schema.String.check(Schema.isMaxLength(THREAD_ASK_LINE_MAX_LENGTH))),
 });
 export type ThreadReplyInput = typeof ThreadReplyInput.Type;
 

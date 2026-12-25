@@ -68,8 +68,8 @@
           bundles ? null,
           pnpmDepsHashes ? {
             web = "sha256-t9gs8MTFAHsSdpESYSnzmqpCiJNBPea5BNNIfT1HfHE=";
-            server = "sha256-TwpqBYtNa5JyJlzpWvxX9YqjxhJtSElUdig1XGrhqA0=";
-            runtime = "sha256-TwpqBYtNa5JyJlzpWvxX9YqjxhJtSElUdig1XGrhqA0=";
+            server = "sha256-fXGnTvTZCVyv1R1EAxa5xAhpIlrixV4suCCI8Nvsvo0=";
+            runtime = "sha256-fXGnTvTZCVyv1R1EAxa5xAhpIlrixV4suCCI8Nvsvo0=";
           },
         }:
         let

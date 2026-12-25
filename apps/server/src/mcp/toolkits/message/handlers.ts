@@ -21,18 +21,33 @@ const handlers = {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const { thread } = yield* McpInvocationContext.requireThreadScope(scope, "ask_and_continue");
       const threads = yield* ThreadManagementService.ThreadManagementService;
-      const options = new Set((input.options ?? []).map(oneLine).filter((option) => option !== ""));
-      const { askId, openAsks } = yield* threads
+      const options = new Map(
+        (input.options ?? []).map((option) => {
+          const label = oneLine(option.label);
+          return [
+            label,
+            { ...option, label, description: oneLine(option.description) || undefined },
+          ] as const;
+        }),
+      );
+      options.delete("");
+      const { askId, openAsks, answers } = yield* threads
         .declareAsk({
           threadId: thread.threadId,
           commandId: yield* newCommandId(),
-          ask: oneLine(input.ask),
-          options: [...options],
-          why: oneLine(input.why ?? "") || undefined,
+          ask: input.ask === undefined ? undefined : oneLine(input.ask),
+          header: oneLine(input.header ?? "") || undefined,
+          background: input.background?.trim() || undefined,
+          options: [...options.values()],
           askId: input.askId,
+          answered: input.answered,
         })
         .pipe(Effect.mapError(threadManagementFailure));
-      return { askId, openAsks: openAsks.map(({ id, text }) => ({ askId: id, text })) };
+      return {
+        ...(askId === undefined ? {} : { askId }),
+        openAsks: openAsks.map(({ id, text }) => ({ askId: id, text })),
+        ...(answers.length === 0 ? {} : { answeredAsks: answers }),
+      };
     }),
   ),
 } satisfies McpToolAccess.Handlers<typeof MessageToolkit.tools>;

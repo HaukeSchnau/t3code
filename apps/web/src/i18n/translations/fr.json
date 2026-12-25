@@ -13334,6 +13334,7 @@
   "2ea838594903844c": "Request",
   "d7384fe73b0435f6": "Guest message",
   "e9c5dc4467fed930": "Page",
+  "fb86601c35ad4c2c": [["count", "plural", { "one": [["count"], " question"], "other": [["count"], " questions"] }], " : ", ["question"]],
   "39e8ab1c82d4e399": "Arrêt de ses processus",
   "847f4a0291aae2a2": "Empaquetage",
   "05efc0c769b2e1c8": "Copie",

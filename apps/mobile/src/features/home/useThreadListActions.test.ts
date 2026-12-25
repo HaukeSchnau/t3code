@@ -6,6 +6,7 @@ import {
   ProjectId,
   ProviderInstanceId,
   RunId,
+  ThreadAskId,
   ThreadId,
   type ThreadTitleRegenerationOutcome,
 } from "@t3tools/contracts";
@@ -179,6 +180,7 @@ vi.mock("../../state/threads", () => ({
         "updateMetadata",
         "regenerateTitle",
         "markUnread",
+        "dismissAsks",
       ].map((action) => [
         action,
         async (request: {
@@ -210,6 +212,7 @@ vi.mock("../../state/threads", () => ({
 import { appAtomRegistry } from "../../state/atom-registry";
 import { composerDraftsAtom } from "../../state/use-composer-drafts";
 import { dismissThreadUndoNotice, readThreadUndoNotice } from "./thread-undo-notice";
+import { registerThreadDismissal } from "./thread-dismissal";
 import { useThreadListActions } from "./useThreadListActions";
 
 const primaryEnvironmentId = EnvironmentId.make("primary");
@@ -467,6 +470,18 @@ describe("thread action undo", () => {
     await undo();
     expect(state.requests.map(({ action }) => action)).toEqual(["unpin"]);
   });
+});
+
+it("keeps the row when a menu left open ends an ask that has ended", async () => {
+  const thread = makeThread({ openAsks: [] });
+  const dismissRow = vi.fn(() => ({ finished: Promise.resolve(), restore: () => {} }));
+  const unregister = registerThreadDismissal(`${thread.environmentId}:${thread.id}`, dismissRow);
+  expect(await useThreadListActions().dismissThreadAsks(thread, ThreadAskId.make("ended"))).toBe(
+    true,
+  );
+  unregister();
+  expect(dismissRow).not.toHaveBeenCalled();
+  expect(state.requests).toEqual([]);
 });
 
 describe("thread archive guard", () => {

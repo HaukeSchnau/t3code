@@ -15,6 +15,7 @@ import { isSlashCommandMessage } from "./ContextHandoffDelivery.ts";
 import { withMessageReferences } from "./NotificationMailbox.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { isProviderCommand } from "./runOutput.ts";
+import { withOpenAsks } from "./ThreadAskDecider.ts";
 
 export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSteerPrompt")(
   function* (input: {
@@ -23,7 +24,7 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
     readonly providerMessage: OrchestrationV2ConversationMessage;
     readonly manualResume: boolean;
     readonly session: ProviderAdapterSessionRuntime;
-    /** The thread's asks, so the message quotes the lost questions it answers (patches/needs-you.md). */
+    /** The thread's asks: the lost questions the message answers and those still open (patches/needs-you.md). */
     readonly asks?: ReadonlyArray<ThreadAsk> | undefined;
   }) {
     const { attempt, providerMessage } = input;
@@ -79,7 +80,19 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
       .join("\n\n");
     const promptAttachments = promptMessages.flatMap((part) => part.attachments);
     return {
-      promptText,
+      promptText: withOpenAsks(
+        promptText,
+        [
+          ...carriedSteers.map((steer) => ({
+            ...steer,
+            id: steer.messageId,
+            role: "user" as const,
+            createdAt: steer.startedAt ?? steer.updatedAt,
+          })),
+          providerMessage,
+        ],
+        input.asks,
+      ),
       promptAttachments,
       carriedSteerMessageIds: carriedSteers.map((steer) => steer.messageId),
     };

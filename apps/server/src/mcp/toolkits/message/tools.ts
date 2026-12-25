@@ -1,5 +1,7 @@
 import {
   OrchestratorMcpFailure,
+  THREAD_ASK_HEADER_MAX_LENGTH,
+  THREAD_ASK_OPTION_DESCRIPTION_MAX_LENGTH,
   THREAD_ASK_OPTION_MAX_LENGTH,
   THREAD_ASK_OPTIONS_MAX,
   THREAD_ASK_TEXT_MAX_LENGTH,
@@ -48,31 +50,55 @@ const SendToUserTool = Tool.make(SEND_TO_USER_TOOL_NAME, {
 // Like send_to_user, it touches only the caller's thread, so read-only sandboxes and plan mode may ask.
 const AskAndContinueTool = Tool.make("ask_and_continue", {
   description:
-    "Ask the user for a decision, approval or action without waiting: it shows under Needs you and alerts them, this returns at once, and their reply comes as a message. For when you can go on with other work or wait for other agents. When you can't go on without the answer, use your question tool. Never raise the same thing twice; `openAsks` lists what still waits. Withdraw an ask that became moot.",
+    "Ask the user for a decision, approval or action without waiting: it alerts them, and their reply comes as a message. For when you can go on or wait for other agents. Else use your question tool. Never raise the same thing twice; `openAsks` lists what still waits, `answeredAsks` answers whose message has yet to reach you. Withdraw an ask that became moot.",
   parameters: Schema.Struct({
-    ask: Schema.String.check(Schema.isMaxLength(THREAD_ASK_TEXT_MAX_LENGTH)).annotate({
-      description:
-        'One line for someone who has not read the thread: what to decide or do. "" with `askId` withdraws that ask.',
-    }),
-    options: Schema.optional(
-      Schema.Array(Schema.String.check(Schema.isMaxLength(THREAD_ASK_OPTION_MAX_LENGTH)))
-        .check(Schema.isMaxLength(THREAD_ASK_OPTIONS_MAX))
-        .annotate({ description: "The choices, each a short reply the user can send." }),
-    ),
-    why: Schema.optional(
-      Schema.String.check(Schema.isMaxLength(THREAD_ASK_WHY_MAX_LENGTH)).annotate({
-        description: "One line: what is blocked or at stake.",
+    ask: Schema.optional(
+      Schema.String.check(Schema.isMaxLength(THREAD_ASK_TEXT_MAX_LENGTH)).annotate({
+        description:
+          'The full question, for someone who has not read the thread. "" with `askId` withdraws that ask.',
       }),
+    ),
+    header: Schema.optional(
+      Schema.String.check(Schema.isMaxLength(THREAD_ASK_HEADER_MAX_LENGTH)).annotate({
+        description: "Required to ask: one or two words.",
+      }),
+    ),
+    background: Schema.optional(
+      Schema.String.check(Schema.isMaxLength(THREAD_ASK_WHY_MAX_LENGTH)).annotate({
+        description: "Required to ask: what this is about, and what happens until they answer.",
+      }),
+    ),
+    options: Schema.optional(
+      Schema.Array(
+        Schema.Struct({
+          label: Schema.String.check(Schema.isMaxLength(THREAD_ASK_OPTION_MAX_LENGTH)),
+          description: Schema.String.check(
+            Schema.isMaxLength(THREAD_ASK_OPTION_DESCRIPTION_MAX_LENGTH),
+          ).annotate({ description: "What happens if they pick it." }),
+          recommended: Schema.optional(Schema.Boolean),
+        }),
+      ).check(Schema.isMaxLength(THREAD_ASK_OPTIONS_MAX)),
     ),
     askId: Schema.optional(
       ThreadAskId.annotate({
-        description: "An open ask to change: replaces its text, options and why.",
+        description: "Replaces that open ask.",
+      }),
+    ),
+    answered: Schema.optional(
+      Schema.Array(ThreadAskId).annotate({
+        description:
+          "Closes the asks a user's message answered, a page's too. No message closes one by itself. Works without `ask`.",
       }),
     ),
   }),
   success: Schema.Struct({
-    askId: ThreadAskId,
+    askId: Schema.optional(ThreadAskId),
     openAsks: Schema.Array(Schema.Struct({ askId: ThreadAskId, text: Schema.String })),
+    answeredAsks: Schema.optional(
+      Schema.Array(
+        Schema.Struct({ askId: ThreadAskId, text: Schema.String, answer: Schema.String }),
+      ),
+    ),
   }),
   failure: OrchestratorMcpFailure,
   failureMode: "return",

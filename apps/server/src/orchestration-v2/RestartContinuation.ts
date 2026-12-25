@@ -6,7 +6,7 @@ import {
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   isListedThreadLineage,
   MessageId,
-  THREAD_ASK_TEXT_MAX_LENGTH,
+  THREAD_ASK_LINE_MAX_LENGTH,
   ThreadAskId,
   type OrchestrationV2AppThread,
   type OrchestrationV2Run,
@@ -278,7 +278,7 @@ const raiseFailedRunAsk = Effect.fn("RestartContinuation.raiseFailedRunAsk")(fun
         ? source.status === "interrupted"
           ? "The run was interrupted."
           : "The run failed."
-        : (compactLabel(`Run failed: ${ending.failure.message}`, THREAD_ASK_TEXT_MAX_LENGTH) ??
+        : (compactLabel(`Run failed: ${ending.failure.message}`, THREAD_ASK_LINE_MAX_LENGTH) ??
           "The run failed."),
     why:
       ending.type === "needs_you" && ending.resumed
@@ -286,7 +286,7 @@ const raiseFailedRunAsk = Effect.fn("RestartContinuation.raiseFailedRunAsk")(fun
         : unprepared
           ? "Retry the workspace preparation from the thread."
           : "Nothing resumes it until you reply.",
-    ...(unprepared ? {} : { options: [FAILED_RUN_CONTINUE_OPTION] }),
+    ...(unprepared ? {} : { options: [{ label: FAILED_RUN_CONTINUE_OPTION }] }),
     failedRun: { failedAt: DateTime.formatIso(source.completedAt) },
   });
 });

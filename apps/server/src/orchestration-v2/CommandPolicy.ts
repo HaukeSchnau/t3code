@@ -212,10 +212,10 @@ export function providerTurnCapabilities(
 }
 
 /**
- * Whether a scheduled task's automatic send may join the target turn right now. It joins only a
- * turn that takes it as is: never one that waits on a request, compacts, would restart or
- * interrupt tools for it (attachments included), would switch model, or runs while the user
- * holds the queue.
+ * Whether a scheduled task's automatic send, or the answer to an ask, may join the target turn
+ * right now. It joins only a turn that takes it as is: never one that waits on a request,
+ * compacts, would restart or interrupt tools for it (attachments included), would switch model, or
+ * runs while the user holds the queue.
  */
 export function unattendedSteerAllowed(
   projection: Pick<

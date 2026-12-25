@@ -2127,7 +2127,14 @@ const askToolTexts = (run: SecretRun) =>
       const input = record(call.input) ? call.input : {};
       const questions =
         call.tool === "ask_and_continue"
-          ? [{ question: input.ask, header: input.why, options: input.options }]
+          ? [
+              {
+                question: input.ask,
+                title: input.header,
+                header: input.background,
+                options: input.options,
+              },
+            ]
           : Array.isArray(input.questions)
             ? input.questions
             : [];
