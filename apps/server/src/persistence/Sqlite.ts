@@ -209,6 +209,13 @@ export const layerFromPath = makeLayerFromPath(() => layerSetup);
 
 export const layerAttachedFromPath = makeLayerFromPath(() => layerAttachedSetup);
 
+/** A file with the server's connection settings but no tables, for tests that run some migrations. */
+export const layerWithoutMigrations = (filename: string) =>
+  Layer.provideMerge(
+    Layer.effectDiscard(configureConnection(Effect.void)),
+    NodeSqliteClient.layer({ filename }),
+  );
+
 export const layerMemory = Layer.provideMerge(
   layerSetup,
   NodeSqliteClient.layer({ filename: ":memory:" }),

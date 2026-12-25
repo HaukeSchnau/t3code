@@ -5,15 +5,13 @@ import baseConfig from "../../vitest.config.ts";
 import { isolatedTestFiles } from "../../packages/shared/src/testing/isolatedTestFiles.ts";
 import { WeightedShardSequencer } from "./src/testUtils/weightedShardSequencer.ts";
 
-const isolated = isolatedTestFiles(
-  import.meta.dirname,
-  ["src/**/*.test.ts", "integration/**/*.test.ts", "scripts/**/*.test.ts"],
-  [],
-);
-
 // The root config's `projects` route repo-root runs to package configs,
 // including this one. Inheriting them would make this config a container.
-const { projects: _rootTestProjects, ...baseTestConfig } = baseConfig.test ?? {};
+// Vitest appends a project's `include` to an inherited one, so with the root's in place `isolated`
+// ran every file a second time.
+const { projects: _rootTestProjects, include = [], ...baseTestConfig } = baseConfig.test ?? {};
+
+const isolated = isolatedTestFiles(import.meta.dirname, include, []);
 
 export default mergeConfig(
   { ...baseConfig, test: baseTestConfig },
@@ -37,7 +35,13 @@ export default mergeConfig(
         // differ, as one-worker `shared` and other packages' projects do in a repo-root run.
         {
           extends: true,
-          test: { name: "shared", exclude: isolated, isolate: false, sequence: { groupOrder: 1 } },
+          test: {
+            name: "shared",
+            include,
+            exclude: isolated,
+            isolate: false,
+            sequence: { groupOrder: 1 },
+          },
         },
       ],
     },
