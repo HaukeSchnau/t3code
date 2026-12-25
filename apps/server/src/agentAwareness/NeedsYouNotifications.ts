@@ -10,7 +10,7 @@ import {
   type OrchestrationV2ThreadShell,
   type ProjectId,
   type RunId,
-  THREAD_ASK_TEXT_MAX_LENGTH,
+  threadAskLine,
   type ThreadAsk,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -933,10 +933,7 @@ export const make = Effect.gen(function* () {
     };
     // A reply from the push answers this ask, so its options and why travel with it.
     const ask = subjectOpenAsk(subject.id, shell);
-    const asked =
-      ask === undefined
-        ? {}
-        : { askId: ask.id, askText: ask.text.slice(0, THREAD_ASK_TEXT_MAX_LENGTH) };
+    const asked = ask === undefined ? {} : { askId: ask.id, askText: threadAskLine(ask.text) };
     switch (subject.source) {
       case "ask":
         return { ...base, ...asked, body: ask ? askPushBody(ask) : (subject.text ?? "Input") };

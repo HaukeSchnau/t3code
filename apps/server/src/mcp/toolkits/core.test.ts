@@ -815,8 +815,12 @@ it.effect("ask_and_continue raises, changes and withdraws asks while the turn go
     const release = raised(
       yield* ask({
         ask: "Approve the\n release?",
-        options: ["Ship it", "Hold it"],
-        why: "Two PRs wait for it.",
+        header: "Release",
+        background: "Two PRs wait for it. Nothing ships until you answer.",
+        options: [
+          { label: "Ship it", description: "It goes out now.", recommended: true },
+          { label: "Hold it", description: "I ask again tomorrow." },
+        ],
       }),
     );
     expect(release.openAsks).toEqual([{ askId: release.askId, text: "Approve the release?" }]);
@@ -824,22 +828,43 @@ it.effect("ask_and_continue raises, changes and withdraws asks while the turn go
       {
         id: release.askId,
         source: { type: "turn_end", runId: "run:mcp-test" },
+        header: "Release",
         options: ["Ship it", "Hold it"],
-        why: "Two PRs wait for it.",
+        choices: [
+          { id: "1", label: "Ship it", description: "It goes out now.", recommended: true },
+          { id: "2", label: "Hold it", description: "I ask again tomorrow." },
+        ],
+        why: "Two PRs wait for it. Nothing ships until you answer.",
         status: "open",
       },
     ]);
-    const token = raised(yield* ask({ ask: "Rotate the token?" }));
+    const context = { header: "Short name", background: "Nothing changes until you answer." };
+    const token = raised(yield* ask({ ...context, ask: "Rotate the token?" }));
     expect(token.openAsks.map(({ text }) => text)).toEqual([
       "Approve the release?",
       "Rotate the token?",
     ]);
-    expect(raised(yield* ask({ ask: "Approve the release?" }))).toEqual({
+    expect(raised(yield* ask({ ...context, ask: "Approve the release?" }))).toEqual({
       askId: release.askId,
       openAsks: token.openAsks,
     });
 
-    const changed = raised(yield* ask({ ask: "Release on Monday?", askId: release.askId }));
+    const changed = raised(
+      yield* ask({
+        ...context,
+        ask: "Release on Monday?",
+        askId: release.askId,
+        options: [
+          { label: "Never", description: "The release is off." },
+          { label: "Ship it", description: "It goes out on Monday." },
+        ],
+      }),
+    );
+    // An option keeps its id with its label, so a choice made before the change stays that choice.
+    expect((yield* stored)?.[0]?.choices?.map(({ id, label }) => [id, label])).toEqual([
+      ["3", "Never"],
+      ["1", "Ship it"],
+    ]);
     expect(changed.openAsks.map(({ text }) => text)).toEqual([
       "Release on Monday?",
       "Rotate the token?",
@@ -863,12 +888,13 @@ it.effect("ask_and_continue raises, changes and withdraws asks while the turn go
     });
     const problems = yield* Effect.forEach(
       [
-        ask({ ask: "Release today?", askId: release.askId }),
+        ask({ ...context, ask: "Release today?", askId: release.askId }),
         ask({ ask: "", askId: token.askId }),
-        ask({ ask: "Release today?", askId: "no-such-ask" }),
+        ask({ ...context, ask: "Release today?", askId: "no-such-ask" }),
         ask({ ask: "" }),
+        ask({ ask: "Release today?", header: "Release", background: " " }),
         ask({ ask: "", askId: "page-ask" }),
-        ask({ ask: "Approve the export?" }, childThreadId),
+        ask({ ...context, ask: "Approve the export?" }, childThreadId),
       ],
       (call) => Effect.map(call, (result) => declaredFailure(result)?.message),
     );
@@ -877,6 +903,7 @@ it.effect("ask_and_continue raises, changes and withdraws asks while the turn go
       expect.stringContaining("The user dismissed that ask"),
       expect.stringContaining("no ask with that id"),
       expect.stringContaining("Say in `ask` what you need"),
+      expect.stringContaining("Add `header`, a short name for the question, and `background`"),
       expect.stringContaining("only change or withdraw an ask it raised"),
       expect.stringContaining("report to the parent thread"),
     ]);

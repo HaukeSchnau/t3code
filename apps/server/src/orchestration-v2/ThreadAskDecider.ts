@@ -12,8 +12,11 @@ import {
   type OrchestrationV2TurnItem,
   type RunId,
   type ThreadAsk,
+  type ThreadAskChoice,
   type ThreadAskFailedRun,
   ThreadAskId,
+  threadAskLine,
+  type ThreadAskOption,
 } from "@t3tools/contracts";
 import {
   lostQuestionsAnsweredBy,
@@ -93,6 +96,18 @@ const resolve = (
   status: Exclude<ThreadAsk["status"], "open">,
   now: DateTime.Utc,
 ): ThreadAsk => ({ ...ask, status, resolvedAt: DateTime.formatIso(now) });
+
+/** The options with their ids. A label `previous` had keeps its id; a new one gets an unused id. */
+function askChoices(
+  options: ReadonlyArray<ThreadAskOption>,
+  previous: ReadonlyArray<ThreadAskChoice> = [],
+): ReadonlyArray<ThreadAskChoice> {
+  let last = Math.max(0, ...previous.map((choice) => Number(choice.id)));
+  return options.map((option) => ({
+    ...option,
+    id: previous.find((choice) => choice.label === option.label)?.id ?? String(++last),
+  }));
+}
 
 /**
  * Applies an ask command to the thread. A command with nothing to change returns the thread
@@ -178,13 +193,19 @@ export function decideThreadAskCommand(input: {
     case "thread.ask.raise": {
       if (thread.archivedAt !== null || thread.deletedAt !== null) return thread;
       const source = command.source;
+      const choices = askChoices(
+        command.options ?? [],
+        asks.find((ask) => ask.id === command.askId)?.choices,
+      );
       const raised: ThreadAsk = {
         id: command.askId,
         source,
+        ...(command.header === undefined ? {} : { header: command.header }),
         text: command.text,
-        ...(command.options === undefined || command.options.length === 0
+        ...(choices.length === 0
           ? {}
-          : { options: command.options }),
+          : { options: choices.map((choice) => choice.label), choices }),
+        ...(command.multiSelect === true ? { multiSelect: true } : {}),
         ...(command.why === undefined ? {} : { why: command.why }),
         ...(command.lostQuestion === undefined ? {} : { lostQuestion: command.lostQuestion }),
         ...(command.failedRun === undefined ? {} : { failedRun: command.failedRun }),
@@ -381,7 +402,8 @@ export function withPageAskBinding<
 }
 
 const replyAnswers = (bound: ReadonlyArray<AskReplyBond> | undefined, ask: ThreadAsk) =>
-  bound === undefined || bound.some((bond) => bond.askId === ask.id && bond.text === ask.text);
+  bound === undefined ||
+  bound.some((bond) => bond.askId === ask.id && bond.text === threadAskLine(ask.text));
 
 /**
  * A user reply answers asks; a command (`isSlashCommand`: `/compact`, `/goal`, a provider's own)
@@ -492,7 +514,9 @@ export function withAskReplyStatus<
     if (ask === undefined) return "missing";
     if (command.messageId !== undefined && ask.answeredBy === command.messageId) return "open";
     // The ask asks something else now: the reply answers the decision the user saw.
-    return ask.status === "open" && ask.text !== record.text ? "replaced" : ask.status;
+    return ask.status === "open" && threadAskLine(ask.text) !== record.text
+      ? "replaced"
+      : ask.status;
   };
   return {
     ...command,

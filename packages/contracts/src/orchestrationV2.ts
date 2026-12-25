@@ -55,10 +55,11 @@ import { AssetImageDimensions } from "./assets.ts";
 import { ChatAttachment, ChatImageAttachment } from "./chatAttachment.ts";
 import { ThreadGuestShare } from "./guestShare.ts";
 import {
-  THREAD_ASK_TEXT_MAX_LENGTH,
+  THREAD_ASK_LINE_MAX_LENGTH,
   ThreadAsk,
   ThreadAskLostQuestion,
   ThreadAskFailedRun,
+  ThreadAskHeader,
   ThreadAskOptions,
   ThreadAskSource,
   ThreadAskText,
@@ -4377,8 +4378,10 @@ const OrchestrationV2InternalCommand = Schema.Union([
     threadId: ThreadId,
     askId: ThreadAskId,
     source: ThreadAskSource,
+    header: Schema.optional(ThreadAskHeader),
     text: ThreadAskText,
     options: Schema.optional(ThreadAskOptions),
+    multiSelect: Schema.optional(Schema.Boolean),
     why: Schema.optional(ThreadAskWhy),
     lostQuestion: Schema.optional(ThreadAskLostQuestion),
     failedRun: Schema.optional(ThreadAskFailedRun),
@@ -4400,7 +4403,7 @@ const OrchestrationV2InternalCommand = Schema.Union([
     threadId: ThreadId,
     renderId: TrimmedNonEmptyString,
     attachmentId: TrimmedNonEmptyString,
-    ask: Schema.optional(Schema.String.check(Schema.isMaxLength(THREAD_ASK_TEXT_MAX_LENGTH))),
+    ask: Schema.optional(Schema.String.check(Schema.isMaxLength(THREAD_ASK_LINE_MAX_LENGTH))),
     runId: Schema.optional(RunId),
   }),
   /** The run ended: a run the user started, or a failure, returns the thread (`returnedAt`). */

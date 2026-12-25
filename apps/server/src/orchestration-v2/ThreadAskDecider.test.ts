@@ -317,7 +317,7 @@ describe("failed-run asks", () => {
     askId: ThreadAskId.make(id),
     source: turnEnd(runId),
     text: "Run failed: Killed: out of memory.",
-    options: ["Continue where you left off"],
+    options: [{ label: "Continue where you left off" }],
     failedRun,
   });
   const failedRuns = [
@@ -592,6 +592,25 @@ describe("replies bound to an ask", () => {
 });
 
 describe("withAskReplyStatus", () => {
+  it("answers a question longer than the line its reply quotes", () => {
+    const long = {
+      ...open("long", turnEnd("run-1"), 11),
+      text: `${"Which fix? ".repeat(20)}Pick.`,
+    };
+    const { context } = askReplyMessage(long, "All three");
+    const messageId = MessageId.make("reply-1");
+    const answered = threadAfterUserReply(
+      thread({ asks: [long] }),
+      messageId,
+      now,
+      boundAskReplies(context),
+    );
+    expect(statuses(answered)).toEqual(["long:answered"]);
+    expect(withAskReplyStatus({ context }, [long]).context.records).toMatchObject([
+      { status: "open" },
+    ]);
+  });
+
   const record = (
     askId: string,
     status?: AskReplyContextRecord["status"],
