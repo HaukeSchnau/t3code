@@ -737,9 +737,16 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
       // Simlock ended it (lease_lost, an agent's close, or its TTL): stop listing it. An agent that
       // went on after its close holds another lease, which only the folder's record names.
       if (isLeaseGone(error)) {
-        leases.delete(lease.leaseId);
-        const current = yield* recordedLease(lease);
-        yield* current === undefined || current === lease.leaseId ? forget(lease) : release(lease);
+        // Uninterruptible: a stopping host releases only listed leases.
+        yield* Effect.suspend(() => {
+          leases.delete(lease.leaseId);
+          return recordedLease(lease);
+        }).pipe(
+          Effect.flatMap((current) =>
+            current === undefined || current === lease.leaseId ? forget(lease) : release(lease),
+          ),
+          Effect.uninterruptible,
+        );
         return yield* onLeaseEnded;
       }
       yield* Effect.logWarning("Could not renew Simlock lease", { leaseId: lease.leaseId, error });
@@ -952,7 +959,7 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
           return busyPool(error).pipe(
             Effect.flatMap((busy) =>
               Effect.fail(
-                Option.isSome(busy)
+                Option.isSome(busy) && unreturned === undefined
                   ? unavailable(busy.value, error)
                   : new DeviceBootError({
                       hostId,
@@ -1039,7 +1046,10 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
         // Without its renewal, an interrupted release would keep the lease listed and counted.
         onSome: (lease) =>
           FiberMap.remove(keepAlive, lease.leaseId).pipe(
-            Effect.andThen(release(lease)),
+            // The renewal may have ended the lease before it stopped.
+            Effect.andThen(
+              Effect.suspend(() => (leases.has(lease.leaseId) ? release(lease) : Effect.void)),
+            ),
             Effect.uninterruptible,
           ),
       }),

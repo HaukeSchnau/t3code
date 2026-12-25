@@ -23,7 +23,12 @@ agent-device's connection record names the lease a session holds now, and loses 
 ended that lease. `SimlockDeviceHost` therefore closes the session first, which also ends one that
 names no lease, and then returns whatever lease the record still names over HTTP. It does so after
 a failed open, on `device_close`, at the lease's maximum age, and when a renewal finds T3's lease
-gone but the record names another. A failed open whose lease could not be returned says so.
+gone but the record names another. A failed open whose lease could not be returned says so. A host
+that stops waits for a cleanup under way, since it releases only the leases it still lists.
+
+`DeviceService.open` returns the device too when it fails after the grant, such as when the catalog
+can't be read again after a long boot. Without a session no `device_close` would find that lease, and
+T3 would renew it up to its maximum age.
 
 T3 does not adopt the lease an agent took this way. It is another device, wiped and often another
 model, and the agent gets a clear failure on its next command.

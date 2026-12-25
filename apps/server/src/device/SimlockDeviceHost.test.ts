@@ -29,6 +29,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import type * as DeviceHost from "./DeviceHost.ts";
 import * as DeviceService from "./DeviceService.ts";
 import * as SimlockDeviceHost from "./SimlockDeviceHost.ts";
 
@@ -95,6 +96,8 @@ const fakePool = (
         if (session.named && session.leaseId === leaseId) sessions.delete(name);
     };
     let releaseStatus = 202;
+    let catalogStatus = 200;
+    let holdClose: typeof options.holdOpen;
     let statusCode = 200;
     let status: unknown = options.status ?? {};
     const http = HttpClient.make((request) =>
@@ -105,7 +108,7 @@ const fakePool = (
           HttpClientResponse.fromWeb(request, Response.json(body, { status }));
         if (request.headers.authorization !== "Bearer agent-token")
           return json({ error: { code: "UNAUTHENTICATED", message: "Unknown bearer token" } }, 401);
-        if (url.pathname === "/v1/catalog") return json(CATALOG);
+        if (url.pathname === "/v1/catalog") return json(CATALOG, catalogStatus);
         if (url.pathname === "/v1/status") return json(status, statusCode);
         const leaseId = url.pathname.split("/")[3]!;
         if (url.pathname.endsWith("/renew")) return json({}, held.has(leaseId) ? 200 : 404);
@@ -179,6 +182,10 @@ const fakePool = (
           if (command === "snapshot")
             sessions.set(session, { leaseId: yield* lease, named: false });
           if (command === "close") {
+            if (holdClose) {
+              yield* Deferred.succeed(holdClose.entered, undefined);
+              yield* Deferred.await(holdClose.proceed);
+            }
             const closing = sessions.get(session);
             if (!closing) return exit({ error: { message: "No active session" } }, 1);
             sessions.delete(session);
@@ -204,6 +211,12 @@ const fakePool = (
       },
       refuseReleases: () => {
         releaseStatus = 503;
+      },
+      setCatalogStatus: (next: number) => {
+        catalogStatus = next;
+      },
+      holdCloses: (hold: NonNullable<typeof options.holdOpen>) => {
+        holdClose = hold;
       },
       setStatusCode: (next: number) => {
         statusCode = next;
@@ -249,6 +262,28 @@ const makeHost = (
     Effect.provideService(ProcessRunner.ProcessRunner, pool.runner),
     Effect.provideService(Scope.Scope, scope),
   );
+
+/** Runs agent-device in a lease's session, as the thread's agent does. */
+const agentOn = Effect.fn(function* (
+  pool: Effect.Success<ReturnType<typeof fakePool>>,
+  ready: DeviceHost.DeviceHostReady,
+  leaseId: string,
+) {
+  const path = yield* Path.Path;
+  const { session, stateDir } = yield* ready.devices.agentEndpoint!(leaseId);
+  return (command: string) =>
+    pool.runner.run({
+      command: "node",
+      args: [
+        "/tools/agent-device.mjs",
+        command,
+        "--session",
+        session!,
+        "--config",
+        path.join(stateDir!, "agent-device.json"),
+      ],
+    });
+});
 
 describe("Simlock device host", () => {
   it.effect("leases a pool device for agents and serves its screen and input to the panel", () =>
@@ -661,7 +696,6 @@ describe("Simlock device host", () => {
     (noticedAt) =>
       Effect.gen(function* () {
         const pool = yield* fakePool();
-        const path = yield* Path.Path;
         const ended = yield* Deferred.make<void>();
         const host = yield* makeHost(
           pool,
@@ -675,19 +709,7 @@ describe("Simlock device host", () => {
           (device) => device.platform === "android",
         )!;
         const leaseId = yield* ready.devices.boot(pixel, opener);
-        const { session, stateDir } = yield* ready.devices.agentEndpoint!(leaseId);
-        const agent = (command: string) =>
-          pool.runner.run({
-            command: "node",
-            args: [
-              "/tools/agent-device.mjs",
-              command,
-              "--session",
-              session!,
-              "--config",
-              path.join(stateDir!, "agent-device.json"),
-            ],
-          });
+        const agent = yield* agentOn(pool, ready, leaseId);
         yield* agent("close");
         yield* agent("snapshot");
         expect([...pool.held]).toEqual(["lease-2"]);
@@ -701,6 +723,66 @@ describe("Simlock device host", () => {
         expect([...pool.held]).toEqual([]);
         expect(yield* ready.devices.boot(pixel, opener)).toBe("lease-3");
       }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  it.effect("returns the lease an agent took even when the host stops meanwhile", () =>
+    Effect.gen(function* () {
+      const pool = yield* fakePool();
+      const scope = yield* Scope.make();
+      const host = yield* makeHost(pool, config(), scope);
+      const ready = yield* host.ensureReady(() => Effect.void);
+      const [iphone] = (yield* ready.devices.list).devices;
+      const agent = yield* agentOn(pool, ready, yield* ready.devices.boot(iphone!, opener));
+      yield* agent("close");
+      yield* agent("snapshot");
+      const hold = {
+        entered: yield* Deferred.make<void>(),
+        proceed: yield* Deferred.make<void>(),
+      };
+      pool.holdCloses(hold);
+      yield* TestClock.adjust("2 minutes");
+      yield* Deferred.await(hold.entered);
+      const stopping = yield* Scope.close(scope, Exit.void).pipe(Effect.forkChild);
+      yield* Deferred.succeed(hold.proceed, undefined);
+      yield* Fiber.join(stopping);
+      expect([...pool.held]).toEqual([]);
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  // The catalog T3 read before a boot of over a minute has expired after it.
+  it.effect("returns the lease when the device can't be listed after the grant", () =>
+    Effect.gen(function* () {
+      const holdOpen = {
+        entered: yield* Deferred.make<void>(),
+        proceed: yield* Deferred.make<void>(),
+      };
+      const pool = yield* fakePool({ holdOpen });
+      const host = yield* makeHost(pool, config(), yield* Scope.make());
+      const service = yield* DeviceService.makeWithHosts(new Map([["pool", host]]));
+      const opening = yield* service
+        .open({
+          threadId: opener.threadId,
+          hostId: "pool",
+          deviceId: DeviceId.make("simlock:android:Pixel 9"),
+          platform: "android",
+        })
+        .pipe(Effect.flip, Effect.forkChild);
+      yield* Deferred.await(holdOpen.entered);
+      yield* TestClock.adjust("61 seconds");
+      pool.setCatalogStatus(503);
+      yield* Deferred.succeed(holdOpen.proceed, undefined);
+      expect((yield* Fiber.join(opening)).message).toContain("Device list failed");
+      expect([...pool.held]).toEqual([]);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          layer,
+          NodePlatformCrypto.layer,
+          ServerSettings.layerTest({ enableDeviceSupport: true, enableAgentDeviceAccess: true }),
+        ),
+      ),
+    ),
   );
 
   const POOL_WORKERS = [
