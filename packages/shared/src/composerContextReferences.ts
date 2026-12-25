@@ -565,7 +565,7 @@ export function withLostQuestionReferences(
           candidate.contextId === record.contextId &&
           !("payload" in candidate) &&
           candidate.kind === "ask" &&
-          candidate.text === ask.text &&
+          candidate.text === record.text &&
           askReplyStanding(candidate) === "answer",
       );
     quotes.set(record.contextId, { question: ask.lostQuestion.question, fromAsk });

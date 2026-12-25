@@ -174,6 +174,18 @@ describe("provider projection", () => {
     );
   });
 
+  it("takes a reply to a lost question longer than its quoted line for the answer", () => {
+    const long = {
+      ...lostAsk,
+      text: `Deploy now or tonight? ${"It restarts every session. ".repeat(6)}`,
+    };
+    const reply = askReplyMessage(long, "Tonight");
+    const records = reply.context.records as ReadonlyArray<ComposerContextRecord>;
+    expect(
+      projectComposerContextForProvider({ text: reply.text, records, lostQuestions: [long] }),
+    ).toContain("this message is the answer");
+  });
+
   it("puts a lost question ahead of a reply the user wrote elsewhere", () => {
     const projected = projectComposerContextForProvider({
       text: "Ship it",
