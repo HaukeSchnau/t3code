@@ -34,7 +34,7 @@ import {
   ProviderInteractionMode,
   RuntimeMode,
 } from "@t3tools/contracts";
-import { lostQuestionDetail } from "@t3tools/client-runtime/state/thread-inbox";
+import { lostQuestionDetail, oldestOpenAsk } from "@t3tools/client-runtime/state/thread-inbox";
 import { effectiveSnoozed, threadWokeAt } from "@t3tools/client-runtime/state/thread-settled";
 import {
   BACKGROUND_WORK_STOP_RETRY_AFTER_MS,
@@ -786,9 +786,10 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
         }),
       );
     };
-  const openAsk = threadAwaitingUser ? undefined : activeThreadShell?.openAsks?.[0];
+  const openAsk =
+    threadAwaitingUser || !activeThreadShell ? null : oldestOpenAsk(activeThreadShell);
   // The ask's line shows and opens only the version paired with its current line.
-  const askPage = openAsk === undefined ? null : askPageVersion(openAsk, timelineEntries);
+  const askPage = openAsk === null ? null : askPageVersion(openAsk, timelineEntries);
   const showAskPage = (renderId: string, attachmentId: string, open: boolean) => {
     if (activeThreadRef === null || !revealHtmlRender(renderId, attachmentId)) return;
     requestHtmlRenderVersion({ ...activeThreadRef, renderId, attachmentId }, open);
@@ -818,7 +819,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     });
   };
   const askNow =
-    openAsk === undefined
+    openAsk === null
       ? null
       : askNowItem(
           {
