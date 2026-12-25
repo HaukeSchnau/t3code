@@ -271,6 +271,7 @@
     "./html-render": "./src/htmlRender/host.ts",
     "./html-render-parts": "./src/htmlRender/parts.ts",
     "./state/page-selections": "./src/state/pageSelections.ts",
+    "./state/front-page": "./src/state/frontPage.ts",
     "./html-render/state-store": "./src/htmlRender/stateStore.ts",
     "./state/html-render": "./src/state/htmlRender.ts",
     "./work-log/wake": {

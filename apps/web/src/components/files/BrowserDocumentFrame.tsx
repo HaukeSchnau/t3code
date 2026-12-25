@@ -378,6 +378,8 @@ export function HtmlRenderDocument(props: {
   readonly onFullscreenChange?: ((fullscreen: boolean) => void) | undefined;
   /** Lets the page send, call tools and save state; without it the page can only copy. */
   readonly bridge?: HtmlRenderPageBridge | undefined;
+  /** Which asks the page's live parts show. */
+  readonly onAsksShown?: ((askIds: ReadonlyArray<string>) => void) | undefined;
   /** The page's saved localStorage, read once when the frame loads. */
   readonly state?: HtmlRenderState | undefined;
 }) {
@@ -572,7 +574,12 @@ export function HtmlRenderDocument(props: {
         style={loaded ? { colorScheme: theme.appearance } : undefined}
       />
       {placed !== null && props.threadRef !== undefined ? (
-        <HtmlRenderParts threadRef={props.threadRef} placed={placed} show={showParts} />
+        <HtmlRenderParts
+          threadRef={props.threadRef}
+          placed={placed}
+          show={showParts}
+          onAsksShown={props.onAsksShown}
+        />
       ) : null}
       {expandedImage !== null ? (
         <ExpandedImageDialog preview={expandedImage} onClose={() => setExpandedImage(null)} />

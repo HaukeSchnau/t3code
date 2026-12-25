@@ -66,6 +66,17 @@ but none that stands for its thread.
 - A page that shows an open ask with `<t3-ask>` raises no new one of its own when the agent passes
   `ask`, and the tool result says so. Agents pass both, and the same question would wait twice. An
   ask the page already has stays while its versions pass it again.
+- A thread with a front page has Page and Chat in its header. It opens on the page while the page is
+  new to the user, else on the chat. That is decided once per opening, so a version published
+  meanwhile never takes the chat away. An app that starts from its cache decides again when the
+  server has answered, but never takes the page away. A link to a message opens the chat at that
+  message. In the chat, a dot on Page marks a version the user hasn't seen.
+- On the page, a new version loads behind the one on screen and takes its place once its parts are
+  drawn, at the same scroll position and with the choices kept.
+- What the agent stopped for stands on the page as T3's own card, the one the chat shows, because the
+  agent can't update its page until the user acts: approvals, questions, secrets and links.
+  `t3-status` then says that the agent has stopped. The bar that names an open ask above the composer
+  is left out while the page itself shows that ask.
 - A fork, a side chat and a subagent start without a front page and without objections. A thread
   that moves to another machine takes both along, since the capsule copies its row and its pages.
 
@@ -82,6 +93,8 @@ but none that stands for its thread.
   `packages/client-runtime/src/state/pageSelections.ts` (the selections, the bar's rows and what
   they send), web `files/HtmlRenderParts.tsx` and `chat/PageSelectionBar.tsx`, mobile
   `features/threads/htmlRenderParts.ts` and `PageSelectionBar.tsx`.
+- The view: `packages/client-runtime/src/state/frontPage.ts` (what a thread opens on), web
+  `chat/ThreadFrontPage.tsx` and `ChatView.tsx`.
 - `HtmlRenderReference.renderId` tells clients and the providers' result recovery that an
   `html_render` call published a version. An app from before it shows that version as its own page.
 

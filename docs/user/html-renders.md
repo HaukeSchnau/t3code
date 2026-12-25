@@ -22,6 +22,15 @@ An agent can replace a page it showed. The row shows the newest version; use the
 
 When a page needs your input, such as picking one of several layouts, the agent marks it as waiting for you. The thread then sits under [Needs you](thread-sidebar.md#see-what-needs-you) with the page's question, even while the agent keeps working, and the end of the thread offers **Open** and **Jump to it**. The page stops waiting when you answer through the page itself, when the agent reads your answer in a message you typed, when you choose **No reply needed**, or when the agent takes the question back.
 
+## A thread's front page
+
+Ask an agent to keep a front page, and its thread gets one page that says where things stand: what the agent needs from you, how its pull requests are doing and what it decided on its own. On web and desktop, such a thread has **Page** and **Chat** in its header. It opens on the page while that is new to you, and on the chat once you have seen it. A dot on **Page** marks a version you have not seen. A link to a message always opens the chat.
+
+- **Questions** keep your choice until you press **Send**, even when the agent publishes a new version in the meantime. Choose **You decide** to leave it to the agent.
+- **Object**, next to a decision, tells the agent that you disagree and asks it to undo the decision if that is safe.
+- When the agent has stopped for an approval, a question or a secret, you can answer that on the page too.
+- Without a connection, the page says so and shows what it knew last. An answer you send then goes out once T3 Code is connected again.
+
 ## Find pages
 
 A thread with pages shows **Pages** and their count in its header, or in the row above the composer on iOS and Android. It lists the pages that wait for you, the ones you have not seen yet, and the rest. Pick one to scroll to it, or to open it full screen when it is further back in the thread.

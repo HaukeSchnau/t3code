@@ -104,6 +104,10 @@ export function HtmlRenderFrame(props: {
   readonly versions: ReadonlyArray<HtmlRenderVersionEntry>;
   readonly threadRef: ScopedThreadRef | undefined;
   readonly onFullscreenChange?: (fullscreen: boolean) => void;
+  /** The page has drawn itself. */
+  readonly onPageShown?: (() => void) | undefined;
+  /** Which asks the page's live parts show. */
+  readonly onAsksShown?: ((askIds: ReadonlyArray<string>) => void) | undefined;
   /** `version` is the attachment id of the version the reader sent from. */
   readonly onSendMessage?:
     | ((text: string, context: OrchestrationMessageContext, version: string) => Promise<void>)
@@ -155,6 +159,8 @@ export function HtmlRenderFrame(props: {
           readState={readState}
           openTarget={stateTarget}
           onFullscreenChange={props.onFullscreenChange}
+          onPageShown={props.onPageShown}
+          onAsksShown={props.onAsksShown}
         />
       ) : (
         <div style={{ height: htmlRenderFrameHeight(shown, HTML_RENDER_COLUMN_WIDTH) }} />
@@ -211,6 +217,8 @@ function HtmlRenderVersionFrame(props: {
   /** The page's identity for full-screen requests made outside the frame. */
   readonly openTarget: HtmlRenderOpenTarget | undefined;
   readonly onFullscreenChange?: ((fullscreen: boolean) => void) | undefined;
+  readonly onPageShown?: (() => void) | undefined;
+  readonly onAsksShown?: ((askIds: ReadonlyArray<string>) => void) | undefined;
 }) {
   const gt = useGT();
   const { attachmentId, title } = props.htmlRender;
@@ -315,10 +323,12 @@ function HtmlRenderVersionFrame(props: {
             bridge={expanded ? undefined : props.bridge}
             state={props.readState()}
             containScroll
+            onAsksShown={props.onAsksShown}
             onContentHeight={(height) => {
               rememberContentHeight(attachmentId, height);
               setContentHeight(height);
               setPageShown(true);
+              if (!pageShown) props.onPageShown?.();
             }}
             onFullscreenChange={onFullscreenChange}
           />
