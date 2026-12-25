@@ -622,6 +622,7 @@ const make = Effect.gen(function* () {
               ? new TangledError({
                   ...error,
                   explanation: `Tangled's answer got lost, so pull request #${key} may be open already. Look for it before you open another one.`,
+                  cause: error,
                 })
               : error,
           ),
