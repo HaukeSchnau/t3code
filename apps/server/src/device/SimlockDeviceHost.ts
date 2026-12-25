@@ -132,8 +132,13 @@ const decodeStatus = Schema.decodeUnknownEffect(Status);
 // A phone in any other state (absent, quarantined, deleted) cannot be leased right now.
 const LEASABLE_PHONE_STATES = new Set(["ready", "leased", "reclaiming"]);
 const decodeSessionRecord = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(Schema.Struct({ leaseId: Schema.String })),
+  Schema.fromJsonString(Schema.Struct({ leaseId: Schema.optional(Schema.String) })),
 );
+/** Simlock no longer knows the lease. */
+const isLeaseGone = (error: unknown) =>
+  HttpClientError.isHttpClientError(error) &&
+  error.reason._tag === "StatusCodeError" &&
+  error.reason.response.status === 404;
 const CliFailure = Schema.Struct({
   error: Schema.Struct({
     message: Schema.String,
@@ -681,19 +686,37 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
       return fs.remove(lease.dir, { recursive: true, force: true }).pipe(Effect.ignore);
     });
 
-  /** Ends the lease through its session, or over HTTP when the session is gone. */
-  const release = Effect.fn("SimlockDeviceHost.release")(function* (lease: Lease) {
-    yield* agentDevice(lease, ["close"]).pipe(
-      Effect.catch(() =>
-        request(lease.token, "DELETE", `/v1/leases/${encodeURIComponent(lease.leaseId)}`),
-      ),
-      Effect.tapError((cause) =>
-        Effect.logWarning("Could not release Simlock lease", { leaseId: lease.leaseId, cause }),
-      ),
-      Effect.ignore,
+  /** The lease agent-device's session holds now, which is another one once an agent reopened it. */
+  const recordedLease = ({ dir, session }: Pick<Lease, "dir" | "session">) =>
+    fs.readFileString(path.join(dir, "remote-connections", `${session}.json`)).pipe(
+      Effect.flatMap(decodeSessionRecord),
+      Effect.map((record) => record.leaseId),
+      Effect.orElseSucceed(() => undefined),
     );
-    yield* forget(lease);
+
+  /**
+   * Closes the session, then returns the lease it still holds; yields that lease's id when Simlock
+   * did not take it back. `close` alone keeps a lease that has no session or whose session does not
+   * name it (patches/simlock-lease-return.md).
+   */
+  const endSession = Effect.fn("SimlockDeviceHost.endSession")(function* (
+    held: Pick<Lease, "session" | "configPath" | "dir" | "token"> & { readonly leaseId?: string },
+  ) {
+    const closed = yield* agentDevice(held, ["close"]).pipe(Effect.isSuccess);
+    const leaseId = (yield* recordedLease(held)) ?? (closed ? undefined : held.leaseId);
+    if (leaseId === undefined) return undefined;
+    return yield* request(held.token, "DELETE", `/v1/leases/${encodeURIComponent(leaseId)}`).pipe(
+      Effect.as(undefined),
+      Effect.catchIf(isLeaseGone, () => Effect.undefined),
+      Effect.catch((cause) =>
+        Effect.logWarning("Could not release Simlock lease", { leaseId, cause }).pipe(
+          Effect.as(leaseId),
+        ),
+      ),
+    );
   });
+
+  const release = (lease: Lease) => endSession(lease).pipe(Effect.andThen(forget(lease)));
 
   /** Renews until the lease ends on its own or reaches its maximum age, then releases it. */
   const renewLoop = Effect.fn("SimlockDeviceHost.renewLoop")(function* (lease: Lease) {
@@ -711,13 +734,19 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
       ).pipe(Effect.result);
       if (renewed._tag === "Success") continue;
       const error = renewed.failure;
-      // Simlock ended it (lease_lost, an agent's close, or its TTL): stop listing it.
-      if (
-        error._tag === "HttpClientError" &&
-        error.reason._tag === "StatusCodeError" &&
-        error.reason.response.status === 404
-      ) {
-        yield* forget(lease);
+      // Simlock ended it (lease_lost, an agent's close, or its TTL): stop listing it. An agent that
+      // went on after its close holds another lease, which only the folder's record names.
+      if (isLeaseGone(error)) {
+        // Uninterruptible: a stopping host releases only listed leases.
+        yield* Effect.suspend(() => {
+          leases.delete(lease.leaseId);
+          return recordedLease(lease);
+        }).pipe(
+          Effect.flatMap((current) =>
+            current === undefined || current === lease.leaseId ? forget(lease) : release(lease),
+          ),
+          Effect.uninterruptible,
+        );
         return yield* onLeaseEnded;
       }
       yield* Effect.logWarning("Could not renew Simlock lease", { leaseId: lease.leaseId, error });
@@ -785,7 +814,8 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
       Effect.map((project) => project?.cwd ?? openDirectory),
       Effect.orElseSucceed(() => openDirectory),
     );
-    const pending = { session, configPath };
+    const pending = { session, configPath, dir, token: agentToken };
+    let unreturned: string | undefined;
     const stopsAtOpen = stops;
     const me: OpenSpec = {
       platform: target.platform,
@@ -889,14 +919,11 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
           }),
         ),
       );
-      const record = yield* fs
-        .readFileString(path.join(dir, "remote-connections", `${session}.json`))
-        .pipe(
-          Effect.flatMap(decodeSessionRecord),
-          Effect.mapError((cause) => unavailable("agent-device recorded no Simlock lease.", cause)),
-        );
+      const leaseId = yield* recordedLease(pending);
+      if (leaseId === undefined)
+        return yield* unavailable("agent-device recorded no Simlock lease.");
       const opened: Lease = {
-        leaseId: record.leaseId,
+        leaseId,
         threadId: context.threadId,
         model: device.id,
         platform: target.platform,
@@ -915,20 +942,24 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
       yield* FiberMap.run(keepAlive, opened.leaseId, renewLoop(opened));
       return opened.leaseId;
     }).pipe(
-      // A failed or interrupted open may still hold a lease: close the session either way.
+      // A failed or interrupted open may still hold a lease: end the session either way.
       Effect.onError(() =>
-        agentDevice(pending, ["close"]).pipe(
-          Effect.ignore,
+        endSession(pending).pipe(
+          Effect.tap((leaseId) => Effect.sync(() => void (unreturned = leaseId))),
           Effect.andThen(fs.remove(dir, { recursive: true, force: true }).pipe(Effect.ignore)),
         ),
       ),
       // A busy pool is no boot failure: say so, so agents don't look for a broken device or network.
       Effect.catchTags({
-        DeviceHostUnavailableError: (error) =>
-          busyPool(error).pipe(
+        DeviceHostUnavailableError: (error) => {
+          const reason =
+            unreturned === undefined
+              ? error.reason
+              : `${error.reason} Simlock still holds its lease ${unreturned}, because returning it failed. The lease ends on its own within minutes.`;
+          return busyPool(error).pipe(
             Effect.flatMap((busy) =>
               Effect.fail(
-                Option.isSome(busy)
+                Option.isSome(busy) && unreturned === undefined
                   ? unavailable(busy.value, error)
                   : new DeviceBootError({
                       hostId,
@@ -936,15 +967,16 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
                       reason: "launch_failed",
                       diagnostics: truncate(
                         sighting?.stage === "queued"
-                          ? `${error.reason} Simlock's queue also held requests for this device meanwhile, so the pool may be busy.`
-                          : error.reason,
+                          ? `${reason} Simlock's queue also held requests for this device meanwhile, so the pool may be busy.`
+                          : reason,
                         1_997,
                       ),
-                      cause: new Error(error.reason),
+                      cause: new Error(reason),
                     }),
               ),
             ),
-          ),
+          );
+        },
       }),
     );
   });
@@ -1014,7 +1046,10 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
         // Without its renewal, an interrupted release would keep the lease listed and counted.
         onSome: (lease) =>
           FiberMap.remove(keepAlive, lease.leaseId).pipe(
-            Effect.andThen(release(lease)),
+            // The renewal may have ended the lease before it stopped.
+            Effect.andThen(
+              Effect.suspend(() => (leases.has(lease.leaseId) ? release(lease) : Effect.void)),
+            ),
             Effect.uninterruptible,
           ),
       }),

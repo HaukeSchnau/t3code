@@ -169,7 +169,7 @@ func TestTaskWorldLifecycleAgainstReadOnlyMirror(t *testing.T) {
 	}
 
 	capsuleDir := filepath.Join(t.TempDir(), "capsule")
-	packRes, err := taskworld.Pack(worldDir, capsuleDir)
+	packRes, err := taskworld.Pack(worldDir, capsuleDir, taskworld.PackOptions{})
 	if err != nil {
 		t.Fatalf("pack: %v", err)
 	}
@@ -314,7 +314,7 @@ func TestPackRejectsOutputInsideWorldAndUnpackBlocksSymlinkSlip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	if _, err := taskworld.Pack(worldDir, filepath.Join(worldDir, "sub-out")); err == nil {
+	if _, err := taskworld.Pack(worldDir, filepath.Join(worldDir, "sub-out"), taskworld.PackOptions{}); err == nil {
 		t.Fatalf("expected Pack to reject output dir inside worldDir")
 	}
 
@@ -519,7 +519,7 @@ func TestOversizedWorkerFileNotesStashAndSymlinkPack(t *testing.T) {
 		t.Fatal(err)
 	}
 	capDir := filepath.Join(t.TempDir(), "cap")
-	if _, err := taskworld.Pack(linkDir, capDir); err != nil {
+	if _, err := taskworld.Pack(linkDir, capDir, taskworld.PackOptions{}); err != nil {
 		t.Fatalf("pack via symlink: %v", err)
 	}
 	unpackedDir := filepath.Join(t.TempDir(), "unpacked-from-link")
@@ -618,6 +618,20 @@ func TestAddCleanWithTagsCRLFAndPackLooseGuards(t *testing.T) {
 		t.Fatalf("expected 0 local heads after Add, got %q", heads)
 	}
 
+	// Old release tags came with the clone too, some reaching commits no branch has. jj links none of
+	// these to origin, as in every fleet-management world.
+	for _, tag := range []string{"v0.1.0", "v0.2.0"} {
+		commit := strings.TrimSpace(testutil.Git(t, work, "commit-tree", "HEAD^{tree}", "-m", tag))
+		if tag == "v0.1.0" {
+			testutil.Git(t, work, "tag", tag, commit)
+		} else {
+			testutil.Git(t, work, "tag", "-a", "-m", tag, tag, commit)
+		}
+		testutil.Git(t, work, "push", "-q", mirror, tag)
+		oid := strings.TrimSpace(testutil.Git(t, mirror, "rev-parse", "refs/tags/"+tag))
+		testutil.Git(t, repoDir, "update-ref", "refs/tags/"+tag, oid)
+	}
+
 	// Untouched checkout with tag-only mirror commits and eol=crlf must be clean in both git and jj.
 	st, err := taskworld.Status(worldDir)
 	if err != nil {
@@ -696,7 +710,7 @@ func TestAddCleanWithTagsCRLFAndPackLooseGuards(t *testing.T) {
 	}
 
 	capDir := t.TempDir()
-	if _, err := taskworld.Pack(worldDir, capDir); err != nil {
+	if _, err := taskworld.Pack(worldDir, capDir, taskworld.PackOptions{}); err != nil {
 		t.Fatalf("Pack: %v", err)
 	}
 	unpackedDir := filepath.Join(t.TempDir(), "unpacked")
@@ -729,7 +743,7 @@ func TestAddCleanWithTagsCRLFAndPackLooseGuards(t *testing.T) {
 		t.Fatal(err)
 	}
 	capNoIgnore := t.TempDir()
-	if _, err := taskworld.Pack(worldDir, capNoIgnore); err != nil {
+	if _, err := taskworld.Pack(worldDir, capNoIgnore, taskworld.PackOptions{}); err != nil {
 		t.Fatalf("Pack without root .gitignore: %v", err)
 	}
 	unpackedNoIgnore := filepath.Join(t.TempDir(), "unpacked-no-ignore")

@@ -6,6 +6,7 @@ import type {
   PullRequestCheckStatus,
   PullRequestComment,
   PullRequestCommit,
+  PullRequestMergeQueueRemoval,
   PullRequestReaction,
   PullRequestReactionContent,
   PullRequestReviewThread,
@@ -18,6 +19,8 @@ export const ForgejoUser = Schema.Struct({
   login: Schema.String,
   full_name: Schema.optional(Schema.NullOr(Schema.String)),
   avatar_url: Schema.optional(Schema.NullOr(Schema.String)),
+  /** Gitea only: `User`, `Organization` or `Bot`. */
+  type: Schema.optional(Schema.NullOr(Schema.String)),
 });
 export const ForgejoLabel = Schema.Struct({
   id: Schema.Int,
@@ -71,7 +74,13 @@ export const ForgejoPullRequest = Schema.Struct({
   // Forgejo emits null entries in requested_reviewers when a reviewer account cannot be resolved.
   requested_reviewers: Schema.optional(Schema.NullOr(Schema.Array(Schema.NullOr(ForgejoUser)))),
 });
-export const ForgejoTimelineEvent = Schema.Struct({ type: Schema.String });
+export const ForgejoTimelineEvent = Schema.Struct({
+  type: Schema.String,
+  id: Schema.optional(Schema.Int),
+  user: Schema.optional(Schema.NullOr(ForgejoUser)),
+  body: Schema.optional(Schema.NullOr(Schema.String)),
+  created_at: Schema.optional(Schema.String),
+});
 
 /**
  * Forgejo's pull request reply never says whether auto-merge is scheduled; only the timeline
@@ -86,6 +95,26 @@ export function forgejoAutoMergeScheduled(
     if (type === "pull_cancel_scheduled_merge") return false;
   }
   return false;
+}
+/**
+ * Calder, the CI that merges on this fork's Gitea, says only in a comment that it dropped a pull
+ * request from its queue, failed to merge it or cannot check its head: the head's own checks stay
+ * green or absent.
+ */
+export function forgejoMergeQueueRemoval(
+  events: ReadonlyArray<typeof ForgejoTimelineEvent.Type>,
+): PullRequestMergeQueueRemoval | undefined {
+  return events.reduce<PullRequestMergeQueueRemoval | undefined>((latest, event) => {
+    const reason =
+      event.type === "comment"
+        ? /^Calder (?:took this out of the merge queue: |didn't merge this: |didn't merge this yet: (?=its head ))([\s\S]+?)\.?\s*$/.exec(
+            event.body ?? "",
+          )?.[1]
+        : undefined;
+    return reason === undefined || event.id === undefined || event.created_at === undefined
+      ? latest
+      : { id: String(event.id), removedAt: toIsoUtc(event.created_at), reason };
+  }, undefined);
 }
 export const ForgejoComment = Schema.Struct({
   id: Schema.Int,
@@ -136,6 +165,7 @@ export const ForgejoStatus = Schema.Struct({
   description: Schema.NullOr(Schema.String),
   target_url: Schema.NullOr(Schema.String),
   updated_at: Schema.String,
+  creator: Schema.optional(Schema.NullOr(ForgejoUser)),
 });
 export const ForgejoReaction = Schema.Struct({
   content: Schema.String,
@@ -146,7 +176,12 @@ export function forgejoActor(
   user: typeof ForgejoUser.Type | null | undefined,
 ): PullRequestActor | null {
   return user?.login
-    ? { login: user.login, name: user.full_name || null, avatarUrl: user.avatar_url || null }
+    ? {
+        ...(user.type === "Bot" ? { isBot: true } : {}),
+        login: user.login,
+        name: user.full_name || null,
+        avatarUrl: user.avatar_url || null,
+      }
     : null;
 }
 
@@ -286,6 +321,20 @@ export function forgejoChecks(
       },
     })),
   );
+}
+
+export function forgejoCheckReporters(
+  statuses: ReadonlyArray<typeof ForgejoStatus.Type>,
+): ReadonlyArray<string> {
+  return [
+    ...new Set(
+      statuses.flatMap(({ context, creator }) =>
+        creator?.login && context.split("/")[0]?.toLowerCase() === creator.login.toLowerCase()
+          ? [creator.login]
+          : [],
+      ),
+    ),
+  ];
 }
 
 export const FORGEJO_REACTIONS: Record<PullRequestReactionContent, string> = {

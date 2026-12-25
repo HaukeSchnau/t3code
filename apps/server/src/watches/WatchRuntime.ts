@@ -1,3 +1,5 @@
+import { serverChildEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -119,7 +121,7 @@ export type WatchLaunch = (
 
 const directLaunch: WatchLaunch = (command, args) => Effect.succeed({ command, args });
 
-function shellCommand(
+const shellCommand = Effect.fnUntraced(function* (
   command: string,
   cwd: string,
   platform: NodeJS.Platform,
@@ -127,6 +129,8 @@ function shellCommand(
 ) {
   const options = {
     cwd,
+    env: serverChildEnvironment(yield* HostProcess.Environment),
+    extendEnv: true,
     stdin: "ignore",
     stdout: "pipe",
     stderr: "pipe",
@@ -134,13 +138,12 @@ function shellCommand(
     forceKillAfter: Duration.seconds(2),
   } as const;
   if (platform === "win32") {
-    return Effect.succeed(ChildProcess.make(command, [], { ...options, shell: true }));
+    return ChildProcess.make(command, [], { ...options, shell: true });
   }
   // An explicit sh keeps the whole command inside the project launcher prefix.
-  return launch("/bin/sh", ["-c", command]).pipe(
-    Effect.map((launched) => ChildProcess.make(launched.command, [...launched.args], options)),
-  );
-}
+  const launched = yield* launch("/bin/sh", ["-c", command]);
+  return ChildProcess.make(launched.command, [...launched.args], options);
+});
 
 /**
  * Runs a shell command until it exits, handing each burst of stdout and stderr

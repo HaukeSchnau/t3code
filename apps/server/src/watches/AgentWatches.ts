@@ -81,6 +81,9 @@ const WatchCloseReason = Schema.Literals([
   "watcher_closed",
 ]);
 
+/** A delegated child's watch holds its parent's task, so a forgotten one must end by itself. */
+const DELEGATED_WATCH_DEADLINE = "4 hours";
+
 export const AgentWatch = Schema.Struct({
   watchId: WatchId,
   label: Schema.NullOr(Schema.String),
@@ -354,6 +357,10 @@ function isLive(thread: OrchestrationV2ThreadShell | null): boolean {
   return thread !== null && thread.deletedAt === null && thread.archivedAt === null;
 }
 
+/** Another thread waits for this one's work, here or on a linked environment. */
+const isDelegated = (thread: OrchestrationV2ThreadShell) =>
+  thread.lineage.relationshipToParent === "subagent" || thread.delegatedFrom != null;
+
 const unavailable = (operation: string) => (cause: unknown) =>
   new AgentWatchUnavailableError({ operation, cause });
 
@@ -454,6 +461,16 @@ export const make = Effect.gen(function* () {
       Effect.mapError(unavailable("close the watch")),
     );
 
+  /** A watch that closes without a wake writes no event, so its thread's parent is told here. */
+  const settleParentTask = (threadId: ThreadId) =>
+    threads
+      .recoverDelegatedTask(threadId)
+      .pipe(
+        Effect.catchCause(
+          logUnlessInterrupted("Could not settle a delegated task after its watch", { threadId }),
+        ),
+      );
+
   // Fork: a failed final wake keeps the row `closing`, so the next start delivers it again.
   const deliverFinal = (watch: Watch, delivery: WatchDelivery) =>
     deliver(watch, delivery).pipe(
@@ -463,7 +480,11 @@ export const make = Effect.gen(function* () {
           : sql`
               UPDATE agent_watches SET state = 'closed', final_json = NULL
               WHERE watch_id = ${watch.watch_id} AND state = 'closing'
-            `.pipe(Effect.asVoid),
+            `.pipe(
+              Effect.andThen(
+                result === "gone" ? settleParentTask(watch.watcher_thread_id) : Effect.void,
+              ),
+            ),
       ),
       Effect.mapError(unavailable("close the watch")),
     );
@@ -473,6 +494,7 @@ export const make = Effect.gen(function* () {
     function* (watch: Watch, decision: Decision) {
       if (!("delivery" in decision)) {
         yield* closeRow(watch.watch_id, decision.reason);
+        yield* settleParentTask(watch.watcher_thread_id);
         return;
       }
       const finalJson = yield* encodeDelivery(decision.delivery).pipe(
@@ -790,7 +812,11 @@ export const make = Effect.gen(function* () {
       }
       const now = yield* DateTime.now;
       const deadline =
-        input.deadline === undefined ? null : yield* parseDeadline(input.deadline, now);
+        input.deadline !== undefined
+          ? yield* parseDeadline(input.deadline, now)
+          : isDelegated(watcher)
+            ? DateTime.formatIso(DateTime.addDuration(now, DELEGATED_WATCH_DEADLINE))
+            : null;
       const source =
         input.source.type === "thread"
           ? yield* resolveThreadSource(watcher, input.source)
@@ -844,6 +870,7 @@ export const make = Effect.gen(function* () {
         return yield* new AgentWatchNotFoundError({ resource: "watch", id: input.watchId });
       }
       yield* stopWatch(watch.watch_id, "cancelled");
+      yield* settleParentTask(watch.watcher_thread_id);
       return yield* view(watch.watch_id);
     },
   );
@@ -854,9 +881,20 @@ export const make = Effect.gen(function* () {
       WHERE watcher_thread_id = ${threadId} AND state <> 'closed'
     `.pipe(
       Effect.flatMap((rows) =>
-        Effect.forEach(rows, (row) => stopWatch(row.watch_id, "watcher_closed"), {
-          discard: true,
-        }),
+        rows.length === 0
+          ? Effect.void
+          : Effect.forEach(rows, (row) => stopWatch(row.watch_id, "watcher_closed"), {
+              discard: true,
+            }).pipe(Effect.andThen(settleParentTask(threadId))),
+      ),
+      Effect.catchCause(logUnlessInterrupted("Could not close watches", { threadId })),
+    );
+
+  // Stopping a delegated child ends its work, and a watch would wake it, and then its parent, later.
+  const closeStoppedChildWatches = (threadId: ThreadId) =>
+    readThread(threadId).pipe(
+      Effect.flatMap((thread) =>
+        thread !== null && isDelegated(thread) ? closeWatchesOf(threadId) : Effect.void,
       ),
       Effect.catchCause(logUnlessInterrupted("Could not close watches", { threadId })),
     );
@@ -865,7 +903,9 @@ export const make = Effect.gen(function* () {
     yield* Stream.runForEach(threads.streamDomainEvents, (event) =>
       event.type === "thread.archived" || event.type === "thread.deleted"
         ? closeWatchesOf(event.threadId)
-        : Effect.void,
+        : event.type === "turn-item.updated" && event.payload.type === "run_interrupt_request"
+          ? closeStoppedChildWatches(event.threadId)
+          : Effect.void,
     ).pipe(
       Effect.tapError((error) =>
         Effect.logWarning("Watch lifecycle subscription failed", { error }),

@@ -256,7 +256,10 @@ const make = Effect.gen(function* () {
     const entry = yield* pageTool(input.threadId, input.name);
     const readOnly = entry.readOnly || PAGE_READ_CALLS[input.name]?.(input.arguments) === true;
     const grant = { threadId: input.threadId, renderId: input.renderId, toolName: input.name };
-    const canRemember = REMEMBERABLE_PAGE_TOOLS.has(input.name);
+    // The reader allowed saves to this environment's own home, not to any home a page names.
+    const canRemember =
+      REMEMBERABLE_PAGE_TOOLS.has(input.name) &&
+      !HtmlRenderSources.namesFollowUpHome(input.arguments);
     const stateFailed = (cause: unknown) => fail(input.threadId, "request-failed", cause);
     if (!readOnly && input.confirmed !== true) {
       return {

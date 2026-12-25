@@ -14,7 +14,7 @@ const STALE_RUNTIME =
 const quoteShell = (value: string) => "'" + value.replaceAll("'", "'\"'\"'") + "'";
 
 /**
- * agent-device 0.22.0's flags that take a value, so the launcher can find the command past them.
+ * agent-device 0.22.4's flags that take a value, so the launcher can find the command past them.
  * Enum aliases such as `--system`, `--in-app` and `--all` set their value themselves and take none.
  */
 const VALUE_FLAGS: ReadonlyArray<string> = [

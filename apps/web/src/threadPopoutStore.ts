@@ -5,6 +5,7 @@ import { create } from "zustand";
 
 import { isElectron } from "./env";
 import { readAppliedThemeCss, subscribeThemeCss } from "./themeCss";
+import { trackInteraction } from "./lib/clientInteraction";
 import { trackPenPresses } from "./lib/pressPointer";
 
 export interface ThreadPopout {
@@ -290,6 +291,7 @@ export async function openThreadPopout(
     if (child === null) return false;
     makeNodesWithThisDocument(child.document);
     trackPenPresses(child.document);
+    trackInteraction(child);
     const stopMirroringDocument = mirrorDocumentStyles(child.document);
     const stopTrackingWindowButtons = trackWindowButtons(child.document, name);
     const stopMirroringStyles = () => {

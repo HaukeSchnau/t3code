@@ -208,7 +208,7 @@ export function followUpSeedMessage(
   lines.push(
     ...followUpContext(followUp),
     "",
-    `This thread picked it up. When the work is done, close ${followUp.id} with its result.`,
+    `This thread picked it up. When the work is done, close ${followUp.id} in environment ${homeEnvironmentId} with its result.`,
   );
   return lines.join("\n");
 }
@@ -249,8 +249,8 @@ export function followUpGroupSeedMessage(
   lines.push(
     "",
     claimed.length > 0
-      ? `This thread picked them up. Read each part with follow_ups before you start it. Close each one with its result once its work is done and none of its own parts is open. Leave parts not listed here alone, and close ${parent.id} last, once none of its parts is open.`
-      : `This thread picked it up. Leave its open parts alone, and close ${parent.id} with its result once none of them is open.`,
+      ? `This thread picked them up. Read each part with follow_ups in environment ${homeEnvironmentId} before you start it. Close each one there with its result once its work is done and none of its own parts is open. Leave parts not listed here alone, and close ${parent.id} last, once none of its parts is open.`
+      : `This thread picked it up. Leave its open parts alone, and close ${parent.id} in environment ${homeEnvironmentId} with its result once none of them is open.`,
   );
   return lines.join("\n");
 }
