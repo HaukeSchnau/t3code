@@ -22,6 +22,7 @@ import {
   type ThreadId,
   type ContextMenuSource,
 } from "@t3tools/contracts";
+import { shownAsk } from "@t3tools/client-runtime/state/thread-inbox";
 import { useRouter } from "@tanstack/react-router";
 import { type M, useMessages, msg } from "gt-react";
 
@@ -164,6 +165,7 @@ export function useThreadActionMenu(input: {
       titleRegeneration: configLoaded,
     };
     const isRegeneratingTitle = thread.titleRegeneration != null;
+    const ask = shownAsk(thread);
     const snoozePresets = resolveSnoozePresets(now, timestampFormat, threadRef.environmentId, m);
     const openContinueElsewhere = continueElsewhereDialog({
       inWorld: readProjects().some(
@@ -194,7 +196,7 @@ export function useThreadActionMenu(input: {
         autoSettleEnabled: thread.autoSettleDisabledAt == null,
         isSnoozed: supports.snooze && effectiveSnoozed(thread, { now: now.toISOString() }),
         canSnoozeNow: canSnooze(thread, { now: now.toISOString() }),
-        hasOpenAsks: (thread.openAsks?.length ?? 0) > 0,
+        showsAsk: ask !== null,
         isRegeneratingTitle,
         isRunning: !threadRuntimeCanArchive(thread.runtime),
         hasCompletedRun: canMarkLatestRunUnread(thread.latestRun, thread.source),
@@ -328,7 +330,10 @@ export function useThreadActionMenu(input: {
           await reportFailure(m(msg("Failed to wake thread")), () => unsnoozeThread(threadRef));
           return;
         case "dismiss-asks":
-          await reportFailure(m(msg("Failed to end the ask")), () => dismissThreadAsks(threadRef));
+          if (ask === null) return;
+          await reportFailure(m(msg("Failed to end the ask")), () =>
+            dismissThreadAsks(threadRef, ask.id),
+          );
           return;
         case "pin":
           await reportFailure(m(msg("Failed to pin thread")), () => pinThread(threadRef));

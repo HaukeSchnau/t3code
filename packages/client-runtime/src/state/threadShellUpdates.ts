@@ -89,7 +89,7 @@ export const unsnooze: ThreadShellUpdate = (thread) => ({
 export const dismissAsks =
   (input: Pick<DismissThreadAsksInput, "askId">): ThreadShellUpdate =>
   (thread) =>
-    withoutOpenAsks(thread, (ask) => input.askId === undefined || ask.id === input.askId);
+    withoutOpenAsks(thread, (ask) => ask.id === input.askId);
 
 export const setAutoSettle =
   (input: Pick<SetThreadAutoSettleInput, "enabled">): ThreadShellUpdate =>

@@ -215,8 +215,8 @@ export function resolveThreadListSwipeActions(input: {
   readonly snoozeSupported: boolean;
   readonly snoozable: boolean;
   readonly snoozed?: boolean;
-  /** Something an agent asked is open; No reply needed takes the place of Settle. */
-  readonly hasOpenAsks?: boolean;
+  /** The row shows an agent's ask; No reply needed takes the place of Settle. */
+  readonly showsAsk?: boolean;
 }): {
   readonly primary: Exclude<ThreadListSwipeAction, "snooze">;
   readonly secondary: "snooze" | null;
@@ -227,7 +227,7 @@ export function resolveThreadListSwipeActions(input: {
   const primary = input.settlementSupported
     ? input.variant === "slim"
       ? "unsettle"
-      : input.hasOpenAsks === true
+      : input.showsAsk === true
         ? "dismiss-asks"
         : "settle"
     : "archive";

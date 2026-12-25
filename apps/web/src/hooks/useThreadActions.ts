@@ -1241,11 +1241,11 @@ export function useThreadActions() {
     return result;
   };
 
-  /** No reply needed: ends one ask, or every open ask of the thread, without a message. */
-  const dismissThreadAsks = (target: ScopedThreadRef, askId?: ThreadAskId) =>
+  /** No reply needed: ends one ask of the thread without a message. */
+  const dismissThreadAsks = (target: ScopedThreadRef, askId: ThreadAskId) =>
     dismissThreadAsksMutation({
       environmentId: target.environmentId,
-      input: { threadId: target.threadId, ...(askId === undefined ? {} : { askId }) },
+      input: { threadId: target.threadId, askId },
     });
 
   const runUndoPlan = (target: ScopedThreadRef, plan: ThreadUndo.ThreadUndoPlan) => {
