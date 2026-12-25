@@ -431,8 +431,8 @@ export function subagentHoldsCompletion(
 /**
  * `unsettled`: the task has no result and no cancel, so a Monitor-woken run that completed
  * continued its wait and is its work, not an acknowledgement after its report. A cancel keeps
- * the run it stopped as the result. A queued one is the task's next work too, unless the last run
- * failed: a usage limit leaves the queue standing without a hold.
+ * the run it stopped as the result. A queued one is the task's next work too, unless the thread's
+ * last run failed: a usage limit leaves the queue standing without a hold.
  */
 export function delegatedTaskProgress(
   projection: {
@@ -447,11 +447,15 @@ export function delegatedTaskProgress(
       Pick<OrchestrationV2ThreadProjection["providerThreads"][number], "pendingBackgroundTasks">
     >;
   },
-  options?: { readonly unsettled?: boolean },
+  options?: {
+    readonly unsettled?: boolean;
+    /** The thread's, when `projection` leaves some of them out. */
+    readonly allRuns?: OrchestrationV2ThreadProjection["runs"];
+  },
 ) {
   const terminal = (status: string) =>
     ["completed", "failed", "cancelled", "interrupted", "rolled_back"].includes(status);
-  const lastRan = projection.runs
+  const lastRan = (options?.allRuns ?? projection.runs)
     .filter((run) => run.startedAt !== null)
     .toSorted((a, b) => (runRanAfter(a, b) ? -1 : 1))[0];
   const monitorRuns = monitorUpdateRunIds(

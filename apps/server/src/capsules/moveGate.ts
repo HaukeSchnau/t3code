@@ -75,7 +75,8 @@ export function threadRunsWork(records: GateRecords): boolean {
     activeRun(records) !== undefined ||
     waitsForLiveApproval(records) ||
     backgroundTasks(records).length > 0 ||
-    unfinishedNative(records).length > 0
+    unfinishedNative(records).length > 0 ||
+    records.agentWatches?.some((watch) => watch.open && watch.command !== null) === true
   );
 }
 

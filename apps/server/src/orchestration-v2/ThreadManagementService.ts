@@ -1670,7 +1670,10 @@ const make = Effect.gen(function* () {
         return last;
       });
       // A named run still owes its answer, which a watch's wake may give.
-      const progress = delegatedTaskProgress(records, { unsettled: input.runId !== undefined });
+      const progress = delegatedTaskProgress(records, {
+        unsettled: input.runId !== undefined,
+        allRuns: all.runs,
+      });
       // A thread rolled back past all its work, with nothing left running, has no answer to wait for.
       if (
         progress.resultRun === undefined &&

@@ -524,6 +524,8 @@ describe("a delegated child's watch", () => {
     { ends: "passes its deadline", wakes: true },
     { ends: "is cancelled", wakes: false },
     { ends: "outlives a restart", wakes: true },
+    { ends: "goes with its stopped child", wakes: false },
+    { ends: "goes with its archived child", wakes: false },
   ])("holds its task until it $ends", ({ ends, wakes }) =>
     withRuntime(({ gates, send }) =>
       Effect.gen(function* () {
@@ -552,9 +554,23 @@ describe("a delegated child's watch", () => {
           creationSource: "mcp",
         });
 
+        const taskEnded = threads
+          .streamStoredEventsFrom({
+            threadId: targetId,
+            afterSequence: 0,
+            eventType: "subagent.updated",
+          })
+          .pipe(
+            Stream.filter(
+              ({ event }) => event.type === "subagent.updated" && event.payload.result !== null,
+            ),
+            Stream.runHead,
+            Effect.map(Option.getOrThrow),
+          );
         const deadlineAt = yield* Effect.scoped(
           Effect.gen(function* () {
             const watches = yield* AgentWatches.make;
+            yield* watches.start;
             const { watchId, deadlineAt } = yield* watches.create({
               watcherThreadId: childId,
               source: { type: "thread", threadId: watcherId },
@@ -567,6 +583,19 @@ describe("a delegated child's watch", () => {
             if (ends === "fires") {
               yield* send(watcherId, "ci");
               yield* awaitNotifications(childId, 1);
+            }
+            if (ends === "goes with its stopped child" || ends === "goes with its archived child") {
+              yield* orchestrator.dispatch({
+                type: ends === "goes with its stopped child" ? "thread.stop" : "thread.archive",
+                commandId: CommandId.make(`command:end:${ends}`),
+                threadId: childId,
+              });
+              yield* taskEnded;
+              const [closed] = yield* watches.list({
+                watcherThreadId: childId,
+                includeClosed: true,
+              });
+              assert.equal(closed?.state, "closed");
             }
             return deadlineAt;
           }),
@@ -581,19 +610,7 @@ describe("a delegated child's watch", () => {
         const restarted = yield* AgentWatches.make;
         yield* restarted.start;
 
-        const ended = yield* threads
-          .streamStoredEventsFrom({
-            threadId: targetId,
-            afterSequence: 0,
-            eventType: "subagent.updated",
-          })
-          .pipe(
-            Stream.filter(
-              ({ event }) => event.type === "subagent.updated" && event.payload.result !== null,
-            ),
-            Stream.runHead,
-            Effect.map(Option.getOrThrow),
-          );
+        const ended = yield* taskEnded;
         const childRuns = yield* threads
           .streamStoredEventsFrom({ threadId: childId, afterSequence: 0, eventType: "run.updated" })
           .pipe(

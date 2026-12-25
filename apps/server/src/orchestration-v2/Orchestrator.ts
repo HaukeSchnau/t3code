@@ -129,7 +129,9 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import {
+  AGENT_WATCH_TASK_PREFIX,
   backgroundWorkHoldsCompletion,
+  isAgentWatchTask,
   backgroundWorkNeedsUserAction,
   derivePendingBackgroundWork,
   hasPendingBackgroundSubagent,
@@ -1118,7 +1120,14 @@ function threadCreateInitialMessage(
   };
 }
 
-// Provider wakes can start follow-up work; monitor updates only report progress.
+function isMonitorUpdate(message: Pick<OrchestrationV2ConversationMessage, "notification">) {
+  return (
+    message.notification?.source.kind === "monitor" && message.notification.outcome === "updated"
+  );
+}
+
+// Provider wakes can start follow-up work; monitor updates only report progress, except that a
+// `t3_watch` update may continue an open follow-up.
 // Dispatch takes the parent's lock for follow-ups because intake writes the parent.
 function mayStartSubagentFollowup(
   command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
@@ -1127,9 +1136,7 @@ function mayStartSubagentFollowup(
     return false;
   if (isCompactionCommandMessage({ role: "user", ...command })) return false;
   if (command.notification !== undefined)
-    return (
-      command.notification.source.kind !== "monitor" || command.notification.outcome !== "updated"
-    );
+    return !isMonitorUpdate(command) || command.messageId.startsWith(AGENT_WATCH_TASK_PREFIX);
   return (
     command.createdBy === "user" ||
     command.creationSource === "mcp" ||
@@ -12652,8 +12659,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const followups = records.runs
         .filter((row) => row.id !== run.id && row.delegatedTaskId !== undefined)
         .toSorted((a, b) => b.ordinal - a.ordinal);
-      latestFollowupId = (followups.find((row) => workRunIds.has(row.id)) ?? followups[0])
-        ?.delegatedTaskId;
+      latestFollowupId = (
+        followups.find((row) => workRunIds.has(row.id)) ??
+        (watchOwners.length > 0 ? undefined : followups[0])
+      )?.delegatedTaskId;
     }
     const parent = yield* projectionStore
       .getThreadRecords(parentThreadId, ["runs", "subagents"], {
@@ -12694,6 +12703,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
       return;
     }
+    if (isMonitorUpdate(command)) return;
     const owner = followUpOwnerRun(parent.runs);
     if (owner === null || owner.rootNodeId === null) return;
     const ownerRecords = yield* projectionStore
@@ -18653,9 +18663,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
       const progress = delegatedTaskProgress(controls, options);
       // The latest result may have ended before the runs read above; then read them all.
+      // So may the run that opened a watch, and then the watch would count for another one.
       if (
         controls.runsFloor !== undefined &&
-        (progress.resultRun === undefined || !ranSince(progress.resultRun, controls.runsFloor))
+        (progress.resultRun === undefined ||
+          !ranSince(progress.resultRun, controls.runsFloor) ||
+          controls.providerThreads.some((thread) =>
+            thread.pendingBackgroundTasks?.some(isAgentWatchTask),
+          ))
       ) {
         const all = yield* withHeldMessages(yield* readAllDelegatedChildControls(childThreadId));
         return { controls: all, progress: delegatedTaskProgress(all, options) };
@@ -18777,12 +18792,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
       // A run queued behind the report can end the task without saying anything.
       const reportFrom = { ...childRun, status: outcome };
-      let reportRuns = delegatedTaskReportRuns(childControls, reportFrom);
+      // A run a monitor woke is an open task's work, so its report counts.
+      const open = options.task.result === null && options.task.cancelledRunId === undefined;
+      const reports = (controls: Omit<DelegatedChildControls, "runsFloor">) =>
+        delegatedTaskReportRuns(open ? { ...controls, messages: [] } : controls, reportFrom);
+      let reportRuns = reports(childControls);
       if (!reportRunsRead(childControls, reportFrom, reportRuns)) {
-        reportRuns = delegatedTaskReportRuns(
-          yield* readAllDelegatedChildControls(childThreadId),
-          reportFrom,
-        );
+        reportRuns = reports(yield* readAllDelegatedChildControls(childThreadId));
       }
       const resultRunIds = [childRun.id, ...reportRuns.map((run) => run.id)];
       const childResult = yield* projectionStore.getThreadRecords(
@@ -21303,11 +21319,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const { event } = stored;
     if (event.type === "subagent.updated")
       return !isOrchestrationV2WorkActive(event.payload.status);
-    // A pull request watch can stop holding without a wake.
-    if (event.type === "thread.pull-request-synced")
-      return event.payload.lineage.relationshipToParent === "subagent";
-    if (event.type === "thread.pull-request-link-updated")
-      return event.payload.watch?.checksPending === false;
     if (event.type !== "provider-thread.updated") return false;
     const holding = new Set(
       (event.payload.pendingBackgroundTasks ?? [])
@@ -21319,18 +21330,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     else holdingTaskIdsByProviderThread.delete(event.payload.id);
     return previous !== undefined && [...previous].some((taskId) => !holding.has(taskId));
   };
-  yield* Stream.mergeAll(
-    (
-      [
-        "provider-thread.updated",
-        "subagent.updated",
-        "thread.pull-request-synced",
-        "thread.pull-request-link-updated",
-      ] as const
-    ).map((eventType) =>
-      eventSink.stream({ afterSequence: terminalEventsAfterSequence, eventType }),
-    ),
-    { concurrency: "unbounded" },
+  yield* Stream.merge(
+    eventSink.stream({
+      afterSequence: terminalEventsAfterSequence,
+      eventType: "provider-thread.updated",
+    }),
+    eventSink.stream({ afterSequence: terminalEventsAfterSequence, eventType: "subagent.updated" }),
   ).pipe(
     Stream.filter(settlesChildWork),
     Stream.runForEach(({ event: { threadId } }) =>
