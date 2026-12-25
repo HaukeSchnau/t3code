@@ -12,7 +12,6 @@ import { isCommandPaletteOpen, openCommandPalette } from "../commandPaletteBus";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { dispatchPreviewAction, type PreviewAction } from "../components/preview/previewActionBus";
 import { isAppModalPage } from "../components/sidebar/mainAppLocation";
-import { readWorldLensNewThreadProjectRef } from "../components/sidebar/readWorldLensProject";
 import { worldLensKeyOf } from "../components/sidebar/SidebarWorlds.logic";
 import {
   resolveScopedNewThreadProjectRef,
@@ -27,7 +26,9 @@ import {
 import { createScratchProjectActions } from "../hooks/useScratchProject";
 import { getClientSettings } from "../hooks/useSettings";
 import { startNewThreadFromContext } from "../lib/chatThreadActions";
+import { moveOpenDraftToProject } from "../lib/moveDraftToProject";
 import { readNewThreadProjectRef } from "../lib/newThreadProject";
+import { readNewThreadTarget, readNextWorldProject } from "../lib/newThreadWorlds";
 import {
   pickableProjectGroups,
   selectProjectGroupingSettings,
@@ -113,6 +114,8 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
           : focused?.kind === "surface"
             ? { kind: "server" as const, threadRef: focused.threadRef }
             : readRouteTarget();
+    const shown =
+      layoutShowing() && (focused === undefined || focused.kind === "chat") ? target : null;
     const drafts = useComposerDraftStore.getState();
     const activeThread = target?.kind === "server" ? readThreadShell(target.threadRef) : null;
     const activeDraftThread = target
@@ -121,6 +124,7 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
         : drafts.getDraftSession(target.draftId)
       : null;
     return {
+      openDraftId: shown?.kind === "draft" ? shown.draftId : null,
       activeDraftThread,
       activeThread: activeThread ?? undefined,
       environmentId:
@@ -235,32 +239,28 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
         claim(event);
         void scratch.startScratchThread(environmentId);
       },
-      // Like main: several open projects ask which one. The thread then replaces the
+      // Without worlds, like main: several open projects ask which one. The thread then replaces the
       // focused tab; cmd+T is the shortcut that adds a tab.
       "chat.new": (event) => {
+        const { activeThread, activeDraftThread, openDraftId } = readThreadContext();
+        const nextProject = openDraftId === null ? null : readNextWorldProject(openDraftId);
+        if (openDraftId !== null && nextProject !== null) {
+          claim(event);
+          if (!event.repeat) {
+            void moveOpenDraftToProject(openDraftId, nextProject, handleNewThread);
+          }
+          return;
+        }
         const { sidebarExcludedEnvironmentIds, sidebarProjectScopeKeys } =
           useUiStateStore.getState();
         const excludedEnvironmentIds = new Set(sidebarExcludedEnvironmentIds);
         const groups = readProjectGroups(excludedEnvironmentIds);
         const settings = getClientSettings();
-        if (!settings.boringSidebarEnabled) {
-          const worldProjectRef = readWorldLensNewThreadProjectRef(
-            worldLensKeyOf(sidebarProjectScopeKeys),
-            m,
-          );
-          if (worldProjectRef !== undefined) {
-            claim(event);
-            if (worldProjectRef === null) openCommandPalette({ open: "new-thread-in" });
-            else void handleNewThread(readNewThreadProjectRef(worldProjectRef));
-            return;
-          }
-        }
         const scopeKeys = resolveSidebarProjectScopeKeys({
           groups,
           keys: sidebarProjectScopeKeys,
           settings: selectProjectGroupingSettings(settings),
         });
-        const { activeThread, activeDraftThread } = readThreadContext();
         const visibleGroups = pickableProjectGroups(groups);
         const hasEnvironmentFilter = excludedEnvironmentIds.size > 0;
         const scopedProjectRef = resolveScopedNewThreadProjectRef({
@@ -273,9 +273,16 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
                 : visibleGroups.filter((group) => scopeKeys.includes(group.projectKey)),
           viewed: activeThread ?? activeDraftThread,
         });
-        if (scopedProjectRef) {
+        const target = readNewThreadTarget({
+          worldLensKey: settings.boringSidebarEnabled
+            ? null
+            : worldLensKeyOf(sidebarProjectScopeKeys),
+          project: scopedProjectRef,
+        });
+        if (target !== null) {
           claim(event);
-          void handleNewThread(readNewThreadProjectRef(scopedProjectRef));
+          if (target === "pick") openCommandPalette({ open: "new-thread-in" });
+          else void handleNewThread(readNewThreadProjectRef(target));
           return;
         }
         if (

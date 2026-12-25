@@ -1,17 +1,22 @@
 import {
   type RepositoryIdentity,
+  type ScopedProjectRef,
   type ThreadWorldRepo,
   type WorldHomeChange,
   type WorldRefusal,
   type WorldThreadRepo,
   type WorldThreadStatus,
   type WorldThreadUsage,
+  isListedThreadLineage,
   repositoryGroupingKeyOf,
   worldRepositoryNamespace,
 } from "@t3tools/contracts";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
+
+import type { EnvironmentProject, EnvironmentThreadShell } from "./models.ts";
+import { isPickableProjectMember } from "./projectGrouping.ts";
 
 /** What a repo holds that no remote has, or null when every remote has it. */
 export function worldRepoWork(repo: WorldThreadRepo, resolve: M = mSource): string | null {
@@ -195,6 +200,18 @@ interface FilingProject {
 const isUnder = (path: string, root: string) =>
   path === root || path.startsWith(root.endsWith("/") ? root : `${root}/`);
 
+function worldsOfProjects(
+  projects: ReadonlyArray<Pick<FilingProject, "title" | "world">>,
+): ReadonlyArray<FiledWorld> {
+  const titles = new Map<string, string>();
+  for (const { title, world } of projects) {
+    if (world != null && !titles.has(world)) titles.set(world, title);
+  }
+  return [...titles]
+    .map(([id, title]) => ({ id, title }))
+    .sort((left, right) => left.title.localeCompare(right.title));
+}
+
 /**
  * Files projects into worlds. An umbrella such as `~/Buildlinx` joins its world by the world's
  * path, without a remote; another project by its repository's namespace, when one world's catalog
@@ -205,20 +222,21 @@ export function fileProjectsIntoWorlds(input: {
   readonly worlds: DeclaredWorlds;
 }): WorldFiling {
   const worldByProjectKey = new Map<string, string>();
-  const titles = new Map<string, string>();
+  const worlds = worldsOfProjects(input.projects);
+  if (worlds.length === 0) return { worlds, worldByProjectKey };
   for (const project of input.projects) {
-    if (project.world == null) continue;
-    worldByProjectKey.set(`${project.environmentId}:${project.id}`, project.world);
-    if (!titles.has(project.world)) titles.set(project.world, project.title);
+    if (project.world != null) {
+      worldByProjectKey.set(`${project.environmentId}:${project.id}`, project.world);
+    }
   }
-  if (titles.size === 0) return { worlds: [], worldByProjectKey };
 
   for (const project of input.projects) {
     if (project.world != null) continue;
     const paths =
       input.worlds.pathsByEnvironment.get(project.environmentId) ?? input.worlds.anyPaths;
     // When world paths nest, the innermost one that holds the project wins.
-    let world = [...titles.keys()]
+    let world = worlds
+      .map(({ id }) => id)
       .filter((id) => {
         const path = paths.get(id);
         return path !== undefined && isUnder(project.workspaceRoot, path);
@@ -229,13 +247,10 @@ export function fileProjectsIntoWorlds(input: {
         repositoryGroupingKeyOf(project.repositoryIdentity),
       );
       const claims = [...(input.worlds.worldsByNamespace.get(namespace) ?? [])];
-      if (claims.length === 1 && titles.has(claims[0]!)) world = claims[0];
+      if (claims.length === 1 && worlds.some(({ id }) => id === claims[0])) world = claims[0];
     }
     if (world !== undefined) worldByProjectKey.set(`${project.environmentId}:${project.id}`, world);
   }
-  const worlds = [...titles]
-    .map(([id, title]) => ({ id, title }))
-    .sort((left, right) => left.title.localeCompare(right.title));
   return { worlds, worldByProjectKey };
 }
 
@@ -300,4 +315,127 @@ export function worldOfScopeKey(key: string): string | null | undefined {
   if (!key.startsWith(WORLD_SCOPE_PREFIX)) return undefined;
   const world = key.slice(WORLD_SCOPE_PREFIX.length);
   return world === "" ? null : world;
+}
+
+type WorldProject = Pick<
+  EnvironmentProject,
+  "archivedAt" | "environmentId" | "id" | "title" | "world"
+>;
+
+export interface NewThreadWorld<TProject> extends FiledWorld {
+  readonly label: string;
+  readonly project: TProject;
+}
+
+export function newThreadWorlds<TProject extends WorldProject>(input: {
+  readonly projects: ReadonlyArray<TProject>;
+  readonly preferredEnvironmentId: string | null;
+  readonly connectedEnvironmentIds: ReadonlySet<string>;
+}): ReadonlyArray<NewThreadWorld<TProject>> {
+  const { connectedEnvironmentIds, preferredEnvironmentId, projects } = input;
+  return worldsOfProjects(projects).flatMap((world) => {
+    const open = projects.filter(
+      (project) => project.world === world.id && isPickableProjectMember(project),
+    );
+    const connected = open.filter((project) => connectedEnvironmentIds.has(project.environmentId));
+    const reachable = connected.length > 0 ? connected : open;
+    const project =
+      reachable.find((candidate) => candidate.environmentId === preferredEnvironmentId) ??
+      reachable[0];
+    return project ? [{ ...world, label: worldShortTitle(world.title), project }] : [];
+  });
+}
+
+interface NewThreadWorldsInput<TProject> {
+  readonly worlds: ReadonlyArray<NewThreadWorld<TProject>>;
+  /** Every machine's projects: a thread counts for its world whichever copy it is in. */
+  readonly projects: ReadonlyArray<WorldProject>;
+  readonly threads: ReadonlyArray<
+    Pick<
+      EnvironmentThreadShell,
+      "createdAt" | "delegatedFrom" | "environmentId" | "lineage" | "projectId"
+    > & { readonly source: Pick<EnvironmentThreadShell["source"], "creationSource"> }
+  >;
+}
+
+function isStartedByUser(thread: NewThreadWorldsInput<unknown>["threads"][number]): boolean {
+  // Not `createdBy`: placement launches a user's thread on another machine as an agent's.
+  const { creationSource } = thread.source;
+  return (
+    (creationSource === "web" || creationSource === "mobile") &&
+    thread.delegatedFrom == null &&
+    isListedThreadLineage(thread.lineage)
+  );
+}
+
+export function lastNewThreadWorld<TProject>(
+  input: NewThreadWorldsInput<TProject>,
+): NewThreadWorld<TProject> | undefined {
+  const { projects, threads, worlds } = input;
+  const worldByProjectKey = new Map(
+    projects.flatMap((project) => {
+      const world = worlds.find(({ id }) => id === project.world);
+      return world ? [[`${project.environmentId}:${project.id}`, world] as const] : [];
+    }),
+  );
+  let last: { readonly createdAt: string; readonly world: NewThreadWorld<TProject> } | undefined;
+  for (const thread of threads) {
+    if (!isStartedByUser(thread)) continue;
+    const world = worldByProjectKey.get(`${thread.environmentId}:${thread.projectId}`);
+    if (world && (last === undefined || thread.createdAt > last.createdAt)) {
+      last = { createdAt: thread.createdAt, world };
+    }
+  }
+  return last?.world ?? worlds[0];
+}
+
+/**
+ * Where New opens: the world the list is filtered to, else the project it is filtered to, else the
+ * last world. "pick" asks for a project, since no machine has the filtered world's. Null leaves it
+ * to the client, as without worlds.
+ */
+export function resolveNewThreadTarget<TProject extends Pick<WorldProject, "environmentId" | "id">>(
+  input: NewThreadWorldsInput<TProject> & {
+    /** An id, null for the threads outside every world, undefined without such a filter. */
+    readonly filteredWorld: string | null | undefined;
+    readonly filteredProject: ScopedProjectRef | null | undefined;
+  },
+): ScopedProjectRef | "pick" | null {
+  const { filteredProject, filteredWorld, worlds } = input;
+  const inWorld = (world: NewThreadWorld<TProject>): ScopedProjectRef => ({
+    environmentId: world.project.environmentId,
+    projectId: world.project.id,
+  });
+  if (typeof filteredWorld === "string") {
+    const world = worlds.find(({ id }) => id === filteredWorld);
+    return world ? inWorld(world) : "pick";
+  }
+  if (filteredProject) return filteredProject;
+  const last = lastNewThreadWorld(input);
+  return last ? inWorld(last) : null;
+}
+
+/**
+ * The world New moves an open draft to: the one after the draft's, or the last world for a draft
+ * outside them. Undefined when there is no other world.
+ */
+export function nextNewThreadWorld<TProject>(
+  input: NewThreadWorldsInput<TProject> & { readonly currentWorld: string | null | undefined },
+): NewThreadWorld<TProject> | undefined {
+  const { currentWorld, worlds } = input;
+  const index = worlds.findIndex(({ id }) => id === currentWorld);
+  if (index === -1) return lastNewThreadWorld(input);
+  return worlds.length > 1 ? worlds[(index + 1) % worlds.length] : undefined;
+}
+
+export function namesNewThreadMachine(input: {
+  readonly environmentId: string;
+  readonly defaultEnvironmentId: string | undefined;
+  readonly connected: boolean;
+  readonly automatic: boolean;
+  readonly offersAutomatic: boolean;
+}): boolean {
+  if (!input.connected) return true;
+  if (input.automatic) return false;
+  return input.offersAutomatic || input.environmentId !== input.defaultEnvironmentId;
 }

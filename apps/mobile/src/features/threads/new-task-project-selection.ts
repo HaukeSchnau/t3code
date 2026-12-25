@@ -5,7 +5,12 @@ import {
   isRepositoryRootProject,
 } from "@t3tools/client-runtime/state/project-grouping";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { repositoryGroupingKeyOf, type EnvironmentId, type ServerConfig } from "@t3tools/contracts";
+import {
+  repositoryGroupingKeyOf,
+  type EnvironmentId,
+  type ScopedProjectRef,
+  type ServerConfig,
+} from "@t3tools/contracts";
 import { fileBasename, foldLatinDiacritics } from "@t3tools/shared/path";
 
 import { scopedProjectKey } from "../../lib/scopedEntities";
@@ -217,36 +222,13 @@ export function newTaskFilteredProject(
   preferredEnvironmentId: EnvironmentId | null,
   connectedEnvironmentIds: ReadonlySet<EnvironmentId>,
   lastProject: ProjectRef | undefined,
-): ProjectRef | undefined {
+): ScopedProjectRef | undefined {
   const project = selectOpenProjectScopeMember(
     scope,
     preferredEnvironmentId,
     connectedEnvironmentIds,
     lastProject,
   );
-  return project && { environmentId: project.environmentId, projectId: project.id };
-}
-
-/**
- * Where a new task under a chosen world starts: the world's own open project, on the list's
- * machine when that one is connected, else on a connected machine. Undefined when no machine has
- * one, so the picker opens.
- */
-export function newTaskWorldProject(
-  projects: ReadonlyArray<EnvironmentProject>,
-  world: string,
-  preferredEnvironmentId: EnvironmentId | null,
-  connectedEnvironmentIds: ReadonlySet<EnvironmentId>,
-): ProjectRef | undefined {
-  const open = projects.filter(
-    (project) => project.world === world && isPickableProjectMember(project),
-  );
-  const connected = open.filter((project) => connectedEnvironmentIds.has(project.environmentId));
-  const project =
-    connected.find((candidate) => candidate.environmentId === preferredEnvironmentId) ??
-    connected[0] ??
-    open.find((candidate) => candidate.environmentId === preferredEnvironmentId) ??
-    open[0];
   return project && { environmentId: project.environmentId, projectId: project.id };
 }
 

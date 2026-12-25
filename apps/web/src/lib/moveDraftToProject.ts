@@ -15,8 +15,10 @@ import {
   type DraftId,
   useComposerDraftStore,
 } from "../composerDraftStore";
+import type { NewThreadHandler } from "../hooks/useHandleNewThread";
 import { getClientSettings } from "../hooks/useSettings";
 import { hasActiveVoiceInput } from "../speech/voiceInputSession";
+import { hasExplicitComposerModelSelection } from "./chatThreadActions";
 import { trackPendingWorkspaceDefault } from "./draftWorkspaceDefaults";
 import { retargetDraftWorkspace } from "./retargetDraftWorkspace";
 import { seedDraftModelSelection } from "./seedDraftModelSelection";
@@ -67,4 +69,35 @@ export function moveDraftToProject(draftId: DraftId, project: EnvironmentProject
   }
   seedDraftModelSelection(draftId, projectRef);
   return true;
+}
+
+let latestMove: symbol | null = null;
+
+export function beginDraftMove(): () => boolean {
+  const move = Symbol("draft move");
+  latestMove = move;
+  return () => latestMove === move;
+}
+
+export async function moveOpenDraftToProject(
+  draftId: DraftId,
+  project: EnvironmentProject,
+  openNewThread: NewThreadHandler,
+): Promise<void> {
+  beginDraftMove();
+  if (moveDraftToProject(draftId, project)) return;
+  const store = useComposerDraftStore.getState();
+  const draft = store.getComposerDraft(draftId);
+  const group = store.getDraftSession(draftId)?.group;
+  const opened = await openNewThread(scopeProjectRef(project.environmentId, project.id), {
+    replace: true,
+    ...(group ? { group } : {}),
+  });
+  const picked =
+    draft?.activeProvider && hasExplicitComposerModelSelection(draft)
+      ? draft.modelSelectionByProvider[draft.activeProvider]
+      : undefined;
+  if (opened && opened.draftId !== draftId && picked) {
+    store.setModelSelection(opened.draftId, picked, { explicit: true, replaceOptions: true });
+  }
 }
