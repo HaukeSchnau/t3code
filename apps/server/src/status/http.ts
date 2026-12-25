@@ -24,6 +24,7 @@ import {
   patchStoredSettings,
   readSettingsSnapshot,
 } from "../settingsAccess.ts";
+import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as Placement from "../placement/Placement.ts";
 import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
 import { getRunningToolCalls, getServerIdleStatus } from "./IdleStatus.ts";
@@ -99,9 +100,11 @@ export const layer = HttpApiBuilder.group(EnvironmentHttpApi, "server", (handler
       Effect.fn("environment.server.idleStatus")(function* (args) {
         yield* annotateEnvironmentRequest(args.endpoint.name);
         yield* requireEnvironmentScope(AuthOrchestrationReadScope);
-        return yield* getServerIdleStatus().pipe(
+        const status = yield* getServerIdleStatus().pipe(
           Effect.catch((cause) => failEnvironmentInternal("internal_error", cause)),
         );
+        const policy = yield* BackgroundPolicy.BackgroundPolicy;
+        return { ...status, lastClientUseAt: DateTime.formatIso(yield* policy.lastClientUseAt) };
       }),
     )
     .handle(
