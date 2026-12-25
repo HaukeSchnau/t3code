@@ -336,6 +336,25 @@ const awaitRunFinished = (threadId: ThreadId) =>
 
 const awaitTargetFinished = awaitRunFinished(targetId);
 
+/** The first of the parent's delegated tasks to have its result. */
+const awaitTaskEnded = (parentId: ThreadId) =>
+  Effect.gen(function* () {
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    return yield* threads
+      .streamStoredEventsFrom({
+        threadId: parentId,
+        afterSequence: 0,
+        eventType: "subagent.updated",
+      })
+      .pipe(
+        Stream.filter(
+          ({ event }) => event.type === "subagent.updated" && event.payload.result !== null,
+        ),
+        Stream.runHead,
+        Effect.map(Option.getOrThrow),
+      );
+  });
+
 /** Runs `effect` with the wall clock moved forward, so a sweep sees time that has not passed. */
 const later =
   (offset: Duration.Input) =>
@@ -561,19 +580,7 @@ describe("a delegated child's watch", () => {
           creationSource: "mcp",
         });
 
-        const taskEnded = threads
-          .streamStoredEventsFrom({
-            threadId: targetId,
-            afterSequence: 0,
-            eventType: "subagent.updated",
-          })
-          .pipe(
-            Stream.filter(
-              ({ event }) => event.type === "subagent.updated" && event.payload.result !== null,
-            ),
-            Stream.runHead,
-            Effect.map(Option.getOrThrow),
-          );
+        const taskEnded = awaitTaskEnded(targetId);
         const deadlineAt = yield* Effect.scoped(
           Effect.gen(function* () {
             const watches = yield* AgentWatches.make;
@@ -701,7 +708,7 @@ describe("a delegated child's watch", () => {
 
         yield* send(targetId, "delegate");
         yield* delegate(targetId, 1);
-        yield* runsReach(childId, "completed", 1);
+        yield* awaitTaskEnded(targetId);
 
         // The follow-up's turn starts a reviewer and ends.
         const endFollowUp = yield* gate(childId);
