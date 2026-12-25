@@ -23,3 +23,6 @@ web-build/
 
 # TypeScript
 *.tsbuildinfo
+
+# Downloaded after install, and only where the installer has network. The package pins their version.
+**/react-native-enriched-markdown/ios/vendor/**/*

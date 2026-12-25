@@ -22,7 +22,9 @@ fork-only behavior such as accountless connections and native agent awareness.
 - The bundle's bytes depend on where it was built: the license screen lists the build host's own native
   packages, such as `lightningcss-linux-x64-gnu`. The fingerprint must not. A different one cuts installed
   apps off from updates until TestFlight ships a new build, so compare it before moving `mobile-build`
-  to another platform.
+  to another platform. Files that a package downloads after install go into
+  `apps/mobile/.fingerprintignore`: on 25 Dec 2026, `react-native-enriched-markdown`'s math assets were
+  there in a default-branch workspace and not elsewhere, and the release got a runtime no phone had.
 - `scripts/mobile-testflight.ts` runs on the m1 Apple builder through Calder's agent. It uploads a
   production build only when no current TestFlight build carries the same runtime version, or when
   the last one nears TestFlight's 90-day expiry. Each build's "What to Test" note records its
