@@ -57,7 +57,7 @@ function checkStatus(status: string): PullRequestCheckStatus {
 }
 
 const workflowCheck = (workflow: Workflow): ProviderCheck => ({
-  name: (workflow.name ?? workflow.id).split("\n")[0]!,
+  name: (workflow.name ?? workflow.id).replace(/\s+/g, " ").trim(),
   status: checkStatus(workflow.status),
   description: workflow.error?.split("\n")[0] ?? null,
   url: workflow.definition.source.link ?? null,
