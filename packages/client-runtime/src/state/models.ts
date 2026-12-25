@@ -20,6 +20,7 @@ import type {
   ProviderInstanceId,
   RunId,
   ThreadId,
+  ThreadFrontPage,
   ThreadOpenAsk,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -242,6 +243,8 @@ export interface EnvironmentThreadShell {
   readonly pendingGuestMessageCount?: number;
   /** What agents asked the user and still wait for, oldest first. */
   readonly openAsks?: ReadonlyArray<ThreadOpenAsk>;
+  /** Fork (patches/front-page.md): the page the agent keeps current. Null without one. */
+  readonly frontPage?: ThreadFrontPage | null;
   readonly hasActionableProposedPlan: boolean;
   readonly pendingBackgroundTasks: ReadonlyArray<
     NonNullable<OrchestrationV2ThreadShell["pendingBackgroundTasks"]>[number]
@@ -444,6 +447,7 @@ export function presentThreadShell(
     pendingSubagentRequest,
     pendingGuestMessageCount: thread.pendingGuestMessageCount ?? 0,
     openAsks: thread.openAsks ?? [],
+    frontPage: thread.frontPage ?? null,
     hasActionableProposedPlan: thread.hasActionableProposedPlan,
     pendingBackgroundTasks: thread.pendingBackgroundTasks ?? [],
     waitCheckInAt: (() => {

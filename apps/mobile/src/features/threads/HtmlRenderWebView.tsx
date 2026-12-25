@@ -9,8 +9,6 @@ import {
 import { followHtmlRenderSubscription } from "@t3tools/client-runtime/state/html-render";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
-  CommandId,
-  MessageId,
   type EnvironmentId,
   type HtmlRenderState,
   type OrchestrationMessageContext,
@@ -30,6 +28,7 @@ import {
   type HtmlRenderTheme,
   type HtmlRenderVersionEntry,
 } from "@t3tools/shared/htmlRender";
+import type { HtmlRenderPartsState, HtmlRenderPlacedParts } from "@t3tools/shared/htmlRenderParts";
 import * as Clipboard from "expo-clipboard";
 import * as Predicate from "effect/Predicate";
 import { getMessages, msg, T, useGT } from "gt-react-native";
@@ -45,17 +44,18 @@ import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/Fi
 import { AppText as Text } from "../../components/ui/AppText";
 import { mobileHtmlRenderTheme } from "../../lib/htmlRenderTheme";
 import { useCutWebViewLoad } from "../../lib/useCutWebViewLoad";
+import { useStableCallback } from "../../lib/useStableCallback";
 import { uuidv4 } from "../../lib/uuid";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
 import { refreshAssetUrl, useAssetUrlState, useNewSession } from "../../state/assets";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { htmlRenderEnvironment, htmlRenderStateStore } from "../../state/htmlRender";
 import { useEnvironmentQuery } from "../../state/query";
-import { enqueueThreadOutboxMessage } from "../../state/thread-outbox";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { triagePageSend } from "../needs-you/triageSession";
 import { useMarkHtmlRenderSeenInView } from "../pages/useHtmlRenderSeen";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
+import { HtmlRenderParts, htmlRenderPartsTarget, queuePageMessage } from "./htmlRenderParts";
 
 const ROW_BOTTOM_MARGIN = 8;
 const ACTION_ROW_HEIGHT = 32;
@@ -246,6 +246,10 @@ function HtmlRenderPage(
   }, [theme]);
 
   const callTool = useAtomCommand(htmlRenderEnvironment.callTool, { reportFailure: false });
+  const [placed, setPlaced] = useState<HtmlRenderPlacedParts | null>(null);
+  const showParts = useStableCallback((state: HtmlRenderPartsState) =>
+    host.current?.showParts(state),
+  );
   const readLive = useEffectEvent(() => ({
     bridge: props.bridge,
     title: props.title,
@@ -273,19 +277,10 @@ function HtmlRenderPage(
             attachmentId: live().bridge.attachmentId,
             title: live().title,
             send: async (message) => {
-              const { environmentId, threadId, send } = live().bridge;
-              if (send !== undefined) return send(message);
-              await enqueueThreadOutboxMessage({
-                environmentId,
-                threadId,
-                messageId: MessageId.make(uuidv4()),
-                commandId: CommandId.make(uuidv4()),
-                text: message.text,
-                context: message.context,
-                attachments: [],
-                dispatchMode: "queue",
-                createdAt: new Date().toISOString(),
-              });
+              const { bridge } = live();
+              await (bridge.send === undefined
+                ? queuePageMessage(bridge, message)
+                : bridge.send(message));
             },
             callTool: async (input) => {
               const current = live();
@@ -315,12 +310,18 @@ function HtmlRenderPage(
               );
             },
             saveState: (state) => live().save(state),
+            parts: {
+              ...htmlRenderPartsTarget(live().bridge),
+              placed: setPlaced,
+            },
           }
         : undefined,
     });
     host.current = documentHost;
     return () => {
       documentHost.dispose();
+      // The next document says itself which parts it has.
+      setPlaced(null);
       if (host.current === documentHost) host.current = null;
     };
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- A restarted WebView is a new page document, which gets a host of its own.
@@ -433,6 +434,9 @@ function HtmlRenderPage(
         onContentProcessDidTerminate={restart}
         onRenderProcessGone={restart}
       />
+      {placed !== null && props.bridge !== undefined ? (
+        <HtmlRenderParts threadRef={props.bridge} placed={placed} show={showParts} />
+      ) : null}
       <FilePreviewModal source={preview} onRequestClose={() => setPreview(null)} />
       {loaded ? null : (
         <View pointerEvents="none" className="absolute inset-0 items-center justify-center">

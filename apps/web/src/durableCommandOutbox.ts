@@ -407,6 +407,16 @@ export function useThreadDurableOutbox(
   return threadEntries;
 }
 
+/** What the thread's waiting messages say they answer or object to. A refused one says nothing. */
+export function useThreadOutboxContexts(threadRef: ScopedThreadRef) {
+  const threadKey = scopedThreadKey(threadRef);
+  return useOutboxEntries()
+    .filter(
+      ({ command, state }) => scopedThreadKey(command) === threadKey && state._tag !== "Rejected",
+    )
+    .map(({ command }) => command.context);
+}
+
 function durableAttachment(
   attachment: ComposerImageAttachment | ComposerFileAttachment,
   environmentId: EnvironmentId,

@@ -21,6 +21,8 @@ import { useAssetUrlRefresh } from "~/assets/assetUrls";
 import { useLongLivedAssetUrl } from "~/assets/longLivedAssetUrls";
 import { useOpenAssetUrlState } from "~/assets/openAssetUrl";
 import { cn } from "~/lib/utils";
+import { HtmlRenderHostRefusal } from "@t3tools/client-runtime/html-render";
+import { draftPick } from "@t3tools/client-runtime/state/ask-answers";
 import {
   HTML_RENDER_SEEN_AFTER_MS,
   htmlRenderFrameInView,
@@ -36,10 +38,14 @@ import {
   registerHtmlRenderOpener,
 } from "~/state/htmlRenderOpenRequest";
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { readThreadShell } from "~/state/entities";
 import { useEnvironmentQuery } from "~/state/query";
+import { environmentThreadDetails } from "~/state/threads";
 
 import { HtmlRenderDocument } from "../files/BrowserDocumentFrame";
 import type { HtmlRenderPageBridge } from "../files/useHtmlRenderHost";
+import { askDraftStore, queuePageMessage, sendAskDraft } from "../needsYou/askReply";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { HtmlRenderDialog } from "./HtmlRenderDialog";
@@ -420,8 +426,31 @@ export function useHtmlRenderPageBridge(props: {
           onStateSaved: (state) => {
             if (stateTarget !== undefined) htmlRenderStateStore.save(stateTarget, state);
           },
+          parts: onSendMessage === undefined ? undefined : pagePartsOf(props.threadRef),
         };
   return { bridge, readState, stateReady, stateTarget };
+}
+
+/** What the live parts of a thread's page do. Their messages wait in the outbox while offline. */
+function pagePartsOf(threadRef: ScopedThreadRef): NonNullable<HtmlRenderPageBridge["parts"]> {
+  const asks = () =>
+    appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(threadRef))?.projection.thread
+      .asks ?? [];
+  const thread = () => {
+    const shell = readThreadShell(threadRef);
+    if (shell === null) throw new HtmlRenderHostRefusal("The thread is not loaded.");
+    return shell;
+  };
+  return {
+    pick: (pick) => draftPick(askDraftStore, asks(), pick),
+    answer: async (askId) => {
+      const ask = asks().find(({ id, status }) => id === askId && status === "open");
+      if (ask !== undefined) await sendAskDraft(threadRef, thread(), ask);
+    },
+    object: async (message) => {
+      await queuePageMessage(threadRef, thread(), message);
+    },
+  };
 }
 
 // Fine steps, so a tall frame's share of the screen is measured close to where it crosses half.

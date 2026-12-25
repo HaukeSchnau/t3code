@@ -63,7 +63,11 @@ vi.mock("../../state/htmlRender", () => ({
 vi.mock("../../state/query", () => ({
   useEnvironmentQuery: () => ({ isSuccess: false, error: null, data: undefined }),
 }));
-vi.mock("../../state/thread-outbox", () => ({ enqueueThreadOutboxMessage: vi.fn() }));
+vi.mock("./htmlRenderParts", () => ({
+  HtmlRenderParts: () => null,
+  htmlRenderPartsTarget: () => ({}),
+  queuePageMessage: vi.fn(),
+}));
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => vi.fn() }));
 vi.mock("../needs-you/triageSession", () => ({ triagePageSend: vi.fn() }));
 vi.mock("../pages/useHtmlRenderSeen", () => ({ useMarkHtmlRenderSeenInView: () => {} }));

@@ -1,9 +1,16 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { decideText } from "@t3tools/client-runtime/html-render-parts";
+import {
+  askAnswerMessage,
+  askDraft,
+  makeAskDraftStore,
+} from "@t3tools/client-runtime/state/ask-answers";
 import { askStillOpen } from "@t3tools/client-runtime/state/thread-inbox";
 import {
   AuthOrchestrationOperateScope,
   type OrchestrationMessageContext,
   type ScopedThreadRef,
+  type ThreadAsk,
   type ThreadOpenAsk,
 } from "@t3tools/contracts";
 import { askReplyMessage } from "@t3tools/shared/composerContextReferences";
@@ -54,6 +61,23 @@ async function queueThreadReply(
     inheritThreadSettings: true,
   });
   return true;
+}
+
+/** The user's choices on pages that they have not sent, for the app session. */
+export const askDraftStore = makeAskDraftStore();
+
+/** Sends what the user picked for an ask on a page, as a reply from the ask's own card. */
+export async function sendAskDraft(
+  threadRef: ScopedThreadRef,
+  thread: ReplyThread,
+  ask: ThreadAsk,
+): Promise<void> {
+  const message = askAnswerMessage(
+    ask,
+    askDraft(askDraftStore.getSnapshot(), ask),
+    decideText(await getMessages()),
+  );
+  if (message !== null) await queueThreadReply(threadRef, thread, message.text, message.context);
 }
 
 /**

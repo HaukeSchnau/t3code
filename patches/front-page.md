@@ -31,6 +31,29 @@ but none that stands for its thread.
   Each message has its own entry, so a decision stays objected to while any entry names it.
   The page's saved state could not hold it: a page writes its whole map at once, so a page still
   open on another device would erase it, and open pages never hear of a change.
+- T3's live parts are elements that every page can place: `<t3-status>`, `<t3-ask id="askId">`,
+  `<t3-change id="PR number or URL">` and `<t3-decided>`. The app builds what they show from its own
+  state, language, time zone and connection, and the page's script only draws it. So a part is never
+  older than the app, and without a connection it says so instead of passing old state off as
+  current. They look the same on every page: a closed shadow root, T3's own colors, nothing
+  inherited from the page.
+- Choices stay in the app until Send. A tap on an option picks it, and so does a tap on anything the
+  agent drew with `data-pick="askId:option label"`. The app keeps the choice by ask and question, so
+  the page's next version still shows it, and a question that replaced the old one never inherits
+  it. Send goes out as a reply from the ask's own card does, through the outbox, bound to that ask.
+  "You decide" is one of the answers. While the message waits, the part shows the answer from the
+  outbox itself, so a message that is discarded brings the choice back.
+- A page gains no power over the user's answers. `t3.send` could never answer an `ask_and_continue`
+  ask, and page script still can't: a message for the parts carries a key that only T3's script in
+  the page knows, that script passes on only trusted clicks, and the app writes the answer from its
+  own ask and its own choice. An answer or an objection costs one click and counts toward the
+  page's message cap, like `t3.send`. A page can still lay its own element over a part; nothing
+  inside the frame prevents that.
+- A part or an ask, option or pull request the thread doesn't have shows nothing to the user, and
+  the publish tells the agent which ones (`htmlRenderPartProblems`). Outside T3, as in
+  `html_preview`, a part stands in for itself.
+- A page that shows an open ask with `<t3-ask>` raises none of its own, also when the agent passes
+  `ask`. Agents pass both, and the same question would wait twice.
 - A fork, a side chat and a subagent start without a front page and without objections. A thread
   that moves to another machine takes both along, since the capsule copies its row and its pages.
 
@@ -41,6 +64,11 @@ but none that stands for its thread.
 - `apps/server/src/orchestration-v2/ThreadFrontPage.ts`: what a version, a look and an objection
   change. `thread.ask.page-version` carries the headline, so a version commits once;
   `thread.front-page.seen` is dispatched by `HtmlRenderBridge.markSeen`.
+- Live parts: `packages/shared/src/htmlRender/parts.js` and `partsStyle.js` (in the page),
+  `packages/shared/src/htmlRenderParts.ts` (what the app and the page exchange, and the publish
+  check), `packages/client-runtime/src/htmlRender/parts.ts` (what each part shows),
+  `packages/client-runtime/src/state/askAnswers.ts` (the unsent choices), `host.ts` (the key and the
+  click), web `files/HtmlRenderParts.tsx`, mobile `features/threads/htmlRenderParts.ts`.
 - `HtmlRenderReference.renderId` tells clients and the providers' result recovery that an
   `html_render` call published a version. An app from before it shows that version as its own page.
 

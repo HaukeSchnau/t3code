@@ -28,6 +28,7 @@ import {
   bridge,
   escape,
   filePreviewScroll,
+  parts,
 } from "./htmlRender/assets.generated.ts";
 import { graphemeCutIndex } from "./String.ts";
 
@@ -35,6 +36,11 @@ export {
   HTML_RENDER_ACTIVATED_METHOD,
   HTML_RENDER_CALL_TOOL_METHOD,
   HTML_RENDER_COPY_METHOD,
+  HTML_RENDER_PARTS_ANSWER_METHOD,
+  HTML_RENDER_PARTS_METHOD,
+  HTML_RENDER_PARTS_OBJECT_METHOD,
+  HTML_RENDER_PARTS_PICK_METHOD,
+  HTML_RENDER_PARTS_STATE_METHOD,
   HTML_RENDER_SEND_METHOD,
   HTML_RENDER_STORAGE_MAX_BYTES,
   HTML_RENDER_STORAGE_METHOD,
@@ -395,6 +401,15 @@ export const HTML_RENDER_BRIDGE_SUMMARY = [
   "Replace the page later with html_render_update.",
 ].join(" ");
 
+/** T3's live parts (patches/front-page.md). */
+export const HTML_RENDER_PARTS_GUIDE = [
+  "T3 draws these elements itself and keeps them current:",
+  "<t3-status>;",
+  '<t3-ask id="askId">, an ask_and_continue question the user answers right there, where data-pick="askId:option label" on anything you draw selects that option;',
+  '<t3-change id="PR number or URL">, only the state of a linked pull request, so name it beside it;',
+  "<t3-decided>one thing you decided alone</t3-decided>, which the user can object to.",
+].join(" ");
+
 /** The focused field's top and bottom in the frame's viewport. */
 export function readHtmlRenderFocus(
   data: unknown,
@@ -643,12 +658,12 @@ function bootstrapMarkup(markup: string): string {
       : '<meta name="viewport" content="width=device-width, initial-scale=1">',
     `<style id="t3-theme">${defaultCss}</style>`,
     `<style>${baseCss}</style>`,
-    `<script>${bridge}${bootstrap}</script>`,
+    `<script>${bridge}${parts}${bootstrap}</script>`,
   ].join("");
 }
 
-// Blank inert content without shifting offsets so it cannot receive the bootstrap.
-const blankNonMarkup = (html: string) => {
+/** Blanks scripts, comments and other inert content, without shifting offsets. */
+export const staticMarkupOf = (html: string) => {
   const scan = html.replace(
     /<!--(?:-?>|[\s\S]*?(?:--!?>|$))|<(script|style|textarea|title|xmp|iframe|noembed|noframes|noscript)\b[\s\S]*?(?:<\/\1\s*>|$)|<plaintext\b[\s\S]*$/gi,
     (match) => " ".repeat(match.length),
@@ -675,7 +690,7 @@ const blankNonMarkup = (html: string) => {
 };
 
 export function injectHtmlRenderBootstrap(html: string): string {
-  const scan = blankNonMarkup(html);
+  const scan = staticMarkupOf(html);
   const markup = bootstrapMarkup(scan);
   const headOpen = /<head(?:\s(?:[^"'<>]|"[^"]*"|'[^']*')*)?>/i.exec(scan);
   if (headOpen) {

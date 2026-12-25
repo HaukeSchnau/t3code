@@ -365,6 +365,8 @@ interface HtmlToolkitRecord {
   >;
   /** How many versions the page index held when each command went out. */
   readonly indexedAtDispatch?: Array<number>;
+  /** What the thread already waits on. */
+  readonly openAsks?: OrchestrationV2ThreadShell["openAsks"];
   /** The orchestrator refuses each command. */
   readonly refuseDispatch?: boolean;
   /** Asks and index writes in the order they committed, by attachment id. */
@@ -443,7 +445,11 @@ const makeLayerHtmlToolkit = (record: HtmlToolkitRecord = { dispatched: [], inde
     wrapThreads: (real) => ({
       getThreadShell: (id) =>
         real.getThreadShell(id).pipe(
-          Effect.map((shell) => {
+          Effect.map((stored) => {
+            const shell =
+              stored === null || record.openAsks === undefined
+                ? stored
+                : { ...stored, openAsks: record.openAsks };
             const published = record.dispatched.findLast(
               (command) =>
                 command.type === "thread.ask.page-version" && command.headline !== undefined,
@@ -682,6 +688,43 @@ it.effect("keeps one front page when its first two versions are published at the
     const [first, second] = record.indexed;
     expect(first?.renderId).toBeUndefined();
     expect(second?.renderId).toBe(first?.attachmentId);
+  }).pipe(Effect.provide(makeLayerHtmlToolkit(record)));
+});
+
+it.effect("tells the agent which of a page's live parts will show nothing", () =>
+  Effect.gen(function* () {
+    const message = (html: string) =>
+      callHtmlTool("html_render", { html, title: "Status", height: 240 }).pipe(
+        Effect.map((result) => String((result.structuredContent as { message: string }).message)),
+      );
+    const works = yield* message("<t3-status></t3-status><t3-decided>Merged it</t3-decided>");
+    expect(works).not.toContain("show nothing");
+    const broken = yield* message('<t3-ask id="ask-1"></t3-ask><t3-poll></t3-poll>');
+    expect(broken).toContain('<t3-ask id="ask-1"> names no open ask');
+    expect(broken).toContain("<t3-poll> does not exist");
+  }).pipe(Effect.provide(layerHtmlToolkit)),
+);
+
+it.effect("raises no second ask for a page that shows an open one", () => {
+  const askId = "declared:folder";
+  const record: HtmlToolkitRecord = {
+    dispatched: [],
+    indexed: [],
+    openAsks: [
+      {
+        id: ThreadAskId.make(askId),
+        source: { type: "turn_end", runId: RunId.make("mcp-core-run") },
+        text: "Which folder?",
+        raisedAt: "2026-12-25T18:40:00.000Z",
+      },
+    ],
+  };
+  return Effect.gen(function* () {
+    const show = (html: string) =>
+      callHtmlTool("html_render", { html, title: "Status", height: 240, ask: "Pick a folder" });
+    yield* show(`<t3-ask id="${askId}"></t3-ask>`);
+    yield* show("<p>Which folder?</p>");
+    expect(record.dispatched).toMatchObject([{ ask: "" }, { ask: "Pick a folder" }]);
   }).pipe(Effect.provide(makeLayerHtmlToolkit(record)));
 });
 

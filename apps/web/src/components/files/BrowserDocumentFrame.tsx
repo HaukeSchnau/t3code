@@ -55,6 +55,7 @@ import { useOpenChangeRequestLink } from "~/lib/openPullRequestLink";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { readLocalApi } from "~/localApi";
 import { cn } from "~/lib/utils";
+import { HtmlRenderParts } from "./HtmlRenderParts";
 import { type HtmlRenderPageBridge, useHtmlRenderHost } from "./useHtmlRenderHost";
 import { primaryServerKeybindingsAtom, serverEnvironment } from "~/state/server";
 
@@ -387,7 +388,7 @@ export function HtmlRenderDocument(props: {
     () =>
       `${props.src.split("#", 1)[0]}${htmlRenderThemeFragment(theme, props.state)}${props.containScroll ? HTML_RENDER_CONTAIN_SCROLL_FRAGMENT : ""}`,
   );
-  useHtmlRenderHost(frameRef, props.bridge);
+  const { placed, showParts } = useHtmlRenderHost(frameRef, props.bridge);
   const [loaded, setLoaded] = useState(false);
   const progress = useRef({ hasHeight: false, hasLoaded: false });
   const report = (step: "hasHeight" | "hasLoaded") => {
@@ -570,6 +571,9 @@ export function HtmlRenderDocument(props: {
         className={cn("border-0 scheme-light", props.className)}
         style={loaded ? { colorScheme: theme.appearance } : undefined}
       />
+      {placed !== null && props.threadRef !== undefined ? (
+        <HtmlRenderParts threadRef={props.threadRef} placed={placed} show={showParts} />
+      ) : null}
       {expandedImage !== null ? (
         <ExpandedImageDialog preview={expandedImage} onClose={() => setExpandedImage(null)} />
       ) : null}
