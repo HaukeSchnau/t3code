@@ -52,7 +52,8 @@ to `info/exclude`, and neither should cost a worktree per repo and thread.
   no process with a cwd, root or open file in it, no changes, no ignored files, a HEAD some remote
   has, and no jj commits off the remote bookmarks besides an empty `@`, goes back to the view. It
   puts the view over the checkout in every namespace, checks all of that again, and only then
-  deletes the files.
+  deletes the files. One that has to stay is looked at again only after 6 hours, since each
+  look reads the metadata of every file in it.
 - **Versions.** A thread follows the catalog for a repo until it checks it out or moves its HEAD;
   a checkout pins the version, also after an idle close. When the catalog moves, the daemon
   advances a follower's HEAD and index under git's `index.lock` and swaps the bind with

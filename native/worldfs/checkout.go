@@ -265,6 +265,7 @@ func (m *machine) checkout(t *thread, r *repo, who, why string, force bool) erro
 	m.mu.Lock()
 	pinned := tr.Pinned
 	tr.Phase, tr.CheckedOutAt, tr.Bytes, tr.Pinned, tr.jjReady = phaseOut, t1, tv.bytes, true, ready
+	tr.idleAfter = time.Time{}
 	err = m.save()
 	if err != nil {
 		tr.Phase, tr.CheckedOutAt, tr.Bytes, tr.Pinned = phaseCheckingOut, time.Time{}, 0, pinned
@@ -572,31 +573,43 @@ func describeWork(w work) string {
 	return strings.Join(parts, ", ")
 }
 
+// keptFor is how long closeIdle leaves a checkout alone that it could not
+// close. Looking reads the metadata of every file, installed dependencies
+// included, and most of these checkouts stay for good.
+const keptFor = 6 * time.Hour
+
 // closeIdle closes checkouts nobody changed for the idle time.
 func (m *machine) closeIdle() {
 	now := time.Now()
 	type item struct {
-		t *thread
-		r *repo
+		t  *thread
+		r  *repo
+		tr *threadRepo
+		at time.Time // when this checkout began
 	}
 	var due []item
 	m.mu.Lock()
 	for _, t := range m.threads {
 		w := m.worlds[t.World]
 		for name, tr := range t.Repos {
-			if !t.Held && tr.Phase == phaseOut && now.Sub(tr.CheckedOutAt) >= m.policy.Idle && w != nil && w.repos[name] != nil {
-				due = append(due, item{t, w.repos[name]})
+			if !t.Held && tr.Phase == phaseOut && now.Sub(tr.CheckedOutAt) >= m.policy.Idle && !now.Before(tr.idleAfter) && w != nil && w.repos[name] != nil {
+				due = append(due, item{t, w.repos[name], tr, tr.CheckedOutAt})
 			}
 		}
 	}
 	m.mu.Unlock()
 	for _, it := range due {
-		if newestChange(it.t.hostDir(it.r.name), now.Add(-m.policy.Idle)).After(now.Add(-m.policy.Idle)) {
-			continue
+		var next time.Time
+		if changed := newestChange(it.t.hostDir(it.r.name), now.Add(-m.policy.Idle)); changed.After(now.Add(-m.policy.Idle)) {
+			next = changed.Add(m.policy.Idle)
+		} else if err := m.close(it.t, it.r, true); err != nil {
+			next = now.Add(keptFor) // busy or holding work; it stays checked out
 		}
-		if err := m.close(it.t, it.r, true); err != nil {
-			continue // busy or holding work; it stays checked out
+		m.mu.Lock()
+		if it.tr.CheckedOutAt.Equal(it.at) {
+			it.tr.idleAfter = next
 		}
+		m.mu.Unlock()
 	}
 }
 
