@@ -11,6 +11,8 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderSessionId,
+  ProviderTurnId,
   RuntimeRequestId,
   ScheduledTaskId,
   ThreadAskId,
@@ -40,6 +42,7 @@ import * as EffectOutbox from "./EffectOutbox.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import { makeProviderSession } from "../../testkit/PersistenceFixtures.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 
 const instanceId = ProviderInstanceId.make("codex");
@@ -294,6 +297,63 @@ it.effect("refuses a page version on an archived thread", () =>
       }),
     );
     assert.isTrue(Exit.isFailure(refused));
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("an answer queues while the running turn has no live provider session", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* setup;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    yield* send(orchestrator, "first");
+    yield* raisePageAsk(orchestrator, "layout");
+    // As after a restart, until recovery ends the turn the last server left running.
+    const now = yield* DateTime.now;
+    const { runs, attempts, providerThreads } = yield* projections.getThreadProjection(threadId);
+    const run = runs[0]!;
+    const providerSessionId = ProviderSessionId.make("session:gone");
+    const providerThread = providerThreads.find((row) => row.id === run.providerThreadId)!;
+    const scope = { threadId, runId: run.id, providerInstanceId: instanceId, occurredAt: now };
+    yield* projections.apply({
+      ...scope,
+      id: EventId.make("event:session"),
+      type: "provider-session.attached",
+      payload: makeProviderSession(providerSessionId, now),
+    });
+    yield* projections.apply({
+      ...scope,
+      id: EventId.make("event:provider-thread"),
+      type: "provider-thread.updated",
+      payload: { ...providerThread, providerSessionId },
+    });
+    yield* projections.apply({
+      ...scope,
+      id: EventId.make("event:run"),
+      type: "run.updated",
+      payload: { ...run, status: "running", startedAt: now },
+    });
+    yield* projections.apply({
+      ...scope,
+      id: EventId.make("event:turn"),
+      type: "provider-turn.updated",
+      payload: {
+        id: ProviderTurnId.make("turn:cut"),
+        providerThreadId: providerThread.id,
+        nodeId: run.rootNodeId!,
+        runAttemptId: attempts[0]!.id,
+        nativeTurnRef: null,
+        ordinal: 1,
+        status: "running",
+        startedAt: now,
+        completedAt: null,
+      },
+    });
+
+    yield* send(orchestrator, "reply", { queued: true, ...answerTo("layout") });
+    const after = yield* projections.getThreadProjection(threadId);
+    assert.deepEqual(
+      after.runs.map(({ status }) => status),
+      ["running", "queued"],
+    );
   }).pipe(Effect.provide(layerTest)),
 );
 

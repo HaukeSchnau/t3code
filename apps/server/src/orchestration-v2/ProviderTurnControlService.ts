@@ -28,7 +28,7 @@ import * as EventSink from "./EventSink.ts";
 import { isLaunchCompletion, withMessageReferences } from "./NotificationMailbox.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
-import { isAskAnswer, withOpenAsks } from "./ThreadAskDecider.ts";
+import { answeredAnAsk, isAskAnswer, withOpenAsks } from "./ThreadAskDecider.ts";
 
 const INTERRUPT_CONFIRMATION_TIMEOUT = "2 seconds";
 
@@ -454,7 +454,9 @@ export const layer: Layer.Layer<
                 ? {}
                 : { modelSelection: input.modelSelection }),
               ...(appContext.length === 0 ? {} : { appContext }),
-              ...(isLaunchCompletion(storedMessage) ? { requeuedIfUnread: true } : {}),
+              ...(isLaunchCompletion(storedMessage) || answeredAnAsk(asks, message.id)
+                ? { requeuedIfUnread: true }
+                : {}),
               message: {
                 messageId: message.id,
                 text: withOpenAsks(
@@ -466,7 +468,7 @@ export const layer: Layer.Layer<
                       lostQuestions,
                     }),
                   ),
-                  message,
+                  [message],
                   asks,
                 ),
                 attachments: message.attachments,

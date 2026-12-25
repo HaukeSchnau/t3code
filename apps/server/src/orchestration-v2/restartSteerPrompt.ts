@@ -80,7 +80,19 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
       .join("\n\n");
     const promptAttachments = promptMessages.flatMap((part) => part.attachments);
     return {
-      promptText: withOpenAsks(promptText, providerMessage, input.asks),
+      promptText: withOpenAsks(
+        promptText,
+        [
+          ...carriedSteers.map((steer) => ({
+            ...steer,
+            id: steer.messageId,
+            role: "user" as const,
+            createdAt: steer.startedAt ?? steer.updatedAt,
+          })),
+          providerMessage,
+        ],
+        input.asks,
+      ),
       promptAttachments,
       carriedSteerMessageIds: carriedSteers.map((steer) => steer.messageId),
     };
