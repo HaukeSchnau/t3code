@@ -4706,6 +4706,10 @@ const make = Effect.gen(function* () {
         ...(result.pendingQuestionRequestIds === undefined
           ? {}
           : { pendingQuestionRequestIds: result.pendingQuestionRequestIds }),
+        ...(result.pendingApprovalRequestIds === undefined ||
+        result.pendingApprovalRequestIds.length === 0
+          ? {}
+          : { pendingApprovalRequestIds: result.pendingApprovalRequestIds }),
         timedOut: result.timedOut,
         ...(wakesCaller ? { next: ORCHESTRATOR_MCP_RUNNING_TASK_NEXT } : {}),
         ...(result.resultRun === undefined

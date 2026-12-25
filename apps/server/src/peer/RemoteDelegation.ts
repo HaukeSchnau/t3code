@@ -57,6 +57,7 @@ import { forkParked } from "../serverActivation.ts";
 import * as PeerForwarding from "./PeerForwarding.ts";
 import {
   REMOTE_QUESTION_MESSAGE_PREFIX,
+  remoteApprovalNotice,
   remoteQuestionNotice,
   remoteQuestionPrefix,
 } from "./remoteQuestion.ts";
@@ -69,6 +70,11 @@ const PENDING_WAIT_MS = 15 * 1_000;
 const FOLLOW_MAX_BACKOFF = Duration.minutes(5);
 /** A follower that hits this many defects in a row fails its task instead of retrying. */
 const FOLLOW_MAX_DEFECTS = 3;
+/**
+ * A box that refuses the same request this many times in a row won't take the next one either, so
+ * the task fails. With the back-off that is about a quarter of an hour, enough for a box to update.
+ */
+const FOLLOW_MAX_REFUSALS = 10;
 /** How a follower retries; tests step it by hand. */
 export const FollowRetrySchedule = Context.Reference<Schedule.Schedule<unknown>>(
   "t3/peer/RemoteDelegation/FollowRetrySchedule",
@@ -112,10 +118,9 @@ export class RemoteDelegation extends Context.Service<
       },
     ) => Effect.Effect<{ readonly taskId: NodeId }, OrchestratorMcpFailure>;
     /**
-     * A `t3_thread_send` there that started or queued a run on the thread of
-     * one of this thread's tasks that has its result: like a follow-up to a
-     * finished child here, that run is a new task, whose id the send returns.
-     * Any other send is returned as it came.
+     * Records a run that a `t3_thread_send` started or queued on the thread of one of this
+     * thread's tasks as a new task, also while an earlier task there is open: that one's answer
+     * leaves this run out. Any other send is returned as it came.
      */
     readonly followUp: (
       scope: McpInvocationContext.McpInvocationScope,
@@ -509,12 +514,12 @@ const make = Effect.gen(function* () {
       const isThere = (task: OrchestrationV2Subagent) =>
         task.remoteChild?.environmentId === environmentId &&
         task.remoteChild.threadId === sent.threadId;
-      const finished = parent?.subagents.find((task) => isThere(task) && task.result !== null);
+      const known = parent?.subagents.find(isThere);
       // Bound as a follow-up here is: a background caller's foreground run may have ended.
       const parentRun = parent === undefined ? null : followUpOwnerRun(parent.runs);
       if (
-        finished?.remoteChild === undefined ||
-        finished.model === null ||
+        known?.remoteChild === undefined ||
+        known.model === null ||
         parentRun === null ||
         parentRun.rootNodeId === null
       )
@@ -531,13 +536,13 @@ const make = Effect.gen(function* () {
           parentRunId: parentRun.id,
           parentNodeId: parentRun.rootNodeId,
           task: request.message,
-          ...(finished.title === null ? {} : { title: finished.title }),
-          driver: finished.driver,
-          modelSelection: { instanceId: finished.providerInstanceId, model: finished.model },
+          ...(known.title === null ? {} : { title: known.title }),
+          driver: known.driver,
+          modelSelection: { instanceId: known.providerInstanceId, model: known.model },
           remoteChild: {
             environmentId,
             threadId: sent.threadId,
-            label: finished.remoteChild.label,
+            label: known.remoteChild.label,
             runId: sent.runId,
           },
           completionWake: "always",
@@ -824,6 +829,7 @@ const make = Effect.gen(function* () {
     taskId: NodeId,
     known: Set<RuntimeRequestId>,
     pending: readonly RuntimeRequestId[],
+    approvals: readonly RuntimeRequestId[] = [],
   ) {
     const prefix = remoteQuestionPrefix(taskId);
     for (const id of known) {
@@ -858,12 +864,16 @@ const make = Effect.gen(function* () {
         commandId: CommandId.make(`server:${prefix}${id}`),
         threadId: parentThreadId,
         messageId: MessageId.make(`message:${prefix}${id}`),
-        text: remoteQuestionNotice(taskId, remote.environmentId, remote.threadId, id),
+        text: approvals.includes(id)
+          ? remoteApprovalNotice(taskId, remote)
+          : remoteQuestionNotice(taskId, remote.environmentId, remote.threadId, id),
         notification: {
           source: { kind: "delegated_task", taskIds: [taskId] },
           ...(task.runId === null ? {} : { sourceRunId: task.runId }),
           outcome: "updated",
-          summary: "Delegated task has a question",
+          summary: approvals.includes(id)
+            ? "Delegated task needs an approval"
+            : "Delegated task has a question",
           threads: [
             {
               environmentId: remote.environmentId,
@@ -883,9 +893,9 @@ const make = Effect.gen(function* () {
 
   /**
    * Waits for the task's run there to end, completes the task here, and stops it there if it
-   * ended here first. A revoked, expired or forgotten link, or a thread or run gone there,
-   * fails the task with nothing left to stop; repeated defects here fail it too. Anything else
-   * (the other machine asleep, a dropped route) is retried with back-off, and so is completing.
+   * ended here first. A lost link, a thread or run gone there, repeated defects here or the same
+   * refusal there over and over fail the task. Anything else, such as a sleeping machine, is
+   * retried with back-off, and so is completing.
    */
   const follow = (
     parentThreadId: ThreadId,
@@ -894,17 +904,35 @@ const make = Effect.gen(function* () {
   ): Effect.Effect<void> =>
     Effect.suspend(() => {
       let defects = 0;
+      let refused = { message: "", times: 0 };
       const noDefect = Effect.sync(() => {
         defects = 0;
       });
       return followOnce(parentThreadId, taskId, questions).pipe(
-        Effect.tap(noDefect),
+        Effect.tap(() =>
+          Effect.sync(() => {
+            defects = 0;
+            refused = { message: "", times: 0 };
+          }),
+        ),
         // `false` means it is still running there: follow again straight away.
         Effect.repeat({ while: (done) => !done }),
         Effect.catchTags({
           OrchestratorMcpFailure: Effect.fn("RemoteDelegation.followFailed")(function* (error) {
             const reason = yield* finalReason(parentThreadId, taskId, error);
-            if (reason === undefined) return yield* error;
+            if (reason === undefined) {
+              const { code, message } = error;
+              refused = {
+                message,
+                times:
+                  code !== "invalid_request"
+                    ? 0
+                    : message === refused.message
+                      ? refused.times + 1
+                      : 1,
+              };
+              return yield* error;
+            }
             // Gone there, or no link to reach it by: nothing left to stop there.
             const { task } = yield* readTask(parentThreadId, taskId);
             const stopCount = task?.remoteChild?.stopCount;
@@ -918,7 +946,10 @@ const make = Effect.gen(function* () {
           }),
         ),
         failOnDefect,
-        Effect.retry({ schedule: followRetry, while: () => defects < FOLLOW_MAX_DEFECTS }),
+        Effect.retry({
+          schedule: followRetry,
+          while: () => defects < FOLLOW_MAX_DEFECTS && refused.times < FOLLOW_MAX_REFUSALS,
+        }),
         Effect.catch(
           Effect.fn("RemoteDelegation.followGaveUp")(
             function* () {
@@ -926,7 +957,14 @@ const make = Effect.gen(function* () {
               const remote = task?.remoteChild;
               // A task with its result keeps it; completing it again would owe another stop there.
               if (remote === undefined || task?.result !== null) return;
-              const result = `Following the thread ${remote.threadId} in ${remote.label} failed repeatedly, so it may still run there (task_cancel stops it).`;
+              const mayRun = "so it may still run there (task_cancel stops it)";
+              const result =
+                refused.times < FOLLOW_MAX_REFUSALS
+                  ? `Following the thread ${remote.threadId} in ${remote.label} failed repeatedly, ${mayRun}.`
+                  : `${remote.label} (${yield* links.resolve(remote.environmentId).pipe(
+                      Effect.map((peer) => peer.build),
+                      Effect.orElseSucceed(() => "its T3 Code version is unknown"),
+                    )}) refused the same request ${refused.times} times: ${refused.message} This machine can't follow the thread ${remote.threadId} there any more, ${mayRun}. Update T3 Code on the older of the two machines.`;
               yield* complete(parentThreadId, taskId, "failed", result, undefined);
             },
             failOnDefect,
@@ -1034,7 +1072,13 @@ const make = Effect.gen(function* () {
     // The next look reads the result and stops it there.
     if ("endedHere" in waited) return false;
     if (waited.pendingQuestionRequestIds !== undefined) {
-      yield* syncQuestions(parentThreadId, taskId, questions, waited.pendingQuestionRequestIds);
+      yield* syncQuestions(
+        parentThreadId,
+        taskId,
+        questions,
+        waited.pendingQuestionRequestIds,
+        waited.pendingApprovalRequestIds,
+      );
     }
     if (waited.timedOut || waited.pendingQuestionRequestIds !== undefined) {
       if (pending && waited.status !== "queued") {

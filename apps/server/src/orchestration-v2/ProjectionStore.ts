@@ -1113,6 +1113,13 @@ export interface ProjectionStoreV2Shape {
     ReadonlyArray<{ readonly parentThreadId: ThreadId; readonly taskId: NodeId }>,
     ProjectionStoreV2Error
   >;
+  /** Fork: the thread's `t3_watch` watches, ended ones too (patches/thread-waits.md). */
+  readonly getAgentWatches: (
+    threadId: ThreadId,
+  ) => Effect.Effect<
+    ReadonlyArray<PendingBackgroundWorkWatch & { readonly open: boolean }>,
+    ProjectionStoreV2Error
+  >;
   readonly getTurnStartContext: (
     threadId: ThreadId,
     runId: RunId,
@@ -13546,13 +13553,34 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
 
     // Fork: open `t3_watch` watches are waits too (patches/thread-waits.md). Few are open, and the
     // partial index on state keeps this read cheap.
+    const agentWatchColumns = sql.literal(
+      "watch_id, watcher_thread_id, label, json_extract(source_json, '$.command') AS command, created_at, deadline_at",
+    );
     const selectShellAgentWatchRows = () => sql<ShellAgentWatchRow>`
-      SELECT watch_id, watcher_thread_id, label,
-        json_extract(source_json, '$.command') AS command, created_at, deadline_at
+      SELECT ${agentWatchColumns}
       FROM agent_watches
       WHERE state <> 'closed'
       ORDER BY created_at ASC
     `;
+    const agentWatchOfRow = (row: ShellAgentWatchRow): PendingBackgroundWorkWatch => ({
+      watchId: row.watch_id,
+      label: row.label,
+      command: row.command,
+      createdAt: row.created_at,
+      deadlineAt: row.deadline_at,
+    });
+    const getAgentWatches: ProjectionStoreV2Shape["getAgentWatches"] = (threadId) =>
+      sql<ShellAgentWatchRow & { readonly open: number }>`
+        SELECT ${agentWatchColumns}, state <> 'closed' AS open
+        FROM agent_watches
+        WHERE watcher_thread_id = ${threadId}
+        ORDER BY created_at ASC
+      `.pipe(
+        Effect.map((rows) =>
+          rows.map((row) => ({ ...agentWatchOfRow(row), open: row.open === 1 })),
+        ),
+        Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
+      );
 
     const selectShellPendingTurnItemRows = (
       threadIds?: ReadonlyArray<ThreadId>,
@@ -13692,13 +13720,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       for (const row of input.watchRows) {
         const threadId = ThreadId.make(row.watcher_thread_id);
         const existing = agentWatchesByThreadId.get(threadId) ?? [];
-        existing.push({
-          watchId: row.watch_id,
-          label: row.label,
-          command: row.command,
-          createdAt: row.created_at,
-          deadlineAt: row.deadline_at,
-        });
+        existing.push(agentWatchOfRow(row));
         agentWatchesByThreadId.set(threadId, existing);
       }
 
@@ -15140,6 +15162,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getThreadLinkMetadata: readOnReader(getThreadLinkMetadata),
       getThreadWorktreePaths: readOnReader(getThreadWorktreePaths),
       getOpenRemoteDelegatedTasks: getOpenRemoteDelegatedTasks.pipe(NodeSqliteClient.readOnly),
+      getAgentWatches: readOnReader(getAgentWatches),
       getThreadProjection: readOnReader(getThreadProjection),
       getTurnStartContext: readOnReader(getTurnStartContext),
       getHandoffItems: readOnReader(getHandoffItems),
