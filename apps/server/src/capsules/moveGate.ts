@@ -3,11 +3,15 @@ import * as DateTime from "effect/DateTime";
 
 import type { WaitingTurnStart } from "../orchestration-v2/EffectOutbox.ts";
 import { cancelledBeforeStart, neverStarted } from "../orchestration-v2/RestartBackgroundNote.ts";
+import type { AgentWatchRecord } from "../orchestration-v2/watchOwners.ts";
 
 export type GateRecords = Pick<
   OrchestrationV2ThreadProjection,
   "thread" | "runs" | "runtimeRequests" | "providerThreads" | "subagents"
->;
+> & {
+  /** Its `t3_watch` watches, which run on this host. */
+  readonly agentWatches?: ReadonlyArray<AgentWatchRecord>;
+};
 
 type UnclaimedStarts = ReadonlyArray<Pick<WaitingTurnStart, "runId" | "holdsWake" | "reportsWait">>;
 
@@ -73,7 +77,8 @@ export function threadRunsWork(records: GateRecords): boolean {
     activeRun(records) !== undefined ||
     waitsForLiveApproval(records) ||
     backgroundTasks(records).length > 0 ||
-    unfinishedNative(records).length > 0
+    unfinishedNative(records).length > 0 ||
+    records.agentWatches?.some((watch) => watch.open && watch.command !== null) === true
   );
 }
 
@@ -145,6 +150,12 @@ export function shelveBlocker(
       .slice(0, 3)
       .map((task) => task.description ?? task.kind)
       .join(", ")})`;
+  }
+  // Its command runs again and again in the world, with no process to see in between, and the new
+  // host would run it from its start. A watched thread is one of this host.
+  const watch = records.agentWatches?.find(({ open }) => open);
+  if (watch !== undefined) {
+    return `it waits on a watch (${watch.label ?? watch.command ?? "another thread"})`;
   }
   if (
     records.subagents.some(

@@ -404,7 +404,8 @@ export function derivePendingBackgroundWork(input: {
   });
 }
 
-const AGENT_WATCH_TASK_PREFIX = "watch:";
+/** Also starts a watch's id, and so the id of each wake it sends. */
+export const AGENT_WATCH_TASK_PREFIX = "watch:";
 
 /** A `t3_watch` watch: the agent cancels it, and only the server's shell lists it. */
 export function isAgentWatchTask(task: Pick<PendingBackgroundWorkTask, "taskId">): boolean {

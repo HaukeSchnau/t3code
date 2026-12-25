@@ -17,6 +17,7 @@ import * as Stream from "effect/Stream";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { HANDOFF_COMMAND_OUTPUT_CHARS } from "@t3tools/provider-core/server/handoffBudget";
 import { makeThreadFind } from "./ThreadFind.ts";
+import type { AgentWatchRecord } from "./watchOwners.ts";
 import { isSlashCommandMessage } from "./ContextHandoffDelivery.ts";
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
 import { truncatedCommandNotificationPrefix } from "@t3tools/shared/toolActivity";
@@ -1127,10 +1128,7 @@ export interface ProjectionStoreV2Shape {
   /** Fork: the thread's `t3_watch` watches, ended ones too (patches/thread-waits.md). */
   readonly getAgentWatches: (
     threadId: ThreadId,
-  ) => Effect.Effect<
-    ReadonlyArray<PendingBackgroundWorkWatch & { readonly open: boolean }>,
-    ProjectionStoreV2Error
-  >;
+  ) => Effect.Effect<ReadonlyArray<AgentWatchRecord>, ProjectionStoreV2Error>;
   readonly getTurnStartContext: (
     threadId: ThreadId,
     runId: RunId,
@@ -13639,7 +13637,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     });
     const getAgentWatches: ProjectionStoreV2Shape["getAgentWatches"] = (threadId) =>
       sql<ShellAgentWatchRow & { readonly open: number }>`
-        SELECT ${agentWatchColumns}, state <> 'closed' AS open
+        SELECT ${agentWatchColumns}, CASE state
+          WHEN 'open' THEN 1
+          -- Its last wake is on its way until the message exists, and then holds the thread itself.
+          WHEN 'closing' THEN NOT EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_messages message
+            WHERE message.message_id =
+              agent_watches.watch_id || ':' || json_extract(agent_watches.final_json, '$.key')
+          )
+          ELSE 0 END AS open
         FROM agent_watches
         WHERE watcher_thread_id = ${threadId}
         ORDER BY created_at ASC
