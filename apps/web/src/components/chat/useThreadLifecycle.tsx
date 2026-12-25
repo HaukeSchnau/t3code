@@ -27,14 +27,12 @@ import {
   type EnvironmentId,
   type ProviderDriverKind,
   type ScopedThreadRef,
-  type ThreadAsk,
   type ThreadAskId,
-  type ThreadOpenAsk,
   type ThreadId,
   ProviderInteractionMode,
   RuntimeMode,
 } from "@t3tools/contracts";
-import { lostQuestionDetail, oldestOpenAsk } from "@t3tools/client-runtime/state/thread-inbox";
+import { oldestOpenAsk } from "@t3tools/client-runtime/state/thread-inbox";
 import { effectiveSnoozed, threadWokeAt } from "@t3tools/client-runtime/state/thread-settled";
 import {
   BACKGROUND_WORK_STOP_RETRY_AFTER_MS,
@@ -99,8 +97,6 @@ import type { TimelineEntry } from "../../session-logic";
 import { requestHtmlRenderVersion } from "../../state/htmlRenderOpenRequest";
 import { askPageVersion } from "./htmlRenderVersionTarget";
 import { useForceStopThread } from "./useForceStopThread";
-import { failAskOption, startAskOption } from "../needsYou/askOptionOnce";
-import { replyToAsk } from "../needsYou/askReply";
 import { useAtomValue } from "@effect/atom-react";
 import type { RunStopPresentation } from "@t3tools/client-runtime/state/thread-execution";
 import { Atom } from "effect/reactivity";
@@ -137,7 +133,6 @@ interface ThreadLifecycleInput {
   /** The driver of the started thread's provider, which decides its goal controls. */
   readonly threadDriver: ProviderDriverKind | null;
   /** The thread's asks from its detail, which hold what a lost question asked in full. */
-  readonly threadAsks: ReadonlyArray<ThreadAsk> | undefined;
   /** The usage-limit recovery banner shows this snooze and its Wake now. */
   readonly limitRecoveryHoldsSnooze: boolean;
   readonly activeLatestRun: EnvironmentThreadShell["latestRun"];
@@ -786,8 +781,13 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
         }),
       );
     };
+  // Questions have their dialog (`ThreadAsksDialog`); a page asks beside its page.
   const openAsk =
-    threadAwaitingUser || !activeThreadShell ? null : oldestOpenAsk(activeThreadShell);
+    threadAwaitingUser || !activeThreadShell
+      ? null
+      : oldestOpenAsk({
+          openAsks: (activeThreadShell.openAsks ?? []).filter((ask) => ask.source.type === "page"),
+        });
   // The ask's line shows and opens only the version paired with its current line.
   const askPage = openAsk === null ? null : askPageVersion(openAsk, timelineEntries);
   const showAskPage = (renderId: string, attachmentId: string, open: boolean) => {
@@ -800,38 +800,17 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
       toastThreadActionFailure("Failed to end the ask"),
     );
   };
-  // The asks whose option went out, so a double click sends one reply and the options wait.
-  const [answering, setAnswering] = useState<ReadonlySet<ThreadAskId>>(() => new Set());
-  const answerAsk = (ask: ThreadOpenAsk, option: string) => {
-    if (activeThreadRef === null || !activeThreadShell) return;
-    const next = startAskOption(answering, ask.id);
-    if (next === null) return;
-    setAnswering(next);
-    replyToAsk(activeThreadRef, activeThreadShell, ask, option).catch((error: unknown) => {
-      setAnswering((current) => failAskOption(current, ask.id));
-      toastManager.add(
-        stackedThreadToast({
-          type: "error",
-          title: messages(msg("Could not send the reply")),
-          description: thrownErrorMessage(error, messages) ?? messages(msg("An error occurred.")),
-        }),
-      );
-    });
-  };
   const askNow =
     openAsk === null
       ? null
       : askNowItem(
           {
             ask: openAsk,
-            lostQuestion: lostQuestionDetail(openAsk, input.threadAsks),
             page: askPage,
             canOperate: canOperateThread,
             onOpenPage: (renderId, attachmentId) => showAskPage(renderId, attachmentId, true),
             onJumpToPage: (renderId, attachmentId) => showAskPage(renderId, attachmentId, false),
             onDismiss: dismissAsk,
-            onAnswer: answerAsk,
-            answering: answering.has(openAsk.id),
           },
           messages,
         );
@@ -952,6 +931,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     sendStandaloneCommand,
     setBranchMismatchDismissTick,
     showBranchMismatchBanner,
+    threadAwaitingUser,
     threadStatusLine,
   };
 }

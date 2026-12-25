@@ -129,12 +129,10 @@ export function childInputNowItem(
   };
 }
 
-/** What an agent asked in this thread, when no request of the thread's own waits. */
+/** A page that waits for its reader, when no request of the thread's own waits. */
 export function askNowItem(
   input: {
     readonly ask: ThreadOpenAsk;
-    /** A lost question's questions and choices beyond its line (`lostQuestionDetail`). */
-    readonly lostQuestion: string | null;
     /**
      * The page version the line shows and opens (`askPageVersion`): the one paired with the ask's
      * current line, when the loaded timeline holds it.
@@ -144,53 +142,23 @@ export function askNowItem(
     readonly onOpenPage: (renderId: string, attachmentId: string) => void;
     readonly onJumpToPage: (renderId: string, attachmentId: string) => void;
     readonly onDismiss: (askId: ThreadAskId) => void;
-    /** Sends one of the ask's options as the reply to it. */
-    readonly onAnswer: (ask: ThreadOpenAsk, option: string) => void;
-    /** An option of the ask went out; the others wait until the ask ends or the send failed. */
-    readonly answering?: boolean;
   },
   resolve: MessageResolver = mSource,
-): ThreadNowItem {
-  const { ask, page, onOpenPage, onJumpToPage, onDismiss, onAnswer } = input;
-  const renderId = ask.source.type === "page" ? ask.source.renderId : null;
+): ThreadNowItem | null {
+  const { ask, page, onOpenPage, onJumpToPage, onDismiss } = input;
+  if (ask.source.type !== "page") return null;
+  const { renderId } = ask.source;
   return {
     id: `ask:${ask.id}`,
     icon: <MessageCircleQuestionIcon className="text-info-foreground" />,
     title:
-      renderId === null
-        ? ask.text
-        : page === null
-          ? resolve(msg("A page is waiting for you"))
-          : resolve(msg`${{ page: page.title }} is waiting for you`),
-    description: renderId === null ? ask.why : ask.text,
-    children:
-      input.lostQuestion !== null || (input.canOperate && ask.options !== undefined) ? (
-        <div className="flex flex-col gap-1.5 pt-0.5">
-          {input.lostQuestion === null ? null : (
-            <p className="whitespace-pre-wrap wrap-anywhere text-meta text-muted-foreground">
-              {input.lostQuestion}
-            </p>
-          )}
-          {input.canOperate && ask.options !== undefined ? (
-            <div className="flex flex-wrap gap-1">
-              {ask.options.map((option) => (
-                <Button
-                  key={option}
-                  size="xs"
-                  variant="secondary"
-                  disabled={input.answering === true}
-                  onClick={() => onAnswer(ask, option)}
-                >
-                  {option}
-                </Button>
-              ))}
-            </div>
-          ) : null}
-        </div>
-      ) : undefined,
+      page === null
+        ? resolve(msg("A page is waiting for you"))
+        : resolve(msg`${{ page: page.title }} is waiting for you`),
+    description: ask.text,
     actions: (
       <>
-        {renderId !== null && page !== null ? (
+        {page === null ? null : (
           <>
             <InlineButton onClick={() => onOpenPage(renderId, page.attachmentId)}>
               <T context="verb, opens the page">Open</T>
@@ -199,7 +167,7 @@ export function askNowItem(
               <T>Jump to it</T>
             </InlineButton>
           </>
-        ) : null}
+        )}
         {input.canOperate ? (
           <InlineButton tone="muted" onClick={() => onDismiss(ask.id)}>
             <T>No reply needed</T>

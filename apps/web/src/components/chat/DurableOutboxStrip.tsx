@@ -1,4 +1,5 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { answeredAskIds } from "@t3tools/client-runtime/state/question-dialog";
 import { CommandId } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import {
@@ -22,6 +23,7 @@ import {
 import { readThreadShell } from "../../state/entities";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { cn, randomUUID } from "~/lib/utils";
+import { askDialogStore } from "../needsYou/askReply";
 import { Button } from "../ui/button";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { ComposerBanner } from "./ComposerBanner";
@@ -46,6 +48,7 @@ export function DurableOutboxDelivery() {
             params: buildThreadRouteParams(threadRef),
           }));
     };
+    askDialogStore.comeBack(answeredAskIds(entry.command.context));
     toastManager.add(
       stackedThreadToast({
         type: "error",

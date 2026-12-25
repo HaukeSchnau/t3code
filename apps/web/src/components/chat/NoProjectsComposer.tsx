@@ -250,7 +250,7 @@ export function NoProjectsComposer({
           onAdvanceActivePendingUserInput={noop}
           onSkipActivePendingUserInput={noop}
           onDismissActivePendingUserInput={noop}
-          onPreviousActivePendingUserInputQuestion={noop}
+          onShowActivePendingUserInputQuestion={noop}
           onChangeActivePendingUserInputCustomAnswer={noop}
           onProviderModelSelect={onProviderModelSelect}
           onOpenProviderSetup={openProviderSetup}

@@ -28,6 +28,7 @@
     "./themeCss": "./src/themeCss.ts",
     "./mobileTheme": "./src/mobileTheme.ts",
     "./themePreview": "./src/themePreview.ts",
+    "./bareLinks": "./src/bareLinks.ts",
     "./textDirection": "./src/textDirection.ts",
     "./projectFavicon": "./src/projectFavicon.ts",
     "./projectFaviconColorScheme": "./src/projectFaviconColorScheme.ts",

@@ -59,6 +59,7 @@ it("suspends question Enter and number shortcuts under an app modal and resumes 
       questionIndex={0}
       onToggleOption={onToggleOption}
       onAdvance={vi.fn()}
+      onShowQuestion={() => {}}
       onSkip={vi.fn()}
       onDismiss={vi.fn()}
       onSubmit={onSubmit}
@@ -113,6 +114,7 @@ it.each(["click", "shortcut"])(
         questionIndex={0}
         onToggleOption={onToggleOption}
         onAdvance={onAdvance}
+        onShowQuestion={() => {}}
         onSkip={vi.fn()}
         onDismiss={vi.fn()}
         onWriteAnswer={onWriteAnswer}
@@ -320,6 +322,7 @@ function PanelProbe(props: ProbeProps) {
         questionIndex={state.activePendingQuestionIndex}
         onToggleOption={state.onSelectActivePendingUserInputOption}
         onAdvance={state.onAdvanceActivePendingUserInput}
+        onShowQuestion={() => {}}
         onSkip={() => {}}
         onDismiss={() => {}}
       />

@@ -1,9 +1,14 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import {
+  askAnswersMessage,
+  makeAskDialogStore,
+} from "@t3tools/client-runtime/state/question-dialog";
 import { askStillOpen } from "@t3tools/client-runtime/state/thread-inbox";
 import {
   AuthOrchestrationOperateScope,
   type OrchestrationMessageContext,
   type ScopedThreadRef,
+  type ThreadAsk,
   type ThreadOpenAsk,
 } from "@t3tools/contracts";
 import { askReplyMessage } from "@t3tools/shared/composerContextReferences";
@@ -68,9 +73,32 @@ export function queuePageMessage(
   return queueThreadReply(threadRef, thread, message.text, message.context);
 }
 
+export const askDialogStore = makeAskDialogStore();
+
+/** Sends every answer the dialog holds for these asks as one message. */
+export async function sendAskAnswers(
+  threadRef: ScopedThreadRef,
+  thread: ReplyThread,
+  asks: ReadonlyArray<ThreadAsk>,
+): Promise<void> {
+  const m = await getMessages();
+  const message = askAnswersMessage(
+    asks,
+    askDialogStore.getSnapshot().drafts,
+    m(msg({ context: "the user's answer: the agent decides" })`You decide`),
+  );
+  if (message === null) return;
+  askDialogStore.leave(message.askIds, "sending");
+  try {
+    await queueThreadReply(threadRef, thread, message.text, message.context);
+  } catch (error) {
+    askDialogStore.comeBack(message.askIds);
+    throw error;
+  }
+}
+
 /**
- * The only way a typed reply or an option goes out from an ask (triage card, the ask line): it
- * names the ask. A reply to an ended ask still goes out; the server's stamp tells the user once
+ * Sends a reply typed for a page's ask on its triage card. It names the ask. A reply to an ended ask still goes out; the server's stamp tells the user once
  * delivered (`AskReplyNotices`), and before that only an offline send says so.
  */
 export async function replyToAsk(

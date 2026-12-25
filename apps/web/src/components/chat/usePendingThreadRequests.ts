@@ -749,15 +749,8 @@ export function usePendingThreadRequests(input: {
   };
   const onSkipActivePendingUserInputStable = useStableCallback(onSkipActivePendingUserInput);
 
-  const onPreviousActivePendingUserInputQuestion = () => {
-    const { activePendingProgress } = readPendingUserInputDraft(draftScope);
-    if (!activePendingProgress) {
-      return;
-    }
-    setActivePendingUserInputQuestionIndex(Math.max(activePendingProgress.questionIndex - 1, 0));
-  };
-  const onPreviousActivePendingUserInputQuestionStable = useStableCallback(
-    onPreviousActivePendingUserInputQuestion,
+  const onShowActivePendingUserInputQuestionStable = useStableCallback(
+    setActivePendingUserInputQuestionIndex,
   );
 
   return {
@@ -774,6 +767,6 @@ export function usePendingThreadRequests(input: {
     onAdvanceActivePendingUserInput,
     onAdvanceActivePendingUserInputStable,
     onSkipActivePendingUserInput: onSkipActivePendingUserInputStable,
-    onPreviousActivePendingUserInputQuestion: onPreviousActivePendingUserInputQuestionStable,
+    onShowActivePendingUserInputQuestion: onShowActivePendingUserInputQuestionStable,
   };
 }

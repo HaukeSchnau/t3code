@@ -445,10 +445,25 @@ export function askReplyMessage(
   ask: { readonly id: ThreadAskId; readonly text: string },
   text: string,
 ): { readonly text: string; readonly context: OrchestrationMessageContext } {
-  const record = askReplyRecord(ask, "Answer to");
+  return askRepliesMessage([{ ask, text }]);
+}
+
+/** Answers to several asks as one message, each behind the reference to its ask. */
+export function askRepliesMessage(
+  replies: ReadonlyArray<
+    {
+      readonly ask: { readonly id: ThreadAskId; readonly text: string };
+      readonly text: string;
+    } & Pick<AskReplyContextRecord, "choiceIds" | "decide">
+  >,
+): { readonly text: string; readonly context: OrchestrationMessageContext } {
+  const answers = replies.map(({ ask, text, ...picked }) => {
+    const record = { ...askReplyRecord(ask, "Answer to"), ...picked };
+    return { record, line: `${formatComposerContextReference(record)} ${text}` };
+  });
   return {
-    text: `${formatComposerContextReference(record)} ${text}`,
-    context: { version: 1, records: [record] },
+    text: answers.map(({ line }) => line).join("\n\n"),
+    context: { version: 1, records: answers.map(({ record }) => record) },
   };
 }
 
@@ -630,6 +645,9 @@ function askReplyProviderText(record: AskReplyContextRecord, quote?: LostQuestio
           ];
     return [
       `The user sent this from your open ask ${ask} (${record.askId}), as its answer.`,
+      ...(record.decide === true
+        ? ["They leave the decision to you: do what you recommended, and say what you did."]
+        : []),
       ...lost,
     ].join("\n");
   }

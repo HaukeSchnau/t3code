@@ -73,6 +73,7 @@ import {
   deriveProactiveSubagentsKey,
   hasActiveFamilySubagents,
 } from "./chat/threadSubagentsPanel.logic";
+import { ThreadAsksDialog } from "./chat/ThreadAsksDialog";
 import { usePendingThreadRequests } from "./chat/usePendingThreadRequests";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { resolveWorktreeRepositorySelection } from "@t3tools/client-runtime/state/thread-repositories";
@@ -1890,7 +1891,7 @@ export default function ChatView(props: ChatViewProps) {
     onAdvanceActivePendingUserInput,
     onAdvanceActivePendingUserInputStable,
     onSkipActivePendingUserInput,
-    onPreviousActivePendingUserInputQuestion: onPreviousActivePendingUserInputQuestionStable,
+    onShowActivePendingUserInputQuestion: onShowActivePendingUserInputQuestionStable,
   } = usePendingThreadRequests({
     environmentId,
     activeThreadId,
@@ -3179,6 +3180,7 @@ export default function ChatView(props: ChatViewProps) {
     sendStandaloneCommand,
     setBranchMismatchDismissTick,
     showBranchMismatchBanner,
+    threadAwaitingUser,
     threadStatusLine,
     shortcuts: threadLifecycleShortcuts,
   } = useThreadLifecycle({
@@ -3194,7 +3196,6 @@ export default function ChatView(props: ChatViewProps) {
     activeThreadKey,
     activeThreadShell,
     threadDriver: lockedProvider,
-    threadAsks: serverProjection?.thread.asks,
     activeLatestRun,
     limitRecoveryHoldsSnooze,
     activeProjectCwd,
@@ -4973,6 +4974,18 @@ export default function ChatView(props: ChatViewProps) {
                         data-composer-stack-role="request"
                         className="empty:hidden"
                       />
+                      {activeThreadRef !== null && activeThreadShell && !threadAwaitingUser ? (
+                        <div data-composer-stack-role="request" className="empty:hidden">
+                          <ThreadAsksDialog
+                            key={routeThreadKey}
+                            threadRef={activeThreadRef}
+                            thread={activeThreadShell}
+                            asks={serverProjection?.thread.asks}
+                            cwd={gitCwd ?? undefined}
+                            disabled={!canOperateThread}
+                          />
+                        </div>
+                      ) : null}
                       {hasThreadNow || showComposerTasks ? (
                         <div
                           data-composer-stack-role="status"
@@ -5184,8 +5197,8 @@ export default function ChatView(props: ChatViewProps) {
                               }
                               onSkipActivePendingUserInput={onSkipActivePendingUserInput}
                               onDismissActivePendingUserInput={onDismissUserInputStable}
-                              onPreviousActivePendingUserInputQuestion={
-                                onPreviousActivePendingUserInputQuestionStable
+                              onShowActivePendingUserInputQuestion={
+                                onShowActivePendingUserInputQuestionStable
                               }
                               onChangeActivePendingUserInputCustomAnswer={
                                 onChangeActivePendingUserInputCustomAnswer

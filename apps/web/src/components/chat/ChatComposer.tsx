@@ -706,7 +706,7 @@ export interface ChatComposerProps {
   onAdvanceActivePendingUserInput: () => void;
   onSkipActivePendingUserInput: () => void;
   onDismissActivePendingUserInput: (requestId: RuntimeRequestId) => void;
-  onPreviousActivePendingUserInputQuestion: () => void;
+  onShowActivePendingUserInputQuestion: (index: number) => void;
   onChangeActivePendingUserInputCustomAnswer: (
     questionId: string,
     value: string,
@@ -885,7 +885,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     onAdvanceActivePendingUserInput,
     onSkipActivePendingUserInput,
     onDismissActivePendingUserInput,
-    onPreviousActivePendingUserInputQuestion,
+    onShowActivePendingUserInputQuestion,
     onChangeActivePendingUserInputCustomAnswer,
     onProviderModelSelect,
     onOpenProviderSetup,
@@ -5147,7 +5147,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           providerLabel={requestProviderLabel}
           primaryAction={pendingPrimaryAction}
           onSubmit={submitComposerStable}
-          onPrevious={onPreviousActivePendingUserInputQuestion}
+          onShowQuestion={onShowActivePendingUserInputQuestion}
           onWriteAnswer={focusComposer}
         />
       </FileLinkOpenerContext>
@@ -5674,7 +5674,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   isEditingQueuedMessage={isEditingQueuedMessage}
                   onSubmitMessage={handleSubmitMessageStable}
                   onResume={onResume}
-                  onPreviousPendingQuestion={onPreviousActivePendingUserInputQuestion}
+                  onPreviousPendingQuestion={() =>
+                    onShowActivePendingUserInputQuestion(
+                      Math.max(activePendingQuestionIndex - 1, 0),
+                    )
+                  }
                   onInterrupt={handleInterruptPrimaryActionStable}
                   stopRef={footerStopRef}
                   compactBeforeSendTokens={props.resumeCompactionTokens}
