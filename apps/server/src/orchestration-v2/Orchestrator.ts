@@ -9247,6 +9247,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const run = projection.runs.findLast(isActiveRun);
     if (
       run === undefined ||
+      // A scheduled task's own session never saw the ask.
+      run.freshContext === true ||
       !unattendedSteerAllowed(projection, run.id, modelSelection, command.attachments.length > 0) ||
       (yield* stopReachedRun(command, threadId, run.id))
     ) {

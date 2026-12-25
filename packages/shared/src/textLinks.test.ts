@@ -35,6 +35,12 @@ it.each([
   ["请看 https://example.com/x。", "https://example.com/x"],
   ["url=http://m1:5173/a*b*c", "http://m1:5173/a*b*c"],
   ["Look at HTTPS://Example.app/X", "HTTPS://Example.app/X"],
+  ["Siehe „https://example.com/x.“", "https://example.com/x"],
+  ["See “https://example.com/x?”", "https://example.com/x"],
+  ["Check `https://example.com/x.`", "https://example.com/x"],
+  ["Check **https://example.com/x.**", "https://example.com/x"],
+  ["See (https://example.com/x)`", "https://example.com/x"],
+  ["[Open example.com/x](https://other.com/y)", "https://other.com/y"],
 ])("links an address with a web scheme: %s", (text, address) => {
   expect(links(text)).toEqual([[address, address]]);
 });
@@ -63,6 +69,17 @@ it.each([
   "github:org.dev/repo",
   "Use foo+bar.com/baz",
   "Empty https://. or https://) here",
+  "Check https://`foo`",
+  "Check https://“quote”",
+  "Check https://。",
+  "Check https://***",
 ])("leaves the rest as text: %s", (text) => {
   expect(splitTextLinks(text)).toEqual([{ start: 0, text, href: null }]);
+});
+
+it("links both addresses of a Markdown link", () => {
+  expect(links("[https://example.com/x](https://example.com/y)")).toEqual([
+    ["https://example.com/x", "https://example.com/x"],
+    ["https://example.com/y", "https://example.com/y"],
+  ]);
 });

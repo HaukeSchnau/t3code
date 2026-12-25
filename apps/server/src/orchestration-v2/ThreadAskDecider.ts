@@ -474,9 +474,10 @@ export function threadAfterCancelledReply(
   thread: OrchestrationV2AppThread,
   messageId: MessageId,
   now: DateTime.Utc,
-  /** The thread's user messages and runs, read before the cancellation. */
+  /** The thread's user messages, their runs and turn items, read before the cancellation. */
   transcript: {
     readonly messages: ReadonlyArray<ReplyMessage>;
+    readonly turnItems?: ReadonlyArray<OrchestrationV2TurnItem>;
     readonly runs: ReadonlyArray<Pick<OrchestrationV2Run, "id" | "status" | "startedAt">>;
   },
 ): OrchestrationV2AppThread {
@@ -487,10 +488,17 @@ export function threadAfterCancelledReply(
     left.source.type === "turn_end"
       ? left.failedRun !== undefined && right.failedRun !== undefined
       : right.source.type === "page" && right.source.renderId === left.source.renderId;
+  const droppedSteer = (message: ReplyMessage) =>
+    transcript.turnItems?.some(
+      (item) =>
+        item.type === "user_message" &&
+        item.messageId === message.id &&
+        item.status === "cancelled",
+    ) === true;
   // The rule of `ProjectionStore.getLatestUserReply`: a send cancelled before it ran is no reply.
   const replies = transcript.messages
     .filter((message) => {
-      if (message.id === messageId || !isAskAnswer(message)) return false;
+      if (message.id === messageId || !isAskAnswer(message) || droppedSteer(message)) return false;
       const run = transcript.runs.find((candidate) => candidate.id === message.runId);
       return !(run?.status === "cancelled" && run.startedAt === null);
     })

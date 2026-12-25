@@ -449,6 +449,27 @@ describe("user replies", () => {
     expect(reopened.asks?.[1]).toEqual(current.asks?.[1]);
   });
 
+  it("opens an ask again when Stop dropped every steer that answered it", () => {
+    const failed = { ...open("f", turnEnd("run-1"), 11), failedRun };
+    const answered = threadAfterUserReply(thread({ asks: [failed] }), replyId, now);
+    const steer = (id: string, status: "cancelled" | "pending") =>
+      ({ type: "user_message", messageId: MessageId.make(id), status }) as OrchestrationV2TurnItem;
+    const messages = [reply(replyId, 13, "run-2"), reply("reply-2", 14, "run-2")];
+    const runs = [{ id: RunId.make("run-2"), status: "interrupted" as const, startedAt: at(12) }];
+    const passed = threadAfterCancelledReply(answered, replyId, now, {
+      messages,
+      runs,
+      turnItems: [steer(replyId, "pending"), steer("reply-2", "pending")],
+    });
+    expect(passed.asks?.[0]?.answeredBy).toBe("reply-2");
+    const reopened = threadAfterCancelledReply(passed, MessageId.make("reply-2"), now, {
+      messages,
+      runs,
+      turnItems: [steer(replyId, "cancelled"), steer("reply-2", "pending")],
+    });
+    expect(statuses(reopened)).toEqual(["f:open"]);
+  });
+
   it.each(["open", "dismissed"] as const)(
     "leaves an answered page ask closed when a newer %s ask took its place",
     (status) => {

@@ -1241,6 +1241,24 @@ describe("Fork: Answers To Asks", () => {
     ),
   );
 
+  it.effect("an answer waits for a scheduled task's own session, which never saw the ask", () =>
+    receipts(
+      Story.runningTurn(t1, "keep the machines running"),
+      Story.when(raiseAsk),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(
+        Thread.send(t1, "daily check", {
+          freshContext: true,
+          scheduledTaskId: ScheduledTaskId.make("task:daily"),
+        }),
+      ),
+      Story.turnStarts(t1, /daily check/),
+      Story.emit(Provider.turnRunning(t1)),
+      Story.when(tap),
+      Story.runs(t1, ["completed", "running", "queued"]),
+    ),
+  );
+
   it.effect("an answer waits for a turn that compacts on instructions", () =>
     receipts(
       Story.runningTurn(t1, "keep the machines running"),
