@@ -145,6 +145,7 @@ import {
   DEFERRED_COMMAND_MESSAGE_CONDITION,
   JAVASCRIPT_TRIM_WHITESPACE,
 } from "./deferredCommandMessage.ts";
+import { compactLabel } from "./RestartBackgroundNote.ts";
 import { cjkSearchPairs, readableSearchText } from "./messageSearchIndex.ts";
 import { PULL_REQUEST_WATCH_CANDIDATE_CONDITION } from "./pullRequestWatch.ts";
 import {
@@ -1937,6 +1938,7 @@ type ShellThreadRow = {
   readonly blocking_run_started_by_user: number;
   readonly blocking_failure_payload_json: string | null;
   readonly pending_request_payload_json: string | null;
+  readonly pending_question_payload_json: string | null;
   readonly pending_secret_request_payload_json: string | null;
   readonly pending_link_request_payload_json: string | null;
   readonly latest_user_message_at: string | null;
@@ -2508,15 +2510,25 @@ function buildVisibleTurnItems(input: {
   );
 }
 
+const QUESTION_SUMMARY_MAX_LENGTH = 200;
+
 function pendingRuntimeRequestSummary(
   request: OrchestrationV2ThreadProjection["runtimeRequests"][number] | null,
+  /** The thread's items that may hold what the request asks. */
+  items: ReadonlyArray<OrchestrationV2TurnItem>,
 ): OrchestrationV2PendingRuntimeRequestSummary | null {
   if (request === null) return null;
+  const asked = items.find(
+    (item) => item.type === "user_input_request" && item.requestId === request.id,
+  );
+  const questions = asked?.type === "user_input_request" ? asked.questions : [];
+  const text = compactLabel(questions[0]?.question, QUESTION_SUMMARY_MAX_LENGTH);
   return {
     id: request.id,
     kind: request.kind,
     createdAt: request.createdAt,
     blocking: request.responseCapability.type !== "message",
+    ...(text === undefined ? {} : { question: { text, count: questions.length } }),
   };
 }
 
@@ -2674,6 +2686,7 @@ export function threadShellFromProjection(
           Number(left.kind === "user_input") - Number(right.kind === "user_input") ||
           DateTime.toEpochMillis(right.createdAt) - DateTime.toEpochMillis(left.createdAt),
       )[0] ?? null,
+    projection.turnItems,
   );
 
   const userMessages = projection.messages
@@ -13375,6 +13388,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 LIMIT 1
               ) AS pending_request_payload_json,
               (
+                SELECT asked.payload_json
+                FROM orchestration_v2_projection_runtime_requests request
+                JOIN orchestration_v2_projection_turn_items asked
+                  ON asked.node_id = request.node_id
+                  AND asked.type = 'user_input_request'
+                  AND json_extract(asked.payload_json, '$.requestId') = request.runtime_request_id
+                WHERE request.thread_id = t.thread_id
+                  AND request.status = 'pending' AND request.kind = 'user_input'
+                ORDER BY request.created_at DESC, request.runtime_request_id DESC
+                LIMIT 1
+              ) AS pending_question_payload_json,
+              (
                 SELECT secret.payload_json
                 -- Keep runs outermost and read only live items, so a running run's settled
                 -- history is never fetched. The status IN term must match active_run_idx exactly.
@@ -14173,6 +14198,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           row.pending_request_payload_json !== null
             ? pendingRuntimeRequestSummary(
                 yield* decodeRuntimeRequestPayload(row.pending_request_payload_json),
+                row.pending_question_payload_json === null
+                  ? []
+                  : [yield* decodeTurnItemPayload(row.pending_question_payload_json)],
               )
             : null;
         if (

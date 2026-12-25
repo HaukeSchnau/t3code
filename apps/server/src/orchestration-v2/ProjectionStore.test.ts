@@ -9031,6 +9031,36 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           });
         }
       }
+      const question = (id: string, text: string) => ({
+        id,
+        header: id,
+        question: text,
+        options: [],
+      });
+      yield* projectionStore.apply(
+        turnItemUpdatedEvent(
+          "event:projection-shell-question:item",
+          makeTurnItem(threadId, TurnItemId.make("item:projection-shell-question"), now, {
+            type: "user_input_request",
+            nodeId: rootNodeId,
+            runId,
+            status: "waiting",
+            requestId,
+            questions: [question("sensor", "Which sensor\n first?"), question("time", "When?")],
+          }),
+        ),
+      );
+      for (const questionShell of [
+        (yield* projectionStore.getShellSnapshot()).threads.find((row) => row.id === threadId)!,
+        ProjectionStore.threadShellFromProjection(
+          yield* projectionStore.getThreadProjection(threadId),
+        ),
+      ]) {
+        assert.deepEqual(questionShell.pendingRuntimeRequest?.question, {
+          text: "Which sensor first?",
+          count: 2,
+        });
+      }
 
       yield* projectionStore.apply(
         runEvent("event:projection-shell-interruptible:waiting", "run.updated", {

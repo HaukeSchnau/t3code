@@ -49,8 +49,8 @@ Threads that wait on you sit under **Needs you** at the top of the sidebar, abov
 the one waiting longest first. A thread is there while its agent waits for an approval, an answer,
 a secret or a sign-in, or while a subagent or a guest's message waits on you. It is also there when
 an agent asks you for something while it keeps working or waits for other agents, or shows a
-[page that waits for you](html-renders.md#pages-that-wait-for-you). The decision shows under the
-thread's title; hover the row on web and desktop to see why it matters and the choices the agent
+[page that waits for you](html-renders.md#pages-that-wait-for-you). The question shows under the
+thread's title, with the number of questions when an agent has stopped for several; hover the row on web and desktop to see why it matters and the choices the agent
 offered. A thread can hold several asks, and each waits until you answer or dismiss it, or the agent
 withdraws it. Agents raise these themselves: a question an agent only writes into a message does not
 put its thread here.
