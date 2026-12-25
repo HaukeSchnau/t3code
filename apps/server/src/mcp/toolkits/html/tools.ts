@@ -37,8 +37,7 @@ const Height = Schema.Int.annotate({
 });
 
 const Ask = Schema.String.annotate({
-  description:
-    "Set when the page collects the reader's input: one line saying what to decide, under 120 chars.",
+  description: "Set when the page collects input: what to decide, under 120 chars.",
 });
 
 const HtmlRenderOutput = Schema.Struct({

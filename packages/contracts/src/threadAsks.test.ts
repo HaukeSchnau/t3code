@@ -1,11 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
 import * as Schema from "effect/Schema";
 
-import { ThreadAsk, ThreadAskOptions, ThreadAskWhy, threadOpenAsks } from "./threadAsks.ts";
+import { ThreadAsk, threadOpenAsks } from "./threadAsks.ts";
 
 const decodeAsk = Schema.decodeUnknownSync(ThreadAsk);
-const isOptions = Schema.is(ThreadAskOptions);
-const isWhy = Schema.is(ThreadAskWhy);
 
 const stored = {
   id: "turn_end:run-1",
@@ -46,10 +44,23 @@ describe("ThreadAsk", () => {
     ]);
   });
 
-  it("bounds what a raise may carry", () => {
-    expect(isOptions(["a", "b", "c", "d", "e"])).toBe(true);
-    expect(isOptions(["a", "b", "c", "d", "e", "f"])).toBe(false);
-    expect(isOptions(["x".repeat(61), "b"])).toBe(false);
-    expect(isWhy("x".repeat(201))).toBe(false);
+  it("leaves an ask's explained choices to the thread itself", () => {
+    const ask = decodeAsk({
+      ...stored,
+      header: "Disk",
+      options: ["Move iOS builds"],
+      choices: [{ id: "1", label: "Move iOS builds", description: "They run on m1." }],
+      multiSelect: true,
+    });
+    expect(threadOpenAsks([ask])).toEqual([
+      {
+        id: stored.id,
+        source: stored.source,
+        header: "Disk",
+        text: stored.text,
+        options: ["Move iOS builds"],
+        raisedAt: stored.raisedAt,
+      },
+    ]);
   });
 });
