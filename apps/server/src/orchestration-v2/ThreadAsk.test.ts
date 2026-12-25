@@ -8,15 +8,15 @@ import {
   EventId,
   IDLE_COMPACTION_TEXT,
   MessageId,
-  NodeId,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderSessionId,
+  ProviderTurnId,
   RuntimeRequestId,
   ScheduledTaskId,
   ThreadAskId,
   ThreadId,
-  TurnItemId,
   type OrchestrationMessageContext,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2Notification,
@@ -42,6 +42,7 @@ import * as EffectOutbox from "./EffectOutbox.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import { makeProviderSession } from "../../testkit/PersistenceFixtures.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 
 const instanceId = ProviderInstanceId.make("codex");
@@ -170,7 +171,14 @@ const openAskIds = Effect.gen(function* () {
   return ids(full.openAsks);
 });
 
-it.effect("a user's message answers open asks; an agent's or an empty one does not", () =>
+/** A reply sent from the ask `raisePageAsk` raised. */
+const answerTo = (id: string) =>
+  askReplyMessage(
+    { id: ThreadAskId.make(id), text: `Pick one of 3 layouts (${id})` },
+    "The stepper",
+  );
+
+it.effect("only a reply that names an ask answers it", () =>
   Effect.gen(function* () {
     const orchestrator = yield* setup;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -178,12 +186,11 @@ it.effect("a user's message answers open asks; an agent's or an empty one does n
     assert.deepEqual(yield* openAskIds, ["layout"]);
 
     yield* send(orchestrator, "from-agent", { createdBy: "agent", creationSource: "mcp" });
-    assert.deepEqual(yield* openAskIds, ["layout"]);
-    yield* send(orchestrator, "empty", { text: "" });
+    yield* send(orchestrator, "unrelated", { text: "What five questions?" });
+    yield* send(orchestrator, "mention", { text: "", context: mentionContext });
     assert.deepEqual(yield* openAskIds, ["layout"]);
 
-    // A reply with only context records, here a file it mentions, still answers.
-    yield* send(orchestrator, "from-user", { text: "", context: mentionContext });
+    yield* send(orchestrator, "from-user", answerTo("layout"));
     assert.deepEqual(yield* openAskIds, []);
     const ask = (yield* projections.getThread(threadId)).asks?.[0];
     assert.equal(ask?.status, "answered");
@@ -293,13 +300,70 @@ it.effect("refuses a page version on an archived thread", () =>
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("an answer queues while the running turn has no live provider session", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* setup;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    yield* send(orchestrator, "first");
+    yield* raisePageAsk(orchestrator, "layout");
+    // As after a restart, until recovery ends the turn the last server left running.
+    const now = yield* DateTime.now;
+    const { runs, attempts, providerThreads } = yield* projections.getThreadProjection(threadId);
+    const run = runs[0]!;
+    const providerSessionId = ProviderSessionId.make("session:gone");
+    const providerThread = providerThreads.find((row) => row.id === run.providerThreadId)!;
+    const scope = { threadId, runId: run.id, providerInstanceId: instanceId, occurredAt: now };
+    yield* projections.apply({
+      ...scope,
+      id: EventId.make("event:session"),
+      type: "provider-session.attached",
+      payload: makeProviderSession(providerSessionId, now),
+    });
+    yield* projections.apply({
+      ...scope,
+      id: EventId.make("event:provider-thread"),
+      type: "provider-thread.updated",
+      payload: { ...providerThread, providerSessionId },
+    });
+    yield* projections.apply({
+      ...scope,
+      id: EventId.make("event:run"),
+      type: "run.updated",
+      payload: { ...run, status: "running", startedAt: now },
+    });
+    yield* projections.apply({
+      ...scope,
+      id: EventId.make("event:turn"),
+      type: "provider-turn.updated",
+      payload: {
+        id: ProviderTurnId.make("turn:cut"),
+        providerThreadId: providerThread.id,
+        nodeId: run.rootNodeId!,
+        runAttemptId: attempts[0]!.id,
+        nativeTurnRef: null,
+        ordinal: 1,
+        status: "running",
+        startedAt: now,
+        completedAt: null,
+      },
+    });
+
+    yield* send(orchestrator, "reply", { queued: true, ...answerTo("layout") });
+    const after = yield* projections.getThreadProjection(threadId);
+    assert.deepEqual(
+      after.runs.map(({ status }) => status),
+      ["running", "queued"],
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("cancelling the queued reply that answered an ask opens it again", () =>
   Effect.gen(function* () {
     const orchestrator = yield* setup;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     yield* send(orchestrator, "first");
     yield* raisePageAsk(orchestrator, "layout");
-    yield* send(orchestrator, "queued-reply", { queued: true });
+    yield* send(orchestrator, "queued-reply", { queued: true, ...answerTo("layout") });
     assert.deepEqual(yield* openAskIds, []);
 
     const queued = (yield* projections.getThreadProjection(threadId)).runs.find(
@@ -323,12 +387,9 @@ it.effect("cancelling the reply that answered an ask restamps the queued reply t
     yield* send(orchestrator, "first");
     yield* raisePageAsk(orchestrator, "layout");
     yield* TestClock.adjust("1 minute");
-    yield* send(orchestrator, "queued-reply", { queued: true });
+    yield* send(orchestrator, "queued-reply", { queued: true, ...answerTo("layout") });
     // A second reply, sent to the same ask from its card after the first had answered it.
-    const bound = askReplyMessage(
-      { id: ThreadAskId.make("layout"), text: "Pick one of 3 layouts (layout)" },
-      "The stepper",
-    );
+    const bound = answerTo("layout");
     yield* send(orchestrator, "bound-reply", {
       queued: true,
       text: bound.text,
@@ -495,7 +556,7 @@ it.effect("a lost question lands past a cancelled queued reply, an agent's messa
       (yield* projections.getLatestUserReply(threadId, completedAt))?.id,
       "context-only",
     );
-    // One from an app before versions answers every open ask, as before, so it is a reply.
+    // One from an app before versions names no version, so it counts as a reply.
     yield* userMessage("old-app-page-send", { context: pageSendContext });
     assert.equal(
       (yield* projections.getLatestUserReply(threadId, completedAt))?.id,
@@ -532,74 +593,6 @@ it.effect("a command the user sent after the run ended lets its lost question la
       lostQuestion,
     });
     assert.deepEqual(yield* openAskIds, ["turn"]);
-  }).pipe(Effect.provide(layerTest)),
-);
-
-it.effect("answering a question card the agent did not wait on answers open asks", () =>
-  Effect.gen(function* () {
-    const orchestrator = yield* setup;
-    const projections = yield* ProjectionStore.ProjectionStoreV2;
-    yield* raisePageAsk(orchestrator, "layout");
-    const now = yield* DateTime.now;
-    const requestId = RuntimeRequestId.make("request:color");
-    const nodeId = NodeId.make("node:color");
-    yield* projections.apply({
-      id: EventId.make("event:color-request"),
-      type: "runtime-request.updated",
-      threadId,
-      nodeId,
-      occurredAt: now,
-      payload: {
-        id: requestId,
-        nodeId,
-        providerTurnId: null,
-        nativeRequestRef: null,
-        kind: "user_input",
-        status: "pending",
-        responseCapability: { type: "message" },
-        createdAt: now,
-        resolvedAt: null,
-      },
-    });
-    yield* projections.apply({
-      id: EventId.make("event:color-item"),
-      type: "turn-item.updated",
-      threadId,
-      nodeId,
-      occurredAt: now,
-      payload: {
-        id: TurnItemId.make("item:color"),
-        type: "user_input_request",
-        threadId,
-        runId: null,
-        nodeId,
-        providerThreadId: null,
-        providerTurnId: null,
-        nativeItemRef: null,
-        parentItemId: null,
-        ordinal: 1,
-        status: "waiting",
-        title: null,
-        startedAt: now,
-        completedAt: null,
-        updatedAt: now,
-        requestId,
-        questions: [{ id: "color", header: "Color", question: "Which color?", options: [] }],
-      },
-    });
-
-    yield* orchestrator.dispatch({
-      type: "runtime-request.respond",
-      commandId: CommandId.make("answer-color"),
-      threadId,
-      requestId,
-      answers: { color: "Blue" },
-    });
-    assert.deepEqual(yield* openAskIds, []);
-    assert.equal(
-      (yield* projections.getThread(threadId)).asks?.[0]?.answeredBy,
-      MessageId.make(`async-answer:${requestId}`),
-    );
   }).pipe(Effect.provide(layerTest)),
 );
 

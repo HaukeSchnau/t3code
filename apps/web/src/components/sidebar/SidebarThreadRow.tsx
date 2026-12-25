@@ -1,7 +1,11 @@
 import { formatModelSlugName } from "@t3tools/shared/model";
 import { useSharedThreadPullRequestBadge } from "~/state/pullRequests";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
-import { asLaunchingThread, threadNeedsYou } from "@t3tools/client-runtime/state/thread-inbox";
+import {
+  asLaunchingThread,
+  shownAsk,
+  threadNeedsYou,
+} from "@t3tools/client-runtime/state/thread-inbox";
 import { ThreadHoverCard, ThreadHoverCardTrigger } from "../ThreadHoverCard";
 import { ThreadTerminalStatusButton } from "../ThreadStatusIndicators";
 import { discardComposerDraft } from "../../lib/discardComposerDraft";
@@ -41,6 +45,7 @@ import {
   type EnvironmentMachineKind,
   type ProjectIconColor,
   type ScopedThreadRef,
+  type ThreadAskId,
 } from "@t3tools/contracts";
 
 import type { TimestampFormat } from "@t3tools/contracts/settings";
@@ -1211,7 +1216,7 @@ type SidebarThreadRowProps = {
   ) => void;
   onUnsettle: (threadRef: ScopedThreadRef) => void;
   onSnooze: (threadRef: ScopedThreadRef, preset: Pick<SnoozePreset, "snoozedUntil">) => void;
-  onDismissAsks: (threadRef: ScopedThreadRef) => void;
+  onDismissAsks: (threadRef: ScopedThreadRef, askId: ThreadAskId) => void;
   onUnsnooze: (threadRef: ScopedThreadRef) => void;
   onUnpin: (threadRef: ScopedThreadRef) => void;
   onAcknowledgeWoke: (threadRef: ScopedThreadRef, visitedAt: string) => void;
@@ -1540,14 +1545,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const handleSnoozePreset = (preset: Pick<SnoozePreset, "snoozedUntil">) => {
     onSnooze(threadRef, preset);
   };
+  const ask = shownAsk(thread);
   const handleDismissAsksClick = (event: ReactMouseEvent) => {
     event.preventDefault();
     event.stopPropagation();
-    onDismissAsks(threadRef);
+    if (ask !== null) onDismissAsks(threadRef, ask.id);
   };
   const needLabel = props.needLabel ?? null;
-  const showDismissAsksButton =
-    canOperateThread && props.settlementSupported && (thread.openAsks?.length ?? 0) > 0;
+  const showDismissAsksButton = canOperateThread && props.settlementSupported && ask !== null;
   const [snoozeMenuOpenRaw, setSnoozeMenuOpen] = useState(false);
   // If the turn isn't queued even at zero message age, no clock reading
   // could make it queued. Skip the clock reset and its extra render as the

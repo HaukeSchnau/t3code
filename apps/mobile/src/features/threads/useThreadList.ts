@@ -290,6 +290,7 @@ export function useThreadList(input: {
     () =>
       buildThreadListItems({
         needsYouSection: true,
+        messages,
         pendingOrder: input.pendingOrder,
         threads: threads.filter((thread) => thread.archivedAt === null),
         environmentId: input.environmentId,
@@ -328,6 +329,7 @@ export function useThreadList(input: {
         ),
       }),
     [
+      messages,
       input.pendingOrder,
       threads,
       input.environmentId,

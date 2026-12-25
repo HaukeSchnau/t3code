@@ -16,7 +16,7 @@ import {
   TurnItemId,
 } from "./baseSchemas.ts";
 import { GUEST_MESSAGE_MAX_LENGTH, GUEST_NAME_MAX_LENGTH } from "./guestShare.ts";
-import { THREAD_ASK_TEXT_MAX_LENGTH, ThreadAskStatus } from "./threadAsks.ts";
+import { THREAD_ASK_LINE_MAX_LENGTH, ThreadAskStatus } from "./threadAsks.ts";
 
 /** Image and file records reference `ChatAttachment` ids, never bytes. */
 
@@ -261,7 +261,7 @@ export const AskReplyContextRecord = Schema.Struct({
   kind: Schema.Literal("ask"),
   askId: ThreadAskId,
   /** The ask's line as the user saw it. */
-  text: Schema.String.check(Schema.isMaxLength(THREAD_ASK_TEXT_MAX_LENGTH)),
+  text: Schema.String.check(Schema.isMaxLength(THREAD_ASK_LINE_MAX_LENGTH)),
   /**
    * How the ask stood when the reply arrived; `missing` when the thread no longer had it. Only the
    * server sets it.

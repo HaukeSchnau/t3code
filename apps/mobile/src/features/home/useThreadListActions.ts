@@ -4,8 +4,9 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell
 import { getThreadListOrderedSection } from "@t3tools/client-runtime/state/thread-list";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import { showThreadUndoNotice } from "./thread-undo-notice";
+import { askStillOpen, threadNeedsYou } from "@t3tools/client-runtime/state/thread-inbox";
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, type ThreadAskId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Haptics from "expo-haptics";
 import { type M, useMessages, msg, part, plural } from "gt-react-native";
@@ -277,7 +278,10 @@ export function useThreadListActions(): {
   readonly settleThread: (thread: EnvironmentThreadShell) => Promise<boolean>;
   readonly snoozeThread: (thread: EnvironmentThreadShell, snoozedUntil: string) => Promise<boolean>;
   readonly unsnoozeThread: (thread: EnvironmentThreadShell) => Promise<boolean>;
-  readonly dismissThreadAsks: (thread: EnvironmentThreadShell) => Promise<boolean>;
+  readonly dismissThreadAsks: (
+    thread: EnvironmentThreadShell,
+    askId: ThreadAskId,
+  ) => Promise<boolean>;
   readonly unsettleThread: (thread: EnvironmentThreadShell) => Promise<boolean>;
   readonly pinThread: (thread: EnvironmentThreadShell) => Promise<boolean>;
   readonly unpinThread: (thread: EnvironmentThreadShell) => Promise<boolean>;
@@ -616,19 +620,26 @@ export function useThreadListActions(): {
       snoozeInFlightThreadKeys.current.delete(key);
     });
   };
-  /** No reply needed: ends every open ask of the thread without sending the agent anything. */
-  const dismissThreadAsks = async (thread: EnvironmentThreadShell) => {
+  /** No reply needed: ends one ask of the thread without sending the agent anything. */
+  const dismissThreadAsks = async (thread: EnvironmentThreadShell, askId: ThreadAskId) => {
+    // It ended while a menu for it stayed open.
+    if (!askStillOpen(thread, askId)) return true;
     if (!checkThreadOperationPermission(m, thread, m(msg("Could not end the ask")))) return false;
     selectionHaptic();
-    const result = await withThreadDismissal(
-      scopedThreadKey(thread.environmentId, thread.id),
-      () =>
-        dismissAsksMutation({
-          environmentId: thread.environmentId,
-          input: { threadId: thread.id },
-        }),
-      (result) => result._tag === "Success",
-    );
+    const dismiss = () =>
+      dismissAsksMutation({
+        environmentId: thread.environmentId,
+        input: { threadId: thread.id, askId },
+      });
+    const openAsks = (thread.openAsks ?? []).filter((ask) => ask.id !== askId);
+    // A thread that still needs the user keeps its place, so its row doesn't leave.
+    const result = threadNeedsYou({ ...thread, openAsks })
+      ? await dismiss()
+      : await withThreadDismissal(
+          scopedThreadKey(thread.environmentId, thread.id),
+          dismiss,
+          (result) => result._tag === "Success",
+        );
     if (result._tag === "Failure") {
       const error = Cause.squash(result.cause);
       Dialog.alert(
@@ -1788,8 +1799,8 @@ export function useThreadListActions(): {
     unsnoozeThread: useStableCallback((thread: EnvironmentThreadShell) =>
       unsnoozeThread(liveThread(thread)),
     ),
-    dismissThreadAsks: useStableCallback((thread: EnvironmentThreadShell) =>
-      dismissThreadAsks(liveThread(thread)),
+    dismissThreadAsks: useStableCallback((thread: EnvironmentThreadShell, askId: ThreadAskId) =>
+      dismissThreadAsks(liveThread(thread), askId),
     ),
     unsettleThread: useStableCallback((thread: EnvironmentThreadShell) =>
       unsettleThread(liveThread(thread)),

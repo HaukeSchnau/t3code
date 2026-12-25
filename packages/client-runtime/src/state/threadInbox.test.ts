@@ -13,11 +13,16 @@ import {
   createInboxReturnTracker,
   inboxReturnTime,
   isThreadWorking,
+  askOptions,
+  shownAsk,
   sortInboxThreadsByReturn,
   sortThreadsByNeed,
+  threadNeedLabel,
   threadNeedsYou,
   threadsNeedingYou,
 } from "./threadInbox.ts";
+import { v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
+import { dismissAsks } from "./threadShellUpdates.ts";
 import { resolveThreadListStatus } from "./threadStatus.ts";
 
 const environmentId = EnvironmentId.make("environment-1");
@@ -402,6 +407,40 @@ describe("threadNeedsYou", () => {
     ask("turn", "turn_end", "2026-06-01T00:03:00.000Z"),
   ];
 
+  it("explains an ask's options from the thread, and names them until it loads", () => {
+    const asked = {
+      ...ask("turn", "turn_end", "2026-06-01T00:03:00.000Z"),
+      options: ["Yes", "No"],
+    };
+    const choices = [
+      { id: "2", label: "No", description: "Nothing ships." },
+      { id: "1", label: "Yes", description: "It goes out now.", recommended: true },
+    ];
+    expect(askOptions(asked, undefined)).toEqual([{ label: "Yes" }, { label: "No" }]);
+    expect(askOptions(asked, [{ id: asked.id, choices }])).toEqual([choices[1], choices[0]]);
+  });
+
+  it("names a stopped agent's question in the list, and how many it asked", () => {
+    const label = (count: number) =>
+      threadNeedLabel(
+        threadNeedsYou({
+          ...none,
+          hasPendingUserInput: true,
+          source: {
+            pendingRuntimeRequest: {
+              ...request().pendingRuntimeRequest,
+              kind: "user_input",
+              question: { text: "Which sensor first?", count },
+            },
+          },
+        })!,
+      );
+    expect([label(1), label(2)]).toEqual([
+      "Which sensor first?",
+      "2 questions: Which sensor first?",
+    ]);
+  });
+
   it.each([
     ["nothing", none, null],
     [
@@ -440,6 +479,16 @@ describe("threadNeedsYou", () => {
     ],
   ] as const)("reports %s", (_, shell, need) => {
     expect(threadNeedsYou(shell)).toEqual(need);
+  });
+
+  it("ends the ask on screen and shows the next, never one the thread's own question hides", () => {
+    const next = dismissAsks({ askId: shownAsk({ ...none, openAsks: asks })!.id })(
+      { ...v2ThreadShell, openAsks: asks },
+      DateTime.makeUnsafe("2026-06-01T00:06:00.000Z"),
+      false,
+    );
+    expect(shownAsk({ ...none, openAsks: next.openAsks ?? [] })?.text).toBe("Ask page");
+    expect(shownAsk({ ...none, hasPendingUserInput: true, openAsks: asks })).toBeNull();
   });
 
   it("orders the thread waiting longest first, and needs without a start after dated ones", () => {

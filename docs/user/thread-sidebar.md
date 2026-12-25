@@ -49,8 +49,8 @@ Threads that wait on you sit under **Needs you** at the top of the sidebar, abov
 the one waiting longest first. A thread is there while its agent waits for an approval, an answer,
 a secret or a sign-in, or while a subagent or a guest's message waits on you. It is also there when
 an agent asks you for something while it keeps working or waits for other agents, or shows a
-[page that waits for you](html-renders.md#pages-that-wait-for-you). The decision shows under the
-thread's title; hover the row on web and desktop to see why it matters and the choices the agent
+[page that waits for you](html-renders.md#pages-that-wait-for-you). The question shows under the
+thread's title, with the number of questions when an agent has stopped for several; hover the row on web and desktop to see why it matters and the choices the agent
 offered. A thread can hold several asks, and each waits until you answer or dismiss it, or the agent
 withdraws it. Agents raise these themselves: a question an agent only writes into a message does not
 put its thread here.
@@ -84,11 +84,14 @@ in one line and **Continue where you left off**. A run you stopped, and one that
 are not resumed this way. A failure T3 resumes does not notify you. Turning off **Continue threads
 after restarts** also turns this resume off, so those failures land in **Needs you** instead.
 
-Opening a thread does not take it out of **Needs you**. Acting does: reply in the thread, answer
-its question, or choose **No reply needed** when the agent can carry on without you. On web and
+Opening a thread does not take it out of **Needs you**. Acting does: answer its question, or choose
+**No reply needed** when the agent can carry on without you. You can also write in the thread. The
+agent then reads which of its open questions your message answers and closes those; the others keep
+waiting. On web and
 desktop, **No reply needed** is on the row when you hover it, in the thread's menu, and on the line
-at the end of the thread. On iOS and Android, swipe the row or open its long-press menu. Settling a
-thread also ends what it asked. A later turn that ends without a question leaves an earlier one
+at the end of the thread. On iOS and Android, swipe the row or open its long-press menu. It ends the
+one question you see there; when the agent asked more, the next one takes its place. Settling a
+thread ends all it asked. A later turn that ends without a question leaves an earlier one
 open.
 
 A snoozed thread leaves **Needs you** until it wakes, and wakes early when an agent asks something

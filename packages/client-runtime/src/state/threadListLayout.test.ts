@@ -37,6 +37,18 @@ it("offers the matching pin action in the title menu only for eligible threads",
   expect(threadTitleActions({ ...thread, archivedAt: NOW }, NOW)).toBeNull();
 });
 
+it("labels a thread that needs the user in the user's language", () => {
+  const { items } = buildThreadListItems({
+    threads: [{ ...active!, hasPendingApprovals: true }],
+    environmentId: null,
+    needsYouSection: true,
+    searchQuery: "",
+    now: NOW,
+    messages: ((message) => (mSource(message) === "Approval" ? "Freigabe" : "")) as M,
+  });
+  expect(items.map((item) => item.needLabel)).toEqual(["Freigabe"]);
+});
+
 it("keeps flat project-folder rows in send order when threads share a hidden group", () => {
   const group = { id: "group-a", name: "Alpha" };
   const at = (minute: number) => `2026-06-01T00:0${minute}:00.000Z`;
