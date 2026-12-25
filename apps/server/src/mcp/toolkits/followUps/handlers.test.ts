@@ -1,6 +1,9 @@
+import { NodeHttpServer } from "@effect/platform-node";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
+  type AuthMcpClientAccess,
   EnvironmentId,
   type FollowUp,
   type FollowUpActor,
@@ -11,14 +14,25 @@ import {
   RunId,
   ThreadId,
 } from "@t3tools/contracts";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Ref from "effect/Ref";
 import { McpSchema, McpServer } from "effect/ai";
 
 import { ServerConfig } from "../../../config.ts";
 import * as FollowUps from "../../../followUps/FollowUps.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
+import * as PeerLinks from "../../../peer/PeerLinks.ts";
+import {
+  descriptorOf,
+  layerLinkingEnvironment,
+  linkTo,
+  servePeer,
+} from "../../../peer/PeerLinks.testkit.ts";
+import * as SqlitePersistence from "../../../persistence/Sqlite.ts";
+import * as Scheduler from "../../../scheduling/Scheduler.ts";
 import * as McpHttpServer from "../../McpHttpServer.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import { liveThreadShell } from "../../McpToolAccess.testkit.ts";
@@ -144,6 +158,7 @@ const serve = (
             Effect.succeed({ runs: [{ id: runId, userMessageId: messageId }] } as never),
         }),
         Layer.mock(PeerForwarding.PeerForwarding)({
+          nameOf: (environmentId) => Effect.succeed(environmentId),
           call: (_scope, tool, environmentId, params) =>
             Effect.sync(() => {
               record({ tool: tool.name, environmentId, params });
@@ -391,3 +406,227 @@ it.effect("a sighting names the thread that ran into it, not the one fromThread 
     ),
   );
 });
+
+it.effect("links leave as bare ids, which a home from before links understands", () => {
+  const calls: Array<{ readonly params: Record<string, unknown> }> = [];
+  const link = (id: string) => `[A title](t3-follow-up://${home}/${id})`;
+  return callSave(agentOnTower, {
+    environmentId: home,
+    id: `t3-follow-up://${home}/fu-1`,
+    parentId: link("fu-2"),
+    dependsOn: [link("fu-3"), "fu-4"],
+    links: [{ kind: "same as", target: { type: "followUp", followUpId: link("fu-5") } }],
+  }).pipe(
+    Effect.andThen(
+      Effect.sync(() => {
+        expect(calls[0]?.params).not.toHaveProperty("environmentId");
+        expect(calls[0]?.params).toMatchObject({
+          id: "fu-1",
+          parentId: "fu-2",
+          dependsOn: ["fu-3", "fu-4"],
+          links: [{ kind: "same as", target: { type: "followUp", followUpId: "fu-5" } }],
+        });
+      }),
+    ),
+    Effect.provide(serve(agentOnTower, {}, (entry) => calls.push(entry as never))),
+  );
+});
+
+const srv2 = descriptorOf(home, "srv-2");
+const devHauke = descriptorOf("env:dev-hauke", "dev-hauke");
+const devThread = ThreadId.make("thread:dev-work");
+const agentOnDev: McpInvocationContext.McpInvocationScope = {
+  ...agentOnTower,
+  environmentId: devHauke.environmentId,
+  thread: { ...agentOnTower.thread!, threadId: devThread },
+};
+
+/** A store and the thread reads the tools need, for one environment. */
+const buildStore = Layer.build(
+  Layer.mergeAll(
+    FollowUps.layer.pipe(
+      Layer.provide(Layer.succeed(Scheduler.Scheduler, { register: () => Effect.void })),
+      Layer.provide(SqlitePersistence.layerMemory),
+    ),
+    Layer.mock(ThreadManagement.ThreadManagementService)({
+      getThreadShell: (id) => Effect.succeed(liveThreadShell(id)),
+      getThreadRecords: () =>
+        Effect.succeed({ runs: [{ id: runId, userMessageId: messageId }] } as never),
+    }),
+  ).pipe(
+    Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-follow-up-homes-" })),
+    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+    Layer.fresh,
+  ),
+);
+
+/** dev-hauke keeps its own follow-ups and links to srv-2, which keeps others, over real `/mcp`. */
+const twoHomes = (access: AuthMcpClientAccess = "full-access") =>
+  Effect.gen(function* () {
+    const tools = McpHttpServer.toolkitRegistration(FollowUpsToolkit, FollowUpHandlers.layer);
+    const there = yield* buildStore;
+    const here = yield* buildStore;
+    const b = yield* servePeer(
+      srv2,
+      tools.pipe(
+        Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
+        Layer.provide(Layer.succeedContext(there)),
+      ),
+    );
+    const linking = yield* Layer.build(layerLinkingEnvironment(devHauke));
+    yield* linkTo(Context.get(linking, PeerLinks.PeerLinks), b, access);
+    const server = yield* Layer.build(
+      tools.pipe(
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provide(PeerForwarding.layer),
+        Layer.provide(Layer.succeedContext(linking)),
+        Layer.provide(Layer.succeedContext(here)),
+        Layer.fresh,
+      ),
+    );
+    const write = (store: Context.Context<FollowUps.FollowUps>, title: string) =>
+      Context.get(store, FollowUps.FollowUps).save(
+        { title, lane: "ready", summary: "Plain words.", next: "The next step." },
+        { kind: "agent", thread: null },
+      );
+    return {
+      b,
+      there: yield* write(there, "Kept by srv-2"),
+      here: yield* write(here, "Kept by dev-hauke"),
+      read: (id: FollowUpId) =>
+        Context.get(there, FollowUps.FollowUps)
+          .search({ ids: [id] })
+          .pipe(Effect.map((matches) => matches[0]!.followUp)),
+      call: (name: string, args: Record<string, unknown>) =>
+        callTool(name, agentOnDev, args).pipe(
+          Effect.provideContext(server),
+          Effect.map((result) => ({
+            text: result.content.map((part) => (part.type === "text" ? part.text : "")).join(""),
+            isError: result.isError === true,
+            structured: result.structuredContent as {
+              readonly followUps: ReadonlyArray<FollowUp>;
+              readonly notFound?: string;
+            },
+          })),
+        ),
+    };
+  });
+
+const srv2Link = (id: string) => `t3-follow-up://${home}/${id}`;
+
+it.effect("an agent reads, updates and closes a follow-up that another home keeps", () =>
+  Effect.gen(function* () {
+    const { there, here, read, call } = yield* twoHomes();
+
+    const byId = yield* call("follow_ups", { environmentId: home, ids: [there.id] });
+    const byLink = yield* call("follow_ups", { ids: [`[Any title](${srv2Link(there.id)})`] });
+    for (const { structured } of [byId, byLink]) {
+      expect(structured.followUps).toMatchObject([
+        { id: there.id, link: `[Kept by srv-2](${srv2Link(there.id)})` },
+      ]);
+      expect(structured.notFound).toBeUndefined();
+    }
+
+    expect(
+      yield* call("follow_up_save", { id: srv2Link(there.id), seenAgain: "Seen on dev-hauke." }),
+    ).toMatchObject({ isError: false });
+    expect(
+      yield* call("follow_up_save", {
+        environmentId: home,
+        id: there.id,
+        status: "done",
+        result: "Fixed.",
+      }),
+    ).toMatchObject({ isError: false });
+    expect(yield* read(there.id)).toMatchObject({
+      status: "done",
+      result: "Fixed.",
+      sightings: [
+        {
+          note: "Seen on dev-hauke.",
+          origin: { environmentId: devHauke.environmentId, threadId: devThread },
+        },
+      ],
+    });
+
+    // Without a home, a call stays in this environment's store.
+    const own = yield* call("follow_ups", { query: "kept" });
+    expect(own.structured.followUps.map((row) => row.id)).toEqual([here.id]);
+  }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("an id the asked home lacks names that home, and homes are never mixed", () =>
+  Effect.gen(function* () {
+    const { there, here, read, call } = yield* twoHomes();
+
+    const hereOnly = yield* call("follow_ups", { ids: [there.id, here.id] });
+    expect(hereOnly.structured.followUps.map((row) => row.id)).toEqual([here.id]);
+    expect(hereOnly.structured.notFound).toContain(
+      `${devHauke.environmentId} (this environment) has no ${there.id}.`,
+    );
+    const thereOnly = yield* call("follow_ups", { environmentId: home, ids: [here.id] });
+    expect(thereOnly.structured.notFound).toContain(`srv-2 (${home}) has no ${here.id}.`);
+
+    const saved = yield* call("follow_up_save", { id: there.id, status: "done" });
+    expect(saved).toMatchObject({ isError: true });
+    expect(saved.text).toContain(
+      `Follow-up home ${devHauke.environmentId} (this environment): There is no`,
+    );
+    const savedThere = yield* call("follow_up_save", {
+      environmentId: home,
+      id: here.id,
+      next: "x",
+    });
+    expect(savedThere).toMatchObject({ isError: true });
+    expect(savedThere.text).toContain(`Follow-up home srv-2 (${home}): There is no`);
+
+    // A parent without children is there; one this home lacks is not an empty list.
+    const childless = yield* call("follow_ups", { parentId: here.id });
+    expect(childless.structured.notFound).toBeUndefined();
+    for (const args of [{ parentId: there.id }, { environmentId: home, parentId: here.id }]) {
+      const children = yield* call("follow_ups", args);
+      expect(children.structured.notFound).toContain(`has no ${args.parentId}.`);
+    }
+
+    const mixed = yield* call("follow_up_save", {
+      id: srv2Link(there.id),
+      dependsOn: [`t3-follow-up://${devHauke.environmentId}/${here.id}`],
+    });
+    expect(mixed).toMatchObject({ isError: true });
+    expect((yield* read(there.id)).dependsOn).toEqual([]);
+
+    // A new follow-up stays home: a loose link to another home refuses it instead of moving it.
+    const fresh = { title: "Work matter", lane: "ready", summary: "Plain words.", next: "Do it." };
+    const moved = yield* call("follow_up_save", {
+      ...fresh,
+      links: [{ kind: "came from", target: { type: "followUp", followUpId: srv2Link(there.id) } }],
+    });
+    expect(moved).toMatchObject({ isError: true });
+    const part = yield* call("follow_up_save", { ...fresh, parentId: srv2Link(there.id) });
+    expect(part.isError).toBe(false);
+    expect((yield* read(there.id)).childCounts.total).toBe(1);
+  }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("a home that does not answer is an error with its name", () =>
+  Effect.gen(function* () {
+    const { b, there, call } = yield* twoHomes();
+    // Its address no longer answers as srv-2.
+    yield* Ref.set(b.descriptor, descriptorOf("env:other", "Other"));
+    const failed = yield* call("follow_ups", { ids: [srv2Link(there.id)] });
+    expect(failed).toMatchObject({ isError: true });
+    expect(failed.text).toContain(`Follow-up home srv-2 (${home}):`);
+  }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("a read-only link reads the other home's follow-ups but saves nothing there", () =>
+  Effect.gen(function* () {
+    const { there, read, call } = yield* twoHomes("read-only");
+    const found = yield* call("follow_ups", { ids: [srv2Link(there.id)] });
+    expect(found.structured.followUps.map((row) => row.id)).toEqual([there.id]);
+    const saved = yield* call("follow_up_save", { id: srv2Link(there.id), status: "done" });
+    expect(saved).toMatchObject({ isError: true });
+    expect(saved.text).toContain("read-only access");
+    expect((yield* read(there.id)).status).toBe("open");
+  }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+);
