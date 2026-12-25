@@ -71,6 +71,7 @@ const makePeers = Effect.gen(function* () {
           capabilities: descriptorOf(environmentId, environmentId, {
             appIconBadge: peer.appIconBadge ?? "none",
           }).capabilities,
+          build: "T3 Code test",
         };
       }),
     link: notUsed,

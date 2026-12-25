@@ -14,6 +14,7 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import { McpSchema } from "effect/ai";
 import * as HttpBody from "effect/http/HttpBody";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
@@ -341,7 +342,14 @@ const make = Effect.gen(function* () {
       );
       if (body.error !== undefined) {
         return Result.fail(
-          new OrchestratorMcpFailure({ code: "invalid_request", message: body.error.message }),
+          new OrchestratorMcpFailure({
+            // An internal error there, such as one while it shuts down, doesn't refuse the request.
+            code:
+              body.error.code === McpSchema.INTERNAL_ERROR_CODE
+                ? "orchestration_error"
+                : "invalid_request",
+            message: body.error.message,
+          }),
         );
       }
       if (body.result === undefined) {

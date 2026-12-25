@@ -7,6 +7,7 @@ import {
   withMessageSenderNote,
 } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import type * as DateTime from "effect/DateTime";
 import type { ProviderAdapterSessionRuntime } from "@t3tools/provider-core/server/ProviderAdapter";
 
 export function delegatedCompletionText(taskIds: ReadonlyArray<string>): string {
@@ -118,4 +119,49 @@ export function isUndeliveredMailboxSteer(
       latestProviderTurnForAttempt(projection.providerTurns, run.activeAttemptId)?.status ===
         "completed")
   );
+}
+
+/**
+ * Fork: the row of a prompt whose run goes back to the queue. Clients hide a queued message, not a
+ * notification, so a wake's row waits as one, and starting the run turns it back.
+ */
+export function returnedPromptItem(
+  item: OrchestrationV2TurnItem,
+  message: OrchestrationV2ConversationMessage,
+  now: DateTime.Utc,
+): OrchestrationV2TurnItem | undefined {
+  const waiting = {
+    inputIntent: "queued_turn",
+    status: "pending",
+    startedAt: null,
+    completedAt: null,
+    updatedAt: now,
+  } as const;
+  if (item.type === "user_message") {
+    return item.messageId === message.id ? { ...item, ...waiting } : undefined;
+  }
+  if (
+    item.type !== "notification" ||
+    item.id !== IdAllocator.derive.userTurnItem({ messageId: message.id })
+  )
+    return undefined;
+  return {
+    id: item.id,
+    threadId: item.threadId,
+    runId: item.runId,
+    nodeId: item.nodeId,
+    providerThreadId: item.providerThreadId,
+    providerTurnId: item.providerTurnId,
+    nativeItemRef: item.nativeItemRef,
+    parentItemId: item.parentItemId,
+    ordinal: item.ordinal,
+    title: item.title,
+    type: "user_message",
+    messageId: message.id,
+    text: message.text,
+    attachments: message.attachments,
+    createdBy: message.createdBy,
+    creationSource: message.creationSource,
+    ...waiting,
+  };
 }

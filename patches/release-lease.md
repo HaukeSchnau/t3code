@@ -77,8 +77,9 @@ threads (patches/thread-waits.md). Below 6 hours the updater still waits for an 
   (`<stateDir>/release-lease-restart`), before anything the stop could cut short; the record says
   `forced` when the lease was granted past the restart time. Recovery reads the record in both
   passes and removes it once a startup has recovered. A user's message the provider never accepted
-  is then sent again, as agents' and scheduled tasks' messages already are, instead of waiting for
-  **Resume**: the server held it on purpose. Upstream sends a user's message again too, but only a
+  is then sent again instead of waiting for **Resume**: the server held it on purpose. Prompts
+  nobody typed start again after any restart, if they are still wanted
+  (patches/restart-queue-resume.md). Upstream sends a user's message again too, but only a
   thread's first one, with `continueThreadsAfterServerUpdate` on, within five minutes of a clean
   shutdown; the lease's restart needs none of that. A thread that is snoozed, settled or archived
   still holds it. After a forced restart, startup recovery also stops the thread worlds the worldfs
