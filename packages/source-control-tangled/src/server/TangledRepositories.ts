@@ -453,6 +453,9 @@ const make = Effect.gen(function* () {
     { capacity: 1024, timeToLive: lasting("Infinity") },
   );
 
+  /** The knot may have done what it was asked, though its answer didn't say so. */
+  const isUnclear = ({ reason }: TangledError) =>
+    reason === "unreachable" || reason === "invalid-response";
   /** Someone else changed the record between the read and the write. */
   const overtaken = (error: TangledError) =>
     error.reason === "refused" &&
@@ -598,13 +601,9 @@ const make = Effect.gen(function* () {
         )
         .pipe(
           // Without commits the ticket is no pull request, and nothing would ever show it.
-          Effect.tapError(({ reason }) =>
-            // The knot may have taken the commits, and then the ticket is a pull request.
-            reason === "unreachable" || reason === "invalid-response"
-              ? Effect.logWarning("could not tell whether the knot opened a pull request", {
-                  repository: repository.did,
-                  number: key,
-                })
+          Effect.tapError((error) =>
+            isUnclear(error)
+              ? Effect.void
               : client
                   .write(
                     repository,
@@ -617,6 +616,15 @@ const make = Effect.gen(function* () {
                       Effect.logWarning("could not remove a ticket without commits", { error }),
                     ),
                   ),
+          ),
+          Effect.mapError((error) =>
+            isUnclear(error)
+              ? new TangledError({
+                  ...error,
+                  explanation: `Tangled's answer got lost, so pull request #${key} may be open already. Look for it before you open another one.`,
+                  cause: error,
+                })
+              : error,
           ),
         );
       return Number(key);

@@ -129,11 +129,21 @@ plus the fork lockfile checks.
   there, add it to the config's list. The server's `shared` project has its own
   `sequence.groupOrder`: Vitest rejects a repo-root run (as in `check:changed`) whose projects share
   a group but not a worker count, and `fileParallelism: false` gives it one worker.
+  `apps/server/vitest.config.ts` takes the root config's `include` out and gives each project its own:
+  Vitest appends a project's `include` to an inherited one, so when the 15 Dec sync set one in the
+  root config, `isolated` ran the whole server suite a second time.
 - A test that reads repository files its imports don't show has a `// calder: always` comment line and
   runs every time: `apps/server/src/triage/triagePrompt.test.ts` reads the triage playbook,
   `apps/mobile/src/dependency-graph.test.ts` the whole source tree, and the web and mobile
   `reactCompilerCoverage.test.ts` compile every source file. Keep the comments when upstream changes
   those files, and add one to a test that starts reading files by path.
+- `test-mobile` names `apps/mobile/vitest.config.ts` as a file instead of following its imports. The
+  config holds `new URL("./src", import.meta.url)`, which Calder counts as the whole folder, so every
+  mobile change ran all 296 test files.
+- Tests that open a workflow database on disk use `SqlitePersistence.layerWithoutMigrations`, which has
+  the server's connection settings (WAL, `synchronous = NORMAL`). SQLite's defaults sync the disk several
+  times per commit: one workflow test spent 47 of its 63 seconds in 5,000 syncs, and timed out
+  whenever a host's disk was busy.
 - The web `browser` project runs `*.browser.test.{ts,tsx}` in headless Chromium. Playwright's own
   download does not run on NixOS, so `.#ci` points it at a Nix build of Playwright's headless shell through
   `T3CODE_BROWSER_TEST_CHROMIUM` (see [NixOS CI portability](nixos-ci-portability.md)). It runs as
