@@ -4531,7 +4531,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const thread = yield* projectionStore.getThread(threadId);
     const current = thread.asks ?? [];
     const now = yield* DateTime.now;
-    const told = withHeardSkips(current, run);
+    // A rewind can have taken the run back meanwhile, and with it what the agent heard.
+    const latest = yield* projectionStore.getRun(threadId, run.id);
+    if (latest?.status !== "completed") return;
+    const told = withHeardSkips(current, latest);
     const withdrawn = withdrawFailedRunAsks(told, run, now);
     const message =
       withdrawn === told

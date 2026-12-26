@@ -137,10 +137,11 @@ declare what they need, and nothing reads their messages for questions.
     completes, so the next one names the skip again.
   - `skipHeardIn` takes its place when that very attempt completes (`withHeardSkips`). A rewind of that
     run owes the skip again (`asksAfterRewind`).
-  - `outOfContext` marks an ask the agent doesn't know: from before a cleared conversation
-    (`threadAfterClear`, in the commit that starts the run, so also when that run stops or fails), or asked in a
-    run since rewound. Nothing is owed on it. A rewind of the clearing run, or the agent asking on that
-    page again, brings it back.
+  - `outOfContext` marks an ended ask the agent doesn't know: from before a cleared conversation
+    (`threadAfterClear`, in the commit that starts the run, so also when that run stops or fails), or
+    asked in a run since rewound. Nothing is owed on it. A rewind of the clearing run brings it back. An
+    ask still open is never marked, since the user's next message names it to the agent (`openAsksNote`),
+    who then has to hear of a skip too.
 
   A steer names what the turn's prompt didn't and records nothing, since it can go unread; several
   steers in one turn repeat it. A command's prompt and a scheduled run's own session name nothing. An

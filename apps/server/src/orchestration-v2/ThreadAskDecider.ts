@@ -300,11 +300,7 @@ export function decideThreadAskCommand(input: {
             open.source.runId === source.runId
             ? thread
             : withAsks(
-                asks.map((ask) => {
-                  if (ask !== open) return ask;
-                  const { outOfContext: _askedAgain, ...known } = ask;
-                  return { ...known, source, text: command.text };
-                }),
+                asks.map((ask) => (ask === open ? { ...ask, source, text: command.text } : ask)),
               );
         }
         next = [...asks, raised];
@@ -779,14 +775,17 @@ export function withHeardSkips(
     : asks;
 }
 
-/** The thread as `runId` opens a cleared conversation, which knows no ask but its own. */
+/**
+ * The thread as `runId` opens a cleared conversation, which doesn't know the asks that ended before.
+ * An open one it still hears of (`openAsksNote`).
+ */
 export function threadAfterClear(
   thread: OrchestrationV2AppThread,
   runId: RunId,
   now: DateTime.Utc,
 ): OrchestrationV2AppThread {
   const asks = thread.asks ?? [];
-  const forgotten = (ask: ThreadAsk) => ask.outOfContext === undefined;
+  const forgotten = (ask: ThreadAsk) => ask.status !== "open" && ask.outOfContext === undefined;
   return asks.some(forgotten)
     ? {
         ...thread,
@@ -797,8 +796,8 @@ export function threadAfterClear(
 }
 
 /**
- * The asks after a rewind of these runs. The agent no longer knows what they asked, knows again what
- * they had cleared, and has not heard of the skips they told it.
+ * The asks after a rewind of these runs. The agent no longer knows what they asked unless it is still
+ * open, knows again what they had cleared, and has not heard of the skips they told it.
  */
 export function asksAfterRewind(
   asks: ReadonlyArray<ThreadAsk>,
@@ -806,7 +805,7 @@ export function asksAfterRewind(
 ): ReadonlyArray<ThreadAsk> {
   const next = asks.map((ask): ThreadAsk => {
     const { outOfContext, skipHeardIn, ...known } = ask;
-    if (ask.source.runId !== undefined && rewound.has(ask.source.runId)) {
+    if (ask.status !== "open" && ask.source.runId !== undefined && rewound.has(ask.source.runId)) {
       return { ...ask, outOfContext: ask.source.runId };
     }
     const cleared = outOfContext !== undefined && !rewound.has(outOfContext);

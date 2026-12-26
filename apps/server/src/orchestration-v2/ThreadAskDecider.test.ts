@@ -310,26 +310,33 @@ describe("decideThreadAskCommand", () => {
     expect(decide(heard, raise("new", page("render-new"))).asks?.at(0)?.id).toBe("ask-1");
   });
 
-  it("keeps a skip from an agent whose conversation was cleared since it asked", () => {
-    const cleared = threadAfterClear(
-      thread({ asks: [open("old", page("render-1"), 1)] }),
-      RunId.make("run-now"),
-      now,
-    );
-    const withOwn = thread({ asks: [...(cleared.asks ?? []), open("own", turnEnd("run-now"), 2)] });
-    const skipped = (from: OrchestrationV2AppThread) =>
-      decide(from, { type: "thread.ask.dismiss", commandId: CommandId.make("skip-all"), threadId })
-        .asks?.filter(isSkipped)
-        .map((ask) => ask.id);
-    expect(skipped(withOwn)).toEqual(["own"]);
-    // A rewind to before the clearing run brings the old ask back and takes that run's own away.
-    const rewound = asksAfterRewind(withOwn.asks ?? [], new Set([RunId.make("run-now")]));
-    expect(skipped(thread({ asks: [...rewound] }))).toEqual(["old"]);
-    // The agent asks on that page again.
-    expect(skipped(decide(withOwn, raise("p2", page("render-1"), "Pick one")))).toEqual([
-      "old",
-      "own",
+  it("keeps a skip from before a clear or a rewind from the agent, but not one made after", () => {
+    const run = RunId.make("run-1");
+    const skip = (from: OrchestrationV2AppThread, id: string) =>
+      decide(from, {
+        type: "thread.ask.dismiss",
+        commandId: CommandId.make(`skip:${id}`),
+        threadId,
+        askId: ThreadAskId.make(id),
+      });
+    const owed = (asks: ReadonlyArray<ThreadAsk> | null | undefined) =>
+      asks?.filter(isSkipped).map((ask) => ask.id);
+    const asked = thread({
+      asks: [open("before", turnEnd("run-1"), 1), open("after", turnEnd("run-1"), 2)],
+    });
+    const skipped = skip(asked, "before");
+
+    const cleared = threadAfterClear(skipped, RunId.make("run-now"), now);
+    expect(owed(cleared.asks)).toEqual([]);
+    // The new conversation still hears of the open one, so also that it was skipped.
+    expect(owed(skip(cleared, "after").asks)).toEqual(["after"]);
+    expect(owed(asksAfterRewind(cleared.asks ?? [], new Set([RunId.make("run-now")])))).toEqual([
+      "before",
     ]);
+
+    const rewound = thread({ asks: [...asksAfterRewind(skipped.asks ?? [], new Set([run]))] });
+    expect(owed(rewound.asks)).toEqual([]);
+    expect(owed(skip(rewound, "after").asks)).toEqual(["after"]);
   });
 
   it("keeps a lost question until the reply that answers it runs, outside the resolved ones", () => {
