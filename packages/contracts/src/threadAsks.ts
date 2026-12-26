@@ -155,10 +155,10 @@ export const ThreadAsk = Schema.Struct({
   /** What `answeredBy` picked, as its record said. Absent when it picked nothing. */
   answer: Schema.optional(ThreadAskAnswer),
   /**
-   * On an ask the user skipped: the message whose prompt told the agent, or null until one did.
+   * On an ask the user skipped: the last run whose prompt told the agent, or null until one did.
    * Absent on asks dismissed before skips reached the agent.
    */
-  skipToldBy: Schema.optional(Schema.NullOr(MessageId)),
+  skipToldIn: Schema.optional(Schema.NullOr(RunId)),
   /**
    * A page ask's record of what each version of the page showed, newest last and bounded: the
    * line, or null for none. A page's send answers with the line its version showed. Absent on

@@ -14,6 +14,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { withMessageSenderNote } from "@t3tools/contracts/orchestrationV2";
+import type { ThreadAsk } from "@t3tools/contracts/threadAsks";
 import type * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -29,7 +30,7 @@ import { isLaunchCompletion, withMessageReferences } from "./NotificationMailbox
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import { agentMustGet, isAskAnswer, skippedAsksNote, withOpenAsks } from "./ThreadAskDecider.ts";
-import { type OnSkipsTold, untoldSkips } from "./untoldSkips.ts";
+import { untoldSkips } from "./untoldSkips.ts";
 
 const INTERRUPT_CONFIRMATION_TIMEOUT = "2 seconds";
 
@@ -71,7 +72,6 @@ export interface ProviderTurnControlServiceV2Shape {
     readonly providerTurnId: ProviderTurnId;
     readonly messageId: MessageId;
     readonly modelSelection?: ModelSelection;
-    readonly onSkipsTold?: OnSkipsTold;
   }) => Effect.Effect<void, ProviderTurnControlError>;
   /** Best effort: a turn that ended or moved sessions picks the selection up when it next starts. */
   readonly applyModelSelection: (input: {
@@ -445,11 +445,22 @@ export const layer: Layer.Layer<
           const thread = yield* projections.getThread(input.threadId);
           const asks = isAskAnswer(message) ? thread.asks : undefined;
           const lostQuestions = lostQuestionsAnsweredBy(message.id, asks);
-          // A fresh session never raised the thread's asks.
-          const skipped = run.freshContext
-            ? []
-            : yield* untoldSkips(projections, thread, message.id);
-          const skippedNote = skippedAsksNote(skipped);
+          // Those no prompt named yet. A steer can go unread, so it leaves telling them to the next prompt too.
+          const isUnnamed = (ask: ThreadAsk) => ask.skipToldIn === null;
+          const skippedNote = thread.asks?.some(isUnnamed)
+            ? skippedAsksNote(
+                untoldSkips(
+                  {
+                    ...(yield* projections.getThreadRecords(input.threadId, ["runs", "turnItems"], {
+                      turnItemTypes: ["user_message"],
+                    })),
+                    asks: thread.asks.filter(isUnnamed),
+                  },
+                  run,
+                  loaded.providerThread.id,
+                ),
+              )
+            : "";
           yield* loaded.session.value
             .steerTurn({
               threadId: input.threadId,
@@ -522,14 +533,6 @@ export const layer: Layer.Layer<
                 }),
               ),
             );
-          if (skipped.length > 0) {
-            yield* (
-              input.onSkipsTold?.({
-                askIds: skipped.map((ask) => ask.id),
-                messageId: message.id,
-              }) ?? Effect.void
-            );
-          }
         },
         (effect, input) =>
           effect.pipe(

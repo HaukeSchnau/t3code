@@ -77,7 +77,7 @@ function trimAsks(
 ): Array<ThreadAsk> {
   const outsideBudget = (ask: ThreadAsk) =>
     ask.status === "open" ||
-    ask.skipToldBy === null ||
+    ask.skipToldIn === null ||
     (ask.lostQuestion !== undefined &&
       ask.answeredBy !== undefined &&
       waitingReplyIds.has(ask.answeredBy));
@@ -116,7 +116,7 @@ const resolve = (
 /** Ends an ask the user skipped. The agent has to hear of it, unless T3 raised it about a failure. */
 const skip = (ask: ThreadAsk, now: DateTime.Utc): ThreadAsk => ({
   ...resolve(ask, "dismissed", now),
-  ...(ask.failedRun === undefined ? { skipToldBy: null } : {}),
+  ...(ask.failedRun === undefined ? { skipToldIn: null } : {}),
 });
 
 /** The options with their ids. A label `previous` had keeps its id; a new one gets an unused id. */
@@ -346,7 +346,7 @@ export function decideThreadAskCommand(input: {
     case "thread.ask.skips-told": {
       const told = (ask: ThreadAsk) => isSkipped(ask) && command.askIds.includes(ask.id);
       return asks.some(told)
-        ? withAsks(asks.map((ask) => (told(ask) ? { ...ask, skipToldBy: command.messageId } : ask)))
+        ? withAsks(asks.map((ask) => (told(ask) ? { ...ask, skipToldIn: command.runId } : ask)))
         : thread;
     }
     case "thread.ask.dismiss": {
@@ -701,9 +701,12 @@ export function cancelledReplyEvents(input: {
   ];
 }
 
-/** An ask can quote a page or an issue, so its text neither closes the note nor runs a command. */
+/** An ask can quote a page or an issue, so its text neither closes the note nor runs a command or a skill. */
 const quotedAskText = (text: string) =>
-  JSON.stringify(quoteSlashCommands(text)).replaceAll("<", "\\u003c").replaceAll(">", "\\u003e");
+  JSON.stringify(quoteSlashCommands(text)).replace(
+    /[<>$]/g,
+    (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
 
 /** The open asks the agent gets with a user's message, so it closes those the message answered. */
 export const openAsksNote = (
@@ -752,7 +755,7 @@ export function withOpenAsks(
 
 /** Whether the user skipped the ask (Skip, or settling the thread) and the agent must hear. */
 export const isSkipped = (ask: ThreadAsk) =>
-  ask.status === "dismissed" && ask.skipToldBy !== undefined;
+  ask.status === "dismissed" && ask.skipToldIn !== undefined;
 
 /** Tells the agent which of its asks the user skipped, or "" without any. */
 export const skippedAsksNote = (skipped: ReadonlyArray<ThreadAsk>): string =>

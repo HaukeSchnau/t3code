@@ -127,15 +127,18 @@ declare what they need, and nothing reads their messages for questions.
   continuations (Resume, automatic retries), commands (`isSlashCommand`) and messages with no text,
   attachment or context end not even those, and bring no list, nor does a command with attachments. Clients send `/compact` just ahead of
   a reply to a stale session, so it must leave the asks to that reply.
-- Skip means: don't do it and don't ask again. Settling the thread means the same for
-  all it asked. The agent hears of it with the next prompt or steer of the thread's own session,
-  whoever sent it (`skippedAsksNote`); a fresh session and a command bring nothing. Skipping wakes no
-  idle agent. The ask records it: `skipToldBy` is null from the skip on, and names the message once
-  the provider took it (`thread.ask.skips-told`). Run times can't tell: a run queued before the skip,
-  one stopped before its prompt left and a scheduled run's own session all look like a turn that told
-  the agent. When the provider dropped that very message unread, the next prompt tells it again
-  (`untoldSkips.ts`), so a crash can tell a skip twice but none gets lost. A dismissed failed run's
-  ask brings no note, since T3 raised it, nor does an ask dismissed before the record existed.
+- Skip means: don't do it and don't ask again. Settling the thread means the same for all it asked.
+  Skipping wakes no idle agent. The agent hears of it at least once (`untoldSkips.ts`): every prompt of
+  the conversation that raised the ask names it (`skippedAsksNote`) until a run whose prompt did so
+  completed there. The ask records that run (`skipToldIn`, `thread.ask.skips-told`). A prompt that was
+  dropped, replaced by a restart or failed never completed, so the next one tells it again. A steer
+  names what no prompt named yet and records nothing, since it can go unread; several steers in one
+  turn repeat it. Told twice, a skip costs a line; told never, the agent does what the user declined.
+  A command's prompt, a scheduled run's own session and a conversation cleared since the ask bring
+  nothing and count for nothing. An ask a skip ended stays outside the budget of resolved asks until
+  a prompt named it. A dismissed failed run's ask brings no note, since T3 raised it, nor does an ask
+  dismissed before the record existed. An agent that rewords an open ask keeps its id, so a menu
+  opened on the old words skips the new ones: that errs on the side of not doing it.
 - Cancelling the queued reply that answered asks passes them to the user's next reply sent after
   the ask (a reply bound to an ask takes only that ask, and only while its run is still queued, so a run that started, failed or ended keeps what it was told), or opens them again when there is none, because the agent never got the reply.
   Editing the queued reply into a command does the same, since a command answers no ask. An ask

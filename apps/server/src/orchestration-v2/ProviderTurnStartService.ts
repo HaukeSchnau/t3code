@@ -2239,13 +2239,19 @@ export const layer: Layer.Layer<
             pullRequests: projection.thread.pullRequests,
             compactionMessageIds: compactionMessageIds(),
           });
-      // A command's prompt carries no note, and a scheduled run's session never raised the thread's asks.
-      const skippedAsks =
-        run.freshContext ||
-        continuedScheduledSession(run) ||
-        compactionMessageIds().has(run.userMessageId)
-          ? []
-          : yield* untoldSkips(projectionStore, projection.thread, message.id);
+      const skippedAsks = compactionMessageIds().has(run.userMessageId)
+        ? []
+        : untoldSkips(
+            {
+              runs: projection.runs,
+              turnItems: projection.turnItems,
+              asks: projection.thread.asks,
+            },
+            run,
+            providerThread.id,
+          );
+      const skippedNote = skippedAsksNote(skippedAsks);
+      let namedSkips = false;
       const turnContext = [
         pendingMoveNote(projection, run),
         !compactionMessageIds().has(run.userMessageId) &&
@@ -2259,7 +2265,7 @@ export const layer: Layer.Layer<
         stoppedPullRequestWatches.length === 0
           ? ""
           : stoppedPullRequestWatchesNote(stoppedPullRequestWatches),
-        skippedAsksNote(skippedAsks),
+        skippedNote,
         scheduledContext,
       ]
         .filter((part) => part !== "")
@@ -3654,6 +3660,7 @@ export const layer: Layer.Layer<
           const requestText =
             turnInput.resume && prompted && ownText === "" ? RESUME_PROMPT : ownText;
           const text = slashCommand ? ownText : withInlineContext(context, requestText);
+          namedSkips = skippedNote !== "" && text.includes(skippedNote);
           let offerRecorded = false;
           const onPromptOffer = Effect.suspend(() => {
             // An adapter can send the same prompt again, also after its delivery was recorded.
@@ -3725,12 +3732,10 @@ export const layer: Layer.Layer<
                 : Effect.void,
             ),
           );
-          if (skippedAsks.length > 0) {
+          if (namedSkips) {
             yield* (
-              input.onSkipsTold?.({
-                askIds: skippedAsks.map((ask) => ask.id),
-                messageId: message.id,
-              }) ?? Effect.void
+              input.onSkipsTold?.({ askIds: skippedAsks.map((ask) => ask.id), runId: run.id }) ??
+              Effect.void
             );
           }
           // Serialize acceptance writes against dropped-terminal restoration so neither overwrites the other.
