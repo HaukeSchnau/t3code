@@ -155,6 +155,13 @@ export function ThreadFrontPage(props: {
   const [settled, setSettled] = useState<string | null>(null);
   const isNext = shown.attachmentId !== frontPage.attachmentId;
   if (isNext && settled === frontPage.attachmentId) setShown(frontPage);
+  // Versions that loaded once more, because the reader changed the page on screen meanwhile.
+  const [reloaded, setReloaded] = useState<ReadonlySet<string>>(new Set());
+  const takeOver = (version: string, isLatest: () => boolean) =>
+    setTimeout(() => {
+      if (isLatest() || reloaded.has(version)) setSettled(version);
+      else setReloaded((current) => new Set(current).add(version));
+    }, FRONT_PAGE_SETTLE_MS);
   return (
     <div
       className="scrollbar-gutter-both absolute inset-0 overflow-x-hidden overflow-y-auto overscroll-y-contain [overflow-anchor:none]"
@@ -179,7 +186,7 @@ export function ThreadFrontPage(props: {
               };
               return (
                 <div
-                  key={version.attachmentId}
+                  key={`${version.attachmentId}:${reloaded.has(version.attachmentId)}`}
                   className={cn(waits && "invisible absolute inset-x-0 top-0")}
                   inert={waits}
                 >
@@ -188,10 +195,9 @@ export function ThreadFrontPage(props: {
                     htmlRender={{ ...htmlRender, attachmentId: version.renderId }}
                     versions={[{ itemId: version.attachmentId, htmlRender }]}
                     threadRef={props.threadRef}
+                    behind={waits}
                     onPageShown={
-                      waits
-                        ? () => setTimeout(setSettled, FRONT_PAGE_SETTLE_MS, version.attachmentId)
-                        : undefined
+                      waits ? (isLatest) => takeOver(version.attachmentId, isLatest) : undefined
                     }
                     onAsksShown={waits ? undefined : props.onAsksShown}
                     onSendMessage={props.onSendMessage}

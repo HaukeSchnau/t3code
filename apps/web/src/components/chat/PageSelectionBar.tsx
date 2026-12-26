@@ -47,7 +47,11 @@ export function PageSelectionBar({ threadRef }: { readonly threadRef: ScopedThre
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- times what is on screen, which a page may swap just before a press
   useEffect(() => {
     const timer = setTimeout(setSettled, SELECTIONS_SETTLE_MS, shown);
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      // What comes back after a change waits again.
+      setSettled(null);
+    };
   }, [shown]);
   if (!listed) return null;
 

@@ -104,8 +104,10 @@ export function HtmlRenderFrame(props: {
   readonly versions: ReadonlyArray<HtmlRenderVersionEntry>;
   readonly threadRef: ScopedThreadRef | undefined;
   readonly onFullscreenChange?: (fullscreen: boolean) => void;
-  /** The page has drawn itself. */
-  readonly onPageShown?: (() => void) | undefined;
+  /** Loads behind the version on screen, whose saved state it must not write over. */
+  readonly behind?: boolean | undefined;
+  /** The page has drawn itself. `isLatest` says whether it opened with the latest save. */
+  readonly onPageShown?: ((isLatest: () => boolean) => void) | undefined;
   /** Which asks the page's live parts show. */
   readonly onAsksShown?: ((askIds: ReadonlyArray<string>) => void) | undefined;
   /** `version` is the attachment id of the version the reader sent from. */
@@ -134,6 +136,7 @@ export function HtmlRenderFrame(props: {
     renderId,
     title: shown.title,
     version: shown.attachmentId,
+    behind: props.behind,
     onSendMessage: props.onSendMessage,
   });
   const frameEnvironmentId = stateTarget?.environmentId;
@@ -217,7 +220,7 @@ function HtmlRenderVersionFrame(props: {
   /** The page's identity for full-screen requests made outside the frame. */
   readonly openTarget: HtmlRenderOpenTarget | undefined;
   readonly onFullscreenChange?: ((fullscreen: boolean) => void) | undefined;
-  readonly onPageShown?: (() => void) | undefined;
+  readonly onPageShown?: ((isLatest: () => boolean) => void) | undefined;
   readonly onAsksShown?: ((askIds: ReadonlyArray<string>) => void) | undefined;
 }) {
   const gt = useGT();
@@ -232,6 +235,7 @@ function HtmlRenderVersionFrame(props: {
   const [contentHeight, setContentHeight] = useState(() =>
     measuredContentHeights.get(attachmentId),
   );
+  const [openedWith] = useState(props.readState);
   // The page reports its height once it has loaded; before that the reader sees nothing.
   const [pageShown, setPageShown] = useState(false);
   const observeBox = (box: HTMLDivElement) => {
@@ -328,7 +332,7 @@ function HtmlRenderVersionFrame(props: {
               rememberContentHeight(attachmentId, height);
               setContentHeight(height);
               setPageShown(true);
-              if (!pageShown) props.onPageShown?.();
+              if (!pageShown) props.onPageShown?.(() => props.readState() === openedWith);
             }}
             onFullscreenChange={onFullscreenChange}
           />
@@ -390,6 +394,7 @@ export function useHtmlRenderPageBridge(props: {
   readonly title: string;
   /** The shown version's attachment id, which each send names. */
   readonly version: string;
+  readonly behind?: boolean | undefined;
   readonly onSendMessage:
     | ((text: string, context: OrchestrationMessageContext, version: string) => Promise<void>)
     | undefined;
@@ -442,7 +447,9 @@ export function useHtmlRenderPageBridge(props: {
               ? undefined
               : (message) => onSendMessage(message.text, message.context, props.version),
           onStateSaved: (state) => {
-            if (stateTarget !== undefined) htmlRenderStateStore.save(stateTarget, state);
+            if (stateTarget !== undefined && props.behind !== true) {
+              htmlRenderStateStore.save(stateTarget, state);
+            }
           },
           onPick: onSendMessage === undefined ? undefined : select,
         };

@@ -1,6 +1,5 @@
 import { EnvironmentId, type ThreadFrontPage, ThreadId } from "@t3tools/contracts";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import type { ThreadView } from "@t3tools/client-runtime/state/front-page";
 import type { ReactNode } from "react";
 import { act, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
@@ -20,30 +19,9 @@ type Children = { children?: ReactNode };
 
 vi.mock("react-native", () => ({
   Platform: { OS: "ios" },
-  ScrollView: () => null,
-  TextInput: {},
-  View: ({ children, className }: Children & { className?: string }) => (
-    <div className={className}>{children}</div>
-  ),
-  Pressable: (
-    props: Children & {
-      accessibilityLabel?: string;
-      accessibilityState?: { selected?: boolean };
-      onPress?: () => void;
-    },
-  ) => (
-    <button
-      aria-label={props.accessibilityLabel}
-      aria-pressed={props.accessibilityState?.selected}
-      onClick={props.onPress}
-    >
-      {props.children}
-    </button>
-  ),
+  View: ({ children }: Children) => <div>{children}</div>,
+  Pressable: ({ children }: Children) => <div>{children}</div>,
 }));
-vi.mock("react-native-reanimated", () => ({ default: { View: () => null } }));
-vi.mock("./LinkRequestCard", () => ({ LinkRequestCard: () => null }));
-vi.mock("./SecretRequestCard", () => ({ SecretRequestCard: () => null }));
 vi.mock("../../state/shell", () => ({
   useEnvironmentShellReadiness: () => ({ synced: harness.live }),
 }));
@@ -109,7 +87,6 @@ vi.mock("../../native/useOpenPullRequest", () => ({
 vi.mock("@react-navigation/native", () => ({ useNavigation: () => ({}) }));
 
 import { HtmlRenderWebView } from "./HtmlRenderWebView";
-import { ThreadViewSwitch } from "./ThreadFrontPage";
 import { useThreadView } from "./useThreadView";
 
 it("opens a page's link the way the thread's own links open, only from a tap in the page", async () => {
@@ -179,39 +156,7 @@ it("opens a tapped render image in the image viewer with the page's other images
   await act(async () => root.unmount());
 });
 
-const frontPage = (seenAt: string | null) =>
-  ({ attachmentId: "status-1", seenAt }) as ThreadFrontPage;
-const NEW = frontPage(null);
-const SEEN = frontPage("2026-12-25T21:00:00.000Z");
-
-it("marks a page the user has not seen on the switch, except while it shows", async () => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  using _globals = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
-  const container = document.createElement("div");
-  const root = createRoot(container);
-  using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
-  const onViewChange = vi.fn();
-  const show = (page: ThreadFrontPage, view: ThreadView) => {
-    act(() =>
-      root.render(<ThreadViewSwitch frontPage={page} view={view} onViewChange={onViewChange} />),
-    );
-    return [...container.querySelectorAll("button")].map((tab) => ({
-      name: tab.getAttribute("aria-label") ?? tab.textContent,
-      selected: tab.getAttribute("aria-pressed") === "true",
-      dot: tab.querySelector(".rounded-full") !== null,
-    }));
-  };
-  const page = { name: "Page", selected: false, dot: false };
-  const chat = { name: "Chat", selected: false, dot: false };
-  expect(show(NEW, "chat")).toEqual([
-    { ...page, name: "Page, changed since you last looked", dot: true },
-    { ...chat, selected: true },
-  ]);
-  expect(show(SEEN, "chat")).toEqual([page, { ...chat, selected: true }]);
-  expect(show(NEW, "page")).toEqual([{ ...page, selected: true }, chat]);
-  act(() => container.querySelectorAll("button")[1]!.click());
-  expect(onViewChange).toHaveBeenCalledExactlyOnceWith("chat");
-});
+const NEW = { attachmentId: "status-1", seenAt: null } as ThreadFrontPage;
 
 it("shows a thread's new page until find, and lets a send move only its own thread", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);

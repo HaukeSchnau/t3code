@@ -7,6 +7,7 @@ import {
   scopedThreadKey,
 } from "@t3tools/client-runtime/environment";
 import type { HtmlRenderPick } from "@t3tools/client-runtime/html-render";
+import { FRONT_PAGE_SETTLE_MS } from "@t3tools/client-runtime/state/front-page";
 import { selectedOnPage } from "@t3tools/client-runtime/state/page-selections";
 import {
   type AgentSessionImportInput,
@@ -1975,4 +1976,78 @@ it("keeps the reader's place on the page, and counts it as seen only in a focuse
   await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
   await userEvent.click(viewButton("Page"));
   await vi.waitFor(() => expect(scroller().scrollTop).toBe(900), { timeout: 8_000 });
+});
+
+it("keeps what the reader does on the page while its next version loads behind it", async () => {
+  await page.viewport(1400, 900);
+  // Its own ids, since the app remembers a version's address.
+  const first = {
+    ...NEW_PAGE,
+    renderId: HtmlRenderId.make("behind"),
+    attachmentId: HtmlRenderId.make("behind-1"),
+  };
+  const next = { ...first, attachmentId: HtmlRenderId.make("behind-2"), title: "Status 2" };
+  const thread = { ...threadWithHistory("front-page-behind", 1), frontPage: first };
+  const urlOf = (body: string) =>
+    URL.createObjectURL(
+      new Blob([injectHtmlRenderBootstrap(`<!doctype html><title>Status</title>${body}`)], {
+        type: "text/html",
+      }),
+    );
+  const urls: Record<string, string> = {
+    "behind-1": urlOf(`<button onclick="localStorage.setItem('done', 'yes')">Tick it off</button>`),
+    "behind-2": urlOf(`<p></p><script>
+      localStorage.setItem("opened", "2");
+      document.querySelector("p").textContent = "Done: " + localStorage.getItem("done");
+    </script>`),
+  };
+  using _asset = answerRpc(
+    WS_METHODS.assetsCreateUrl,
+    (input: { readonly resource: { readonly attachmentId: string } }) =>
+      Effect.succeed({
+        relativeUrl: urls[input.resource.attachmentId],
+        expiresAt: 4_000_000_000_000,
+      }),
+  );
+  using _state = answerRpc(WS_METHODS.htmlRenderGetState, () => Effect.succeed({}));
+  using _seen = answerRpc(WS_METHODS.htmlRenderMarkSeen, () => Effect.succeed({}));
+  const saved = vi.fn();
+  using _save = answerRpc(WS_METHODS.htmlRenderSetState, (input: { readonly state: unknown }) => {
+    saved(input.state);
+    return Effect.succeed({});
+  });
+  using _environment = installFakeEnvironment([thread]);
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  const frame = (title: string) => page.frameLocator(page.getByTitle(title, { exact: true }));
+  const tick = frame("Status").getByRole("button", { name: "Tick it off" });
+  await expect.element(page.getByTitle("Status", { exact: true })).toBeVisible();
+
+  // The loaded version waits for its turn as long as the test wants.
+  const turns: Array<() => void> = [];
+  const later = window.setTimeout.bind(window);
+  using _turns = vi.spyOn(window, "setTimeout").mockImplementation(((
+    run: () => void,
+    ms: number,
+    ...args: []
+  ) => {
+    if (ms === FRONT_PAGE_SETTLE_MS && new Error().stack?.includes("ThreadFrontPage")) {
+      turns.push(run);
+      return 0;
+    }
+    return later(run, ms, ...args);
+  }) as typeof window.setTimeout);
+  using _next = installFakeEnvironment([{ ...thread, frontPage: next }]);
+  await vi.waitFor(() => expect(turns).toHaveLength(1));
+  await userEvent.click(tick);
+  await vi.waitFor(() => expect(saved).toHaveBeenCalledWith({ done: "yes" }));
+  act(() => turns[0]!());
+  await vi.waitFor(() => expect(turns).toHaveLength(2));
+  act(() => turns[1]!());
+  await expect.element(page.getByTitle("Status", { exact: true })).not.toBeInTheDocument();
+  // An assertion can't look into a sandboxed frame. An action can, and waits for what it needs.
+  await frame("Status 2").getByText("Done: yes").hover();
+  // The hidden version saved nothing of its own, which leaving the page would send.
+  await userEvent.click(viewButton("Chat"));
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  expect(saved.mock.calls).toEqual([[{ done: "yes" }]]);
 });

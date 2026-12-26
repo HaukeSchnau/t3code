@@ -134,6 +134,8 @@ export interface HtmlRenderBridgeTarget {
   readonly renderId: string;
   /** The version shown, which each send names, so the server binds it to that version's ask. */
   readonly attachmentId: string;
+  /** Loads behind the version on screen, whose saved state it must not write over. */
+  readonly behind?: boolean | undefined;
   /** Replaces queueing the page's message in the thread's outbox. */
   readonly send?: HtmlRenderSend | undefined;
 }
@@ -164,7 +166,7 @@ function useHtmlRenderSavedState(target: HtmlRenderBridgeTarget | undefined) {
       query.data ??
       NO_STATE,
     save: (state: HtmlRenderState) => {
-      if (target !== undefined) htmlRenderStateStore.save(target, state);
+      if (target !== undefined && target.behind !== true) htmlRenderStateStore.save(target, state);
     },
   };
 }
@@ -192,8 +194,11 @@ type HtmlRenderWebViewProps = {
     | undefined;
   readonly onLoad?: () => void;
   readonly onLoadError?: () => void;
-  /** The page loaded and drew itself (true), or its document restarted or unmounted (false). */
-  readonly onLoadedChange?: (loaded: boolean) => void;
+  /**
+   * The page loaded and drew itself (true), or its document restarted or unmounted (false).
+   * `isLatest` says whether what it opened with is still the latest save.
+   */
+  readonly onLoadedChange?: (loaded: boolean, isLatest?: () => boolean) => void;
   /** Which open asks the page shows. */
   readonly onAsksShown?: ((askIds: ReadonlyArray<string>) => void) | undefined;
 };
@@ -372,7 +377,7 @@ function HtmlRenderPage(
     if (height !== undefined) {
       if (!loaded) {
         setLoaded(true);
-        props.onLoadedChange?.(true);
+        props.onLoadedChange?.(true, () => props.saved.read() === pageState);
         props.onLoad?.();
         shownTheme.current = initialTheme;
         if (theme !== initialTheme) post(htmlRenderThemeMessage(theme));
@@ -493,8 +498,11 @@ export function ThreadHtmlRender(props: {
   readonly bare?: boolean;
   /** Shown on a triage card: the page's sends, also full screen, wait their turn with the card's. */
   readonly triage?: boolean;
-  /** The page has drawn itself. */
-  readonly onShown?: (() => void) | undefined;
+  readonly behind?: boolean;
+  /** The page has drawn itself. `isLatest` says whether it opened with the latest save. */
+  readonly onShown?: ((isLatest: () => boolean) => void) | undefined;
+  /** The page can't load, and offers to try again in its place. */
+  readonly onUnavailable?: (() => void) | undefined;
   readonly onAsksShown?: ((askIds: ReadonlyArray<string>) => void) | undefined;
 }) {
   const gt = useGT();
@@ -510,6 +518,7 @@ export function ThreadHtmlRender(props: {
     threadId: props.threadId,
     renderId: props.render.attachmentId,
     attachmentId,
+    behind: props.behind,
     send: props.triage
       ? triagePageSend({ environmentId: props.environmentId, threadId: props.threadId })
       : undefined,
@@ -548,6 +557,11 @@ export function ThreadHtmlRender(props: {
       else setAttempt((value) => value + 1);
     });
   };
+  const reportUnavailable = useEffectEvent(() => props.onUnavailable?.());
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells whoever hides this version that only its own reload button leads on
+  useEffect(() => {
+    if (failed) reportUnavailable();
+  }, [failed]);
   const select = (next: number) => {
     retried.current = false;
     setFailed(false);
@@ -657,9 +671,9 @@ export function ThreadHtmlRender(props: {
             onContentHeight={(contentHeight) => props.onContentHeight(attachmentId, contentHeight)}
             onFocusRect={props.onFocusRect}
             onLoadError={handleLoadError}
-            onLoadedChange={(loaded) => {
+            onLoadedChange={(loaded, isLatest) => {
               setLoadedDocument(loaded ? documentKey : null);
-              if (loaded) props.onShown?.();
+              if (loaded && isLatest !== undefined) props.onShown?.(isLatest);
             }}
             onAsksShown={props.onAsksShown}
           />

@@ -106,6 +106,13 @@ export function ThreadFrontPage(props: {
   const [settled, setSettled] = useState<string | null>(null);
   const isNext = shown.attachmentId !== frontPage.attachmentId;
   if (isNext && settled === frontPage.attachmentId) setShown(frontPage);
+  // Versions that loaded once more, because the reader changed the page on screen meanwhile.
+  const [reloaded, setReloaded] = useState<ReadonlySet<string>>(new Set());
+  const takeOver = (version: string, isLatest: () => boolean) =>
+    setTimeout(() => {
+      if (isLatest() || reloaded.has(version)) setSettled(version);
+      else setReloaded((current) => new Set(current).add(version));
+    }, FRONT_PAGE_SETTLE_MS);
   const scroller = useRef<ScrollViewInstance>(null);
   // Until the first scroll event, the page rests below the bar.
   const scrolled = useRef({
@@ -219,7 +226,7 @@ export function ThreadFrontPage(props: {
                 };
                 return (
                   <View
-                    key={version.attachmentId}
+                    key={`${version.attachmentId}:${reloaded.has(version.attachmentId)}`}
                     pointerEvents={waits ? "none" : "auto"}
                     aria-hidden={waits}
                     className={cn(waits && "absolute inset-x-0 top-0 opacity-0")}
@@ -238,12 +245,11 @@ export function ThreadFrontPage(props: {
                           setHeights((current) => ({ ...current, [attachmentId]: height }))
                         }
                         onFocusRect={revealField}
+                        behind={waits}
                         onShown={
-                          waits
-                            ? () =>
-                                setTimeout(setSettled, FRONT_PAGE_SETTLE_MS, version.attachmentId)
-                            : undefined
+                          waits ? (isLatest) => takeOver(version.attachmentId, isLatest) : undefined
                         }
+                        onUnavailable={waits ? () => setSettled(version.attachmentId) : undefined}
                         onAsksShown={waits ? undefined : props.onAsksShown}
                         frameWidth={width}
                         iconColor={props.iconColor}

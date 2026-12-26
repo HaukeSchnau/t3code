@@ -24,7 +24,7 @@ When a page needs your input, such as picking one of several layouts, the agent 
 
 ## A thread's front page
 
-Ask an agent to keep a front page, and its thread gets one page that says where things stand: what the agent needs from you, how its pull requests are doing and what it decided on its own. Such a thread has **Page** and **Chat** in its header, or in the row above the message box on iOS and Android. It opens on the page while that is new to you, and on the chat once you have seen it. A dot on **Page** marks a version you have not seen. A link to a message always opens the chat.
+Ask an agent to keep a front page, and its thread gets one page that says where things stand: what the agent needs from you, how its pull requests are doing and what it decided on its own. Such a thread has **Page** and **Chat** in its header, or in the row above the message box on iOS and Android. In a side pane it shows only the chat. It opens on the page while that is new to you, and on the chat once you have seen it. A dot on **Page** marks a version you have not seen. A link to a message always opens the chat.
 
 - **Questions** and **Object** only select. Tap again to take a choice back. What you selected appears above the message box, on the page and in the chat, and goes to the agent when you press **Send** there. It stays when the agent publishes a new version in the meantime.
 - **You decide** leaves a question to the agent. **Object**, next to a decision, tells the agent that you disagree and asks it to undo the decision if that is safe.
