@@ -28,6 +28,7 @@ import {
   bridge,
   escape,
   filePreviewScroll,
+  parts,
 } from "./htmlRender/assets.generated.ts";
 import { graphemeCutIndex } from "./String.ts";
 
@@ -35,6 +36,9 @@ export {
   HTML_RENDER_ACTIVATED_METHOD,
   HTML_RENDER_CALL_TOOL_METHOD,
   HTML_RENDER_COPY_METHOD,
+  HTML_RENDER_PARTS_METHOD,
+  HTML_RENDER_PARTS_PICK_METHOD,
+  HTML_RENDER_PARTS_STATE_METHOD,
   HTML_RENDER_SEND_METHOD,
   HTML_RENDER_STORAGE_MAX_BYTES,
   HTML_RENDER_STORAGE_METHOD,
@@ -42,6 +46,7 @@ export {
   HTML_RENDER_SUBSCRIPTION_METHOD,
   HTML_RENDER_UNLOAD_METHOD,
   HTML_RENDER_UNSUBSCRIBE_METHOD,
+  HTML_RENDER_WRITTEN_ANSWER_MAX_LENGTH,
 } from "./htmlRender/protocol.ts";
 /** Runs before the bootstrap, which strips the fragment that carries the page's saved state. */
 export { bridge as HTML_RENDER_BRIDGE_SCRIPT } from "./htmlRender/assets.generated.ts";
@@ -68,6 +73,11 @@ export interface HtmlRenderReference {
   readonly title: string;
   readonly height: number;
   readonly heights?: ReadonlyArray<readonly [width: number, height: number]>;
+  /**
+   * Set when `html_render` published the next version of the thread's front page: the page's id
+   * (patches/front-page.md).
+   */
+  readonly renderId?: string;
 }
 
 export const HTML_RENDER_MEASURE_WIDTHS = [320, 375, 430, 520, 640, 728, 860, 1000, 1144] as const;
@@ -98,7 +108,7 @@ function readMeasuredHeights(value: unknown) {
 
 export function readHtmlRenderReference(value: unknown): HtmlRenderReference | undefined {
   if (typeof value !== "object" || value === null) return undefined;
-  const { attachmentId, title, height, heights } = value as Record<string, unknown>;
+  const { attachmentId, title, height, heights, renderId } = value as Record<string, unknown>;
   if (
     typeof attachmentId !== "string" ||
     attachmentId.length === 0 ||
@@ -115,6 +125,7 @@ export function readHtmlRenderReference(value: unknown): HtmlRenderReference | u
     title: title.trim().slice(0, HTML_RENDER_MAX_TITLE_LENGTH) || "HTML",
     height: clampHtmlRenderHeight(height),
     ...(measured === undefined ? {} : { heights: measured }),
+    ...(isBoundedId(renderId) ? { renderId } : {}),
   };
 }
 
@@ -389,6 +400,15 @@ export const HTML_RENDER_BRIDGE_SUMMARY = [
   "Replace the page later with html_render_update.",
 ].join(" ");
 
+/** T3's live parts (patches/front-page.md). */
+export const HTML_RENDER_PARTS_GUIDE = [
+  "T3 draws these elements itself and keeps them current:",
+  "<t3-status>;",
+  '<t3-ask id="askId">, an ask_and_continue question the user answers right there, where data-pick="askId:option label" on anything you draw selects that option;',
+  '<t3-change id="PR number or URL">, only the state of a linked pull request, so name it beside it;',
+  "<t3-decided>one thing you decided alone</t3-decided>, which the user can object to.",
+].join(" ");
+
 /** The focused field's top and bottom in the frame's viewport. */
 export function readHtmlRenderFocus(
   data: unknown,
@@ -637,12 +657,12 @@ function bootstrapMarkup(markup: string): string {
       : '<meta name="viewport" content="width=device-width, initial-scale=1">',
     `<style id="t3-theme">${defaultCss}</style>`,
     `<style>${baseCss}</style>`,
-    `<script>${bridge}${bootstrap}</script>`,
+    `<script>${bridge}${parts}${bootstrap}</script>`,
   ].join("");
 }
 
-// Blank inert content without shifting offsets so it cannot receive the bootstrap.
-const blankNonMarkup = (html: string) => {
+/** Blanks scripts, comments and other inert content, without shifting offsets. */
+export const staticMarkupOf = (html: string) => {
   const scan = html.replace(
     /<!--(?:-?>|[\s\S]*?(?:--!?>|$))|<(script|style|textarea|title|xmp|iframe|noembed|noframes|noscript)\b[\s\S]*?(?:<\/\1\s*>|$)|<plaintext\b[\s\S]*$/gi,
     (match) => " ".repeat(match.length),
@@ -668,25 +688,16 @@ const blankNonMarkup = (html: string) => {
   return parts.join("");
 };
 
+/**
+ * T3's script goes before anything of the page's, so it runs first. The parser moves it into the
+ * head, and a head tag that follows changes nothing.
+ */
 export function injectHtmlRenderBootstrap(html: string): string {
-  const scan = blankNonMarkup(html);
-  const markup = bootstrapMarkup(scan);
-  const headOpen = /<head(?:\s(?:[^"'<>]|"[^"]*"|'[^']*')*)?>/i.exec(scan);
-  if (headOpen) {
-    const at = headOpen.index + headOpen[0].length;
-    return html.slice(0, at) + markup + html.slice(at);
-  }
-  const htmlOpen = /<html(?:\s(?:[^"'<>]|"[^"]*"|'[^']*')*)?>/i.exec(scan);
-  if (htmlOpen) {
-    const at = htmlOpen.index + htmlOpen[0].length;
-    return `${html.slice(0, at)}<head>${markup}</head>${html.slice(at)}`;
-  }
+  const markup = bootstrapMarkup(staticMarkupOf(html));
   const doctype = /^\s*<!doctype[^>]*>/i.exec(html);
-  if (doctype) {
-    const at = doctype[0].length;
-    return `${html.slice(0, at)}<head>${markup}</head>${html.slice(at)}`;
-  }
-  return `<!doctype html><head>${markup}</head>${html}`;
+  if (doctype === null) return `<!doctype html>${markup}${html}`;
+  const at = doctype[0].length;
+  return `${html.slice(0, at)}${markup}${html.slice(at)}`;
 }
 
 export interface FilePreviewScroll {

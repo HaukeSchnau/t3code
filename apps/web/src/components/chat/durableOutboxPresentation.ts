@@ -1,4 +1,5 @@
 import { canDiscardCommandOutboxEntry } from "@t3tools/client-runtime/state/command-outbox";
+import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { mSource, msg, plural, part } from "gt-react";
 
 import type { DurableComposerEntry } from "../../durableCommandOutbox";
@@ -17,7 +18,9 @@ export interface DurableOutboxEntryView {
 }
 
 function preview(entry: DurableComposerEntry, resolve: MessageResolver): string {
-  const firstLine = entry.command.text.trim().split("\n", 1)[0] ?? "";
+  // Shows what a reference is called, not its markup.
+  const text = replaceComposerContextReferences(entry.command.text, ({ label }) => label);
+  const firstLine = text.trim().split("\n", 1)[0] ?? "";
   if (firstLine.length > 0) return firstLine;
   return resolve(
     msg`${plural({ count: entry.command.attachments.length }, { one: part`${{ count: entry.command.attachments.length }} attachment`, other: part`${{ count: entry.command.attachments.length }} attachments` })}`,

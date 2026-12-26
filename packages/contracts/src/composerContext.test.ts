@@ -186,6 +186,13 @@ describe("OrchestrationMessageContext", () => {
     });
     expect(context.records.map((record) => record.kind)).toEqual(["skill", "terminal"]);
   });
+
+  it("takes an objection only from a page that names its version", () => {
+    const objection = { ...knownRecords["html-render"], objectsTo: "Merged the fix by hand" };
+    const kept = (record: unknown) => decodeContext({ version: 1, records: [record] }).records;
+    expect(kept(objection)).toEqual([]);
+    expect(kept({ ...objection, versionId: "v2" })).toHaveLength(1);
+  });
 });
 
 describe("ReviewCommentContextRecord", () => {

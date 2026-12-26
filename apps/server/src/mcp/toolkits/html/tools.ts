@@ -1,4 +1,4 @@
-import { OrchestratorMcpFailure } from "@t3tools/contracts";
+import { OrchestratorMcpFailure, THREAD_FRONT_PAGE_HEADLINE_MAX_LENGTH } from "@t3tools/contracts";
 import {
   HTML_RENDER_COLUMN_WIDTH,
   HTML_RENDER_LAYOUT_GUIDE,
@@ -7,6 +7,7 @@ import {
   HTML_RENDER_MAX_TITLE_LENGTH,
   HTML_RENDER_MIN_HEIGHT,
   HTML_RENDER_BRIDGE_SUMMARY,
+  HTML_RENDER_PARTS_GUIDE,
   HTML_RENDER_THEME_GUIDE,
   HTML_RENDER_TOOL_NAME,
   HTML_RENDER_UPDATE_TOOL_NAME,
@@ -40,11 +41,20 @@ const Ask = Schema.String.annotate({
   description: "Set when the page collects input: what to decide, under 120 chars.",
 });
 
+const Headline = Schema.String.check(
+  Schema.isMinLength(1),
+  Schema.isMaxLength(THREAD_FRONT_PAGE_HEADLINE_MAX_LENGTH),
+).annotate({
+  description:
+    "One sentence on where this thread stands. Makes the page the thread's front page, which the user opens instead of the transcript. Call again with a headline to replace it.",
+});
+
 const HtmlRenderOutput = Schema.Struct({
   attachmentId: Schema.String,
   title: Schema.String,
   height: Schema.Number,
   heights: Schema.optional(Schema.Array(Schema.Tuple([Schema.Int, Schema.Int]))),
+  renderId: Schema.optional(Schema.String),
 });
 
 const PAGE_RULES = [
@@ -103,11 +113,12 @@ export const HtmlPreviewTool = Tool.make("html_preview", {
 
 // These affect only the caller's thread, not its workspace, so read-only sandboxes and plan mode may use them.
 const HtmlRenderTool = Tool.make(HTML_RENDER_TOOL_NAME, {
-  description: `Show a finished HTML page (chart, diagram, mockup) inline in this thread, above your final reply. Do not announce or restate the page. Frame fits height to ${HTML_RENDER_MAX_FIT_HEIGHT}px. On mobile, content past the given height scrolls. ${HTML_RENDER_LAYOUT_GUIDE} ${HTML_RENDER_THEME_GUIDE} ${HTML_RENDER_BRIDGE_SUMMARY}`,
+  description: `Show a finished HTML page (chart, diagram, mockup) inline in this thread, above your final reply. Do not announce or restate the page. Frame fits height to ${HTML_RENDER_MAX_FIT_HEIGHT}px. On mobile, content past the given height scrolls. ${HTML_RENDER_LAYOUT_GUIDE} ${HTML_RENDER_THEME_GUIDE} ${HTML_RENDER_BRIDGE_SUMMARY} ${HTML_RENDER_PARTS_GUIDE}`,
   parameters: Schema.Struct({
     ...pageSource,
     title: Title,
     height: Height,
+    headline: Schema.optional(Headline),
     ask: Schema.optional(Ask),
   }),
   success: Schema.Struct({

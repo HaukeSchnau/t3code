@@ -232,7 +232,8 @@ export class HtmlRender extends Context.Service<
     /**
      * With `renderId`, publishes that render's next version. `beforeShown` runs once the version is
      * stored, before a provider can recover it, and the publish cannot be interrupted from there:
-     * what it showed stays. Its failure fails the publish and keeps the stored version.
+     * what it showed stays. Its failure fails the publish and keeps the stored version. It gets the
+     * page as its author wrote it.
      */
     readonly publish: (
       input: HtmlRenderSource & {
@@ -243,6 +244,7 @@ export class HtmlRender extends Context.Service<
         readonly localImages: boolean;
         readonly beforeShown?: (
           reference: HtmlRenderReference,
+          source: string,
         ) => Effect.Effect<void, HtmlRenderStoreError>;
       },
     ) => Effect.Effect<
@@ -722,6 +724,7 @@ const make = Effect.gen(function* () {
       readonly localImages: boolean;
       readonly beforeShown?: (
         reference: HtmlRenderReference,
+        source: string,
       ) => Effect.Effect<void, HtmlRenderStoreError>;
     },
   ) {
@@ -743,6 +746,7 @@ const make = Effect.gen(function* () {
       attachmentId,
       title: input.title.trim().slice(0, HTML_RENDER_MAX_TITLE_LENGTH) || "HTML",
       height: clampHtmlRenderHeight(input.height),
+      ...(input.renderId === undefined ? {} : { renderId: input.renderId }),
     };
     // A publish that fails or is interrupted before its ask commits leaves neither an attachment
     // nor a recoverable reference.
@@ -765,7 +769,7 @@ const make = Effect.gen(function* () {
     );
     // From `beforeShown` on, the caller may have shown the version, so it stays, also when the
     // publish is interrupted or `beforeShown` fails.
-    return yield* (input.beforeShown?.(reference) ?? Effect.void).pipe(
+    return yield* (input.beforeShown?.(reference, source) ?? Effect.void).pipe(
       Effect.andThen(
         mcpSessions.recordHtmlRender(
           input.threadId,

@@ -33,38 +33,32 @@ describe("htmlRenderFrameHeight", () => {
 });
 
 describe("injectHtmlRenderBootstrap", () => {
-  it("puts the theme ahead of the page's own head content", () => {
-    const html =
-      "<!doctype html><html><head><style>:root{--background:red}</style></head><body>x</body></html>";
+  const page =
+    '<html lang="de"><script>mine()</script><head><style>:root{--background:red}</style></head><body>x</body></html>';
+
+  it.each([
+    ["a page with a doctype", `<!DOCTYPE html>${page}`, "<!DOCTYPE html>"],
+    ["a page without one", page, "<!doctype html>"],
+    ["a comment before the doctype", `<!-- --><!doctype html>${page}`, "<!doctype html>"],
+    ["a fragment", "<script>mine()</script><p>hi</p>", "<!doctype html>"],
+  ])("runs T3's script before anything of %s", (_, html, doctype) => {
     const injected = injectHtmlRenderBootstrap(html);
-    const themeAt = injected.indexOf('<style id="t3-theme">');
-    expect(themeAt).toBeGreaterThan(injected.indexOf("<head>"));
-    expect(themeAt).toBeLessThan(injected.indexOf(":root{--background:red}"));
-    expect(injected).toContain('<meta charset="utf-8">');
-    expect(injected).toContain('name="viewport"');
+    expect(injected.startsWith(`${doctype}<meta charset="utf-8"><meta name="viewport"`)).toBe(true);
+    const [before = "", after] = injected.split("<script>mine()</script>");
+    expect(before).toContain('<style id="t3-theme">');
+    expect(before).toContain("</script>");
+    expect(after).toBe(html.split("<script>mine()</script>")[1]);
   });
 
-  it("wraps fragments without a head and keeps existing meta tags", () => {
-    const fragment =
-      '<meta charset="utf-8"><meta data-if="a<b" name="viewport" content="width=device-width"><p>hi</p>';
-    const injected = injectHtmlRenderBootstrap(fragment);
-    expect(injected.startsWith("<!doctype html><head>")).toBe(true);
-    expect(injected.match(/charset/g)).toHaveLength(1);
-    expect(injected.match(/name="viewport"/g)).toHaveLength(1);
-    expect(injected.endsWith("<p>hi</p>")).toBe(true);
-  });
-
-  it.each(["<!-->", "<!--->", "<!-- x --!>"])(
-    "finds the head and viewport after the comment %s",
-    (comment) => {
-      const html = `${comment}<html><head><meta name="viewport" content="width=1"></head><body><!-- --></body></html>`;
-      const injected = injectHtmlRenderBootstrap(html);
-      expect(injected.indexOf('<meta charset="utf-8">')).toBe(
-        html.indexOf("<head>") + "<head>".length,
-      );
+  it("keeps a page's own meta tags, also behind odd comments", () => {
+    for (const comment of ["", "<!-->", "<!--->", "<!-- x --!>"]) {
+      const metas =
+        '<meta charset="utf-8"><meta data-if="a<b" name="viewport" content="width=device-width">';
+      const injected = injectHtmlRenderBootstrap(`${comment}${metas}<p>hi</p><!-- -->`);
+      expect(injected.match(/charset/g)).toHaveLength(1);
       expect(injected.match(/name="viewport"/g)).toHaveLength(1);
-    },
-  );
+    }
+  });
 });
 
 type Listener = (event: Record<string, unknown>) => void;

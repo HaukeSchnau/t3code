@@ -263,7 +263,7 @@ it.effect("starts a fork with no placement or move of its own", () =>
   }),
 );
 
-it.effect("starts a fork or side chat with none of the asks its source holds", () =>
+it.effect("starts a fork or side chat without its source's asks, front page and objections", () =>
   Effect.gen(function* () {
     const sourceRun = makeSourceRun("completed");
     const asks = [
@@ -276,10 +276,24 @@ it.effect("starts a fork or side chat with none of the asks its source holds", (
       },
     ];
     const source = makeSourceProjection(sourceRun);
-    const sourceProjection = { ...source, thread: { ...source.thread, asks } };
+    const frontPage = {
+      renderId: "page",
+      attachmentId: "page",
+      title: "Status",
+      headline: "m1's disk is full.",
+      changedAt: "2026-07-24T09:06:00.000Z",
+      seenAt: null,
+    };
+    const objections = [{ decision: "Kept the logs", messageId: MessageId.make("object") }];
+    const sourceProjection = {
+      ...source,
+      thread: { ...source.thread, asks, frontPage, objections },
+    };
     for (const sideChat of [false, true]) {
       const result = yield* planFork(sourceRun, sourceProjection, { sideChat });
       assert.isUndefined(result.targetThread.asks);
+      assert.isUndefined(result.targetThread.frontPage);
+      assert.isUndefined(result.targetThread.objections);
     }
     assert.deepEqual(sourceProjection.thread.asks, asks);
   }),

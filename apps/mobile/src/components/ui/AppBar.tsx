@@ -10,7 +10,7 @@ import type {
 } from "react-native-screens";
 import { NavigationContext, NavigationRouteContext } from "@react-navigation/native";
 import { use, useId, useLayoutEffect, useRef, useSyncExternalStore } from "react";
-import { View } from "react-native";
+import { useWindowDimensions, View } from "react-native";
 import { createNativeHeaderMenu } from "./nativeHeaderMenu.ios";
 import { ScreenHeaderButton } from "./ScreenHeaderButton";
 import { NativeStackScreenOptions, useScreenOptionsWriter } from "../../native/StackHeader";
@@ -77,6 +77,7 @@ export function AppBar(props: AppBarProps) {
   const locale = useLocale();
   const usesNativeWorkspaceColumns = useNativeWorkspaceColumnsSupported();
   const deviceType = useDeviceType();
+  const { fontScale } = useWindowDimensions();
   const headerId = useId();
   const { layout } = useAdaptiveWorkspaceLayout();
   const sidebarToggle = useSidebarToggle();
@@ -186,6 +187,7 @@ export function AppBar(props: AppBarProps) {
           props.subtitle ?? "",
           props.titleMenu.paneWidth,
           actions.length + visibleMenus.length,
+          fontScale,
         )
       : props;
   return (

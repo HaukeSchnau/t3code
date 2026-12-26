@@ -21,6 +21,9 @@ import { useAssetUrlRefresh } from "~/assets/assetUrls";
 import { useLongLivedAssetUrl } from "~/assets/longLivedAssetUrls";
 import { useOpenAssetUrlState } from "~/assets/openAssetUrl";
 import { cn } from "~/lib/utils";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import type { HtmlRenderPick } from "@t3tools/client-runtime/html-render";
+import { selectedOnPage } from "@t3tools/client-runtime/state/page-selections";
 import {
   HTML_RENDER_SEEN_AFTER_MS,
   htmlRenderFrameInView,
@@ -36,7 +39,10 @@ import {
   registerHtmlRenderOpener,
 } from "~/state/htmlRenderOpenRequest";
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useEnvironmentQuery } from "~/state/query";
+import { pageSelectionStore } from "~/state/pageSelections";
+import { environmentThreadDetails } from "~/state/threads";
 
 import { HtmlRenderDocument } from "../files/BrowserDocumentFrame";
 import type { HtmlRenderPageBridge } from "../files/useHtmlRenderHost";
@@ -98,6 +104,12 @@ export function HtmlRenderFrame(props: {
   readonly versions: ReadonlyArray<HtmlRenderVersionEntry>;
   readonly threadRef: ScopedThreadRef | undefined;
   readonly onFullscreenChange?: (fullscreen: boolean) => void;
+  /** Loads behind the version on screen, whose saved state it must not write over. */
+  readonly behind?: boolean | undefined;
+  /** The page has drawn itself. `isLatest` says whether it opened with the latest save. */
+  readonly onPageShown?: ((isLatest: () => boolean) => void) | undefined;
+  /** Which asks the page's live parts show. */
+  readonly onAsksShown?: ((askIds: ReadonlyArray<string>) => void) | undefined;
   /** `version` is the attachment id of the version the reader sent from. */
   readonly onSendMessage?:
     | ((text: string, context: OrchestrationMessageContext, version: string) => Promise<void>)
@@ -124,6 +136,7 @@ export function HtmlRenderFrame(props: {
     renderId,
     title: shown.title,
     version: shown.attachmentId,
+    behind: props.behind,
     onSendMessage: props.onSendMessage,
   });
   const frameEnvironmentId = stateTarget?.environmentId;
@@ -149,6 +162,8 @@ export function HtmlRenderFrame(props: {
           readState={readState}
           openTarget={stateTarget}
           onFullscreenChange={props.onFullscreenChange}
+          onPageShown={props.onPageShown}
+          onAsksShown={props.onAsksShown}
         />
       ) : (
         <div style={{ height: htmlRenderFrameHeight(shown, HTML_RENDER_COLUMN_WIDTH) }} />
@@ -205,6 +220,8 @@ function HtmlRenderVersionFrame(props: {
   /** The page's identity for full-screen requests made outside the frame. */
   readonly openTarget: HtmlRenderOpenTarget | undefined;
   readonly onFullscreenChange?: ((fullscreen: boolean) => void) | undefined;
+  readonly onPageShown?: ((isLatest: () => boolean) => void) | undefined;
+  readonly onAsksShown?: ((askIds: ReadonlyArray<string>) => void) | undefined;
 }) {
   const gt = useGT();
   const { attachmentId, title } = props.htmlRender;
@@ -218,6 +235,7 @@ function HtmlRenderVersionFrame(props: {
   const [contentHeight, setContentHeight] = useState(() =>
     measuredContentHeights.get(attachmentId),
   );
+  const [openedWith] = useState(props.readState);
   // The page reports its height once it has loaded; before that the reader sees nothing.
   const [pageShown, setPageShown] = useState(false);
   const observeBox = (box: HTMLDivElement) => {
@@ -309,10 +327,12 @@ function HtmlRenderVersionFrame(props: {
             bridge={expanded ? undefined : props.bridge}
             state={props.readState()}
             containScroll
+            onAsksShown={props.onAsksShown}
             onContentHeight={(height) => {
               rememberContentHeight(attachmentId, height);
               setContentHeight(height);
               setPageShown(true);
+              if (!pageShown) props.onPageShown?.(() => props.readState() === openedWith);
             }}
             onFullscreenChange={onFullscreenChange}
           />
@@ -374,6 +394,7 @@ export function useHtmlRenderPageBridge(props: {
   readonly title: string;
   /** The shown version's attachment id, which each send names. */
   readonly version: string;
+  readonly behind?: boolean | undefined;
   readonly onSendMessage:
     | ((text: string, context: OrchestrationMessageContext, version: string) => Promise<void>)
     | undefined;
@@ -403,7 +424,15 @@ export function useHtmlRenderPageBridge(props: {
     (stateTarget === undefined ? undefined : htmlRenderStateStore.read(stateTarget)) ??
     savedState.data ??
     NO_STATE;
-  const { onSendMessage } = props;
+  const { onSendMessage, threadRef } = props;
+  const select = (pick: HtmlRenderPick) => {
+    if (threadRef === undefined) return;
+    const thread = appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(threadRef));
+    const page = { renderId, attachmentId: props.version, title: props.title };
+    pageSelectionStore.update(scopedThreadKey(threadRef), (selections) =>
+      selectedOnPage(selections, thread?.projection.thread.asks ?? [], page, pick),
+    );
+  };
   const bridge: HtmlRenderPageBridge | undefined =
     props.threadRef === undefined
       ? undefined
@@ -418,8 +447,11 @@ export function useHtmlRenderPageBridge(props: {
               ? undefined
               : (message) => onSendMessage(message.text, message.context, props.version),
           onStateSaved: (state) => {
-            if (stateTarget !== undefined) htmlRenderStateStore.save(stateTarget, state);
+            if (stateTarget !== undefined && props.behind !== true) {
+              htmlRenderStateStore.save(stateTarget, state);
+            }
           },
+          onPick: onSendMessage === undefined ? undefined : select,
         };
   return { bridge, readState, stateReady, stateTarget };
 }
@@ -427,22 +459,21 @@ export function useHtmlRenderPageBridge(props: {
 // Fine steps, so a tall frame's share of the screen is measured close to where it crosses half.
 const SEEN_THRESHOLDS = Array.from({ length: 101 }, (_, step) => step / 100);
 
-/**
- * Marks the shown version seen once the frame has stayed in view (`htmlRenderFrameInView`) for
- * a moment while the tab is visible. Hiding the tab stops the clock; showing it starts again.
- */
 function observeSeen(box: HTMLElement, onSeen: () => void): () => void {
+  const owner = box.ownerDocument;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let inView = false;
   const update = () => {
-    if (!inView || document.visibilityState !== "visible") {
+    if (!inView || owner.visibilityState !== "visible") {
       clearTimeout(timer);
       timer = undefined;
       return;
     }
     timer ??= setTimeout(() => {
       timer = undefined;
-      onSeen();
+      // No event tells this window that a page's frame has the focus again, so it looks once more.
+      if (owner.hasFocus()) onSeen();
+      else update();
     }, HTML_RENDER_SEEN_AFTER_MS);
   };
   const observer = new IntersectionObserver(
@@ -465,10 +496,10 @@ function observeSeen(box: HTMLElement, onSeen: () => void): () => void {
     { threshold: SEEN_THRESHOLDS },
   );
   observer.observe(box);
-  document.addEventListener("visibilitychange", update);
+  owner.addEventListener("visibilitychange", update);
   return () => {
     clearTimeout(timer);
     observer.disconnect();
-    document.removeEventListener("visibilitychange", update);
+    owner.removeEventListener("visibilitychange", update);
   };
 }

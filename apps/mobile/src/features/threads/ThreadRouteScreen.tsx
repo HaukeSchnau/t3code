@@ -1,6 +1,7 @@
 import * as Dialog from "../../components/ui/Dialog";
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { type EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
+import type { ThreadView } from "@t3tools/client-runtime/state/front-page";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useRememberThreadProject } from "./useRememberThreadProject";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
@@ -170,6 +171,7 @@ import {
   type ThreadUnavailableReason,
 } from "./thread-route-hydration";
 import { ThreadHeader } from "./ThreadHeader";
+import { useThreadView } from "./useThreadView";
 import { resumeThread } from "@t3tools/client-runtime/state/resume-thread";
 import {
   useAndroidWorkspaceBack,
@@ -1002,6 +1004,13 @@ function ThreadRouteContent(
   };
   const closeFind = () => {
     setFind((current) => (current.open ? { ...current, open: false } : current));
+  };
+  const threadView = useThreadView(selectedThread, find.open);
+  const offersViewSwitch = props.inspectorPresentation === undefined;
+  const frontPage = offersViewSwitch ? (selectedThread?.frontPage ?? null) : null;
+  const showThreadView = (view: ThreadView) => {
+    closeFind();
+    threadView.showView(view);
   };
   // A screen pushed over the thread keeps it mounted; Cmd+F belongs to whatever is in front.
   const focused = useIsFocused();
@@ -1898,7 +1907,14 @@ function ThreadRouteContent(
         codexContinuation={codexContinuation}
         missingWorkspace={missingWorkspace}
         onResumeQueue={composer.canResume && missingWorkspace === null ? handleResumeQueue : null}
-        onSendMessage={composer.onSendMessage}
+        frontPage={frontPage}
+        view={frontPage === null ? "chat" : threadView.view}
+        onViewChange={showThreadView}
+        onSendMessage={async (...args) => {
+          const messageId = await composer.onSendMessage(...args);
+          if (messageId !== null) threadView.showView("chat");
+          return messageId;
+        }}
         offersSideChat={composer.sideChatUnavailableReason === null}
         onSendCommand={composer.onSendCommand}
         onReconnectEnvironment={handleReconnectEnvironment}

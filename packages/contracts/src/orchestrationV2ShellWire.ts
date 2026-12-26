@@ -135,6 +135,7 @@ export const THREAD_SHELL_WIRE_POLICY = {
   pendingGuestMessageAt: "keep",
   returnedAt: "keep",
   openAsks: "keep",
+  frontPage: "keep",
   lastSnoozeWakeAt: "keep",
   deletedAt: "null",
   messageCount: "keep",

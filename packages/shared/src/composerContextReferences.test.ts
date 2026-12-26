@@ -16,8 +16,10 @@ import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   collectComposerContextReferences,
   formatComposerContextHref,
+  formatComposerContextReference,
   isImageReferencesOnly,
   parseComposerContextHref,
+  askRepliesMessage,
   askReplyMessage,
   askReplyStanding,
   lostQuestionsAnsweredBy,
@@ -716,4 +718,41 @@ describe("askReplyMessage", () => {
       "When it arrived, that ask was replaced by a newer ask.",
     );
   });
+
+  it("tells the agent to decide itself when the user leaves the decision to it", () => {
+    const { text, context } = askRepliesMessage([
+      {
+        ask: { id: ThreadAskId.make("ask-1"), text: "Approve the npm release?" },
+        text: "You decide",
+        decide: true,
+      },
+    ]);
+    const records = context.records.flatMap((record) =>
+      record.kind === "ask" ? [{ ...record, status: "open" as const }] : [],
+    );
+    const prompt = projectComposerContextForProvider({ text, records });
+    expect(prompt).toContain('from your open ask "Approve the npm release?"');
+    expect(prompt).toContain("They leave the decision to you: do what you recommended");
+  });
+});
+
+it("tells the agent which decision on which page the user objects to", () => {
+  const record: ComposerContextRecord = {
+    version: 1,
+    contextId: ctx("html-render_status"),
+    kind: "html-render",
+    label: "From Status",
+    renderId: "page-1",
+    title: "Status",
+    versionId: "version-2",
+    objectsTo: 'Merged "the fix" by hand',
+  };
+  const prompt = projectComposerContextForProvider({
+    text: `${formatComposerContextReference(record)} I object to this decision.`,
+    records: [record],
+  });
+  expect(prompt).toContain(
+    'The user objects to this decision you made alone, on your page "Status" (html_render page-1): "Merged \\"the fix\\" by hand".',
+  );
+  expect(prompt).not.toContain("wrote this message");
 });

@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from "vite-plus/test";
 const header = vi.hoisted(() => ({ options: {} as Record<string, unknown> }));
 
 vi.mock("react-native", () => ({
+  useWindowDimensions: () => ({ fontScale: 1 }),
   View: (props: { readonly children?: ReactNode }) => props.children,
 }));
 vi.mock("gt-react-native", () => ({

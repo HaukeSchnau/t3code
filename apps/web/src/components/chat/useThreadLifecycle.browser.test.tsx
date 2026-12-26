@@ -148,6 +148,7 @@ function RestoreBranchHarness(props: {
     activeThreadShell: props.shell ?? null,
     threadDriver: null,
     threadAsks: undefined,
+    asksOnPage: [],
     limitRecoveryHoldsSnooze: false,
     activeLatestRun: null as never,
     activeProjectCwd: "/repo",

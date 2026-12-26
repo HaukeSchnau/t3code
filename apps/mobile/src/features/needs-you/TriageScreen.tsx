@@ -66,6 +66,7 @@ import { useHomeListOptions } from "../home/home-list-options";
 import { useThreadListActions } from "../home/useThreadListActions";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { ThreadHtmlRender } from "../threads/HtmlRenderWebView";
+import { PageSelectionBar } from "../threads/PageSelectionBar";
 import { useThreadListNow } from "../threads/use-thread-list-now";
 import { useWorldFiling } from "../home/worldFiling";
 import { DictationField } from "../voice-input/DictationField";
@@ -539,6 +540,9 @@ function TriageCard(props: {
             className="gap-2 border-t border-border px-5 pt-3"
             style={{ paddingBottom: Math.max(insets.bottom, 12) }}
           >
+            <PageSelectionBar
+              threadRef={{ environmentId: thread.environmentId, threadId: thread.id }}
+            />
             {target?.kind === "ended" ? (
               <Text className="text-sm text-foreground-secondary">
                 {gt`The question this answer was for has ended. Clear it to reply to what waits now.`}

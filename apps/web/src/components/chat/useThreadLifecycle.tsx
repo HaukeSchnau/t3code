@@ -142,6 +142,8 @@ interface ThreadLifecycleInput {
   readonly threadDriver: ProviderDriverKind | null;
   /** The thread's asks from its detail, which hold what a lost question asked in full. */
   readonly threadAsks: ReadonlyArray<ThreadAsk> | undefined;
+  /** Open asks the front page on screen shows, by id. */
+  readonly asksOnPage: ReadonlyArray<string>;
   /** The usage-limit recovery banner shows this snooze and its Wake now. */
   readonly limitRecoveryHoldsSnooze: boolean;
   readonly activeLatestRun: EnvironmentThreadShell["latestRun"];
@@ -791,7 +793,13 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
       );
     };
   const openAsk =
-    threadAwaitingUser || !activeThreadShell ? null : oldestOpenAsk(activeThreadShell);
+    threadAwaitingUser || !activeThreadShell
+      ? null
+      : oldestOpenAsk({
+          openAsks: (activeThreadShell.openAsks ?? []).filter(
+            (ask) => !input.asksOnPage.includes(ask.id),
+          ),
+        });
   // The ask's line shows and opens only the version paired with its current line.
   const askPage = openAsk === null ? null : askPageVersion(openAsk, timelineEntries);
   const showAskPage = (renderId: string, attachmentId: string, open: boolean) => {

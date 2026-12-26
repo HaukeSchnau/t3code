@@ -69,13 +69,19 @@ function subscribeApprovalFocus(listener: () => void) {
 
 const approvalKeysAvailable = () => !keepsApprovalKeys(document.activeElement);
 
-function ApprovalFileDiff({ file }: { file: NonNullable<PendingApproval["files"]>[number] }) {
+function ApprovalFileDiff({
+  environmentId,
+  workspaceRoot,
+  file,
+}: {
+  environmentId: EnvironmentId;
+  workspaceRoot: string | undefined;
+  file: NonNullable<PendingApproval["files"]>[number];
+}) {
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
   const detail = useTurnItemDetail(
-    !file.diff && file.source && ctx
-      ? { environmentId: ctx.activeThreadEnvironmentId, ...file.source }
-      : null,
+    !file.diff && file.source ? { environmentId, ...file.source } : null,
     ctx?.turnItemSource?.detail,
   );
   const item = detail.data?.item;
@@ -83,7 +89,7 @@ function ApprovalFileDiff({ file }: { file: NonNullable<PendingApproval["files"]
   return (
     <div>
       <div className="text-dim-foreground">
-        {formatWorkspaceRelativePath(file.path, ctx?.workspaceRoot)}
+        {formatWorkspaceRelativePath(file.path, workspaceRoot)}
       </div>
       {diff ? (
         <pre>
@@ -369,7 +375,12 @@ export function TimelineApprovalCard({
                 tabIndex={0}
               >
                 {diffFiles.map((file) => (
-                  <ApprovalFileDiff key={file.source?.itemId ?? file.path} file={file} />
+                  <ApprovalFileDiff
+                    key={file.source?.itemId ?? file.path}
+                    environmentId={environmentId}
+                    workspaceRoot={workspaceRoot}
+                    file={file}
+                  />
                 ))}
               </div>
             ) : null}

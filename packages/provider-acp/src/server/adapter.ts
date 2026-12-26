@@ -56,7 +56,7 @@ import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import {
   compactDynamicToolOutput,
   compactT3McpToolOutput,
-  htmlRenderFromToolItem,
+  publishedHtmlRenderFromToolItem,
   mcpToolResultOutput,
   omitToolOutputImageData,
   toolOutputImages,
@@ -6659,7 +6659,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   yield* mcpSessions.takeHtmlRender(
                     context.input.threadId,
                     input,
-                    htmlRenderFromToolItem({ toolName, output }),
+                    publishedHtmlRenderFromToolItem({ toolName, output }),
                   );
                 }
               } else if (callInputKey !== undefined) {
@@ -6684,9 +6684,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               }
             }
             if (status === "completed" && isHtmlRender && !isError) {
-              const reportedPage = htmlRenderFromToolItem({ toolName, output });
+              const reportedPage = publishedHtmlRenderFromToolItem({ toolName, output });
               // Antigravity replaces MCP results with summaries, including on repeated completions.
-              const previousPage = htmlRenderFromToolItem({
+              const previousPage = publishedHtmlRenderFromToolItem({
                 toolName,
                 output: acpMcpToolCallOutput(previous?.data.rawOutput ?? previous?.data.content),
               });

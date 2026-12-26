@@ -42,7 +42,7 @@ import { UsageLimitResetFallback } from "../usage/UsageLimitSources.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { isLaunchNoticeItem } from "./NotificationMailbox.ts";
-import { answeredAnAsk } from "./ThreadAskDecider.ts";
+import { agentMustGet } from "./ThreadAskDecider.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { makeProviderFailureTurnItem } from "@t3tools/provider-core/server/failure";
@@ -875,12 +875,12 @@ export const layer: Layer.Layer<
                 item.runId !== input.event.runId ||
                 item.status === input.event.status ||
                 (item.status !== "pending" && item.status !== "completed") ||
-                // A launch notice or an answer to an ask that the provider dropped unread stays
-                // pending, so the orchestrator requeues it or opens the ask again.
+                // A launch notice, an answer or an objection that the provider dropped unread stays
+                // pending, so the orchestrator requeues it or takes the answer back.
                 (input.event.status === "cancelled" &&
                   (isLaunchNoticeItem(item) ||
-                    answeredAnAsk(
-                      (yield* projections.getThread(input.event.threadId)).asks,
+                    agentMustGet(
+                      yield* projections.getThread(input.event.threadId),
                       input.event.messageId,
                     )))
               ) {

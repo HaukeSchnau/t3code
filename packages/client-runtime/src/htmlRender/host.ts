@@ -5,6 +5,7 @@ import {
   type HtmlRenderContextRecord,
   type HtmlRenderSubscriptionEvent,
   type OrchestrationMessageContext,
+  ThreadDecision,
 } from "@t3tools/contracts";
 import {
   formatComposerContextReference,
@@ -14,6 +15,9 @@ import {
   HTML_RENDER_ACTIVATED_METHOD,
   HTML_RENDER_CALL_TOOL_METHOD,
   HTML_RENDER_COPY_METHOD,
+  HTML_RENDER_PARTS_METHOD,
+  HTML_RENDER_PARTS_PICK_METHOD,
+  HTML_RENDER_PARTS_STATE_METHOD,
   HTML_RENDER_SEND_METHOD,
   HTML_RENDER_STORAGE_MAX_BYTES,
   HTML_RENDER_STORAGE_METHOD,
@@ -21,7 +25,9 @@ import {
   HTML_RENDER_SUBSCRIPTION_METHOD,
   HTML_RENDER_UNLOAD_METHOD,
   HTML_RENDER_UNSUBSCRIBE_METHOD,
+  HTML_RENDER_WRITTEN_ANSWER_MAX_LENGTH,
 } from "@t3tools/shared/htmlRender";
+import type { HtmlRenderPartsState, HtmlRenderPlacedParts } from "@t3tools/shared/htmlRenderParts";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { mSource, msg } from "gt-i18n";
@@ -43,12 +49,36 @@ type JsonRpcId = string | number;
 // oxlint-disable-next-line effecttsgo/extends-native-error -- the host is Promise code; this is a throw sentinel, never an Effect failure.
 export class HtmlRenderHostRefusal extends Error {}
 
-/** A render shown in a thread; pages elsewhere only get `copy`. */
-export interface HtmlRenderBridgeTarget {
+/** The page version a message comes from. */
+export interface HtmlRenderVersion {
   readonly renderId: string;
   /** The version shown, which each send names, so the server binds it to that version's ask. */
   readonly attachmentId: string;
   readonly title: string;
+}
+
+/**
+ * One tap or keystroke in a page: a choice or the written answer of an ask, a drawing's `data-pick`,
+ * or a decision to object to.
+ */
+export type HtmlRenderPick =
+  | { readonly askId: string; readonly choiceId: string }
+  | { readonly askId: string; readonly text: string }
+  | { readonly pick: string }
+  | { readonly decision: string };
+
+/**
+ * T3's live parts in a page (patches/front-page.md). The app shows them through `showParts`. The
+ * page's own script can post a pick too, so a pick only selects, and T3's bar outside the page sends.
+ */
+export interface HtmlRenderPartsTarget {
+  /** The parts the page has now, or null while it has none. */
+  readonly placed: (parts: HtmlRenderPlacedParts | null) => void;
+  readonly pick: (pick: HtmlRenderPick) => void;
+}
+
+/** A render shown in a thread; pages elsewhere only get `copy`. */
+export interface HtmlRenderBridgeTarget extends HtmlRenderVersion {
   readonly send: (message: {
     readonly text: string;
     readonly context: OrchestrationMessageContext;
@@ -72,6 +102,8 @@ export interface HtmlRenderBridgeTarget {
     request: { readonly source: HtmlRenderSource; readonly arguments: Record<string, unknown> },
     listener: (event: HtmlRenderSubscriptionEvent) => void,
   ) => () => void;
+  /** Undefined where the live parts stay empty, such as for guests. */
+  readonly parts?: HtmlRenderPartsTarget | undefined;
   /** Undefined for viewers who may read the state but not change it, such as guests. */
   readonly saveState: ((state: Readonly<Record<string, string>>) => void) | undefined;
 }
@@ -92,14 +124,17 @@ export interface HtmlRenderHost {
    * means the reader is using the frame now: it is focused and has transient user activation.
    */
   readonly receive: (data: unknown, activity: { readonly active: boolean }) => void;
+  /** Draws the page's live parts, once the page has said that it has any. */
+  readonly showParts: (state: HtmlRenderPartsState) => void;
   readonly dispose: () => void;
 }
 
 /** The text carries a reference to the record, so the agent and the chip both see the page. */
-function htmlRenderMessage(
-  render: Pick<HtmlRenderBridgeTarget, "renderId" | "attachmentId" | "title">,
+export function htmlRenderMessage(
+  render: HtmlRenderVersion,
   text: string,
   resolve: M,
+  objectsTo?: string,
 ): { readonly text: string; readonly context: OrchestrationMessageContext } {
   const contextId = toKindScopedComposerContextId("html-render", render.renderId);
   const record: HtmlRenderContextRecord = {
@@ -110,6 +145,7 @@ function htmlRenderMessage(
     renderId: render.renderId,
     title: render.title,
     versionId: render.attachmentId,
+    ...(objectsTo === undefined ? {} : { objectsTo }),
   };
   return {
     text: `${formatComposerContextReference(record)} ${text}`,
@@ -122,6 +158,30 @@ const errorMessage = (error: unknown) =>
 
 const isId = (value: unknown): value is JsonRpcId =>
   typeof value === "string" || (typeof value === "number" && Number.isFinite(value));
+
+const isDecision = Schema.is(ThreadDecision);
+
+const strings = (value: unknown): ReadonlyArray<string> =>
+  Array.isArray(value) ? value.filter((entry) => typeof entry === "string") : [];
+
+function readPick({
+  askId,
+  choiceId,
+  text,
+  pick,
+  decision,
+}: Record<PropertyKey, unknown>): HtmlRenderPick | undefined {
+  if (typeof pick === "string") return { pick };
+  if (typeof decision === "string") {
+    const line = decision.replace(/\s+/g, " ").trim();
+    return isDecision(line) ? { decision: line } : undefined;
+  }
+  if (typeof askId !== "string") return undefined;
+  if (typeof choiceId === "string") return { askId, choiceId };
+  return typeof text === "string" && text.length <= HTML_RENDER_WRITTEN_ANSWER_MAX_LENGTH
+    ? { askId, text }
+    : undefined;
+}
 
 const readState = (value: unknown): Record<string, string> | undefined => {
   if (!Predicate.isObject(value)) return undefined;
@@ -139,6 +199,7 @@ export function makeHtmlRenderHost(options: HtmlRenderHostOptions): HtmlRenderHo
   // One trusted click in the page buys one send or tool call.
   let clickCredit = false;
   let messages: ReadonlyArray<number> = [];
+  let shownParts = "";
   const now = options.now ?? Date.now;
 
   const post = (message: unknown) => {
@@ -355,6 +416,23 @@ export function makeHtmlRenderHost(options: HtmlRenderHostOptions): HtmlRenderHo
         if (active) clickCredit = true;
         return;
       }
+      if (method === HTML_RENDER_PARTS_METHOD) {
+        const status = params.status === true;
+        const placed = {
+          asks: strings(params.asks),
+          changes: strings(params.changes),
+          decisions: strings(params.decisions).filter(isDecision),
+          picks: strings(params.picks),
+        };
+        const any = status || Object.values(placed).some((ids) => ids.length > 0);
+        options.bridge?.parts?.placed(any ? { status, ...placed } : null);
+        return;
+      }
+      if (method === HTML_RENDER_PARTS_PICK_METHOD) {
+        const pick = active ? readPick(params) : undefined;
+        if (pick !== undefined) options.bridge?.parts?.pick(pick);
+        return;
+      }
       if (method === HTML_RENDER_STORAGE_METHOD) {
         const state = readState(params.state);
         if (state !== undefined) options.bridge?.saveState?.(state);
@@ -367,6 +445,12 @@ export function makeHtmlRenderHost(options: HtmlRenderHostOptions): HtmlRenderHo
       }
       // A page the frame navigates away from says so first, so the next document gets no bridge.
       if (method === HTML_RENDER_UNLOAD_METHOD) dispose();
+    },
+    showParts: (state) => {
+      const next = JSON.stringify(state);
+      if (next === shownParts) return;
+      shownParts = next;
+      post({ jsonrpc: "2.0", method: HTML_RENDER_PARTS_STATE_METHOD, params: state });
     },
     dispose,
   };

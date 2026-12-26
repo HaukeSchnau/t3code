@@ -113,6 +113,10 @@ const createItem = Effect.fn(function* (
   runId: RunId,
   status: "idle" | "running" | "completed",
   persistent = false,
+  tool: { readonly toolName: string; readonly output: unknown } = {
+    toolName: "background",
+    output: null,
+  },
 ) {
   const store = yield* ProjectionStore.ProjectionStoreV2;
   yield* store.apply({
@@ -136,9 +140,8 @@ const createItem = Effect.fn(function* (
       startedAt: old,
       completedAt: status === "completed" ? old : null,
       updatedAt: old,
-      toolName: "background",
       input: persistent ? { persistent: true } : null,
-      output: null,
+      ...tool,
     },
   });
 });
@@ -249,11 +252,12 @@ it.effect(
           pendingBackgroundTasks: [{ taskId: "running-task", kind: "subagent" }],
         },
       });
-      // A scheduled check's blank reply is quiet; a report is not.
+      // A scheduled check's blank reply is quiet; a report or a new front page version is not.
       const checks = new Map<string, ThreadId>();
       for (const [name, reply] of [
         ["quiet-check", " \n\t "],
         ["reported-check", "Host is offline."],
+        ["front-page-check", ""],
       ] as const) {
         const threadId = yield* createThread(name);
         const runId = yield* createRun(threadId);
@@ -281,6 +285,19 @@ it.effect(
               ...(role === "user" ? { scheduledTaskId: ScheduledTaskId.make("task:check") } : {}),
               createdAt: old,
               updatedAt: old,
+            },
+          });
+        }
+        if (name === "front-page-check") {
+          yield* createItem(threadId, runId, "completed", false, {
+            toolName: "t3-code.html_render",
+            output: {
+              htmlRender: {
+                attachmentId: "version-2",
+                renderId: "page-1",
+                title: "Status",
+                height: 240,
+              },
             },
           });
         }

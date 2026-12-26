@@ -70,6 +70,9 @@ export function makeSubagentChildThread(input: {
     placement: _placement,
     move: _move,
     asks: _asks,
+    // Fork (patches/front-page.md): the front page is the parent's.
+    frontPage: _frontPage,
+    objections: _objections,
     ...inherited
   } = input.parentThread;
   return {

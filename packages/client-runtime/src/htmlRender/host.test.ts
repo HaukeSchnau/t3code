@@ -400,3 +400,63 @@ describe("makeHtmlRenderHost", () => {
     expect(await response("copy")).toMatchObject({ result: null });
   });
 });
+
+describe("live parts", () => {
+  const notice = (method: string, params: Record<string, unknown>) => ({
+    jsonrpc: "2.0",
+    method: `t3/notifications/${method}`,
+    params,
+  });
+  const setupParts = () => {
+    const calls: Array<unknown> = [];
+    const run = setup({
+      send: async () => void calls.push("sent"),
+      parts: {
+        placed: (placed) => calls.push(["placed", placed]),
+        pick: (pick) => calls.push(["pick", pick]),
+      },
+    });
+    return { ...run, calls };
+  };
+
+  it("says which parts a page has, also when it has only a status", () => {
+    const { host, calls } = setupParts();
+    host.receive(notice("parts", { status: true }), idle);
+    host.receive(notice("parts", {}), idle);
+    const none = { asks: [], changes: [], decisions: [], picks: [] };
+    expect(calls).toEqual([
+      ["placed", { status: true, ...none }],
+      ["placed", null],
+    ]);
+  });
+
+  it("only selects, and only while the user is in the page", async () => {
+    const { host, calls, response } = setupParts();
+    const picks = [
+      { pick: "ask-1:Cards" },
+      { askId: "ask-1", choiceId: "2" },
+      { askId: "ask-1", text: "The terrace" },
+      { decision: "Merged it" },
+    ];
+    for (const pick of picks) host.receive(notice("parts-pick", pick), idle);
+    expect(calls).toEqual([]);
+    for (const pick of picks) host.receive(notice("parts-pick", pick), active);
+    expect(calls).toEqual(picks.map((pick) => ["pick", pick]));
+
+    // What a script could word so that T3's bar can't show it.
+    host.receive(notice("parts-pick", { decision: `Merged it${"\n".repeat(300)}twice` }), active);
+    host.receive(notice("parts-pick", { decision: "x".repeat(401) }), active);
+    host.receive(notice("parts-pick", { askId: "ask-1", text: "x".repeat(4_001) }), active);
+    expect(calls.splice(picks.length)).toEqual([["pick", { decision: "Merged it twice" }]]);
+
+    // Whatever a page asks for after a click, no answer and no objection leaves the frame.
+    host.receive(click, active);
+    for (const method of ["t3/parts/answer", "t3/parts/object"]) {
+      const params = { askId: "ask-1", decision: "Merged it" };
+      host.receive({ jsonrpc: "2.0", id: method, method, params }, active);
+    }
+    host.receive({ jsonrpc: "2.0", id: "copy", method: "t3/copy", params: { text: "x" } }, active);
+    await response("copy");
+    expect(calls).toHaveLength(picks.length);
+  });
+});

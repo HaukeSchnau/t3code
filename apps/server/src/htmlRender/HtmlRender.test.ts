@@ -72,7 +72,6 @@ describe("HtmlRender", () => {
 
       for (const html of [
         `<img src="${png}">`,
-        `<p title="<head>">"${png}"</p>`,
         `<math><annotation-xml encoding="application/xml" title='Example encoding="text/html"'><title/></annotation-xml></math><img src="${png}">`,
         `<svg><mi><title/></mi></svg><img src="${png}">`,
       ]) {
@@ -80,6 +79,7 @@ describe("HtmlRender", () => {
         expect(error._tag, html).toBe("HtmlRenderLocalImagesDeniedError");
       }
       yield* htmlRender.prepare(`<div title="Saved to '/t3-missing/a.png'"></div>`, false);
+      yield* htmlRender.prepare(`<p title="<head>">"${png}"</p>`, false);
       yield* htmlRender.prepare(`<${"a".repeat(1_000_000)}<p>`, false);
       yield* htmlRender.prepare(
         `<svg><foreignObject><textarea>Example: <style></textarea><p>Saved "${png}"</p></foreignObject></svg>`,
@@ -183,8 +183,7 @@ describe("HtmlRender", () => {
           .replace(quotedInTextareaBody, ""),
       ).not.toContain(directory);
       for (const src of kept) expect(prepared).toContain(`<img src="${src}">`);
-      expect(prepared.indexOf("<head>")).toBeLessThan(prepared.indexOf('<style id="t3-theme">'));
-      expect(prepared.indexOf('<style id="t3-theme">')).toBeLessThan(prepared.indexOf("<title>"));
+      expect(prepared.indexOf('<style id="t3-theme">')).toBeLessThan(prepared.indexOf("<head>"));
     }).pipe(Effect.provide(layerTest)),
   );
 
