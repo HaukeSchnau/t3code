@@ -21,7 +21,7 @@ import { ComposerBanner } from "./ComposerBanner";
 const SCREEN_OVERLAP = 24;
 
 // The user reads this list before it goes out, so Send comes only after its end, a screen at a time,
-// and waits after each change.
+// and waits after each change and once the end comes into sight.
 export function PageSelectionBar({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
   const gt = useGT();
   const resolve = useMessages();
@@ -42,7 +42,7 @@ export function PageSelectionBar({ threadRef }: { readonly threadRef: ScopedThre
     observer.observe(end.current);
     return () => observer.disconnect();
   }, [listed]);
-  const shown = selectionsKey(entries);
+  const shown = endHidden ? null : selectionsKey(entries);
   const [settled, setSettled] = useState<string | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- times what is on screen, which a page may swap just before a press
   useEffect(() => {

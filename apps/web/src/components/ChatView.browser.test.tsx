@@ -1821,6 +1821,9 @@ it("names what a page selected and sends it only for a press that could have see
     await userEvent.click(button("Show the rest"));
     await vi.waitFor(() => expect(Math.abs(list.scrollTop - next)).toBeLessThan(2));
   }
+  // The second press of a double tap on the last step finds Send still waiting.
+  await expect.element(button("Send all 31")).toBeDisabled();
+  await expect.element(button("Send all 31")).toBeEnabled();
   await expect.element(last).toBeInViewport();
   expect(messages()).toEqual([]);
   for (let n = 0; n < 30; n += 1) await select({ decision: `Decision ${n}` });

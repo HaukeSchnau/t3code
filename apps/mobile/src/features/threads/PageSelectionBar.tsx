@@ -22,7 +22,7 @@ const END_SLACK = 4;
 const SCREEN_OVERLAP = 24;
 
 // The user reads this list before it goes out, so Send comes only after its end, a screen at a time,
-// and waits after each change.
+// and waits after each change and once the end comes into sight.
 export function PageSelectionBar(props: {
   readonly threadRef: ScopedThreadRef;
   readonly className?: string;
@@ -38,8 +38,9 @@ export function PageSelectionBar(props: {
   const [listHeight, setListHeight] = useState(0);
   const [contentHeight, setContentHeight] = useState(0);
   const [offset, setOffset] = useState(0);
+  const overflows = contentHeight - listHeight > END_SLACK;
   const endHidden = contentHeight - listHeight - offset > END_SLACK;
-  const shown = selectionsKey(entries);
+  const shown = endHidden ? null : selectionsKey(entries);
   const [settled, setSettled] = useState<string | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- times what is on screen, which a page may swap just before a press
   useEffect(() => {
@@ -106,7 +107,8 @@ export function PageSelectionBar(props: {
             </Text>
           )}
         </ScrollView>
-        <View>
+        {/* One width in every state: a new one would wrap the list anew and hide its end again. */}
+        <View className={overflows ? "w-40" : "max-w-40"}>
           <Button
             label={
               endHidden
@@ -117,6 +119,7 @@ export function PageSelectionBar(props: {
             }
             tone="primary"
             size="compact"
+            fullWidth={overflows}
             disabled={sending || (!endHidden && settled !== shown)}
             onPress={() => {
               if (!endHidden) return void send();

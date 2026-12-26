@@ -54,8 +54,9 @@ but none that stands for its thread.
 - What a page can do: while the user is using it, its script can select anything, also what the user
   never tapped, and word a decision as it likes. It can't send an answer or an objection, press
   Send, or change or cover the bar. That leaves the user reading the bar as the check, so the bar
-  sends only what has stood there: Send waits for half a second after each change, visibly, and in a
-  list longer than the bar its button first leads through the rest, a screen at a time. An ask with
+  sends only what has stood there: in a list longer than the bar, its button first leads through the
+  rest, a screen at a time, and Send waits visibly for half a second after each change and once the
+  list's end comes into sight, so a double tap on the last step sends nothing. An ask with
   options takes no written answer, and a written one has a length and no long gaps. `t3.send` is separate: one click in the page sends one message in the user's name, which
   answers the page's own `ask` but never one from `ask_and_continue`.
 - T3's script stands right after the doctype, before anything of the page, so no page script runs

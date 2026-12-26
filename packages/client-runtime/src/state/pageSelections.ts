@@ -332,7 +332,7 @@ export async function sendSelections(
   ]);
 }
 
-/** How long the bar must stand unchanged before it sends, so nothing goes out unread. */
+/** How long the list's end must stand in sight, unchanged, before the bar sends it. */
 export const SELECTIONS_SETTLE_MS = 500;
 
 /** Names what the bar shows. */
