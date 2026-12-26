@@ -4,6 +4,7 @@ import {
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   SCHEDULED_TASK_MAX_CONSECUTIVE_FAILURES,
   type ProjectId,
+  type RunId,
   ScheduledTask,
   ScheduledTaskError,
   ScheduledTaskId,
@@ -68,13 +69,20 @@ import {
   OrchestratorDispatchError,
   OrchestratorThreadMovedError,
 } from "../orchestration-v2/Orchestrator.ts";
+import { affectsLimitRecovery } from "../orchestration-v2/usageLimitRecovery.ts";
 import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
-import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2ThreadError";
+import {
+  latestExecutedRun,
+  latestRootProviderFailure,
+  usageLimitContinuationChain,
+  usageLimitRecoveryResetAt,
+} from "@t3tools/shared/orchestrationV2ThreadError";
 import {
   currentFixedTimeSlot,
   isMissedFixedTimeRun,
@@ -280,6 +288,7 @@ interface ScheduledTaskRow {
   readonly last_run_status: string;
   readonly last_run_error: string | null;
   readonly last_run_queued: number;
+  readonly last_run_limited_until: string | null;
   readonly pending_outcome_message_id: MessageId | null;
   readonly run_count: number;
   readonly gate_script: string | null;
@@ -574,6 +583,9 @@ const decodeRow = Effect.fnUntraced(
       lastRunError: row.last_run_error,
       ...(row.last_run_queued === 1 ? { lastRunQueued: true } : {}),
       ...(row.pending_outcome_message_id === null ? {} : { lastRunInProgress: true }),
+      ...(row.last_run_limited_until === null
+        ? {}
+        : { lastRunLimitedUntil: row.last_run_limited_until }),
       runCount: row.run_count,
       consecutiveFailures: row.consecutive_failures,
       ...(row.gate_script === null ? {} : { gateScript: row.gate_script }),
@@ -639,6 +651,7 @@ export const layer = Layer.effect(
     // Optional so the service builds where placement is not composed, as in its tests.
     const placement = yield* Effect.serviceOption(Placement.Placement);
     const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+    const settings = yield* ServerSettings.ServerSettingsService;
     const serviceScope = yield* Effect.scope;
     // Every outcome write names its own run, so a newer run's watch replaces the task's last one.
     // A steering task would otherwise leave one watch per occurrence on a turn that never ends.
@@ -730,6 +743,7 @@ export const layer = Layer.effect(
         last_run_status,
         last_run_error,
         last_run_queued,
+        last_run_limited_until,
         pending_outcome_message_id,
         run_count,
         gate_script,
@@ -779,6 +793,7 @@ export const layer = Layer.effect(
         last_run_status,
         last_run_error,
         last_run_queued,
+        last_run_limited_until,
         pending_outcome_message_id,
         run_count,
         gate_script,
@@ -1012,6 +1027,7 @@ export const layer = Layer.effect(
             last_run_status = 'running',
             last_run_error = NULL,
             last_run_queued = 0,
+            last_run_limited_until = NULL,
             pending_outcome_thread_id = NULL,
             pending_outcome_message_id = NULL
         WHERE task_id = ${id}
@@ -1324,18 +1340,16 @@ export const layer = Layer.effect(
     ) {
       const finished = sql`
         UPDATE scheduled_tasks
-        SET pending_outcome_thread_id = NULL, pending_outcome_message_id = NULL
+        SET pending_outcome_thread_id = NULL, pending_outcome_message_id = NULL,
+          last_run_limited_until = NULL
         WHERE task_id = ${taskId} AND pending_outcome_message_id = ${messageId}
         RETURNING task_id
       `.pipe(Effect.flatMap((rows) => (rows.length > 0 ? notifyChanged : Effect.void)));
-      const shell = yield* threadManagement.getThreadShell(threadId);
-      if (shell === null) return yield* finished;
-      const thread = { projectId: shell.projectId, threadId };
-      const readMessageRunId = threadManagement
-        .getProjectThreadRecords(thread, ["messages"], { messageIds: [messageId] })
-        .pipe(
-          Effect.map(({ messages }) => messages.find((message) => message.id === messageId)?.runId),
-        );
+      // Switching the provider off or on changes whether a limited run resumes. Subscribed before
+      // any read, so no change falls between a read and the wait after it.
+      const settingsChanges = yield* settings.subscribeChanges;
+      // The run a usage-limit resume started for this one; found again from the runs after a restart.
+      let resumedRunId: RunId | undefined;
       const clearHeldWarning = Effect.gen(function* () {
         const cleared = yield* sql`
           UPDATE scheduled_tasks
@@ -1356,6 +1370,21 @@ export const layer = Layer.effect(
             AND last_run_queued != ${queued ? 1 : 0}
           RETURNING task_id
         `.pipe(Effect.map((rows) => rows.length > 0));
+      const markLimited = (until: string | null) =>
+        sql`
+          UPDATE scheduled_tasks SET last_run_limited_until = ${until}
+          WHERE task_id = ${taskId} AND last_run_at = ${startedAtIso}
+            AND pending_outcome_message_id = ${messageId}
+            AND last_run_limited_until IS NOT ${until}
+          RETURNING task_id
+        `.pipe(Effect.flatMap((rows) => (rows.length > 0 ? notifyChanged : Effect.void)));
+      const markResumed = sql`
+        UPDATE scheduled_tasks
+        SET last_run_status = 'succeeded', last_run_error = NULL, last_run_limited_until = NULL
+        WHERE task_id = ${taskId} AND last_run_at = ${startedAtIso}
+          AND pending_outcome_message_id = ${messageId} AND last_run_status = 'failed'
+        RETURNING task_id
+      `.pipe(Effect.flatMap((rows) => (rows.length > 0 ? notifyChanged : Effect.void)));
       // Each wait is bounded, so a message can wait in the queue or a turn for any length of
       // time. A newer run of the task replaces this watch, and a deleted task ends it.
       while (true) {
@@ -1366,11 +1395,23 @@ export const layer = Layer.effect(
         `;
         if (stillThisRun === undefined) return;
         const afterSequence = yield* threadManagement.getThreadEventSequence(threadId);
-        const runId = yield* readMessageRunId;
-        if (runId == null) {
+        // Read again on each pass: a thread can move to another project while a limit holds its run.
+        const shell = yield* threadManagement.getThreadShell(threadId);
+        if (shell === null || shell.deletedAt !== null) return yield* finished;
+        const thread = { projectId: shell.projectId, threadId };
+        const readMessageRunId = threadManagement
+          .getProjectThreadRecords(thread, ["messages"], { messageIds: [messageId] })
+          .pipe(
+            Effect.map(
+              ({ messages }) => messages.find((message) => message.id === messageId)?.runId,
+            ),
+          );
+        const messageRunId = yield* readMessageRunId;
+        if (messageRunId == null) {
           if (yield* markQueued(false)) yield* notifyChanged;
           return yield* finished;
         }
+        const runId = resumedRunId ?? messageRunId;
         const {
           runs: [current],
         } = yield* threadManagement.getProjectThreadRecords(thread, ["runs"], { runIds: [runId] });
@@ -1393,7 +1434,7 @@ export const layer = Layer.effect(
             ({ event }) =>
               (event.type === "run.created" || event.type === "run.updated") &&
               event.payload.userMessageId === messageId &&
-              event.payload.id !== runId,
+              event.payload.id !== messageRunId,
           ),
           Stream.runHead,
           Effect.as(null),
@@ -1419,11 +1460,11 @@ export const layer = Layer.effect(
         if (run === null || queued || !ThreadManagementService.isTerminalRunStatus(run.status)) {
           continue;
         }
-        if ((yield* readMessageRunId) !== runId) continue;
+        if ((yield* readMessageRunId) !== messageRunId) continue;
         // A message steered into another run's turn is settled only once its delivery is. A
         // late fallback moves it to its own run, which this watch then follows.
         let undelivered = false;
-        if (current.userMessageId !== messageId) {
+        if (resumedRunId === undefined && current.userMessageId !== messageId) {
           yield* threadManagement.awaitActiveSteerDelivery(threadId, { messageId, runId });
           const beforeRead = yield* threadManagement.getThreadEventSequence(threadId);
           // The steer's item stays on the run it was sent to, even after a restart continues it.
@@ -1437,7 +1478,7 @@ export const layer = Layer.effect(
             },
           );
           // Checked after the read: a requeue that lands during it has already moved the message.
-          if ((yield* readMessageRunId) !== runId) continue;
+          if ((yield* readMessageRunId) !== messageRunId) continue;
           if (unread.some((item) => item.type === "user_message" && item.messageId === messageId)) {
             const unreadSettled = threadManagement
               .streamStoredEventsFrom({
@@ -1461,7 +1502,7 @@ export const layer = Layer.effect(
             const settled = yield* Effect.raceFirst(movedToNewRun, unreadSettled).pipe(
               Effect.timeoutOption("30 seconds"),
             );
-            if (Option.isSome(settled) || (yield* readMessageRunId) !== runId) continue;
+            if (Option.isSome(settled) || (yield* readMessageRunId) !== messageRunId) continue;
             undelivered = true;
           }
         }
@@ -1480,16 +1521,41 @@ export const layer = Layer.effect(
           if (cleared || unqueued || removed.length > 0) yield* notifyChanged;
           return yield* finished;
         }
+        // Read before the runs: a resume that starts in between is then among them.
+        const resumeAt =
+          run.status === "failed" && !undelivered
+            ? yield* threadManagement.getLimitResumeAt(threadId, run.id)
+            : null;
+        const runs =
+          run.status === "failed" && !undelivered
+            ? (yield* threadManagement.getThreadRecords(threadId, ["runs"])).runs
+            : [];
+        const resumed = runs.find(
+          (candidate) =>
+            candidate.usageLimitContinuationOfRunId === run.id &&
+            !(candidate.status === "cancelled" && candidate.startedAt === null),
+        );
+        if (resumed !== undefined) {
+          resumedRunId = resumed.id;
+          yield* markResumed;
+          continue;
+        }
         // A cancelled queued run never delivered its message, so it fails like any other end.
         // Only the run's failed errors feed latestRootProviderFailure; a long-lived task
         // thread holds tens of thousands of items.
         const { turnItems } = yield* threadManagement.getProjectThreadRecords(
           thread,
           ["turnItems"],
-          { turnItemRunId: run.id, turnItemTypes: ["error"], turnItemStatuses: ["failed"] },
+          {
+            // A refused resume's retry time also reads the failures of the runs it continued.
+            turnItemRunIds: usageLimitContinuationChain(run, runs).map(({ id }) => id),
+            turnItemTypes: ["error"],
+            turnItemStatuses: ["failed"],
+          },
         );
+        const failure = latestRootProviderFailure(run, turnItems);
         const error =
-          latestRootProviderFailure(run, turnItems)?.message ??
+          failure?.message ??
           (run.status === "completed"
             ? "The turn ended without reading this prompt."
             : UNSUCCESSFUL_RUN_ERRORS[run.status]);
@@ -1504,6 +1570,23 @@ export const layer = Layer.effect(
           RETURNING task_id
         `;
         if (updated.length > 0 || (yield* markQueued(false))) yield* notifyChanged;
+        // A usage limit's failure stands until the thread is armed to resume this very run. The
+        // recovery resumes only a thread's latest run, so any other run after it ends the wait.
+        if (failure?.class === "usage_limit" && latestExecutedRun(runs)?.id === run.id) {
+          yield* markLimited(resumeAt);
+          const resetAt = usageLimitRecoveryResetAt(run, runs, turnItems);
+          const canStillArm =
+            resetAt !== null && Date.parse(resetAt) > (yield* Clock.currentTimeMillis);
+          if (resumeAt !== null || canStillArm) {
+            yield* Stream.merge(
+              threadManagement
+                .streamStoredEventsFrom({ threadId, afterSequence })
+                .pipe(Stream.filter(({ event }) => affectsLimitRecovery(event))),
+              settingsChanges,
+            ).pipe(Stream.runHead, Effect.timeoutOption(RUN_OUTCOME_WAIT_MS));
+            continue;
+          }
+        }
         return yield* finished;
       }
     });
@@ -1515,8 +1598,17 @@ export const layer = Layer.effect(
       messageId: MessageId,
     ) =>
       recordRunOutcome(taskId, startedAtIso, threadId, messageId).pipe(
+        Effect.scoped,
         Effect.catchCause((cause) =>
-          Effect.logWarning("Could not record scheduled run outcome", { taskId, cause }),
+          Effect.logWarning("Could not record scheduled run outcome", { taskId, cause }).pipe(
+            // Nobody follows the run now, so the task must not go on promising a resume.
+            Effect.andThen(sql`
+              UPDATE scheduled_tasks SET last_run_limited_until = NULL
+              WHERE task_id = ${taskId} AND pending_outcome_message_id = ${messageId}
+            `),
+            Effect.andThen(notifyChanged),
+            Effect.ignore,
+          ),
         ),
         FiberMap.run(outcomeWatches, taskId),
         Effect.asVoid,
@@ -2553,6 +2645,9 @@ export const layer = Layer.effect(
         lastRunError: existingTask?.lastRunError ?? null,
         ...(existingTask?.lastRunQueued === true ? { lastRunQueued: true } : {}),
         ...(existingTask?.lastRunInProgress === true ? { lastRunInProgress: true } : {}),
+        ...(existingTask?.lastRunLimitedUntil === undefined
+          ? {}
+          : { lastRunLimitedUntil: existingTask.lastRunLimitedUntil }),
         runCount: existingTask?.runCount ?? 0,
         ...(gateScript == null ? {} : { gateScript }),
       };

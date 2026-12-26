@@ -97,7 +97,7 @@ import { requestConfirmDialog } from "../../confirmDialog";
 import { webhookAddress } from "@t3tools/client-runtime/webhook-address";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
-import { ScheduledRelativeLabel } from "./ScheduledRelativeLabel";
+import { ScheduledRelativeLabel, ScheduledResumeLabel } from "./ScheduledRelativeLabel";
 import {
   useEnvironment,
   useEnvironmentHttpBaseUrl,
@@ -993,6 +993,11 @@ function ScheduledTaskRow({
           </span>
           {runStatus === "queued" ? (
             <Badge variant="outline">{gt({ context: "scheduled task run status" })`Queued`}</Badge>
+          ) : runStatus === "limited" ? (
+            <>
+              <Badge variant="outline">{gt`Usage limit reached`}</Badge>
+              <ScheduledResumeLabel value={task.lastRunLimitedUntil ?? null} />
+            </>
           ) : runStatus !== "never" ? (
             <Badge variant={statusVariant(runStatus)}>
               {messages(RUN_STATUS_LABELS[runStatus])}
@@ -1025,7 +1030,9 @@ function ScheduledTaskRow({
               </T>
             </span>
           ) : null}
-          {task.lastRunError ? <span className="text-destructive">{task.lastRunError}</span> : null}
+          {task.lastRunError && runStatus !== "limited" ? (
+            <span className="text-destructive">{task.lastRunError}</span>
+          ) : null}
         </div>
       }
       control={

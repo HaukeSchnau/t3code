@@ -316,6 +316,11 @@ export const ScheduledTask = Schema.Struct({
   lastRunQueued: Schema.optional(Schema.Boolean),
   /** The last run was sent and its turn has not ended, so its status is not final yet. */
   lastRunInProgress: Schema.optional(Schema.Boolean),
+  /**
+   * The last run failed on a usage limit and its thread is armed to resume it at this time. Absent
+   * whenever nothing will resume it, so the failure shows.
+   */
+  lastRunLimitedUntil: Schema.optional(IsoDateTime),
   runCount: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   /** Failed runs since the last success or resume. Older servers omit it. */
   consecutiveFailures: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
@@ -337,17 +342,25 @@ export function scheduledTaskPausedLabel(task: Pick<ScheduledTask, "consecutiveF
     : "Paused";
 }
 
-/** The last run's status, or `queued` while its accepted message still waits behind a turn. */
+/**
+ * The last run's status, `queued` while its accepted message still waits behind a turn, or
+ * `limited` while it waits for a usage limit to end.
+ */
 export const reportedScheduledRunStatus = (
-  task: Pick<ScheduledTask, "lastRunStatus" | "lastRunQueued" | "lastRunInProgress">,
-): ScheduledTaskRunStatus | "queued" =>
-  task.lastRunStatus !== "succeeded"
-    ? task.lastRunStatus
-    : task.lastRunQueued === true
-      ? "queued"
-      : task.lastRunInProgress === true
-        ? "running"
-        : "succeeded";
+  task: Pick<
+    ScheduledTask,
+    "lastRunStatus" | "lastRunQueued" | "lastRunInProgress" | "lastRunLimitedUntil"
+  >,
+): ScheduledTaskRunStatus | "queued" | "limited" =>
+  task.lastRunLimitedUntil !== undefined
+    ? "limited"
+    : task.lastRunStatus !== "succeeded"
+      ? task.lastRunStatus
+      : task.lastRunQueued === true
+        ? "queued"
+        : task.lastRunInProgress === true
+          ? "running"
+          : "succeeded";
 
 export const ScheduledTaskListInput = Schema.Struct({});
 export type ScheduledTaskListInput = typeof ScheduledTaskListInput.Type;

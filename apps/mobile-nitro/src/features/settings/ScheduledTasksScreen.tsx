@@ -92,6 +92,7 @@ import {
   DAYS,
   describeSchedule,
   formatNextScheduledTaskRun,
+  limitedRunLabel,
   formatRunAtDate,
   formatRunAtTime,
   parseIntervalMinutes,
@@ -253,7 +254,12 @@ function EnvironmentTasks(props: { readonly target: SettingsTarget; readonly now
                 {task.blockedByPolicy}
               </Text>
             ) : null}
-            {task.lastRunError ? (
+            {task.lastRunLimitedUntil !== undefined ? (
+              <Text fontSize={14} color={theme.secondary} numberOfLines={2}>
+                {limitedRunLabel(task.lastRunLimitedUntil, m, locale)}
+              </Text>
+            ) : null}
+            {task.lastRunError && task.lastRunLimitedUntil === undefined ? (
               <Text fontSize={14} color={theme.danger} numberOfLines={2}>
                 {m(msg`Last run failed: ${{ error: task.lastRunError }}`)}
               </Text>

@@ -1063,6 +1063,7 @@ export const OrchestratorMcpScheduledTask = Schema.Struct({
     description: `Failed runs in a row. At ${SCHEDULED_TASK_MAX_CONSECUTIVE_FAILURES} the task pauses itself.`,
   }),
   lastRunQueued: ScheduledTask.fields.lastRunQueued,
+  lastRunLimitedUntil: ScheduledTask.fields.lastRunLimitedUntil,
   webhookUrl: Schema.optional(Schema.String).annotate({
     description:
       "Webhook bearer URL, returned only on task creation to callers allowed to run it. Lists and updates omit it; the user can copy it from Settings. Creation may omit it without T3 Connect remote access or run permission.",

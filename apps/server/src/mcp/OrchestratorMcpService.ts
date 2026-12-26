@@ -355,11 +355,17 @@ function scheduledTaskSummary(task: ScheduledTask, mayRun: boolean): Orchestrato
     nextRunAt: task.nextRunAt,
     ...(task.lastRunAt === null ? {} : { lastRunAt: task.lastRunAt }),
     lastRunStatus:
-      task.lastRunStatus === "succeeded" && (task.lastRunQueued || task.lastRunInProgress)
+      task.lastRunLimitedUntil !== undefined ||
+      (task.lastRunStatus === "succeeded" && (task.lastRunQueued || task.lastRunInProgress))
         ? "running"
         : task.lastRunStatus,
     ...(task.lastRunQueued ? { lastRunQueued: true } : {}),
-    ...(task.lastRunError === null ? {} : { lastRunError: task.lastRunError }),
+    ...(task.lastRunLimitedUntil === undefined
+      ? {}
+      : { lastRunLimitedUntil: task.lastRunLimitedUntil }),
+    ...(task.lastRunError === null || task.lastRunLimitedUntil !== undefined
+      ? {}
+      : { lastRunError: task.lastRunError }),
     ...(task.consecutiveFailures ? { consecutiveFailures: task.consecutiveFailures } : {}),
     ...(task.webhook?.url == null || !mayRun || task.blockedByPolicy !== undefined
       ? {}

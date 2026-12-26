@@ -2,7 +2,6 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
-import type { OrchestrationV2DomainEvent } from "@t3tools/contracts";
 import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import { forkParked } from "../serverActivation.ts";
@@ -12,16 +11,11 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import { routineSpan } from "@t3tools/shared/observability";
-import { limitRecoveryCommand, limitRecoveryEarlyResume } from "./usageLimitRecovery.ts";
-
-// Events that can make a thread a candidate or change its command; streaming items cannot.
-const affectsLimitRecovery = (event: OrchestrationV2DomainEvent) =>
-  event.type.startsWith("thread.") ||
-  event.type === "run.created" ||
-  event.type === "run.updated" ||
-  event.type === "runtime-request.updated" ||
-  event.type.startsWith("provider-session.") ||
-  (event.type === "turn-item.updated" && event.payload.type === "error");
+import {
+  affectsLimitRecovery,
+  limitRecoveryCommand,
+  limitRecoveryEarlyResume,
+} from "./usageLimitRecovery.ts";
 
 const makeSweep = Effect.gen(function* () {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -88,6 +82,7 @@ const makeSweep = Effect.gen(function* () {
             commandId: command.commandId,
             threadId: command.threadId,
             limitRecovery: command.limitRecovery,
+            scheduledAt: thread.scheduledAt,
           });
         } else {
           yield* threads.dispatch(command);

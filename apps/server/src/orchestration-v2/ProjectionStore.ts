@@ -278,6 +278,10 @@ export type ProjectionLimitRecoveryCandidate = Pick<
 > & {
   /** Set when the latest run is a continuation the provider refused with no later reset. */
   readonly refusedContinuationOfRunId?: RunId;
+  /** When the scheduled run the limit stopped was sent. */
+  readonly scheduledAt?: string;
+  /** The user still has a question or an ask to answer here, so the thread must stay in sight. */
+  readonly openQuestion?: true;
 };
 
 type LimitRecoveryRow = ProjectionLimitRecoveryCandidate & { readonly latestRunModel: string };
@@ -7539,6 +7543,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         ), 0)`;
     };
 
+    // Also when the latest run only continues the scheduled one.
+    const limitedScheduledAt = sql`COALESCE(
+      CASE WHEN json_extract(t.payload_json, '$.limitRecovery.runId')
+        IN (r.run_id, json_extract(r.payload_json, '$.usageLimitContinuationOfRunId'))
+        THEN json_extract(t.payload_json, '$.limitRecovery.scheduledAt') END,
+      (
+        SELECT prompt.created_at FROM orchestration_v2_projection_messages prompt
+        WHERE prompt.message_id = json_extract(r.payload_json, '$.userMessageId')
+          AND json_extract(prompt.payload_json, '$.scheduledTaskId') IS NOT NULL
+      )
+    )`;
+
     const getLimitRecoveryCandidates = Effect.fn("ProjectionStore.getLimitRecoveryCandidates")(
       function* (options: Parameters<ProjectionStoreV2Shape["getLimitRecoveryCandidates"]>[0]) {
         const rows = yield* sql<{
@@ -7551,8 +7567,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           readonly refusals: number;
           readonly run_model: string;
           readonly last_error: string | null;
+          readonly scheduled_at: string | null;
+          readonly open_question: number;
         }>`
-          SELECT t.payload_json, r.run_id, r.completed_at, r.requested_at,
+          SELECT ${limitedScheduledAt} AS scheduled_at,
+            EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_runtime_requests question
+              WHERE question.thread_id = t.thread_id AND question.status = 'pending'
+            ) AS open_question,
+            t.payload_json, r.run_id, r.completed_at, r.requested_at,
             json_extract(r.payload_json, '$.modelSelection.model') AS run_model,
             item.payload_json AS failure_payload_json,
             json_extract(r.payload_json, '$.usageLimitContinuationOfRunId') AS continuation_of_run_id,
@@ -7620,7 +7643,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       AND julianday(r.completed_at) > julianday(${DateTime.formatIso(options.now)}, '-7 days')))`
                 : sql`(${laterReset} OR (${refusedContinuation} AND c3.run_id IS NULL))
             AND t.archived_at IS NULL
-            AND json_extract(t.payload_json, '$.settledOverride') IS NOT 'settled'
+            -- Settling a thread does not cancel its schedules, so it keeps their limited run too.
+            AND (
+              json_extract(t.payload_json, '$.settledOverride') IS NOT 'settled'
+              OR ${limitedScheduledAt} IS NOT NULL
+            )
             AND (
               (
                 json_extract(t.payload_json, '$.limitRecovery.runId') IS r.run_id
@@ -7674,6 +7701,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             AND NOT EXISTS (
               SELECT 1 FROM orchestration_v2_projection_runtime_requests request
               WHERE request.thread_id = t.thread_id AND request.status = 'pending'
+                -- An open question answered by a message; no turn waits on it.
+                AND json_extract(request.payload_json, '$.responseCapability.type') IS NOT 'message'
             )
             -- The orchestrator defers the continuation of a moving or moved thread; the move's end
             -- or the thread's return re-runs the sweep. Settlement still sees its recovery.
@@ -7710,6 +7739,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ...(refusedSource === null
               ? {}
               : { refusedContinuationOfRunId: RunId.make(refusedSource) }),
+            ...(row.scheduled_at === null ? {} : { scheduledAt: row.scheduled_at }),
+            ...(row.open_question === 1 || threadOpenAsks(thread.asks).length > 0
+              ? { openQuestion: true as const }
+              : {}),
             latestRunId: RunId.make(row.run_id),
             ...(row.completed_at === null
               ? { latestRunRequestedAt: DateTime.makeUnsafe(row.requested_at) }

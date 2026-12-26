@@ -20,6 +20,10 @@ import {
   RuntimeRequestId,
   ThreadId,
 } from "@t3tools/contracts";
+import {
+  usageLimitBlockedRun,
+  usageLimitRecoveryResetAt,
+} from "@t3tools/shared/orchestrationV2ThreadError";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
@@ -212,6 +216,54 @@ export const Thread = {
       return {
         ...dispatchMessage(ctx, tid, "continue", "", { type: "start_immediately" }, {}),
         manualContinuationOfRunId: source.id,
+      };
+    }),
+  }),
+
+  /** Arms the usage-limit recovery of the latest run, as its worker does. */
+  armLimitResume: (threadId: ThreadId): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: "arm the usage-limit resume",
+    threadId,
+    build: Effect.fn("Story.Thread.armLimitResume")(function* (ctx, tid) {
+      const { runs, turnItems } = yield* projectionOf(ctx.orchestrator, tid);
+      const run = usageLimitBlockedRun(runs, turnItems, null);
+      const resetAt = usageLimitRecoveryResetAt(run, runs, turnItems);
+      if (run === null || resetAt === null)
+        return yield* new StepFailed({ message: `${tid} has no usage-limited run to resume` });
+      return {
+        type: "thread.metadata.update" as const,
+        commandId: ctx.nextCommandId("limit-arm"),
+        threadId: tid,
+        limitRecovery: { runId: run.id, resetAt, autoResume: true },
+      };
+    }),
+  }),
+
+  /** Sends the armed resume at its reset; advance the clock to it first. */
+  limitResume: (threadId: ThreadId): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: "resume at the usage-limit reset",
+    threadId,
+    build: Effect.fn("Story.Thread.limitResume")(function* (ctx, tid) {
+      const { thread } = yield* projectionOf(ctx.orchestrator, tid);
+      const recovery = yield* orFail(
+        thread.limitRecovery ?? undefined,
+        `Thread.limitResume: ${tid} has no armed resume`,
+      );
+      return {
+        ...dispatchMessage(
+          ctx,
+          tid,
+          "limit-resume",
+          "Continue where you left off.",
+          { type: "start_immediately" },
+          { createdBy: "agent", creationSource: "server" },
+        ),
+        usageLimitContinuationOfRunId: recovery.runId,
+        ...(recovery.requestId === undefined
+          ? {}
+          : { usageLimitRecoveryRequestId: recovery.requestId }),
       };
     }),
   }),

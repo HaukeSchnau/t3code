@@ -5,13 +5,20 @@ import {
   CommandId,
   EventId,
   MessageId,
+  NodeId,
+  OrchestrationV2Command,
+  type OrchestrationV2Run,
   ProjectId,
   ProviderInstanceId,
   RunId,
+  reportedScheduledRunStatus,
+  RuntimeRequestId,
+  type ScheduledTask,
   ScheduledTaskError,
   ScheduledTaskId,
   type ScheduledTaskUpsertInput,
   SecretRef,
+  ThreadAskId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
@@ -33,7 +40,13 @@ import {
   type CapturedTurn,
   makeCapturingCodexAdapter,
 } from "../../testkit/CapturingCodexAdapter.ts";
-import { makeRun, makeThread } from "../../testkit/PersistenceFixtures.ts";
+import {
+  makeRun,
+  makeThread,
+  makeTurnItem,
+  runEvent,
+  turnItemUpdatedEvent,
+} from "../../testkit/PersistenceFixtures.ts";
 import {
   makeScheduledTaskServiceLayer,
   makeStubLaunchResult,
@@ -42,10 +55,13 @@ import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as UsageLimitRecoveryWorker from "../orchestration-v2/UsageLimitRecoveryWorker.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as ScheduledTaskService from "./ScheduledTaskService.ts";
 
 const isScheduledTaskError = Schema.is(ScheduledTaskError);
+const decodeClientCommand = Schema.decodeUnknownEffect(OrchestrationV2Command);
 
 const awaitRunningTurn = (
   threadManagement: ThreadManagementService.ThreadManagementService["Service"],
@@ -1101,6 +1117,297 @@ it.effect("a one-time task is removed once its turn completes", () =>
       assert.lengthOf((yield* service.list()).tasks, 0);
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+/** Ends a run, on a usage limit when it names a reset. */
+const endRun = (run: OrchestrationV2Run, resetAt: string | null) =>
+  Effect.gen(function* () {
+    const eventSink = yield* EventSink.EventSinkV2;
+    const now = yield* DateTime.now;
+    yield* eventSink.write({
+      events: [
+        ...(resetAt === null
+          ? []
+          : [
+              turnItemUpdatedEvent(
+                `limited:error:${run.id}`,
+                makeTurnItem(run.threadId, TurnItemId.make(`error:${run.id}`), now, {
+                  type: "error",
+                  runId: run.id,
+                  nodeId: run.rootNodeId,
+                  status: "failed",
+                  failure: {
+                    class: "usage_limit",
+                    message: "Claude API rate limit reached. Try again later.",
+                    code: "api_error_429",
+                    retryable: true,
+                    resetAt,
+                  },
+                }),
+              ),
+            ]),
+        runEvent(
+          `limited:ended:${run.id}`,
+          "run.updated",
+          { ...run, status: resetAt === null ? "completed" : "failed", completedAt: now },
+          now,
+        ),
+      ],
+    });
+  });
+
+const LIST = "Remind me of the list";
+const BACKUP = "Check the backup";
+
+it.effect.each([
+  { meanwhile: "the user settles the thread", resumes: [LIST] },
+  { meanwhile: "the user settles the thread as the recovery arms", resumes: [LIST] },
+  { meanwhile: "a question waits for the user", resumes: [LIST] },
+  { meanwhile: "an ask waits for the user", resumes: [LIST] },
+  { meanwhile: "another task's prompt hits the limit", resumes: [BACKUP] },
+  { meanwhile: "the user cancels the resume", resumes: [] },
+  { meanwhile: "the user settles the thread, then cancels the resume", resumes: [] },
+  { meanwhile: "the provider is switched off", resumes: [] },
+  { meanwhile: "auto-resume is off", resumes: [] },
+] as const)(
+  "a limited one-time run resumes once after a restart, and only then reads as waiting: $meanwhile",
+  ({ meanwhile, resumes }) =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-12-16T18:59:00.000Z"));
+      const sql = yield* SqlClient.SqlClient;
+      const projectId = ProjectId.make("project:test");
+      const threadId = ThreadId.make("thread:limited");
+      const resetAt = "2026-12-17T12:00:00.000Z";
+      const autoResume = meanwhile !== "auto-resume is off";
+      const providerOff = {
+        projectSettingsOverrides: {
+          [projectId]: {
+            providerInstances: { [ProviderInstanceId.make("codex")]: { enabled: false } },
+          },
+        },
+      };
+      const serverWith = (providerEnabled: boolean) =>
+        UsageLimitRecoveryWorker.layer.pipe(
+          Layer.provideMerge(
+            makeScheduledTaskServiceLayer({
+              sql,
+              settings: {
+                autoResumeLimitedThreads: autoResume,
+                snoozeLimitedThreads: true,
+                ...(providerEnabled ? {} : providerOff),
+              },
+            }),
+          ),
+        );
+      const restarted = serverWith(meanwhile !== "the provider is switched off");
+      const remind = (prompt: string, runAt: string) =>
+        ScheduledTaskService.ScheduledTaskService.pipe(
+          Effect.flatMap((service) =>
+            service.upsert({
+              id: ScheduledTaskId.make(prompt),
+              title: prompt,
+              prompt,
+              enabled: true,
+              schedule: { type: "once", runAt },
+              projectId,
+              threadId,
+              workspaceStrategy: { type: "root" },
+              modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+              runtimeMode: "full-access",
+              interactionMode: "default",
+            }),
+          ),
+        );
+      const statuses = (tasks: ReadonlyArray<ScheduledTask>) =>
+        Object.fromEntries(tasks.map((task) => [task.id, reportedScheduledRunStatus(task)]));
+      const listed = (expected: Record<string, ReturnType<typeof reportedScheduledRunStatus>>) =>
+        ScheduledTaskService.ScheduledTaskService.pipe(
+          Effect.flatMap((service) =>
+            service.subscribeList().pipe(
+              Stream.map(({ tasks }) => tasks),
+              Stream.filter((tasks) => NodeUtil.isDeepStrictEqual(statuses(tasks), expected)),
+              Stream.runHead,
+            ),
+          ),
+          Effect.map(Option.getOrThrow),
+        );
+      const runCreated = (ordinal: number) =>
+        ThreadManagementService.ThreadManagementService.pipe(
+          Effect.flatMap((threads) =>
+            threads
+              .streamStoredEventsFrom({ threadId, afterSequence: 0, eventType: "run.created" })
+              .pipe(
+                Stream.map(({ event }) => event),
+                Stream.filter((event) => event.type === "run.created"),
+                Stream.map((event) => event.payload),
+                Stream.filter((run) => run.ordinal === ordinal),
+                Stream.runHead,
+              ),
+          ),
+          Effect.map(Option.getOrThrow),
+        );
+      const failed = Object.fromEntries(
+        [LIST, ...(resumes[0] === BACKUP ? [BACKUP] : [])]
+          .filter((prompt) => !(resumes as ReadonlyArray<string>).includes(prompt))
+          .map((prompt) => [prompt, "failed" as const]),
+      );
+      const resuming = (status: "limited" | "running") => ({
+        ...failed,
+        ...Object.fromEntries(resumes.map((prompt) => [prompt, status])),
+      });
+
+      yield* Effect.gen(function* () {
+        const threads = yield* ThreadManagementService.ThreadManagementService;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const now = yield* DateTime.now;
+        yield* seedThread(
+          threadId,
+          projectId,
+          meanwhile === "an ask waits for the user"
+            ? {
+                asks: [
+                  {
+                    id: ThreadAskId.make("ask:open"),
+                    source: { type: "turn_end", runId: RunId.make("run:asked") },
+                    text: "Which list?",
+                    raisedAt: DateTime.formatIso(now),
+                    status: "open",
+                  },
+                ],
+              }
+            : {},
+        );
+        if (meanwhile === "a question waits for the user") {
+          yield* eventSink.write({
+            events: [
+              {
+                id: EventId.make("limited:asked"),
+                type: "runtime-request.updated",
+                threadId,
+                occurredAt: now,
+                payload: {
+                  id: RuntimeRequestId.make("request:open-question"),
+                  nodeId: NodeId.make("node:open-question"),
+                  providerTurnId: null,
+                  nativeRequestRef: null,
+                  kind: "user_input",
+                  status: "pending",
+                  responseCapability: { type: "message" },
+                  createdAt: now,
+                  resolvedAt: null,
+                },
+              },
+            ],
+          });
+        }
+        yield* remind(LIST, "2026-12-16T19:00:00.000Z");
+        const first = yield* Effect.forkChild(runCreated(1));
+        yield* TestClock.adjust("2 minutes");
+        yield* endRun(yield* Fiber.join(first), resetAt);
+        // Nothing is armed yet, so the list promises nothing.
+        yield* listed({ [LIST]: "failed" });
+        if (meanwhile === "the user settles the thread as the recovery arms") {
+          yield* threads.dispatch({
+            type: "thread.settle",
+            commandId: CommandId.make("settle"),
+            threadId,
+          });
+          // The sweep read the thread before it was settled, so it still asks for a snooze.
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const { runs } = yield* threads.getThreadRecords(threadId, ["runs"]);
+          yield* orchestrator.autoArmLimitRecovery({
+            commandId: CommandId.make("arm"),
+            threadId,
+            limitRecovery: { runId: runs[0]!.id, resetAt, autoResume: true, snooze: true },
+            scheduledAt: DateTime.formatIso(runs[0]!.requestedAt),
+          });
+          assert.isNull((yield* threads.getThreadShell(threadId))?.snoozedUntil ?? null);
+        }
+        yield* TestClock.adjust("10 seconds");
+        if (autoResume) {
+          const [waiting] = yield* listed({ [LIST]: "limited" });
+          assert.equal(waiting!.lastRunLimitedUntil, resetAt);
+        }
+
+        if (meanwhile.startsWith("the user settles the thread")) {
+          yield* threads.dispatch({
+            type: "thread.settle",
+            commandId: CommandId.make("settle"),
+            threadId,
+          });
+        } else if (resumes[0] === BACKUP) {
+          yield* remind(BACKUP, "2026-12-16T20:00:00.000Z");
+          const second = yield* Effect.forkChild(runCreated(2));
+          yield* TestClock.adjust("1 hour");
+          yield* endRun(yield* Fiber.join(second), resetAt);
+          yield* TestClock.adjust("10 seconds");
+        } else if (meanwhile === "the provider is switched off") {
+          const settings = yield* ServerSettings.ServerSettingsService;
+          yield* settings.updateSettings(providerOff);
+        }
+        if (meanwhile.endsWith("cancels the resume")) {
+          const { limitRecovery } = (yield* threads.getThreadShell(threadId))!;
+          yield* threads.dispatch({
+            type: "thread.metadata.update",
+            commandId: CommandId.make("cancel"),
+            threadId,
+            limitRecovery: {
+              runId: limitRecovery!.runId,
+              resetAt,
+              autoResume: false,
+            },
+          });
+          if (meanwhile.startsWith("the user settles")) {
+            // As a client could send it: only the server's recovery arms a settled thread.
+            const rearm = yield* decodeClientCommand({
+              type: "thread.metadata.update",
+              commandId: "rearm",
+              threadId,
+              scheduledAt: resetAt,
+              limitRecovery: {
+                runId: limitRecovery!.runId,
+                resetAt,
+                autoResume: true,
+                scheduledAt: resetAt,
+              },
+            });
+            yield* threads.dispatch(rearm).pipe(Effect.flip);
+          }
+        } else if (meanwhile.endsWith("waits for the user")) {
+          assert.isNull((yield* threads.getThreadShell(threadId))?.snoozedUntil ?? null);
+        }
+        yield* listed(resuming("limited"));
+      }).pipe(Effect.provide(serverWith(true)));
+
+      const limitedRuns = resumes[0] === BACKUP ? 2 : 1;
+      yield* Effect.gen(function* () {
+        const threads = yield* ThreadManagementService.ThreadManagementService;
+        yield* listed(resuming("limited"));
+        const resumed = yield* Effect.forkChild(runCreated(limitedRuns + 1));
+        yield* TestClock.setTime(Date.parse(resetAt));
+        yield* TestClock.adjust("10 seconds");
+        if (resumes.length === 0) {
+          yield* Fiber.interrupt(resumed);
+          return;
+        }
+        const run = yield* Fiber.join(resumed);
+        const text = (yield* threads.getMessagesById(threadId, [run.userMessageId])).get(
+          run.userMessageId,
+        )!.text;
+        assert.include(text, "This is a scheduled run. It started at 2026-12-16T");
+        yield* listed(resuming("running"));
+      }).pipe(Effect.provide(restarted));
+
+      yield* Effect.gen(function* () {
+        const threads = yield* ThreadManagementService.ThreadManagementService;
+        yield* TestClock.adjust("1 hour");
+        const { runs } = yield* threads.getThreadRecords(threadId, ["runs"]);
+        assert.lengthOf(runs, limitedRuns + resumes.length);
+        // A one-time task is spent once its resumed run completes; one that never resumed stays.
+        if (resumes.length > 0) yield* endRun(runs.at(-1)!, null);
+        yield* listed(failed);
+      }).pipe(Effect.provide(restarted));
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
 it.effect("a declined steer reads as queued until its own run starts, however long it waits", () =>
