@@ -1795,27 +1795,37 @@ it("names what a page selected and sends it only for a press that could have see
     );
   const bar = page.getByRole("group", { name: "Selected on the page, not sent yet" });
   const messages = () => dispatchedCommands().filter(({ type }) => type === "message.dispatch");
-  const realNow = performance.now.bind(performance);
+  const button = (name: string) => bar.getByRole("button", { name, exact: true });
 
   await select({ pick: "declared:database:Keep it" });
   await expect.element(bar.getByText(`${ask.text} Keep it`)).toBeVisible();
-  {
-    // The page swaps the choice and adds an objection right under the finger.
-    using _clock = vi.spyOn(performance, "now").mockReturnValue(0);
-    await select({ pick: "declared:database:Delete it" });
-    await select({ decision: "Kept the old backups" });
-    await userEvent.click(bar.getByRole("button", { name: "Send all 2" }));
-  }
-  expect(messages()).toEqual([]);
+  await expect.element(button("Send")).toBeEnabled();
+  // The page swaps the choice and adds an objection right under the finger.
+  await select({ pick: "declared:database:Delete it" });
+  await select({ decision: "Kept the old backups" });
+  await expect.element(button("Send all 2")).toBeDisabled();
   await expect.element(bar.getByText("Delete it")).toBeVisible();
   await expect.element(bar.getByText("Object: Kept the old backups")).toBeVisible();
 
   await userEvent.click(bar.getByRole("button", { name: "Take back: Object" }));
   await expect.element(bar.getByText("Kept the old backups")).not.toBeInTheDocument();
-  {
-    using _clock = vi.spyOn(performance, "now").mockImplementation(() => realNow() + 1_000);
-    await userEvent.click(bar.getByRole("button", { name: "Send" }));
+  // More than fits: the button leads through the list, and sends only once its end was in sight.
+  for (let n = 0; n < 30; n += 1) await select({ decision: `Decision ${n}` });
+  const last = bar.getByText("Object: Decision 29");
+  await expect.element(last).not.toBeInViewport();
+  const list = bar.element().querySelector("[data-slot=scroll-area-viewport]")!;
+  const end = list.scrollHeight - list.clientHeight;
+  expect(end).toBeGreaterThan(list.clientHeight);
+  while (list.scrollTop < end - 1) {
+    const next = Math.min(list.scrollTop + list.clientHeight - 24, end);
+    await userEvent.click(button("Show the rest"));
+    await vi.waitFor(() => expect(Math.abs(list.scrollTop - next)).toBeLessThan(2));
   }
+  await expect.element(last).toBeInViewport();
+  expect(messages()).toEqual([]);
+  for (let n = 0; n < 30; n += 1) await select({ decision: `Decision ${n}` });
+
+  await userEvent.click(button("Send"));
   await vi.waitFor(() => expect(messages()).toHaveLength(1));
   expect(messages()[0]).toMatchObject({
     text: expect.stringContaining("Delete it"),
@@ -1940,13 +1950,17 @@ it("keeps the reader's place on the page, and counts it as seen only in a focuse
     return Effect.succeed({});
   });
   using _environment = installFakeEnvironment([thread]);
-  using focus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+  // Other parts of the app ask for the focus too.
+  const pageAsks = vi.fn();
+  using focus = vi.spyOn(document, "hasFocus").mockImplementation(() => {
+    if (new Error().stack?.includes("HtmlRenderFrame") === true) pageAsks();
+    return false;
+  });
   await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
   const frame = page.getByTitle("Status");
   const height = () => frame.element().getBoundingClientRect().height;
   await vi.waitFor(() => expect(height()).toBeGreaterThan(2_900));
-  focus.mockClear();
-  await vi.waitFor(() => expect(focus).toHaveBeenCalled(), { timeout: 8_000 });
+  await vi.waitFor(() => expect(pageAsks).toHaveBeenCalled(), { timeout: 8_000 });
   expect(seen).not.toHaveBeenCalled();
   focus.mockReturnValue(true);
   await vi.waitFor(() => expect(seen).toHaveBeenCalledOnce(), { timeout: 8_000 });

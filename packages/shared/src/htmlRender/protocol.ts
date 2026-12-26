@@ -39,5 +39,7 @@ export const HTML_RENDER_STORAGE_MAX_BYTES = 64 * 1024;
 export const HTML_RENDER_PARTS_METHOD = "t3/notifications/parts";
 /** The user tapped a choice, something the agent drew for one or a decision, or typed. */
 export const HTML_RENDER_PARTS_PICK_METHOD = "t3/notifications/parts-pick";
+/** The longest answer written in a part, which T3's bar still shows in a few screens. */
+export const HTML_RENDER_WRITTEN_ANSWER_MAX_LENGTH = 4_000;
 /** What every part shows, from the app. */
 export const HTML_RENDER_PARTS_STATE_METHOD = "t3/notifications/parts-state";

@@ -1,13 +1,14 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
-  makeSendGuard,
+  SELECTIONS_SETTLE_MS,
+  selectionsKey,
   sendSelections,
   unsentSelections,
   withoutSelection,
 } from "@t3tools/client-runtime/state/page-selections";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react";
-import { useLayoutEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { useThreadShell } from "~/state/entities";
 import { pageSelectionStore, usePageThread } from "~/state/pageSelections";
@@ -16,6 +17,11 @@ import { queueThreadReply } from "../needsYou/askReply";
 import { Button } from "../ui/button";
 import { ComposerBanner } from "./ComposerBanner";
 
+/** What stays in sight when the list moves on by a screen. */
+const SCREEN_OVERLAP = 24;
+
+// The user reads this list before it goes out, so Send comes only after its end, a screen at a time,
+// and waits after each change.
 export function PageSelectionBar({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
   const gt = useGT();
   const resolve = useMessages();
@@ -24,13 +30,28 @@ export function PageSelectionBar({ threadRef }: { readonly threadRef: ScopedThre
   const entries = unsentSelections(usePageThread(threadRef), resolve);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [guard] = useState(makeSendGuard);
+  const end = useRef<HTMLDivElement>(null);
+  const [endHidden, setEndHidden] = useState(false);
+  const listed = entries.length > 0 && thread !== null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- only the browser knows whether the list's end is in sight
+  useEffect(() => {
+    if (!listed || end.current === null) return;
+    const observer = new IntersectionObserver((seen) =>
+      setEndHidden(seen.at(-1)?.isIntersecting === false),
+    );
+    observer.observe(end.current);
+    return () => observer.disconnect();
+  }, [listed]);
+  const shown = selectionsKey(entries);
+  const [settled, setSettled] = useState<string | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- times what is on screen, which a page may swap just before a press
-  useLayoutEffect(() => guard.shows(entries), [guard, entries]);
-  if (entries.length === 0 || thread === null) return null;
+  useEffect(() => {
+    const timer = setTimeout(setSettled, SELECTIONS_SETTLE_MS, shown);
+    return () => clearTimeout(timer);
+  }, [shown]);
+  if (!listed) return null;
 
   const send = async () => {
-    if (!guard.allows()) return;
     setSending(true);
     setError(null);
     try {
@@ -70,11 +91,22 @@ export function PageSelectionBar({ threadRef }: { readonly threadRef: ScopedThre
               />
             </ComposerBanner.Row>
           ))}
+          <div ref={end} className="h-px" />
         </ComposerBanner.Scroll>
-        <Button size="compact" disabled={sending} onClick={() => void send()}>
-          {entries.length === 1
-            ? gt({ context: "verb" })`Send`
-            : gt({ context: "verb" })`Send all ${{ count: entries.length }}`}
+        <Button
+          size="compact"
+          disabled={sending || (!endHidden && settled !== shown)}
+          onClick={() => {
+            if (!endHidden) return void send();
+            const list = end.current?.closest("[data-slot=scroll-area-viewport]");
+            list?.scrollBy({ top: list.clientHeight - SCREEN_OVERLAP, behavior: "smooth" });
+          }}
+        >
+          {endHidden
+            ? gt`Show the rest`
+            : entries.length === 1
+              ? gt({ context: "verb" })`Send`
+              : gt({ context: "verb" })`Send all ${{ count: entries.length }}`}
         </Button>
       </ComposerBanner.Row>
       {error === null ? null : (

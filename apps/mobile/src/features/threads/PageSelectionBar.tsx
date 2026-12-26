@@ -1,12 +1,13 @@
 import {
-  makeSendGuard,
+  SELECTIONS_SETTLE_MS,
+  selectionsKey,
   sendSelections,
   unsentSelections,
   withoutSelection,
 } from "@t3tools/client-runtime/state/page-selections";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react-native";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Pressable, ScrollView, type ScrollViewInstance, View } from "react-native";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -17,8 +18,11 @@ import { scopedThreadKey } from "../../lib/scopedEntities";
 import { pageSelectionStore, queuePageMessage, usePageThread } from "./htmlRenderParts";
 
 const END_SLACK = 4;
+/** What stays in sight when the list moves on by a screen. */
+const SCREEN_OVERLAP = 24;
 
-// The user reads this list before it goes out, so Send waits until its end has been in sight.
+// The user reads this list before it goes out, so Send comes only after its end, a screen at a time,
+// and waits after each change.
 export function PageSelectionBar(props: {
   readonly threadRef: ScopedThreadRef;
   readonly className?: string;
@@ -30,23 +34,27 @@ export function PageSelectionBar(props: {
   const entries = unsentSelections(usePageThread(threadRef), resolve);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [guard] = useState(makeSendGuard);
   const list = useRef<ScrollViewInstance>(null);
   const [listHeight, setListHeight] = useState(0);
   const [contentHeight, setContentHeight] = useState(0);
   const [offset, setOffset] = useState(0);
   const endHidden = contentHeight - listHeight - offset > END_SLACK;
+  const shown = selectionsKey(entries);
+  const [settled, setSettled] = useState<string | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- times what is on screen, which a page may swap just before a press
-  useLayoutEffect(() => guard.shows(endHidden ? [] : entries), [guard, entries, endHidden]);
+  useEffect(() => {
+    const timer = setTimeout(setSettled, SELECTIONS_SETTLE_MS, shown);
+    return () => clearTimeout(timer);
+  }, [shown]);
   if (entries.length === 0) return null;
 
   const send = async () => {
-    if (!guard.allows()) return;
     setSending(true);
     setError(null);
     try {
       await sendSelections(pageSelectionStore, threadKey, entries, resolve, (message) =>
-        queuePageMessage(threadRef, message),
+        // The selection itself comes back when the server refuses the message.
+        queuePageMessage(threadRef, { ...message, restoreToDraft: false }),
       );
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : gt`Could not send the reply`);
@@ -109,10 +117,10 @@ export function PageSelectionBar(props: {
             }
             tone="primary"
             size="compact"
-            disabled={sending}
+            disabled={sending || (!endHidden && settled !== shown)}
             onPress={() => {
-              if (endHidden) list.current?.scrollToEnd({ animated: true });
-              else void send();
+              if (!endHidden) return void send();
+              list.current?.scrollTo({ y: offset + listHeight - SCREEN_OVERLAP, animated: true });
             }}
           />
         </View>

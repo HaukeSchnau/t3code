@@ -758,6 +758,7 @@ it.effect("raises no new ask beside a placed one, and keeps the ask the page alr
       true,
       false,
     ]);
+    expect(dropped).toContain("The question this page asked before is withdrawn.");
   }).pipe(Effect.provide(makeLayerHtmlToolkit(record)));
 });
 

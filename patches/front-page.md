@@ -53,10 +53,10 @@ but none that stands for its thread.
   only on the device that sent it, by the message that answered the ask.
 - What a page can do: while the user is using it, its script can select anything, also what the user
   never tapped, and word a decision as it likes. It can't send an answer or an objection, press
-  Send, or change or cover the bar. Send ignores a press within half a second of a change in the bar,
-  so a page can't swap the choice under the finger. That leaves the user reading the bar as the
-  check, so the phone's bar shows the rest of a long list before its button sends, and the web's
-  list fades where it goes on. `t3.send` is separate: one click in the page sends one message in the user's name, which
+  Send, or change or cover the bar. That leaves the user reading the bar as the check, so the bar
+  sends only what has stood there: Send waits for half a second after each change, visibly, and in a
+  list longer than the bar its button first leads through the rest, a screen at a time. An ask with
+  options takes no written answer, and a written one has a length and no long gaps. `t3.send` is separate: one click in the page sends one message in the user's name, which
   answers the page's own `ask` but never one from `ask_and_continue`.
 - T3's script stands right after the doctype, before anything of the page, so no page script runs
   ahead of it.
@@ -64,7 +64,7 @@ but none that stands for its thread.
   the publish tells the agent which ones (`htmlRenderPartProblems`). Outside T3, as in
   `html_preview`, a part stands in for itself.
 - A page that shows an open ask with `<t3-ask>` raises no new one of its own when the agent passes
-  `ask`, and the tool result says so. Agents pass both, and the same question would wait twice. An
+  `ask`, and the tool result says so, also when that ends the question the page asked before. Agents pass both, and the same question would wait twice. An
   ask the page already has stays while its versions pass it again.
 - A thread with a front page has Page and Chat in its header, and on the phone in the row above the
   composer, because a phone's header has no room for them beside the title. It opens on the page while the page is

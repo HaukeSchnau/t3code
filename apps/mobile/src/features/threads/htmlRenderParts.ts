@@ -31,7 +31,11 @@ const queuedMessages = threadOutboxManager.queuedMessagesByThreadKeyAtom;
 
 export async function queuePageMessage(
   { environmentId, threadId }: ScopedThreadRef,
-  message: { readonly text: string; readonly context: OrchestrationMessageContext },
+  message: {
+    readonly text: string;
+    readonly context: OrchestrationMessageContext;
+    readonly restoreToDraft?: boolean;
+  },
 ): Promise<MessageId> {
   const messageId = MessageId.make(uuidv4());
   await enqueueThreadOutboxMessage({
@@ -39,8 +43,7 @@ export async function queuePageMessage(
     threadId,
     messageId,
     commandId: CommandId.make(uuidv4()),
-    text: message.text,
-    context: message.context,
+    ...message,
     attachments: [],
     dispatchMode: "queue",
     createdAt: new Date().toISOString(),

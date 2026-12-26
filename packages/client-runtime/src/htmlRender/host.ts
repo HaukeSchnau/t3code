@@ -25,6 +25,7 @@ import {
   HTML_RENDER_SUBSCRIPTION_METHOD,
   HTML_RENDER_UNLOAD_METHOD,
   HTML_RENDER_UNSUBSCRIBE_METHOD,
+  HTML_RENDER_WRITTEN_ANSWER_MAX_LENGTH,
 } from "@t3tools/shared/htmlRender";
 import type { HtmlRenderPartsState, HtmlRenderPlacedParts } from "@t3tools/shared/htmlRenderParts";
 import * as Predicate from "effect/Predicate";
@@ -171,10 +172,13 @@ function readPick({
   decision,
 }: Record<PropertyKey, unknown>): HtmlRenderPick | undefined {
   if (typeof pick === "string") return { pick };
-  if (isDecision(decision)) return { decision };
+  if (typeof decision === "string") {
+    const line = decision.replace(/\s+/g, " ").trim();
+    return isDecision(line) ? { decision: line } : undefined;
+  }
   if (typeof askId !== "string") return undefined;
   if (typeof choiceId === "string") return { askId, choiceId };
-  return typeof text === "string" && text.length <= PROVIDER_SEND_TURN_MAX_INPUT_CHARS
+  return typeof text === "string" && text.length <= HTML_RENDER_WRITTEN_ANSWER_MAX_LENGTH
     ? { askId, text }
     : undefined;
 }

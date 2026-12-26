@@ -5789,6 +5789,7 @@
   "bf5181ce71943d7f": "Could not send the reply",
   "ad566ab6b32765a3": "Selected on the page, not sent yet",
   "e337fb8938c6be39": ["Take back: ", ["selection"]],
+  "725501dc0eb6e8bb": "Show the rest",
   "28b9ab2fb372233a": ["Snoozed, ", ["remaining"], " left"],
   "5d941e754e3b1b2f": "Snoozed",
   "4a837115df4980bb": "Waking...",

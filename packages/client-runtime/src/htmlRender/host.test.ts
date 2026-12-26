@@ -443,6 +443,12 @@ describe("live parts", () => {
     for (const pick of picks) host.receive(notice("parts-pick", pick), active);
     expect(calls).toEqual(picks.map((pick) => ["pick", pick]));
 
+    // What a script could word so that T3's bar can't show it.
+    host.receive(notice("parts-pick", { decision: `Merged it${"\n".repeat(300)}twice` }), active);
+    host.receive(notice("parts-pick", { decision: "x".repeat(401) }), active);
+    host.receive(notice("parts-pick", { askId: "ask-1", text: "x".repeat(4_001) }), active);
+    expect(calls.splice(picks.length)).toEqual([["pick", { decision: "Merged it twice" }]]);
+
     // Whatever a page asks for after a click, no answer and no objection leaves the frame.
     host.receive(click, active);
     for (const method of ["t3/parts/answer", "t3/parts/object"]) {

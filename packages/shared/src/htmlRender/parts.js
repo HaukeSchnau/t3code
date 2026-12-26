@@ -5,6 +5,7 @@ import {
   HTML_RENDER_PARTS_METHOD,
   HTML_RENDER_PARTS_PICK_METHOD,
   HTML_RENDER_PARTS_STATE_METHOD,
+  HTML_RENDER_WRITTEN_ANSWER_MAX_LENGTH,
 } from "./protocol.ts";
 import { HIDDEN_CSS, PART_CSS } from "./partsStyle.js";
 
@@ -137,7 +138,12 @@ function drawAsk(askId, ask) {
 const APP_BAR_GROWS_MS = 300;
 
 function answerField(askId, name) {
-  const field = h("textarea", { rows: "2", "aria-label": name, placeholder: name });
+  const field = h("textarea", {
+    rows: "2",
+    maxlength: HTML_RENDER_WRITTEN_ANSWER_MAX_LENGTH,
+    "aria-label": name,
+    placeholder: name,
+  });
   // focus.js can't see into a part, so the part itself asks for room above the keyboard.
   const askForRoom = () => {
     const { top, bottom } = field.getBoundingClientRect();

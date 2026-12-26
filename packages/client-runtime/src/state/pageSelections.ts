@@ -69,8 +69,16 @@ export function askAnswerText(ask: SelectedAsk, answer: AskDraft, decide: string
   const labels = askChoices(ask).flatMap(({ id, label }) =>
     answer.choiceIds?.includes(id) === true ? [label] : [],
   );
-  return labels.join(", ") || answer.text?.trim() || null;
+  return labels.join(", ") || writtenAnswer(answer.text ?? "") || null;
 }
+
+/** A written answer as T3's bar shows it and as it goes out: without gaps that would hide its end. */
+const writtenAnswer = (text: string) =>
+  text
+    .replace(/[^\S\n]+/g, " ")
+    .replace(/ ?\n ?/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
 
 /** The answer that leaves an ask to its agent, as the user's words. */
 export const decideText = (resolve: M) =>
@@ -130,6 +138,8 @@ export function selectedOnPage(
   const ask = open.find(({ id }) => id === askId);
   if (ask === undefined) return selections;
   if ("text" in pick) {
+    // Such an ask has no text field, so the user wrote nothing.
+    if (askChoices(ask).length > 0) return selections;
     return withAnswer(selections, ask, pick.text === "" ? {} : { text: pick.text });
   }
   const draft = askDraft(selections, ask);
@@ -238,6 +248,8 @@ export function makePageSelectionStore(outbox: PageOutbox) {
       // oxlint-disable-next-line effecttsgo/global-timers -- a plain store for React, outside any Effect runtime
       setTimeout(() => {
         landing.delete(messageId);
+        // A refused message that the user sends again waits once more.
+        if (outbox.waiting().some((message) => message.messageId === messageId)) return;
         outgoing = outgoing.filter((message) => message.messageId !== messageId);
         notify();
       }, LANDING_MS);
@@ -320,22 +332,9 @@ export async function sendSelections(
   ]);
 }
 
-const SETTLE_MS = 500;
+/** How long the bar must stand unchanged before it sends, so nothing goes out unread. */
+export const SELECTIONS_SETTLE_MS = 500;
 
-/**
- * Refuses a press on Send that comes so soon after the bar changed that it was aimed at what stood
- * there before, so a page can't swap a choice under the user's finger.
- */
-export function makeSendGuard(now: () => number = () => performance.now()) {
-  let shown = "";
-  let since = 0;
-  return {
-    shows: (selections: ReadonlyArray<UnsentSelection>) => {
-      const next = JSON.stringify(selections.map(({ key, title, text }) => [key, title, text]));
-      if (next === shown) return;
-      shown = next;
-      since = now();
-    },
-    allows: () => now() - since >= SETTLE_MS,
-  };
-}
+/** Names what the bar shows. */
+export const selectionsKey = (selections: ReadonlyArray<UnsentSelection>) =>
+  JSON.stringify(selections.map(({ key, title, text }) => [key, title, text]));

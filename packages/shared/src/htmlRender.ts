@@ -46,6 +46,7 @@ export {
   HTML_RENDER_SUBSCRIPTION_METHOD,
   HTML_RENDER_UNLOAD_METHOD,
   HTML_RENDER_UNSUBSCRIBE_METHOD,
+  HTML_RENDER_WRITTEN_ANSWER_MAX_LENGTH,
 } from "./htmlRender/protocol.ts";
 /** Runs before the bootstrap, which strips the fragment that carries the page's saved state. */
 export { bridge as HTML_RENDER_BRIDGE_SCRIPT } from "./htmlRender/assets.generated.ts";
