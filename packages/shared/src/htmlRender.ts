@@ -36,9 +36,7 @@ export {
   HTML_RENDER_ACTIVATED_METHOD,
   HTML_RENDER_CALL_TOOL_METHOD,
   HTML_RENDER_COPY_METHOD,
-  HTML_RENDER_PARTS_ANSWER_METHOD,
   HTML_RENDER_PARTS_METHOD,
-  HTML_RENDER_PARTS_OBJECT_METHOD,
   HTML_RENDER_PARTS_PICK_METHOD,
   HTML_RENDER_PARTS_STATE_METHOD,
   HTML_RENDER_SEND_METHOD,
@@ -689,25 +687,16 @@ export const staticMarkupOf = (html: string) => {
   return parts.join("");
 };
 
+/**
+ * T3's script goes before anything of the page's, so it runs first. The parser moves it into the
+ * head, and a head tag that follows changes nothing.
+ */
 export function injectHtmlRenderBootstrap(html: string): string {
-  const scan = staticMarkupOf(html);
-  const markup = bootstrapMarkup(scan);
-  const headOpen = /<head(?:\s(?:[^"'<>]|"[^"]*"|'[^']*')*)?>/i.exec(scan);
-  if (headOpen) {
-    const at = headOpen.index + headOpen[0].length;
-    return html.slice(0, at) + markup + html.slice(at);
-  }
-  const htmlOpen = /<html(?:\s(?:[^"'<>]|"[^"]*"|'[^']*')*)?>/i.exec(scan);
-  if (htmlOpen) {
-    const at = htmlOpen.index + htmlOpen[0].length;
-    return `${html.slice(0, at)}<head>${markup}</head>${html.slice(at)}`;
-  }
+  const markup = bootstrapMarkup(staticMarkupOf(html));
   const doctype = /^\s*<!doctype[^>]*>/i.exec(html);
-  if (doctype) {
-    const at = doctype[0].length;
-    return `${html.slice(0, at)}<head>${markup}</head>${html.slice(at)}`;
-  }
-  return `<!doctype html><head>${markup}</head>${html}`;
+  if (doctype === null) return `<!doctype html>${markup}${html}`;
+  const at = doctype[0].length;
+  return `${html.slice(0, at)}${markup}${html.slice(at)}`;
 }
 
 export interface FilePreviewScroll {

@@ -45,6 +45,7 @@ import { type TerminalLaunchContext, useChatTerminalActions } from "./chat/useCh
 import { useComposerSend } from "./chat/useComposerSend";
 import { useComposerResume } from "./chat/useComposerResume";
 import { ThreadFind, ThreadFindCanvas } from "./chat/ThreadFindProvider";
+import { PageSelectionBar } from "./chat/PageSelectionBar";
 import { closeThreadFindIn, openThreadFind, useThreadFindOpen } from "./chat/threadFindStore";
 import { THREAD_FIND_BAR_RESERVED_HEIGHT } from "./chat/ThreadFindBar";
 import { useUsageLimitRecoveryBannerItem } from "./chat/UsageLimitRecoveryBanner";
@@ -4949,6 +4950,11 @@ export default function ChatView(props: ChatViewProps) {
                     connected={!activeEnvironmentUnavailable}
                     onRestore={restoreOutboxMessageToComposer}
                   />
+                  {isServerThread && activeThreadRef !== null ? (
+                    <div className="not-empty:mb-2">
+                      <PageSelectionBar key={activeThreadKey} threadRef={activeThreadRef} />
+                    </div>
+                  ) : null}
                   <div
                     ref={draftHeroComposerAnchorRef}
                     className="relative z-10 flex min-h-0 flex-col"

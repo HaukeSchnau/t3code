@@ -1,12 +1,4 @@
-import {
-  AskReplyContextRecord,
-  HtmlRenderContextRecord,
-  threadAskLine,
-  type OrchestrationMessageContext,
-  type ThreadAsk,
-  type ThreadObjection,
-  type ThreadPullRequestLink,
-} from "@t3tools/contracts";
+import type { ThreadAsk, ThreadPullRequestLink } from "@t3tools/contracts";
 import {
   DECIDE_CHOICE_ID,
   pullRequestOfPart,
@@ -17,42 +9,32 @@ import {
   type HtmlRenderPlacedParts,
   type HtmlRenderStatusPart,
 } from "@t3tools/shared/htmlRenderParts";
-import * as Schema from "effect/Schema";
 import { msg, type M } from "gt-i18n";
 
+import type { EnvironmentThreadShell } from "../state/models.ts";
 import {
   askAnswerText,
   askChoices,
   askDraft,
   type AskDraft,
-  type AskDrafts,
-} from "../state/askAnswers.ts";
-import type { EnvironmentThreadShell } from "../state/models.ts";
+  decideText,
+  objectionIsOutgoing,
+  objectLabel,
+  outgoingAnswer,
+  type PageThread,
+} from "../state/pageSelections.ts";
 import { isThreadRunWorking, threadNeedsYou } from "../state/threadInbox.ts";
 import { resolveThreadListStatus } from "../state/threadStatus.ts";
 
-const isAskReply = Schema.is(AskReplyContextRecord);
-const isPageRecord = Schema.is(HtmlRenderContextRecord);
-
-export interface PagePartsInput {
+export interface PagePartsInput extends PageThread {
   readonly placed: HtmlRenderPlacedParts;
   readonly thread: EnvironmentThreadShell;
-  /** The thread's asks from its detail, which thread lists shorten. Undefined until it loaded. */
-  readonly asks: ReadonlyArray<ThreadAsk> | undefined;
-  readonly objections: ReadonlyArray<ThreadObjection> | undefined;
-  /** What this device still has to deliver to the thread. */
-  readonly outgoing: ReadonlyArray<OrchestrationMessageContext | undefined>;
-  readonly drafts: AskDrafts;
   /** Whether the state is current. Without a connection each part says that it is not. */
   readonly connected: boolean;
   /** The time, and the day unless it is today. */
   readonly time: (iso: string) => string;
   readonly resolve: M;
 }
-
-/** The answer that leaves an ask to its agent, as the user's words. */
-export const decideText = (resolve: M) =>
-  resolve(msg({ context: "the user's answer: the agent decides" })`You decide`);
 
 /** What each part of a page shows now, in the user's language. */
 export function pagePartsState(input: PagePartsInput): HtmlRenderPartsState {
@@ -134,7 +116,7 @@ function statusPart({ thread, connected, time, resolve }: PagePartsInput): HtmlR
 function askPart(input: PagePartsInput, ask: ThreadAsk): HtmlRenderAskPart {
   const { resolve, connected } = input;
   const decide = decideText(resolve);
-  const draft = askDraft(input.drafts, ask);
+  const draft = askDraft(input.selections, ask);
   const labels = ({ choiceIds }: AskDraft) =>
     askChoices(ask).flatMap(({ id, label }) => (choiceIds?.includes(id) === true ? [label] : []));
   const closed = (answer: AskDraft, outcome: string): HtmlRenderAskPart => ({
@@ -144,11 +126,11 @@ function askPart(input: PagePartsInput, ask: ThreadAsk): HtmlRenderAskPart {
     outcome,
   });
   if (ask.status === "open") {
-    const sending = input.outgoing
-      .flatMap((context) => context?.records.filter(isAskReply) ?? [])
-      .find((record) => record.askId === ask.id && record.text === threadAskLine(ask.text));
+    const sending = outgoingAnswer(input.outgoing, ask);
     if (sending === undefined) return openAskPart(resolve, ask, draft, decide, labels(draft));
-    const answer = askAnswerText(ask, { ...draft, ...sending }, decide) ?? "";
+    const { choiceIds, decide: leftToAgent } = sending;
+    const answer = askAnswerText(ask, { choiceIds, decide: leftToAgent, text: draft.text }, decide);
+    if (answer === null) return closed(sending, outgoingText(input));
     return closed(
       sending,
       connected
@@ -157,8 +139,8 @@ function askPart(input: PagePartsInput, ask: ThreadAsk): HtmlRenderAskPart {
     );
   }
   if (ask.status === "answered") {
-    // A written answer is known here only where it was written.
-    const answer = askAnswerText(ask, ask.answer ?? { text: draft.text ?? "" }, decide);
+    const sentHere = draft.sentAs !== undefined && draft.sentAs === ask.answeredBy;
+    const answer = askAnswerText(ask, ask.answer ?? (sentHere ? { text: draft.text } : {}), decide);
     return closed(
       ask.answer ?? {},
       answer === null
@@ -173,6 +155,9 @@ function askPart(input: PagePartsInput, ask: ThreadAsk): HtmlRenderAskPart {
       : resolve(msg("The agent no longer needs an answer.")),
   );
 }
+
+const outgoingText = ({ connected, resolve }: PagePartsInput) =>
+  connected ? resolve(msg("Sending…")) : resolve(msg("Goes out once connected"));
 
 function openAskPart(
   resolve: M,
@@ -203,10 +188,8 @@ function openAskPart(
       },
     ],
     field: choices.length === 0 ? resolve(msg("Your answer")) : undefined,
-    text: draft.text ?? "",
+    text: draft.text,
     picked,
-    sendLabel: resolve(msg({ context: "verb" })`Send`),
-    ready: askAnswerText(ask, draft, decide) !== null,
   };
 }
 
@@ -293,24 +276,14 @@ function pullRequestState(
   return { tone: "quiet", text: resolve(msg({ context: "pull request state" })`open`) };
 }
 
-function decisionPart(
-  { objections, outgoing, connected, resolve }: PagePartsInput,
-  decision: string,
-): HtmlRenderDecisionPart {
+function decisionPart(input: PagePartsInput, decision: string): HtmlRenderDecisionPart {
+  const { objections, outgoing, selections, resolve } = input;
   if (objections?.some((objection) => objection.decision === decision) === true) {
-    return { objected: true, label: resolve(msg("Agent told")) };
+    return { label: resolve(msg("Agent told")) };
   }
-  const sending = outgoing.some((context) =>
-    context?.records.some((record) => isPageRecord(record) && record.objectsTo === decision),
-  );
-  if (!sending) {
-    return {
-      objected: false,
-      label: resolve(msg({ context: "verb: tell the agent it decided wrongly" })`Object`),
-    };
-  }
+  if (objectionIsOutgoing(outgoing, decision)) return { label: outgoingText(input) };
   return {
-    objected: true,
-    label: connected ? resolve(msg("Sending…")) : resolve(msg("Goes out once connected")),
+    label: objectLabel(resolve),
+    picked: selections.objections.has(decision),
   };
 }

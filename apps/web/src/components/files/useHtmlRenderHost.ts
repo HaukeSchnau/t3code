@@ -1,7 +1,7 @@
 import {
   type HtmlRenderHost,
   HtmlRenderHostRefusal,
-  type HtmlRenderPartsTarget,
+  type HtmlRenderPick,
   makeHtmlRenderHost,
 } from "@t3tools/client-runtime/html-render";
 import { followHtmlRenderSubscription } from "@t3tools/client-runtime/state/html-render";
@@ -38,12 +38,8 @@ export interface HtmlRenderPageBridge {
       }) => Promise<void>)
     | undefined;
   readonly onStateSaved: (state: HtmlRenderState) => void;
-  /** Undefined where T3's live parts can't send, such as a held timeline. */
-  readonly parts: Omit<HtmlRenderPartsTarget, "placed"> | undefined;
+  readonly onPick: ((pick: HtmlRenderPick) => void) | undefined;
 }
-
-const unavailable = async () =>
-  new HtmlRenderHostRefusal((await getMessages())(msg("Messages are not available here.")));
 
 const commandFailure = (result: {
   readonly cause: Parameters<typeof squashAtomCommandFailure>[0]["cause"];
@@ -70,9 +66,7 @@ export function useHtmlRenderHost(
   const showParts = useStableCallback((state: HtmlRenderPartsState) =>
     shownHost.current?.showParts(state),
   );
-  // At commit, before a fast page posts: T3's script in the page speaks first, and the host trusts
-  // the first key it hears (`HtmlRenderPartsTarget`).
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The page posts to this window; listen while the frame is mounted.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The page posts to this window; listen from commit, since a fast page posts its parts once.
   useLayoutEffect(() => {
     const target = () => frameRef.current?.contentWindow ?? null;
     const live = () => {
@@ -92,7 +86,9 @@ export function useHtmlRenderHost(
             title: live().title,
             send: async (message) => {
               const send = live().onSendMessage;
-              if (send === undefined) throw await unavailable();
+              if (send === undefined) {
+                throw new HtmlRenderHostRefusal("Messages are not available here.");
+              }
               await send(message);
             },
             callTool: async (input) => {
@@ -127,20 +123,7 @@ export function useHtmlRenderHost(
               );
             },
             saveState: (state) => live().onStateSaved(state),
-            parts: {
-              placed: setPlaced,
-              pick: (pick) => live().parts?.pick(pick),
-              answer: async (askId) => {
-                const { parts } = live();
-                if (parts === undefined) throw await unavailable();
-                await parts.answer(askId);
-              },
-              object: async (message) => {
-                const { parts } = live();
-                if (parts === undefined) throw await unavailable();
-                await parts.object(message);
-              },
-            },
+            parts: { placed: setPlaced, pick: (pick) => live().onPick?.(pick) },
           }
         : undefined,
     });

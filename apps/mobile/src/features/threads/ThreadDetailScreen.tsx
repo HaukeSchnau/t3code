@@ -224,6 +224,7 @@ import {
   appendAcceptedThreadMessages,
   selectPendingAcknowledgedMessages,
 } from "./pending-thread-feed";
+import { PageSelectionBar } from "./PageSelectionBar";
 import { PendingApprovalCard } from "./PendingApprovalCard";
 import { ComposerErrorNotice } from "./ComposerErrorNotice";
 import { ManagedRuntimeModeNotice } from "./ManagedRuntimeModeNotice";
@@ -2361,6 +2362,13 @@ function ThreadDetailBody(
                         ) : null}
                       </Animated.View>
                     ) : null}
+                    {props.selectedThreadDetailRef === null ? null : (
+                      <PageSelectionBar
+                        key={selectedThreadKey}
+                        threadRef={props.selectedThreadDetailRef}
+                        className="shrink-0 px-4"
+                      />
+                    )}
                   </ComposerPanels>
                 </View>
 

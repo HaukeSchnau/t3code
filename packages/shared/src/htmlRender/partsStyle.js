@@ -11,13 +11,11 @@ export const PART_CSS = `
 .t3{all:initial;box-sizing:border-box;display:block;font:14.5px/1.45 var(--font-sans);color:var(--foreground);-webkit-font-smoothing:antialiased;-webkit-text-size-adjust:100%;overflow-wrap:anywhere}
 button,textarea{font:inherit;color:inherit;margin:0;-webkit-tap-highlight-color:transparent}
 button{cursor:pointer}
-button:disabled{opacity:.5;cursor:default}
 :focus-visible{outline:2px solid var(--ring);outline-offset:-2px}
 .dot{display:block;flex:none;width:8px;height:8px;border-radius:50%;background:var(--muted-foreground)}
 .dot.attention{background:var(--warning)}
 .dot.good{background:var(--success)}
 .dot.bad{background:var(--destructive)}
-[role=alert]{margin:8px 0 0;font-size:13px;color:var(--destructive-foreground)}
 .status{display:flex;align-items:center;gap:7px;font-size:13px;color:var(--muted-foreground)}
 .change a{display:inline-flex;align-items:center;gap:5px;padding:0 8px;border:1px solid var(--border);border-radius:99px;background:var(--card);color:inherit;font-size:12.5px;line-height:1.6;text-decoration:none;white-space:nowrap}
 .change .dot{width:7px;height:7px}
@@ -26,11 +24,12 @@ button:disabled{opacity:.5;cursor:default}
 .decided span{flex:1}
 .decided button,.decided em{padding:0;border:0;background:none;color:var(--muted-foreground);font-size:13px;font-style:normal;white-space:nowrap}
 .decided button{text-decoration:underline;text-underline-offset:3px}
-.decided [role=alert]{flex-basis:100%;margin:2px 0 0}
+.decided [aria-pressed=true]{color:var(--foreground);font-weight:600;text-decoration:none}
+.decided [aria-pressed=true]::before{content:"\\2713\\a0"}
 .ask{padding:13px;border:1px solid var(--border);border-radius:16px;background:var(--card)}
 h6,p{margin:0;font:inherit}
 h6{font-weight:600}
-.ask p:not([role=alert]){margin-top:3px;font-size:13.5px;line-height:1.4;color:var(--muted-foreground);white-space:pre-line}
+.ask p{margin-top:3px;font-size:13.5px;line-height:1.4;color:var(--muted-foreground);white-space:pre-line}
 .options{display:flex;flex-direction:column;margin-top:9px;border-radius:12px;overflow:hidden;background:var(--secondary)}
 .option{display:flex;align-items:flex-start;gap:9px;width:100%;padding:10px 11px;border:0;border-bottom:1px solid var(--border);background:none;font-size:14px;line-height:1.35;text-align:start}
 .option:last-child{border:0}
@@ -42,7 +41,4 @@ h6{font-weight:600}
 .option b{margin-inline-start:5px;color:var(--success-foreground);font-size:12px;font-weight:600}
 textarea{display:block;width:100%;margin-top:9px;padding:9px 11px;border:1px solid var(--border);border-radius:12px;background:var(--background);font-size:16px;line-height:1.35;resize:vertical}
 textarea::placeholder{color:var(--muted-foreground)}
-.send{margin-top:10px}
-.send[hidden]{display:none}
-.send button{width:100%;padding:9px 14px;border:0;border-radius:99px;background:var(--primary);color:var(--primary-foreground);font-size:14px}
 `;

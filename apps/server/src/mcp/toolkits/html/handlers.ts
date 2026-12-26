@@ -38,17 +38,31 @@ const toFailure = (error: { readonly _tag: string; readonly message: string }) =
 const SHOWN_MESSAGE =
   "Shown to the reader above your reply. Don't mention or describe the page; reply with only what it doesn't already say.";
 
+const ASK_DROPPED_MESSAGE =
+  "T3 did not raise `ask`, because the page already shows an open question with <t3-ask>.";
+
+interface CommittedPage {
+  readonly html: string;
+  readonly askDropped: boolean;
+}
+
 /** What the agent reads after a publish: also which of the page's live parts will show nothing. */
 const shownMessage = Effect.fn("HtmlToolkit.shownMessage")(function* (
   threads: ThreadManagementService.ThreadManagementService["Service"],
   threadId: ThreadId,
-  html: string,
+  { html, askDropped }: CommittedPage,
 ) {
   const thread = yield* threads.getThreadShell(threadId).pipe(Effect.orElseSucceed(() => null));
   const problems = thread === null ? [] : htmlRenderPartProblems(html, thread);
-  return problems.length === 0
-    ? SHOWN_MESSAGE
-    : `${SHOWN_MESSAGE} But these parts of it show nothing, so fix them and publish again: ${problems.join(" ")}`;
+  return [
+    SHOWN_MESSAGE,
+    ...(askDropped ? [ASK_DROPPED_MESSAGE] : []),
+    ...(problems.length === 0
+      ? []
+      : [
+          `But these parts of it show nothing, so fix them and publish again: ${problems.join(" ")}`,
+        ]),
+  ].join(" ");
 });
 
 // The server reads the file, and each local image the page names, for the caller, so only a thread
@@ -90,12 +104,6 @@ interface PublishedVersion {
   readonly titled: boolean;
 }
 
-/**
- * Records a version's ask: the line it asks, a withdrawal (""), or that it keeps the page's ask,
- * and with it what the version showed (`ThreadAsk.shown`) and the thread's front page, before the
- * tool returns the version. Its failure fails the publish, so the agent retries. A page that shows
- * another open ask of the thread asks nothing itself, or the same question would wait twice.
- */
 const syncPageAsk = (
   threads: ThreadManagementService.ThreadManagementService["Service"],
   input: PublishedVersion,
@@ -109,28 +117,33 @@ const syncPageAsk = (
       .pipe(Effect.orElseSucceed(() => null));
     // The page's ask takes the place of the calling run's Done.
     const runId = shell?.activeRunId ?? undefined;
-    const otherAsks = (shell?.openAsks ?? []).filter(({ source }) => source.type !== "page");
-    const ask =
-      input.ask !== undefined &&
+    const openAsks = shell?.openAsks ?? [];
+    const renderId = input.renderId ?? reference.attachmentId;
+    const ask = input.ask === undefined ? undefined : htmlRenderAskText(input.ask);
+    const asksAlready = openAsks.some(
+      ({ source, text }) => source.type === "page" && source.renderId === renderId && text === ask,
+    );
+    const askDropped =
+      Boolean(ask) &&
+      !asksAlready &&
       htmlRenderPlacesAsk(
         html,
-        otherAsks.map(({ id }) => id),
-      )
-        ? ""
-        : input.ask;
+        openAsks.flatMap(({ id, source }) => (source.type === "page" ? [] : [id])),
+      );
     yield* threads
       .dispatch({
         type: "thread.ask.page-version",
         commandId: CommandId.make(`html-render-ask:${reference.attachmentId}`),
         threadId: input.threadId,
-        renderId: input.renderId ?? reference.attachmentId,
+        renderId,
         attachmentId: reference.attachmentId,
-        ...(ask === undefined ? {} : { ask: htmlRenderAskText(ask) }),
+        ...(ask === undefined ? {} : { ask: askDropped ? "" : ask }),
         ...(input.headline === undefined ? {} : { headline: input.headline }),
         ...(input.titled ? { title: reference.title } : {}),
         ...(runId === undefined ? {} : { runId }),
       })
       .pipe(Effect.mapError((cause) => new HtmlRender.HtmlRenderStoreError({ cause })));
+    return { askDropped };
   });
 
 /**
@@ -143,6 +156,7 @@ const commitVersion =
     pages: HtmlRenderIndex.HtmlRenderIndex["Service"],
     threads: ThreadManagementService.ThreadManagementService["Service"],
     input: PublishedVersion,
+    committed: Ref.Ref<CommittedPage>,
   ) =>
   (reference: { readonly attachmentId: string; readonly title: string }, html: string) =>
     pages.withPage(
@@ -162,6 +176,7 @@ const commitVersion =
             }),
           ),
           Effect.andThen(syncPageAsk(threads, input)(reference, html)),
+          Effect.flatMap(({ askDropped }) => Ref.set(committed, { html, askDropped })),
         ),
     );
 
@@ -200,27 +215,29 @@ const handlers = {
       const pages = yield* HtmlRenderIndex.HtmlRenderIndex;
       const source = yield* pageSource(input);
       const headline = input.headline?.replace(/\s+/g, " ").trim() || undefined;
-      const html = yield* Ref.make("");
-      const publish = (renderId: string | undefined) => {
-        const commit = commitVersion(pages, threads, {
-          threadId: thread.threadId,
-          renderId,
-          ask: input.ask,
-          headline,
-          titled: true,
-        });
-        return htmlRender
+      const committed = yield* Ref.make<CommittedPage>({ html: "", askDropped: false });
+      const publish = (renderId: string | undefined) =>
+        htmlRender
           .publish({
             ...source,
             threadId: thread.threadId,
             renderId,
             title: input.title,
             height: input.height,
-            beforeShown: (version, page) =>
-              Ref.set(html, page).pipe(Effect.andThen(commit(version, page))),
+            beforeShown: commitVersion(
+              pages,
+              threads,
+              {
+                threadId: thread.threadId,
+                renderId,
+                ask: input.ask,
+                headline,
+                titled: true,
+              },
+              committed,
+            ),
           })
           .pipe(Effect.mapError(toFailure));
-      };
       const reference = yield* headline === undefined
         ? publish(undefined)
         : // A thread has one front page, so another headline publishes that page's next version.
@@ -233,7 +250,7 @@ const handlers = {
           );
       return {
         htmlRender: reference,
-        message: yield* shownMessage(threads, thread.threadId, yield* Ref.get(html)),
+        message: yield* shownMessage(threads, thread.threadId, yield* Ref.get(committed)),
       };
     }),
   ),
@@ -260,13 +277,7 @@ const handlers = {
       const threads = yield* ThreadManagementService.ThreadManagementService;
       const source = yield* pageSource(input);
       // A missing title or height keeps the previous version's, which clients know and the server does not look up.
-      const html = yield* Ref.make("");
-      const commit = commitVersion(pages, threads, {
-        threadId: thread.threadId,
-        renderId,
-        ask,
-        titled: Boolean(title?.trim()),
-      });
+      const committed = yield* Ref.make<CommittedPage>({ html: "", askDropped: false });
       const version = yield* htmlRender
         .publish({
           ...source,
@@ -274,8 +285,12 @@ const handlers = {
           renderId,
           title: title ?? "",
           height: height ?? 0,
-          beforeShown: (shown, page) =>
-            Ref.set(html, page).pipe(Effect.andThen(commit(shown, page))),
+          beforeShown: commitVersion(
+            pages,
+            threads,
+            { threadId: thread.threadId, renderId, ask, titled: Boolean(title?.trim()) },
+            committed,
+          ),
         })
         .pipe(Effect.mapError(toFailure));
       return {
@@ -286,7 +301,7 @@ const handlers = {
           ...(height === undefined ? {} : { height: version.height }),
           ...(version.heights === undefined ? {} : { heights: version.heights }),
         },
-        message: yield* shownMessage(threads, thread.threadId, yield* Ref.get(html)),
+        message: yield* shownMessage(threads, thread.threadId, yield* Ref.get(committed)),
       };
     }),
   ),

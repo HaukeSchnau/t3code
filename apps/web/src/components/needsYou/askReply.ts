@@ -1,16 +1,10 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { decideText } from "@t3tools/client-runtime/html-render-parts";
-import {
-  askAnswerMessage,
-  askDraft,
-  makeAskDraftStore,
-} from "@t3tools/client-runtime/state/ask-answers";
 import { askStillOpen } from "@t3tools/client-runtime/state/thread-inbox";
 import {
   AuthOrchestrationOperateScope,
+  type MessageId,
   type OrchestrationMessageContext,
   type ScopedThreadRef,
-  type ThreadAsk,
   type ThreadOpenAsk,
 } from "@t3tools/contracts";
 import { askReplyMessage } from "@t3tools/shared/composerContextReferences";
@@ -34,19 +28,20 @@ type ReplyThread = Pick<
  * sends, so one sent offline or cut off on the way arrives once. It takes the thread's model and
  * modes as they are when it arrives.
  */
-async function queueThreadReply(
+export async function queueThreadReply(
   threadRef: ScopedThreadRef,
   thread: ReplyThread,
   text: string,
   context: OrchestrationMessageContext,
-): Promise<true> {
+): Promise<MessageId> {
   if (!readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)) {
     throw new Error("This connection cannot change threads or projects.");
   }
+  const messageId = newMessageId();
   await enqueueComposerSend({
     environmentId: threadRef.environmentId,
     threadId: threadRef.threadId,
-    messageId: newMessageId(),
+    messageId,
     createdAt: new Date().toISOString(),
     text,
     context,
@@ -60,36 +55,20 @@ async function queueThreadReply(
     prepareWorkspace: null,
     inheritThreadSettings: true,
   });
-  return true;
-}
-
-/** The user's choices on pages that they have not sent, for the app session. */
-export const askDraftStore = makeAskDraftStore();
-
-/** Sends what the user picked for an ask on a page, as a reply from the ask's own card. */
-export async function sendAskDraft(
-  threadRef: ScopedThreadRef,
-  thread: ReplyThread,
-  ask: ThreadAsk,
-): Promise<void> {
-  const message = askAnswerMessage(
-    ask,
-    askDraft(askDraftStore.getSnapshot(), ask),
-    decideText(await getMessages()),
-  );
-  if (message !== null) await queueThreadReply(threadRef, thread, message.text, message.context);
+  return messageId;
 }
 
 /**
  * A page's send from a triage card. It names the version shown, and the server binds it to the
  * ask that version raised.
  */
-export function queuePageMessage(
+export async function queuePageMessage(
   threadRef: ScopedThreadRef,
   thread: ReplyThread,
   message: { readonly text: string; readonly context: OrchestrationMessageContext },
 ): Promise<true> {
-  return queueThreadReply(threadRef, thread, message.text, message.context);
+  await queueThreadReply(threadRef, thread, message.text, message.context);
+  return true;
 }
 
 /**

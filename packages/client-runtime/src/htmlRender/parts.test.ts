@@ -12,9 +12,16 @@ import * as DateTime from "effect/DateTime";
 import { mSource } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
-import { askAnswerMessage, makeAskDraftStore } from "../state/askAnswers.ts";
 import { presentThreadShell } from "../state/models.ts";
 import { v2ThreadShell } from "../state/orchestrationV2TestFixtures.ts";
+import {
+  makePageSelectionStore,
+  type PageThread,
+  selectedOnPage,
+  sendSelections,
+  unsentSelections,
+} from "../state/pageSelections.ts";
+import type { HtmlRenderPick } from "./host.ts";
 import { pagePartsState, type PagePartsInput } from "./parts.ts";
 
 const at = (time: string) => DateTime.makeUnsafe(`2026-12-25T${time}:00.000Z`);
@@ -37,6 +44,7 @@ const running = {
   activityRunStartedAt: at("19:00"),
 } as const;
 
+const EMPTY_OUTBOX = { subscribe: () => () => {}, waiting: () => [] };
 const inbox: ThreadAsk = {
   id: ThreadAskId.make("inbox"),
   source: { type: "turn_end", runId },
@@ -57,12 +65,33 @@ const state = (overrides: Partial<PagePartsInput> = {}) =>
     asks: [inbox],
     objections: undefined,
     outgoing: [],
-    drafts: new Map(),
+    selections: makePageSelectionStore(EMPTY_OUTBOX).read("thread"),
     connected: true,
     time: (iso) => iso.slice(11, 16),
     resolve: mSource,
     ...overrides,
   });
+
+/** What the user selects in a page, and the message T3's bar sends for it. */
+async function select(ask: ThreadAsk, pick: HtmlRenderPick) {
+  const store = makePageSelectionStore(EMPTY_OUTBOX);
+  const page = { renderId: "status", attachmentId: "status-1", title: "Status" };
+  store.update("thread", (current) => selectedOnPage(current, [ask], page, pick));
+  const unsent = store.read("thread");
+  const outgoing: Array<PageThread["outgoing"][number]> = [];
+  const thread = { asks: [ask], objections: undefined, outgoing: [], selections: unsent };
+  await sendSelections(
+    store,
+    "thread",
+    unsentSelections(thread, mSource),
+    mSource,
+    async ({ context }) => {
+      outgoing.push(context);
+      return MessageId.make("sent");
+    },
+  );
+  return { unsent, sent: store.read("thread"), outgoing };
+}
 
 describe("status", () => {
   const status = (overrides: Partial<OrchestrationV2ThreadShell>, connected = true) =>
@@ -102,9 +131,8 @@ describe("status", () => {
 
 describe("ask", () => {
   const ask = (overrides: Partial<PagePartsInput> = {}) => state(overrides).asks.inbox;
-  const answer = askAnswerMessage(inbox, { choiceIds: ["2"] }, "You decide")!;
 
-  it("offers its options and You decide, and Send once something is picked", () => {
+  it("offers its options and You decide, and marks what the user selected", async () => {
     expect(ask()).toMatchObject({
       state: "open",
       background: "All three hold the same 40 mails.",
@@ -113,19 +141,14 @@ describe("ask", () => {
         { label: "Timeline", recommended: "Recommended" },
         { id: "decide", label: "You decide" },
       ],
-      ready: false,
     });
-    const store = makeAskDraftStore();
-    store.set(inbox, { choiceIds: ["2"] });
-    // The next version of the page draws from the same draft.
-    expect(ask({ drafts: store.getSnapshot() })).toMatchObject({
-      ready: true,
-      picked: ["Timeline"],
-    });
+    // The next version of the page draws from the same selection.
+    const { unsent } = await select(inbox, { askId: "inbox", choiceId: "2" });
+    expect(ask({ selections: unsent })).toMatchObject({ state: "open", picked: ["Timeline"] });
   });
 
-  it("follows the answer from the outbox to the agent, on every device", () => {
-    const outgoing = [answer.context];
+  it("follows the answer from the outbox to the agent, on every device", async () => {
+    const { outgoing } = await select(inbox, { askId: "inbox", choiceId: "2" });
     expect(ask({ outgoing })).toMatchObject({
       state: "closed",
       outcome: "You: Timeline. Sending…",
@@ -145,6 +168,28 @@ describe("ask", () => {
     });
     // An answer to the question this one replaced is not an answer to this one.
     expect(ask({ outgoing, asks: [{ ...inbox, text: "Delete it?" }] })?.state).toBe("open");
+  });
+
+  it("shows a written answer only where it was sent, never an unsent draft", async () => {
+    const { choices: _choices, ...note } = inbox;
+    const { unsent, sent, outgoing } = await select(note, { askId: "inbox", text: "no, wait" });
+    const outcome = (overrides: Partial<PagePartsInput>) => ask({ asks: [note], ...overrides });
+    expect(outcome({ selections: sent, outgoing })).toMatchObject({
+      outcome: "You: no, wait. Sending…",
+    });
+    // Another start of the app has the message in its outbox, but not the words.
+    expect(outcome({ outgoing })).toMatchObject({ outcome: "Sending…" });
+    const answeredBy = (messageId: string) => ({
+      asks: [{ ...note, status: "answered" as const, answeredBy: MessageId.make(messageId) }],
+    });
+    expect(outcome({ selections: sent, ...answeredBy("sent") })).toMatchObject({
+      outcome: "You: no, wait. Sent to the agent.",
+    });
+    for (const selections of [unsent, sent]) {
+      expect(outcome({ selections, ...answeredBy("from another device") })).toMatchObject({
+        outcome: "You answered this.",
+      });
+    }
   });
 
   it("is left out when the thread has none with that id", () => {
@@ -247,11 +292,14 @@ it("remembers an objection, also while its message waits to go out", () => {
       placed: { status: true, asks: [], changes: [], decisions: [decision], picks: [] },
       ...overrides,
     }).decisions[decision];
-  expect(objected({})).toEqual({ objected: false, label: "Object" });
-  expect(objected({ outgoing })).toEqual({ objected: true, label: "Sending…" });
+  expect(objected({})).toEqual({ label: "Object", picked: false });
+  const page = { renderId: "status", attachmentId: "status-2", title: "Status" };
+  const none = makePageSelectionStore(EMPTY_OUTBOX).read("thread");
+  const selections = selectedOnPage(none, [], page, { decision });
+  expect(objected({ selections })).toEqual({ label: "Object", picked: true });
+  expect(objected({ selections, outgoing })).toEqual({ label: "Sending…" });
   expect(objected({ outgoing, connected: false })?.label).toBe("Goes out once connected");
   expect(objected({ objections: [{ decision, messageId: MessageId.make("m") }] })).toEqual({
-    objected: true,
     label: "Agent told",
   });
 });

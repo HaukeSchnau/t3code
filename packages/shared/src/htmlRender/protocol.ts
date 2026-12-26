@@ -34,15 +34,10 @@ export const HTML_RENDER_ACTIVATED_METHOD = "t3/notifications/activated";
 export const HTML_RENDER_STORAGE_METHOD = "t3/notifications/storage";
 export const HTML_RENDER_STORAGE_MAX_BYTES = 64 * 1024;
 
-// Fork (patches/front-page.md): T3's live parts. Each message to the app carries the document's key,
-// which page script can't read.
-/** Which parts the page has. The first one also tells the app the key. */
+// Fork (patches/front-page.md): T3's live parts.
+/** Which parts the page has. */
 export const HTML_RENDER_PARTS_METHOD = "t3/notifications/parts";
-/** The user tapped a choice, something the agent drew for one, or typed. Nothing is sent. */
+/** The user tapped a choice, something the agent drew for one or a decision, or typed. */
 export const HTML_RENDER_PARTS_PICK_METHOD = "t3/notifications/parts-pick";
-/** Sends the choice the app holds for an ask. Costs one click. */
-export const HTML_RENDER_PARTS_ANSWER_METHOD = "t3/parts/answer";
-/** Tells the agent that the user objects to a decision. Costs one click. */
-export const HTML_RENDER_PARTS_OBJECT_METHOD = "t3/parts/object";
 /** What every part shows, from the app. */
 export const HTML_RENDER_PARTS_STATE_METHOD = "t3/notifications/parts-state";

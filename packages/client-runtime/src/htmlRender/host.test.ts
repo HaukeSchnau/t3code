@@ -402,32 +402,27 @@ describe("makeHtmlRenderHost", () => {
 });
 
 describe("live parts", () => {
-  const key = "key-of-t3s-script";
-  const parts = (id: string | undefined, method: string, params: Record<string, unknown> = {}) => ({
+  const notice = (method: string, params: Record<string, unknown>) => ({
     jsonrpc: "2.0",
-    ...(id === undefined ? {} : { id }),
-    method,
-    params: { key, ...params },
+    method: `t3/notifications/${method}`,
+    params,
   });
   const setupParts = () => {
     const calls: Array<unknown> = [];
     const run = setup({
+      send: async () => void calls.push("sent"),
       parts: {
         placed: (placed) => calls.push(["placed", placed]),
         pick: (pick) => calls.push(["pick", pick]),
-        answer: async (askId) => void calls.push(["answer", askId]),
-        object: async ({ context }) => void calls.push(["object", context.records]),
       },
     });
-    run.host.receive(parts(undefined, "t3/notifications/parts"), idle);
-    calls.length = 0;
     return { ...run, calls };
   };
 
   it("says which parts a page has, also when it has only a status", () => {
     const { host, calls } = setupParts();
-    host.receive(parts(undefined, "t3/notifications/parts", { status: true }), idle);
-    host.receive(parts(undefined, "t3/notifications/parts", {}), idle);
+    host.receive(notice("parts", { status: true }), idle);
+    host.receive(notice("parts", {}), idle);
     const none = { asks: [], changes: [], decisions: [], picks: [] };
     expect(calls).toEqual([
       ["placed", { status: true, ...none }],
@@ -435,46 +430,27 @@ describe("live parts", () => {
     ]);
   });
 
-  it("takes picks for free and sends one answer or objection per click", async () => {
+  it("only selects, and only while the user is in the page", async () => {
     const { host, calls, response } = setupParts();
-    host.receive(parts(undefined, "t3/notifications/parts-pick", { pick: "ask-1:Cards" }), idle);
-    host.receive(parts("early", "t3/parts/answer", { askId: "ask-1" }), active);
-    expect((await response("early")).error).toBeDefined();
-
-    host.receive(click, active);
-    host.receive(parts("first", "t3/parts/answer", { askId: "ask-1" }), active);
-    host.receive(parts("second", "t3/parts/answer", { askId: "ask-1" }), active);
-    expect((await response("first")).error).toBeUndefined();
-    expect((await response("second")).error).toBeDefined();
-
-    host.receive(click, active);
-    host.receive(parts("object", "t3/parts/object", { decision: "Merged it" }), active);
-    expect((await response("object")).error).toBeUndefined();
-    expect(calls).toMatchObject([
-      ["pick", { pick: "ask-1:Cards" }],
-      ["answer", "ask-1"],
-      ["object", [{ kind: "html-render", objectsTo: "Merged it" }]],
-    ]);
-  });
-
-  it("takes nothing for the parts from a page's own script", async () => {
-    const { host, calls, response } = setupParts();
-    const forged = { key: "guessed" };
-    host.receive(parts(undefined, "t3/notifications/parts", { ...forged, asks: ["ask-1"] }), idle);
-    host.receive(parts(undefined, "t3/notifications/parts-pick", { ...forged, pick: "a:b" }), idle);
-    host.receive(click, active);
-    host.receive(parts("forged", "t3/parts/answer", { ...forged, askId: "ask-1" }), active);
-    expect((await response("forged")).error).toBeDefined();
-    host.receive(parts("bare", "t3/parts/object", { key: undefined, decision: "x" }), active);
-    expect((await response("bare")).error).toBeDefined();
+    const picks = [
+      { pick: "ask-1:Cards" },
+      { askId: "ask-1", choiceId: "2" },
+      { askId: "ask-1", text: "The terrace" },
+      { decision: "Merged it" },
+    ];
+    for (const pick of picks) host.receive(notice("parts-pick", pick), idle);
     expect(calls).toEqual([]);
+    for (const pick of picks) host.receive(notice("parts-pick", pick), active);
+    expect(calls).toEqual(picks.map((pick) => ["pick", pick]));
 
-    // Nor before any key is known.
-    const fresh = setup({
-      parts: { placed() {}, pick() {}, answer: async () => {}, object: async () => {} },
-    });
-    fresh.host.receive(click, active);
-    fresh.host.receive(parts("unset", "t3/parts/answer", { key: undefined, askId: "a" }), active);
-    expect((await fresh.response("unset")).error).toBeDefined();
+    // Whatever a page asks for after a click, no answer and no objection leaves the frame.
+    host.receive(click, active);
+    for (const method of ["t3/parts/answer", "t3/parts/object"]) {
+      const params = { askId: "ask-1", decision: "Merged it" };
+      host.receive({ jsonrpc: "2.0", id: method, method, params }, active);
+    }
+    host.receive({ jsonrpc: "2.0", id: "copy", method: "t3/copy", params: { text: "x" } }, active);
+    await response("copy");
+    expect(calls).toHaveLength(picks.length);
   });
 });

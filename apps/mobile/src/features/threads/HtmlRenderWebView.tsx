@@ -55,7 +55,8 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { triagePageSend } from "../needs-you/triageSession";
 import { useMarkHtmlRenderSeenInView } from "../pages/useHtmlRenderSeen";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
-import { HtmlRenderParts, htmlRenderPartsTarget, queuePageMessage } from "./htmlRenderParts";
+import { HtmlRenderParts, queuePageMessage, selectOnPage } from "./htmlRenderParts";
+import { PageSelectionBar } from "./PageSelectionBar";
 
 const ROW_BOTTOM_MARGIN = 8;
 const ACTION_ROW_HEIGHT = 32;
@@ -311,8 +312,12 @@ function HtmlRenderPage(
             },
             saveState: (state) => live().save(state),
             parts: {
-              ...htmlRenderPartsTarget(live().bridge),
               placed: setPlaced,
+              pick: (pick) => {
+                const { bridge, title } = live();
+                const { renderId, attachmentId } = bridge;
+                selectOnPage(bridge, { renderId, attachmentId, title }, pick);
+              },
             },
           }
         : undefined,
@@ -437,6 +442,9 @@ function HtmlRenderPage(
       {placed !== null && props.bridge !== undefined ? (
         <HtmlRenderParts threadRef={props.bridge} placed={placed} show={showParts} />
       ) : null}
+      {props.nested || props.bridge === undefined ? null : (
+        <PageSelectionBar threadRef={props.bridge} />
+      )}
       <FilePreviewModal source={preview} onRequestClose={() => setPreview(null)} />
       {loaded ? null : (
         <View pointerEvents="none" className="absolute inset-0 items-center justify-center">

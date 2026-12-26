@@ -15,9 +15,7 @@ import {
   HTML_RENDER_ACTIVATED_METHOD,
   HTML_RENDER_CALL_TOOL_METHOD,
   HTML_RENDER_COPY_METHOD,
-  HTML_RENDER_PARTS_ANSWER_METHOD,
   HTML_RENDER_PARTS_METHOD,
-  HTML_RENDER_PARTS_OBJECT_METHOD,
   HTML_RENDER_PARTS_PICK_METHOD,
   HTML_RENDER_PARTS_STATE_METHOD,
   HTML_RENDER_SEND_METHOD,
@@ -50,32 +48,36 @@ type JsonRpcId = string | number;
 // oxlint-disable-next-line effecttsgo/extends-native-error -- the host is Promise code; this is a throw sentinel, never an Effect failure.
 export class HtmlRenderHostRefusal extends Error {}
 
-/** One tap or keystroke on an ask: a choice, a drawing's `data-pick`, or the written answer. */
-export type HtmlRenderPick =
-  | { readonly askId: string; readonly choiceId: string }
-  | { readonly askId: string; readonly text: string }
-  | { readonly pick: string };
-
-/** What T3's live parts in a page do (patches/front-page.md). The app shows them through `showParts`. */
-export interface HtmlRenderPartsTarget {
-  /** The parts the page has now, or null while it has none. */
-  readonly placed: (parts: HtmlRenderPlacedParts | null) => void;
-  /** Changes the unsent choice. Sends nothing. */
-  readonly pick: (pick: HtmlRenderPick) => void;
-  /** Sends the choice the app holds for the ask. */
-  readonly answer: (askId: string) => Promise<void>;
-  readonly object: (message: {
-    readonly text: string;
-    readonly context: OrchestrationMessageContext;
-  }) => Promise<void>;
-}
-
-/** A render shown in a thread; pages elsewhere only get `copy`. */
-export interface HtmlRenderBridgeTarget {
+/** The page version a message comes from. */
+export interface HtmlRenderVersion {
   readonly renderId: string;
   /** The version shown, which each send names, so the server binds it to that version's ask. */
   readonly attachmentId: string;
   readonly title: string;
+}
+
+/**
+ * One tap or keystroke in a page: a choice or the written answer of an ask, a drawing's `data-pick`,
+ * or a decision to object to.
+ */
+export type HtmlRenderPick =
+  | { readonly askId: string; readonly choiceId: string }
+  | { readonly askId: string; readonly text: string }
+  | { readonly pick: string }
+  | { readonly decision: string };
+
+/**
+ * T3's live parts in a page (patches/front-page.md). The app shows them through `showParts`. The
+ * page's own script can post a pick too, so a pick only selects, and T3's bar outside the page sends.
+ */
+export interface HtmlRenderPartsTarget {
+  /** The parts the page has now, or null while it has none. */
+  readonly placed: (parts: HtmlRenderPlacedParts | null) => void;
+  readonly pick: (pick: HtmlRenderPick) => void;
+}
+
+/** A render shown in a thread; pages elsewhere only get `copy`. */
+export interface HtmlRenderBridgeTarget extends HtmlRenderVersion {
   readonly send: (message: {
     readonly text: string;
     readonly context: OrchestrationMessageContext;
@@ -127,8 +129,8 @@ export interface HtmlRenderHost {
 }
 
 /** The text carries a reference to the record, so the agent and the chip both see the page. */
-function htmlRenderMessage(
-  render: Pick<HtmlRenderBridgeTarget, "renderId" | "attachmentId" | "title">,
+export function htmlRenderMessage(
+  render: HtmlRenderVersion,
   text: string,
   resolve: M,
   objectsTo?: string,
@@ -161,8 +163,15 @@ const isDecision = Schema.is(ThreadDecision);
 const strings = (value: unknown): ReadonlyArray<string> =>
   Array.isArray(value) ? value.filter((entry) => typeof entry === "string") : [];
 
-function readPick({ askId, choiceId, text, pick }: Record<PropertyKey, unknown>) {
+function readPick({
+  askId,
+  choiceId,
+  text,
+  pick,
+  decision,
+}: Record<PropertyKey, unknown>): HtmlRenderPick | undefined {
   if (typeof pick === "string") return { pick };
+  if (isDecision(decision)) return { decision };
   if (typeof askId !== "string") return undefined;
   if (typeof choiceId === "string") return { askId, choiceId };
   return typeof text === "string" && text.length <= PROVIDER_SEND_TURN_MAX_INPUT_CHARS
@@ -186,13 +195,7 @@ export function makeHtmlRenderHost(options: HtmlRenderHostOptions): HtmlRenderHo
   // One trusted click in the page buys one send or tool call.
   let clickCredit = false;
   let messages: ReadonlyArray<number> = [];
-  // The page's own scripts can post anything except this key, so only T3's script in the page
-  // speaks for the live parts. That script runs first, so the first key is its own.
-  let partsKey: string | undefined;
-  const fromParts = (params: Record<PropertyKey, unknown>) =>
-    partsKey !== undefined && params.key === partsKey;
   let shownParts = "";
-  let partsState: HtmlRenderPartsState | undefined;
   const now = options.now ?? Date.now;
 
   const post = (message: unknown) => {
@@ -229,40 +232,6 @@ export function makeHtmlRenderHost(options: HtmlRenderHostOptions): HtmlRenderHo
     const at = now();
     messages = messages.filter((sent) => at - sent < MESSAGE_WINDOW_MS);
     return messages.length;
-  };
-
-  /** Sends one message for one click, within the cap. */
-  const sendForClick = (id: JsonRpcId, active: boolean, run: () => Promise<void>) => {
-    if (recentMessages() >= MAX_MESSAGES_PER_WINDOW) {
-      fail(id, -32000, "This page sent 3 messages in the last 5 seconds. Wait a moment.");
-      return;
-    }
-    if (!spendClick(active)) {
-      fail(id, -32000, "Sending needs a click in the page, one message per click.");
-      return;
-    }
-    const sentAt = now();
-    messages = [...messages, sentAt];
-    answer(id, () =>
-      run().catch((error: unknown) => {
-        // A refused send never went out: the page keeps its click and its place under the
-        // cap, so it can try again.
-        if (error instanceof HtmlRenderHostRefusal) {
-          clickCredit = true;
-          const index = messages.indexOf(sentAt);
-          if (index !== -1) messages = [...messages.slice(0, index), ...messages.slice(index + 1)];
-        }
-        throw error;
-      }),
-    );
-  };
-
-  const postParts = () => {
-    if (partsKey === undefined || partsState === undefined) return;
-    const next = JSON.stringify(partsState);
-    if (next === shownParts) return;
-    shownParts = next;
-    post({ jsonrpc: "2.0", method: HTML_RENDER_PARTS_STATE_METHOD, params: partsState });
   };
 
   // A request takes the click when it arrives, so two quick clicks make two writes. The server says
@@ -344,31 +313,31 @@ export function makeHtmlRenderHost(options: HtmlRenderHostOptions): HtmlRenderHo
           fail(id, -32000, "Only a page shown in a thread can send messages.");
           return;
         }
-        sendForClick(id, active, () =>
-          bridge.send(htmlRenderMessage(bridge, text, options.resolve ?? mSource)),
+        if (recentMessages() >= MAX_MESSAGES_PER_WINDOW) {
+          fail(id, -32000, "This page sent 3 messages in the last 5 seconds. Wait a moment.");
+          return;
+        }
+        if (!spendClick(active)) {
+          fail(id, -32000, "Sending needs a click in the page, one message per click.");
+          return;
+        }
+        const sentAt = now();
+        messages = [...messages, sentAt];
+        answer(id, () =>
+          bridge
+            .send(htmlRenderMessage(bridge, text, options.resolve ?? mSource))
+            .catch((error: unknown) => {
+              // A refused send never went out: the page keeps its click and its place under the
+              // cap, so it can try again.
+              if (error instanceof HtmlRenderHostRefusal) {
+                clickCredit = true;
+                const index = messages.indexOf(sentAt);
+                if (index !== -1)
+                  messages = [...messages.slice(0, index), ...messages.slice(index + 1)];
+              }
+              throw error;
+            }),
         );
-        return;
-      }
-      case HTML_RENDER_PARTS_ANSWER_METHOD: {
-        const { askId } = params;
-        const parts = bridge?.parts;
-        if (parts === undefined || !fromParts(params) || typeof askId !== "string") {
-          fail(id, -32000, "This page can't answer here.");
-          return;
-        }
-        sendForClick(id, active, () => parts.answer(askId));
-        return;
-      }
-      case HTML_RENDER_PARTS_OBJECT_METHOD: {
-        const { decision } = params;
-        if (bridge?.parts === undefined || !fromParts(params) || !isDecision(decision)) {
-          fail(id, -32000, "This page can't answer here.");
-          return;
-        }
-        const resolve = options.resolve ?? mSource;
-        const text = resolve(msg`I object to this decision: “${{ decision }}”`);
-        const { object } = bridge.parts;
-        sendForClick(id, active, () => object(htmlRenderMessage(bridge, text, resolve, decision)));
         return;
       }
       case HTML_RENDER_CALL_TOOL_METHOD: {
@@ -443,27 +412,20 @@ export function makeHtmlRenderHost(options: HtmlRenderHostOptions): HtmlRenderHo
         if (active) clickCredit = true;
         return;
       }
-      if (method === HTML_RENDER_PARTS_METHOD && typeof params.key === "string") {
-        partsKey ??= params.key;
-        if (params.key !== partsKey) return;
+      if (method === HTML_RENDER_PARTS_METHOD) {
+        const status = params.status === true;
         const placed = {
-          status: params.status === true,
           asks: strings(params.asks),
           changes: strings(params.changes),
           decisions: strings(params.decisions).filter(isDecision),
           picks: strings(params.picks),
         };
-        const some =
-          placed.status ||
-          Object.values(placed)
-            .flat()
-            .some((id) => id !== false);
-        options.bridge?.parts?.placed(some ? placed : null);
-        postParts();
+        const any = status || Object.values(placed).some((ids) => ids.length > 0);
+        options.bridge?.parts?.placed(any ? { status, ...placed } : null);
         return;
       }
-      if (method === HTML_RENDER_PARTS_PICK_METHOD && fromParts(params)) {
-        const pick = readPick(params);
+      if (method === HTML_RENDER_PARTS_PICK_METHOD) {
+        const pick = active ? readPick(params) : undefined;
         if (pick !== undefined) options.bridge?.parts?.pick(pick);
         return;
       }
@@ -481,8 +443,10 @@ export function makeHtmlRenderHost(options: HtmlRenderHostOptions): HtmlRenderHo
       if (method === HTML_RENDER_UNLOAD_METHOD) dispose();
     },
     showParts: (state) => {
-      partsState = state;
-      postParts();
+      const next = JSON.stringify(state);
+      if (next === shownParts) return;
+      shownParts = next;
+      post({ jsonrpc: "2.0", method: HTML_RENDER_PARTS_STATE_METHOD, params: state });
     },
     dispose,
   };

@@ -13,6 +13,7 @@ import {
   ProviderInstanceId,
   RunId,
   ScheduledTaskId,
+  HtmlRenderId,
   ThreadAskId,
   ThreadId,
   TurnItemId,
@@ -560,20 +561,20 @@ it.effect("returns an HTML render reference that Codex and Claude tool rows both
         { html, ...(name === "html_render" ? { title: "Revenue", height: 240 } : {}) },
         caller,
       ).pipe(Effect.map((result) => (result.isError ? JSON.stringify(result.content) : undefined)));
-    const localImagePages = [
-      '<img src="/t3-missing-dir/private.png">',
-      '<p title="<head>">"/t3-missing-dir/private.png"</p>',
-    ];
+    const image = '<img src="/t3-missing-dir/private.png">';
     for (const name of ["html_preview", "html_render"]) {
-      for (const html of localImagePages) {
-        expect(yield* withLocalImage(name, scope, html), `${name}: ${html}`).toContain(
-          "Only full-access threads may pass a local image path",
-        );
-      }
+      expect(yield* withLocalImage(name, scope, image), name).toContain(
+        "Only full-access threads may pass a local image path",
+      );
     }
-    expect(yield* withLocalImage("html_render", fullAccess, localImagePages[0]!)).toContain(
+    expect(yield* withLocalImage("html_render", fullAccess, image)).toContain(
       "could not be read: /t3-missing-dir/private.png",
     );
+    // A path in the page's text is no image, so nobody's file is read for it.
+    const text = '<p title="<head>">"/t3-missing-dir/private.png"</p>';
+    for (const caller of [scope, fullAccess]) {
+      expect(yield* withLocalImage("html_render", caller, text)).toBeUndefined();
+    }
   }).pipe(Effect.provide(layerHtmlToolkit)),
 );
 
@@ -705,26 +706,58 @@ it.effect("tells the agent which of a page's live parts will show nothing", () =
   }).pipe(Effect.provide(layerHtmlToolkit)),
 );
 
-it.effect("raises no second ask for a page that shows an open one", () => {
-  const askId = "declared:folder";
-  const record: HtmlToolkitRecord = {
-    dispatched: [],
+it.effect("raises no new ask beside a placed one, and keeps the ask the page already has", () => {
+  const placed = '<t3-ask id="declared:folder"></t3-ask>';
+  const record = {
+    dispatched: [] as Array<OrchestrationV2ServerCommand>,
     indexed: [],
     openAsks: [
       {
-        id: ThreadAskId.make(askId),
+        id: ThreadAskId.make("declared:folder"),
         source: { type: "turn_end", runId: RunId.make("mcp-core-run") },
         text: "Which folder?",
         raisedAt: "2026-12-25T18:40:00.000Z",
       },
-    ],
-  };
+    ] as NonNullable<OrchestrationV2ThreadShell["openAsks"]>[number][],
+  } satisfies HtmlToolkitRecord;
   return Effect.gen(function* () {
-    const show = (html: string) =>
-      callHtmlTool("html_render", { html, title: "Status", height: 240, ask: "Pick a folder" });
-    yield* show(`<t3-ask id="${askId}"></t3-ask>`);
-    yield* show("<p>Which folder?</p>");
-    expect(record.dispatched).toMatchObject([{ ask: "" }, { ask: "Pick a folder" }]);
+    const update = (renderId: string, html: string, ask: string) =>
+      callHtmlTool("html_render_update", { renderId, html, ask }).pipe(
+        Effect.map((result) => String((result.structuredContent as { message: string }).message)),
+      );
+    const layouts = "Pick one of the 3 layouts";
+    const first = yield* callHtmlTool("html_render", {
+      html: "<form>three layouts</form>",
+      title: "Status",
+      height: 240,
+      ask: layouts,
+    });
+    const renderId = htmlRenderFromToolItem({
+      toolName: "t3-code.html_render",
+      output: first.structuredContent,
+    })!.attachmentId;
+    record.openAsks.push({
+      id: ThreadAskId.make("page:layouts"),
+      source: { type: "page", renderId: HtmlRenderId.make(renderId) },
+      text: layouts,
+      raisedAt: "2026-12-25T18:41:00.000Z",
+    });
+
+    const kept = yield* update(renderId, `${placed}<form>three layouts</form>`, layouts);
+    const dropped = yield* update(renderId, placed, "Pick a folder");
+    const alone = yield* update(renderId, "<p>Which folder?</p>", "Pick a folder");
+    expect(record.dispatched).toMatchObject([
+      { ask: layouts },
+      { ask: layouts },
+      { ask: "" },
+      { ask: "Pick a folder" },
+    ]);
+    const notice = "T3 did not raise `ask`";
+    expect([kept, dropped, alone].map((message) => message.includes(notice))).toEqual([
+      false,
+      true,
+      false,
+    ]);
   }).pipe(Effect.provide(makeLayerHtmlToolkit(record)));
 });
 

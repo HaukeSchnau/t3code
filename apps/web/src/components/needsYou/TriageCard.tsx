@@ -44,6 +44,7 @@ import { buildThreadRouteParams } from "~/threadRoutes";
 
 import ChatMarkdown from "../ChatMarkdown";
 import { HtmlRenderFrame } from "../chat/HtmlRenderFrame";
+import { PageSelectionBar } from "../chat/PageSelectionBar";
 import { LinkedText } from "../LinkedText";
 import { AskOptionText } from "./AskOptionText";
 import { Button } from "../ui/button";
@@ -394,6 +395,7 @@ export function TriageCard(props: {
       </div>
       <footer className="shrink-0 border-t border-divider px-5 py-3">
         <div className="mx-auto flex w-full max-w-3xl flex-col gap-2">
+          <PageSelectionBar threadRef={threadRef} />
           {target?.kind === "ended" ? (
             <p className="text-meta text-muted-foreground">
               {gt`The question this answer was for has ended. Clear it to reply to what waits now.`}

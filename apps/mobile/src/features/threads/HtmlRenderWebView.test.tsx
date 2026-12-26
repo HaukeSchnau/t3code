@@ -65,9 +65,10 @@ vi.mock("../../state/query", () => ({
 }));
 vi.mock("./htmlRenderParts", () => ({
   HtmlRenderParts: () => null,
-  htmlRenderPartsTarget: () => ({}),
   queuePageMessage: vi.fn(),
+  selectOnPage: vi.fn(),
 }));
+vi.mock("./PageSelectionBar", () => ({ PageSelectionBar: () => null }));
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => vi.fn() }));
 vi.mock("../needs-you/triageSession", () => ({ triagePageSend: vi.fn() }));
 vi.mock("../pages/useHtmlRenderSeen", () => ({ useMarkHtmlRenderSeenInView: () => {} }));

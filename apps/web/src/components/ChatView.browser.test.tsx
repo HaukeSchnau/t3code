@@ -6,6 +6,8 @@ import {
   scopeThreadRef,
   scopedThreadKey,
 } from "@t3tools/client-runtime/environment";
+import type { HtmlRenderPick } from "@t3tools/client-runtime/html-render";
+import { selectedOnPage } from "@t3tools/client-runtime/state/page-selections";
 import {
   type AgentSessionImportInput,
   AgentSessionImportProjectChangedError,
@@ -20,6 +22,8 @@ import {
   ProviderThreadId,
   RunId,
   RuntimeRequestId,
+  type ThreadAsk,
+  ThreadAskId,
   ThreadId,
   TurnItemId,
   WS_METHODS,
@@ -62,6 +66,7 @@ import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { useLayoutStore } from "~/layout/layoutStore";
 import { getRouter } from "~/router";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { pageSelectionStore } from "~/state/pageSelections";
 import { buildAskAboutPullRequestHandoff } from "~/components/pullRequest/pullRequestDetail.logic";
 import { writeHandoffToComposer } from "~/components/pullRequest/usePullRequestActions";
 import { openThreadPopout, threadPopoutWindow } from "~/threadPopoutStore";
@@ -1749,4 +1754,68 @@ it("folds large logs containing thread links in both focused and redirected past
   pasteLog(document.body, "unavailable");
   await expect.element(editor.getByText("pasted-text-2.txt")).toBeVisible();
   expect(editor.element().textContent).not.toContain("retrying build job");
+});
+
+it("names what a page selected and sends it only for a press that could have seen it", async () => {
+  await page.viewport(1400, 900);
+  const ask: ThreadAsk = {
+    id: ThreadAskId.make("declared:database"),
+    source: { type: "turn_end", runId: RunId.make("run") },
+    text: "What happens to the old database?",
+    choices: [
+      { id: "1", label: "Keep it" },
+      { id: "2", label: "Delete it" },
+    ],
+    raisedAt: "2026-12-25T19:40:00.000Z",
+    status: "open",
+  };
+  const thread = { ...threadWithHistory("page-selections", 1), asks: [ask] };
+  const threadKey = scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, thread.id));
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    holdCommand: (command) => command.type === "message.dispatch",
+  });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  // What the host takes from a page, however hostile the page is.
+  const select = (pick: HtmlRenderPick) =>
+    act(() =>
+      pageSelectionStore.update(threadKey, (current) =>
+        selectedOnPage(
+          current,
+          [ask],
+          { renderId: "status", attachmentId: "status-1", title: "Status" },
+          pick,
+        ),
+      ),
+    );
+  const bar = page.getByRole("group", { name: "Selected on the page, not sent yet" });
+  const messages = () => dispatchedCommands().filter(({ type }) => type === "message.dispatch");
+  const realNow = performance.now.bind(performance);
+
+  await select({ pick: "declared:database:Keep it" });
+  await expect.element(bar.getByText(`${ask.text} Keep it`)).toBeVisible();
+  {
+    // The page swaps the choice and adds an objection right under the finger.
+    using _clock = vi.spyOn(performance, "now").mockReturnValue(0);
+    await select({ pick: "declared:database:Delete it" });
+    await select({ decision: "Kept the old backups" });
+    await userEvent.click(bar.getByRole("button", { name: "Send all 2" }));
+  }
+  expect(messages()).toEqual([]);
+  await expect.element(bar.getByText("Delete it")).toBeVisible();
+  await expect.element(bar.getByText("Object: Kept the old backups")).toBeVisible();
+
+  await userEvent.click(bar.getByRole("button", { name: "Take back: Object" }));
+  await expect.element(bar.getByText("Kept the old backups")).not.toBeInTheDocument();
+  {
+    using _clock = vi.spyOn(performance, "now").mockImplementation(() => realNow() + 1_000);
+    await userEvent.click(bar.getByRole("button", { name: "Send" }));
+  }
+  await vi.waitFor(() => expect(messages()).toHaveLength(1));
+  expect(messages()[0]).toMatchObject({
+    text: expect.stringContaining("Delete it"),
+    context: { records: [{ kind: "ask", askId: ask.id, choiceIds: ["2"] }] },
+  });
+  await expect.element(bar).not.toBeInTheDocument();
 });

@@ -46,19 +46,18 @@ export type HtmlRenderAskPart = {
       readonly choices: ReadonlyArray<HtmlRenderAskChoice>;
       /** The name of the text field, which only an ask without options has. */
       readonly field?: string | undefined;
-      readonly text: string;
-      readonly sendLabel: string;
-      /** There is something to send, so the button shows. */
-      readonly ready: boolean;
+      /** The unsent answer. Empty once the user took it back in the app, which empties the field. */
+      readonly text?: string | undefined;
     }
   /** Sent, answered or no longer asked. */
   | { readonly state: "closed"; readonly outcome: string }
 );
 
 export interface HtmlRenderDecisionPart {
-  readonly objected: boolean;
   /** "Object", or what came of it. */
   readonly label: string;
+  /** Whether the user selected to object. Unset once the message is on its way. */
+  readonly picked?: boolean | undefined;
 }
 
 /** What the app pushes into a page. A part it leaves out is unknown and shows nothing. */
