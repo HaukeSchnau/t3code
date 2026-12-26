@@ -25,6 +25,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Random from "effect/Random";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
@@ -50,6 +51,9 @@ const COMMAND_TIMEOUT = Duration.minutes(2);
 // Renewal keeps a watched but idle device. It sends no ttlMs: Simlock then keeps the lease's own
 // length, while one above the gateway's lease.maxTtlMs is refused rather than shortened.
 const RENEW_INTERVAL = Duration.minutes(2);
+// A gateway that just restarted answers 404 for a live lease until its worker reported in, and a
+// worker waits up to 30 seconds between two tries to connect.
+const LEASE_GONE_RETRY = { schedule: Schedule.spaced("5 seconds"), times: 8 };
 const STREAM_PATH = /^\/vendor\/serve-sim\/helper\/([^/]+)\/stream\.avcc$/;
 const INPUT_PATH = "/vendor/serve-sim/helper/ws";
 
@@ -731,7 +735,7 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
         lease.token,
         "POST",
         `/v1/leases/${encodeURIComponent(lease.leaseId)}/renew`,
-      ).pipe(Effect.result);
+      ).pipe(Effect.retry({ ...LEASE_GONE_RETRY, while: isLeaseGone }), Effect.result);
       if (renewed._tag === "Success") continue;
       const error = renewed.failure;
       // Simlock ended it (lease_lost, an agent's close, or its TTL): stop listing it. An agent that

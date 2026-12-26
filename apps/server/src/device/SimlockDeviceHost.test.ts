@@ -95,6 +95,7 @@ const fakePool = (
       for (const [name, session] of sessions)
         if (session.named && session.leaseId === leaseId) sessions.delete(name);
     };
+    let workersReported = true;
     let releaseStatus = 202;
     let catalogStatus = 200;
     let holdClose: typeof options.holdOpen;
@@ -111,7 +112,8 @@ const fakePool = (
         if (url.pathname === "/v1/catalog") return json(CATALOG, catalogStatus);
         if (url.pathname === "/v1/status") return json(status, statusCode);
         const leaseId = url.pathname.split("/")[3]!;
-        if (url.pathname.endsWith("/renew")) return json({}, held.has(leaseId) ? 200 : 404);
+        if (url.pathname.endsWith("/renew"))
+          return json({}, held.has(leaseId) && workersReported ? 200 : 404);
         if (request.method === "DELETE") {
           if (releaseStatus !== 202) return json({}, releaseStatus);
           if (!held.has(leaseId)) return json({}, 404);
@@ -208,6 +210,10 @@ const fakePool = (
       held,
       endLeases: () => {
         for (const leaseId of held) endLease(leaseId);
+      },
+      /** A gateway that just restarted knows no lease until its workers reported in. */
+      setWorkersReported: (next: boolean) => {
+        workersReported = next;
       },
       refuseReleases: () => {
         releaseStatus = 503;
@@ -717,7 +723,7 @@ describe("Simlock device host", () => {
         if (noticedAt === "device_close")
           yield* ready.devices.shutdown({ id: leaseId, platform: "android" });
         else {
-          yield* TestClock.adjust("2 minutes");
+          yield* TestClock.adjust("160 seconds");
           yield* Deferred.await(ended);
         }
         expect([...pool.held]).toEqual([]);
@@ -740,7 +746,7 @@ describe("Simlock device host", () => {
         proceed: yield* Deferred.make<void>(),
       };
       pool.holdCloses(hold);
-      yield* TestClock.adjust("2 minutes");
+      yield* TestClock.adjust("160 seconds");
       yield* Deferred.await(hold.entered);
       const stopping = yield* Scope.close(scope, Exit.void).pipe(Effect.forkChild);
       yield* Deferred.succeed(hold.proceed, undefined);
@@ -769,7 +775,7 @@ describe("Simlock device host", () => {
         proceed: yield* Deferred.make<void>(),
       };
       pool.holdCloses(hold);
-      yield* TestClock.adjust("2 minutes");
+      yield* TestClock.adjust("160 seconds");
       yield* Deferred.await(hold.entered);
       // A listing must not drop the session meanwhile: the close would find nothing to wait for.
       yield* service.list;
@@ -1212,13 +1218,37 @@ describe("Simlock device host", () => {
       );
 
       pool.endLeases();
-      yield* TestClock.adjust("2 minutes");
+      yield* TestClock.adjust("160 seconds");
       yield* Deferred.await(ended);
       expect((yield* ready.devices.list).devices.some((device) => device.id === leaseId)).toBe(
         false,
       );
       yield* Scope.close(scope, Exit.void);
       expect(pool.ran("close")).toHaveLength(0);
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  // On 26.12.2026 a deploy of the gateway cost a thread its iPhone this way.
+  it.effect("keeps a lease a restarted gateway doesn't know until its worker is back", () =>
+    Effect.gen(function* () {
+      const pool = yield* fakePool();
+      const host = yield* makeHost(pool, config(), yield* Scope.make());
+      const ready = yield* host.ensureReady(() => Effect.void);
+      const [iphone] = (yield* ready.devices.list).devices;
+      const leaseId = yield* ready.devices.boot(iphone!, opener);
+      const renewals = () => pool.requests.filter((request) => request.endsWith("/renew")).length;
+
+      pool.setWorkersReported(false);
+      yield* TestClock.adjust("155 seconds");
+      expect(renewals()).toBe(8);
+      pool.setWorkersReported(true);
+      yield* TestClock.adjust("5 seconds");
+      expect(renewals()).toBe(9);
+      yield* TestClock.adjust("2 minutes");
+      expect(renewals()).toBe(10);
+      expect((yield* ready.devices.list).devices.some((device) => device.id === leaseId)).toBe(
+        true,
+      );
     }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 
