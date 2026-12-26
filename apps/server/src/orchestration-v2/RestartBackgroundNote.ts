@@ -156,8 +156,16 @@ export function cancelledRosterTaskWork(task: OrchestrationV2PendingBackgroundTa
   };
 }
 
-export const CONTINUE_PROMPT =
-  "Continue where you left off. Your last turn was cut short, so a command or other action it started may have finished or may still be running. Before you repeat one that changes state, confirm it did not take effect and is not still running; if you cannot tell, say so instead of repeating it.";
+/**
+ * Claude Code answers a tool call that an interruption cuts off with "The user doesn't want to take
+ * this action right now. STOP what you are doing and wait for the user", and Haiku obeyed that. A
+ * decline in T3 has other words, and a turn the user stopped is not continued. The last sentence
+ * keeps Haiku from taking an earlier decline back too.
+ */
+export const CUT_CALL_NOTE =
+  'A tool result at the end of your last turn that says "The user doesn\'t want to" do something came from the interruption: the user did not reject that call, so go on with what it was for instead of waiting. Anything the user declined earlier stays declined.';
+
+export const CONTINUE_PROMPT = `Continue where you left off. Your last turn was cut short, so a command or other action it started may have finished or may still be running. Before you repeat one that changes state, confirm it did not take effect and is not still running; if you cannot tell, say so instead of repeating it. ${CUT_CALL_NOTE}`;
 
 const MAX_REPORTED_FAILURE_LENGTH = 300;
 
