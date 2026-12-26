@@ -452,22 +452,21 @@ export function useHtmlRenderPageBridge(props: {
 // Fine steps, so a tall frame's share of the screen is measured close to where it crosses half.
 const SEEN_THRESHOLDS = Array.from({ length: 101 }, (_, step) => step / 100);
 
-/**
- * Marks the shown version seen once the frame has stayed in view (`htmlRenderFrameInView`) for
- * a moment while the tab is visible. Hiding the tab stops the clock; showing it starts again.
- */
 function observeSeen(box: HTMLElement, onSeen: () => void): () => void {
+  const owner = box.ownerDocument;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let inView = false;
   const update = () => {
-    if (!inView || document.visibilityState !== "visible") {
+    if (!inView || owner.visibilityState !== "visible") {
       clearTimeout(timer);
       timer = undefined;
       return;
     }
     timer ??= setTimeout(() => {
       timer = undefined;
-      onSeen();
+      // No event tells this window that a page's frame has the focus again, so it looks once more.
+      if (owner.hasFocus()) onSeen();
+      else update();
     }, HTML_RENDER_SEEN_AFTER_MS);
   };
   const observer = new IntersectionObserver(
@@ -490,10 +489,10 @@ function observeSeen(box: HTMLElement, onSeen: () => void): () => void {
     { threshold: SEEN_THRESHOLDS },
   );
   observer.observe(box);
-  document.addEventListener("visibilitychange", update);
+  owner.addEventListener("visibilitychange", update);
   return () => {
     clearTimeout(timer);
     observer.disconnect();
-    document.removeEventListener("visibilitychange", update);
+    owner.removeEventListener("visibilitychange", update);
   };
 }

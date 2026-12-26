@@ -14,12 +14,14 @@ function views(
     readonly threadKey?: string;
     readonly frontPage?: ThreadFrontPage | null;
     readonly messageLink?: string;
+    readonly findOpen?: boolean;
     readonly live?: boolean;
   }>
 ) {
   let choice: ThreadViewChoice | null = null;
-  return steps.map(({ threadKey = "a", frontPage = null, messageLink = null, live = true }) => {
-    choice = threadViewChoice(choice, { threadKey, frontPage, messageLink, live });
+  return steps.map(({ threadKey = "a", frontPage = null, messageLink = null, ...step }) => {
+    const { findOpen = false, live = true } = step;
+    choice = threadViewChoice(choice, { threadKey, frontPage, messageLink, findOpen, live });
     return choice.view;
   });
 }
@@ -48,4 +50,10 @@ it("decides again when the server answers an app that started from its cache", (
 it("shows the conversation for a link to a message, also in an open thread", () => {
   expect(views({ frontPage: NEW, messageLink: "1" }, { frontPage: NEW })).toEqual(["chat", "chat"]);
   expect(views({ frontPage: NEW }, { frontPage: NEW, messageLink: "1" })).toEqual(["page", "chat"]);
+});
+
+it("shows the conversation while find is open, and keeps it once find closes", () => {
+  const thread = { frontPage: NEW };
+  expect(views(thread, { ...thread, findOpen: true }, thread)).toEqual(["page", "chat", "chat"]);
+  expect(views({ ...thread, findOpen: true, live: false }, thread)).toEqual(["chat", "chat"]);
 });

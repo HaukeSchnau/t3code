@@ -11,6 +11,7 @@ import { selectedOnPage } from "@t3tools/client-runtime/state/page-selections";
 import {
   type AgentSessionImportInput,
   AgentSessionImportProjectChangedError,
+  HtmlRenderId,
   MessageId,
   NodeId,
   ORCHESTRATION_V2_WS_METHODS,
@@ -24,6 +25,7 @@ import {
   RuntimeRequestId,
   type ThreadAsk,
   ThreadAskId,
+  type ThreadFrontPage,
   ThreadId,
   TurnItemId,
   WS_METHODS,
@@ -33,6 +35,7 @@ import {
   decodeComposerContextFragment,
 } from "@t3tools/shared/composerContextClipboard";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
+import { injectHtmlRenderBootstrap } from "@t3tools/shared/htmlRender";
 import type * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
@@ -65,6 +68,7 @@ import { AppRoot } from "~/AppRoot";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { useLayoutStore } from "~/layout/layoutStore";
 import { getRouter } from "~/router";
+import { closeThreadFindIn, openThreadFind } from "~/components/chat/threadFindStore";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { pageSelectionStore } from "~/state/pageSelections";
 import { buildAskAboutPullRequestHandoff } from "~/components/pullRequest/pullRequestDetail.logic";
@@ -1818,4 +1822,140 @@ it("names what a page selected and sends it only for a press that could have see
     context: { records: [{ kind: "ask", askId: ask.id, choiceIds: ["2"] }] },
   });
   await expect.element(bar).not.toBeInTheDocument();
+});
+
+const NEW_PAGE: ThreadFrontPage = {
+  renderId: HtmlRenderId.make("status"),
+  attachmentId: HtmlRenderId.make("status-1"),
+  title: "Status",
+  headline: "The release is built.",
+  changedAt: "2026-12-25T21:00:00.000Z",
+  seenAt: null,
+};
+const viewButton = (name: "Page" | "Chat") =>
+  page
+    .getByRole("group", { name: "Page or chat" })
+    // Its name goes on while the user has not seen the page.
+    .getByRole("button", { name: name === "Page" ? /^Page/ : name });
+const showsView = async (name: "Page" | "Chat") =>
+  expect.element(viewButton(name)).toHaveAttribute("aria-pressed", "true");
+
+it("opens on a new front page, and find leaves the thread on the chat", async () => {
+  await page.viewport(1400, 900);
+  const thread = { ...threadWithHistory("front-page-find", 1), frontPage: NEW_PAGE };
+  const threadKey = scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, thread.id));
+  using _environment = installFakeEnvironment([thread]);
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  const answer = page.getByText(`Answer 0 for ${thread.id}.`);
+  await showsView("Page");
+  await expect.element(answer).not.toBeInTheDocument();
+
+  await act(() => openThreadFind(threadKey));
+  await showsView("Chat");
+  await act(() => closeThreadFindIn(threadKey));
+  await showsView("Chat");
+  await expect.element(answer).toBeVisible();
+
+  // The switch leads back to the page, also while find is open.
+  await act(() => openThreadFind(threadKey));
+  await userEvent.click(viewButton("Page"));
+  await showsView("Page");
+});
+
+it("shows the chat of a side chat with a new front page, which has no switch", async () => {
+  await page.viewport(1400, 900);
+  const parent = threadWithHistory("front-page-parent", 1);
+  const child = {
+    ...threadWithHistory("front-page-child", 1),
+    sideChatOf: parent.id,
+    frontPage: NEW_PAGE,
+  };
+  using _environment = installFakeEnvironment([parent, child], { acceptCommands: true });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${parent.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${parent.id}.`)).toBeVisible();
+  await act(() =>
+    useRightPanelStore.getState().openThread(scopeThreadRef(ENVIRONMENT_ID, parent.id), child.id),
+  );
+  const pane = page.getByTestId("side-thread-pane");
+  await expect.element(pane.getByText(`Answer 0 for ${child.id}.`)).toBeVisible();
+});
+
+it("a failed send leaves the page the user went back to, here and in another thread", async () => {
+  await page.viewport(1400, 900);
+  const thread = { ...threadWithHistory("front-page-send", 1), frontPage: NEW_PAGE };
+  const other = { ...threadWithHistory("front-page-other", 1), frontPage: NEW_PAGE };
+  using _environment = installFakeEnvironment([thread, other], {
+    acceptCommands: true,
+    holdCommand: (command) => command.type === "message.dispatch",
+  });
+  await using app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  const failure = page.getByText("The environment went away.");
+  const sendThenFail = async (leave: () => Promise<unknown>) => {
+    await showsView("Page");
+    await userEvent.click(page.getByTestId("composer-editor"));
+    await userEvent.keyboard("Slow prompt{Enter}");
+    // Sending shows the chat, once.
+    await showsView("Chat");
+    await vi.waitFor(() =>
+      expect(dispatchedCommands().at(-1)).toMatchObject({ type: "message.dispatch" }),
+    );
+    await leave();
+    await showsView("Page");
+    await rejectPendingCommand("The environment went away.");
+  };
+  await sendThenFail(() => userEvent.click(viewButton("Page")));
+  await expect.element(failure.first()).toBeVisible();
+  await showsView("Page");
+
+  await sendThenFail(() =>
+    act(() =>
+      app.router.navigate({
+        to: "/$environmentId/$threadId",
+        params: { environmentId: ENVIRONMENT_ID, threadId: other.id },
+      }),
+    ),
+  );
+  await vi.waitFor(() =>
+    expect(readComposerDraftPrompt(scopeThreadRef(ENVIRONMENT_ID, thread.id))).toContain(
+      "Slow prompt",
+    ),
+  );
+  await showsView("Page");
+});
+
+it("keeps the reader's place on the page, and counts it as seen only in a focused window", async () => {
+  await page.viewport(1400, 900);
+  const thread = { ...threadWithHistory("front-page-place", 1), frontPage: NEW_PAGE };
+  const html = injectHtmlRenderBootstrap(
+    '<!doctype html><title>Status</title><div style="height:3000px">A long page</div>',
+  );
+  const relativeUrl = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+  using _asset = answerRpc(WS_METHODS.assetsCreateUrl, () =>
+    Effect.succeed({ relativeUrl, expiresAt: 4_000_000_000_000 }),
+  );
+  using _state = answerRpc(WS_METHODS.htmlRenderGetState, () => Effect.succeed({}));
+  const seen = vi.fn();
+  using _seen = answerRpc(WS_METHODS.htmlRenderMarkSeen, (input) => {
+    seen(input);
+    return Effect.succeed({});
+  });
+  using _environment = installFakeEnvironment([thread]);
+  using focus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  const frame = page.getByTitle("Status");
+  const height = () => frame.element().getBoundingClientRect().height;
+  await vi.waitFor(() => expect(height()).toBeGreaterThan(2_900));
+  focus.mockClear();
+  await vi.waitFor(() => expect(focus).toHaveBeenCalled(), { timeout: 8_000 });
+  expect(seen).not.toHaveBeenCalled();
+  focus.mockReturnValue(true);
+  await vi.waitFor(() => expect(seen).toHaveBeenCalledOnce(), { timeout: 8_000 });
+
+  const scroller = () => frame.element().closest<HTMLElement>(".overflow-y-auto")!;
+  scroller().scrollTop = 900;
+  await vi.waitFor(() => expect(scroller().scrollTop).toBe(900));
+  await userEvent.click(viewButton("Chat"));
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  await userEvent.click(viewButton("Page"));
+  await vi.waitFor(() => expect(scroller().scrollTop).toBe(900), { timeout: 8_000 });
 });

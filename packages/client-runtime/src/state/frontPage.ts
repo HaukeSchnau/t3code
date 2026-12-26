@@ -22,10 +22,9 @@ export interface ThreadViewChoice {
 }
 
 /**
- * What a thread opens on (patches/front-page.md): its front page when that is new to the user, else
- * the conversation. Decided once per opening, so a version published meanwhile never takes the
- * conversation away. An app that starts from its cache decides again when the server has answered,
- * but never takes the page away. A link to a message always shows the conversation.
+ * What a thread opens on (patches/front-page.md), decided once per opening so that a new version
+ * never takes the conversation away. An app that starts from its cache decides again once live, but
+ * never takes the page away. A link to a message and find always show the conversation.
  */
 export function threadViewChoice(
   current: ThreadViewChoice | null,
@@ -33,13 +32,14 @@ export function threadViewChoice(
     readonly threadKey: string;
     readonly frontPage: ThreadFrontPage | null | undefined;
     readonly messageLink: string | null;
+    readonly findOpen: boolean;
     /** The thread is as the server has it, not from the app's cache. */
     readonly live: boolean;
   },
 ): ThreadViewChoice {
   const { threadKey, messageLink } = thread;
   const open = current?.threadKey === threadKey ? current : null;
-  const followed = messageLink !== null && messageLink !== open?.messageLink;
+  const followed = thread.findOpen || (messageLink !== null && messageLink !== open?.messageLink);
   const view = followed
     ? "chat"
     : open?.settled

@@ -1,3 +1,4 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { ChildThreadApproval } from "@t3tools/client-runtime/state/thread-requests";
 import {
   FRONT_PAGE_SETTLE_MS,
@@ -17,9 +18,11 @@ import { HTML_RENDER_MIN_HEIGHT } from "@t3tools/shared/htmlRender";
 import { T, useGT } from "gt-react";
 import { type ReactNode, useState } from "react";
 
+import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import type { PendingApproval } from "~/session-logic";
 
+import { createPositionMemory } from "../files/previewPosition";
 import { StatusDot } from "../ui/status-dot";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { TimelineChildApprovalCard } from "./ChildThreadApprovals";
@@ -109,6 +112,27 @@ export function FrontPageRequests(props: {
   );
 }
 
+const readerPlaces = createPositionMemory<number>();
+
+function keepReaderPlace(threadKey: string, scroller: HTMLElement, content: HTMLElement) {
+  let place = readerPlaces.get(threadKey) ?? 0;
+  const onScroll = () => {
+    const placeOnShortPage = Math.min(place, scroller.scrollHeight - scroller.clientHeight);
+    const movedByReader = Math.abs(scroller.scrollTop - placeOnShortPage) > 1;
+    if (!movedByReader) return;
+    place = scroller.scrollTop;
+    readerPlaces.set(threadKey, place);
+  };
+  const stopResize = observeResize(content, () => {
+    scroller.scrollTop = place;
+  });
+  scroller.addEventListener("scroll", onScroll);
+  return () => {
+    stopResize();
+    scroller.removeEventListener("scroll", onScroll);
+  };
+}
+
 /**
  * The page a thread's agent keeps current, in place of the conversation. A new version loads behind
  * the one on screen and takes its place once drawn, so the reader keeps their scroll position and
@@ -126,6 +150,7 @@ export function ThreadFrontPage(props: {
     | undefined;
 }) {
   const { frontPage } = props;
+  const threadKey = scopedThreadKey(props.threadRef);
   const [shown, setShown] = useState(frontPage);
   const [settled, setSettled] = useState<string | null>(null);
   const isNext = shown.attachmentId !== frontPage.attachmentId;
@@ -136,7 +161,12 @@ export function ThreadFrontPage(props: {
       style={{ paddingBottom: props.bottomInset, scrollPaddingBottom: props.bottomInset }}
     >
       <div className="h-[var(--timeline-top-inset,0px)]" />
-      <div className="chat-composer-lane pt-4">
+      <div
+        ref={(content: HTMLDivElement) =>
+          keepReaderPlace(threadKey, content.parentElement!, content)
+        }
+        className="chat-composer-lane pt-4"
+      >
         <div className="mx-auto w-full max-w-(--chat-content-max-width)">
           {props.requests}
           <div className="relative">

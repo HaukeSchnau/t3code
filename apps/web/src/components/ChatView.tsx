@@ -3783,7 +3783,6 @@ export default function ChatView(props: ChatViewProps) {
     : EMPTY_PROVIDER_SLASH_COMMANDS;
   const threadFindEnabled = isServerThread && serverConfig?.threadFind === true;
   const isThreadFindActive = useThreadFindOpen(activeThreadRef, threadFindEnabled);
-  // Find and a message the user sends show the conversation too.
   const [viewChoice, setViewChoice] = useState<ThreadViewChoice | null>(null);
   const shellLive = useEnvironmentShellStatus(environmentId) === "live";
   const frontPage = activeThreadShell?.frontPage ?? null;
@@ -3792,20 +3791,27 @@ export default function ChatView(props: ChatViewProps) {
       threadKey: activeThreadKey,
       frontPage,
       messageLink: citationRequest?.key ?? null,
+      findOpen: isThreadFindActive,
       live: shellLive,
     });
     if (next !== viewChoice) setViewChoice(next);
   }
   const showView = (view: ThreadView) =>
-    setViewChoice((choice) => (choice === null ? choice : { ...choice, view, settled: true }));
+    setViewChoice((choice) =>
+      choice?.threadKey === activeThreadKey ? { ...choice, view, settled: true } : choice,
+    );
+  const offersViewSwitch = !embedded;
   const shownFrontPage =
+    offersViewSwitch &&
     viewChoice?.threadKey === activeThreadKey &&
     viewChoice.view === "page" &&
-    !isThreadFindActive &&
     activeThreadRef !== null
       ? frontPage
       : null;
-  const showViewStable = useStableCallback(showView);
+  const changeViewStable = useStableCallback((view: ThreadView) => {
+    if (activeThreadKey !== null) closeThreadFindIn(activeThreadKey);
+    showView(view);
+  });
   const openThreadFindStable = useStableCallback((threadRef: ScopedThreadRef) => {
     if (threadFindEnabled && scopedThreadKey(threadRef) === activeThreadKey) {
       openThreadFind(activeThreadKey);
@@ -4170,10 +4176,8 @@ export default function ChatView(props: ChatViewProps) {
       captureDraftHeroComposerRect,
       setDockedDraftHeroThreadKey,
       setSetupQueueSendThreadKey,
-      setOptimisticUserMessages: (action) => {
-        showView("chat");
-        setOptimisticUserMessages(action);
-      },
+      setOptimisticUserMessages,
+      showConversation: () => showView("chat"),
       optimisticBlobPreviews: {
         track: (message) => optimisticBlobPreviews.track(threadId, message),
         release: (message) => optimisticBlobPreviews.release(threadId, message),
@@ -4697,7 +4701,7 @@ export default function ChatView(props: ChatViewProps) {
               isServerThread={isServerThread}
               frontPage={frontPage}
               view={shownFrontPage === null ? "chat" : "page"}
-              onViewChange={showViewStable}
+              onViewChange={changeViewStable}
               activeThreadTitle={activeThread.title}
               activeThreadPlacement={activeThreadShell?.placement ?? null}
               activeThreadMove={activeThreadShell?.move ?? null}

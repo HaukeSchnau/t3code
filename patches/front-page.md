@@ -70,7 +70,12 @@ but none that stands for its thread.
   new to the user, else on the chat. That is decided once per opening, so a version published
   meanwhile never takes the chat away. An app that starts from its cache decides again when the
   server has answered, but never takes the page away. A link to a message opens the chat at that
-  message. In the chat, a dot on Page marks a version the user hasn't seen.
+  message, and find opens the chat and leaves it open. Sending from the composer shows the chat once,
+  so a send that fails later moves nothing. In the chat, a dot on Page marks a version the user
+  hasn't seen.
+- Where a thread shows without a header, such as a side pane, it shows the chat, because nothing there
+  would lead back from the page.
+- The page keeps the reader's place by thread while they look at the chat.
 - On the page, a new version loads behind the one on screen and takes its place once its parts are
   drawn, at the same scroll position and with the choices kept.
 - What the agent stopped for stands on the page as T3's own card, the one the chat shows, because the

@@ -341,6 +341,7 @@ interface ComposerSendInput {
   readonly setDockedDraftHeroThreadKey: Dispatch<SetStateAction<string | null>>;
   readonly setSetupQueueSendThreadKey: Dispatch<SetStateAction<string | null>>;
   readonly setOptimisticUserMessages: Dispatch<SetStateAction<ChatMessage[]>>;
+  readonly showConversation: () => void;
   /** Takes ownership of, and later releases, an optimistic message's blob previews. */
   readonly optimisticBlobPreviews: {
     readonly track: (message: ChatMessage) => void;
@@ -447,6 +448,7 @@ export function useComposerSend(input: ComposerSendInput) {
     setDockedDraftHeroThreadKey,
     setSetupQueueSendThreadKey,
     setOptimisticUserMessages,
+    showConversation,
     optimisticBlobPreviews,
     setFeedbackSubmissionsByThreadKey,
     setThreadError,
@@ -1378,6 +1380,7 @@ export function useComposerSend(input: ComposerSendInput) {
         return;
       }
       sendInFlightRef.current = false;
+      showConversation();
       clearComposerDraftContent(composerDraftTarget);
       inlineReplyStore.clear();
       writeToEditor("");
@@ -1704,6 +1707,7 @@ export function useComposerSend(input: ComposerSendInput) {
       optimisticBlobPreviews.release(optimisticMessage);
     }
     setOptimisticUserMessages((existing) => [...existing, optimisticMessage]);
+    showConversation();
     if (shouldQueueBehindActiveRun) {
       undispatchedQueuedSendsRef.current.set(messageIdForSend, optimisticMessage);
     }
@@ -2253,6 +2257,7 @@ export function useComposerSend(input: ComposerSendInput) {
     beginLocalDispatch({ preparingWorktree: false });
     setThreadError(threadIdForSend, null);
 
+    showConversation();
     setOptimisticUserMessages((existing) => [
       ...existing,
       {

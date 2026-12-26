@@ -262,7 +262,7 @@ declare what they need, and nothing reads their messages for questions.
   thread's tool calls for it and indexes it with the new version, so a failed update indexes
   nothing, and refuses an id that was never a first version shown in the thread.
 - A page is seen once a client showed its newest version, loaded, in view for 1.5 seconds while
-  the tab or app is in front: at least half of the page on screen, or the page covering half the
+  the tab or app is in front with the focus: at least half of the page on screen, or it covers half the
   screen (a page taller than two screens is never half on screen). Opening it full screen sees it
   too. Seen is stored on the server, so
   every device agrees, and only for the version the reader saw on a thread that still exists. A
