@@ -1,4 +1,9 @@
-import { HtmlRenderHostRefusal, makeHtmlRenderHost } from "@t3tools/client-runtime/html-render";
+import {
+  type HtmlRenderHost,
+  HtmlRenderHostRefusal,
+  type HtmlRenderPick,
+  makeHtmlRenderHost,
+} from "@t3tools/client-runtime/html-render";
 import { followHtmlRenderSubscription } from "@t3tools/client-runtime/state/html-render";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type {
@@ -8,9 +13,11 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import { getMessages, msg } from "gt-react";
-import { type RefObject, useEffect, useEffectEvent } from "react";
+import type { HtmlRenderPartsState, HtmlRenderPlacedParts } from "@t3tools/shared/htmlRenderParts";
+import { type RefObject, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 
 import { requestConfirmAnswer } from "~/confirmDialog";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { htmlRenderEnvironment } from "~/state/htmlRender";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -31,6 +38,7 @@ export interface HtmlRenderPageBridge {
       }) => Promise<void>)
     | undefined;
   readonly onStateSaved: (state: HtmlRenderState) => void;
+  readonly onPick: ((pick: HtmlRenderPick) => void) | undefined;
 }
 
 const commandFailure = (result: {
@@ -42,7 +50,10 @@ const commandFailure = (result: {
   );
 };
 
-/** Answers the page's `window.t3` requests; without a bridge it can only copy. */
+/**
+ * Answers the page's `window.t3` requests; without a bridge it can only copy. Returns T3's live
+ * parts the page has, once it has any, and what draws them.
+ */
 export function useHtmlRenderHost(
   frameRef: RefObject<HTMLIFrameElement | null>,
   bridge: HtmlRenderPageBridge | undefined,
@@ -50,8 +61,13 @@ export function useHtmlRenderHost(
   const callTool = useAtomCommand(htmlRenderEnvironment.callTool, { reportFailure: false });
   const readLive = useEffectEvent(() => ({ bridge, callTool }));
   const bridged = bridge !== undefined;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The page posts to this window; listen while the frame is mounted.
-  useEffect(() => {
+  const [placed, setPlaced] = useState<HtmlRenderPlacedParts | null>(null);
+  const shownHost = useRef<HtmlRenderHost | null>(null);
+  const showParts = useStableCallback((state: HtmlRenderPartsState) =>
+    shownHost.current?.showParts(state),
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The page posts to this window; listen from commit, since a fast page posts its parts once.
+  useLayoutEffect(() => {
     const target = () => frameRef.current?.contentWindow ?? null;
     const live = () => {
       const current = readLive().bridge;
@@ -107,9 +123,11 @@ export function useHtmlRenderHost(
               );
             },
             saveState: (state) => live().onStateSaved(state),
+            parts: { placed: setPlaced, pick: (pick) => live().onPick?.(pick) },
           }
         : undefined,
     });
+    shownHost.current = host;
     const receive = (event: MessageEvent) => {
       const frame = frameRef.current;
       if (frame === null || event.source !== frame.contentWindow) return;
@@ -130,7 +148,9 @@ export function useHtmlRenderHost(
     return () => {
       frame?.removeEventListener("load", loaded);
       window.removeEventListener("message", receive);
+      shownHost.current = null;
       host.dispose();
     };
   }, [frameRef, bridged]);
+  return { placed, showParts };
 }

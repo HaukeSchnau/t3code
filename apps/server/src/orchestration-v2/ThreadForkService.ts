@@ -119,6 +119,9 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         // A side chat or a hidden fork joins no group, and no fork does while Thread groups is off.
         group: _group,
         asks: _asks,
+        // Its front page is the source's too, and so are the objections to its decisions.
+        frontPage: _frontPage,
+        objections: _objections,
         ...inherited
       } = input.sourceProjection.thread;
       const contextThreadId = input.sideChat ? null : sideChatContextThreadId(sourceLineage);

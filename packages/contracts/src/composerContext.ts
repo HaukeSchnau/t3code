@@ -16,7 +16,8 @@ import {
   TurnItemId,
 } from "./baseSchemas.ts";
 import { GUEST_MESSAGE_MAX_LENGTH, GUEST_NAME_MAX_LENGTH } from "./guestShare.ts";
-import { THREAD_ASK_LINE_MAX_LENGTH, ThreadAskStatus } from "./threadAsks.ts";
+import { THREAD_ASK_LINE_MAX_LENGTH, ThreadAskAnswer, ThreadAskStatus } from "./threadAsks.ts";
+import { ThreadDecision } from "./threadFrontPage.ts";
 
 /** Image and file records reference `ChatAttachment` ids, never bytes. */
 
@@ -249,7 +250,12 @@ export const HtmlRenderContextRecord = Schema.Struct({
    * Absent from clients before it, whose sends the server reads as from the newest version.
    */
   versionId: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(256))),
-});
+  /** The user pressed Object on this decision, in the version named above. It answers no ask. */
+  objectsTo: Schema.optional(ThreadDecision),
+}).check(
+  // Without its version, readers would take the objection for a free reply that answers asks.
+  Schema.makeFilter((record) => record.objectsTo === undefined || record.versionId !== undefined),
+);
 export type HtmlRenderContextRecord = typeof HtmlRenderContextRecord.Type;
 
 /**
@@ -262,6 +268,7 @@ export const AskReplyContextRecord = Schema.Struct({
   askId: ThreadAskId,
   /** The ask's line as the user saw it. */
   text: Schema.String.check(Schema.isMaxLength(THREAD_ASK_LINE_MAX_LENGTH)),
+  ...ThreadAskAnswer.fields,
   /**
    * How the ask stood when the reply arrived; `missing` when the thread no longer had it. Only the
    * server sets it.

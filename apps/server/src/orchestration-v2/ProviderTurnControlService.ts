@@ -28,7 +28,7 @@ import * as EventSink from "./EventSink.ts";
 import { isLaunchCompletion, withMessageReferences } from "./NotificationMailbox.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
-import { answeredAnAsk, isAskAnswer, withOpenAsks } from "./ThreadAskDecider.ts";
+import { agentMustGet, isAskAnswer, withOpenAsks } from "./ThreadAskDecider.ts";
 
 const INTERRUPT_CONFIRMATION_TIMEOUT = "2 seconds";
 
@@ -440,9 +440,10 @@ export const layer: Layer.Layer<
             input.threadId,
           );
           // Only a user's reply answers a lost question, which it then brings the agent.
-          const asks = isAskAnswer(message)
-            ? (yield* projections.getThread(input.threadId)).asks
+          const thread = isAskAnswer(message)
+            ? yield* projections.getThread(input.threadId)
             : undefined;
+          const asks = thread?.asks;
           const lostQuestions = lostQuestionsAnsweredBy(message.id, asks);
           yield* loaded.session.value
             .steerTurn({
@@ -454,7 +455,7 @@ export const layer: Layer.Layer<
                 ? {}
                 : { modelSelection: input.modelSelection }),
               ...(appContext.length === 0 ? {} : { appContext }),
-              ...(isLaunchCompletion(storedMessage) || answeredAnAsk(asks, message.id)
+              ...(isLaunchCompletion(storedMessage) || agentMustGet(thread, message.id)
                 ? { requeuedIfUnread: true }
                 : {}),
               message: {

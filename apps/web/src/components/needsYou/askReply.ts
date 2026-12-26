@@ -2,6 +2,7 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell
 import { askStillOpen } from "@t3tools/client-runtime/state/thread-inbox";
 import {
   AuthOrchestrationOperateScope,
+  type MessageId,
   type OrchestrationMessageContext,
   type ScopedThreadRef,
   type ThreadOpenAsk,
@@ -27,19 +28,20 @@ type ReplyThread = Pick<
  * sends, so one sent offline or cut off on the way arrives once. It takes the thread's model and
  * modes as they are when it arrives.
  */
-async function queueThreadReply(
+export async function queueThreadReply(
   threadRef: ScopedThreadRef,
   thread: ReplyThread,
   text: string,
   context: OrchestrationMessageContext,
-): Promise<true> {
+): Promise<MessageId> {
   if (!readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)) {
     throw new Error("This connection cannot change threads or projects.");
   }
+  const messageId = newMessageId();
   await enqueueComposerSend({
     environmentId: threadRef.environmentId,
     threadId: threadRef.threadId,
-    messageId: newMessageId(),
+    messageId,
     createdAt: new Date().toISOString(),
     text,
     context,
@@ -53,19 +55,20 @@ async function queueThreadReply(
     prepareWorkspace: null,
     inheritThreadSettings: true,
   });
-  return true;
+  return messageId;
 }
 
 /**
  * A page's send from a triage card. It names the version shown, and the server binds it to the
  * ask that version raised.
  */
-export function queuePageMessage(
+export async function queuePageMessage(
   threadRef: ScopedThreadRef,
   thread: ReplyThread,
   message: { readonly text: string; readonly context: OrchestrationMessageContext },
 ): Promise<true> {
-  return queueThreadReply(threadRef, thread, message.text, message.context);
+  await queueThreadReply(threadRef, thread, message.text, message.context);
+  return true;
 }
 
 /**

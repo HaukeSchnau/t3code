@@ -81,6 +81,7 @@ export function FloatingWorkingControl(props: {
     readonly asking: boolean;
     readonly onPress: () => void;
   } | null;
+  readonly viewSwitch?: ReactNode;
   readonly lift?: SharedValue<number>;
 }) {
   const gt = useGT();
@@ -105,6 +106,8 @@ export function FloatingWorkingControl(props: {
   const [pagesWidth, setPagesWidth] = useState(0);
   const pages = props.pages;
   const hasPages = pages !== null;
+  const [viewWidth, setViewWidth] = useState(0);
+  const hasView = Boolean(props.viewSwitch);
   const [agentsWidth, setAgentsWidth] = useState(0);
   const hasQueue = props.queuedCount > 0;
   const agents = props.agents;
@@ -116,6 +119,7 @@ export function FloatingWorkingControl(props: {
     Math.min(overlayWidth, windowWidth) -
       reservedWidth -
       (actions.length > 0 ? actionWidth : 0) -
+      (hasView ? viewWidth : 0) -
       (hasQueue ? queueWidth : 0) -
       (hasPages ? pagesWidth : 0) -
       (hasAgents ? agentsWidth : 0),
@@ -155,7 +159,7 @@ export function FloatingWorkingControl(props: {
     capsuleWidth.set(first ? width : withTiming(width, CONTROL_TIMING));
   };
   const hasStatus = props.status !== null;
-  const hasCapsule = hasStatus || hasQueue || hasAgents || hasPages;
+  const hasCapsule = hasStatus || hasQueue || hasAgents || hasPages || hasView;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the Reanimated capsule width value and measured width when the status goes away
   useEffect(() => {
     if (!hasStatus) {
@@ -183,7 +187,8 @@ export function FloatingWorkingControl(props: {
     actions.length > 0 ||
     hasQueue ||
     hasAgents ||
-    hasPages;
+    hasPages ||
+    hasView;
   const statusContent =
     props.status !== null ? (
       <View
@@ -211,6 +216,17 @@ export function FloatingWorkingControl(props: {
 
   const capsuleContent = (
     <View className="flex-row items-center">
+      {hasView ? (
+        <View
+          className="flex-row items-center"
+          onLayout={(event) => setViewWidth(settleWidth(event.nativeEvent.layout.width))}
+        >
+          {props.viewSwitch}
+          {hasStatus || hasAgents || hasPages || hasQueue ? (
+            <View className="h-3.5 w-px bg-border-subtle" />
+          ) : null}
+        </View>
+      ) : null}
       {statusContent}
       {extensionStatus !== null ? (
         <Pressable

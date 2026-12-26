@@ -1,5 +1,7 @@
+import { EnvironmentId, type ThreadFrontPage, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { ReactNode } from "react";
-import { act } from "react";
+import { act, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 
@@ -10,6 +12,7 @@ const harness = vi.hoisted(() => ({
   html: "",
   onMessage: null as RelayMessage | null,
   preview: null as unknown,
+  live: true,
 }));
 
 type Children = { children?: ReactNode };
@@ -18,6 +21,9 @@ vi.mock("react-native", () => ({
   Platform: { OS: "ios" },
   View: ({ children }: Children) => <div>{children}</div>,
   Pressable: ({ children }: Children) => <div>{children}</div>,
+}));
+vi.mock("../../state/shell", () => ({
+  useEnvironmentShellReadiness: () => ({ synced: harness.live }),
 }));
 vi.mock("react-native-webview", () => ({
   WebView: (props: { source: { html: string }; onMessage: RelayMessage }) => {
@@ -63,7 +69,12 @@ vi.mock("../../state/htmlRender", () => ({
 vi.mock("../../state/query", () => ({
   useEnvironmentQuery: () => ({ isSuccess: false, error: null, data: undefined }),
 }));
-vi.mock("../../state/thread-outbox", () => ({ enqueueThreadOutboxMessage: vi.fn() }));
+vi.mock("./htmlRenderParts", () => ({
+  HtmlRenderParts: () => null,
+  queuePageMessage: vi.fn(),
+  selectOnPage: vi.fn(),
+}));
+vi.mock("./PageSelectionBar", () => ({ PageSelectionBar: () => null }));
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => vi.fn() }));
 vi.mock("../needs-you/triageSession", () => ({ triagePageSend: vi.fn() }));
 vi.mock("../pages/useHtmlRenderSeen", () => ({ useMarkHtmlRenderSeenInView: () => {} }));
@@ -76,6 +87,7 @@ vi.mock("../../native/useOpenPullRequest", () => ({
 vi.mock("@react-navigation/native", () => ({ useNavigation: () => ({}) }));
 
 import { HtmlRenderWebView } from "./HtmlRenderWebView";
+import { useThreadView } from "./useThreadView";
 
 it("opens a page's link the way the thread's own links open, only from a tap in the page", async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -142,4 +154,40 @@ it("opens a tapped render image in the image viewer with the page's other images
   const gallery = images.map((image) => ({ kind: "image", uri: image.src, name: image.name }));
   expect(harness.preview).toEqual({ ...gallery[1], gallery });
   await act(async () => root.unmount());
+});
+
+const NEW = { attachmentId: "status-1", seenAt: null } as ThreadFrontPage;
+
+it("shows a thread's new page until find, and lets a send move only its own thread", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  using _globals = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
+  const root = createRoot(document.createElement("div"));
+  using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
+  let current!: ReturnType<typeof useThreadView>;
+  function Probe(props: { readonly id: string; readonly findOpen: boolean }) {
+    const view = useThreadView(
+      {
+        environmentId: EnvironmentId.make("env"),
+        id: ThreadId.make(props.id),
+        frontPage: NEW,
+      } as EnvironmentThreadShell,
+      props.findOpen,
+    );
+    useLayoutEffect(() => {
+      current = view;
+    });
+    return null;
+  }
+  const show = (id: string, findOpen = false) => {
+    act(() => root.render(<Probe id={id} findOpen={findOpen} />));
+    return current.view;
+  };
+  expect(show("a")).toBe("page");
+  expect([show("a", true), show("a")]).toEqual(["chat", "chat"]);
+  const sentFromA = current.showView;
+  expect(show("b")).toBe("page");
+  act(() => sentFromA("chat"));
+  expect(current.view).toBe("page");
+  act(() => current.showView("chat"));
+  expect(current.view).toBe("chat");
 });

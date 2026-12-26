@@ -123,6 +123,7 @@ function threadDetailToShell(
     snoozedUntil: thread.snoozedUntil ?? null,
     snoozedAt: thread.snoozedAt ?? null,
     deletedAt: thread.deletedAt,
+    ...(thread.frontPage === undefined ? {} : { frontPage: thread.frontPage }),
   });
 }
 

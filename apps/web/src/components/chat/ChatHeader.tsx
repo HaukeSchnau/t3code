@@ -3,6 +3,7 @@ import {
   type EnvironmentId,
   type OrchestrationMessageContext,
   type ScopedThreadRef,
+  type ThreadFrontPage,
   type ThreadId,
   type ThreadMove,
   type ThreadPlacement,
@@ -14,6 +15,7 @@ import {
   resolveProjectDisplayTitle,
   selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
+import type { ThreadView } from "@t3tools/client-runtime/state/front-page";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
   isAtomCommandInterrupted,
@@ -62,6 +64,7 @@ import { ContentButton } from "../ui/button";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { GuestShareIndicator } from "./GuestShareControls";
+import { ThreadViewSwitch } from "./ThreadFrontPage";
 import { ThreadPagesControl } from "./ThreadPagesControl";
 import { ThreadMoveChip } from "./ThreadMoveChip";
 import { ThreadPlacementChip } from "./ThreadPlacementChip";
@@ -97,6 +100,10 @@ interface ChatHeaderProps {
   /** A move to another host or a shelve (patches/capsules.md). */
   activeThreadMove?: ThreadMove | null | undefined;
   isServerThread: boolean;
+  /** The page the thread's agent keeps current, and which of page and conversation shows. */
+  frontPage?: ThreadFrontPage | null | undefined;
+  view?: ThreadView | undefined;
+  onViewChange?: ((view: ThreadView) => void) | undefined;
   activeProject: EnvironmentProject | null;
   /** Where the thread came from: its parent, the thread it was forked from or that launched it. */
   originTitle: string | null;
@@ -147,6 +154,9 @@ export const ChatHeader = memo(function ChatHeader({
   activeThreadPlacement,
   activeThreadMove,
   isServerThread,
+  frontPage,
+  view,
+  onViewChange,
   activeProject,
   originTitle,
   originDescription,
@@ -580,6 +590,9 @@ export const ChatHeader = memo(function ChatHeader({
           <ThreadMoveChip move={activeThreadMove} />
         ) : null}
       </PaneNotch>
+      {frontPage != null && onViewChange !== undefined ? (
+        <ThreadViewSwitch frontPage={frontPage} view={view} onViewChange={onViewChange} />
+      ) : null}
       {isServerThread && onRevealPage !== undefined ? (
         <ThreadPagesControl
           // A page left open must not outlive its thread, or it would send to the next one.

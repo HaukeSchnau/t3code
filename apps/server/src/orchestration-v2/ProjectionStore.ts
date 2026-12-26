@@ -135,7 +135,7 @@ import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
 import {
   homeWidgetIdFromToolItem,
-  htmlRenderFromToolItem,
+  publishedHtmlRenderFromToolItem,
   sentMessageFromToolItem,
 } from "@t3tools/shared/toolOutput";
 import { isSameOrInsideProjectPath, normalizeProjectPathForComparison } from "@t3tools/shared/path";
@@ -2586,6 +2586,10 @@ function returnedAtField(thread: Pick<OrchestrationV2AppThread, "returnedAt">) {
   return thread.returnedAt === undefined ? {} : { returnedAt: thread.returnedAt };
 }
 
+function frontPageField(thread: Pick<OrchestrationV2AppThread, "frontPage">) {
+  return thread.frontPage === undefined ? {} : { frontPage: thread.frontPage };
+}
+
 function lastSnoozeWakeField(thread: Pick<OrchestrationV2AppThread, "lastSnoozeWakeAt">) {
   return thread.lastSnoozeWakeAt == null ? {} : { lastSnoozeWakeAt: thread.lastSnoozeWakeAt };
 }
@@ -2848,6 +2852,7 @@ export function threadShellFromProjection(
     ...guestMessageFields(projection.thread.guestShare),
     ...openAsksField(projection.thread.asks),
     ...returnedAtField(projection.thread),
+    ...frontPageField(projection.thread),
     // Thread detail owns message bodies. Keeping them out of shell rows makes
     // initial hydration and streaming updates independent of transcript size.
     latestVisibleMessage: null,
@@ -2992,7 +2997,11 @@ function isQuietRunForShell(
 
 /** A tool call that showed the user a message or page, which counts as the run's reply. */
 function isToolReply(item: { readonly toolName: string | null; readonly output?: unknown }) {
-  return sentMessageFromToolItem(item) !== undefined || htmlRenderFromToolItem(item) !== undefined;
+  return (
+    sentMessageFromToolItem(item) !== undefined ||
+    // Also the front page's next version, which leaves the thread with something new to look at.
+    publishedHtmlRenderFromToolItem(item) !== undefined
+  );
 }
 
 const decodeQuietRunTools = Schema.decodeEffect(
@@ -3155,6 +3164,7 @@ function shellFromState(input: {
     ...guestMessageFields(input.state.thread.guestShare),
     ...openAsksField(input.state.thread.asks),
     ...returnedAtField(input.state.thread),
+    ...frontPageField(input.state.thread),
     latestVisibleMessage: null,
     latestUserMessageAt: input.state.latestUserMessageAt,
     latestUserAuthoredMessageAt: input.state.latestUserAuthoredMessageAt,

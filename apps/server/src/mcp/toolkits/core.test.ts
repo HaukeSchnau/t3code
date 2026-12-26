@@ -13,6 +13,7 @@ import {
   ProviderInstanceId,
   RunId,
   ScheduledTaskId,
+  HtmlRenderId,
   ThreadAskId,
   ThreadId,
   TurnItemId,
@@ -365,6 +366,8 @@ interface HtmlToolkitRecord {
   >;
   /** How many versions the page index held when each command went out. */
   readonly indexedAtDispatch?: Array<number>;
+  /** What the thread already waits on. */
+  readonly openAsks?: OrchestrationV2ThreadShell["openAsks"];
   /** The orchestrator refuses each command. */
   readonly refuseDispatch?: boolean;
   /** Asks and index writes in the order they committed, by attachment id. */
@@ -440,7 +443,33 @@ const makeLayerHtmlToolkit = (record: HtmlToolkitRecord = { dispatched: [], inde
       }),
     ],
     // The page asks are recorded here rather than run through the orchestrator.
-    wrapThreads: () => ({
+    wrapThreads: (real) => ({
+      getThreadShell: (id) =>
+        real.getThreadShell(id).pipe(
+          Effect.map((stored) => {
+            const shell =
+              stored === null || record.openAsks === undefined
+                ? stored
+                : { ...stored, openAsks: record.openAsks };
+            const published = record.dispatched.findLast(
+              (command) =>
+                command.type === "thread.ask.page-version" && command.headline !== undefined,
+            );
+            return shell === null || published?.type !== "thread.ask.page-version"
+              ? shell
+              : {
+                  ...shell,
+                  frontPage: {
+                    renderId: published.renderId,
+                    attachmentId: published.attachmentId,
+                    title: published.title ?? "",
+                    headline: published.headline ?? "",
+                    changedAt: "2026-12-25T18:40:00.000Z",
+                    seenAt: null,
+                  },
+                };
+          }),
+        ),
       dispatch: (command) =>
         record.refuseDispatch === true
           ? Effect.fail(
@@ -532,20 +561,20 @@ it.effect("returns an HTML render reference that Codex and Claude tool rows both
         { html, ...(name === "html_render" ? { title: "Revenue", height: 240 } : {}) },
         caller,
       ).pipe(Effect.map((result) => (result.isError ? JSON.stringify(result.content) : undefined)));
-    const localImagePages = [
-      '<img src="/t3-missing-dir/private.png">',
-      '<p title="<head>">"/t3-missing-dir/private.png"</p>',
-    ];
+    const image = '<img src="/t3-missing-dir/private.png">';
     for (const name of ["html_preview", "html_render"]) {
-      for (const html of localImagePages) {
-        expect(yield* withLocalImage(name, scope, html), `${name}: ${html}`).toContain(
-          "Only full-access threads may pass a local image path",
-        );
-      }
+      expect(yield* withLocalImage(name, scope, image), name).toContain(
+        "Only full-access threads may pass a local image path",
+      );
     }
-    expect(yield* withLocalImage("html_render", fullAccess, localImagePages[0]!)).toContain(
+    expect(yield* withLocalImage("html_render", fullAccess, image)).toContain(
       "could not be read: /t3-missing-dir/private.png",
     );
+    // A path in the page's text is no image, so nobody's file is read for it.
+    const text = '<p title="<head>">"/t3-missing-dir/private.png"</p>';
+    for (const caller of [scope, fullAccess]) {
+      expect(yield* withLocalImage("html_render", caller, text)).toBeUndefined();
+    }
   }).pipe(Effect.provide(layerHtmlToolkit)),
 );
 
@@ -610,6 +639,126 @@ it.effect("indexes each version and keeps the title an update leaves out", () =>
       { threadId, attachmentId: secondId, renderId, title: undefined },
       { threadId, attachmentId: expect.any(String), renderId, title: "Quiz 3" },
     ]);
+  }).pipe(Effect.provide(makeLayerHtmlToolkit(record)));
+});
+
+it.effect("publishes each page with a headline as the next version of the front page", () => {
+  const record: HtmlToolkitRecord = { dispatched: [], indexed: [] };
+  return Effect.gen(function* () {
+    const show = (args: Record<string, unknown>) =>
+      callHtmlTool("html_render", { html: "<p>x</p>", title: "Status", height: 240, ...args }).pipe(
+        Effect.map((result) => ({
+          toolName: "t3-code.html_render",
+          output: result.structuredContent,
+        })),
+      );
+    const first = yield* show({ headline: "Two changes wait\n for your yes." });
+    const renderId = htmlRenderFromToolItem(first)!.attachmentId;
+    const chart = yield* show({});
+    const next = yield* show({ headline: "All done." });
+
+    expect(htmlRenderFromToolItem(chart)?.attachmentId).not.toBe(renderId);
+    // Clients join it to the page's row as they do an update.
+    expect(htmlRenderFromToolItem(next)).toBeUndefined();
+    const update = htmlRenderUpdateFromToolItem(next);
+    expect(update).toMatchObject({ renderId, title: "Status" });
+    expect(update?.attachmentId).not.toBe(renderId);
+    expect(record.dispatched).toMatchObject([
+      { renderId, attachmentId: renderId, headline: "Two changes wait for your yes." },
+      { renderId: htmlRenderFromToolItem(chart)!.attachmentId },
+      { renderId, attachmentId: update?.attachmentId, headline: "All done." },
+    ]);
+    // A provider that loses the result gets the version back, not a page of its own.
+    const sessions = yield* McpProviderSessions.McpProviderSessions;
+    yield* sessions.takeHtmlRender(threadId, { html: "<p>x</p>", title: "Status", height: 240 });
+    yield* sessions.takeHtmlRender(threadId, { html: "<p>x</p>", title: "Status", height: 240 });
+    expect(
+      yield* sessions.takeHtmlRender(threadId, { html: "<p>x</p>", title: "Status", height: 240 }),
+    ).toMatchObject({ attachmentId: update?.attachmentId, renderId });
+  }).pipe(Effect.provide(makeLayerHtmlToolkit(record)));
+});
+
+it.effect("keeps one front page when its first two versions are published at the same time", () => {
+  const record: HtmlToolkitRecord = { dispatched: [], indexed: [] };
+  return Effect.gen(function* () {
+    const show = (headline: string) =>
+      callHtmlTool("html_render", { html: "<p>x</p>", title: "Status", height: 240, headline });
+    yield* Effect.all([show("Two changes wait."), show("One change waits.")], {
+      concurrency: "unbounded",
+    });
+    const [first, second] = record.indexed;
+    expect(first?.renderId).toBeUndefined();
+    expect(second?.renderId).toBe(first?.attachmentId);
+  }).pipe(Effect.provide(makeLayerHtmlToolkit(record)));
+});
+
+it.effect("tells the agent which of a page's live parts will show nothing", () =>
+  Effect.gen(function* () {
+    const message = (html: string) =>
+      callHtmlTool("html_render", { html, title: "Status", height: 240 }).pipe(
+        Effect.map((result) => String((result.structuredContent as { message: string }).message)),
+      );
+    const works = yield* message("<t3-status></t3-status><t3-decided>Merged it</t3-decided>");
+    expect(works).not.toContain("show nothing");
+    const broken = yield* message('<t3-ask id="ask-1"></t3-ask><t3-poll></t3-poll>');
+    expect(broken).toContain('<t3-ask id="ask-1"> names no open ask');
+    expect(broken).toContain("<t3-poll> does not exist");
+  }).pipe(Effect.provide(layerHtmlToolkit)),
+);
+
+it.effect("raises no new ask beside a placed one, and keeps the ask the page already has", () => {
+  const placed = '<t3-ask id="declared:folder"></t3-ask>';
+  const record = {
+    dispatched: [] as Array<OrchestrationV2ServerCommand>,
+    indexed: [],
+    openAsks: [
+      {
+        id: ThreadAskId.make("declared:folder"),
+        source: { type: "turn_end", runId: RunId.make("mcp-core-run") },
+        text: "Which folder?",
+        raisedAt: "2026-12-25T18:40:00.000Z",
+      },
+    ] as NonNullable<OrchestrationV2ThreadShell["openAsks"]>[number][],
+  } satisfies HtmlToolkitRecord;
+  return Effect.gen(function* () {
+    const update = (renderId: string, html: string, ask: string) =>
+      callHtmlTool("html_render_update", { renderId, html, ask }).pipe(
+        Effect.map((result) => String((result.structuredContent as { message: string }).message)),
+      );
+    const layouts = "Pick one of the 3 layouts";
+    const first = yield* callHtmlTool("html_render", {
+      html: "<form>three layouts</form>",
+      title: "Status",
+      height: 240,
+      ask: layouts,
+    });
+    const renderId = htmlRenderFromToolItem({
+      toolName: "t3-code.html_render",
+      output: first.structuredContent,
+    })!.attachmentId;
+    record.openAsks.push({
+      id: ThreadAskId.make("page:layouts"),
+      source: { type: "page", renderId: HtmlRenderId.make(renderId) },
+      text: layouts,
+      raisedAt: "2026-12-25T18:41:00.000Z",
+    });
+
+    const kept = yield* update(renderId, `${placed}<form>three layouts</form>`, layouts);
+    const dropped = yield* update(renderId, placed, "Pick a folder");
+    const alone = yield* update(renderId, "<p>Which folder?</p>", "Pick a folder");
+    expect(record.dispatched).toMatchObject([
+      { ask: layouts },
+      { ask: layouts },
+      { ask: "" },
+      { ask: "Pick a folder" },
+    ]);
+    const notice = "T3 did not raise `ask`";
+    expect([kept, dropped, alone].map((message) => message.includes(notice))).toEqual([
+      false,
+      true,
+      false,
+    ]);
+    expect(dropped).toContain("The question this page asked before is withdrawn.");
   }).pipe(Effect.provide(makeLayerHtmlToolkit(record)));
 });
 

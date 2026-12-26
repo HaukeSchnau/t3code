@@ -222,18 +222,20 @@ import {
   type GuestShareCommand,
 } from "./GuestShareDecider.ts";
 import {
-  answeredAnAsk,
+  agentMustGet,
   boundAskReplies,
   cancelledReplyEvents,
   decideThreadAskCommand,
   dismissOpenAsks,
   isAskAnswer,
+  namesItsSubject,
   withdrawFailedRunAsks,
   threadAfterUserReply,
   withAskReplyStatus,
   withPageAskBinding,
   type ThreadAskCommand,
 } from "./ThreadAskDecider.ts";
+import { threadAfterFrontPageSeen, threadAfterObjection } from "./ThreadFrontPage.ts";
 import { readRunEnd, threadAfterRunEnded } from "./threadReturn.ts";
 import { readRunEnding } from "./runEnding.ts";
 import { ROOM_WAIT_MESSAGE_PREFIX, roomWaitMessageId } from "./delegatedTaskRoomWait.ts";
@@ -871,6 +873,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.ask.answer":
     case "thread.ask.dismiss":
     case "thread.ask.page-version":
+    case "thread.front-page.seen":
     case "thread.return":
     case "thread.settle":
     case "thread.auto-settle":
@@ -4628,7 +4631,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const now = yield* DateTime.now;
         // Read per steer: the one before it can have changed the asks.
         const { thread } = yield* projectionStore.getThreadRecords(threadId, []);
-        const handOver = answeredAnAsk(thread.asks, message.id)
+        const handOver = agentMustGet(thread, message.id)
           ? cancelledReplyEvents({
               thread,
               messageId: message.id,
@@ -5855,6 +5858,34 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       providerInstanceId: thread.providerInstanceId,
       occurredAt: now,
       payload: thread,
+    });
+  });
+
+  const dispatchFrontPageSeen = Effect.fn("orchestrationV2.dispatch.frontPageSeen")(function* (
+    command: Extract<OrchestrationV2ServerCommand, { readonly type: "thread.front-page.seen" }>,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+  ) {
+    const thread = yield* projectionStore
+      .getThread(command.threadId)
+      .pipe(
+        Effect.mapError(
+          (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+        ),
+      );
+    const now = yield* DateTime.now;
+    const seen = threadAfterFrontPageSeen(thread, command.attachmentId, now);
+    if (seen === thread) return;
+    // A read receipt, like a visit: apps from before front pages decode this event, and it leaves
+    // the thread's activity time alone.
+    yield* emit(
+      events,
+      command,
+    )({
+      type: "thread.visited",
+      threadId: command.threadId,
+      providerInstanceId: thread.providerInstanceId,
+      occurredAt: now,
+      payload: seen,
     });
   });
 
@@ -9225,8 +9256,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   });
 
   /**
-   * The running turn that takes a queued answer to an ask now (patches/needs-you.md). The answer may
-   * come late but never get lost, so whenever the turn might not read it, it stays queued.
+   * The running turn that takes a queued answer to an ask, or an objection, now
+   * (patches/needs-you.md, patches/front-page.md). It may come late but never get lost, so whenever
+   * the turn might not read it, it stays queued.
    */
   const runTakingAskAnswer = Effect.fn("Orchestrator.runTakingAskAnswer")(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
@@ -9236,7 +9268,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (
       command.deliveryIntent !== undefined ||
       command.createdBy !== "user" ||
-      (boundAskReplies(command.context)?.length ?? 0) === 0 ||
+      !namesItsSubject(command.context) ||
       // The turn declined or never read this answer; steering it again loses it.
       command.steerFollowUpOfRunId !== undefined ||
       isSlashCommand(command)
@@ -9693,11 +9725,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       isAskAnswer({ ...command, role: "user" })
     ) {
       const now = yield* DateTime.now;
-      const answered = threadAfterUserReply(
-        projection.thread,
-        command.messageId,
+      const answered = threadAfterObjection(
+        threadAfterUserReply(
+          projection.thread,
+          command.messageId,
+          now,
+          boundAskReplies(command.context),
+        ),
+        command,
         now,
-        boundAskReplies(command.context),
       );
       if (answered !== projection.thread) {
         const event = yield* emit(
@@ -15474,7 +15510,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
     }
     // A later reply may take what the cancelled one answered, so read the thread's replies then.
-    const transcript = answeredAnAsk(thread.asks, queuedRun.userMessageId)
+    const transcript = agentMustGet(thread, queuedRun.userMessageId)
       ? yield* loadProjectionForCommand(command, ["runs", "messages", "turnItems"], {
           messageRoles: ["user"],
           turnItemTypes: ["user_message"],
@@ -20043,6 +20079,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.ask.page-version":
         yield* dispatchThreadAsk(command, events);
         break;
+      case "thread.front-page.seen":
+        yield* dispatchFrontPageSeen(command, events);
+        break;
       case "thread.return":
         yield* dispatchThreadReturn(command, events);
         break;
@@ -20574,6 +20613,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             command.type === "thread.ask.dismiss" ||
             // A page version that keeps no ask on a page that never asked.
             command.type === "thread.ask.page-version" ||
+            // A version another device already saw, or a newer one replaced.
+            command.type === "thread.front-page.seen" ||
             command.type === "thread.return" ||
             (command.type === "thread.delete" && command.onlyIfUnused === true),
           (_planned) =>

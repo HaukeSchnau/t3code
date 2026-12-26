@@ -9,8 +9,6 @@ import {
 import { followHtmlRenderSubscription } from "@t3tools/client-runtime/state/html-render";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
-  CommandId,
-  MessageId,
   type EnvironmentId,
   type HtmlRenderState,
   type OrchestrationMessageContext,
@@ -30,6 +28,7 @@ import {
   type HtmlRenderTheme,
   type HtmlRenderVersionEntry,
 } from "@t3tools/shared/htmlRender";
+import type { HtmlRenderPartsState, HtmlRenderPlacedParts } from "@t3tools/shared/htmlRenderParts";
 import * as Clipboard from "expo-clipboard";
 import * as Predicate from "effect/Predicate";
 import { getMessages, msg, T, useGT } from "gt-react-native";
@@ -45,17 +44,19 @@ import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/Fi
 import { AppText as Text } from "../../components/ui/AppText";
 import { mobileHtmlRenderTheme } from "../../lib/htmlRenderTheme";
 import { useCutWebViewLoad } from "../../lib/useCutWebViewLoad";
+import { useStableCallback } from "../../lib/useStableCallback";
 import { uuidv4 } from "../../lib/uuid";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
 import { refreshAssetUrl, useAssetUrlState, useNewSession } from "../../state/assets";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { htmlRenderEnvironment, htmlRenderStateStore } from "../../state/htmlRender";
 import { useEnvironmentQuery } from "../../state/query";
-import { enqueueThreadOutboxMessage } from "../../state/thread-outbox";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { triagePageSend } from "../needs-you/triageSession";
 import { useMarkHtmlRenderSeenInView } from "../pages/useHtmlRenderSeen";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
+import { HtmlRenderParts, queuePageMessage, selectOnPage } from "./htmlRenderParts";
+import { PageSelectionBar } from "./PageSelectionBar";
 
 const ROW_BOTTOM_MARGIN = 8;
 const ACTION_ROW_HEIGHT = 32;
@@ -133,6 +134,8 @@ export interface HtmlRenderBridgeTarget {
   readonly renderId: string;
   /** The version shown, which each send names, so the server binds it to that version's ask. */
   readonly attachmentId: string;
+  /** Loads behind the version on screen, whose saved state it must not write over. */
+  readonly behind?: boolean | undefined;
   /** Replaces queueing the page's message in the thread's outbox. */
   readonly send?: HtmlRenderSend | undefined;
 }
@@ -163,7 +166,7 @@ function useHtmlRenderSavedState(target: HtmlRenderBridgeTarget | undefined) {
       query.data ??
       NO_STATE,
     save: (state: HtmlRenderState) => {
-      if (target !== undefined) htmlRenderStateStore.save(target, state);
+      if (target !== undefined && target.behind !== true) htmlRenderStateStore.save(target, state);
     },
   };
 }
@@ -191,8 +194,13 @@ type HtmlRenderWebViewProps = {
     | undefined;
   readonly onLoad?: () => void;
   readonly onLoadError?: () => void;
-  /** The page loaded and drew itself (true), or its document restarted or unmounted (false). */
-  readonly onLoadedChange?: (loaded: boolean) => void;
+  /**
+   * The page loaded and drew itself (true), or its document restarted or unmounted (false).
+   * `isLatest` says whether what it opened with is still the latest save.
+   */
+  readonly onLoadedChange?: (loaded: boolean, isLatest?: () => boolean) => void;
+  /** Which open asks the page shows. */
+  readonly onAsksShown?: ((askIds: ReadonlyArray<string>) => void) | undefined;
 };
 
 /** A page and, when it belongs to a thread, the state it saved. */
@@ -246,6 +254,10 @@ function HtmlRenderPage(
   }, [theme]);
 
   const callTool = useAtomCommand(htmlRenderEnvironment.callTool, { reportFailure: false });
+  const [placed, setPlaced] = useState<HtmlRenderPlacedParts | null>(null);
+  const showParts = useStableCallback((state: HtmlRenderPartsState) =>
+    host.current?.showParts(state),
+  );
   const readLive = useEffectEvent(() => ({
     bridge: props.bridge,
     title: props.title,
@@ -273,19 +285,10 @@ function HtmlRenderPage(
             attachmentId: live().bridge.attachmentId,
             title: live().title,
             send: async (message) => {
-              const { environmentId, threadId, send } = live().bridge;
-              if (send !== undefined) return send(message);
-              await enqueueThreadOutboxMessage({
-                environmentId,
-                threadId,
-                messageId: MessageId.make(uuidv4()),
-                commandId: CommandId.make(uuidv4()),
-                text: message.text,
-                context: message.context,
-                attachments: [],
-                dispatchMode: "queue",
-                createdAt: new Date().toISOString(),
-              });
+              const { bridge } = live();
+              await (bridge.send === undefined
+                ? queuePageMessage(bridge, message)
+                : bridge.send(message));
             },
             callTool: async (input) => {
               const current = live();
@@ -315,12 +318,22 @@ function HtmlRenderPage(
               );
             },
             saveState: (state) => live().save(state),
+            parts: {
+              placed: setPlaced,
+              pick: (pick) => {
+                const { bridge, title } = live();
+                const { renderId, attachmentId } = bridge;
+                selectOnPage(bridge, { renderId, attachmentId, title }, pick);
+              },
+            },
           }
         : undefined,
     });
     host.current = documentHost;
     return () => {
       documentHost.dispose();
+      // The next document says itself which parts it has.
+      setPlaced(null);
       if (host.current === documentHost) host.current = null;
     };
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- A restarted WebView is a new page document, which gets a host of its own.
@@ -364,7 +377,7 @@ function HtmlRenderPage(
     if (height !== undefined) {
       if (!loaded) {
         setLoaded(true);
-        props.onLoadedChange?.(true);
+        props.onLoadedChange?.(true, () => props.saved.read() === pageState);
         props.onLoad?.();
         shownTheme.current = initialTheme;
         if (theme !== initialTheme) post(htmlRenderThemeMessage(theme));
@@ -433,6 +446,17 @@ function HtmlRenderPage(
         onContentProcessDidTerminate={restart}
         onRenderProcessGone={restart}
       />
+      {placed !== null && props.bridge !== undefined ? (
+        <HtmlRenderParts
+          threadRef={props.bridge}
+          placed={placed}
+          show={showParts}
+          onAsksShown={props.onAsksShown}
+        />
+      ) : null}
+      {props.nested || props.bridge === undefined ? null : (
+        <PageSelectionBar threadRef={props.bridge} />
+      )}
       <FilePreviewModal source={preview} onRequestClose={() => setPreview(null)} />
       {loaded ? null : (
         <View pointerEvents="none" className="absolute inset-0 items-center justify-center">
@@ -470,8 +494,16 @@ export function ThreadHtmlRender(props: {
   readonly onFocusRect: (rect: { readonly top: number; readonly bottom: number }) => void;
   readonly frameWidth: number;
   readonly iconColor: ColorValue;
+  /** Without the row of buttons above the page. */
+  readonly bare?: boolean;
   /** Shown on a triage card: the page's sends, also full screen, wait their turn with the card's. */
   readonly triage?: boolean;
+  readonly behind?: boolean;
+  /** The page has drawn itself. `isLatest` says whether it opened with the latest save. */
+  readonly onShown?: ((isLatest: () => boolean) => void) | undefined;
+  /** The page can't load, and offers to try again in its place. */
+  readonly onUnavailable?: (() => void) | undefined;
+  readonly onAsksShown?: ((askIds: ReadonlyArray<string>) => void) | undefined;
 }) {
   const gt = useGT();
   const navigation = useNavigation();
@@ -486,6 +518,7 @@ export function ThreadHtmlRender(props: {
     threadId: props.threadId,
     renderId: props.render.attachmentId,
     attachmentId,
+    behind: props.behind,
     send: props.triage
       ? triagePageSend({ environmentId: props.environmentId, threadId: props.threadId })
       : undefined,
@@ -524,6 +557,11 @@ export function ThreadHtmlRender(props: {
       else setAttempt((value) => value + 1);
     });
   };
+  const reportUnavailable = useEffectEvent(() => props.onUnavailable?.());
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells whoever hides this version that only its own reload button leads on
+  useEffect(() => {
+    if (failed) reportUnavailable();
+  }, [failed]);
   const select = (next: number) => {
     retried.current = false;
     setFailed(false);
@@ -541,85 +579,87 @@ export function ThreadHtmlRender(props: {
 
   return (
     <View style={{ marginBottom: ROW_BOTTOM_MARGIN }}>
-      <View
-        style={{ height: ACTION_ROW_HEIGHT }}
-        className="flex-row items-start justify-end gap-1"
-      >
-        {last > 0 ? (
-          <View className="flex-row items-center gap-1">
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={gt`Previous version`}
-              disabled={index === 0}
-              hitSlop={8}
-              className="h-7 w-7 items-center justify-center rounded-full border border-border/60 bg-card/80"
-              style={{ opacity: index === 0 ? 0.4 : 1 }}
-              onPress={() => select(index - 1)}
-            >
-              <SymbolView
-                name="chevron.left"
-                size={12}
-                tintColor={props.iconColor}
-                type="monochrome"
-              />
-            </Pressable>
-            <View className="rounded-full border border-border/60 bg-card/80 px-2 py-0.5">
-              <Text className="text-xs text-foreground">
-                {gt`${{ current: index + 1 }} of ${{ total: last + 1 }}`}
-              </Text>
+      {props.bare ? null : (
+        <View
+          style={{ height: ACTION_ROW_HEIGHT }}
+          className="flex-row items-start justify-end gap-1"
+        >
+          {last > 0 ? (
+            <View className="flex-row items-center gap-1">
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={gt`Previous version`}
+                disabled={index === 0}
+                hitSlop={8}
+                className="h-7 w-7 items-center justify-center rounded-full border border-border/60 bg-card/80"
+                style={{ opacity: index === 0 ? 0.4 : 1 }}
+                onPress={() => select(index - 1)}
+              >
+                <SymbolView
+                  name="chevron.left"
+                  size={12}
+                  tintColor={props.iconColor}
+                  type="monochrome"
+                />
+              </Pressable>
+              <View className="rounded-full border border-border/60 bg-card/80 px-2 py-0.5">
+                <Text className="text-xs text-foreground">
+                  {gt`${{ current: index + 1 }} of ${{ total: last + 1 }}`}
+                </Text>
+              </View>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={
+                  index < last ? gt`Next version, a newer one exists` : gt`Next version`
+                }
+                disabled={index === last}
+                hitSlop={8}
+                className="h-7 w-7 items-center justify-center rounded-full border border-border/60 bg-card/80"
+                style={{ opacity: index === last ? 0.4 : 1 }}
+                onPress={() => select(index + 1)}
+              >
+                <SymbolView
+                  name="chevron.right"
+                  size={12}
+                  tintColor={props.iconColor}
+                  type="monochrome"
+                />
+                {index < last ? (
+                  <View className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-primary" />
+                ) : null}
+              </Pressable>
             </View>
+          ) : null}
+          {uri !== null && !failed ? (
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={
-                index < last ? gt`Next version, a newer one exists` : gt`Next version`
-              }
-              disabled={index === last}
+              accessibilityLabel={gt`Open ${{ title }}`}
               hitSlop={8}
               className="h-7 w-7 items-center justify-center rounded-full border border-border/60 bg-card/80"
-              style={{ opacity: index === last ? 0.4 : 1 }}
-              onPress={() => select(index + 1)}
+              onPress={() =>
+                navigation.navigate("ThreadAttachment", {
+                  environmentId: String(props.environmentId),
+                  threadId: String(props.threadId),
+                  attachmentId,
+                  name: fileName,
+                  mimeType: "text/html",
+                  sizeBytes: "0",
+                  htmlRender: "1",
+                  renderId: props.render.attachmentId,
+                  ...(props.triage ? { triage: "1" } : {}),
+                })
+              }
             >
               <SymbolView
-                name="chevron.right"
+                name="arrow.up.left.and.arrow.down.right"
                 size={12}
                 tintColor={props.iconColor}
                 type="monochrome"
               />
-              {index < last ? (
-                <View className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-primary" />
-              ) : null}
             </Pressable>
-          </View>
-        ) : null}
-        {uri !== null && !failed ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={gt`Open ${{ title }}`}
-            hitSlop={8}
-            className="h-7 w-7 items-center justify-center rounded-full border border-border/60 bg-card/80"
-            onPress={() =>
-              navigation.navigate("ThreadAttachment", {
-                environmentId: String(props.environmentId),
-                threadId: String(props.threadId),
-                attachmentId,
-                name: fileName,
-                mimeType: "text/html",
-                sizeBytes: "0",
-                htmlRender: "1",
-                renderId: props.render.attachmentId,
-                ...(props.triage ? { triage: "1" } : {}),
-              })
-            }
-          >
-            <SymbolView
-              name="arrow.up.left.and.arrow.down.right"
-              size={12}
-              tintColor={props.iconColor}
-              type="monochrome"
-            />
-          </Pressable>
-        ) : null}
-      </View>
+          ) : null}
+        </View>
+      )}
       <View style={{ height }}>
         {uri !== null && !failed ? (
           <HtmlRenderWebView
@@ -631,7 +671,11 @@ export function ThreadHtmlRender(props: {
             onContentHeight={(contentHeight) => props.onContentHeight(attachmentId, contentHeight)}
             onFocusRect={props.onFocusRect}
             onLoadError={handleLoadError}
-            onLoadedChange={(loaded) => setLoadedDocument(loaded ? documentKey : null)}
+            onLoadedChange={(loaded, isLatest) => {
+              setLoadedDocument(loaded ? documentKey : null);
+              if (loaded && isLatest !== undefined) props.onShown?.(isLatest);
+            }}
+            onAsksShown={props.onAsksShown}
           />
         ) : failed || asset._tag === "Failure" ? (
           <>

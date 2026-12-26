@@ -15,6 +15,7 @@ import { HtmlRenderDocument } from "../files/BrowserDocumentFrame";
 import type { HtmlRenderPageBridge } from "../files/useHtmlRenderHost";
 import { Button } from "../ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
+import { PageSelectionBar } from "./PageSelectionBar";
 
 export function HtmlRenderDialog(props: {
   readonly src: string;
@@ -83,6 +84,11 @@ export function HtmlRenderDialog(props: {
               </div>
             </div>
           </div>
+          {props.bridge?.onPick !== undefined && props.threadRef !== undefined ? (
+            <div className="not-empty:mt-2">
+              <PageSelectionBar threadRef={props.threadRef} />
+            </div>
+          ) : null}
           <div className="mt-2 flex min-w-0 items-center justify-center gap-3 text-caption text-white/80">
             <span className="truncate" dir={textDirection(title)}>
               {title}

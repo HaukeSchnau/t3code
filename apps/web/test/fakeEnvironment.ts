@@ -136,6 +136,7 @@ const makeServerConfig = (
     },
     settings,
     threadSnapshotPagination: true,
+    threadFind: true,
     threadResumeCompletionMarker: true,
     shellResumeCompletionMarker: true,
   }),
@@ -258,6 +259,8 @@ export interface FakeThread {
   readonly runs: ReadonlyArray<OrchestrationV2Run>;
   readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
   readonly runtimeRequests?: OrchestrationV2ThreadProjection["runtimeRequests"];
+  readonly asks?: OrchestrationV2ThreadProjection["thread"]["asks"];
+  readonly frontPage?: OrchestrationV2ThreadShell["frontPage"];
 }
 
 /** A thread of `turns` user prompts, each answered in markdown with a list and inline code. */
@@ -334,6 +337,7 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
     lastVisitedAt: AT,
     deletedAt: null,
     ...(thread.woke ? { snoozedAt: AT, snoozedUntil: WOKE_AT } : {}),
+    ...(thread.frontPage ? { frontPage: thread.frontPage } : {}),
   };
 }
 
@@ -373,6 +377,7 @@ function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
       settledAt: shell.settledAt,
       lastVisitedAt: AT,
       deletedAt: thread.deleted ? AT : null,
+      ...(thread.asks === undefined ? {} : { asks: thread.asks }),
     },
     runs: [...thread.runs],
     attempts: [],

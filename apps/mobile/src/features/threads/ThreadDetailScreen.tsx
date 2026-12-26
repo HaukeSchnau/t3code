@@ -44,6 +44,7 @@ import {
 import type { WorktreeSetupCardProps } from "./worktree-setup-card";
 import type { ComposerTextPaste } from "../../native/T3ComposerEditor.types";
 import { type EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
+import type { ThreadView } from "@t3tools/client-runtime/state/front-page";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
 import {
@@ -168,7 +169,7 @@ import { assistantCitationDraftWithinLimit } from "../../lib/composerContext";
 import type { AttachPreviewFile } from "../../lib/mediaActionsSource";
 import type { ComposerMediaSource } from "../../lib/composerImages";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
-import type { AssistantCitation } from "@t3tools/contracts";
+import type { AssistantCitation, ThreadFrontPage as FrontPage } from "@t3tools/contracts";
 import { RenderErrorBoundary, RenderFailureView } from "../../components/RenderErrorBoundary";
 import {
   ANDROID_READING_MAX_WIDTH,
@@ -224,7 +225,9 @@ import {
   appendAcceptedThreadMessages,
   selectPendingAcknowledgedMessages,
 } from "./pending-thread-feed";
+import { PageSelectionBar } from "./PageSelectionBar";
 import { PendingApprovalCard } from "./PendingApprovalCard";
+import { ThreadFrontPage, ThreadViewSwitch } from "./ThreadFrontPage";
 import { ComposerErrorNotice } from "./ComposerErrorNotice";
 import { ManagedRuntimeModeNotice } from "./ManagedRuntimeModeNotice";
 import { FreshSessionNotice } from "./FreshSessionNotice";
@@ -293,6 +296,9 @@ export interface ThreadDetailScreenProps {
   readonly selectedThread: EnvironmentThreadShell;
   /** Use this for detail reads; it stays null until queued creation reaches the server. */
   readonly selectedThreadDetailRef: ScopedThreadRef | null;
+  readonly frontPage?: FrontPage | null;
+  readonly view?: ThreadView;
+  readonly onViewChange?: (view: ThreadView) => void;
   readonly onCloseBackground?: (() => void) | undefined;
   readonly onOpenAgentsInspector?: () => void;
   readonly contentPresentation: ThreadContentPresentation;
@@ -657,8 +663,16 @@ function ThreadDetailBody(
       threadId: props.selectedThread.id,
     }),
   );
+  const { onViewChange, view = "chat" } = props;
+  const frontPage = view === "page" ? props.frontPage : null;
+  const viewSwitch =
+    props.frontPage && onViewChange ? (
+      <ThreadViewSwitch frontPage={props.frontPage} view={view} onViewChange={onViewChange} />
+    ) : null;
+  const [asksOnPage, setAsksOnPage] = useState<ReadonlyArray<string>>([]);
+  const onlyFrontPage = pageCount === 1 && viewSwitch !== null;
   const pagesSegment =
-    props.draftMode || pageCount === null || pageCount === 0
+    props.draftMode || pageCount === null || pageCount === 0 || onlyFrontPage
       ? null
       : {
           label: threadPagesLabel(pageCount),
@@ -1127,7 +1141,10 @@ function ThreadDetailBody(
         : null;
     // The oldest of what agents asked in this thread, when no request of the thread's own waits.
     // Background work the user can stop keeps this slot, since its Stop lives nowhere else.
-    const openAsk = oldestOpenAsk(props.selectedThread);
+    // The page on screen shows its own.
+    const openAsk = oldestOpenAsk({
+      openAsks: (props.selectedThread.openAsks ?? []).filter(({ id }) => !asksOnPage.includes(id)),
+    });
     if (
       openAsk !== null &&
       !props.selectedThread.hasPendingUserInput &&
@@ -1194,7 +1211,11 @@ function ThreadDetailBody(
   })();
   const showWorkingControl = floatingStatus !== null;
   const showFloatingStatus =
-    showWorkingControl || queuedCount > 0 || pagesSegment !== null || agentsSegment !== null;
+    showWorkingControl ||
+    queuedCount > 0 ||
+    pagesSegment !== null ||
+    agentsSegment !== null ||
+    viewSwitch !== null;
   const selectedThreadFeed = props.selectedThreadFeed;
   const quietVisibleTurnItems = useQuietVisibleTurnItems(
     selectedThreadFeed === undefined ? props.selectedThreadDetailRef : null,
@@ -1825,7 +1846,8 @@ function ThreadDetailBody(
     });
   };
 
-  const showScrollToEndButton = !props.draftMode && contentPresentationKind === "ready" && !isAtEnd;
+  const showScrollToEndButton =
+    !props.draftMode && !frontPage && contentPresentationKind === "ready" && !isAtEnd;
   const { themeAppearance, themeVariables } = useAppearancePreferences();
   const isDarkMode = themeAppearance === "dark";
 
@@ -2049,7 +2071,22 @@ function ThreadDetailBody(
             <WorkspaceMutationIdProvider threadRef={props.selectedThreadDetailRef}>
               <ColumnWidth width={columnWidth}>
                 <McpServerIconsProvider environmentId={props.environmentId}>
-                  {props.selectedThreadFeed !== undefined ? (
+                  {frontPage && props.selectedThreadDetailRef ? (
+                    <ThreadFrontPage
+                      threadRef={props.selectedThreadDetailRef}
+                      frontPage={frontPage}
+                      items={quietVisibleTurnItems}
+                      usesAutomaticContentInsets={
+                        props.usesAutomaticContentInsets === true && Platform.OS === "ios"
+                      }
+                      topInset={navigationHeaderHeight}
+                      bottomInset={combinedContentInsetEndAdjustment}
+                      horizontalPadding={isSplitLayout ? 20 : 16}
+                      maxWidth={contentMaxWidth}
+                      iconColor={themeVariables["--color-icon-subtle"]}
+                      onAsksShown={setAsksOnPage}
+                    />
+                  ) : props.selectedThreadFeed !== undefined ? (
                     <ThreadFeed {...feedProps} feed={props.selectedThreadFeed} />
                   ) : (
                     <ThreadTimelineFeed
@@ -2153,6 +2190,7 @@ function ThreadDetailBody(
                     lift={floatingControlLift}
                     showScrollToEnd={showScrollToEndButton}
                     onScrollToEnd={handleScrollToEnd}
+                    viewSwitch={viewSwitch}
                     pages={pagesSegment}
                     agents={agentsSegment}
                     onOpenAgents={() => {
@@ -2361,6 +2399,13 @@ function ThreadDetailBody(
                         ) : null}
                       </Animated.View>
                     ) : null}
+                    {props.selectedThreadDetailRef === null ? null : (
+                      <PageSelectionBar
+                        key={selectedThreadKey}
+                        threadRef={props.selectedThreadDetailRef}
+                        className="shrink-0 px-4"
+                      />
+                    )}
                   </ComposerPanels>
                 </View>
 

@@ -43,11 +43,12 @@ export function ThreadPagesControl(props: {
   const { threadRef } = props;
   const gt = useGT();
   const count = useAtomValue(htmlRenderEnvironment.threadPageCount(threadRef));
-  const asks =
-    useThreadShell(threadRef)?.openAsks?.filter((ask) => ask.source.type === "page").length ?? 0;
+  const thread = useThreadShell(threadRef);
+  const asks = thread?.openAsks?.filter((ask) => ask.source.type === "page").length ?? 0;
   const [open, setOpen] = useState(false);
   const [dialog, setDialog] = useState<HtmlRenderPage | null>(null);
-  if (count === null || count === 0) return null;
+  // The front page has its own place in the header.
+  if (count === null || count === 0 || (count === 1 && thread?.frontPage != null)) return null;
   const label = gt`${plural({ count }, { one: part`${{ count }} page`, other: part`${{ count }} pages` })}`;
   // Opens the version the list shows: in the timeline's frame when it holds that version,
   // else in the page dialog.
