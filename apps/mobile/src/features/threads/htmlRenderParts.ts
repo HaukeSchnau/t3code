@@ -3,10 +3,11 @@ import type { HtmlRenderPick, HtmlRenderVersion } from "@t3tools/client-runtime/
 import { pagePartsState } from "@t3tools/client-runtime/html-render-parts";
 import {
   makePageSelectionStore,
-  outgoingContexts,
+  type OutgoingPageMessage,
   type PageThread,
   selectedOnPage,
 } from "@t3tools/client-runtime/state/page-selections";
+import type { PendingAskReply } from "@t3tools/client-runtime/state/needs-you-triage";
 import { CommandId, MessageId } from "@t3tools/contracts/baseSchemas";
 import { type OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
 import { type ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -16,10 +17,12 @@ import { useEffect, useSyncExternalStore } from "react";
 import { useNowMinuteMs } from "../../lib/clock";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { uuidv4 } from "../../lib/uuid";
+import { pendingAskReplies } from "../../state/ask-replies";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { useThreadShell } from "../../state/entities";
 import { useEnvironmentConnection } from "../../state/presentation";
 import { enqueueThreadOutboxMessage, threadOutboxManager } from "../../state/thread-outbox";
+import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
 import { environmentThreadDetails } from "../../state/threads";
 import { useMessageTimeFormatter } from "./useMessageTimeFormatter";
 
@@ -47,13 +50,19 @@ export async function queuePageMessage(
   return messageId;
 }
 
-export const pageSelectionStore = makePageSelectionStore({
-  subscribe: (listener) => appAtomRegistry.subscribe(queuedMessages, listener),
-  waiting: () =>
-    Object.entries(appAtomRegistry.get(queuedMessages)).flatMap(([threadKey, queue]) =>
-      queue.map(({ messageId, context }) => ({ threadKey, messageId, context })),
-    ),
-});
+export const pageSelectionStore = makePageSelectionStore();
+
+/** A refused message leaves this app's outbox by itself, which brings the selection back. */
+const outgoingOf = (
+  { environmentId, threadId }: ScopedThreadRef,
+  accepted: ReadonlyArray<PendingAskReply>,
+  queue: ReadonlyArray<QueuedThreadMessage> | undefined,
+): ReadonlyArray<OutgoingPageMessage> => [
+  ...accepted.filter(
+    (reply) => reply.environmentId === environmentId && reply.threadId === threadId,
+  ),
+  ...(queue ?? []),
+];
 
 export function selectOnPage(
   threadRef: ScopedThreadRef,
@@ -61,21 +70,28 @@ export function selectOnPage(
   pick: HtmlRenderPick,
 ): void {
   const thread = appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(threadRef));
-  pageSelectionStore.update(
-    scopedThreadKey(threadRef.environmentId, threadRef.threadId),
-    (selections) => selectedOnPage(selections, thread?.projection.thread.asks ?? [], page, pick),
+  const threadKey = scopedThreadKey(threadRef.environmentId, threadRef.threadId);
+  const asks = thread?.projection.thread.asks;
+  const queue = appAtomRegistry.get(queuedMessages)[threadKey];
+  const outgoing = outgoingOf(threadRef, pendingAskReplies.all(), queue);
+  pageSelectionStore.update(threadKey, (selections) =>
+    selectedOnPage({ asks, outgoing, selections }, page, pick),
   );
 }
 
 export function usePageThread(threadRef: ScopedThreadRef): PageThread {
   const threadKey = scopedThreadKey(threadRef.environmentId, threadRef.threadId);
   const detail = environmentThreadDetails.quietThreadAtom(threadRef);
-  const { subscribe, read, outgoing } = pageSelectionStore;
+  const accepted = useSyncExternalStore(pendingAskReplies.subscribe, pendingAskReplies.all);
+  const queue = useAtomValue(queuedMessages, (queues) => queues[threadKey]);
   return {
     asks: useAtomValue(detail, (loaded) => loaded?.projection.thread.asks),
     objections: useAtomValue(detail, (loaded) => loaded?.projection.thread.objections),
-    outgoing: outgoingContexts(useSyncExternalStore(subscribe, outgoing), threadKey),
-    selections: useSyncExternalStore(subscribe, () => read(threadKey)),
+    messages: useAtomValue(detail, (loaded) => loaded?.projection.messages),
+    outgoing: outgoingOf(threadRef, accepted, queue),
+    selections: useSyncExternalStore(pageSelectionStore.subscribe, () =>
+      pageSelectionStore.read(threadKey),
+    ),
   };
 }
 

@@ -18,9 +18,7 @@ import {
   HTML_RENDER_SEEN_AFTER_MS,
   htmlRenderFrameInView,
 } from "@t3tools/client-runtime/state/html-render";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { HtmlRenderPick } from "@t3tools/client-runtime/html-render";
-import { selectedOnPage } from "@t3tools/client-runtime/state/page-selections";
 import { T, useGT, Var } from "gt-react";
 import { Maximize2Icon, ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
 import { type ComponentProps, useEffect, useState } from "react";
@@ -46,9 +44,7 @@ import {
 } from "~/state/htmlRenderOpenRequest";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { useEnvironmentQuery } from "~/state/query";
-import { appAtomRegistry } from "~/rpc/atomRegistry";
-import { pageSelectionStore } from "~/state/pageSelections";
-import { environmentThreadDetails } from "~/state/threads";
+import { selectOnPage } from "~/state/pageSelections";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import type { HtmlRenderPageBridge } from "../files/useHtmlRenderHost";
 
@@ -98,6 +94,8 @@ export function HtmlRenderFrame(props: {
   readonly behind?: boolean | undefined;
   /** The page has drawn itself. `isLatest` says whether it opened with the latest save. */
   readonly onPageShown?: ((isLatest: () => boolean) => void) | undefined;
+  /** The page can't load, with the way to try again, or null once it can. */
+  readonly onUnavailable?: ((retry: (() => void) | null) => void) | undefined;
   /** Which asks the page's live parts show. */
   readonly onAsksShown?: ((askIds: ReadonlyArray<string>) => void) | undefined;
   /** `version` is the attachment id of the version the reader sent from. */
@@ -155,6 +153,7 @@ export function HtmlRenderFrame(props: {
           openTarget={stateTarget}
           onFullscreenChange={props.onFullscreenChange}
           onPageShown={props.onPageShown}
+          onUnavailable={props.onUnavailable}
           onAsksShown={props.onAsksShown}
         />
       ) : (
@@ -215,6 +214,7 @@ function HtmlRenderVersionFrame(props: {
   readonly openTarget: HtmlRenderOpenTarget | undefined;
   readonly onFullscreenChange?: ((fullscreen: boolean) => void) | undefined;
   readonly onPageShown?: ((isLatest: () => boolean) => void) | undefined;
+  readonly onUnavailable?: ((retry: (() => void) | null) => void) | undefined;
   readonly onAsksShown?: ((askIds: ReadonlyArray<string>) => void) | undefined;
 }) {
   const gt = useGT();
@@ -261,6 +261,11 @@ function HtmlRenderVersionFrame(props: {
   const src = loaded?.src ?? null;
   const failed = loaded === null && assetUrl._tag === "Failure";
   const refresh = useAssetUrlRefresh(props.environmentId, resource);
+  const reportUnavailable = useStableCallback(() =>
+    props.onUnavailable?.(failed ? () => void refresh().catch(() => null) : null),
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells whoever hides this version that it failed, which only its own address request knows
+  useEffect(reportUnavailable, [failed, reportUnavailable]);
   const [expandedSrc, setExpandedSrc] = useState<string | null>(null);
   const openFullScreen = async () => {
     const url =
@@ -432,11 +437,7 @@ export function useHtmlRenderPageBridge(props: {
   const { onSendMessage, threadRef } = props;
   const select = (pick: HtmlRenderPick) => {
     if (threadRef === undefined) return;
-    const thread = appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(threadRef));
-    const page = { renderId, attachmentId: props.version, title: props.title };
-    pageSelectionStore.update(scopedThreadKey(threadRef), (selections) =>
-      selectedOnPage(selections, thread?.projection.thread.asks ?? [], page, pick),
-    );
+    selectOnPage(threadRef, { renderId, attachmentId: props.version, title: props.title }, pick);
   };
   const bridge: HtmlRenderPageBridge | undefined =
     props.threadRef === undefined

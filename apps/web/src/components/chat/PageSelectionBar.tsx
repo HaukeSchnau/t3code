@@ -25,7 +25,8 @@ export function PageSelectionBar({ threadRef }: { readonly threadRef: ScopedThre
   const resolve = useMessages();
   const threadKey = scopedThreadKey(threadRef);
   const thread = useThreadShell(threadRef);
-  const entries = unsentSelections(usePageThread(threadRef), resolve);
+  const pageThread = usePageThread(threadRef);
+  const entries = unsentSelections(pageThread, resolve);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const end = useRef<HTMLDivElement>(null);
@@ -57,7 +58,7 @@ export function PageSelectionBar({ threadRef }: { readonly threadRef: ScopedThre
     setSending(true);
     setError(null);
     try {
-      await sendSelections(pageSelectionStore, threadKey, entries, resolve, (message) =>
+      await sendSelections(entries, pageThread.outgoing, resolve, (message) =>
         queueThreadReply(threadRef, thread, message.text, message.context),
       );
     } catch (cause) {

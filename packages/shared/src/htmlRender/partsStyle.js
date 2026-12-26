@@ -26,6 +26,7 @@ button{cursor:pointer}
 .decided button{text-decoration:underline;text-underline-offset:3px}
 .decided [aria-pressed=true]{color:var(--foreground);font-weight:600;text-decoration:none}
 .decided [aria-pressed=true]::before{content:"\\2713\\a0"}
+.decided small,.ask>small{display:block;flex-basis:100%;margin-top:3px;color:var(--muted-foreground);font-size:12.5px}
 .ask{padding:13px;border:1px solid var(--border);border-radius:16px;background:var(--card)}
 h6,p{margin:0;font:inherit}
 h6{font-weight:600}

@@ -334,7 +334,8 @@ describe("reconcileNeedsYouDeck", () => {
     const accepted = (messageId: string, context?: typeof bound.context) => ({
       environmentId: "e",
       threadId: "t",
-      messageId,
+      messageId: MessageId.make(messageId),
+      text: "Y",
       ...(context === undefined ? {} : { context }),
     });
     // A message bound to no ask and sent from no page is not watched.
@@ -345,6 +346,7 @@ describe("reconcileNeedsYouDeck", () => {
     pending.accepted(accepted("m3", bound.context));
     // Two are read at a time; the third waits for a slot, not dropped.
     expect(pending.getSnapshot().map((entry) => entry.messageId)).toEqual(["m1", "m2"]);
+    expect(pending.all()).toMatchObject([{ messageId: "m1", ...bound, text: "Y" }, {}, {}]);
     // Its stamp is told once, also when two readers see it at the same time.
     expect(pending.claim("m1")).toBe(true);
     expect(pending.claim("m1")).toBe(false);

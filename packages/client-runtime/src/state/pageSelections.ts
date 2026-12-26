@@ -8,10 +8,14 @@ import {
   type ThreadAsk,
   type ThreadAskAnswer,
   type ThreadAskChoice,
-  threadAskLine,
 } from "@t3tools/contracts/threadAsks";
+import { type OrchestrationV2ConversationMessage } from "@t3tools/contracts/orchestrationV2";
 import { type ThreadObjection } from "@t3tools/contracts/threadFrontPage";
-import { askRepliesMessage } from "@t3tools/shared/composerContextReferences";
+import {
+  askRepliesMessage,
+  askReplyWords,
+  isReplyToAsk,
+} from "@t3tools/shared/composerContextReferences";
 import { DECIDE_CHOICE_ID, readHtmlRenderPick } from "@t3tools/shared/htmlRenderParts";
 import * as Schema from "effect/Schema";
 import { msg, type M } from "gt-i18n";
@@ -25,8 +29,22 @@ import {
 export interface AskDraft extends ThreadAskAnswer {
   /** Only an ask without choices takes a written answer here. Empty once the user took it back. */
   readonly text?: string | undefined;
-  /** The message that carried it, since the ask itself doesn't keep a written answer. */
-  readonly sentAs?: MessageId;
+}
+
+/** A message as the outbox and the thread hold it. */
+export interface PageMessage {
+  readonly messageId: MessageId;
+  readonly text: string;
+  readonly context?: OrchestrationMessageContext | undefined;
+}
+
+/** A message this device still has to deliver, or that its thread has yet to show. */
+export interface OutgoingPageMessage extends PageMessage {
+  /**
+   * Set once the server refused the message, which then waits in the outbox for the user: takes it
+   * out, or resolves to false when it is being sent again after all.
+   */
+  readonly takeBack?: (() => Promise<boolean>) | undefined;
 }
 
 /** What the user selected on a thread's pages. T3's bar sends it (patches/front-page.md). */
@@ -37,11 +55,20 @@ export interface PageSelections {
   readonly objections: ReadonlyMap<string, HtmlRenderVersion>;
 }
 
-/** What a thread says about its asks and decisions, and what this device still has to deliver. */
+/**
+ * What a thread says about its asks and decisions, and what is on its way there. The message that
+ * carries an answer owns it, from the outbox until the ask names it (`answeredBy`): while there is
+ * one, a selection of the same ask is only a draft that nobody sent.
+ */
 export interface PageThread {
   readonly asks: ReadonlyArray<ThreadAsk> | undefined;
   readonly objections: ReadonlyArray<ThreadObjection> | undefined;
-  readonly outgoing: ReadonlyArray<OrchestrationMessageContext | undefined>;
+  /** What the thread holds of its messages, among them the words that answered an ask. */
+  readonly messages:
+    | ReadonlyArray<Pick<OrchestrationV2ConversationMessage, "id" | "text" | "context">>
+    | undefined;
+  /** Oldest first, since the first answer to arrive is the one that counts. */
+  readonly outgoing: ReadonlyArray<OutgoingPageMessage>;
   readonly selections: PageSelections;
 }
 
@@ -56,16 +83,56 @@ const answerKey = (ask: Pick<ThreadAsk, "id" | "text">) => `${ask.id}\n${ask.tex
 export const askChoices = (ask: Pick<ThreadAsk, "choices" | "options">) =>
   ask.choices ?? (ask.options ?? []).map((label): ThreadAskChoice => ({ id: label, label }));
 
-/** The draft without choices the ask no longer offers. */
-export function askDraft({ answers }: PageSelections, ask: SelectedAsk): AskDraft {
-  const draft = answers.get(answerKey(ask)) ?? {};
-  if (draft.choiceIds === undefined) return draft;
-  const offered = new Set(askChoices(ask).map((choice) => choice.id));
-  return { ...draft, choiceIds: draft.choiceIds.filter((id) => offered.has(id)) };
+/** What a message answers to an ask, with the words it says it in. */
+export function answerIn(
+  { context, text }: Pick<PageMessage, "text" | "context">,
+  ask: Pick<ThreadAsk, "id" | "text">,
+): (ThreadAskAnswer & { readonly text: string }) | undefined {
+  const record = context?.records.filter(isAskReply).find((reply) => isReplyToAsk(reply, ask));
+  if (record === undefined) return undefined;
+  const { choiceIds, decide } = record;
+  return { choiceIds, decide, text: askReplyWords(text, record) };
+}
+
+/** The answer on its way to an ask. */
+export const outgoingAnswer = (
+  outgoing: PageThread["outgoing"],
+  ask: Pick<ThreadAsk, "id" | "text">,
+) =>
+  outgoing
+    .filter((message) => message.takeBack === undefined)
+    .map((message) => answerIn(message, ask))
+    .find((answer) => answer !== undefined);
+
+/** A refused answer is a draft again, also in a tab or after a reload that never had the selection. */
+function refusedDraft(outgoing: PageThread["outgoing"], ask: SelectedAsk): AskDraft | undefined {
+  const refused = outgoing
+    .filter((message) => message.takeBack !== undefined)
+    .map((message) => answerIn(message, ask))
+    .findLast((answer) => answer !== undefined);
+  if (refused === undefined) return undefined;
+  const { choiceIds, decide, text } = refused;
+  return choiceIds === undefined && decide === undefined ? { text } : { choiceIds, decide };
+}
+
+/** What the user selected for an ask, as far as the ask still takes it. */
+export function askDraft(
+  { outgoing, selections }: Pick<PageThread, "outgoing" | "selections">,
+  ask: SelectedAsk,
+): AskDraft {
+  const { choiceIds, decide, text } =
+    selections.answers.get(answerKey(ask)) ?? refusedDraft(outgoing, ask) ?? {};
+  const offered = askChoices(ask).map((choice) => choice.id);
+  return {
+    ...(decide === undefined ? {} : { decide }),
+    ...(offered.length === 0
+      ? { text }
+      : { choiceIds: choiceIds?.filter((id) => offered.includes(id)) }),
+  };
 }
 
 /** An answer in the user's words, or null when it says nothing. */
-export function askAnswerText(ask: SelectedAsk, answer: AskDraft, decide: string): string | null {
+function askAnswerText(ask: SelectedAsk, answer: AskDraft, decide: string): string | null {
   if (answer.decide === true) return decide;
   const labels = askChoices(ask).flatMap(({ id, label }) =>
     answer.choiceIds?.includes(id) === true ? [label] : [],
@@ -85,19 +152,11 @@ const writtenAnswer = (text: string) =>
 export const decideText = (resolve: M) =>
   resolve(msg({ context: "the user's answer: the agent decides" })`You decide`);
 
-/** The answer to an ask that still waits in the outbox. */
-export const outgoingAnswer = (
-  outgoing: PageThread["outgoing"],
-  ask: Pick<ThreadAsk, "id" | "text">,
-): ThreadAskAnswer | undefined =>
-  outgoing
-    .flatMap((context) => context?.records.filter(isAskReply) ?? [])
-    .find((record) => record.askId === ask.id && record.text === threadAskLine(ask.text));
+const objectsTo = ({ context }: PageMessage, decision: string) =>
+  context?.records.some((record) => isPageRecord(record) && record.objectsTo === decision) === true;
 
 export const objectionIsOutgoing = (outgoing: PageThread["outgoing"], decision: string) =>
-  outgoing.some((context) =>
-    context?.records.some((record) => isPageRecord(record) && record.objectsTo === decision),
-  );
+  outgoing.some((message) => message.takeBack === undefined && objectsTo(message, decision));
 
 function withAnswer(
   selections: PageSelections,
@@ -117,8 +176,7 @@ function toggled(ask: SelectedAsk, picked: ReadonlyArray<string>, choiceId: stri
  * nothing on offer changes nothing.
  */
 export function selectedOnPage(
-  selections: PageSelections,
-  asks: ReadonlyArray<ThreadAsk>,
+  { asks, outgoing, selections }: Pick<PageThread, "asks" | "outgoing" | "selections">,
   page: HtmlRenderVersion,
   pick: HtmlRenderPick,
 ): PageSelections {
@@ -127,7 +185,7 @@ export function selectedOnPage(
     if (!objections.delete(pick.decision)) objections.set(pick.decision, page);
     return { ...selections, objections };
   }
-  const open = asks.filter((ask) => ask.status === "open");
+  const open = asks?.filter((ask) => ask.status === "open") ?? [];
   const drawn =
     "pick" in pick
       ? readHtmlRenderPick(
@@ -143,7 +201,7 @@ export function selectedOnPage(
     if (askChoices(ask).length > 0) return selections;
     return withAnswer(selections, ask, pick.text === "" ? {} : { text: pick.text });
   }
-  const draft = askDraft(selections, ask);
+  const draft = askDraft({ outgoing, selections }, ask);
   if ("choiceId" in pick && pick.choiceId === DECIDE_CHOICE_ID) {
     return withAnswer(selections, ask, draft.decide === true ? {} : { decide: true });
   }
@@ -171,7 +229,7 @@ export type UnsentSelection = {
 export const objectLabel = (resolve: M) =>
   resolve(msg({ context: "verb: tell the agent it decided wrongly" })`Object`);
 
-/** What the user selected and has not sent. A message that never reached the agent brings it back. */
+/** What the user selected and has not sent. A message that was refused or discarded brings it back. */
 export function unsentSelections(
   { asks, objections, outgoing, selections }: PageThread,
   resolve: M,
@@ -180,7 +238,7 @@ export function unsentSelections(
   return [
     ...(asks ?? []).flatMap((ask) => {
       if (ask.status !== "open" || outgoingAnswer(outgoing, ask) !== undefined) return [];
-      const draft = askDraft(selections, ask);
+      const draft = askDraft({ outgoing, selections }, ask);
       const text = askAnswerText(ask, draft, decide);
       if (text === null) return [];
       return [{ kind: "answer" as const, key: ask.id, title: ask.text, text, ask, draft }];
@@ -213,117 +271,63 @@ export function withoutSelection(
   return { ...selections, objections };
 }
 
-interface OutgoingMessage {
-  readonly threadKey: string;
-  readonly messageId: MessageId;
-  readonly context?: OrchestrationMessageContext | undefined;
-}
-
-/** The app's outbox. It leaves out messages the server refused. */
-export interface PageOutbox {
-  readonly subscribe: (listener: () => void) => () => void;
-  readonly waiting: () => ReadonlyArray<OutgoingMessage>;
-}
-
-const LANDING_MS = 3_000;
-
 export type PageSelectionStore = ReturnType<typeof makePageSelectionStore>;
 
 /** The selections of an app session, by thread. They outlive the page that shows them. */
-export function makePageSelectionStore(outbox: PageOutbox) {
+export function makePageSelectionStore() {
   const byThread = new Map<string, PageSelections>();
   const listeners = new Set<() => void>();
-  let outgoing: ReadonlyArray<OutgoingMessage> = [];
-  const landing = new Set<MessageId>();
-  const notify = () => {
-    for (const listener of listeners) listener();
-  };
-  const follow = () => {
-    const waiting = outbox.waiting();
-    const waits = new Set(waiting.map(({ messageId }) => messageId));
-    const left = outgoing.filter(({ messageId }) => !waits.has(messageId));
-    outgoing = [...waiting, ...left];
-    for (const { messageId } of left) {
-      if (landing.has(messageId)) continue;
-      landing.add(messageId);
-      // oxlint-disable-next-line effecttsgo/global-timers -- a plain store for React, outside any Effect runtime
-      setTimeout(() => {
-        landing.delete(messageId);
-        // A refused message that the user sends again waits once more.
-        if (outbox.waiting().some((message) => message.messageId === messageId)) return;
-        outgoing = outgoing.filter((message) => message.messageId !== messageId);
-        notify();
-      }, LANDING_MS);
-    }
-    notify();
-  };
-  let stop: (() => void) | undefined;
   return {
     read: (threadKey: string) => byThread.get(threadKey) ?? NO_SELECTIONS,
-    /** Of every thread, since a snapshot must stay the same object until it changes. */
-    outgoing: () => outgoing,
     subscribe: (listener: () => void) => {
       listeners.add(listener);
-      if (stop === undefined) {
-        stop = outbox.subscribe(follow);
-        follow();
-      }
-      return () => {
-        listeners.delete(listener);
-        if (listeners.size > 0) return;
-        stop?.();
-        stop = undefined;
-      };
+      return () => listeners.delete(listener);
     },
     update: (threadKey: string, change: (selections: PageSelections) => PageSelections) => {
       byThread.set(threadKey, change(byThread.get(threadKey) ?? NO_SELECTIONS));
-      notify();
+      for (const listener of listeners) listener();
     },
   };
 }
 
-/** The thread's part of what is on its way. */
-export const outgoingContexts = (
-  outgoing: ReadonlyArray<OutgoingMessage>,
-  threadKey: string,
-): PageThread["outgoing"] =>
-  outgoing.flatMap((message) => (message.threadKey === threadKey ? [message.context] : []));
-
 /**
  * Sends what the bar lists: the answers as one message, since the server closes each ask its
- * records name, and each objection as its own, since the server reads one per message.
+ * records name, and each objection as its own, since the server reads one per message. A refused
+ * message that said any of it leaves the outbox first, or Retry there would send it once more.
  */
 export async function sendSelections(
-  store: PageSelectionStore,
-  threadKey: string,
   selections: ReadonlyArray<UnsentSelection>,
+  outgoing: PageThread["outgoing"],
   resolve: M,
   send: (message: {
     readonly text: string;
     readonly context: OrchestrationMessageContext;
-  }) => Promise<MessageId>,
+  }) => Promise<unknown>,
 ): Promise<void> {
   const answers = selections.filter((selection) => selection.kind === "answer");
-  const sendAnswers = async () => {
-    const sentAs = await send(
-      askRepliesMessage(
-        answers.map(({ ask, text, draft: { choiceIds, decide } }) => ({
-          ask,
-          text,
-          ...(choiceIds === undefined ? {} : { choiceIds }),
-          ...(decide === undefined ? {} : { decide }),
-        })),
-      ),
+  for (const message of outgoing) {
+    const said = selections.some((selection) =>
+      selection.kind === "answer"
+        ? answerIn(message, selection.ask) !== undefined
+        : objectsTo(message, selection.decision),
     );
-    store.update(threadKey, (current) =>
-      answers.reduce(
-        (next, { ask, draft }) => withAnswer(next, ask, { ...draft, sentAs }),
-        current,
-      ),
-    );
-  };
+    if (said && message.takeBack !== undefined && !(await message.takeBack())) return;
+  }
   await Promise.all([
-    ...(answers.length === 0 ? [] : [sendAnswers()]),
+    ...(answers.length === 0
+      ? []
+      : [
+          send(
+            askRepliesMessage(
+              answers.map(({ ask, text, draft: { choiceIds, decide } }) => ({
+                ask,
+                text,
+                ...(choiceIds === undefined ? {} : { choiceIds }),
+                ...(decide === undefined ? {} : { decide }),
+              })),
+            ),
+          ),
+        ]),
     ...selections.flatMap((selection) => {
       if (selection.kind !== "objection") return [];
       const { decision, page } = selection;

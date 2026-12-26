@@ -17,6 +17,7 @@ import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import type { PendingApproval } from "~/session-logic";
 import { createPositionMemory } from "../files/previewPosition";
+import { Button } from "../ui/button";
 import { StatusDot } from "../ui/status-dot";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { TimelineChildApprovalCard } from "./ChildThreadApprovals";
@@ -151,13 +152,20 @@ export function ThreadFrontPage(props: {
   const [settled, setSettled] = useState<string | null>(null);
   const isNext = shown.attachmentId !== frontPage.attachmentId;
   if (isNext && settled === frontPage.attachmentId) setShown(frontPage);
-  // Versions that loaded once more, because the reader changed the page on screen meanwhile.
-  const [reloaded, setReloaded] = useState<ReadonlySet<string>>(new Set());
+  // Loads again after the reader changed the page on screen meanwhile: once behind it, then in its
+  // place, since a page that saves all the time would otherwise never make way.
+  const [reloads, setReloads] = useState({ version: "", count: 0 });
+  const reloadsOf = (version: string) => (reloads.version === version ? reloads.count : 0);
   const takeOver = (version: string, isLatest: () => boolean) =>
     setTimeout(() => {
-      if (isLatest() || reloaded.has(version)) setSettled(version);
-      else setReloaded((current) => new Set(current).add(version));
+      const count = reloadsOf(version);
+      if (!isLatest()) setReloads({ version, count: count + 1 });
+      if (isLatest() || count > 0) setSettled(version);
     }, FRONT_PAGE_SETTLE_MS);
+  const [failure, setFailure] = useState<{ version: string; retry: () => void } | null>(null);
+  const failed = isNext && failure?.version === frontPage.attachmentId ? failure : null;
+  const followFailure = (version: string) => (retry: (() => void) | null) =>
+    setFailure(retry === null ? null : { version, retry });
   return (
     <div
       className="scrollbar-gutter-both absolute inset-0 overflow-x-hidden overflow-y-auto overscroll-y-contain [overflow-anchor:none]"
@@ -172,6 +180,17 @@ export function ThreadFrontPage(props: {
       >
         <div className="mx-auto w-full max-w-(--chat-content-max-width)">
           {props.requests}
+          {failed === null ? null : (
+            <div
+              role="status"
+              className="mb-3 flex items-center gap-2 text-meta text-muted-foreground"
+            >
+              <T>The newest version of this page could not load.</T>
+              <Button size="xs" variant="secondary" onClick={failed.retry}>
+                <T context="verb">Retry</T>
+              </Button>
+            </div>
+          )}
           <div className="relative">
             {(isNext ? [shown, frontPage] : [frontPage]).map((version) => {
               const waits = isNext && version === frontPage;
@@ -182,7 +201,7 @@ export function ThreadFrontPage(props: {
               };
               return (
                 <div
-                  key={`${version.attachmentId}:${reloaded.has(version.attachmentId)}`}
+                  key={`${version.attachmentId}:${reloadsOf(version.attachmentId)}`}
                   className={cn(waits && "invisible absolute inset-x-0 top-0")}
                   inert={waits}
                 >
@@ -195,6 +214,7 @@ export function ThreadFrontPage(props: {
                     onPageShown={
                       waits ? (isLatest) => takeOver(version.attachmentId, isLatest) : undefined
                     }
+                    onUnavailable={waits ? followFailure(version.attachmentId) : undefined}
                     onAsksShown={waits ? undefined : props.onAsksShown}
                     onSendMessage={props.onSendMessage}
                   />

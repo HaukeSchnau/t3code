@@ -268,6 +268,8 @@ export const AskReplyContextRecord = Schema.Struct({
   askId: ThreadAskId,
   /** The ask's line as the user saw it. */
   text: Schema.String.check(Schema.isMaxLength(THREAD_ASK_LINE_MAX_LENGTH)),
+  /** The whole question when it is longer than its line, which alone can't tell two of them apart. */
+  question: Schema.optional(Schema.String),
   ...ThreadAskAnswer.fields,
   /**
    * How the ask stood when the reply arrived; `missing` when the thread no longer had it. Only the

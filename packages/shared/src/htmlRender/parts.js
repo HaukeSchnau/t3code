@@ -64,7 +64,8 @@ const PARTS = {
   decided(element, { body }) {
     const text = decisionOf(element);
     const decision = state?.decisions[text];
-    body.classList.toggle("more", element.nextElementSibling?.localName === "t3-decided");
+    const more = element.nextElementSibling?.localName === "t3-decided";
+    body.classList.toggle("more", more);
     body.replaceChildren(
       h("span", {}, text),
       decision === undefined
@@ -76,6 +77,8 @@ const PARTS = {
               () => pick({ decision: text }),
               decision.label,
             ),
+      // Once for a list of decisions.
+      decision?.offline === undefined || more ? "" : h("small", {}, decision.offline),
     );
     return text !== "";
   },
@@ -126,6 +129,7 @@ function drawAsk(askId, ask) {
   return [
     h("h6", {}, ask.question),
     ask.background === undefined ? "" : h("p", {}, ask.background),
+    ask.offline === undefined ? "" : h("small", {}, ask.offline),
     ask.field === undefined ? "" : answerField(askId, ask.field),
     h(
       "div",

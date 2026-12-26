@@ -1,5 +1,4 @@
 import { HtmlRenderContextRecord } from "@t3tools/contracts/composerContext";
-import { THREAD_OBJECTION_LIMIT } from "@t3tools/contracts/threadFrontPage";
 import { type MessageId } from "@t3tools/contracts/baseSchemas";
 import {
   type OrchestrationV2AppThread,
@@ -75,10 +74,7 @@ export function threadAfterObjection(
     ? thread
     : {
         ...thread,
-        objections: [
-          ...(thread.objections ?? []),
-          { decision, messageId: message.messageId },
-        ].slice(-THREAD_OBJECTION_LIMIT),
+        objections: [...(thread.objections ?? []), { decision, messageId: message.messageId }],
         updatedAt: now,
       };
 }

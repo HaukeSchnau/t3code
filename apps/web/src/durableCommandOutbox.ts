@@ -12,6 +12,7 @@ import {
   type CommandOutboxEntry,
   type CommandOutboxStore,
 } from "@t3tools/client-runtime/state/command-outbox";
+import type { PendingAskReply } from "@t3tools/client-runtime/state/needs-you-triage";
 import type { ComposerDispatchMode } from "@t3tools/client-runtime/state/composer-dispatch";
 import {
   isAtomCommandInterrupted,
@@ -173,6 +174,9 @@ function connect(): Promise<IDBDatabase> {
   return database;
 }
 
+/** What the tab that changed the outbox tells the others. */
+type OutboxNews = "changed" | { readonly accepted: PendingAskReply };
+
 const changes =
   typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel(BROADCAST_CHANNEL);
 
@@ -289,7 +293,13 @@ let liveController: CommandOutboxController<DurableComposerCommand> | null = nul
 function startController(): CommandOutboxController<DurableComposerCommand> {
   const controller = createCommandOutboxController<DurableComposerCommand>({
     store: indexedDbOutboxStore,
-    deliver: deliverDurableComposerCommand,
+    deliver: async (entry, record) => {
+      await deliverDurableComposerCommand(entry, record);
+      const { environmentId, threadId, messageId, text, context } = entry.command;
+      // Before the entry goes, so that the tab that sent it can tell a delivery from a discard.
+      // oxlint-disable-next-line unicorn/require-post-message-target-origin -- BroadcastChannel takes no origin.
+      changes?.postMessage({ accepted: { environmentId, threadId, messageId, text, context } });
+    },
     canDeliver: (command) => isEnvironmentConnected(deliveryEnvironmentId(command)),
     withDrainLock,
     onRejected: (entry) => {
@@ -329,7 +339,10 @@ function startController(): CommandOutboxController<DurableComposerCommand> {
   };
   controller.subscribe(watchEnvironments);
 
-  changes?.addEventListener("message", () => void controller.refresh());
+  changes?.addEventListener("message", ({ data }: MessageEvent<OutboxNews>) => {
+    if (data === "changed") void controller.refresh();
+    else pendingAskReplies.accepted(data.accepted);
+  });
   window.addEventListener("online", () => void controller.wake());
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") void controller.wake();

@@ -652,6 +652,16 @@ describe("withAskReplyStatus", () => {
     expect(withAskReplyStatus({ context }, [long]).context.records).toMatchObject([
       { status: "open" },
     ]);
+    // Asked again with another end, it is another question.
+    const changed = { ...long, text: `${long.text} Only one.` };
+    expect(
+      statuses(
+        threadAfterUserReply(thread({ asks: [changed] }), messageId, now, boundAskReplies(context)),
+      ),
+    ).toEqual(["long:open"]);
+    expect(withAskReplyStatus({ context }, [changed]).context.records).toMatchObject([
+      { status: "replaced" },
+    ]);
   });
 
   const record = (

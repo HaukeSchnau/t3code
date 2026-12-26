@@ -479,7 +479,33 @@ function askReplyRecord(
     label: `${labelPrefix}: ${ask.text}`.slice(0, COMPOSER_CONTEXT_LABEL_MAX_CHARS),
     askId: ask.id,
     text: threadAskLine(ask.text),
+    ...(ask.text === threadAskLine(ask.text) ? {} : { question: ask.text }),
   };
+}
+
+/** Whether a reply is to this question. One that knew only the question's line names it by that. */
+export const isReplyToAsk = (
+  reply: Pick<AskReplyContextRecord, "askId" | "text" | "question">,
+  ask: Pick<ThreadAsk, "id" | "text">,
+): boolean =>
+  reply.askId === ask.id &&
+  (reply.question === undefined
+    ? reply.text === threadAskLine(ask.text)
+    : reply.question === ask.text);
+
+/** The user's words in the reply to one ask: what stands behind its reference, up to the next ask's. */
+export function askReplyWords(
+  text: string,
+  reply: Pick<AskReplyContextRecord, "contextId">,
+): string {
+  const asks = collectComposerContextReferences(text).filter(({ kind }) => kind === "ask");
+  const at = asks.findIndex(({ contextId }) => contextId === reply.contextId);
+  return at === -1
+    ? ""
+    : replaceComposerContextReferences(
+        text.slice(asks[at]!.end, asks[at + 1]?.start),
+        () => "",
+      ).trim();
 }
 
 /**

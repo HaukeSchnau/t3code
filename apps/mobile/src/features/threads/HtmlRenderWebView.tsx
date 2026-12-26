@@ -572,8 +572,8 @@ export function ThreadHtmlRender(props: {
   readonly behind?: boolean;
   /** The page has drawn itself. `isLatest` says whether it opened with the latest save. */
   readonly onShown?: ((isLatest: () => boolean) => void) | undefined;
-  /** The page can't load, and offers to try again in its place. */
-  readonly onUnavailable?: (() => void) | undefined;
+  /** The page can't load, with the way to try again, or null once it can. */
+  readonly onUnavailable?: ((retry: (() => void) | null) => void) | undefined;
   readonly onAsksShown?: ((askIds: ReadonlyArray<string>) => void) | undefined;
 }) {
   const gt = useGT();
@@ -628,11 +628,18 @@ export function ThreadHtmlRender(props: {
       else setAttempt((value) => value + 1);
     });
   };
-  const reportUnavailable = useEffectEvent(() => props.onUnavailable?.());
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells whoever hides this version that only its own reload button leads on
-  useEffect(() => {
-    if (failed) reportUnavailable();
-  }, [failed]);
+  const reload = () => {
+    retried.current = false;
+    setFailed(false);
+    if (uri === null)
+      void refresh().then((next) => next !== null && setLoadedUri({ attachmentId, uri: next }));
+  };
+  const unavailable = failed || (uri === null && asset._tag === "Failure");
+  const reportUnavailable = useEffectEvent((now: boolean) =>
+    props.onUnavailable?.(now ? reload : null),
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells whoever hides this version that it failed, which only its own load knows
+  useEffect(() => reportUnavailable(unavailable), [unavailable]);
   const select = (next: number) => {
     retried.current = false;
     setFailed(false);
@@ -641,12 +648,6 @@ export function ThreadHtmlRender(props: {
   useMarkHtmlRenderSeenInView(
     uri !== null && loadedDocument === documentKey && !failed ? bridge : null,
   );
-  const reload = () => {
-    retried.current = false;
-    setFailed(false);
-    if (uri === null)
-      void refresh().then((next) => next !== null && setLoadedUri({ attachmentId, uri: next }));
-  };
 
   return (
     <View style={{ marginBottom: ROW_BOTTOM_MARGIN }}>
@@ -750,7 +751,7 @@ export function ThreadHtmlRender(props: {
             }}
             onAsksShown={props.onAsksShown}
           />
-        ) : failed || asset._tag === "Failure" ? (
+        ) : unavailable ? (
           <>
             {failed ? (
               <NewSessionListener

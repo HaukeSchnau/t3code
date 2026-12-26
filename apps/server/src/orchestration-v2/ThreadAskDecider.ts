@@ -10,7 +10,6 @@ import {
   type ThreadAskFailedRun,
   type ThreadAskAnswer,
   type ThreadAskChoice,
-  threadAskLine,
   type ThreadAskOption,
   threadOpenAsks,
 } from "@t3tools/contracts/threadAsks";
@@ -25,6 +24,7 @@ import {
   type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts/orchestrationV2";
 import {
+  isReplyToAsk,
   lostQuestionsAnsweredBy,
   projectComposerContextForProvider,
   withOnlyAskReply,
@@ -110,17 +110,12 @@ const resolve = (
   now: DateTime.Utc,
 ): ThreadAsk => ({ ...ask, status, resolvedAt: DateTime.formatIso(now) });
 
-/** The options with their ids. A label `previous` had keeps its id; a new one gets an unused id. */
-function askChoices(
-  options: ReadonlyArray<ThreadAskOption>,
-  previous: ReadonlyArray<ThreadAskChoice> = [],
-): ReadonlyArray<ThreadAskChoice> {
-  let last = Math.max(0, ...previous.map((choice) => Number(choice.id)));
-  return options.map((option) => ({
-    ...option,
-    id: previous.find((choice) => choice.label === option.label)?.id ?? String(++last),
-  }));
-}
+/**
+ * The options with their ids. The label makes the id, so an answer on its way still means what the
+ * user picked after its agent took that option back and offered another.
+ */
+const askChoices = (options: ReadonlyArray<ThreadAskOption>): ReadonlyArray<ThreadAskChoice> =>
+  options.map((option) => ({ ...option, id: `option:${option.label}` }));
 
 /**
  * Applies an ask command to the thread. A command with nothing to change returns the thread
@@ -209,10 +204,7 @@ export function decideThreadAskCommand(input: {
     case "thread.ask.raise": {
       if (thread.archivedAt !== null || thread.deletedAt !== null) return thread;
       const source = command.source;
-      const choices = askChoices(
-        command.options ?? [],
-        asks.find((ask) => ask.id === command.askId)?.choices,
-      );
+      const choices = askChoices(command.options ?? []);
       const raised: ThreadAsk = {
         id: command.askId,
         source,
@@ -370,10 +362,8 @@ export function dismissOpenAsks(
 }
 
 /** What binds a reply to one ask: the ask's id and the decision the user saw with it. */
-export interface AskReplyBond extends ThreadAskAnswer {
-  readonly askId: ThreadAskId;
-  readonly text: string;
-}
+export type AskReplyBond = ThreadAskAnswer &
+  Pick<AskReplyContextRecord, "askId" | "text" | "question">;
 
 const answerOf = ({ choiceIds, decide }: ThreadAskAnswer): ThreadAskAnswer => ({
   ...(choiceIds === undefined || choiceIds.length === 0 ? {} : { choiceIds }),
@@ -404,7 +394,16 @@ export function boundAskReplies(
   context: { readonly records: ReadonlyArray<unknown> } | undefined,
 ): ReadonlyArray<AskReplyBond> | undefined {
   const bonds = (context?.records ?? []).flatMap((record) =>
-    isAskReply(record) ? [{ askId: record.askId, text: record.text, ...answerOf(record) }] : [],
+    isAskReply(record)
+      ? [
+          {
+            askId: record.askId,
+            text: record.text,
+            ...(record.question === undefined ? {} : { question: record.question }),
+            ...answerOf(record),
+          },
+        ]
+      : [],
   );
   return bonds.length === 0 && pageSendOf(context)?.versionId === undefined ? undefined : bonds;
 }
@@ -459,9 +458,7 @@ const isOwnAsk = (ask: ThreadAsk) => ask.source.type === "turn_end" && !isDeclar
 
 /** A reply that names no ask answers only T3's own. The agent closes the others it answers. */
 const replyAnswers = (bound: ReadonlyArray<AskReplyBond> | undefined, ask: ThreadAsk) =>
-  bound === undefined
-    ? isOwnAsk(ask)
-    : bound.some((bond) => bond.askId === ask.id && bond.text === threadAskLine(ask.text));
+  bound === undefined ? isOwnAsk(ask) : bound.some((bond) => isReplyToAsk(bond, ask));
 
 /**
  * A user reply answers asks; a command (`isSlashCommand`: `/compact`, `/goal`, a provider's own)
@@ -595,9 +592,7 @@ export function withAskReplyStatus<
     if (ask === undefined) return "missing";
     if (command.messageId !== undefined && ask.answeredBy === command.messageId) return "open";
     // The ask asks something else now: the reply answers the decision the user saw.
-    return ask.status === "open" && threadAskLine(ask.text) !== record.text
-      ? "replaced"
-      : ask.status;
+    return ask.status === "open" && !isReplyToAsk(record, ask) ? "replaced" : ask.status;
   };
   return {
     ...command,

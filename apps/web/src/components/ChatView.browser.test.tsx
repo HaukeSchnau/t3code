@@ -31,7 +31,6 @@ import { formatComposerContextReference } from "@t3tools/shared/composerContextR
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type { HtmlRenderPick } from "@t3tools/client-runtime/html-render";
 import { FRONT_PAGE_SETTLE_MS } from "@t3tools/client-runtime/state/front-page";
-import { selectedOnPage } from "@t3tools/client-runtime/state/page-selections";
 import {
   type AgentSessionImportInput,
   AgentSessionImportProjectChangedError,
@@ -98,7 +97,7 @@ import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { useLayoutStore } from "~/layout/layoutStore";
 import { getRouter } from "~/router";
 import { closeThreadFindIn, openThreadFind } from "~/components/chat/threadFindStore";
-import { pageSelectionStore } from "~/state/pageSelections";
+import { selectOnPage } from "~/state/pageSelections";
 import { createMemoryHistory } from "@tanstack/react-router";
 
 const PNG = Uint8Array.from(
@@ -1906,7 +1905,6 @@ it("names what a page selected and sends it only for a press that could have see
     status: "open",
   };
   const thread = { ...threadWithHistory("page-selections", 1), asks: [ask] };
-  const threadKey = scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, thread.id));
   using _environment = installFakeEnvironment([thread], {
     acceptCommands: true,
     holdCommand: (command) => command.type === "message.dispatch",
@@ -1916,13 +1914,10 @@ it("names what a page selected and sends it only for a press that could have see
   // What the host takes from a page, however hostile the page is.
   const select = (pick: HtmlRenderPick) =>
     act(() =>
-      pageSelectionStore.update(threadKey, (current) =>
-        selectedOnPage(
-          current,
-          [ask],
-          { renderId: "status", attachmentId: "status-1", title: "Status" },
-          pick,
-        ),
+      selectOnPage(
+        scopeThreadRef(ENVIRONMENT_ID, thread.id),
+        { renderId: "status", attachmentId: "status-1", title: "Status" },
+        pick,
       ),
     );
   const bar = page.getByRole("group", { name: "Selected on the page, not sent yet" });
@@ -2125,7 +2120,8 @@ it("keeps what the reader does on the page while its next version loads behind i
   const urlOf = (body: string) =>
     pageUrl(injectHtmlRenderBootstrap(`<!doctype html><title>Status</title>${body}`));
   const urls: Record<string, string> = {
-    "behind-1": urlOf(`<button onclick="localStorage.setItem('done', 'yes')">Tick it off</button>`),
+    "behind-1": urlOf(`<button onclick="localStorage.setItem('done', 'yes')">Tick it off</button>
+      <button onclick="localStorage.setItem('done', 'no')">Undo</button>`),
     "behind-2": urlOf(`<p></p><script>
       localStorage.setItem("opened", "2");
       document.querySelector("p").textContent = "Done: " + localStorage.getItem("done");
@@ -2149,7 +2145,7 @@ it("keeps what the reader does on the page while its next version loads behind i
   using _environment = installFakeEnvironment([thread]);
   await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
   const frame = (title: string) => page.frameLocator(page.getByTitle(title, { exact: true }));
-  const tick = frame("Status").getByRole("button", { name: "Tick it off" });
+  const press = (name: string) => userEvent.click(frame("Status").getByRole("button", { name }));
   await expect.element(page.getByTitle("Status", { exact: true })).toBeVisible();
 
   // The loaded version waits for its turn as long as the test wants.
@@ -2174,17 +2170,21 @@ it("keeps what the reader does on the page while its next version loads behind i
     act(() => turns.splice(0).forEach((run) => run()));
   };
   await vi.waitFor(() => expect(turns).not.toHaveLength(0));
-  await userEvent.click(tick);
+  await press("Tick it off");
   await vi.waitFor(() => expect(saved).toHaveBeenCalledWith({ done: "yes" }));
   await takeTurn();
+  // It loads again, and the reader changes the page once more.
+  await vi.waitFor(() => expect(turns).not.toHaveLength(0));
+  await press("Undo");
+  await vi.waitFor(() => expect(saved).toHaveBeenCalledWith({ done: "no" }));
   await takeTurn();
   await expect.element(page.getByTitle("Status", { exact: true })).not.toBeInTheDocument();
   // An assertion can't look into a sandboxed frame. An action can, and waits for what it needs.
-  await frame("Status 2").getByText("Done: yes").hover();
+  await frame("Status 2").getByText("Done: no").hover();
   // The hidden version saved nothing of its own, which leaving the page would send.
   await userEvent.click(viewButton("Chat"));
   await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
-  expect(saved.mock.calls).toEqual([[{ done: "yes" }]]);
+  expect(saved.mock.calls.slice(0, 2)).toEqual([[{ done: "yes" }], [{ done: "no" }]]);
 });
 
 // ChatView calls this once per render, so its calls count the screen's renders.

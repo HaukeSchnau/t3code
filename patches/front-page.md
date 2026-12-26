@@ -24,18 +24,25 @@ but none that stands for its thread.
 - Seen belongs to the version and to every device, as for any page. A new version is new again.
   Seeing it is no activity: the server records it as a visit, which older apps decode.
 - An answered ask keeps what the user picked (`ThreadAsk.answer`: the choices' ids, or that they left
-  it to the agent), so every device can show the answer without the message that carried it.
+  it to the agent), so every device can show the answer once the thread no longer holds the message
+  that carried it. An option's id comes from its label. A counter would give a removed option's id to
+  the next new one, and turn an answer on its way into an option the user never saw.
+- A reply names its whole question (`AskReplyContextRecord.question`) when the 120 characters it quotes
+  are not all of it. Otherwise an answer closes another question that starts alike.
 - An objection is a message from the page whose record names the decision (`objectsTo`). It answers no
   ask, also when the page asks. It reaches a working agent in its turn under the same rules as an
   answer (`agentMustGet`), and the thread keeps it (`objections`) until that message is cancelled.
-  Each message has its own entry, so a decision stays objected to while any entry names it.
+  Each message has its own entry, so a decision stays objected to while any entry names it. The list
+  has no limit: only the user's own press adds to it, and an entry that fell out would free its
+  message to be dropped unread and show its decision as never objected to.
   The page's saved state could not hold it: a page writes its whole map at once, so a page still
   open on another device would erase it, and open pages never hear of a change.
 - T3's live parts are elements that every page can place: `<t3-status>`, `<t3-ask id="askId">`,
   `<t3-change id="PR number or URL">` and `<t3-decided>`. The app builds what they show from its own
   state, language, time zone and connection, and the page's script only draws it. So a part is never
   older than the app, and without a connection it says so instead of passing old state off as
-  current. They look the same on every page: a closed shadow root, T3's own colors, nothing
+  current: the status part for the whole page, or each open question and list of decisions where the
+  page has none. They look the same on every page: a closed shadow root, T3's own colors, nothing
   inherited from the page.
 - A tap in a page only selects, and T3 sends. A tap on an option, on Object, or on anything the agent
   drew with `data-pick="askId:option label"` selects or takes back, and the text field writes a
@@ -48,9 +55,15 @@ but none that stands for its thread.
   too, or must not take picks.
 - The answers go out as one message that names each ask, as a reply from an ask's own card does. Each
   objection is a message of its own, because the server reads one per message and binds no ask to
-  a message that objects. Both wait in the outbox while offline. Meanwhile the part shows them from the
-  outbox, so a message that is discarded brings the selection back. A written answer shows as sent
-  only on the device that sent it, by the message that answered the ask.
+  a message that objects. Both wait in the outbox while offline.
+- The message that carries an answer decides what every part and the bar show of it, in its own words:
+  while it is in the outbox, then as an accepted reply that the thread has yet to show
+  (`pendingAskReplies`, which the outbox tells before it drops the message, on the web in every tab),
+  then as the thread's message that the ask names (`answeredBy`). No timer guesses when it arrived. A
+  selection is a draft that no part calls sent, also while another message answers its ask.
+- A refused or discarded message brings the selection back. The web's outbox keeps a refused message
+  for its Retry, so the bar's Send takes that message out first, and sends nothing if it is on its way
+  again. The bar lists what the refused message said also after a reload, so that this loses nothing.
 - What a page can do: while the user is using it, its script can select anything, also what the user
   never tapped, and word a decision as it likes. It can't send an answer or an objection, press
   Send, or change or cover the bar. That leaves the user reading the bar as the check, so the bar
@@ -79,7 +92,9 @@ but none that stands for its thread.
   would lead back from the page.
 - The page keeps the reader's place by thread while they look at the chat.
 - On the page, a new version loads behind the one on screen and takes its place once its parts are
-  drawn, at the same scroll position and with the choices kept.
+  drawn, at the same scroll position and with the choices kept. If the reader changed the page's saved
+  state meanwhile, it loads once more behind, and then in place, so it never saves over a later
+  change. One that can't load leaves the page on screen, which says so and offers Retry.
 - What the agent stopped for stands on the page as T3's own card, the one the chat shows, because the
   agent can't update its page until the user acts: approvals, questions, secrets and links.
   `t3-status` then says that the agent has stopped. The bar that names an open ask above the composer

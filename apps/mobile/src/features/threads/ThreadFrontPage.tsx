@@ -7,7 +7,7 @@ import type { ThreadStructureVisibleTurnItem } from "@t3tools/client-runtime/sta
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ThreadFrontPage as FrontPage } from "@t3tools/contracts/threadFrontPage";
 import { HTML_RENDER_MIN_HEIGHT } from "@t3tools/shared/htmlRender";
-import { useGT } from "gt-react-native";
+import { T, useGT } from "gt-react-native";
 import { useRef, useState } from "react";
 import {
   type ColorValue,
@@ -24,6 +24,7 @@ import {
 } from "react-native-keyboard-controller";
 import Animated, { type SharedValue, useAnimatedStyle } from "react-native-reanimated";
 import { AppText as Text } from "../../components/ui/AppText";
+import { Button } from "../../components/ui/Button";
 import { cn } from "../../lib/cn";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useQuietVisibleTurnItemsValue } from "../../state/use-thread-detail";
@@ -107,6 +108,7 @@ export function ThreadFrontPage(props: {
   readonly iconColor: ColorValue;
   readonly onAsksShown: (askIds: ReadonlyArray<string>) => void;
 }) {
+  const gt = useGT();
   const { environmentId, threadId } = props.threadRef;
   const { frontPage } = props;
   const pendingCards = useQuietVisibleTurnItemsValue(props.threadRef, selectPendingCards);
@@ -116,13 +118,20 @@ export function ThreadFrontPage(props: {
   const [settled, setSettled] = useState<string | null>(null);
   const isNext = shown.attachmentId !== frontPage.attachmentId;
   if (isNext && settled === frontPage.attachmentId) setShown(frontPage);
-  // Versions that loaded once more, because the reader changed the page on screen meanwhile.
-  const [reloaded, setReloaded] = useState<ReadonlySet<string>>(new Set());
+  // Loads again after the reader changed the page on screen meanwhile: once behind it, then in its
+  // place, since a page that saves all the time would otherwise never make way.
+  const [reloads, setReloads] = useState({ version: "", count: 0 });
+  const reloadsOf = (version: string) => (reloads.version === version ? reloads.count : 0);
   const takeOver = (version: string, isLatest: () => boolean) =>
     setTimeout(() => {
-      if (isLatest() || reloaded.has(version)) setSettled(version);
-      else setReloaded((current) => new Set(current).add(version));
+      const count = reloadsOf(version);
+      if (!isLatest()) setReloads({ version, count: count + 1 });
+      if (isLatest() || count > 0) setSettled(version);
     }, FRONT_PAGE_SETTLE_MS);
+  const [failure, setFailure] = useState<{ version: string; retry: () => void } | null>(null);
+  const failed = isNext && failure?.version === frontPage.attachmentId ? failure : null;
+  const followFailure = (version: string) => (retry: (() => void) | null) =>
+    setFailure(retry === null ? null : { version, retry });
   const scroller = useRef<ScrollViewInstance>(null);
   // Until the first scroll event, the page rests below the bar.
   const scrolled = useRef({
@@ -219,6 +228,19 @@ export function ThreadFrontPage(props: {
             <LinkRequestCard key={item.id} {...card} projectedItem={{ ...projectedItem, item }} />
           ) : null;
         })}
+        {failed === null ? null : (
+          <View className="mb-3 flex-row items-center gap-3" accessibilityLiveRegion="polite">
+            <Text className="shrink text-sm text-foreground-secondary">
+              <T>The newest version of this page could not load.</T>
+            </Text>
+            <Button
+              label={gt({ context: "verb" })`Retry`}
+              tone="secondary"
+              size="compact"
+              onPress={failed.retry}
+            />
+          </View>
+        )}
         <View
           onLayout={({ nativeEvent }) => {
             pageTop.current = nativeEvent.layout.y;
@@ -235,7 +257,7 @@ export function ThreadFrontPage(props: {
                 };
                 return (
                   <View
-                    key={`${version.attachmentId}:${reloaded.has(version.attachmentId)}`}
+                    key={`${version.attachmentId}:${reloadsOf(version.attachmentId)}`}
                     pointerEvents={waits ? "none" : "auto"}
                     aria-hidden={waits}
                     className={cn(waits && "absolute inset-x-0 top-0 opacity-0")}
@@ -258,7 +280,7 @@ export function ThreadFrontPage(props: {
                         onShown={
                           waits ? (isLatest) => takeOver(version.attachmentId, isLatest) : undefined
                         }
-                        onUnavailable={waits ? () => setSettled(version.attachmentId) : undefined}
+                        onUnavailable={waits ? followFailure(version.attachmentId) : undefined}
                         onAsksShown={waits ? undefined : props.onAsksShown}
                         frameWidth={width}
                         iconColor={props.iconColor}

@@ -1,11 +1,12 @@
 import { MessageId, RunId, ThreadAskId } from "@t3tools/contracts/baseSchemas";
 import { type ThreadAsk } from "@t3tools/contracts/threadAsks";
 import { mSource } from "gt-i18n";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 import type { HtmlRenderPick } from "../htmlRender/host.ts";
 import {
   askDraft,
   makePageSelectionStore,
+  type OutgoingPageMessage,
   type PageThread,
   selectedOnPage,
   sendSelections,
@@ -29,26 +30,36 @@ const inbox = ask("inbox", {
   ],
 });
 const note = ask("note");
-const EMPTY_OUTBOX = { subscribe: () => () => {}, waiting: () => [] };
 const page = { renderId: "status", attachmentId: "status-2", title: "Status" };
 const decision = "Merged the phone fix by hand";
 
 function setup(asks: ReadonlyArray<ThreadAsk> = [inbox, note]) {
-  const store = makePageSelectionStore(EMPTY_OUTBOX);
+  const store = makePageSelectionStore();
   const thread = (overrides: Partial<PageThread> = {}): PageThread => ({
     asks,
     objections: undefined,
+    messages: [],
     outgoing: [],
     selections: store.read("thread"),
     ...overrides,
   });
+  /** Presses Send in the bar, and returns what would go out. */
+  const send = async (overrides?: Partial<PageThread>) => {
+    const sent: Array<OutgoingPageMessage> = [];
+    const { outgoing } = thread(overrides);
+    await sendSelections(bar(overrides), outgoing, mSource, async (message) => {
+      sent.push({ ...message, messageId: MessageId.make(`sent-${sent.length + 1}`) });
+    });
+    return sent;
+  };
   const bar = (overrides?: Partial<PageThread>) => unsentSelections(thread(overrides), mSource);
   return {
     store,
     bar,
+    send,
     tap: (...picks: ReadonlyArray<HtmlRenderPick>) => {
       for (const pick of picks) {
-        store.update("thread", (current) => selectedOnPage(current, asks, page, pick));
+        store.update("thread", (selections) => selectedOnPage(thread({ selections }), page, pick));
       }
     },
     rows: (overrides?: Partial<PageThread>) =>
@@ -94,10 +105,16 @@ describe("a tap in a page", () => {
     const { store, tap } = setup();
     tap({ askId: "inbox", choiceId: "4" });
     const drafted = (next: Partial<ThreadAsk>) =>
-      askDraft(store.read("thread"), { ...inbox, ...next });
+      askDraft({ outgoing: [], selections: store.read("thread") }, { ...inbox, ...next });
     expect(drafted({ choices: inbox.choices!.toReversed() })).toEqual({ choiceIds: ["4"] });
     expect(drafted({ choices: inbox.choices!.slice(0, 2) })).toEqual({ choiceIds: [] });
     expect(drafted({ text: "Which inbox should I delete?" })).toEqual({});
+  });
+
+  it("drops a written answer once the agent offers options", () => {
+    const { tap, rows } = setup();
+    tap({ askId: "note", text: "The terrace" });
+    expect(rows({ asks: [{ ...note, choices: inbox.choices }] })).toEqual([]);
   });
 });
 
@@ -118,16 +135,12 @@ describe("T3's bar", () => {
     for (const row of bar()) store.update("thread", (now) => withoutSelection(now, row));
     expect(rows()).toEqual([]);
     // The page empties its field on this, also while the user is in it.
-    expect(askDraft(store.read("thread"), note).text).toBe("");
+    expect(askDraft({ outgoing: [], selections: store.read("thread") }, note).text).toBe("");
   });
 
-  it("leaves out what has ended, what waits in the outbox and what the agent knows", async () => {
-    const { store, bar, rows } = selected();
-    const outgoing: Array<PageThread["outgoing"][number]> = [];
-    await sendSelections(store, "thread", bar(), mSource, async ({ context }) => {
-      outgoing.push(context);
-      return MessageId.make("sent");
-    });
+  it("leaves out what has ended, what is on its way and what the agent knows", async () => {
+    const { rows, send } = selected();
+    const outgoing = await send();
     expect(rows({ outgoing })).toEqual([]);
     // A message that never reached the agent brings its selection back.
     expect(rows({ outgoing: outgoing.slice(0, 1) })).toEqual([`Object ${decision}`]);
@@ -142,52 +155,43 @@ describe("T3's bar", () => {
     ).toEqual([]);
   });
 
-  it("counts a message as on its way until the thread can show what it did", () => {
-    vi.useFakeTimers();
-    using _timers = { [Symbol.dispose]: () => vi.useRealTimers() };
-    let waiting: ReadonlyArray<{ threadKey: string; messageId: MessageId }> = [];
-    let changed = () => {};
-    const store = makePageSelectionStore({
-      waiting: () => waiting,
-      subscribe: (listener) => {
-        changed = listener;
-        return () => {};
+  it("sends a refused answer once, whether the user changed it or not", async () => {
+    const { tap, rows, send } = selected();
+    const [answers, objection] = await send();
+    let waits = true;
+    const refused = {
+      ...answers!,
+      takeBack: async () => {
+        const left = waits;
+        waits = false;
+        return left;
       },
-    });
-    const drawn = vi.fn();
-    store.subscribe(drawn);
-    const message = { threadKey: "thread", messageId: MessageId.make("sent") };
-    waiting = [message];
-    changed();
-    // Delivered, but its event has not reached this device.
-    waiting = [];
-    changed();
-    changed();
-    expect(store.outgoing()).toEqual([message]);
-    vi.advanceTimersByTime(1_000);
-    // Refused, and sent again by the user.
-    waiting = [message];
-    changed();
-    vi.advanceTimersByTime(2_000);
-    expect(store.outgoing()).toEqual([message]);
-    waiting = [];
-    changed();
-    vi.advanceTimersByTime(2_999);
-    expect(store.outgoing()).toEqual([message]);
-    drawn.mockClear();
-    vi.advanceTimersByTime(1);
-    expect(store.outgoing()).toEqual([]);
-    expect(drawn).toHaveBeenCalledOnce();
+    };
+    const outgoing = [refused, objection!];
+    expect(rows({ outgoing })).toEqual([
+      "What about the inbox? Timeline",
+      "What about the note? The terrace",
+    ]);
+    // After a reload, or in another tab, the message alone still says it.
+    expect(setup().rows({ outgoing })).toEqual(rows({ outgoing }));
+
+    tap({ pick: "inbox:Cards" });
+    const again = await send({ outgoing });
+    expect(waits).toBe(false);
+    expect(again.map(({ context }) => context?.records)).toMatchObject([
+      [{ askId: "inbox", choiceIds: ["2"] }, { askId: "note" }],
+    ]);
+    // Retry in the outbox was quicker, so the refused message is the one that goes out.
+    expect(await send({ outgoing })).toEqual([]);
   });
 
   it("sends the answers as one message and each objection as its own", async () => {
-    const { store, tap, bar } = selected();
+    const { tap, send } = selected();
     tap({ decision: "Deleted the old branch" });
-    const sent: Array<unknown> = [];
-    await sendSelections(store, "thread", bar(), mSource, async ({ text, context }) => {
-      sent.push([text.replaceAll(/\[[^\]]*\]\([^)]*\) /g, ""), context.records]);
-      return MessageId.make(`message-${sent.length}`);
-    });
+    const sent = (await send()).map(({ text, context }) => [
+      text.replaceAll(/\[[^\]]*\]\([^)]*\) /g, ""),
+      context?.records,
+    ]);
     const objection = (objectsTo: string) => [
       `I object to this decision: “${objectsTo}”`,
       [{ kind: "html-render", renderId: "status", versionId: "status-2", objectsTo }],

@@ -7,6 +7,7 @@ import {
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
+import { type MessageId } from "@t3tools/contracts/baseSchemas";
 import { type ThreadOpenAsk } from "@t3tools/contracts/threadAsks";
 import * as Schema from "effect/Schema";
 import {
@@ -339,13 +340,16 @@ type CardRow = { readonly item: OrchestrationV2TurnItem };
 export interface PendingAskReply {
   readonly environmentId: string;
   readonly threadId: string;
-  readonly messageId: string;
+  readonly messageId: MessageId;
+  readonly text: string;
+  readonly context?: OrchestrationMessageContext | undefined;
 }
 
 /**
  * Accepted replies to an ask, and page sends the server binds, apart from any card, until their
  * stamp is read (`claim`), so the user hears of an older ask once the card is gone. The outbox
- * reports each delivered message (`accepted`). All are kept; the snapshot is the oldest `watches`.
+ * reports each message it delivered (`accepted`) before it drops it, so a page never sees an answer
+ * between the two. All are kept; the snapshot is the oldest `watches`.
  */
 export function makePendingAskReplies(watches = 8) {
   let pending: ReadonlyArray<PendingAskReply> = [];
@@ -360,19 +364,18 @@ export function makePendingAskReplies(watches = 8) {
   };
   return {
     getSnapshot: () => watched,
+    /** Every accepted reply that its thread has yet to show. */
+    all: () => pending,
     subscribe: (listener: () => void) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    accepted: (
-      message: PendingAskReply & { readonly context?: OrchestrationMessageContext | undefined },
-    ) => {
-      const records = message.context?.records ?? [];
+    accepted: ({ environmentId, threadId, messageId, text, context }: PendingAskReply) => {
+      const records = context?.records ?? [];
       if (!records.some((record) => record.kind === "ask" || record.kind === "html-render")) return;
-      if (known.includes(message.messageId)) return;
-      known = [...known, message.messageId].slice(-256);
-      const { environmentId, threadId, messageId } = message;
-      changed([...pending, { environmentId, threadId, messageId }]);
+      if (known.includes(messageId)) return;
+      known = [...known, messageId].slice(-256);
+      changed([...pending, { environmentId, threadId, messageId, text, context }]);
     },
     /** Takes the reply once its stamp is read; false when it was taken already. */
     claim: (messageId: string) => {

@@ -388,7 +388,7 @@ const layerRecordedHtmlRenderIndex = (record: HtmlToolkitRecord) =>
   Layer.effect(
     HtmlRenderIndex.HtmlRenderIndex,
     Effect.map(HtmlRenderIndex.HtmlRenderIndex, (real) => {
-      let held = false;
+      const held = new Set<string>();
       return HtmlRenderIndex.HtmlRenderIndex.of({
         ...real,
         recordPublished: (input) =>
@@ -405,7 +405,7 @@ const layerRecordedHtmlRenderIndex = (record: HtmlToolkitRecord) =>
           }),
         withPage: (renderId, effect) =>
           Effect.suspend(() =>
-            (held && record.contended !== undefined
+            (held.has(renderId) && record.contended !== undefined
               ? Deferred.succeed(record.contended, undefined)
               : Effect.void
             ).pipe(
@@ -413,12 +413,12 @@ const layerRecordedHtmlRenderIndex = (record: HtmlToolkitRecord) =>
                 real.withPage(
                   renderId,
                   Effect.sync(() => {
-                    held = true;
+                    held.add(renderId);
                   }).pipe(
                     Effect.andThen(effect),
                     Effect.ensuring(
                       Effect.sync(() => {
-                        held = false;
+                        held.delete(renderId);
                       }),
                     ),
                   ),
@@ -987,8 +987,13 @@ it.effect("ask_and_continue raises, changes and withdraws asks while the turn go
         header: "Release",
         options: ["Ship it", "Hold it"],
         choices: [
-          { id: "1", label: "Ship it", description: "It goes out now.", recommended: true },
-          { id: "2", label: "Hold it", description: "I ask again tomorrow." },
+          {
+            id: "option:Ship it",
+            label: "Ship it",
+            description: "It goes out now.",
+            recommended: true,
+          },
+          { id: "option:Hold it", label: "Hold it", description: "I ask again tomorrow." },
         ],
         why: "Two PRs wait for it. Nothing ships until you answer.",
         status: "open",
@@ -1016,10 +1021,10 @@ it.effect("ask_and_continue raises, changes and withdraws asks while the turn go
         ],
       }),
     );
-    // An option keeps its id with its label, so a choice made before the change stays that choice.
+    // An id stands for one label, so an answer on its way can't become another option's.
     expect((yield* stored)?.[0]?.choices?.map(({ id, label }) => [id, label])).toEqual([
-      ["3", "Never"],
-      ["1", "Ship it"],
+      ["option:Never", "Never"],
+      ["option:Ship it", "Ship it"],
     ]);
     expect(changed.openAsks.map(({ text }) => text)).toEqual([
       "Release on Monday?",

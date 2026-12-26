@@ -1487,13 +1487,15 @@ describe("Fork: Objections To Decisions", () => {
       );
     });
 
-  it.effect("an objection the agent read before Stop stands", () =>
+  it.effect("the objections the agent read before Stop stand", () =>
     receipts(
       Story.runningTurn(t1, "keep the machines running"),
       ...steers("Merged it by hand", "Undo it"),
       Story.emit(Provider.steerUpdated(t1, { status: "completed" })),
+      ...steers("Skipped the tests", "Run them"),
+      Story.emit(Provider.steerUpdated(t1, { status: "completed" })),
       ...stop,
-      standing("Undo it"),
+      standing("Undo it", "Run them"),
     ),
   );
 

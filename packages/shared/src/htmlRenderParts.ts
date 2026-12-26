@@ -22,7 +22,7 @@ export interface HtmlRenderChangePart extends HtmlRenderStatusPart {
   readonly title: string;
 }
 
-/** The id of the choice that leaves the decision to the agent; the agent's own have numbers. */
+/** The id of the choice that leaves the decision to the agent; the agent's own are `option:<label>`. */
 export const DECIDE_CHOICE_ID = "decide";
 
 export interface HtmlRenderAskChoice {
@@ -42,6 +42,8 @@ export type HtmlRenderAskPart = {
   | {
       readonly state: "open";
       readonly background?: string | undefined;
+      /** Set without a connection, unless the page's status part says so. */
+      readonly offline?: string | undefined;
       readonly multiple: boolean;
       readonly choices: ReadonlyArray<HtmlRenderAskChoice>;
       /** The name of the text field, which only an ask without options has. */
@@ -58,6 +60,8 @@ export interface HtmlRenderDecisionPart {
   readonly label: string;
   /** Whether the user selected to object. Unset once the message is on its way. */
   readonly picked?: boolean | undefined;
+  /** As on an ask. */
+  readonly offline?: string | undefined;
 }
 
 /** What the app pushes into a page. A part it leaves out is unknown and shows nothing. */
