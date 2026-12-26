@@ -11850,7 +11850,7 @@
   "4fca00950ff1db87": "Ponowne generowanie tytułu",
   "467c8192b9726ba6": "Cofnij dokończenie wątku",
   "9e8470dfcf1004d6": "Dokończ wątek",
-  "3cc03b62ac5252b1": "Skip: the agent leaves it and doesn't ask again",
+  "58d2726d7401b8d2": "Skip: your next message tells the agent to leave it",
   "a50ebf873ed7e8af": [["count", "plural", { "=1": "Dokończone,", "few": ["Dokończone ", ["count"], ","], "many": ["Dokończone ", ["count"], ","], "other": ["Dokończone ", ["count"], ","] }]],
   "dd9debf2966578d0": [["count", "plural", { "=1": "Uśpione,", "few": ["Uśpione ", ["count"], ","], "many": ["Uśpione ", ["count"], ","], "other": ["Uśpione ", ["count"], ","] }]],
   "926bd643c8c1d1a2": [["count", "plural", { "=1": "Odpięte,", "few": ["Odpięte ", ["count"], ","], "many": ["Odpięte ", ["count"], ","], "other": ["Odpięte ", ["count"], ","] }]],

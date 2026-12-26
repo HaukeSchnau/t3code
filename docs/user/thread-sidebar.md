@@ -85,7 +85,7 @@ are not resumed this way. A failure T3 resumes does not notify you. Turning off 
 after restarts** also turns this resume off, so those failures land in **Needs you** instead.
 
 Opening a thread does not take it out of **Needs you**. Acting does: answer its question, or choose
-**Skip**. The agent then doesn't do what it proposed and doesn't ask again. You can also write in
+**Skip**. The next message the agent gets then tells it not to do what it proposed and not to ask again. You can also write in
 the thread. The agent then reads which of its open questions your message answers and closes those;
 the others keep waiting.
 

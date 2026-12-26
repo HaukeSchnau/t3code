@@ -2239,9 +2239,11 @@ export const layer: Layer.Layer<
             pullRequests: projection.thread.pullRequests,
             compactionMessageIds: compactionMessageIds(),
           });
-      // A command's prompt carries no note, and a fresh session never raised the thread's asks.
+      // A command's prompt carries no note, and a scheduled run's session never raised the thread's asks.
       const skippedAsks =
-        run.freshContext || compactionMessageIds().has(run.userMessageId)
+        run.freshContext ||
+        continuedScheduledSession(run) ||
+        compactionMessageIds().has(run.userMessageId)
           ? []
           : yield* untoldSkips(projectionStore, projection.thread, message.id);
       const turnContext = [

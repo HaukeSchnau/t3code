@@ -68,7 +68,8 @@ function pageSendOf(
 
 /**
  * Keeps every open ask and only the newest resolved ones. A lost question stays while the reply
- * that answers it waits to run, since the agent gets the question from it with that reply.
+ * that answers it waits to run, since the agent gets the question from it with that reply. A skipped
+ * one stays until a prompt told the agent.
  */
 function trimAsks(
   asks: ReadonlyArray<ThreadAsk>,
@@ -76,6 +77,7 @@ function trimAsks(
 ): Array<ThreadAsk> {
   const outsideBudget = (ask: ThreadAsk) =>
     ask.status === "open" ||
+    ask.skipToldBy === null ||
     (ask.lostQuestion !== undefined &&
       ask.answeredBy !== undefined &&
       waitingReplyIds.has(ask.answeredBy));

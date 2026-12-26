@@ -10421,7 +10421,7 @@
   "4fca00950ff1db87": "제목 다시 생성 중",
   "467c8192b9726ba6": "스레드 정리 취소",
   "9e8470dfcf1004d6": "스레드 정리",
-  "3cc03b62ac5252b1": "Skip: the agent leaves it and doesn't ask again",
+  "58d2726d7401b8d2": "Skip: your next message tells the agent to leave it",
   "a50ebf873ed7e8af": [["count", "plural", { "=1": "정리됨,", "other": [["count"], "개 정리됨,"] }]],
   "dd9debf2966578d0": [["count", "plural", { "=1": "다시 알림 설정됨,", "other": [["count"], "개 다시 알림 설정됨,"] }]],
   "926bd643c8c1d1a2": [["count", "plural", { "=1": "고정 해제됨,", "other": [["count"], "개 고정 해제됨,"] }]],

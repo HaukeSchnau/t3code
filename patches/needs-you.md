@@ -249,7 +249,7 @@ declare what they need, and nothing reads their messages for questions.
   the other shelves (open by default). The section takes no drops; its rows drag out only as chat
   context, like Working. Asks make the row status read Input, like a question, even while the
   thread works, so a web notification for "Input needed" also fires when an ask is raised.
-- **Skip** dismisses every open ask of a thread from the web row (hover and context
+- **Skip** dismisses the ask a view shows, from the web row (hover and context
   menu), the thread header menu, and the mobile row (the swipe action that replaces Settle, and
   the long-press menu). It sits next to Snooze. Upstream's `apps/mobile-nitro` has no such
   button, so its row leaves out a swipe it can't show.
@@ -1124,7 +1124,7 @@ dismiss paths.
   snapshot from a server that sets the count) and `appIconBadge.test.ts` (each thread once across
   environments, nothing until a server answered, 0 once none is paired, the count written again
   on foreground, also when a write was under way).
-- Real clients (web and the iOS app): the Needs you section, Skip from the row, menu,
+- Real clients (web and the iOS app): the Needs you section, Skip (then called No reply needed) from the row, menu,
   swipe and ask line, a reply ending an ask, and the ask line, captured on a dev server with asks a
   model read from Claude Haiku's turn ends and a question from Claude's question tool. Page asks
   arrive with

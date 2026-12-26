@@ -1494,6 +1494,35 @@ describe("Fork: Answers To Asks", () => {
     ),
   );
 
+  it.effect("an answer that continues a scheduled run's session leaves the skip to the agent", () =>
+    receipts(
+      ...askedAndSkipped,
+      Story.when(
+        Thread.send(t1, "check the build", {
+          freshContext: true,
+          scheduledTaskId: ScheduledTaskId.make("task:build"),
+        }),
+      ),
+      Story.turnStarts(t1, /check the build$/),
+      Story.emit(
+        Provider.userInputRequest(t1, {
+          id: "retry",
+          responseMode: "message",
+          questions: [{ id: "q", header: "Build", question: "Retry it?", options: [] }],
+        }),
+      ),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.respond(t1, "retry", { answers: { q: "Yes" } })),
+      Story.turnStarts(t1, /^(?![\s\S]*t3_skipped_asks)[\s\S]*Yes$/),
+      Story.projection(t1, ({ runs }) => {
+        assert.equal(runs[2]?.providerThreadId, runs[1]?.providerThreadId);
+      }),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.send(t1, "go on")),
+      Story.turnStarts(t1, hears("go on")),
+    ),
+  );
+
   it.effect("a prompt the provider dropped told the agent nothing of a skip", () =>
     receipts(
       ...askedAndSkipped,

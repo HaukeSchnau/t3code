@@ -270,6 +270,28 @@ describe("decideThreadAskCommand", () => {
     expect(decided.asks?.at(-1)?.id).toBe("new");
   });
 
+  it("keeps a skipped ask until the agent heard of it, outside the resolved ones", () => {
+    const asks = Array.from({ length: 21 }, (_, index) =>
+      open(`ask-${index}`, page(`render-${index}`), index),
+    );
+    const askId = ThreadAskId.make("ask-0");
+    const skipped = decide(thread({ asks }), {
+      type: "thread.ask.dismiss",
+      commandId: CommandId.make("skip"),
+      threadId,
+      askId,
+    });
+    expect(skipped.asks?.at(0)).toMatchObject({ id: "ask-0", skipToldBy: null });
+    const told = decide(skipped, {
+      type: "thread.ask.skips-told",
+      commandId: CommandId.make("told"),
+      threadId,
+      askIds: [askId],
+      messageId: MessageId.make("next"),
+    });
+    expect(told.asks?.at(0)?.id).toBe("ask-1");
+  });
+
   it("keeps a lost question until the reply that answers it runs, outside the resolved ones", () => {
     const lost: ThreadAsk = {
       ...open("lost", turnEnd("run-1"), 0),
