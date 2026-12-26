@@ -62,7 +62,7 @@ import {
   FolderGit2Icon,
   GitBranchIcon,
   HourglassIcon,
-  MessageCircleOffIcon,
+  SkipForwardIcon,
   PinIcon,
   PinOffIcon,
   SquarePenIcon,
@@ -2591,7 +2591,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                         }
                         label={<T>Skip: your next message tells the agent to leave it</T>}
                       >
-                        <MessageCircleOffIcon className="size-3" />
+                        <SkipForwardIcon className="size-3" />
                       </SharedTooltipTrigger>
                     ) : null}
                     {showSnoozeButton ? (

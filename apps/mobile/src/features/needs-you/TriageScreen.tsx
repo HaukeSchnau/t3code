@@ -583,7 +583,12 @@ function TriageCard(props: {
             ) : null}
             <View className="flex-row flex-wrap gap-2">
               <Button
-                label={answersHere ? gt`Open thread` : gt`Open thread to answer`}
+                label={
+                  answersHere
+                    ? gt({ context: "verb, opens the thread" })`Open`
+                    : gt`Open thread to answer`
+                }
+                accessibilityLabel={answersHere ? gt`Open thread` : undefined}
                 icon="arrow.up.right"
                 tone={answersHere ? "secondary" : "primary"}
                 size="compact"
@@ -601,7 +606,7 @@ function TriageCard(props: {
               {ask !== null ? (
                 <Button
                   label={gt({ context: "verb, skip the agent's question" })`Skip`}
-                  icon="checkmark.bubble"
+                  icon="forward.end"
                   size="compact"
                   onPress={() => void dismissThreadAsks(thread, ask.id)}
                 />
