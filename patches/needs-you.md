@@ -130,18 +130,25 @@ declare what they need, and nothing reads their messages for questions.
 - Skip means: don't do it and don't ask again. Settling the thread means the same for all it asked.
   Skipping wakes no idle agent. The agent hears of it at least once: told twice, a skip costs a line;
   told never, the agent does what the user declined. So the ask carries what is still owed, and nothing
-  infers it from the thread's history, which a start reads only in part. `skipToldIn` is there from the
-  skip on, as null. Every prompt of the conversation names the skips still owed (`skippedAsksNote`) and
-  leaves its attempt there once the provider took it (`thread.ask.skips-named`). The field goes when that
-  very attempt completes (`withoutToldSkips`). A prompt that was dropped, failed or replaced by a restart
-  never completes, so the next one names the skip again. A steer names what was skipped during its turn
-  and records nothing, since it can go unread; several steers in one turn repeat it.
-  A command's prompt and a scheduled run's own session name nothing and settle nothing. A run that opens
-  a cleared conversation puts every earlier ask out of context (`thread.ask.context-cleared`,
-  `outOfContext`), so no skip of it is owed; a page the agent asks on again is back in. An ask still owed
-  stays outside the budget of resolved asks. A failed run's ask owes nothing, since T3 raised it, nor
-  does an ask dismissed before the field existed. An agent that rewords an open ask keeps its id, so a
-  menu opened on the old words skips the new ones: that errs on the side of not doing it.
+  infers it from the thread's history, which a start reads only in part:
+  - `skipToldIn` is there from the skip on, as null. Every prompt of the conversation names the skips
+    still owed (`skippedAsksNote`) and leaves its attempt there once the provider took it
+    (`thread.ask.skips-named`). A prompt that was dropped, failed or replaced by a restart never
+    completes, so the next one names the skip again.
+  - `skipHeardIn` takes its place when that very attempt completes (`withHeardSkips`). A rewind of that
+    run owes the skip again (`asksAfterRewind`).
+  - `outOfContext` marks an ask the agent doesn't know: from before a cleared conversation
+    (`thread.ask.context-cleared`, at the start of the run, so also when that run fails), or asked in a
+    run since rewound. Nothing is owed on it. A rewind of the clearing run, or the agent asking on that
+    page again, brings it back.
+
+  A steer names what the turn's prompt didn't and records nothing, since it can go unread; several
+  steers in one turn repeat it. A command's prompt and a scheduled run's own session name nothing. An
+  ask still owed stays outside the budget of resolved asks. A failed run's ask owes nothing, since T3
+  raised it, nor does an ask dismissed before the field existed. An agent that rewords an open ask keeps
+  its id, so a menu opened on the old words skips the new ones: that errs on the side of not doing it.
+  A rewind the provider did by itself leaves the asks as they are.
+
 - Cancelling the queued reply that answered asks passes them to the user's next reply sent after
   the ask (a reply bound to an ask takes only that ask, and only while its run is still queued, so a run that started, failed or ended keeps what it was told), or opens them again when there is none, because the agent never got the reply.
   Editing the queued reply into a command does the same, since a command answers no ask. An ask

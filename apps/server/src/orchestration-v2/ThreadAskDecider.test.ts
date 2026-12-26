@@ -32,6 +32,7 @@ import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import {
+  asksAfterRewind,
   boundAskReplies,
   decideThreadAskCommand,
   dismissOpenAsks,
@@ -41,7 +42,7 @@ import {
   threadAfterCancelledReply,
   threadAfterUserReply,
   withAskReplyStatus,
-  withoutToldSkips,
+  withHeardSkips,
   withdrawFailedRunAsks,
   withPageAskBinding,
   type ThreadAskCommand,
@@ -295,12 +296,16 @@ describe("decideThreadAskCommand", () => {
     });
     expect(named.asks?.at(0)?.id).toBe("ask-0");
     // Another attempt of the run completes: the prompt that named the skip was replaced.
-    const other = { activeAttemptId: RunAttemptId.make("attempt-2") };
-    expect(withoutToldSkips(named.asks ?? [], other)).toBe(named.asks);
+    const run = { id: RunId.make("run-now") };
+    const other = { ...run, activeAttemptId: RunAttemptId.make("attempt-2") };
+    expect(withHeardSkips(named.asks ?? [], other)).toBe(named.asks);
     const heard = thread({
-      asks: [...withoutToldSkips(named.asks ?? [], { activeAttemptId: attemptId })],
+      asks: [...withHeardSkips(named.asks ?? [], { ...run, activeAttemptId: attemptId })],
     });
-    expect(heard.asks?.at(0)?.skipToldIn).toBeUndefined();
+    expect(heard.asks?.filter(isSkipped)).toEqual([]);
+    // Rewinding the run that told the agent takes it back.
+    const rewound = asksAfterRewind(heard.asks ?? [], new Set([run.id]));
+    expect(rewound.filter(isSkipped).map((ask) => ask.id)).toEqual(["ask-0"]);
     expect(decide(heard, raise("new", page("render-new"))).asks?.at(0)?.id).toBe("ask-1");
   });
 
@@ -319,6 +324,9 @@ describe("decideThreadAskCommand", () => {
         .filter(isSkipped)
         .map((ask) => ask.id);
     expect(skipped(cleared)).toEqual(["own"]);
+    // A rewind to before the clearing run brings the old ask back and takes that run's own away.
+    const rewound = asksAfterRewind(cleared.asks ?? [], new Set([RunId.make("run-now")]));
+    expect(skipped(thread({ asks: [...rewound] }))).toEqual(["old"]);
     // The agent asks on that page again.
     expect(skipped(decide(cleared, raise("p2", page("render-1"), "Pick one")))).toEqual([
       "old",

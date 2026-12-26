@@ -84,7 +84,11 @@ import * as BackgroundCompactionService from "./BackgroundCompactionService.ts";
 import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import { canForkBusySourceNatively, isActiveRun } from "./CommandPolicy.ts";
-import { contextBoundaryOrdinal, isScheduledFreshRun } from "./contextBoundary.ts";
+import {
+  contextBoundaryOrdinal,
+  inScheduledSession,
+  isScheduledFreshRun,
+} from "./contextBoundary.ts";
 import {
   DEFAULT_HANDOFF_TOKEN_CAP,
   handoffTokenCapConfig,
@@ -1159,6 +1163,10 @@ export const layer: Layer.Layer<
         }
       }
       captureStartingRun(run);
+      // Before anything can fail or stop: the conversation stays cleared then too.
+      if (run.freshContext === true && !isScheduledFreshRun(run, projection.turnItems)) {
+        yield* input.onContextCleared ?? Effect.void;
+      }
       const rootNode = projection.nodes.find((candidate) => candidate.id === run.rootNodeId);
       const attempt = projection.attempts.find((candidate) => candidate.id === run.activeAttemptId);
       const providerThread = projection.providerThreads.find(
@@ -2149,25 +2157,6 @@ export const layer: Layer.Layer<
         );
         return first !== undefined && isScheduledFreshRun(first, projection.turnItems);
       };
-      // The projection can leave out the run that opened a long-lived session.
-      const continuesScheduledSession = Effect.gen(function* () {
-        const { firstRunOrdinal } = providerThread;
-        if (firstRunOrdinal === null || firstRunOrdinal === run.ordinal) return false;
-        const opens = (candidate: typeof run) => candidate.ordinal === firstRunOrdinal;
-        const opening =
-          projection.runs.find(opens) ??
-          (yield* projectionStore.getThreadRecords(input.threadId, ["runs"])).runs.find(opens);
-        if (opening?.freshContext !== true) return false;
-        const { turnItems } = yield* projectionStore.getThreadRecords(
-          input.threadId,
-          ["turnItems"],
-          {
-            turnItemRunIds: [opening.id],
-            turnItemTypes: ["user_message"],
-          },
-        );
-        return isScheduledFreshRun(opening, turnItems);
-      });
       let previousIsScheduled = false;
       if (
         previous !== undefined &&
@@ -2277,7 +2266,7 @@ export const layer: Layer.Layer<
       // A fresh session knows no ask but its own, and a scheduled run's session never told the thread's agent.
       const skippedAsks = run.freshContext
         ? untold.filter((ask) => ask.source.runId === run.id)
-        : untold.length > 0 && (yield* continuesScheduledSession)
+        : untold.length > 0 && (yield* inScheduledSession(projectionStore, run, providerThread))
           ? []
           : untold;
       const skippedNote = skippedAsksNote(skippedAsks);
@@ -3570,9 +3559,6 @@ export const layer: Layer.Layer<
       });
       if (!runningWrite.committed) {
         return;
-      }
-      if (run.freshContext === true && !isScheduledFreshRun(run, projection.turnItems)) {
-        yield* input.onContextCleared ?? Effect.void;
       }
       // The write merged in what an older run stored since this run read the thread.
       const [pendingBackgroundTasks] = runningWrite.storedEvents.flatMap(({ event }) =>

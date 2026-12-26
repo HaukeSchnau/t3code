@@ -14,7 +14,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { withMessageSenderNote } from "@t3tools/contracts/orchestrationV2";
-import * as DateTime from "effect/DateTime";
+import type * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -24,6 +24,7 @@ import * as Stream from "effect/Stream";
 
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
+import { inScheduledSession } from "./contextBoundary.ts";
 import * as EventSink from "./EventSink.ts";
 import { isLaunchCompletion, withMessageReferences } from "./NotificationMailbox.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -449,16 +450,15 @@ export const layer: Layer.Layer<
           const thread = yield* projections.getThread(input.threadId);
           const asks = isAskAnswer(message) ? thread.asks : undefined;
           const lostQuestions = lostQuestionsAnsweredBy(message.id, asks);
-          // The turn's prompt named the earlier ones. A steer can go unread, so the next prompt tells these too.
-          const skippedNote = skippedAsksNote(
-            (thread.asks ?? []).filter(
-              (ask) =>
-                isSkipped(ask) &&
-                ask.resolvedAt !== undefined &&
-                run.startedAt !== null &&
-                Date.parse(ask.resolvedAt) >= DateTime.toEpochMillis(run.startedAt),
-            ),
+          // Those the turn's prompt didn't name. A steer can go unread, so the next prompt tells them too.
+          const unnamed = (thread.asks ?? []).filter(
+            (ask) => isSkipped(ask) && ask.skipToldIn !== run.activeAttemptId,
           );
+          const skippedNote =
+            unnamed.length === 0 ||
+            (yield* inScheduledSession(projections, run, loaded.providerThread))
+              ? ""
+              : skippedAsksNote(unnamed);
           yield* loaded.session.value
             .steerTurn({
               threadId: input.threadId,

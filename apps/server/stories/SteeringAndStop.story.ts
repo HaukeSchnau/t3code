@@ -1699,6 +1699,56 @@ describe("Fork: Answers To Asks", () => {
     ),
   );
 
+  it.effect("a skip made during a scheduled run waits for the agent that asked", () =>
+    receipts(
+      Story.runningTurn(t1, "keep the machines running"),
+      Story.when(raiseAsk),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(
+        Thread.send(t1, "check the build", {
+          freshContext: true,
+          scheduledTaskId: ScheduledTaskId.make("task:build"),
+        }),
+      ),
+      Story.turnStarts(t1, /check the build$/),
+      Story.when(skipAsk),
+      Story.when(Thread.steer(t1, "and check the disk")),
+      Story.call(Provider.steerTurn, { threadId: t1, text: /^and check the disk$/ }),
+      Story.succeed(Provider.steerTurn),
+      Story.emit(Provider.steerUpdated(t1, { status: "completed" })),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.send(t1, "go on")),
+      Story.turnStarts(t1, hears("go on")),
+    ),
+  );
+
+  const rewindTo = (ordinal: number) => [
+    Story.when(Thread.rollback(t1, ordinal, { restoreFiles: false })),
+    Story.call(Provider.rollbackThread, { threadId: t1 }),
+    Story.succeed(Provider.rollbackThread),
+  ];
+
+  it.effect("a rewind of the turn that told the agent of a skip tells it again", () =>
+    receipts(
+      ...askedAndSkipped,
+      Story.when(Thread.send(t1, "first try")),
+      Story.turnStarts(t1, hears("first try")),
+      Story.emit(Provider.turnCompleted(t1)),
+      ...rewindTo(1),
+      Story.when(Thread.send(t1, "go on")),
+      Story.turnStarts(t1, hears("go on")),
+    ),
+  );
+
+  it.effect("a rewind to before a skipped ask takes the skip along", () =>
+    receipts(
+      ...askedAndSkipped,
+      ...rewindTo(0),
+      Story.when(Thread.send(t1, "go on")),
+      Story.turnStarts(t1, /^(?![\s\S]*t3_skipped_asks)[\s\S]*go on$/),
+    ),
+  );
+
   it.effect("a cleared conversation never hears of a skip from before", () =>
     receipts(
       ...askedAndSkipped,

@@ -312,7 +312,7 @@ import {
   dismissOpenAsks,
   isAskAnswer,
   withdrawFailedRunAsks,
-  withoutToldSkips,
+  withHeardSkips,
   threadAfterUserReply,
   withAskReplyStatus,
   withPageAskBinding,
@@ -4527,7 +4527,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const thread = yield* projectionStore.getThread(threadId);
     const current = thread.asks ?? [];
     const now = yield* DateTime.now;
-    const told = withoutToldSkips(current, run);
+    const told = withHeardSkips(current, run);
     const withdrawn = withdrawFailedRunAsks(told, run, now);
     const message =
       withdrawn === told

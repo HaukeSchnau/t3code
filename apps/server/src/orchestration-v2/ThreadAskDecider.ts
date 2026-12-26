@@ -78,7 +78,7 @@ function trimAsks(
 ): Array<ThreadAsk> {
   const outsideBudget = (ask: ThreadAsk) =>
     ask.status === "open" ||
-    ask.skipToldIn !== undefined ||
+    isSkipped(ask) ||
     (ask.lostQuestion !== undefined &&
       ask.answeredBy !== undefined &&
       waitingReplyIds.has(ask.answeredBy));
@@ -117,7 +117,7 @@ const resolve = (
 /** Ends an ask the user skipped. The agent has to hear of it when it was the one to ask. */
 const skip = (ask: ThreadAsk, now: DateTime.Utc): ThreadAsk => ({
   ...resolve(ask, "dismissed", now),
-  ...(ask.failedRun === undefined && ask.outOfContext === undefined ? { skipToldIn: null } : {}),
+  ...(ask.failedRun === undefined ? { skipToldIn: null } : {}),
 });
 
 /** The options with their ids. A label `previous` had keeps its id; a new one gets an unused id. */
@@ -361,11 +361,7 @@ export function decideThreadAskCommand(input: {
         ask.source.runId !== command.runId && ask.outOfContext === undefined;
       return asks.some(forgotten)
         ? withAsks(
-            asks.map((ask) => {
-              if (!forgotten(ask)) return ask;
-              const { skipToldIn: _untold, ...known } = ask;
-              return { ...known, outOfContext: true };
-            }),
+            asks.map((ask) => (forgotten(ask) ? { ...ask, outOfContext: command.runId } : ask)),
           )
         : thread;
     }
@@ -774,22 +770,48 @@ export function withOpenAsks(
 }
 
 /** Whether the user skipped the ask (Skip, or settling the thread) and the agent still has to hear. */
-export const isSkipped = (ask: ThreadAsk) => ask.skipToldIn !== undefined;
+export const isSkipped = (ask: ThreadAsk) =>
+  ask.skipToldIn !== undefined && ask.outOfContext === undefined;
 
 /** The asks after `run` completed: the agent heard of the skips its last prompt named. */
-export function withoutToldSkips(
+export function withHeardSkips(
   asks: ReadonlyArray<ThreadAsk>,
-  run: Pick<OrchestrationV2Run, "activeAttemptId">,
+  run: Pick<OrchestrationV2Run, "id" | "activeAttemptId">,
 ): ReadonlyArray<ThreadAsk> {
-  const told = ({ skipToldIn }: ThreadAsk) =>
+  const heard = ({ skipToldIn }: ThreadAsk) =>
     skipToldIn != null && skipToldIn === run.activeAttemptId;
-  return asks.some(told)
+  return asks.some(heard)
     ? asks.map((ask) => {
-        if (!told(ask)) return ask;
-        const { skipToldIn: _told, ...heard } = ask;
-        return heard;
+        if (!heard(ask)) return ask;
+        const { skipToldIn: _owed, ...told } = ask;
+        return { ...told, skipHeardIn: run.id };
       })
     : asks;
+}
+
+/**
+ * The asks after a rewind of these runs. The agent no longer knows what they asked, knows again what
+ * they had cleared, and has not heard of the skips they told it.
+ */
+export function asksAfterRewind(
+  asks: ReadonlyArray<ThreadAsk>,
+  rewound: ReadonlySet<RunId>,
+): ReadonlyArray<ThreadAsk> {
+  const next = asks.map((ask): ThreadAsk => {
+    const { outOfContext, skipHeardIn, ...known } = ask;
+    if (ask.source.runId !== undefined && rewound.has(ask.source.runId)) {
+      return { ...ask, outOfContext: ask.source.runId };
+    }
+    const cleared = outOfContext !== undefined && !rewound.has(outOfContext);
+    const unheard = skipHeardIn !== undefined && rewound.has(skipHeardIn);
+    if (cleared === (outOfContext !== undefined) && !unheard) return ask;
+    return {
+      ...known,
+      ...(cleared ? { outOfContext } : {}),
+      ...(unheard ? { skipToldIn: null } : skipHeardIn === undefined ? {} : { skipHeardIn }),
+    };
+  });
+  return next.some((ask, index) => ask !== asks[index]) ? next : asks;
 }
 
 /** Tells the agent which of its asks the user skipped, or "" without any. */
@@ -799,7 +821,9 @@ export const skippedAsksNote = (skipped: ReadonlyArray<ThreadAsk>): string =>
     : [
         "<t3_skipped_asks>",
         "The user skipped these asks of yours. Don't do what they propose, and don't ask again.",
-        ...skipped.map((ask) => `- ${ask.id}: ${quotedAskText(ask.text)}`),
+        ...skipped.map(
+          (ask) => `- ${ask.id}: ${quotedAskText(ask.lostQuestion?.question ?? ask.text)}`,
+        ),
         "</t3_skipped_asks>",
       ].join("\n");
 
